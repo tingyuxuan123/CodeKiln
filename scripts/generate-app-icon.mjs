@@ -1,6 +1,9 @@
 #!/usr/bin/env node
 /** Authoritative CodeKiln artwork. Run from any directory: node scripts/generate-app-icon.mjs.
- * Uses the existing sharp installation (including pnpm's unhoisted store); installs nothing.
+ * The logo is a single vector path in assets/branding/codekiln-mark.svg. Every raster is
+ * rendered straight from that path by sharp's SVG rasterizer, so no shipped asset is an
+ * upscaled bitmap and the monochrome layers are the same path re-tinted. Uses the existing
+ * sharp installation (including pnpm's unhoisted store); installs nothing.
  * ICNS uses native PNG chunks, so neither Pillow nor macOS iconutil is required.
  */
 import assert from 'node:assert/strict';
@@ -17,12 +20,19 @@ const ICO_SIZES = [256, 128, 64, 48, 32, 16];
 // 菜单栏模板图标画布高度与剪影高度（pt）：22pt 画布、16pt 剪影。
 const TRAY_CANVAS = 22;
 const TRAY_GLYPH = 16;
-const ARTWORK = new URL('../assets/branding/codekiln-logo.png', import.meta.url);
-// 素材 2048×2048：白底包裹的深色圆角方板，板沿外还有一圈生成器光晕。
-// 向内裁 18px 再按实测圆角遮罩，白底与光晕都不会进 Dock / 任务栏 / 安装包。
-const PLATE = { left: 162, top: 162, side: 1724, radius: 282 };
+const ANDROID_CANVAS = 432;
+export const MARK_SOURCE = new URL('../assets/branding/codekiln-mark.svg', import.meta.url);
+// 板与标记的两级色；不引第三色，浅色只出现在标记上。
+export const PLATE_BG = '#101B29';
+export const MARK_FG = '#F2F3F5';
+// 唯一的强调色：C 的开口处那颗点。单色层不带它，直接压成黑。
+export const MARK_ACCENT = '#3B82F6';
+// 墨迹最长边占板边长的比例。按墨迹盒贴合（不是按素材画布），所以换成任何长宽比的
+// 标记都不用重算；0.64 让 C 的高度约占板高 58%，与系统图标同一量级。
+export const PLATE_INSET = 0.64;
+const PLATE_RADIUS = 0.18;
 // 手机安装图标必须不透明；用板自身的深蓝色填满圆角外的空隙。
-const PHONE_BG = '#101B29';
+const PHONE_BG = PLATE_BG;
 
 export function loadSharp() {
   try {
@@ -43,134 +53,78 @@ export function loadSharp() {
   }
 }
 
-function svg(png, size = 1024) {
-  // Embed the supplied raster, not a hand-redrawn approximation of the logo.
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}"><image width="${size}" height="${size}" href="data:image/png;base64,${png.toString('base64')}"/></svg>\n`;
-}
+const num = (value) => Number(value.toFixed(3));
 
-/** 只保留素材里那块深色方板；圆角遮罩按目标尺寸重新叠加。 */
-async function plateCrop(sharp, artwork) {
-  return sharp(artwork)
-    .extract({ left: PLATE.left, top: PLATE.top, width: PLATE.side, height: PLATE.side })
-    .png()
-    .toBuffer();
-}
-
-/** 方板本身就是图标外形，圆角以外一律透明。
- * 遮罩按目标尺寸再叠一次：源图遮罩被 Lanczos 缩小时，圆角外侧会留下淡淡的光晕。
+/** 读素材里的 path 与它自报的墨迹包围盒。坏素材直接报错，不猜。
+ * data-accent 标记的那一块用强调色；其余用标记色。单色层忽略这个区分。
  */
-async function plateAt(sharp, crop, size) {
-  const radius = Math.max(1, Math.round((size * PLATE.radius) / PLATE.side));
-  const mask = Buffer.from(
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}"><rect width="${size}" height="${size}" rx="${radius}" fill="#FFFFFF"/></svg>`
+export function parseArtwork(source) {
+  const svg = String(source);
+  const shapes = [...svg.matchAll(/<path\b[^>]*>/g)]
+    .map((match) => {
+      const tag = match[0];
+      return {
+        d: tag.match(/\sd="([^"]+)"/)?.[1],
+        box: tag.match(/\sdata-box="([^"]+)"/)?.[1],
+        accent: /\sdata-accent\b/.test(tag),
+      };
+    })
+    .filter((shape) => shape.d);
+  assert.ok(shapes.length > 0, 'CodeKiln artwork must contain a <path d="…">');
+  const boxMatch = shapes.find((shape) => shape.box);
+  assert.ok(boxMatch, 'CodeKiln artwork must declare data-box="x y w h"');
+  const [x, y, w, h] = boxMatch.box.trim().split(/\s+/).map(Number);
+  assert.ok(
+    [x, y, w, h].every(Number.isFinite) && w > 0 && h > 0,
+    'CodeKiln artwork data-box must be four positive numbers'
   );
-  return sharp(crop)
-    .resize(size, size)
-    .composite([{ input: mask, blend: 'dest-in' }])
-    .png()
-    .toBuffer();
+  const view = svg.match(/viewBox="0 0 (\d+) (\d+)"/);
+  const side = view ? Number(view[1]) : 1024;
+  assert.ok(
+    x >= 0 && y >= 0 && x + w <= side && y + h <= side,
+    `CodeKiln artwork data-box must stay inside the ${side} canvas`
+  );
+  const accent = shapes.find((shape) => shape.accent)?.d;
+  assert.ok(accent, 'CodeKiln artwork must mark its accent shape with data-accent');
+  return {
+    body: shapes.filter((shape) => !shape.accent).map((shape) => shape.d),
+    accent,
+    box: { x, y, w, h },
+  };
 }
 
-/** 菜单栏 / 通知栏 / Android 单色图层：只保留主火焰的实心剪影。
- * 火焰内部有深色空腔、上方还有火星，逐像素取最大连通块后按行填充，
- * 22px 下仍能读出火苗；直接用透明度会得到一整块方板。
- */
-async function flameGlyph(sharp, platePng) {
-  const { data, info } = await sharp(platePng)
-    .resize(1024, 1024)
-    .ensureAlpha()
-    .raw()
-    .toBuffer({ resolveWithObject: true });
-  const size = info.width;
-  const warm = new Uint8Array(size * size);
-  for (let i = 0; i < size * size; i++) {
-    const r = data[i * 4];
-    const g = data[i * 4 + 1];
-    const b = data[i * 4 + 2];
-    if (data[i * 4 + 3] > 128 && r > 120 && r - b > 30 && r - g > -40) warm[i] = 1;
-  }
-  const seen = new Uint8Array(size * size);
-  const stack = [];
-  let main = null;
-  for (let start = 0; start < warm.length; start++) {
-    if (!warm[start] || seen[start]) continue;
-    stack.push(start);
-    seen[start] = 1;
-    const component = [];
-    while (stack.length) {
-      const index = stack.pop();
-      component.push(index);
-      const x = index % size;
-      const y = (index - x) / size;
-      for (const [dx, dy] of [
-        [1, 0],
-        [-1, 0],
-        [0, 1],
-        [0, -1],
-      ]) {
-        const nx = x + dx;
-        const ny = y + dy;
-        if (nx < 0 || ny < 0 || nx >= size || ny >= size) continue;
-        const next = ny * size + nx;
-        if (warm[next] && !seen[next]) {
-          seen[next] = 1;
-          stack.push(next);
-        }
-      }
-    }
-    if (!main || component.length > main.length) main = component;
-  }
-  assert.ok(main && main.length > 0, 'CodeKiln artwork must contain a flame');
-  const rowMin = new Int32Array(size).fill(size);
-  const rowMax = new Int32Array(size).fill(-1);
-  let minX = size;
-  let maxX = -1;
-  let minY = size;
-  let maxY = -1;
-  for (const index of main) {
-    const x = index % size;
-    const y = (index - x) / size;
-    if (x < rowMin[y]) rowMin[y] = x;
-    if (x > rowMax[y]) rowMax[y] = x;
-    if (x < minX) minX = x;
-    if (x > maxX) maxX = x;
-    if (y < minY) minY = y;
-    if (y > maxY) maxY = y;
-  }
-  // 方形画布居中：模板图标按原图尺寸绘制，尺寸不一致会被系统拉伸。
-  const glyphWidth = maxX - minX + 1;
-  const glyphHeight = maxY - minY + 1;
-  const side = Math.max(glyphWidth, glyphHeight);
-  const offsetX = Math.floor((side - glyphWidth) / 2);
-  const offsetY = Math.floor((side - glyphHeight) / 2);
-  const pixels = Buffer.alloc(side * side * 4);
-  for (let y = minY; y <= maxY; y++) {
-    for (let x = rowMin[y]; x <= rowMax[y]; x++) {
-      const target = ((y - minY + offsetY) * side + (x - minX + offsetX)) * 4;
-      pixels[target + 3] = 255;
-    }
-  }
-  return sharp(pixels, { raw: { width: side, height: side, channels: 4 } })
-    .png()
-    .toBuffer();
+/** 墨迹等比放进 content 见方的框里，返回缩放与居中偏移。 */
+export function fitMark(box, content) {
+  const scale = Math.min(content / box.w, content / box.h);
+  return {
+    scale,
+    dx: (content - box.w * scale) / 2,
+    dy: (content - box.h * scale) / 2,
+  };
 }
 
-/** 菜单栏模板图标：22pt 画布只画 16pt 剪影，与系统菜单栏图标的上下留白对齐。
- * 剪影顶满画布时，macOS 会按 22pt 原样绘制，整条菜单栏里只有它比邻居大一圈。
+/** 方板本身就是图标外形：圆角以外一律透明，不需要再叠遮罩。 */
+function plateSvg(side, mark) {
+  const content = side * PLATE_INSET;
+  const { scale, dx, dy } = fitMark(mark.box, content);
+  const offset = (side - content) / 2;
+  const tx = offset + dx - mark.box.x * scale;
+  const ty = offset + dy - mark.box.y * scale;
+  const body = mark.body.map((d) => `<path d="${d}" fill="${MARK_FG}"/>`).join('');
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${side}" height="${side}" viewBox="0 0 ${side} ${side}"><rect width="${side}" height="${side}" rx="${num(side * PLATE_RADIUS)}" fill="${PLATE_BG}"/><g transform="translate(${num(tx)} ${num(ty)}) scale(${num(scale)})">${body}<path d="${mark.accent}" fill="${MARK_ACCENT}"/></g></svg>\n`;
+}
+
+/** 单色层：菜单栏 / 通知栏 / Android monochrome 共用。
+ * 按墨迹包围盒贴合，而不是按素材的方形画布——否则 22pt 里只剩一半大。
  */
-async function trayTemplate(sharp, glyph, size) {
-  const content = Math.round((size * TRAY_GLYPH) / TRAY_CANVAS);
-  const inset = Math.floor((size - content) / 2);
-  const body = await sharp(glyph)
-    .resize(content, content, { fit: 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 } })
-    .png()
-    .toBuffer();
-  return sharp({
-    create: { width: size, height: size, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } },
-  })
-    .composite([{ input: body, left: inset, top: inset }])
-    .png()
-    .toBuffer();
+function markSvg(mark, canvas, content, { color = '#000000' } = {}) {
+  const { box } = mark;
+  const { scale, dx, dy } = fitMark(box, content);
+  const tx = (canvas - content) / 2 + dx - box.x * scale;
+  const ty = (canvas - content) / 2 + dy - box.y * scale;
+  // 单色层由系统着色：主体和强调块一起压成同一个黑。
+  const body = [...mark.body, mark.accent].map((d) => `<path d="${d}" fill="${color}"/>`).join('');
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${canvas}" height="${canvas}" viewBox="0 0 ${canvas} ${canvas}"><g transform="translate(${num(tx)} ${num(ty)}) scale(${num(scale)})">${body}</g></svg>\n`;
 }
 
 /** Windows Shell layout: PNG at 256, 32-bit DIB + AND mask below 256.
@@ -241,19 +195,22 @@ function icns(pngs) {
   };
   const chunks = Object.entries(types).map(([size, type]) => {
     const png = pngs.get(Number(size));
+    assert.ok(png, `missing ${size}px frame for ${type}`);
     const header = Buffer.alloc(8);
     header.write(type, 0, 'ascii');
     header.writeUInt32BE(png.length + 8, 4);
     return Buffer.concat([header, png]);
   });
+  const body = Buffer.concat(chunks);
   const header = Buffer.alloc(8);
   header.write('icns', 0, 'ascii');
-  header.writeUInt32BE(8 + chunks.reduce((sum, chunk) => sum + chunk.length, 0), 4);
-  return Buffer.concat([header, ...chunks]);
+  header.writeUInt32BE(body.length + 8, 4);
+  return Buffer.concat([header, body]);
 }
 
 export async function generateIcons(root = ROOT) {
   const sharp = loadSharp();
+  const mark = parseArtwork(await readFile(MARK_SOURCE, 'utf8'));
   const files = [];
   const pngSizes = new Map();
   const write = async (relative, data) => {
@@ -262,43 +219,57 @@ export async function generateIcons(root = ROOT) {
     await writeFile(dest, data);
     files.push(relative);
   };
-  const writePng = async (relative, source, size, opaque = false) => {
-    let image = sharp(Buffer.from(source)).resize(size, size);
-    if (opaque) image = image.removeAlpha();
-    const png = await image.png().toBuffer();
-    await write(relative, png);
-    pngSizes.set(relative, size);
-    return png;
-  };
+  // SVG 进 sharp 就是按目标尺寸重新栅格化；不从任何位图放大。
+  const render = (svgText, size) =>
+    sharp(Buffer.from(svgText)).resize(size, size, { fit: 'fill' }).png().toBuffer();
 
-  const app = await readFile(ARTWORK);
-  const { width, height } = await sharp(app).metadata();
-  assert.equal(width, 2048, 'CodeKiln source width');
-  assert.equal(height, 2048, 'CodeKiln source height');
-  const crop = await plateCrop(sharp, app);
-  const plate = await plateAt(sharp, crop, 1024);
-  const mono = await flameGlyph(sharp, plate);
-  // SVG 只是把位图包进外壳：512 够用且不会把仓库 lint 的单文件上限顶爆。
-  const svgPlate = await plateAt(sharp, crop, 512);
-  await write('build/icon.svg', svg(svgPlate, 512));
-  await write('build/codekiln-mark.svg', svg(svgPlate, 512));
-  await writePng('build/brand-mark.png', await plateAt(sharp, crop, 128), 128);
-  await write('build/trayTemplate.svg', svg(mono));
   const pngs = new Map();
-  pngs.set(1024, await writePng('build/icon.png', plate, 1024));
+  pngs.set(1024, await render(plateSvg(1024, mark), 1024));
+  await write('build/icon.png', pngs.get(1024));
+  pngSizes.set('build/icon.png', 1024);
   for (const size of SIZES) {
-    pngs.set(
-      size,
-      await writePng(`build/icons/${size}x${size}.png`, await plateAt(sharp, crop, size), size)
-    );
+    const png = await render(plateSvg(size, mark), size);
+    pngs.set(size, png);
+    await write(`build/icons/${size}x${size}.png`, png);
+    pngSizes.set(`build/icons/${size}x${size}.png`, size);
   }
-  await writePng('build/icon-win.png', await plateAt(sharp, crop, 256), 256);
-  await write('build/trayTemplate.png', await trayTemplate(sharp, mono, TRAY_CANVAS));
-  await write('build/trayTemplate@2x.png', await trayTemplate(sharp, mono, TRAY_CANVAS * 2));
+  // 矢量壳直接出 SVG：不再把 PNG 塞进 base64。
+  await write('build/icon.svg', plateSvg(1024, mark));
+  await write('build/codekiln-mark.svg', plateSvg(1024, mark));
+  await write('build/brand-mark.png', await render(plateSvg(128, mark), 128));
+  pngSizes.set('build/brand-mark.png', 128);
+  await write('build/icon-win.png', await render(plateSvg(256, mark), 256));
+  pngSizes.set('build/icon-win.png', 256);
+
+  const tray = markSvg(mark, TRAY_CANVAS, TRAY_GLYPH);
+  await write('build/trayTemplate.svg', tray);
+  // 托盘图标按整数像素摆放：先把剪影渲染成正好 glyph 见方，再补整数留白。
+  // 直接给整块画布套 transform 会让上沿落在 5.9999，抗锯齿啃掉一整行。
+  for (const size of [TRAY_CANVAS, TRAY_CANVAS * 2]) {
+    const content = Math.round((size * TRAY_GLYPH) / TRAY_CANVAS);
+    const pad = Math.floor((size - content) / 2);
+    const glyph = await render(markSvg(mark, content, content), content);
+    const padded = await sharp(glyph)
+      .extend({
+        top: pad,
+        bottom: size - content - pad,
+        left: pad,
+        right: size - content - pad,
+        background: '#00000000',
+      })
+      .png()
+      .toBuffer();
+    const name = size === TRAY_CANVAS ? 'build/trayTemplate.png' : 'build/trayTemplate@2x.png';
+    await write(name, padded);
+    pngSizes.set(name, size);
+  }
+
   await write('build/icon.ico', await ico(sharp, pngs));
   await write('build/icon.icns', icns(pngs));
+
   // In-app phone UI keeps transparency; installed PWA icons below stay opaque.
-  await writePng('packages/phone/public/icons/logo-192.png', await plateAt(sharp, crop, 192), 192);
+  await write('packages/phone/public/icons/logo-192.png', await render(plateSvg(192, mark), 192));
+  pngSizes.set('packages/phone/public/icons/logo-192.png', 192);
   for (const [name, size] of [
     ['apple-touch-icon', 180],
     ['icon-192', 192],
@@ -306,42 +277,51 @@ export async function generateIcons(root = ROOT) {
     ['icon-maskable-512', 512],
   ]) {
     // PWA home-screen icons must be opaque. Extra inset protects maskable icons.
-    let phone = sharp(await plateAt(sharp, crop, 1024));
-    if (name.includes('maskable'))
-      phone = phone
-        .resize(820, 820)
-        .extend({ top: 102, bottom: 102, left: 102, right: 102, background: PHONE_BG });
-    await writePng(
-      `packages/phone/public/icons/${name}.png`,
-      await phone.flatten({ background: PHONE_BG }).png().toBuffer(),
-      size,
-      true
+    // sharp 固定按 resize → extend 的顺序处理，两步必须分成两趟 buffer，
+    // 否则 maskable 会先缩到 512 再各边补 102，出来是 716。
+    const plate = await render(
+      plateSvg(name.includes('maskable') ? 820 : size, mark),
+      name.includes('maskable') ? 820 : size
     );
+    let image = sharp(plate);
+    if (name.includes('maskable')) {
+      image = image.extend({
+        top: 102,
+        bottom: 102,
+        left: 102,
+        right: 102,
+        background: PHONE_BG,
+      });
+    }
+    const padded = await image.flatten({ background: PHONE_BG }).png().toBuffer();
+    const png = await sharp(padded).resize(size, size).removeAlpha().png().toBuffer();
+    await write(`packages/phone/public/icons/${name}.png`, png);
+    pngSizes.set(`packages/phone/public/icons/${name}.png`, size);
   }
 
-  // Adaptive launcher: the plate keeps the artwork's own rounded silhouette,
-  // the monochrome layer is the flame silhouette launchers tint themselves.
+  // Adaptive launcher: 前景只放标记本身，底色用板色。把整块板塞进前景会让标记
+  // 只剩 31% 边长，还会在启动器遮罩边缘留一圈白；板在这里是多余的。
   const drawable = 'android/app/src/main/res/drawable-nodpi';
-  await writePng(`${drawable}/codekiln_mark.png`, await plateAt(sharp, crop, 128), 128);
-  await writePng(`${drawable}/codekiln_running_small.png`, await plateAt(sharp, crop, 96), 96);
-  await writePng(`${drawable}/codekiln_notification.png`, mono, 96);
-  for (const [name, source, inset] of [
-    ['foreground', await plateAt(sharp, crop, 400), 400],
-    ['monochrome', mono, 220],
+  await write(`${drawable}/codekiln_mark.png`, await render(plateSvg(128, mark), 128));
+  pngSizes.set(`${drawable}/codekiln_mark.png`, 128);
+  await write(`${drawable}/codekiln_running_small.png`, await render(plateSvg(96, mark), 96));
+  pngSizes.set(`${drawable}/codekiln_running_small.png`, 96);
+  await write(`${drawable}/codekiln_notification.png`, await render(markSvg(mark, 96, 96), 96));
+  pngSizes.set(`${drawable}/codekiln_notification.png`, 96);
+  // 212/432 ≈ 53/108：落在自适应图标 66/108 安全区内，遮罩怎么裁都切不到标记。
+  const adaptiveInk = 212;
+  for (const [name, svgText] of [
+    ['foreground', markSvg(mark, adaptiveInk, adaptiveInk, { color: MARK_FG })],
+    ['monochrome', markSvg(mark, adaptiveInk, adaptiveInk)],
   ]) {
-    const padding = (432 - inset) / 2;
-    const adaptive = await sharp(source)
-      .resize(inset, inset)
-      .extend({
-        top: padding,
-        bottom: padding,
-        left: padding,
-        right: padding,
-        background: '#00000000',
-      })
+    const pad = (ANDROID_CANVAS - adaptiveInk) / 2;
+    const inner = await render(svgText, adaptiveInk);
+    const adaptive = await sharp(inner)
+      .extend({ top: pad, bottom: pad, left: pad, right: pad, background: '#00000000' })
       .png()
       .toBuffer();
-    await writePng(`${drawable}/codekiln_launcher_${name}.png`, adaptive, 432);
+    await write(`${drawable}/codekiln_launcher_${name}.png`, adaptive);
+    pngSizes.set(`${drawable}/codekiln_launcher_${name}.png`, ANDROID_CANVAS);
   }
 
   // Read every generated PNG back through sharp, not just metadata/file existence.
@@ -354,7 +334,7 @@ export async function generateIcons(root = ROOT) {
       .toBuffer({ resolveWithObject: true });
     assert.equal(info.width, pngSizes.get(file), file);
     assert.equal(info.height, pngSizes.get(file), file);
-    if (file.includes('trayTemplate')) {
+    if (file.includes('trayTemplate') || /codekiln_(notification|launcher_monochrome)/.test(file)) {
       assert.ok(
         data.some((value, i) => i % 4 === 3 && value > 0),
         file
@@ -370,6 +350,6 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const files = await generateIcons();
   for (const file of files) console.log(`wrote ${file}`);
   console.log(
-    `Verified ${files.length} CodeKiln assets; ICNS generated with PNG chunks (no iconutil needed).`
+    `Verified ${files.length} CodeKiln assets from one vector path; ICNS generated with PNG chunks (no iconutil needed).`
   );
 }

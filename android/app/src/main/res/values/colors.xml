@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="codekiln_launcher_background">#FFFFFF</color>
+    <!-- 自适应图标底色：与桌面图标同一块板色，前景标记直接落在它上面。 -->
+    <color name="codekiln_launcher_background">#101B29</color>
     <color name="codekiln_running_ink">#0B0C0E</color>
     <color name="codekiln_running_drop">#2563EB</color>
 </resources>

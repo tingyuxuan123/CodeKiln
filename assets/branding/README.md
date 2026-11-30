@@ -1,34 +1,72 @@
 # CodeKiln logo
 
-`codekiln-logo.png` is the supplied 2048 × 2048 artwork for the CodeKiln rename:
-a dark rounded plate holding a pixel-art stone arch and fire. Its SHA-256 is
-`f0542aa671f9adb20d7512cdffcb129c9416662dc51b22ddddc77abe710afa9d`.
+`codekiln-mark.svg` is the only artwork source: a C and one dot, both vector, no
+raster master and no hand-redrawn approximation downstream. Run
+`node scripts/generate-app-icon.mjs` to regenerate every shipped asset; that script is
+the only authoritative generator and renders each file straight from this path.
 
-Run `node scripts/generate-app-icon.mjs` from the workspace to regenerate the
-desktop PNG/SVG/ICO/ICNS family, tray templates, phone UI/PWA icons and Android
-drawable PNGs. The script is the only authoritative generator; the older
-`generate-app-icon.py` was removed rather than left to regenerate the previous
-artwork.
+## Construction
 
-How the supplied artwork becomes each asset:
+A ring with a **96° opening facing right**, stroke thickness 110 on a 1024 grid
+(outer radius 300, inner 190), and one 40-radius dot sitting in the middle of that
+opening, exactly on the outer radius. The C is the chamber; the dot is the only
+colour in the whole identity.
 
-- The source is a plate on a white surround with a faint generation glow, so the
-  plate is cropped 18px inside its measured bounds and masked to its own rounded
-  corners (radius 282 of 1724). Corners stay transparent and no white card is
-  added behind it: the plate itself is the icon shape.
-- `build/brand-mark.png` (in-app header, chat footer, design watermark) and the
-  Android `codekiln_mark` / `codekiln_running_small` drawables use the same plate.
-- Menu bar, notification and Android themed/monochrome layers need a single flat
-  colour, so they use the fire's silhouette: the largest warm-colour connected
-  component, row-filled to close the dark cavities inside the flame, with sparks
-  dropped. System themes tint it themselves.
-- PWA home-screen icons must be opaque. They are flattened onto the plate's own
-  dark blue (`#101B29`); maskable icons are inset so launcher masks never crop the
-  arch.
-- Adaptive Android launcher layers keep the plate as the foreground (it covers
-  the visible circle) and the flame silhouette as the monochrome layer.
+```
+C   M712.74 734.94 A300 300 0 1 1 712.74 289.06
+    L639.13 370.80 A190 190 0 1 0 639.13 653.20 Z
+dot M772 512 a40 40 0 1 0 80 0 a40 40 0 1 0 -80 0 Z
+```
 
-Older `collabra-logo*`, `xiaoman-*` and `eaves-logo.vetd` files are historical
-concepts from earlier brands, not shipped artwork. The plugin market identity
-(`collabra` market id, `collabra.paper` plugin id) is a signed snapshot and keeps
-its name until that market is re-signed.
+Two attributes drive the generator:
+
+- `data-box="212 212 640 600"` — the ink box of **everything including the dot**.
+  Layers fit against this box, never against the square canvas; fitting the canvas
+  makes the menu-bar glyph the wrong size. `parseArtwork` rejects artwork without a
+  path, without a box, without an accent shape, or with a box outside the viewBox.
+- `data-accent` — marks the one shape that takes the accent colour. The same shape
+  is flattened to black in every monochrome layer.
+
+## How the source becomes each asset
+
+| Asset | Derivation |
+|---|---|
+| `build/icon.png`, `build/icons/{16..512}x*.png` | plate + mark, each size rasterized natively at that size |
+| `build/icon.svg`, `build/codekiln-mark.svg` | the plate SVG itself — real vector, no embedded base64 bitmap |
+| `build/icon.icns`, `build/icon.ico` | ICNS/ZIP payloads assembled from the 16–1024 PNG frames |
+| `build/brand-mark.png` | the same plate at 128px, transparent corners kept for the in-app header |
+| `build/trayTemplate.png/.svg/@2x`, Android `codekiln_notification` | **all shapes flat black**, launchers and themes tint them |
+| `packages/phone/public/icons/logo-192.png` | transparent plate, for the in-app phone UI |
+| PWA `apple-touch-icon`, `icon-192`, `icon-512`, `icon-maskable-512` | plate flattened onto the plate's own navy `#101B29`; maskable is inset to 820/1024 so launcher masks never crop the mark |
+| Android `codekiln_mark`, `codekiln_running_small` | plate at 128 / 96 |
+| Android `codekiln_launcher_foreground` | the mark alone at 212/432, inside the 66/108 safe zone |
+| Android `codekiln_launcher_monochrome` | the same mark flat black, same inset |
+
+Menu-bar and notification glyphs are composed as an integer-pixel inset: the silhouette is
+rasterized at exactly the glyph size and then padded by whole pixels. Scaling a
+full-canvas transform instead lands the top edge on 5.9999 and anti-aliasing eats a row.
+
+## Optical sizing
+
+- Ink occupies **64%** of the plate's edge (`PLATE_INSET`), measured on the **longer**
+  side of the ink box, so the C stands ~58% of the tile height — the same band as system
+  icons. Because it fits the ink box rather than the canvas, a differently proportioned
+  artwork does not need this number retuned.
+- Plate corner radius is **18%** of the edge (`PLATE_RADIUS`), consistent across sizes.
+- The mark holds down to **16px**; below that drop it and use the name in text.
+- Clear space: at least 1/4 of the ink height on every side; the plate inset already
+  provides it.
+
+## Usage
+
+- Plate `#101B29`, mark `#F2F3F5`, accent `#3B82F6`. Only these three; no gradients.
+- The accent is one dot. Do not add a second colour, a second dot, or a glow.
+- Never stretch, outline, rotate, mirror, or narrow the C's opening away from 96°.
+- Monochrome layers carry no accent: the dot is drawn black like the C.
+
+## Historical files
+
+`collabra-logo*` and `xiaoman-*` are concepts from earlier names; `appicon/xiaoman-*` is
+their size family. None of it ships. The plugin market identity (`collabra` market id,
+`collabra.paper` plugin id) is a signed snapshot and keeps its name until that market is
+re-signed.

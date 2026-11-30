@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" role="img" aria-label="CodeKiln">
+  <!--
+    CodeKiln 标识：一个 C，朝右开 96°，口子正中间落一颗蓝点。
+    C 是腔（Kiln 的窑膛），点是唯一的强调色。
+    data-box 是全部墨迹（含蓝点）的包围盒 x y w h；data-accent 标记强调色那一块，
+    生成器按它决定哪一部分用强调色，单色层则把所有块一起压成黑。
+  -->
+  <path
+    data-box="212 212 640 600"
+    fill="currentColor"
+    d="M712.74 734.94 A300 300 0 1 1 712.74 289.06 L639.13 370.80 A190 190 0 1 0 639.13 653.20 Z"
+  />
+  <path data-accent fill="#3B82F6" d="M772 512 a40 40 0 1 0 80 0 a40 40 0 1 0 -80 0 Z" />
+</svg>
