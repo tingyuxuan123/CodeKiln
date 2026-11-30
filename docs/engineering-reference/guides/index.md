@@ -14,6 +14,7 @@
 | [relay-web-deploy.md](relay-web-deploy.md) | 部署或排查手机配对中继 / Web 入口 |
 | [releasing.md](releasing.md) | 发版、打包、推送更新与安装验收 |
 | [reproducible-review.md](reproducible-review.md) | 需要可复跑证据的代码审查和验收 |
+| [kettu-borrow-plan.md](kettu-borrow-plan.md) | 从 Kettu 借鉴的改造计划、批次与验收口径 |
 
 ## 本仓库的层
 
