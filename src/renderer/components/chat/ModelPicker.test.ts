@@ -29,6 +29,8 @@ const harness = vi.hoisted(() => ({
   meta: {} as Record<string, unknown>,
   usageAccountKeys: [] as string[],
   usageData: {} as Record<string, OauthAccountUsage>,
+  favorites: [] as Array<{ providerId: string; modelId: string }>,
+  toggledFavorites: [] as Array<{ providerId: string; modelId: string }>,
 }));
 
 vi.mock('@/i18n', () => ({
@@ -44,6 +46,21 @@ vi.mock('@/i18n', () => ({
 vi.mock('@/stores/modelMeta', () => ({
   useModelMeta: () => harness.meta,
 }));
+
+// 收藏走设置 store：这里只做一层最小 facade，节点环境里不建真实 persist store
+vi.mock('@/stores/settings', () => {
+  const state = {
+    get favoriteModels() {
+      return harness.favorites;
+    },
+    toggleFavoriteModel: (ref: { providerId: string; modelId: string }) =>
+      harness.toggledFavorites.push(ref),
+    updateProvider: () => {},
+  };
+  const useSettingsStore = <T>(selector: (value: typeof state) => T): T => selector(state);
+  useSettingsStore.getState = () => state;
+  return { useSettingsStore };
+});
 
 vi.mock('@/hooks/useAccountUsage', () => ({
   prefetchAccountUsage: vi.fn(),
@@ -92,6 +109,9 @@ vi.mock('@/components/ui/button', () => ({
       {
         type: 'button',
         'aria-pressed': props['aria-pressed'],
+        'aria-label': props['aria-label'],
+        title: props.title,
+        disabled: props.disabled,
         'data-reasoning-mode': props['data-reasoning-mode'],
       },
       props.children as ReactNode
@@ -145,6 +165,8 @@ beforeEach(() => {
   harness.meta = {};
   harness.usageAccountKeys = [];
   harness.usageData = {};
+  harness.favorites = [];
+  harness.toggledFavorites = [];
   commonProps.onSelect.mockClear();
   commonProps.onReasoningChange.mockClear();
   commonProps.onThinkingChange.mockClear();
@@ -823,6 +845,69 @@ describe('模型列表与条目轨', () => {
     const html = renderToStaticMarkup(createElement(ModelPicker, commonProps));
     expect(html).not.toContain('data-model-picker-rail');
     expect(html).toContain('Chosen model');
+  });
+
+  it('收藏：有收藏才出现收藏轨，收藏行带星标且不切换模型', () => {
+    const gateway: ModelProvider = {
+      ...providers[0],
+      id: 'gateway',
+      name: 'magpie',
+      models: [{ id: 'auto/x', label: 'Starred model' }],
+    };
+    harness.favorites = [{ providerId: 'gateway', modelId: 'auto/x' }];
+    const html = renderToStaticMarkup(
+      createElement(ModelPicker, {
+        ...commonProps,
+        providers: [providers[0], gateway],
+        providerId: 'gateway',
+        modelId: 'auto/x',
+      })
+    );
+    expect(html).toContain('data-model-picker-rail="favorites"');
+    // 星标是行内按钮，按下状态就是收藏状态（不切换模型 ⇒ 不参与 MenuItem 的选中）
+    expect(html).toContain('aria-pressed="true"');
+    expect(html).toContain('aria-label="Model details"');
+  });
+
+  it('没有收藏时不占一条空轨道', () => {
+    const gateway: ModelProvider = { ...providers[0], id: 'gateway', name: 'magpie' };
+    const html = renderToStaticMarkup(
+      createElement(ModelPicker, { ...commonProps, providers: [providers[0], gateway] })
+    );
+    expect(html).not.toContain('data-model-picker-rail="favorites"');
+  });
+
+  it('刷新只给能自己拉清单的条目：订阅账号没有端点，不画刷新', () => {
+    const keyed: ModelProvider = {
+      ...providers[0],
+      id: 'gateway',
+      name: 'magpie',
+      catalogId: 'magpie',
+    };
+    const keyedHtml = renderToStaticMarkup(
+      createElement(ModelPicker, {
+        ...commonProps,
+        providers: [providers[0], keyed],
+        providerId: 'gateway',
+      })
+    );
+    expect(keyedHtml).toContain('aria-label="Refresh models"');
+
+    const subscription: ModelProvider = {
+      ...providers[0],
+      id: 'sub',
+      name: 'Claude',
+      apiKey: '',
+      oauthAccountKey: 'anthropic',
+    };
+    const subscriptionHtml = renderToStaticMarkup(
+      createElement(ModelPicker, {
+        ...commonProps,
+        providers: [subscription, providers[0]],
+        providerId: 'sub',
+      })
+    );
+    expect(subscriptionHtml).not.toContain('aria-label="Refresh models"');
   });
 
   it('点条目轨只换列表，不当成选模型关掉浮层', () => {

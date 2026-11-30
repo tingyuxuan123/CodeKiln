@@ -108,6 +108,7 @@ export const SETTINGS_DATA_COVERAGE = {
   defaultModelFollowLast: surfaces('providers.default-model'),
   defaultReasoningEnabled: surfaces('providers.default-model'),
   defaultThinkingLevel: surfaces('providers.default-model'),
+  favoriteModels: excluded('Model picker favorite list; desktop UI preference.'),
   titleSummaryEnabled: excluded('Conversation title summary preference; not an Enso capability.'),
   titleSummaryModel: excluded('Conversation title summary preference; not an Enso capability.'),
   approvalReviewer: excluded('Assistant approval reviewer model; desktop settings only.'),
@@ -258,6 +259,7 @@ export const SETTINGS_ACTION_COVERAGE = {
   ),
   setDefaultReasoningEnabled: surfaces('providers.default-model'),
   setDefaultThinkingLevel: surfaces('providers.default-model'),
+  toggleFavoriteModel: excluded('Model picker favorite toggle; desktop UI preference.'),
   setTitleSummaryEnabled: excluded(
     'Conversation title summary preference; not an Enso capability.'
   ),

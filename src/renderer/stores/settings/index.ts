@@ -26,6 +26,11 @@ import {
   normalizeMaxActiveCoworkers,
 } from '@shared/maxActiveCoworkers';
 import { directorySectionForAccount, materializeProviders } from '@shared/modelDirectory';
+import {
+  normalizeFavoriteModels,
+  pruneFavoriteModels,
+  toggleModelFavorite,
+} from '@shared/modelFavorites';
 import { applyProjectGroupPatch } from '@shared/projectGroups';
 import { projectNameFromPath } from '@shared/projectName';
 import { applyIncomingProviders } from '@shared/providerIdentity';
@@ -239,6 +244,7 @@ const initialState = {
   lastApprovalMode: null as import('@shared/types/agent').ApprovalMode | null,
   defaultReasoningEnabled: true,
   defaultThinkingLevel: 'medium' as import('@shared/types/agent').ThinkingLevel,
+  favoriteModels: [] as DefaultModelRef[],
   skills: [] as import('@shared/types').SkillEntry[],
   plugins: [] as import('@shared/types').PluginEntry[],
   mcpServers: [] as import('@shared/types').McpServerEntry[],
@@ -460,7 +466,14 @@ export const useSettingsStore = create<SettingsState>()(
       },
 
       removeProvider: (id) => {
-        set((state) => ({ providers: state.providers.filter((p) => p.id !== id) }));
+        set((state) => {
+          const providers = state.providers.filter((p) => p.id !== id);
+          // 收藏是指向条目的引用：条目没了，它的收藏一起清，配置里不留指向空气的项
+          return {
+            providers,
+            favoriteModels: pruneFavoriteModels(state.favoriteModels, providers),
+          };
+        });
         get().revalidateDefaultModel(useOauthCredentialStore.getState().snapshot);
       },
 
@@ -486,6 +499,8 @@ export const useSettingsStore = create<SettingsState>()(
 
       setDefaultReasoningEnabled: (defaultReasoningEnabled) => set({ defaultReasoningEnabled }),
       setDefaultThinkingLevel: (defaultThinkingLevel) => set({ defaultThinkingLevel }),
+      toggleFavoriteModel: (ref) =>
+        set((state) => ({ favoriteModels: toggleModelFavorite(state.favoriteModels, ref) })),
 
       setTitleSummaryEnabled: (titleSummaryEnabled) => set({ titleSummaryEnabled }),
       setTitleSummaryModel: (titleSummaryModel) => set({ titleSummaryModel }),
@@ -1096,6 +1111,10 @@ export const useSettingsStore = create<SettingsState>()(
         const virtualModels = parseVirtualModels(s.virtualModels);
         if (JSON.stringify(virtualModels) !== JSON.stringify(s.virtualModels)) {
           useSettingsStore.setState({ virtualModels });
+        }
+        const favoriteModels = normalizeFavoriteModels(s.favoriteModels);
+        if (JSON.stringify(favoriteModels) !== JSON.stringify(s.favoriteModels)) {
+          useSettingsStore.setState({ favoriteModels });
         }
         const smartCompactMode = parseSmartCompactMode(s.smartCompactMode) ?? 'auto';
         if (smartCompactMode !== s.smartCompactMode) {

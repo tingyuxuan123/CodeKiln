@@ -1,6 +1,8 @@
 import type { TerminalPalette } from '@enso/pair';
 import { normalizeChatTypography } from '@shared/chatTypography';
+import type { DefaultModelRef } from '@shared/defaultModel';
 import type { Locale } from '@shared/i18n';
+import { toggleModelFavorite } from '@shared/modelFavorites';
 import { normalizeTimelinePrefs, type PairTimelinePrefs } from '@shared/pair/timelinePrefs';
 import { useSyncExternalStore } from 'react';
 import type { SettingsState, Theme } from '../../../../src/renderer/stores/settings/types';
@@ -40,6 +42,11 @@ interface SettingsSlice
   expandLiveEdits: boolean;
   /** Composer 切模型快捷键；手机不覆盖，走桌面默认 */
   keybindings: Record<string, string>;
+  /** 模型浮层的收藏：手机不落盘（设置归桌面），只在本次会话内存里生效 */
+  favoriteModels: DefaultModelRef[];
+  toggleFavoriteModel: (ref: DefaultModelRef) => void;
+  /** 手机不持有 provider 条目（清单由桌面下发），「刷新清单」在这里不适用 */
+  updateProvider: () => void;
 }
 
 let state: SettingsSlice = {
@@ -68,6 +75,11 @@ let state: SettingsSlice = {
   disabledBuiltinTools: [],
   openLinksInBuiltinBrowser: false,
   voiceInputDevice: 'default',
+  // 收藏在手机上只有会话级效果：星标点了要给反馈，但不写桌面配置
+  favoriteModels: [],
+  toggleFavoriteModel: (ref) =>
+    setState({ favoriteModels: toggleModelFavorite(state.favoriteModels, ref) }),
+  updateProvider: () => {},
 };
 
 type Listener = (state: SettingsSlice, prev: SettingsSlice) => void;

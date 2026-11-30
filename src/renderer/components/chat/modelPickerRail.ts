@@ -10,6 +10,9 @@
 /** 虚拟模型不是 provider，但要和 provider 一样占一个轨道入口。 */
 export const VIRTUAL_RAIL_KEY = 'virtual';
 
+/** 收藏也是来源之一（跨条目），和 provider 条目一起排第一。provider id 不会含这个前缀。 */
+export const FAVORITES_RAIL_KEY = 'favorites';
+
 /** provider 条目键；前缀是为了不和虚拟模型的键撞车。 */
 export function providerRailKey(providerId: string): string {
   return `provider:${providerId}`;

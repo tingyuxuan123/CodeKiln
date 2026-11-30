@@ -51,6 +51,8 @@ describe('queryModelMeta', () => {
     expect(meta.modelId).toBe('claude-sonnet-4-5');
     expect(meta.contextWindow).toBe(catalog?.contextWindow);
     expect(meta.maxTokens).toBe(catalog?.maxTokens);
+    // 输入模态只给「模型详情」看，口径与 catalog 一致
+    if (catalog?.input?.length) expect(meta.input).toEqual([...catalog.input]);
     expect(typeof meta.reasoning).toBe('boolean');
     expect(Array.isArray(meta.thinkingLevels)).toBe(true);
   });

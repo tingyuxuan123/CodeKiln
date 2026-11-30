@@ -25,6 +25,13 @@ export interface ModelMeta {
    */
   thinkingLevels?: ThinkingLevel[];
   /**
+   * 输入模态（pi 模型对象的 `input`，如 `['text','image']`）；缺失 = 未知。
+   * ⚠️ 只供「模型详情」展示用：spawn 的视觉能力判定仍是
+   * 行覆盖 > catalog > 乐观默认（见 `resolveCustomModelVision`），不读这个字段，
+   * 免得展示数据顺带改掉图片输入行为。
+   */
+  input?: string[];
+  /**
    * 查询路径来源：订阅 catalog / 自定义 id 反查 / 未命中。
    * 自定义行的能力分层（override / catalog / default）见 `resolveCustomModelCapabilities`，
    * 不挤进这个字段——OAuth 路径保持 catalog-only。

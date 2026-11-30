@@ -22,6 +22,8 @@ function attachWindow(meta: ModelMeta, model: CatalogModelEntry): void {
   if (contextWindow !== undefined) meta.contextWindow = contextWindow;
   const maxTokens = positiveFiniteNumber(model.maxTokens);
   if (maxTokens !== undefined) meta.maxTokens = maxTokens;
+  // 输入模态只服务「模型详情」展示；缺省保持缺失（未知不编造）
+  if (Array.isArray(model.input) && model.input.length > 0) meta.input = [...model.input];
 }
 
 function mapOauthModel(model: CatalogModelEntry): ModelMeta {

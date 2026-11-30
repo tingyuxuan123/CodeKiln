@@ -129,6 +129,7 @@ export const SETTINGS_STATE_FIELDS = [
   'lastApprovalMode',
   'defaultReasoningEnabled',
   'defaultThinkingLevel',
+  'favoriteModels',
   'subagentModelsEnabled',
   'subagentModels',
   'virtualModels',
@@ -214,6 +215,8 @@ const CONFIG_SYNC_EXCLUDED_STATE_FIELDS = new Set<SettingsStateField>([
   // 引用本机 OAuth 账号，跨机必然悬空；账号撤销必须由本机实时核验
   'codeSearchAccountKey',
   'imageGeneration',
+  // 与 CONFIG_SYNC_FIELD_POLICY 的 excluded 一致：收藏引用本机 provider 条目
+  'favoriteModels',
 ]);
 
 export const CONFIG_SYNC_COMMIT_FIELDS = SETTINGS_STATE_FIELDS.filter(

@@ -279,6 +279,11 @@ export interface SettingsState {
   defaultReasoningEnabled: boolean;
   /** 新会话默认思考深度；缺省 medium */
   defaultThinkingLevel: ThinkingLevel;
+  /**
+   * 模型浮层里的收藏（条目 + 模型，见 `@shared/modelFavorites`）；顺序即收藏顺序。
+   * 只存引用，模型与条目仍以 `providers` 为权威，失效项渲染时跳过。
+   */
+  favoriteModels: DefaultModelRef[];
 
   // Skills / MCP servers（按引用登记，内容留在源应用目录）
   skills: SkillEntry[];
@@ -424,6 +429,8 @@ export interface SettingsState {
   revalidateDefaultModel: (snapshot: OauthCredentialSnapshot) => DefaultModelRevalidation;
   setDefaultReasoningEnabled: (value: boolean) => void;
   setDefaultThinkingLevel: (level: ThinkingLevel) => void;
+  /** 收藏 / 取消收藏一个模型（按 providerId + modelId 去重） */
+  toggleFavoriteModel: (ref: DefaultModelRef) => void;
   // Title summary actions
   setTitleSummaryEnabled: (value: boolean) => void;
   /** 设置标题总结独立模型；null = 回到跟随全局默认 */

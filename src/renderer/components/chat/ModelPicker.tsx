@@ -1,4 +1,6 @@
 import { pickModelCapabilityOverrides, resolveCustomModelView } from '@shared/modelCatalog';
+import { mergeFetchedModels } from '@shared/modelEntry';
+import { type FavoriteModelRow, resolveFavoriteRows } from '@shared/modelFavorites';
 import { clampProjectThinkingLevel, visibleThinkingLevels } from '@shared/modelThinking';
 import { CUSTOM_VENDOR_ID, groupProviders } from '@shared/providerGroups';
 import type {
@@ -19,23 +21,36 @@ import {
   Brain,
   Check,
   ChevronDown,
+  Info,
   KeyRound,
+  RefreshCw,
   Search,
   Shuffle,
   Sparkle,
+  Star,
 } from 'lucide-react';
 import { type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { providerDisplayName } from '@/components/settings/chatgptPool';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from '@/components/ui/menu';
+import { Popover, PopoverPopup, PopoverTrigger } from '@/components/ui/popover';
 import { Switch } from '@/components/ui/switch';
+import { addToast } from '@/components/ui/toast';
 import { prefetchAccountUsage, useCachedAccountUsage } from '@/hooks/useAccountUsage';
 import { useI18n } from '@/i18n';
 import { cn } from '@/lib/utils';
 import { useModelMeta } from '@/stores/modelMeta';
 import { formatTokens } from '@/stores/sessions/stats';
-import { pickRailKey, providerRailKey, showsPickerRail, VIRTUAL_RAIL_KEY } from './modelPickerRail';
+import { useSettingsStore } from '@/stores/settings';
+import { canRefreshProviderModels, modelDetailFacts } from './modelPickerModelDetail';
+import {
+  FAVORITES_RAIL_KEY,
+  pickRailKey,
+  providerRailKey,
+  showsPickerRail,
+  VIRTUAL_RAIL_KEY,
+} from './modelPickerRail';
 import { type SessionUsageAccount, usageAccountKeyForProvider } from './sessionUsageAccount';
 import { ThinkingLevelSlider } from './ThinkingLevelSlider';
 import { showsThinkingSlider } from './thinkingLevelTrack';
@@ -263,11 +278,20 @@ function ModelRowContent({
   meta,
   entryTag,
   selected,
+  provider,
+  sourceLabel,
+  favorite,
+  onToggleFavorite,
 }: {
   model: ModelEntry;
   meta: ModelMeta | undefined;
   entryTag?: string;
   selected: boolean;
+  provider: ModelProvider;
+  /** 详情卡里的「来源」：条目自己的名字（预设里就是厂商名） */
+  sourceLabel: string;
+  favorite: boolean;
+  onToggleFavorite: () => void;
 }) {
   const { t } = useI18n();
   // 行覆盖（ModelEntry.contextWindow，含 Fetch Models 落地的元数据）优先于 catalog；
@@ -303,11 +327,156 @@ function ModelRowContent({
           {estimated ? '*' : ''}
         </span>
       )}
+      <ModelRowActions
+        model={model}
+        meta={meta}
+        provider={provider}
+        sourceLabel={sourceLabel}
+        favorite={favorite}
+        onToggleFavorite={onToggleFavorite}
+      />
       <span className="flex h-3.5 w-3.5 shrink-0 items-center justify-center">
         {selected && <Check className="h-3.5 w-3.5 text-brand" />}
       </span>
     </>
   );
+}
+
+/**
+ * 行右侧的两个入口：详情（看窗口/档位/输入模式）与收藏。
+ * 两个都不切换模型，所以点击必须掐在行内、不冒泡给 MenuItem。
+ *
+ * 槽位恒定占宽、平时 `invisible`：hover/键盘高亮时才显形，但行的剩余宽度不变，
+ * 左侧名称列不会因为鼠标划过而抖动。
+ */
+function ModelRowActions({
+  model,
+  meta,
+  provider,
+  sourceLabel,
+  favorite,
+  onToggleFavorite,
+}: {
+  model: ModelEntry;
+  meta: ModelMeta | undefined;
+  provider: ModelProvider;
+  sourceLabel: string;
+  favorite: boolean;
+  onToggleFavorite: () => void;
+}) {
+  const { t } = useI18n();
+  const facts = modelDetailFacts({ provider, model, meta });
+  /** 已收藏的星标常亮；未收藏的悬停/键盘高亮才显形，但槽位一直占宽（行不抖动）。 */
+  const revealIfUnfavorite = favorite
+    ? 'inline-flex'
+    : 'invisible inline-flex group-hover:visible group-data-[highlighted]:visible';
+  const levels = facts.thinkingLevels ?? [];
+  return (
+    <>
+      <Popover>
+        <PopoverTrigger
+          tabIndex={-1}
+          aria-label={t('Model details')}
+          title={t('Model details')}
+          onClick={(event) => event.stopPropagation()}
+          className={cn(
+            // 详情浮层开着时触发器必须留着，否则浮层没了锚点、看上去凭空出现
+            'size-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted focus-visible:outline-none data-[popup-open]:visible',
+            revealIfUnfavorite
+          )}
+        >
+          <Info className="size-3.5" />
+        </PopoverTrigger>
+        <PopoverPopup
+          side="right"
+          align="start"
+          sideOffset={10}
+          // 浮层挂 Portal 出去，React 事件仍会冒泡回所在 MenuItem：不拦就会被当成「选中该模型」
+          onClick={(event) => event.stopPropagation()}
+          className="w-[232px] shadow-float [&_[data-slot=popover-viewport]]:p-3"
+        >
+          <div className="flex flex-col gap-2 text-[calc(11.5rem/14)]">
+            <p className="font-medium break-words text-popover-foreground">
+              {model.label ?? model.id}
+            </p>
+            <dl className="flex flex-col gap-1.5">
+              <DetailRow label={t('Source')} value={sourceLabel} />
+              <DetailRow label={t('Model ID')} value={model.id} mono />
+              {facts.contextWindow !== undefined && (
+                <DetailRow label={t('Context window')} value={formatTokens(facts.contextWindow)} />
+              )}
+              {facts.maxTokens !== undefined && (
+                <DetailRow label={t('Max output')} value={formatTokens(facts.maxTokens)} />
+              )}
+              {facts.inputModalities && (
+                <DetailRow
+                  label={t('Input modes')}
+                  value={facts.inputModalities.map((mode) => inputModeLabel(mode, t)).join(' · ')}
+                />
+              )}
+              <DetailRow
+                label={t('Reasoning')}
+                value={
+                  levels.length > 0
+                    ? levels.map((level) => t(LEVEL_LABEL_KEYS[level])).join(' · ')
+                    : facts.reasoning
+                      ? t('Supported')
+                      : t('Not supported')
+                }
+              />
+            </dl>
+          </div>
+        </PopoverPopup>
+      </Popover>
+      <button
+        type="button"
+        tabIndex={-1}
+        aria-label={favorite ? t('Remove from favorites') : t('Add to favorites')}
+        aria-pressed={favorite}
+        title={favorite ? t('Remove from favorites') : t('Add to favorites')}
+        onClick={(event) => {
+          event.stopPropagation();
+          onToggleFavorite();
+        }}
+        className={cn(
+          'size-5 shrink-0 items-center justify-center rounded hover:bg-muted',
+          favorite ? 'inline-flex text-amber-500' : `text-muted-foreground ${revealIfUnfavorite}`
+        )}
+      >
+        <Star className="size-3.5" fill={favorite ? 'currentColor' : 'none'} />
+      </button>
+    </>
+  );
+}
+
+/**
+ * 详情卡的一行：标签在上、值在下（与参考稿一致）。
+ * 不做左右两列——「上下文窗口」这种标签占满一行宽，留不出值的位置，只能折行。
+ */
+function DetailRow({ label, value, mono }: { label: string; value: string; mono?: boolean }) {
+  return (
+    <div className="flex flex-col gap-px">
+      <dt className="text-[calc(10.5rem/14)] text-muted-foreground">{label}</dt>
+      <dd
+        className={cn(
+          'min-w-0 break-words text-popover-foreground',
+          mono && 'font-mono text-[calc(10.5rem/14)] leading-[calc(15rem/14)]'
+        )}
+      >
+        {value}
+      </dd>
+    </div>
+  );
+}
+
+/** 输入模态的展示名；认不出的原样显示（pi 以后加模态时不用改这张表）。 */
+function inputModeLabel(mode: string, t: (key: string) => string): string {
+  if (mode === 'text') return t('Text');
+  if (mode === 'image') return t('Image');
+  if (mode === 'audio') return t('Audio');
+  if (mode === 'video') return t('Video');
+  if (mode === 'pdf') return t('PDF');
+  return mode;
 }
 
 /**
@@ -344,13 +513,18 @@ function entryLabelOf(
   return { primary: provider.name, secondary: host, isSubscription: false };
 }
 
-/** 条目轨上的一个入口：订阅账号 / API-key 网关 / 虚拟模型。图标位放条目首字母，重名靠 title 区分。 */
+/**
+ * 条目轨上的一个入口：订阅账号 / API-key 网关 / 虚拟模型。
+ * 图标位：收藏画星标、虚拟模型画清单图标，其余放条目首字母，重名靠 title 区分。
+ */
 interface RailEntry {
   key: string;
   providerId?: string;
   title: string;
   initial: string;
   isVirtual: boolean;
+  /** 「收藏」入口：跨条目的模型合集，点开列收藏清单 */
+  isFavorites?: boolean;
 }
 
 /** 没有图标时用条目名首字符做头像，和 open-vetta 的第一栏同一种读法。 */
@@ -386,7 +560,9 @@ function RailItem({
           : 'text-muted-foreground'
       )}
     >
-      {entry.isVirtual ? (
+      {entry.isFavorites ? (
+        <Star className="size-4" fill="currentColor" aria-hidden />
+      ) : entry.isVirtual ? (
         <Shuffle className="size-4" />
       ) : (
         <span className="leading-none">{entry.initial}</span>
@@ -494,6 +670,18 @@ export function ModelPicker({
   const [oauthInfos, setOauthInfos] = useState<OauthProviderInfo[]>([]);
   const [metaByProvider, setMetaByProvider] = useState<Record<string, Record<string, ModelMeta>>>(
     {}
+  );
+  // 收藏与「刷新清单」都落在设置里：前者持久化，后者改 providers 的模型快照
+  const favoriteModels = useSettingsStore((state) => state.favoriteModels);
+  const toggleFavoriteModel = useSettingsStore((state) => state.toggleFavoriteModel);
+  const updateProvider = useSettingsStore((state) => state.updateProvider);
+  const [refreshingEntry, setRefreshingEntry] = useState(false);
+  const isFavorite = useCallback(
+    (providerIdToCheck: string, modelIdToCheck: string) =>
+      favoriteModels.some(
+        (ref) => ref.providerId === providerIdToCheck && ref.modelId === modelIdToCheck
+      ),
+    [favoriteModels]
   );
 
   const selectableVirtualModels = useMemo(
@@ -764,9 +952,21 @@ export function ModelPicker({
     normalizeThinking,
   ]);
 
-  /** 条目轨：虚拟模型排第一，其余按厂商分组顺序平铺（同厂商多账号 / 多网关各占一项） */
+  /**
+   * 条目轨：收藏排第一（有收藏才出现——收藏本来就是用户自己开的入口），
+   * 然后是虚拟模型与按厂商分组平铺的条目（同厂商多账号 / 多网关各占一项）。
+   */
   const railEntries = useMemo<RailEntry[]>(() => {
     const entries: RailEntry[] = [];
+    if (favoriteModels.length > 0) {
+      entries.push({
+        key: FAVORITES_RAIL_KEY,
+        title: t('Favorites'),
+        initial: '',
+        isVirtual: false,
+        isFavorites: true,
+      });
+    }
     if (selectableVirtualModels.length > 0) {
       entries.push({
         key: VIRTUAL_RAIL_KEY,
@@ -789,7 +989,7 @@ export function ModelPicker({
       }
     }
     return entries;
-  }, [groups, entryInfoByProviderId, selectableVirtualModels, t]);
+  }, [favoriteModels.length, groups, entryInfoByProviderId, selectableVirtualModels, t]);
 
   const railKeys = useMemo(() => railEntries.map((entry) => entry.key), [railEntries]);
   // 用户点过就以点击为准；没点过 / 条目已被删（账号移除、设置页未选模型）时回落到当前模型所属条目。
@@ -813,13 +1013,97 @@ export function ModelPicker({
   const activeAccountKey = activeProvider
     ? usageAccountKeyForProvider(activeProvider, activeAccount)
     : undefined;
-  const railTitle = activeEntry?.isVirtual
-    ? t('Virtual models')
-    : (activeInfo?.vendorLabel ?? activeProvider?.name ?? '');
-  const entryMeta = activeEntry?.isVirtual
-    ? undefined
-    : [activeInfo?.primary, activeInfo?.secondary].filter(Boolean).join(' · ');
+  const railTitle = activeEntry?.isFavorites
+    ? t('Favorites')
+    : activeEntry?.isVirtual
+      ? t('Virtual models')
+      : (activeInfo?.vendorLabel ?? activeProvider?.name ?? '');
+  const entryMeta =
+    activeEntry?.isVirtual || activeEntry?.isFavorites
+      ? undefined
+      : [activeInfo?.primary, activeInfo?.secondary].filter(Boolean).join(' · ');
   const currentModelLabel = currentVirtual?.name ?? current?.label ?? current?.id ?? modelId;
+
+  /** 收藏清单：provider / 模型已被删掉的项解析不出来，直接不画（见 `resolveFavoriteRows`）。 */
+  const favoriteRows = useMemo(
+    () => resolveFavoriteRows(favoriteModels, providers),
+    [favoriteModels, providers]
+  );
+
+  const toggleFavorite = useCallback(
+    (providerId: string, modelId: string) => toggleFavoriteModel({ providerId, modelId }),
+    [toggleFavoriteModel]
+  );
+
+  /** 收藏行右侧的来源标签：跨条目的列表必须能看出这个模型挂在哪个账号 / 网关上。 */
+  const favoriteEntryTag = (row: FavoriteModelRow): string => {
+    const info = entryInfoByProviderId[row.provider.id];
+    // 预设条目的 primary 就是厂商名，去重后再拼，别出现「Magpie · Magpie」
+    const parts = [...new Set([info?.vendorLabel, info?.primary].filter(Boolean))];
+    return parts.join(' · ') || row.provider.name;
+  };
+
+  /**
+   * 重新拉当前条目的模型清单（语义与设置页「刷新模型」一致：`mergeFetchedModels` 会丢弃
+   * 上游已缺席的模型，用户改过的字段不覆盖）。密钥可能是 Main 侧的 `enso-secret:` 引用，
+   * 原样传回即可——Main 的 `toApiConfig` 会按 `[api, baseUrl]` 的绑定 scope 还原明文，
+   * 只要地址没在这中间被改过。
+   */
+  const refreshActiveModels = async () => {
+    if (!activeProvider || refreshingEntry) return;
+    setRefreshingEntry(true);
+    try {
+      const result = await window.electronAPI.providers.listModels({
+        api: activeProvider.api,
+        apiKey: activeProvider.apiKey,
+        baseUrl: activeProvider.baseUrl,
+      });
+      if (!result.ok || result.models.length === 0) {
+        if (!result.ok) console.error('[model-picker] 刷新模型清单失败：', result.error);
+        addToast({
+          type: 'error',
+          title: t('Could not reach the service. Start it, then try again.'),
+        });
+        return;
+      }
+      updateProvider(activeProvider.id, {
+        models: mergeFetchedModels(activeProvider.models, result.models),
+      });
+    } catch (error) {
+      console.error('[model-picker] 刷新模型清单异常：', error);
+      addToast({
+        type: 'error',
+        title: t('Could not reach the service. Start it, then try again.'),
+      });
+    } finally {
+      setRefreshingEntry(false);
+    }
+  };
+
+  /** 某条模型行：行内两个入口（详情 / 收藏）都跟着行一起给，不额外查表 */
+  const renderModelRow = (row: {
+    provider: ModelProvider;
+    model: ModelEntry;
+    meta: ModelMeta | undefined;
+    entryTag?: string;
+    selected: boolean;
+    key: string;
+    onSelect: () => void;
+  }) => (
+    <MenuItem key={row.key} className="group" onClick={row.onSelect}>
+      <ModelRowContent
+        model={row.model}
+        meta={row.meta}
+        entryTag={row.entryTag}
+        selected={row.selected}
+        provider={row.provider}
+        // 来源用条目自己的名字（预设里就是厂商名）：用户改过名的网关，名字才是他要的区分信息
+        sourceLabel={row.provider.name}
+        favorite={isFavorite(row.provider.id, row.model.id)}
+        onToggleFavorite={() => toggleFavorite(row.provider.id, row.model.id)}
+      />
+    </MenuItem>
+  );
 
   return (
     <div ref={wrapperRef} className={cn('min-w-0 max-w-full', triggerClassName && 'w-full')}>
@@ -916,8 +1200,9 @@ export function ModelPicker({
             )}
 
             <div className="flex min-w-0 flex-1 flex-col">
-              <div className="shrink-0 p-2 pb-1">
-                <div className="relative">
+              {/* 搜索框右侧的刷新只管当前条目：拉的是这一条自己的模型清单 */}
+              <div className="flex shrink-0 items-center gap-1 p-2 pb-1">
+                <div className="relative min-w-0 flex-1">
                   <Search
                     className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground/70"
                     aria-hidden
@@ -941,6 +1226,19 @@ export function ModelPicker({
                     </span>
                   )}
                 </div>
+                {canRefreshProviderModels(activeProvider) && (
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="size-8 shrink-0 text-muted-foreground"
+                    disabled={refreshingEntry}
+                    title={t('Refresh models')}
+                    aria-label={t('Refresh models')}
+                    onClick={() => void refreshActiveModels()}
+                  >
+                    <RefreshCw className={cn('size-3.5', refreshingEntry && 'animate-spin')} />
+                  </Button>
+                )}
               </div>
 
               {searching ? (
@@ -949,19 +1247,17 @@ export function ModelPicker({
                   className="min-h-0 flex-1 overflow-y-auto px-1 pb-1"
                 >
                   {virtualItems}
-                  {searchHits.map(({ provider, model, entryTag }) => (
-                    <MenuItem
-                      key={`${provider.id}/${model.id}`}
-                      onClick={() => handleSelectModel(provider.id, model.id)}
-                    >
-                      <ModelRowContent
-                        model={model}
-                        meta={metaByProvider[provider.id]?.[model.id]}
-                        entryTag={entryTag}
-                        selected={provider.id === providerId && model.id === modelId}
-                      />
-                    </MenuItem>
-                  ))}
+                  {searchHits.map(({ provider, model, entryTag }) =>
+                    renderModelRow({
+                      key: `${provider.id}/${model.id}`,
+                      provider,
+                      model,
+                      meta: metaByProvider[provider.id]?.[model.id],
+                      entryTag,
+                      selected: provider.id === providerId && model.id === modelId,
+                      onSelect: () => handleSelectModel(provider.id, model.id),
+                    })
+                  )}
                   {searchHits.length === 0 && virtualItems.length === 0 && (
                     <p className="px-1 py-4 text-center text-[calc(11rem/14)] text-muted-foreground">
                       {t('No models found')}
@@ -973,7 +1269,9 @@ export function ModelPicker({
                   {/* 条目头：厂商名留在左，账号邮箱 / 网关地址跟右——来源信息不丢，但不占一次点击 */}
                   <div className="flex h-7 shrink-0 items-center gap-1.5 px-2">
                     <span className="flex min-w-0 shrink items-center gap-1 text-[calc(11rem/14)] text-muted-foreground">
-                      {activeEntry?.isVirtual ? (
+                      {activeEntry?.isFavorites ? (
+                        <Star className="size-3 shrink-0" fill="currentColor" aria-hidden />
+                      ) : activeEntry?.isVirtual ? (
                         <Shuffle className="size-3 shrink-0" aria-hidden />
                       ) : activeInfo?.isSubscription ? (
                         <BadgeCheck className="size-3 shrink-0" aria-hidden />
@@ -1004,29 +1302,40 @@ export function ModelPicker({
                     data-model-picker="models"
                     className="min-h-0 flex-1 overflow-y-auto px-1 pb-1"
                   >
-                    {activeEntry?.isVirtual
-                      ? virtualItems
-                      : activeModels.map((model) => (
-                          <MenuItem
-                            key={model.id}
-                            onClick={() => handleSelectModel(activeProvider?.id ?? '', model.id)}
-                          >
-                            <ModelRowContent
-                              model={model}
-                              meta={
-                                activeProvider
-                                  ? metaByProvider[activeProvider.id]?.[model.id]
-                                  : undefined
-                              }
-                              selected={activeProvider?.id === providerId && model.id === modelId}
-                            />
-                          </MenuItem>
-                        ))}
-                    {(activeEntry?.isVirtual
-                      ? virtualItems.length === 0
-                      : activeModels.length === 0) && (
+                    {activeEntry?.isFavorites
+                      ? favoriteRows.map((row) =>
+                          renderModelRow({
+                            key: `${row.provider.id}/${row.model.id}`,
+                            provider: row.provider,
+                            model: row.model,
+                            meta: metaByProvider[row.provider.id]?.[row.model.id],
+                            entryTag: favoriteEntryTag(row),
+                            selected: row.provider.id === providerId && row.model.id === modelId,
+                            onSelect: () => handleSelectModel(row.provider.id, row.model.id),
+                          })
+                        )
+                      : activeEntry?.isVirtual
+                        ? virtualItems
+                        : activeProvider &&
+                          activeModels.map((model) =>
+                            renderModelRow({
+                              key: model.id,
+                              provider: activeProvider,
+                              model,
+                              meta: metaByProvider[activeProvider.id]?.[model.id],
+                              selected: activeProvider.id === providerId && model.id === modelId,
+                              onSelect: () => handleSelectModel(activeProvider.id, model.id),
+                            })
+                          )}
+                    {(activeEntry?.isFavorites
+                      ? favoriteRows.length === 0
+                      : activeEntry?.isVirtual
+                        ? virtualItems.length === 0
+                        : activeModels.length === 0) && (
                       <p className="px-1 py-4 text-center text-[calc(11rem/14)] text-muted-foreground">
-                        {t('No models found')}
+                        {activeEntry?.isFavorites
+                          ? t('No favorite models yet')
+                          : t('No models found')}
                       </p>
                     )}
                   </div>
