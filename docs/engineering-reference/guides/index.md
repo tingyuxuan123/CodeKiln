@@ -13,6 +13,7 @@
 | [plugin-market.md](plugin-market.md) | 改插件市场、签名、来源隔离或发布插件 |
 | [relay-web-deploy.md](relay-web-deploy.md) | 部署或排查手机配对中继 / Web 入口 |
 | [releasing.md](releasing.md) | 发版、打包、推送更新与安装验收 |
+| [repo-migration.md](repo-migration.md) | 从 fork 迁到独立仓库、切换个人更新源、旧仓库回退 |
 | [reproducible-review.md](reproducible-review.md) | 需要可复跑证据的代码审查和验收 |
 | [kettu-borrow-plan.md](kettu-borrow-plan.md) | 从 Kettu 借鉴的改造计划、批次与验收口径 |
 

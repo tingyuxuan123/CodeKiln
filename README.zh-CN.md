@@ -14,7 +14,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/tingyuxuan123/EnsoCode/releases"><b>下载</b></a>
+  <a href="https://github.com/tingyuxuan123/CodeKiln/releases"><b>下载</b></a>
   ·
   <a href="#工作台能做什么">功能介绍</a>
   ·
@@ -22,13 +22,13 @@
   ·
   <a href="#本地开发">本地开发</a>
   ·
-  <a href="https://github.com/tingyuxuan123/EnsoCode/issues">问题反馈</a>
+  <a href="https://github.com/tingyuxuan123/CodeKiln/issues">问题反馈</a>
   ·
   <a href="README.md">English</a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/tingyuxuan123/EnsoCode/releases"><img src="https://img.shields.io/github/v/release/tingyuxuan123/EnsoCode?include_prereleases&label=personal%20release" alt="最新个人版本" /></a>
+  <a href="https://github.com/tingyuxuan123/CodeKiln/releases"><img src="https://img.shields.io/github/v/release/tingyuxuan123/CodeKiln?include_prereleases&label=personal%20release" alt="最新个人版本" /></a>
   <img src="https://img.shields.io/badge/build-macOS%20arm64%20%7C%20Windows%20x64-555" alt="构建平台：macOS arm64 与 Windows x64" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-blue" alt="AGPL-3.0 开源许可" /></a>
 </p>
@@ -55,7 +55,7 @@
 
 ## 关于这个版本
 
-本仓库起源于 [J3n5en/EnsoCode](https://github.com/J3n5en/EnsoCode)，现在以「CodeKiln」为名由我独立维护。在原项目基础能力之上，这个版本按自己的使用习惯持续调整界面、交互和开发方向，并使用独立的个人发布通道。**它不是上游官方发行版。**
+本项目起源于 [J3n5en/EnsoCode](https://github.com/J3n5en/EnsoCode)，现在以「CodeKiln」为名在独立仓库中由我维护。在原项目基础能力之上，这个版本按自己的使用习惯持续调整界面、交互和开发方向，并使用独立的个人发布通道。**它不是上游官方发行版。**
 
 产品现名「CodeKiln」，而且这次是完整改名：应用 ID 为 `com.j3n5en.codekiln`、包名 `codekiln`、配对与插件安装协议 `codekiln://`。因为应用 ID 变了，旧版不会自动升级到这一版，需要手动安装一次。
 
@@ -181,7 +181,7 @@ Claude Code 插件在同一个设置页里分区管理，两类插件互不替�
 
 ## 下载与开始使用
 
-**[前往本仓库 Releases →](https://github.com/tingyuxuan123/EnsoCode/releases)**
+**[前往本仓库 Releases →](https://github.com/tingyuxuan123/CodeKiln/releases)**
 
 本仓库发布两条通道：
 
@@ -272,7 +272,7 @@ pnpm typecheck && pnpm lint && pnpm test
 
 ## 反馈与参与
 
-这个版本的问题和建议，请提交到[本仓库 Issues](https://github.com/tingyuxuan123/EnsoCode/issues)。反馈时尽量附上应用版本、操作系统、复现步骤和脱敏日志，不要上传 API Key、配对密钥或私密会话内容。
+这个版本的问题和建议，请提交到[本仓库 Issues](https://github.com/tingyuxuan123/CodeKiln/issues)。反馈时尽量附上应用版本、操作系统、复现步骤和脱敏日志，不要上传 API Key、配对密钥或私密会话内容。
 
 这是一个个人维护的项目，开发节奏和功能取舍以维护者的实际使用需求为主，与上游版本不保证同步。较大的改动建议先开 Issue 讨论，PR 请保持目标单一、范围清晰。
 

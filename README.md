@@ -14,7 +14,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/tingyuxuan123/EnsoCode/releases"><b>Download</b></a>
+  <a href="https://github.com/tingyuxuan123/CodeKiln/releases"><b>Download</b></a>
   ·
   <a href="#what-it-does">Features</a>
   ·
@@ -22,13 +22,13 @@
   ·
   <a href="#development">Development</a>
   ·
-  <a href="https://github.com/tingyuxuan123/EnsoCode/issues">Feedback</a>
+  <a href="https://github.com/tingyuxuan123/CodeKiln/issues">Feedback</a>
   ·
   <a href="README.zh-CN.md">简体中文</a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/tingyuxuan123/EnsoCode/releases"><img src="https://img.shields.io/github/v/release/tingyuxuan123/EnsoCode?include_prereleases&label=personal%20release" alt="Latest personal release" /></a>
+  <a href="https://github.com/tingyuxuan123/CodeKiln/releases"><img src="https://img.shields.io/github/v/release/tingyuxuan123/CodeKiln?include_prereleases&label=personal%20release" alt="Latest personal release" /></a>
   <img src="https://img.shields.io/badge/build-macOS%20arm64%20%7C%20Windows%20x64-555" alt="Builds: macOS arm64 and Windows x64" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-blue" alt="AGPL-3.0 License" /></a>
 </p>
@@ -55,7 +55,7 @@
 
 ## About this version
 
-This repository started as a fork of [J3n5en/EnsoCode](https://github.com/J3n5en/EnsoCode) and is now independently maintained here as CodeKiln. It builds on the original project, with its own interface, development priorities, and personal release channel. It is **not an official upstream distribution**.
+This project started as a fork of [J3n5en/EnsoCode](https://github.com/J3n5en/EnsoCode) and is now independently maintained as CodeKiln in its own repository. It builds on the original project, with its own interface, development priorities, and personal release channel. It is **not an official upstream distribution**.
 
 The product name is now CodeKiln, and this rename is complete rather than cosmetic: the app id is `com.j3n5en.codekiln`, the package name is `codekiln`, and pairing and plugin-install links use `codekiln://`. Because the app id changed, an older build will not auto-update into this one: install it once by hand.
 
@@ -181,7 +181,7 @@ Claude Code plugins are managed separately in the same settings page; the two ki
 
 ## Download and get started
 
-**[Browse this repository’s releases →](https://github.com/tingyuxuan123/EnsoCode/releases)**
+**[Browse this repository’s releases →](https://github.com/tingyuxuan123/CodeKiln/releases)**
 
 Two channels are published from this repository:
 
@@ -272,7 +272,7 @@ Documentation worth reading before a change:
 
 ## Feedback and contributions
 
-Use [Issues in this repository](https://github.com/tingyuxuan123/EnsoCode/issues) for bugs and suggestions about this version. Include the app version, operating system, reproduction steps, and relevant redacted logs. Never post API keys, pairing secrets, or private conversation content.
+Use [Issues in this repository](https://github.com/tingyuxuan123/CodeKiln/issues) for bugs and suggestions about this version. Include the app version, operating system, reproduction steps, and relevant redacted logs. Never post API keys, pairing secrets, or private conversation content.
 
 This is a personally maintained project. Development follows the maintainer’s own usage and priorities; upstream features and releases may differ. For substantial contributions, discuss the scope in an issue first and keep pull requests focused.
 
