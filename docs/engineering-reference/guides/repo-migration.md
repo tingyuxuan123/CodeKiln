@@ -3,6 +3,12 @@
 本指南记录把「`tingyuxuan123/EnsoCode`（上游 fork）」迁到独立仓库时，哪些东西真的会断、
 按什么顺序切、怎么回滚。发版细节仍以 [releasing.md](releasing.md) 为准。
 
+**执行结果（已完成）**：新仓库 `tingyuxuan123/CodeKiln`，首个个人版本 0.3.1 已按本流程发布成功
+（prerelease 公开、`personal-updates` 推进到 0.3.1）。旧仓库降级为本地 remote `frozen`，未推历史 tag。
+个人签名只需要 `LOCAL_SIGNING_CERTIFICATE` / `LOCAL_SIGNING_PASSWORD` 两个 secret，Apple 与 Cloudflare
+那几组只服务正式包和中继部署；p12 只含私钥，公钥取仓库内 `build/personal-signing.pem`，设 secret 前
+先按指纹与公钥摘要确认两者配对，能避免浪费一次带私钥的 CI 构建。
+
 ## 为什么要迁移
 
 - 与上游共同祖先停在 `efdd54eb`（0.2.9）；现在领先 513 个提交、落后 627 个，已不存在整仓合并路径，
