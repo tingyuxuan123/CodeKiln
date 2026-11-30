@@ -90,6 +90,86 @@
     {
       "includes": ["build/**/*.svg"],
       "linter": { "rules": { "a11y": { "noSvgWithoutTitle": "off" } } }
+    },
+    {
+      "includes": ["src/renderer/**", "!src/renderer/**/*.test.ts", "!src/renderer/**/*.test.tsx"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": ["node:*", "electron", "**/src/main/**", "**/main/**"],
+                    "message": "渲染层只通过 preload 出口访问主进程能力：不要 import node:*、electron 或 main 段模块。"
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["src/main/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": ["**/src/renderer/**", "**/renderer/**", "@/**"],
+                    "message": "主进程不能 import 渲染层模块（`@/*` 指向 src/renderer）。"
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["src/shared/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": ["electron", "**/src/main/**", "**/src/renderer/**"],
+                    "message": "共享层要被主进程、preload、渲染层和 PWA 同时加载：不得依赖 electron 或某一进程段的实现。"
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["src/preload/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": ["node:*", "**/src/main/**", "**/src/renderer/**"],
+                    "message": "沙箱 preload 只能 require('electron')；主进程能力走 IPC 通道，渲染层实现不要反向依赖。"
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
     }
   ]
 }

@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { toDesignSdkPath } from '@shared/design/paths';
 import { expect, it } from 'vitest';
+// biome-ignore lint/style/noRestrictedImports: 这条用例验证渲染层 DesignPaths.map 与主进程 checkedPath 的路径口径一致，必须同时引用两侧实现
 import { DesignPaths } from '../../../renderer/features/design/host/paths';
 import { checkedPath } from './security';
 
