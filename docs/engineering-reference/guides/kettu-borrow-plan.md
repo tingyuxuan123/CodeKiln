@@ -137,6 +137,41 @@ plan/ask/approval 卡、消息队列、coworker/subagent、pair 远程、插件�
 - 单测矩阵：5 种悬空类型 ×（有权威回显 / 只有乐观回显 / 无回显）。
 - 真机：跑一个长 turn 中途 `kill` worker，重启后时间线无 `streaming` 遗留、工具卡显示已取消、输入可继续。
 
+**落地记录（已完成）**
+
+盘点后发现真正的问题不是「没有定型函数」，而是**同一次断开有三处各写一份清理清单，已经漂移**：
+
+| 入口 | 位置 | 原清单 |
+|------|------|--------|
+| worker-exited | `reducer.ts` `applyAgentEvent` | 清审批/提问、任务与子代理 running→failed、`lastSeq=0`；**不清**工具输出、工具计时、压缩状态 |
+| targeted 快照回空（worker 已释放） | `index.ts` 的 absentTarget 分支 | 只清 `started`、`status`、`error`、两个 ask 字段、`modelSwitchPending`；审批条、任务胶囊、工具输出、压缩标记全部残留 |
+| 落盘 | `persistSnapshot.ts:persistOne` | 最全的一份，但也因此和前两处不同步 |
+
+于是把「不管因为什么断开都不该残留」的字段收成一份 `src/renderer/stores/sessions/settle.ts`：
+
+- `settledRunFields()`：`spawning`、`modelSwitchPending`、`pendingApprovals`、`pendingAsks`、
+  `pendingCapabilityAsks`、`activeOauthAsk`、`runStartedAt`、`lastOutputAt`、`toolOutputs`、
+  `toolStartedAt`、`toolDeadlineAt`、`designToolActivity`、`compaction`、`abortRequested`、
+  `rewinding`、`restoringFiles`。每次返回新对象，调用点改它不会互相污染。
+- `failRunningWork()`：后台任务与子代理 `running → failed`，保留在界面上（它们是历史），
+  只是不再显示为进行中。
+- **不进这份清单的**：`status` / `error` / 正文 / 草稿（三个入口语义不同：落盘写回 `idle`、
+  正在看的会话要清正文让尾窗重补、无法恢复的会话落 `failed`），以及 `activeMs`
+  （reducer 里先由 `settleTiming` 把 `runStartedAt → now` 并入，再铺清单）。
+- 顺手修掉一个真 bug：`abortRequested` 原本会被写进 `settings.json`，重启后带着上一轮的
+  「用户已中断」标记。
+
+**前置判据**（原计划要求显式化）：快照路径只在「快照里没有这个会话的活绑定」时定型，
+有活绑定的一律先 `continue`；reducer 路径以 `worker-exited` 事件本身为证据。
+
+**测试**：`settle.test.ts` 覆盖字段清单与不可变性；`reducer.test.ts` 新增两条
+（收口在飞工具/计时/审批、任务与子代理标记失败）；`index.test.ts` 新增一条
+（空 partial 快照收回 started 时一并收口）。两条新用例都先确认过：去掉共用清单就会失败。
+
+**未做的相邻项**：时间线对「悬空 toolCall」的判定仍是渲染期启发式
+（`timeline.ts` 里按 `lastTurnIndex` + 缺配对结果推算 `running`/`error`），没有回写 store。
+它不影响本次定型，但若要「工具卡状态以 store 为准」需要另做。
+
 ### P0-3 import 架构守卫
 
 **Kettu 做法**
@@ -167,6 +202,29 @@ plan/ask/approval 卡、消息队列、coworker/subagent、pair 远程、插件�
 
 - 故意在 renderer 里 `import { app } from 'electron'` → lint 失败。
 - 全量 `pnpm lint` 过（存量违规逐条登记为 `// biome-ignore` 并注明原因与清理批次，不静默放宽规则）。
+
+**落地记录（已完成，`biome.json` 的 `overrides`）**
+
+| 作用域 | 禁止 | 说明 |
+|--------|------|------|
+| `src/renderer/**`（不含 `*.test.ts(x)`） | `node:*`、`electron`、`**/main/**` | 渲染层只走 preload 出口 |
+| `src/main/**` | `**/renderer/**`、`@/**`（`@/*` 指向 `src/renderer`） | 主进程不反向依赖界面 |
+| `src/shared/**` | `electron`、`**/src/main/**`、`**/src/renderer/**` | 跨端共享层，但**允许** `node:*` |
+| `src/preload/**` | `node:*`、`**/src/main/**`、`**/src/renderer/**` | 沙箱 preload 只能 `require('electron')` |
+
+两处偏离原计划，都是实测得出的：
+
+- **`src/shared` 不禁 `node:*`**。这个仓库的共享层并不是纯浏览器安全的：
+  `socket-port.ts`、`log/*`、`providers/*`（OAuth 回调服务器、codex 凭据）、`mcpOAuth.ts`、
+  `browser/devtools.ts` 都真用 node 模块。原计划的「只允许 runtime 全局」是 Kettu 的口径，
+  照搬到我们会一次拦住几十处合法用法。
+- **测试文件不受渲染层规则约束**。渲染层的整体违反几乎全在 `*.test.ts(x)`：样式测试用
+  postcss 读 CSS、主题测试读 fixture。真正需要守的是产品代码。
+
+唯一一处存量跨层引用是 `src/main/services/design/windowsDesignPath.test.ts` 直接 import
+渲染层的 `DesignPaths`——它验证的正是渲染层与主进程的路径口径一致，属于**必须存在的契约用例**，
+用带原因的 `biome-ignore` 保留。校验过：往 renderer 塞 `import { app } from 'electron'`、
+`node:fs` 或 `../main/index` 都立刻报错。
 
 ### P0-4 通知与推送文案统一成纯函数
 
