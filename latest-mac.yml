@@ -1,62 +1,50 @@
-version: 0.2.112
+version: 0.3.1
 files:
-  - url: https://github.com/tingyuxuan123/EnsoCode/releases/download/personal-v0.2.112/CodeKiln-0.2.112-arm64-mac.zip
-    sha512: Y7FIqgzB7laX+CspiIQB9NSg0eruDw6tXqRCN9O5cW5yRSRc5+8zIqd/zd5YLuT7YTBt5UMxMUCHZxm/kZc8TQ==
-    size: 191243547
-  - url: https://github.com/tingyuxuan123/EnsoCode/releases/download/personal-v0.2.112/CodeKiln-0.2.112-arm64.dmg
-    sha512: MeEGRe+W6rckRECussYAhd9EiiAzCETeiHtREU1OxjXO6o1SvG6Jpw5WBao/mAJi4BWRBXWhSfz2dZsAq+wfhQ==
-    size: 187263608
-path: https://github.com/tingyuxuan123/EnsoCode/releases/download/personal-v0.2.112/CodeKiln-0.2.112-arm64-mac.zip
-sha512: Y7FIqgzB7laX+CspiIQB9NSg0eruDw6tXqRCN9O5cW5yRSRc5+8zIqd/zd5YLuT7YTBt5UMxMUCHZxm/kZc8TQ==
-releaseDate: 2026-11-27T08:41:30.920Z
-releaseName: CodeKiln 0.2.112 — 个人测试
-releaseNotes: >
-  # CodeKiln 0.2.112
+  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.1/CodeKiln-0.3.1-arm64-mac.zip
+    sha512: RIlL28+bvxMVUZ6q2/dHPhijhRXnwDEPanCgQ8C0a4Y8Yjp7OzsJHMxFvCZOiuwn8uD53Aa7n3zwrzF7puAk2A==
+    size: 191944947
+  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.1/CodeKiln-0.3.1-arm64.dmg
+    sha512: YnC1t4X4WN5lc6f7kgHkkgYDjwHqXgHvJQnusEUWYcJdcgnfctY+rwX/tMeUE5A41YLYsq5EhO37tHDIgCrjaA==
+    size: 187950088
+path: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.1/CodeKiln-0.3.1-arm64-mac.zip
+sha512: RIlL28+bvxMVUZ6q2/dHPhijhRXnwDEPanCgQ8C0a4Y8Yjp7OzsJHMxFvCZOiuwn8uD53Aa7n3zwrzF7puAk2A==
+releaseDate: 2026-11-30T05:25:09.130Z
+releaseName: CodeKiln 0.3.1 — 个人测试
+releaseNotes: |
+  # CodeKiln 0.3.1
 
+  ## 仓库与更新通道
 
-  ## 插件工作区
+  - 项目迁到独立仓库 `tingyuxuan123/CodeKiln`，个人更新源改为新仓库的 `personal-updates` 分支。**这一版必须手动安装一次**：已装版本包内的更新地址在打包时就固定指向旧仓库，它自己不会跳过来。
+  - 应用身份没有变——`appId`、签名证书、数据目录与本地存储键都保持原样，会话、设置、Bot 与记忆都留在原处，已存 API key 不需要重新输入。
+  - 中继二进制的自更新默认仓库一并迁移。GitHub 只对非预发布版本提供 latest，新仓库出现第一个正式版本之前，中继不会自动更新（也不会误下载）。
 
+  ## 模型选择浮层
 
-  - 左侧工作区（如「记忆」）顶部新增项目选择：可选全局、已添加的本地项目和隔离
-  worktree，不必先创建聊天；选项目后默认显示该项目＋全局，下方仍可单独筛选范围。切换只改这一页的查看与编辑范围，不迁移数据、不改变聊天会话。
+  - 收藏：条目行内可点星标，不切换模型；有收藏时浮层顶部多出一条「收藏轨」，跨条目列出收藏的模型并标注来源。收藏按条目与模型引用，顺序即收藏顺序；条目被删时一并清掉，不会留下悬空收藏。
+  - 刷新清单：搜索框右侧可重新拉取当前条目的模型列表。只对 API-key 条目开放——订阅账号的清单由主进程下发，浮层里没有可信的重新拉取入口。上游已下架的模型会被丢弃，手改过的字段保留。
+  - 详情：行内 ⓘ 浮层展示来源、模型 ID、上下文窗口、最大输出、输入模式与推理档位，缺哪项就不显示哪一行。输入模式只作展示，不改变实际图片输入能力。
+  - 修复条目轨底部多出的横向滚动条；Magpie 等「身份就是厂商本身」的条目显示自家标，同厂商多账号与自建网关仍用首字母区分。
 
-  - 有未保存编辑、或切换还在进行时，新增、编辑与发送会被拦下，避免草稿存到另一个项目。
+  ## 断连与会话
 
-  - 项目标识由主进程按已登记记录推导，页面不能指定任意磁盘路径；隔离 worktree 各自独立，不会被合并。
+  - 修复连接断开后界面残留「还在跑」的假象：同一份收尾清单改为共用，审批条、后台任务胶囊、工具输出与压缩标记不再留在界面上继续假装运行，计时也会正常并入。
+  - 中断标记不再被写进设置文件，重启后不会带着上一轮的中断状态。
 
+  ## 审批通知
 
-  ## 插件会话注入
+  - 系统通知改成一句人话，说明要做什么（命令、改文件、写文件、MCP 各自成句），不再只显示工具名加参数；过长内容取首行并截断。
 
+  ## 内置 Pi
 
-  - 修复插件注入「显示成功但消息没到」的问题：消息命令不再携带多余字段，主进程要等到目标会话真实接收才算成功。
-
-  - 空白会话可以直接被插件启动（按会话自己的模型设置），有历史的会话正常恢复；不会塞入占位消息，也不改输入框草稿或当前选中会话。
-
-  - 会话退出、换代或接收超时会明确报错且不自动重发；会话正在压缩时拒绝注入，不会并发开新轮。
-
-
-  ## 记忆插件 1.3.0
-
-
-  - 待办改为未开始 / 进行中 / 已完成三态，列表分组、按状态筛选，进行中排在每轮上下文最前。
-
-  - 待办可放图片：粘贴截图、拖入或选择文件，列表显示缩略图、点开看大图；图片只存本机私有目录，不进上下文包。
-
-  - 待办可直接发到本工作区的会话：带正文、原图和待办 ID，确认接收后标为进行中；Agent 完成后用工具勾选或改写正文，一轮回复结束不会自动算完成。
-
-  - 仅复制指令不再改变待办状态。单次发送最多 4 张 PNG/JPEG/WebP/GIF；超限或格式不支持时整条拒绝并保留原图。
-
-  - 本版申请 `agent.inject` 与 `session.read` 权限，更新时需确认；发到非当前会话还需在 扩展 → 记忆 打开跨会话授权。
-
+  - 将内置 Pi 从 1.5.2 升级到 1.7.0，模型、会话、工具与 MCP 组件同步更新；复检了会话续跑、历史落盘和 OAuth 账号接替，并在隔离环境验证了工具调用与流式回复。
 
   ## 说明
 
-
-  - 记忆插件需要同时更新到 1.3.0 才能使用项目选择与直接发送；只更新应用不会自动升级插件。
-
+  - 个人更新通道上一版是 0.2.112，0.2.113 与 0.2.114 未从更新通道下发，因此这份日志把两版变更一并列出。
+  - 记忆插件 1.3.0 要求 CodeKiln 0.2.112 或更新版本，以匹配项目切换与会话投递接口；更新桌面应用不会自动升级插件。
+  - 另加了颜色字面量与对比度检查、模块分层导入检查，防止之后的界面配色与层边界悄悄回退。
 
   ---
 
-
-  个人测试通道 0.2.112：仅供信任 EnsoCode Local Signing 证书的 Mac arm64
-  使用。不是正式发布（latest），未公证。安装与重启由用户操作。
+  个人测试通道 0.3.1：仅供信任 EnsoCode Local Signing 证书的 Mac arm64 使用。不是正式发布（latest），未公证。安装与重启由用户操作。
