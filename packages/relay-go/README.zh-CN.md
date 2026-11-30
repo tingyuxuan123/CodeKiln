@@ -6,7 +6,7 @@
 
 **自建仍推荐 Cloudflare Worker。** 没有或不想用 CF 时再用本二进制。完整说明见 [`../relay/README.zh-CN.md`](../relay/README.zh-CN.md)。
 
-Linux amd64 / arm64 构建随上游 [GitHub Release](https://github.com/J3n5en/EnsoCode/releases/latest) 发布。
+Linux amd64 / arm64 构建随本仓库 [GitHub Release](https://github.com/tingyuxuan123/CodeKiln/releases/latest) 发布。
 
 ## 运行
 
@@ -53,7 +53,7 @@ GitHub Release 构建（带版本 ldflags）默认开启：启动时检查最新
 
 - `RELAY_AUTO_UPDATE=0` 关闭
 - `RELAY_UPDATE_INTERVAL=6h`
-- `RELAY_UPDATE_REPO` 默认 `J3n5en/EnsoCode`
+- `RELAY_UPDATE_REPO` 默认 `tingyuxuan123/CodeKiln`
 - `RELAY_GITHUB_TOKEN` 可选，提高 GitHub API 限额
 
 ## 从源码构建

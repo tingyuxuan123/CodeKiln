@@ -75,7 +75,7 @@ export async function preparePersonalFeed(artifactDir, outputDir, version, notes
   if (!manifest.files.some((file) => file.url.endsWith('-arm64-mac.zip'))) {
     throw new Error('Personal feed requires an arm64 Mac ZIP');
   }
-  const base = `https://github.com/tingyuxuan123/EnsoCode/releases/download/personal-v${version}/`;
+  const base = `https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v${version}/`;
   const files = manifest.files.map((file) => ({ ...file, url: new URL(file.url, base).href }));
   const zip = files.find((file) => file.url.endsWith('-arm64-mac.zip'));
   const feed = {

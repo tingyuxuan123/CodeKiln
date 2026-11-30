@@ -502,7 +502,7 @@ test('个人安装包只使用独立 generic 更新源，正式 GitHub 更新源
   assert.deepEqual(personal.publish, [
     {
       provider: 'generic',
-      url: 'https://raw.githubusercontent.com/tingyuxuan123/EnsoCode/personal-updates/',
+      url: 'https://raw.githubusercontent.com/tingyuxuan123/CodeKiln/personal-updates/',
       useMultipleRangeRequest: false,
     },
   ]);
@@ -522,7 +522,7 @@ test('打包显示 CodeKiln，系统标识与包名同步改名，安装包名�
   assert.equal(pkg.description, 'CodeKiln - AI 协作工作台');
   assert.equal(pkg.productName, undefined);
   assert.equal(config.extraMetadata?.productName, undefined);
-  assert.equal(config.publish.repo, 'EnsoCode');
+  assert.equal(config.publish.repo, 'CodeKiln');
   assert.equal(config.win.executableName, 'CodeKiln');
   assert.equal(config.nsis.artifactName, `CodeKiln-Setup-\${version}.\${ext}`);
   assert.equal(config.mac.artifactName, `CodeKiln-\${version}-\${arch}-mac.\${ext}`);
@@ -581,7 +581,7 @@ test('个人清单只在安装包校验后生成，使用不可变个人 Release
     await writeFile(path.join(source, arm.files[0].url), data);
     await preparePersonalFeed(source, output, version, notes);
     const feed = parse(await readFile(path.join(output, 'latest-mac.yml'), 'utf8'));
-    const url = `https://github.com/tingyuxuan123/EnsoCode/releases/download/personal-v${version}/${arm.files[0].url}`;
+    const url = `https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v${version}/${arm.files[0].url}`;
     assert.equal(feed.version, version);
     assert.equal(feed.releaseName, `CodeKiln ${version} — 个人测试`);
     assert.equal(feed.files[0].url, url);

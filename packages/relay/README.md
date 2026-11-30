@@ -39,7 +39,7 @@ Pushes to `dev` that touch `packages/relay`, `packages/phone`, or `packages/pair
 
 ## Option 2: Go binary
 
-For a machine without Cloudflare. Binaries are attached to the upstream [GitHub Releases](https://github.com/J3n5en/EnsoCode/releases/latest):
+For a machine without Cloudflare. Binaries are attached to this repository's [GitHub Releases](https://github.com/tingyuxuan123/CodeKiln/releases/latest):
 
 - `enso-relay-linux-amd64` (x86_64)
 - `enso-relay-linux-arm64` (aarch64)

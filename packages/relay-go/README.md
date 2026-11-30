@@ -6,7 +6,7 @@ Single-process relay, **protocol-compatible** with the `packages/relay` Cloudfla
 
 **Recommended self-hosting is still the Cloudflare Worker.** Use this binary when you do not have (or do not want) Cloudflare. Full guide: [`../relay/README.md`](../relay/README.md).
 
-Linux amd64 / arm64 builds are attached to the upstream [GitHub Releases](https://github.com/J3n5en/EnsoCode/releases/latest).
+Linux amd64 / arm64 builds are attached to this repository's [GitHub Releases](https://github.com/tingyuxuan123/CodeKiln/releases/latest).
 
 ## Run
 
@@ -53,7 +53,7 @@ GitHub Release builds (version via ldflags) check for a newer release at startup
 
 - `RELAY_AUTO_UPDATE=0` disables
 - `RELAY_UPDATE_INTERVAL=6h`
-- `RELAY_UPDATE_REPO` defaults to `J3n5en/EnsoCode`
+- `RELAY_UPDATE_REPO` defaults to `tingyuxuan123/CodeKiln`
 - `RELAY_GITHUB_TOKEN` optional, for GitHub API rate limits
 
 ## Build from source

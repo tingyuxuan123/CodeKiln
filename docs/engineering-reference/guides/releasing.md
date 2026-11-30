@@ -29,18 +29,19 @@ CI 结束才判断成功；queued / in_progress / artifact 上传成功都不是
   Mac 包内为 `CodeKiln.app`，二进制为 `Contents/MacOS/CodeKiln`；Windows 为 `CodeKiln.exe`，Linux 启动文件为
   `codekiln`（取自包名）。CI 路径须与 builder 配置同步。
 - CodeKiln 不只改了显示名：`appId` 为 `com.j3n5en.codekiln`、包名 `codekiln`、配对与插件安装协议 `codekiln://`、Android
-  `applicationId` 与包路径 `io.github.tingyuxuan123.codekiln` 都已换名。**没有改变**的是 GitHub 仓库
-  `EnsoCode`、个人更新源地址、签名证书（指纹与名称）、插件 API 命名空间（`enso-plugin.d.ts` / `Enso*` 类型）、
-  桌面数据目录（`appData/enso-code`，dev 为 `appData/enso-code-dev`）、本地存储键与若干加密上下文常量。
+  `applicationId` 与包路径 `io.github.tingyuxuan123.codekiln` 都已换名；仓库与个人更新源也已迁到独立仓库
+  `tingyuxuan123/CodeKiln`（见 [repo-migration.md](repo-migration.md)）。**没有改变**的是签名证书（指纹与名称）、
+  插件 API 命名空间（`enso-plugin.d.ts` / `Enso*` 类型）、桌面数据目录（`appData/enso-code`，dev 为
+  `appData/enso-code-dev`）、本地存储键与若干加密上下文常量。
 - 因为 `appId` 与包名都变了，旧版 `Collabra.app` 不会自动升级到 CodeKiln：老用户必须手动安装一次，
   之后才会走新清单自动更新。macOS `safeStorage` 的钥匙串条目按包名建立，改名后已存的 API key 需要重新输入；
   会话、设置、Bot 与记忆仍留在原数据目录，不执行搬迁。
 - 已在使用的第三方插件安装链接（`enso://install-plugin?…`）改名后失效，需改用新的 `codekiln://` 链接。
 - `package.json` 是版本权威；个人 tag 为 `personal-v<version>`，正式 tag 为 `v<version>`。
 - 版本必须大于已安装和已公开版本。不要移动已有 tag；失败需要改代码时用新版本。
-- 本仓库个人源：`tingyuxuan123/EnsoCode` 的 `personal-updates` 分支。
+- 本仓库个人源：`tingyuxuan123/CodeKiln` 的 `personal-updates` 分支。
 - 个人包使用 `electron-builder.personal.yml` 的 generic 更新源：
-  `https://raw.githubusercontent.com/tingyuxuan123/EnsoCode/personal-updates/`。
+  `https://raw.githubusercontent.com/tingyuxuan123/CodeKiln/personal-updates/`。
 - 正式包仍使用 GitHub latest；个人流程绝不改变正式 latest，不为个人 URL 放宽正式清单校验。
 - 旧正式包不会自动切到个人源；仅首次迁移需要用户手动安装一次同证书个人包。
 - 新个人发布必须在同一 tag 提交中提供 `release-notes/<version>.md`。首行严格为
@@ -112,7 +113,7 @@ git status --short
 git branch --show-current
 git remote -v
 gh auth status
-gh release list --repo tingyuxuan123/EnsoCode --limit 8
+gh release list --repo tingyuxuan123/CodeKiln --limit 8
 ```
 
 核对安装版版本与个人源，但不读取/导出本机私钥，不因本机有证书就走本地打包。
@@ -136,11 +137,11 @@ git push origin "$TAG"
 ### 3. 观察 CI，不重复打包或反复触发
 
 ```bash
-gh run list --repo tingyuxuan123/EnsoCode --workflow build-personal-mac.yml --limit 5
+gh run list --repo tingyuxuan123/CodeKiln --workflow build-personal-mac.yml --limit 5
 # 核对 tag、SHA、run id 后查看；耗时任务使用一个有界等待，不反复轮询。
-gh run view <run-id> --repo tingyuxuan123/EnsoCode
-gh run view <run-id> --repo tingyuxuan123/EnsoCode --log-failed  # 仅失败时
-gh release view "$TAG" --repo tingyuxuan123/EnsoCode --json isDraft,isPrerelease,assets,url
+gh run view <run-id> --repo tingyuxuan123/CodeKiln
+gh run view <run-id> --repo tingyuxuan123/CodeKiln --log-failed  # 仅失败时
+gh release view "$TAG" --repo tingyuxuan123/CodeKiln --json isDraft,isPrerelease,assets,url
 ```
 
 Actions 首次启用不会补跑旧 tag 事件；确认没有重复任务后可从 Actions 重跑失败任务。
@@ -173,7 +174,7 @@ HTML 产物名带 `../`，导致 `vite:build-html` 失败。回归见 `scripts/p
 git push origin HEAD:main
 git tag -a "windows-v$VERSION" -m "CodeKiln $VERSION Windows x64"
 git push origin "windows-v$VERSION"
-gh run list --repo tingyuxuan123/EnsoCode --workflow build-windows.yml --limit 5
+gh run list --repo tingyuxuan123/CodeKiln --workflow build-windows.yml --limit 5
 ```
 
 ### 多平台正式构建

@@ -22,7 +22,7 @@ import (
 
 const (
 	checksumsName         = "enso-relay-checksums.txt"
-	defaultUpdateRepo     = "tingyuxuan123/EnsoCode"
+	defaultUpdateRepo     = "tingyuxuan123/CodeKiln"
 	defaultUpdateAPI      = "https://api.github.com"
 	defaultUpdateInterval = 4 * time.Hour
 	minUpdateInterval     = time.Minute

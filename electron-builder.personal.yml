@@ -5,5 +5,5 @@ extends: ./electron-builder.yml
 extraResources: []
 publish:
   - provider: generic
-    url: https://raw.githubusercontent.com/tingyuxuan123/EnsoCode/personal-updates/
+    url: https://raw.githubusercontent.com/tingyuxuan123/CodeKiln/personal-updates/
     useMultipleRangeRequest: false
