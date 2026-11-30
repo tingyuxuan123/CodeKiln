@@ -251,6 +251,27 @@ plan/ask/approval 卡、消息队列、coworker/subagent、pair 远程、插件�
 - 单测按 `toolKind` × 有无 `location` 的矩阵断言 `{ key, params }`；
 - 真机三类通知（执行命令 / 改文件 / 提问）文案正确、项目内路径为相对路径；桌面通知与手机推送一致。
 
+**落地记录（已完成，但口径缩小了一半）**
+
+动手前先核对了两个调用点，发现原计划的前提有一半不成立：
+
+1. **`pushNotifier` 的正文刻意不含内容**——载荷只放通用文案 + sessionId，
+   因为推送途经 Apple/Google 服务器（见该文件顶部注释）。所以「桌面通知与手机推送共用同一文案」
+   是错的目标，不该统一。
+2. `notifications.ts` 里 `TEXTS` 的内联是**必须**的：main 段 import `@shared/i18n`
+   会让 rollup 把 `index.js` 打成 0 字节空产物。所以纯函数只能产出 `{ key, params }`。
+
+于是只做真正有收益的一半：`src/shared/approvalNotice.ts`。
+
+- `approvalNotice({ kind, tool, summary })` → `{ key: 'approval-run' | 'approval-edit' |
+  'approval-write' | 'approval-mcp', params: { detail } }`，按 `kind` 说「它想做什么」。
+- `detail` 只取首行（多行脚本不撑爆通知）、压平空白、80 字截断补省略号、
+  空内容退化到工具名——不留空通知。
+- 桌面通知文案从 `bash · git push origin main` 变成 `想运行 git push origin main`；
+  MCP 审批点名具体工具，否则用户不知道批的是什么。
+- **没做**的：项目内路径转相对路径。`ApprovalRequestInfo` 里只有 worker 提取的写目标，
+  没有项目根；要做得在 main 侧再查一次会话 cwd，为一个通知文案加一条跨层查询不值。
+
 ---
 
 ## P1：界面收敛
