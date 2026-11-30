@@ -20,6 +20,7 @@ import {
   shouldApplyDispatchMainEvent,
 } from '@shared/types/agent';
 import { extractRewindDraft } from './conversationRewind';
+import { failRunningWork, settledRunFields } from './settle';
 import { extractEdits, extractWriteContent } from './timeline';
 
 /**
@@ -362,18 +363,14 @@ export function applyAgentEvent(
   if (event.type === 'worker-exited') {
     return {
       ...settleTiming(state, now),
+      // 与「快照回空」「落盘」共用同一份清理清单，避免三处各清一半。
+      ...settledRunFields(),
       // worker 重建后会话 seq 从 0 重计，保留旧 lastSeq 会把新会话的所有事件当重复丢掉
       lastSeq: 0,
       status: 'failed',
       error: 'agent worker exited',
-      pendingApprovals: [],
-      pendingAsks: [],
-      backgroundTasks: state.backgroundTasks.map((task) =>
-        task.status === 'running' ? { ...task, status: 'failed' as const } : task
-      ),
-      subagents: state.subagents.map((agent) =>
-        agent.status === 'running' ? { ...agent, status: 'failed' as const } : agent
-      ),
+      backgroundTasks: failRunningWork(state.backgroundTasks),
+      subagents: failRunningWork(state.subagents),
     };
   }
 

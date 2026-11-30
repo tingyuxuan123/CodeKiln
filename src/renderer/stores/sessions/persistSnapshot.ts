@@ -1,4 +1,5 @@
 import type { Conversation } from './index';
+import { settledRunFields } from './settle';
 
 type PersistableConversation = {
   messages: { timestamp?: number }[];
@@ -24,21 +25,10 @@ function persistOne(conversation: PersistableConversation): PersistableConversat
     dispatchMainEvents: _dispatchMainEvents,
     generation: _generation,
     lastSeq: _lastSeq,
-    spawning: _spawning,
     error: _error,
     spawnRejection: _spawnRejection,
     started: _started,
     status: _status,
-    runStartedAt: _runStartedAt,
-    lastOutputAt: _lastOutputAt,
-    toolOutputs: _toolOutputs,
-    designToolActivity: _designToolActivity,
-    toolStartedAt: _toolStartedAt,
-    toolDeadlineAt: _toolDeadlineAt,
-    pendingApprovals: _pendingApprovals,
-    pendingAsks: _pendingAsks,
-    pendingCapabilityAsks: _pendingCapabilityAsks,
-    activeOauthAsk: _activeOauthAsk,
     historyOnly: _historyOnly,
     historyLoadAttempted: _historyLoadAttempted,
     historyLoading: _historyLoading,
@@ -53,12 +43,7 @@ function persistOne(conversation: PersistableConversation): PersistableConversat
     prefillAgentTypeKey: _prefillAgentTypeKey,
     worktreeMissing: _worktreeMissing,
     workspaceMigrating: _workspaceMigrating,
-    abortRequested: _abortRequested,
-    compaction: _compaction,
     compactionError: _compactionError,
-    modelSwitchPending: _modelSwitchPending,
-    rewinding: _rewinding,
-    restoringFiles: _restoringFiles,
     // 标题总结的运行态：在飞 Map 随重启作废，失败与摘要都不值得跨重启保留
     titleSummaryPending: _titleSummaryPending,
     titleSummaryError: _titleSummaryError,
@@ -67,6 +52,8 @@ function persistOne(conversation: PersistableConversation): PersistableConversat
   } = conversation;
   return {
     ...kept,
+    // 与 worker-exited、快照回空共用同一份运行态清理清单。
+    ...settledRunFields(),
     lastActiveAt:
       conversation.messages.at(-1)?.timestamp ??
       conversation.lastActiveAt ??
@@ -97,18 +84,12 @@ function persistOne(conversation: PersistableConversation): PersistableConversat
     historyLoadAttempted: undefined,
     historyLoading: undefined,
     reloading: undefined,
-    backgroundTasks: [],
-    subagents: [],
     activeTabId: undefined,
     draftText: undefined,
     prefillAgentTypeKey: undefined,
     worktreeMissing: undefined,
     workspaceMigrating: undefined,
-    abortRequested: undefined,
-    compaction: undefined,
     compactionError: undefined,
-    rewinding: undefined,
-    restoringFiles: undefined,
     titleSummaryPending: undefined,
     titleSummaryError: undefined,
     lastTurnDigest: undefined,

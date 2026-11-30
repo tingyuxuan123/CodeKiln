@@ -130,6 +130,7 @@ import {
   upsertOutOfRange,
 } from './reducer';
 import { applyConversationReload } from './reload';
+import { failRunningWork, settledRunFields } from './settle';
 import { isPairViewed, nextUnread } from './unread';
 import {
   DIRTY_MAIN_TREE,
@@ -1252,15 +1253,23 @@ export const useSessionsStore = create<SessionsState>()(
                 !conversation.spawning &&
                 (conversation.started || Boolean(conversation.sessionFile));
               if (!absentTarget && (partial || !conversation.started)) continue;
+              // 前置判据：走到这里意味着「快照里没有这个会话的活绑定」——targeted 快照回空
+              // （worker 已释放）或全量快照未列出它。有活绑定的一律在上面 continue，
+              // 所以这里定型不会把正在跑的任务判死。
+              // 收口运行态：审批条、任务胶囊、工具输出、压缩标记都不能继续假装在跑；
+              // 仍在跑的工作标记为失败但保留在界面上。
+              const settled = {
+                ...settledRunFields(),
+                backgroundTasks: failRunningWork(conversation.backgroundTasks),
+                subagents: failRunningWork(conversation.subagents),
+              };
               conversations[id] = conversation.sessionFile
                 ? {
                     ...conversation,
+                    ...settled,
                     started: false,
                     status: 'idle',
                     error: undefined,
-                    pendingCapabilityAsks: [],
-                    activeOauthAsk: undefined,
-                    modelSwitchPending: undefined,
                     // 只有渲染层原以为 worker 还持有（started）时本地正文才可能掉队；
                     // 浏览态（尾窗上屏、started=false）的正文是 jsonl 来的，不动
                     ...(absentTarget &&
@@ -1282,11 +1291,9 @@ export const useSessionsStore = create<SessionsState>()(
                   }
                 : {
                     ...conversation,
+                    ...settled,
                     status: 'failed',
                     error: 'Session ended — history not restored',
-                    pendingCapabilityAsks: [],
-                    activeOauthAsk: undefined,
-                    modelSwitchPending: undefined,
                   };
             }
             return { conversations };

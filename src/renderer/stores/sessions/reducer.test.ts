@@ -1177,6 +1177,48 @@ describe('applyAgentEvent', () => {
     expect(next.status).toBe('failed');
   });
 
+  it('worker-exited 收口所有在飞运行态，不留半截工具与假的压缩中', () => {
+    const running: SessionProjection = {
+      ...base,
+      status: 'running',
+      runStartedAt: Date.now() - 5_000,
+      lastOutputAt: Date.now() - 1_000,
+      toolOutputs: { call1: 'partial output' },
+      toolStartedAt: { call1: Date.now() - 4_000 },
+      toolDeadlineAt: { call1: Date.now() + 60_000 },
+      designToolActivity: {
+        call2: { name: 'vetd_edit', status: 'running' } as never,
+      },
+      pendingApprovals: [{ id: 'approval-1' } as never],
+      pendingAsks: [{ id: 'ask-1' } as never],
+    };
+    const next = applyAgentEvent(running, 's1', { type: 'worker-exited' });
+    expect(next.toolOutputs).toEqual({});
+    expect(next.toolStartedAt).toEqual({});
+    expect(next.toolDeadlineAt).toEqual({});
+    expect(next.designToolActivity).toBeUndefined();
+    expect(next.runStartedAt).toBeUndefined();
+    expect(next.lastOutputAt).toBeUndefined();
+    expect(next.pendingApprovals).toEqual([]);
+    expect(next.pendingAsks).toEqual([]);
+    // 计时仍要结算进 activeMs，不能只清空。
+    expect(next.activeMs).toBeGreaterThanOrEqual(5_000);
+  });
+
+  it('worker-exited 把仍在跑的任务与子代理标记失败而不是继续转圈', () => {
+    const running: SessionProjection = {
+      ...base,
+      backgroundTasks: [
+        { id: 'task-1', status: 'running' } as never,
+        { id: 'task-2', status: 'done' } as never,
+      ],
+      subagents: [{ id: 'sg-1', status: 'running' } as never],
+    };
+    const next = applyAgentEvent(running, 's1', { type: 'worker-exited' });
+    expect(next.backgroundTasks.map((task) => task.status)).toEqual(['failed', 'done']);
+    expect(next.subagents.map((agent) => agent.status)).toEqual(['failed']);
+  });
+
   it('applies only increasing Main seq for one exact dispatch/child and never reopens terminal', () => {
     const child = {
       sessionId: 's1',

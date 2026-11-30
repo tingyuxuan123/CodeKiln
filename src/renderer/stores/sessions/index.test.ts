@@ -4360,6 +4360,45 @@ describe('parent history tail hydrate', () => {
     expect(readParentHistoryTail).toHaveBeenCalledWith('gone');
   });
 
+  it('空 partial snapshot 收回 started 时一并收口运行态，不留假审批与假任务', () => {
+    sessionsModule.useSessionsStore.setState((state) => ({
+      conversations: {
+        ...state.conversations,
+        released: {
+          ...state.conversations.parent,
+          id: 'released',
+          parentId: undefined,
+          activeTabId: undefined,
+          started: true,
+          spawning: false,
+          status: 'running',
+          sessionFile: '/tmp/released.jsonl',
+          messages: [{ role: 'assistant', content: [{ type: 'text', text: '前半' }] }],
+          pendingApprovals: [{ id: 'approval-1' } as never],
+          pendingAsks: [{ id: 'ask-1' } as never],
+          toolOutputs: { call1: '半截输出' },
+          toolDeadlineAt: { call1: Date.now() + 60_000 },
+          compaction: { startedAt: Date.now() } as never,
+          backgroundTasks: [{ id: 'task-1', status: 'running' } as never],
+          subagents: [{ id: 'sg-1', status: 'running' } as never],
+        },
+      },
+      order: ['parent', 'released'],
+      activeId: 'parent',
+    }));
+    onAgentEvent?.({ type: 'snapshot', partial: true, sessionId: 'released', sessions: [] });
+    const released = sessionsModule.useSessionsStore.getState().conversations.released;
+    expect(released.started).toBe(false);
+    expect(released.pendingApprovals).toEqual([]);
+    expect(released.pendingAsks).toEqual([]);
+    expect(released.toolOutputs).toEqual({});
+    expect(released.toolDeadlineAt).toEqual({});
+    expect(released.compaction).toBeUndefined();
+    // 历史保留，但仍在跑的工作显示为失败
+    expect(released.backgroundTasks?.map((task) => task.status)).toEqual(['failed']);
+    expect(released.subagents?.map((agent) => agent.status)).toEqual(['failed']);
+  });
+
   it('空 snapshot 清掉已尝试过的正文后仍会再读历史', async () => {
     sessionsModule.useSessionsStore.setState((state) => ({
       conversations: {
