@@ -1,0 +1,21 @@
+@import "@fontsource-variable/space-grotesk";
+@import "@fontsource-variable/jetbrains-mono";
+
+/* Modern-minimal / austere. Cool ink anchor (250), near-white ground,
+ * one accent used at most once. */
+@theme {
+	--color-surface: oklch(99% 0.002 250);
+	--color-surface-raised: oklch(97% 0.004 250);
+	--color-surface-foreground: oklch(21% 0.015 258);
+	--color-muted: oklch(52% 0.012 257);
+	--color-border: oklch(91% 0.005 250);
+	--color-primary: oklch(21% 0.015 258);
+	--color-primary-foreground: oklch(99% 0.002 250);
+	--color-accent: oklch(52% 0.19 256);
+	--color-danger: oklch(56% 0.2 27);
+	--radius-card: 6px;
+
+	--font-display: "Space Grotesk Variable", "PingFang SC", "Microsoft YaHei", sans-serif;
+	--font-sans: "Space Grotesk Variable", "PingFang SC", "Microsoft YaHei", sans-serif;
+	--font-mono: "JetBrains Mono Variable", ui-monospace, monospace;
+}

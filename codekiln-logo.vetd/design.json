@@ -1,0 +1,44 @@
+{
+	"version": 1,
+	"type": "vetta-design",
+	"canvas": {
+		"zoom": 0.8875887615011727,
+		"x": -1058.6025614712642,
+		"y": -222.39998998456997
+	},
+	"frames": [
+		{
+			"id": "index",
+			"file": "frames/index.tsx",
+			"x": 0,
+			"y": 0,
+			"width": 1080,
+			"height": 1440,
+			"title": "标识 · 主形态",
+			"meta": {
+				"width": 1080,
+				"height": 1440,
+				"title": "标识 · 主形态"
+			}
+		},
+		{
+			"id": "sizes",
+			"file": "frames/sizes.tsx",
+			"x": 1160,
+			"y": 0,
+			"width": 1080,
+			"height": 1440,
+			"title": "尺寸",
+			"meta": {
+				"width": 1080,
+				"height": 1440,
+				"title": "尺寸"
+			}
+		}
+	],
+	"defaultFrameSize": {
+		"width": 1080,
+		"height": 1440
+	},
+	"interactionMode": "other"
+}
