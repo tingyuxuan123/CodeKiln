@@ -847,6 +847,45 @@ describe('模型列表与条目轨', () => {
     expect(html).toContain('Chosen model');
   });
 
+  it('条目轨图标位：声明了厂商的条目画厂商标，认不出的仍用首字母', () => {
+    const magpie: ModelProvider = {
+      ...providers[0],
+      id: 'magpie',
+      name: 'Magpie',
+      catalogId: 'magpie',
+      baseUrl: 'http://127.0.0.1:3425/v1',
+      models: [{ id: 'auto/deepseek-v4.1-flash', label: 'Magpie Flash' }],
+    };
+    const html = renderToStaticMarkup(
+      createElement(ModelPicker, {
+        ...commonProps,
+        providers: [providers[0], magpie],
+        providerId: 'magpie',
+        modelId: 'auto/deepseek-v4.1-flash',
+      })
+    );
+    // 单色厂商标走 mask 染色，不是 <img>，也不是首字母
+    expect(html).toContain('mask-image');
+    // 没声明厂商的那条（用户自建网关）仍用首字母
+    expect(html).toContain('>A</span>');
+  });
+
+  it('条目轨不留横向留白：w-11 去掉边框装不下 size-9 头像，横向留白会挤出一条横向滚动条', () => {
+    const gateway: ModelProvider = {
+      ...providers[0],
+      id: 'gateway',
+      name: 'magpie',
+      models: [{ id: 'auto/gpt-6.2-sol', label: 'Gateway Sol' }],
+    };
+    const html = renderToStaticMarkup(
+      createElement(ModelPicker, { ...commonProps, providers: [providers[0], gateway] })
+    );
+    const railClass = /data-model-picker="rail"[^>]*class="([^"]*)"/.exec(html)?.[1] ?? '';
+    expect(railClass).not.toMatch(/(^|\s)(p|px)-1(\s|$)/);
+    expect(railClass).toContain('overflow-x-hidden');
+    expect(railClass).toContain('py-1');
+  });
+
   it('收藏：有收藏才出现收藏轨，收藏行带星标且不切换模型', () => {
     const gateway: ModelProvider = {
       ...providers[0],

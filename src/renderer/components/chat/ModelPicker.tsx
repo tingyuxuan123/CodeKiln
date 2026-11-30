@@ -31,6 +31,8 @@ import {
 } from 'lucide-react';
 import { type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { providerDisplayName } from '@/components/settings/chatgptPool';
+import { ProviderMarkLogo } from '@/components/settings/ProviderMark';
+import type { ProviderLogo } from '@/components/settings/providerLogos';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from '@/components/ui/menu';
@@ -48,6 +50,7 @@ import {
   FAVORITES_RAIL_KEY,
   pickRailKey,
   providerRailKey,
+  railLogoOf,
   showsPickerRail,
   VIRTUAL_RAIL_KEY,
 } from './modelPickerRail';
@@ -515,13 +518,16 @@ function entryLabelOf(
 
 /**
  * 条目轨上的一个入口：订阅账号 / API-key 网关 / 虚拟模型。
- * 图标位：收藏画星标、虚拟模型画清单图标，其余放条目首字母，重名靠 title 区分。
+ * 图标位：收藏画星标，虚拟模型画清单图标，身份就是厂商本身的条目画厂商标，其余放条目首字母——
+ * 同厂商多账号/多网关只靠首字母区分，重名再靠 title 兜底。
  */
 interface RailEntry {
   key: string;
   providerId?: string;
   title: string;
   initial: string;
+  /** 厂商标；`null` 表示继续用 `initial`（见 `railLogoOf`） */
+  logo: ProviderLogo | null;
   isVirtual: boolean;
   /** 「收藏」入口：跨条目的模型合集，点开列收藏清单 */
   isFavorites?: boolean;
@@ -564,6 +570,8 @@ function RailItem({
         <Star className="size-4" fill="currentColor" aria-hidden />
       ) : entry.isVirtual ? (
         <Shuffle className="size-4" />
+      ) : entry.logo ? (
+        <ProviderMarkLogo logo={entry.logo} className="size-4" />
       ) : (
         <span className="leading-none">{entry.initial}</span>
       )}
@@ -963,6 +971,7 @@ export function ModelPicker({
         key: FAVORITES_RAIL_KEY,
         title: t('Favorites'),
         initial: '',
+        logo: null,
         isVirtual: false,
         isFavorites: true,
       });
@@ -972,6 +981,7 @@ export function ModelPicker({
         key: VIRTUAL_RAIL_KEY,
         title: t('Virtual models'),
         initial: '',
+        logo: null,
         isVirtual: true,
       });
     }
@@ -984,6 +994,7 @@ export function ModelPicker({
           providerId: provider.id,
           title: [info?.vendorLabel, primary].filter(Boolean).join(' · '),
           initial: railInitial(primary),
+          logo: railLogoOf(provider, group.vendorId),
           isVirtual: false,
         });
       }
@@ -1186,7 +1197,14 @@ export function ModelPicker({
             {showsPickerRail(railKeys) && (
               <div
                 data-model-picker="rail"
-                className="flex w-11 shrink-0 flex-col items-center gap-1 overflow-y-auto border-r border-border/60 bg-muted/40 p-1"
+                /*
+                 * 纵向留白只走 py：`w-11` 扣掉 1px 右边框后几乎正好等于 `size-9` 的条目，
+                 * 再叠 px-1 的横向留白，条目就比内容盒宽出 1px。`overflow-y-auto` 会把
+                 * overflow-x 算成 auto，这 1px 就变成轨道底部一条横向滚动条（本仓库滚动条
+                 * 是固定 5px 的经典条，不是浮层条，一定会被看见）。去掉横向留白后仍有余量
+                 * （出现 5px 纵向滚动条时也不挤），头像靠 items-center 自然居中。
+                 */
+                className="flex w-11 shrink-0 flex-col items-center gap-1 overflow-y-auto overflow-x-hidden border-r border-border/60 bg-muted/40 py-1"
               >
                 {railEntries.map((entry) => (
                   <RailItem
