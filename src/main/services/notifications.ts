@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { approvalNotice } from '@shared/approvalNotice';
 import { shouldMuteCoworkerCompletionNotification } from '@shared/coworkerNotification';
 import { IPC_CHANNELS } from '@shared/types';
 import type { RendererAgentEvent } from '@shared/types/agent';
@@ -20,6 +21,10 @@ const TEXTS = {
   zh: {
     ask: '等你回答',
     approval: '需要审批',
+    'approval-run': '想运行',
+    'approval-edit': '想改文件',
+    'approval-write': '想写文件',
+    'approval-mcp': '想调用',
     turnDone: '回复完成',
     turnDoneBody: 'agent 已完成,等你查看。',
     failed: '会话失败',
@@ -27,6 +32,10 @@ const TEXTS = {
   en: {
     ask: 'Question for you',
     approval: 'Approval required',
+    'approval-run': 'Wants to run',
+    'approval-edit': 'Wants to edit',
+    'approval-write': 'Wants to write',
+    'approval-mcp': 'Wants to call',
     turnDone: 'Turn completed',
     turnDoneBody: 'The agent finished and is waiting for you.',
     failed: 'Session failed',
@@ -118,13 +127,12 @@ export function maybeNotify(event: RendererAgentEvent): void {
       // agent 在等答复才能继续,不提醒会静默卡住整个会话
       notify(event.identity.sessionId, t.ask, event.ask.question.slice(0, 100));
       return;
-    case 'approval-request':
-      notify(
-        event.identity.sessionId,
-        t.approval,
-        `${event.request.tool} · ${event.request.summary.slice(0, 80)}`
-      );
+    case 'approval-request': {
+      // 「它想做什么」而不是工具名加参数：通知被瞥一眼时就能决定要不要回去看
+      const notice = approvalNotice(event.request);
+      notify(event.identity.sessionId, t.approval, `${t[notice.key]} ${notice.params.detail}`);
       return;
+    }
     case 'turn-completed':
       notify(event.identity.sessionId, t.turnDone, t.turnDoneBody);
       return;

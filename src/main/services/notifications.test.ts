@@ -349,6 +349,40 @@ describe('session approval notifications', () => {
     expect(notifications).toHaveLength(2);
   });
 
+  it('审批通知说清它想做什么，而不是工具名加参数', async () => {
+    await emit(request());
+    expect(notifications[0]).toEqual({ title: '需要审批', body: '想运行 ls' });
+  });
+
+  it('改文件的审批按文件类动作描述，多行命令只取首行', async () => {
+    await emit({
+      type: 'approval-request',
+      identity,
+      seq: 1,
+      request: {
+        requestId: 'apr-edit',
+        tool: 'edit',
+        kind: 'file-edit',
+        summary: 'src/renderer/App.tsx',
+      },
+    } as unknown as RendererAgentEvent);
+    await emit({
+      type: 'approval-request',
+      identity,
+      seq: 2,
+      request: {
+        requestId: 'apr-multi',
+        tool: 'bash',
+        kind: 'command',
+        summary: 'npm test\nnpm run build',
+      },
+    } as unknown as RendererAgentEvent);
+    expect(notifications.map((entry) => entry.body)).toEqual([
+      '想改文件 src/renderer/App.tsx',
+      '想运行 npm test',
+    ]);
+  });
+
   it('重复人工状态事件只提醒一次', async () => {
     await emit(request());
     await emit(request(undefined, 2));
