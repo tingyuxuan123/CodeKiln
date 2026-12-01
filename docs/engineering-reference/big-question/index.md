@@ -9,6 +9,7 @@
 | [traffic-lights.md](traffic-lights.md) | macOS 红绿灯遮标题 / 弹窗后位置偏移 |
 | [ui-component-classname.md](ui-component-classname.md) | 输入框左侧一大片留白、图标不见了 |
 | [dialog-layering.md](dialog-layering.md) | 弹窗内的下拉点开没反应 |
+| [plugin-modal-over-host-dialog.md](plugin-modal-over-host-dialog.md) | 设计体系「应用」后整个应用像卡死：确认框被宫格盖住，全屏透明壳吃掉所有点击（无 CPU 自旋） |
 | [browser-devtools-close-layout.md](browser-devtools-close-layout.md) | 关闭 DevTools 后网页下方留白、更多菜单被原生网页盖住 |
 | [wps-editor-static-path.md](wps-editor-static-path.md) | WPS 国际分享表白屏、看似刷新；重复静态路径 404，不能直接归因于 UA 或语言 |
 | [wps-canvas-cell-input.md](wps-canvas-cell-input.md) | 金山画布输入框value恒空、透明代理无ref、选区只显示起始格；必须复制读取并原生输入 |
