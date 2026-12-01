@@ -1,0 +1,37 @@
+---
+description: "Windows x64 专属发布通道（windows-v* tag）的通道边界、三道 CI 门、Latest 防倒退与 404 carve-out，以及未做实机安装验收的口径。"
+kind: guide
+code:
+  paths:
+    - .github/workflows/build-windows.yml
+    - scripts/release.test.mjs
+    - docs/engineering-reference/guides/releasing.md
+---
+
+# Windows x64 发布通道
+
+**通道独立。** `windows-v<version>` 不匹配 `personal-v*` 或正式 `v*`，只跑
+`.github/workflows/build-windows.yml`，不构建 Mac/Linux/中继，也不推进 `personal-updates`。
+个人版发布不动 Latest；Windows 发布把 Latest 指向自己，这是两条通道最容易混淆的后果。
+
+**授权。** 只有用户明确要 Windows 版时才推 windows tag。CI 验收通过即自动公开为非
+prerelease 并设为 Latest（长期授权），不设人工安装前置。
+
+**三道门。**
+
+1. `build-app`（ubuntu）：tag 必须是 main 祖先、与 `package.json` 版本一致、且无同名已公开版本；跑 `pnpm release:check` 与 `pnpm build`。
+2. `build-windows`（windows-2022）：x64 NSIS 打包，冒烟原生依赖与内置设计引擎，`scripts/release.mjs verify` 核对资产清单。
+3. `publish-windows`（串行 group）：防倒退门 → 上传草稿 → 重下草稿比对 `SHA256SUMS` → 公开 → 无凭据下载再校验 → `gh release edit --latest=true` → 断言 `releases/latest` 指向本 tag。
+
+任一环失败即止；已公开资产不可覆盖，修复只能发新版本。
+
+**防倒退与 404 carve-out。** 只允许比当前 Latest 更新的版本，避免旧构建晚到覆盖新版本。
+新仓库尚无 Latest 时 `releases/latest` 返回 404，此时允许本 tag 成为首个 Latest；404 之外的
+接口错误（限流、5xx、网络）必须失败，不能当成「没有 Latest」放行。回归在
+`scripts/release.test.mjs` 的「Windows Latest 防倒退执行真实 shell」用例，真实 bash + gh 桩
+覆盖 ok/404/500 三支。
+
+**验收边界。** CI 证明的是分发状态与资产完整性；Windows 安装、旧数据保留、自动升级和 UAC
+表现均未做实机验收，汇报时必须如实说明，不能用 CI 通过替代安装结论。命令与完整检查项以
+`docs/engineering-reference/guides/releasing.md` 为准。
+

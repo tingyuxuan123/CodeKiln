@@ -19,6 +19,10 @@
     },
     "plugins/session-injection.mdx": {
       "validatedRevision": "355c2c71f5240f945c27ad628c6d717accdaf305"
+    },
+    "releases/windows-x64.mdx": {
+      "validatedRevision": "d9ef0a1341a6209ec32504fde44201d1208dca51",
+      "verifiedAt": "2026-12-01T01:45:25.930Z"
     }
   },
   "convergence": {
