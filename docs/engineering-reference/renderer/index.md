@@ -46,3 +46,14 @@ src/renderer/
 - [state.md](state.md) —— zustand store、持久化、多窗口同步
 - [styling.md](styling.md) —— Tailwind 4 令牌、cn()、主题系统
 - [i18n.md](i18n.md) —— 翻译键即英文原文
+
+## 渲染层 CSP 的边界
+
+`index.html` / `design.html` 的 CSP 是 `connect-src 'self' local-image:`。所以：
+
+- **不要 `fetch('data:…')`**：会被判成 `Fetch API cannot load data:…` → `Failed to fetch`
+  （设计画布复制渲染图就是这么坏的）。`data:` 内容要自己 base64 解码成 `Uint8Array`/`Blob`。
+- 图片进剪贴板统一走 `components/chat/imageClipboard.ts` 的 `copyImageToClipboard()`：
+  它已经做完 data: 解码，并把非 PNG 转成 PNG（Chromium 剪贴板只稳定支持 PNG）。
+- 遇到被 CSP 拦的能力，先想「换一条不触发 connect-src 的实现」，**不要**为了省事放宽
+  `connect-src`。
