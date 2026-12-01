@@ -229,3 +229,31 @@ it('a design-window host only forwards prompts; main-window-only APIs fail witho
   expect(sessions.selectConversation).not.toHaveBeenCalled();
   expect(reveal).not.toHaveBeenCalled();
 });
+
+/**
+ * 复制渲染图曾经直接 `fetch(dataUrl)` 取 Blob。渲染层 CSP 的 connect-src 只有
+ * `'self' local-image:`，data: 会被拒（`Fetch API cannot load data:…` →
+ * `Failed to fetch`），用户看到的就是「复制失败」。data: 必须自己解码。
+ */
+it('copies a data: image without fetching it, because CSP refuses connect-src data:', async () => {
+  const write = vi.fn((_items: unknown) => Promise.resolve());
+  const fetchSpy = vi.fn(() => Promise.reject(new TypeError('Failed to fetch')));
+  class FakeClipboardItem {
+    constructor(readonly parts: Record<string, Blob>) {}
+  }
+  vi.stubGlobal('navigator', { clipboard: { write } });
+  vi.stubGlobal('fetch', fetchSpy);
+  vi.stubGlobal('ClipboardItem', FakeClipboardItem);
+
+  await mainContext().ui.copyImage(
+    'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
+  );
+
+  expect(fetchSpy).not.toHaveBeenCalled();
+  expect(write).toHaveBeenCalledTimes(1);
+  const items = write.mock.calls[0]?.[0] as unknown as FakeClipboardItem[];
+  const item = items[0] as FakeClipboardItem;
+  const blob = item.parts['image/png'];
+  expect(blob?.type).toBe('image/png');
+  expect(blob?.size).toBeGreaterThan(0);
+});

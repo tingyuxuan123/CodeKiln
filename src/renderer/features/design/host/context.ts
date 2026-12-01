@@ -1,4 +1,5 @@
 import type { DesignResult, DesignRootRef } from '@shared/types/design';
+import { copyImageToClipboard } from '@/components/chat/imageClipboard';
 import { addToast } from '@/components/ui/toast';
 import { useSettingsStore } from '@/stores/settings';
 import type { ConversationEvent, ConversationState } from '../vetta/sdk/conversation';
@@ -275,8 +276,11 @@ export function createDesignContext(host?: DesignContextHost): PluginContext {
       );
     },
     async copyImage(dataUrl) {
-      const blob = await (await fetch(dataUrl)).blob();
-      await navigator.clipboard.write([new ClipboardItem({ [blob.type]: blob })]);
+      // 不能 fetch 这个 data URL：渲染层 CSP 的 connect-src 只有 'self' 与
+      // local-image:，data: 会被拒（Fetch API cannot load data:… → Failed to fetch），
+      // 用户看到的就是「复制失败」。复用聊天图片复制的同一实现：data: 直接 base64
+      // 解码，非 PNG（Chromium 剪贴板只稳定支持 PNG）先解码再转 PNG。
+      await copyImageToClipboard(dataUrl);
     },
     getSidebarState: () => ({ collapsed: false, narrow: false, visible: true }),
   });
