@@ -1,5 +1,6 @@
 import { useTranslation } from "@vetta-org/plugin-sdk";
 import { type ReactNode, useEffect, useState } from "react";
+import { PLUGIN_LAYERS } from "../canvas/layers";
 import { designSystemById, useDesignSystems } from "../design-systems/index";
 import { PluginPortal } from "../plugin-portal";
 import { DesignSystemTileContent } from "./DesignSystemTileContent";
@@ -54,7 +55,9 @@ export function TemplateGalleryDialog({
 		<PluginPortal>
 			{/* biome-ignore lint/a11y/noStaticElementInteractions: modal backdrop */}
 			<div
-				className="fixed inset-0 z-[1000] flex items-center justify-center bg-black/55 px-6 py-8 backdrop-blur-[2px]"
+				className="fixed inset-0 flex items-center justify-center bg-black/55 px-6 py-8 backdrop-blur-[2px]"
+				// 层级与"压在上面的二次确认"共用一套常量，见 canvas/layers.ts。
+				style={{ zIndex: PLUGIN_LAYERS.modal }}
 				onClick={onClose}
 				// portal 只逃出了 DOM，React 事件仍沿组件树冒泡：画布入口的祖先是画布根，
 				// 它在 pointerdown 里无条件 setPointerCapture，会把随后的 click 改派给画布根

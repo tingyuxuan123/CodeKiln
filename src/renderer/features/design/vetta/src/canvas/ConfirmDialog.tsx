@@ -9,6 +9,11 @@ interface ConfirmDialogProps {
 	cancelLabel: string;
 	/** 危险动作用红色确认按钮（删除）。 */
 	danger?: boolean;
+	/**
+	 * 压在全屏模态上时传 `PLUGIN_LAYERS.nestedContent`：宿主 Dialog 的内容层默认
+	 * 拿宿主令牌（51），会被插件自己的宫格（1000）盖住。见 canvas/layers.ts。
+	 */
+	zIndexLevel?: number;
 	onConfirm(): void;
 	onCancel(): void;
 }
@@ -22,12 +27,13 @@ export function ConfirmDialog({
 	confirmLabel,
 	cancelLabel,
 	danger,
+	zIndexLevel,
 	onConfirm,
 	onCancel,
 }: ConfirmDialogProps) {
 	return (
 		<Dialog open onOpenChange={(open) => { if (!open) onCancel(); }}>
-			<DialogPopup className="max-w-sm" bottomStickOnMobile={false}>
+			<DialogPopup className="max-w-sm" bottomStickOnMobile={false} zIndexLevel={zIndexLevel}>
 				<DesignRoot>
 					<DialogHeader>
 						<DialogTitle>{title}</DialogTitle>

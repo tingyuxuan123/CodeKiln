@@ -70,16 +70,25 @@ function DialogPopup({
   bottomStickOnMobile?: boolean;
   disableNestedTransform?: boolean;
   showBackdrop?: boolean;
-  zIndexLevel?: 'base' | 'nested';
+  /**
+   * 层级来源：宿主令牌，或者一个明确的数字（插件自己那套层阶要压过宿主 UI 时用）。
+   * 用数字时遮罩自动取它的前一级，见 `PLUGIN_LAYERS`。
+   */
+  zIndexLevel?: 'base' | 'nested' | number;
 }) {
   const mergedStyle = disableNestedTransform
     ? ({ ...(style ?? {}), '--nested-dialogs': 0 } as React.CSSProperties)
     : style;
 
+  const customZIndex = typeof zIndexLevel === 'number' ? zIndexLevel : null;
   const contentZIndex =
-    zIndexLevel === 'base' ? Z_INDEX.MODAL_CONTENT : Z_INDEX.NESTED_MODAL_CONTENT;
+    customZIndex ?? (zIndexLevel === 'base' ? Z_INDEX.MODAL_CONTENT : Z_INDEX.NESTED_MODAL_CONTENT);
   const backdropZIndex =
-    zIndexLevel === 'base' ? Z_INDEX.MODAL_BACKDROP : Z_INDEX.NESTED_MODAL_BACKDROP;
+    customZIndex !== null
+      ? customZIndex - 1
+      : zIndexLevel === 'base'
+        ? Z_INDEX.MODAL_BACKDROP
+        : Z_INDEX.NESTED_MODAL_BACKDROP;
 
   return (
     <DialogPortal>

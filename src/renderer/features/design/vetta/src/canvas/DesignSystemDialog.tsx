@@ -14,6 +14,7 @@ import { getPluginCtx, notify } from "../plugin-context";
 import { PluginPortal } from "../plugin-portal";
 import type { DesignSession } from "../vetd/design-session";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { PLUGIN_LAYERS } from "./layers";
 
 interface DesignSystemDialogProps {
 	session: DesignSession;
@@ -30,11 +31,29 @@ type PendingAction =
 /**
  * 二次确认框套一层 portal：宫格 Dialog 是 body 上的 fixed 层，画布内 absolute 的
  * ConfirmDialog 会被它整个盖住。z 比宫格高一档。
+ *
+ * 这一层只负责两件事，两件都不能省：
+ *
+ * 1. **层级**：确认框的内容走宿主 Dialog 的 portal，默认拿宿主令牌（51），比宫格
+ *    （1000）低得多——只抬高外面这层壳会得到「确认框看不见、最上层是一层透明遮罩」
+ *    的假死。内容层级必须显式传下去（见 {@link PLUGIN_LAYERS}）。
+ * 2. **截断指针事件**：portal 只逃出了 DOM，React 事件仍沿组件树冒泡到画布根，它会
+ *    `setPointerCapture` 把随后的 click 改派走（同 TemplateGalleryDialog / HistoryDrawer）。
  */
 function ConfirmLayer({ children }: { children: ReactNode }) {
 	return (
 		<PluginPortal>
-			<div className="fixed inset-0 z-[1010]">{children}</div>
+			<div
+				className="fixed inset-0"
+				style={{ zIndex: PLUGIN_LAYERS.nestedBackdrop }}
+				onPointerDown={(event) => event.stopPropagation()}
+				onPointerMove={(event) => event.stopPropagation()}
+				onPointerUp={(event) => event.stopPropagation()}
+				onWheel={(event) => event.stopPropagation()}
+				onContextMenu={(event) => event.stopPropagation()}
+			>
+				{children}
+			</div>
 		</PluginPortal>
 	);
 }
@@ -169,6 +188,7 @@ export function DesignSystemDialog({ session, open, onClose }: DesignSystemDialo
 			{pending?.kind === "restyle" && pendingSystem ? (
 				<ConfirmLayer>
 					<ConfirmDialog
+						zIndexLevel={PLUGIN_LAYERS.nestedContent}
 						title={t("ds.confirm.restyle.title", { name: pendingSystem.name })}
 						description={t("ds.confirm.restyle.desc", { count: pending.frameCount })}
 						confirmLabel={t("ds.confirm.apply")}
@@ -181,6 +201,7 @@ export function DesignSystemDialog({ session, open, onClose }: DesignSystemDialo
 			{pending?.kind === "overwrite" && pendingSystem ? (
 				<ConfirmLayer>
 					<ConfirmDialog
+						zIndexLevel={PLUGIN_LAYERS.nestedContent}
 						title={t("ds.confirm.overwrite.title")}
 						description={t("ds.confirm.overwrite.desc", { name: pendingSystem.name })}
 						confirmLabel={t("ds.confirm.apply")}
@@ -193,6 +214,7 @@ export function DesignSystemDialog({ session, open, onClose }: DesignSystemDialo
 			{pending?.kind === "restore" ? (
 				<ConfirmLayer>
 					<ConfirmDialog
+						zIndexLevel={PLUGIN_LAYERS.nestedContent}
 						title={t("ds.confirm.restore.title")}
 						description={t("ds.confirm.restore.desc")}
 						confirmLabel={t("ds.confirm.restore.confirm")}
