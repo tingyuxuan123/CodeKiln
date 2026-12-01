@@ -1,6 +1,7 @@
 import { useTranslation } from "@vetta-org/plugin-sdk";
 import { type ReactNode, useEffect, useState } from "react";
 import { PLUGIN_LAYERS } from "../canvas/layers";
+import { designSystemTagline } from "../design-systems/labels";
 import { designSystemById, useDesignSystems } from "../design-systems/index";
 import { PluginPortal } from "../plugin-portal";
 import { DesignSystemTileContent } from "./DesignSystemTileContent";
@@ -31,7 +32,7 @@ export function TemplateGalleryDialog({
 	headerActions,
 	escDisabled,
 }: TemplateGalleryDialogProps) {
-	const { t } = useTranslation();
+	const { t, locale } = useTranslation();
 	const systems = useDesignSystems();
 	const [selectedId, setSelectedId] = useState<string | null>(null);
 	const selected = selectedId ? designSystemById(selectedId) : undefined;
@@ -134,7 +135,9 @@ export function TemplateGalleryDialog({
 					</div>
 					<div className="flex shrink-0 items-center gap-2 border-t border-border px-5 py-3">
 						<div className="min-w-0 truncate text-xs text-muted-foreground">
-							{selected ? t(`ds.tagline.${selected.id}`) : t("ds.dialog.pickHint")}
+							{/* 远端条目的 id 不可能预先写进 locales：走同一个取值器，
+							    免得把 `ds.tagline.stripe` 这种裸键直接念给用户。 */}
+							{selected ? designSystemTagline(selected, locale, t) : t("ds.dialog.pickHint")}
 						</div>
 						<div className="flex-1" />
 						<button

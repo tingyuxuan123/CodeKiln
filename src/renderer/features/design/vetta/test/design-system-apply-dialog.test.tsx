@@ -169,3 +169,20 @@ it("does not let the gallery confirm hand its clicks to the canvas root", async 
 	});
 	expect(canvasPointerDowns).toBe(1);
 });
+
+it("shows the picked system's own tagline instead of a raw i18n key", async () => {
+	await act(async () =>
+		root.render(
+			<CanvasRoot>
+				<DesignSystemDialog session={session} open onClose={() => undefined} />
+			</CanvasRoot>,
+		),
+	);
+	await flush();
+	await act(async () => systemCard("Stripe").click());
+
+	// 远端条目的 id 不会预先出现在 locales 里：兜底文案是条目自带的 blurb，
+	// 绝不能把 `ds.tagline.stripe` 这种裸键念给用户。
+	expect(document.body.textContent).toContain("blurb");
+	expect(document.body.textContent).not.toContain("ds.tagline.");
+});
