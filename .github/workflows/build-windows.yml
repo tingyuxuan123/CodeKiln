@@ -192,13 +192,21 @@ jobs:
       - name: Require a newer release than current Latest
         run: |
           set -euo pipefail
-          CURRENT=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
-          [[ "$CURRENT" =~ ^(windows-)?v([0-9]+\.[0-9]+\.[0-9]+)$ ]]
-          CURRENT_VERSION=${BASH_REMATCH[2]}
-          NEXT_VERSION=${TAG#windows-v}
-          if [[ "$CURRENT_VERSION" == "$NEXT_VERSION" ]] || \
-            [[ "$(printf '%s\n' "$CURRENT_VERSION" "$NEXT_VERSION" | sort -V | tail -n 1)" != "$NEXT_VERSION" ]]; then
-            echo "Refusing to replace Latest ($CURRENT) with an equal or older version ($TAG)."
+          # 新仓库还没有任何 Latest 时该接口返回 404，首个 Windows 版本允许成为 Latest。
+          # 其它上游错误必须失败，不能当成「没有 Latest」放行。
+          if CURRENT=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name 2>&1); then
+            [[ "$CURRENT" =~ ^(windows-)?v([0-9]+\.[0-9]+\.[0-9]+)$ ]]
+            CURRENT_VERSION=${BASH_REMATCH[2]}
+            NEXT_VERSION=${TAG#windows-v}
+            if [[ "$CURRENT_VERSION" == "$NEXT_VERSION" ]] || \
+              [[ "$(printf '%s\n' "$CURRENT_VERSION" "$NEXT_VERSION" | sort -V | tail -n 1)" != "$NEXT_VERSION" ]]; then
+              echo "Refusing to replace Latest ($CURRENT) with an equal or older version ($TAG)."
+              exit 1
+            fi
+          elif [[ "$CURRENT" == *"HTTP 404"* ]]; then
+            echo "No Latest release yet; $TAG becomes the first Latest."
+          else
+            echo "$CURRENT" >&2
             exit 1
           fi
 

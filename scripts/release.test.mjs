@@ -214,7 +214,7 @@ test('Windows Latest 防倒退执行真实 shell：按数字比较，旧版与�
   const step = workflow.jobs['publish-windows'].steps.find(
     (step) => step.name === 'Require a newer release than current Latest'
   );
-  const run = (current, tag) =>
+  const run = (current, tag, mode = 'ok') =>
     // Git is already required by these integration tests; resolve its bundled Bash on Windows
     // rather than requiring a manual PATH edit (or accidentally invoking the WSL launcher).
     promisify(execFile)(
@@ -224,15 +224,34 @@ test('Windows Latest 防倒退执行真实 shell：按数字比较，旧版与�
             '../../../bin/bash.exe'
           )
         : 'bash',
-      ['-c', `gh() { printf '%s\\n' "$CURRENT_TAG"; }; ${step.run}`],
+      [
+        '-c',
+        `gh() {
+           case "\${GH_MODE:-ok}" in
+             ok) printf '%s\\n' "$CURRENT_TAG" ;;
+             404) echo 'gh: Not Found (HTTP 404)' >&2; return 1 ;;
+             error) echo 'gh: Server Error (HTTP 500)' >&2; return 1 ;;
+           esac
+         }; ${step.run}`,
+      ],
       {
-        env: { ...process.env, CURRENT_TAG: current, TAG: tag, GITHUB_REPOSITORY: 'test/repo' },
+        env: {
+          ...process.env,
+          CURRENT_TAG: current,
+          TAG: tag,
+          GH_MODE: mode,
+          GITHUB_REPOSITORY: 'test/repo',
+        },
       }
     );
   await run('windows-v0.2.9', 'windows-v0.2.10');
   await run('v0.2.9', 'windows-v0.3.0');
+  // 迁移到新仓库后还没有 Latest（API 404）时，首个 Windows 版本允许成为 Latest。
+  await run('', 'windows-v0.3.2', '404');
   for (const current of ['windows-v0.2.10', 'windows-v0.10.0', 'v1.0.0', 'unexpected'])
     await assert.rejects(run(current, 'windows-v0.2.10'));
+  // 404 之外的上游错误不能当成「没有 Latest」放行。
+  await assert.rejects(run('', 'windows-v0.3.2', 'error'));
 });
 
 test('Mac 合并拒绝错版本、缺架构、重复文件和不可信下载地址', () => {

@@ -160,6 +160,8 @@ Windows tag 构建通过全部 CI 验收后自动公开为非 prerelease 并设�
 设计引擎及更新清单哈希后，上传 Windows 专用 Release **草稿**并重新下载校验。
 草稿远端校验通过后自动公开，匿名重新下载核对哈希后才推进 Latest，并查询 GitHub API 核验。
 Windows 发布 job 串行化，且只允许比当前 Latest 更新的版本，避免旧构建晚到覆盖新版本。
+迁移后的新仓库还没有任何 Latest 时，`releases/latest` 返回 404，此时首个 Windows 版本允许成为
+Latest；404 之外的接口错误必须失败，不能当成「没有 Latest」放行。
 公开后若匿名校验失败，CI 报失败且不推进 Latest；已公开的资产仍不可覆盖，修复须用新版本。
 手动触发此 workflow 仍仅生成 artifact，不公开；个人版仍只公开 prerelease，不改变 Latest。
 Windows 安装、旧数据保留及自动升级的人工验收不再作为公开前置条件，但必须如实说明未验收，
