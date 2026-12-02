@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { ToolDefinition } from '@earendil-works/pi-coding-agent';
+import { parseBrowserActInterruption } from '@shared/browser/actionReceipt';
 import {
   BROWSER_ACTION_MAX_STEPS,
   BROWSER_ACTIONS,
@@ -29,10 +30,11 @@ export interface BrowserInvokeResult {
 interface Pending {
   resolve(result: unknown): void;
   reject(error: Error): void;
-  cancel(error: Error): void;
+  cancel(error: Error, waitForActReceipt?: boolean): void;
 }
 
 const DEFAULT_TIMEOUT_MS = 60_000;
+const ACT_RECEIPT_WAIT_MS = 1_000;
 
 /**
  * worker ↔ Main 的内嵌浏览器挂起调用表。请求经 `browser-invoke` 事件上抛，
@@ -52,29 +54,47 @@ export class BrowserInvoker {
     const requestId = randomUUID();
     const { promise, resolve, reject } = Promise.withResolvers<unknown>();
     const timeoutMs = this.options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    let receiptTimer: ReturnType<typeof setTimeout> | undefined;
+    let cancelSent = false;
+    const notifyCancel = () => {
+      if (cancelSent || !this.options.emitCancel) return false;
+      cancelSent = true;
+      try {
+        this.options.emitCancel(requestId);
+        return true;
+      } catch {
+        // Main also cancels requests when their generation or worker ends.
+        return false;
+      }
+    };
     const timer = setTimeout(
-      () => settle(new Error(`Browser action ${op} timed out after ${timeoutMs}ms`), true),
+      () => cancel(new Error(`Browser action ${op} timed out after ${timeoutMs}ms`), true),
       timeoutMs
     );
-    const onAbort = () => settle(new Error('Browser action aborted'), true);
+    const onAbort = () => cancel(new Error('Browser action aborted'), true);
     const settle = (outcome: unknown, cancelRemote = false) => {
       if (!this.pending.delete(requestId)) return;
       clearTimeout(timer);
+      clearTimeout(receiptTimer);
       signal?.removeEventListener('abort', onAbort);
-      if (cancelRemote) {
-        try {
-          this.options.emitCancel?.(requestId);
-        } catch {
-          // Main also cancels requests when their generation or worker ends.
-        }
-      }
+      if (cancelRemote) notifyCancel();
       if (outcome instanceof Error) reject(outcome);
       else resolve(outcome);
+    };
+    const cancel = (error: Error, waitForActReceipt?: boolean) => {
+      if (!this.pending.has(requestId)) return;
+      if (waitForActReceipt && op === 'act' && this.options.emitCancel) {
+        if (cancelSent) return;
+        clearTimeout(timer);
+        receiptTimer = setTimeout(() => settle(error), ACT_RECEIPT_WAIT_MS);
+        if (notifyCancel()) return;
+      }
+      settle(error, true);
     };
     this.pending.set(requestId, {
       resolve: (value) => settle(value),
       reject: (error) => settle(error),
-      cancel: (error) => settle(error, true),
+      cancel,
     });
     signal?.addEventListener('abort', onAbort, { once: true });
     try {
@@ -94,8 +114,9 @@ export class BrowserInvoker {
     return true;
   }
 
-  cancelAll(reason = 'Browser action cancelled'): void {
-    for (const entry of [...this.pending.values()]) entry.cancel(new Error(reason));
+  cancelAll(reason = 'Browser action cancelled', options?: { waitForActReceipt?: boolean }): void {
+    for (const entry of [...this.pending.values()])
+      entry.cancel(new Error(reason), options?.waitForActReceipt);
   }
 
   get pendingCount(): number {
@@ -357,6 +378,10 @@ export function createBrowserTools(invoker: BrowserInvoker): ToolDefinition[] {
           if (required.includes(key)) requireStr(params, key);
         const request = dispatch?.(params) ?? { op, params };
         let value = await invoker.invoke(request.op, request.params, signal);
+        if (request.op === 'act' && Array.isArray(request.params.steps)) {
+          const receipt = parseBrowserActInterruption(value, request.params.steps.length);
+          if (receipt) return { ...textResult(receipt), isError: true };
+        }
         if (
           request.op === 'cdp' &&
           request.params.method === 'Page.captureScreenshot' &&
@@ -424,7 +449,7 @@ export function createBrowserTools(invoker: BrowserInvoker): ToolDefinition[] {
     define(
       'browser_act',
       'act',
-      'Run 1–10 already-decided steps in one tab with one tool round trip, then return bounded page changes and usable refs. Prefer this over separate click/type/press calls and repeated snapshots. Stops at the first failure, cancellation or manual input; never replays steps. Target a control by ref OR target (visible label), optionally role and 1-based nth; a target may appear after an earlier step. Example steps: [{action:"click",target:"Search",role:"button"},{action:"type",target:"Query",text:"hello",submit:true},{action:"wait",text:"Results"}]. Actions: click, type/fill (text), press (key), scroll (direction/amount, optional target), select (values), hover, check (checked), wait (requires non-empty text, timeoutMs is optional), navigate (url, same tab). If you do not know what text to wait for, omit the wait step and inspect the page after the action. Do not batch decisions needing unseen page content or authorization. No scripts, arbitrary paths, uploads or tab switching. 45-second total budget.',
+      'Run 1–10 already-decided steps in one tab with one tool round trip, then return bounded page changes and usable refs. Prefer this over separate click/type/press calls and repeated snapshots. Stops at the first failure, cancellation or manual input; never replays steps. A stop receipt reports completed steps and whether the interrupted step may have delivered input. Inspect the current page before continuing; do not replay completed steps or blindly retry uncertain input. Target a control by ref OR target (visible label), optionally role and 1-based nth; a target may appear after an earlier step. Example steps: [{action:"click",target:"Search",role:"button"},{action:"type",target:"Query",text:"hello",submit:true},{action:"wait",text:"Results"}]. Actions: click, type/fill (text), press (key), scroll (direction/amount, optional target), select (values), hover, check (checked), wait (requires non-empty text, timeoutMs is optional), navigate (url, same tab). If you do not know what text to wait for, omit the wait step and inspect the page after the action. Do not batch decisions needing unseen page content or authorization. No scripts, arbitrary paths, uploads or tab switching. 45-second total budget.',
       {
         steps: {
           type: 'array',

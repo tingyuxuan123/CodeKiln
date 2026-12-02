@@ -2862,6 +2862,7 @@ export const zhTranslations: Record<string, string> = {
   'View browsing history': '查看浏览记录',
   'Drag page control': '拖动页面控件',
   'Keep browser open': '保留浏览器页面',
+  'Input not sent': '输入未投递',
   'Not executed': '未执行',
   'Needs verification': '需要核对',
   'Browser action did not finish.': '浏览器操作未完成。',

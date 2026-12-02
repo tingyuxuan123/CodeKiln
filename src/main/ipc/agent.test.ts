@@ -1553,6 +1553,7 @@ describe('agent IPC 标题总结：回退链全部可解析候选一次性下发
       mocks.readSettingsState.mockReturnValue({ disabledBuiltinTools: [] });
       mocks.browserInvoke.mockReset().mockResolvedValue({ ok: true });
       mocks.sendBrowserResult.mockReset();
+      mocks.browserCancellationListener?.(parent, 'resume');
     });
     it('旧 generation、结束会话及禁用 browser 均不执行宿主', () => {
       invoke('stale', {
@@ -1590,6 +1591,50 @@ describe('agent IPC 标题总结：回退链全部可解析候选一次性下发
       mocks.sendBrowserResult.mockClear();
       finish?.({ late: true });
       await Promise.resolve();
+      await Promise.resolve();
+      expect(mocks.sendBrowserResult).not.toHaveBeenCalled();
+    });
+    it.each(['abort', 'tool-cancel'] as const)(
+      '%s 中止执行，但已受理批次的中断回执仍可回传',
+      async (phase) => {
+        const result = Promise.withResolvers<unknown>();
+        const receipt = {
+          kind: 'browser_act_interrupted',
+          completed: 0,
+          step: { ordinal: 1, delivery: 'possibly-dispatched' },
+          error: 'Browser action aborted',
+        };
+        mocks.browserInvoke.mockReturnValue(result.promise);
+        const requestId = `batch-${phase}`;
+        invoke(requestId, { op: 'act', params: { steps: [{ action: 'scroll' }] } });
+        const signal = mocks.browserInvoke.mock.calls[0][3].signal;
+        if (phase === 'abort') {
+          mocks.browserCancellationListener?.(parent, 'abort');
+          invoke('new-while-paused');
+          expect(mocks.browserInvoke).toHaveBeenCalledTimes(1);
+        } else emit({ type: 'browser-cancel', identity: parent, requestId });
+        expect(signal.aborted).toBe(true);
+        emit({ type: 'status', identity: parent, status: 'idle' });
+        result.resolve(receipt);
+        await Promise.resolve();
+        expect(mocks.sendBrowserResult).toHaveBeenLastCalledWith(parent, requestId, {
+          ok: true,
+          result: receipt,
+        });
+      }
+    );
+    it('release 抛弃仍在途的批次中断回执', async () => {
+      const result = Promise.withResolvers<unknown>();
+      mocks.browserInvoke.mockReturnValue(result.promise);
+      invoke('released-batch', { op: 'act', params: { steps: [{ action: 'scroll' }] } });
+      mocks.browserCancellationListener?.(parent, 'abort');
+      mocks.browserCancellationListener?.(parent, 'release');
+      result.resolve({
+        kind: 'browser_act_interrupted',
+        completed: 0,
+        step: null,
+        error: 'Browser action aborted',
+      });
       await Promise.resolve();
       expect(mocks.sendBrowserResult).not.toHaveBeenCalled();
     });

@@ -64,6 +64,50 @@ describe('browser steps are not debugging output', () => {
     expect(html).not.toContain('Not executed');
     expect(html).toContain('Browser action aborted');
   });
+  it('uses the receipt to distinguish a completed step, uncertain input and a later untouched step', () => {
+    const html = render(
+      row(
+        'browser_act',
+        {
+          steps: [
+            { action: 'click', target: 'Start' },
+            { action: 'fill', target: 'Name', text: 'sample-input' },
+            { action: 'click', target: 'Submit' },
+          ],
+        },
+        JSON.stringify({
+          kind: 'browser_act_interrupted',
+          completed: 1,
+          step: { ordinal: 2, delivery: 'possibly-dispatched' },
+          error: 'Browser action cancelled: sample-input',
+          observation: 'private page details',
+        }),
+        true
+      )
+    );
+    expect(html).toMatch(
+      /Click Start.*Completed.*Fill Name.*Needs verification.*Click Submit.*Not executed/
+    );
+    expect(html).toContain('Browser action cancelled');
+    expect(html).not.toMatch(/private page details|sample-input|browser_act_interrupted/);
+  });
+  it('shows all steps as unexecuted when the batch was cancelled in the queue', () => {
+    const html = render(
+      row(
+        'browser_act',
+        { steps: [{ action: 'click', target: 'Start' }] },
+        JSON.stringify({
+          kind: 'browser_act_interrupted',
+          completed: 0,
+          step: null,
+          error: 'Browser action cancelled',
+        }),
+        true
+      )
+    );
+    expect(html).toContain('Not executed');
+    expect(html).not.toContain('Needs verification');
+  });
   it('explains that a rejected wait step prevented the entire batch from running', () => {
     const html = render(
       row(

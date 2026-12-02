@@ -160,6 +160,51 @@ describe('post-action settle', () => {
   });
 });
 
+describe.each(['viewport', 'element'] as const)('scrolling the %s', (target) => {
+  it.each([
+    { direction: 'left', left: 420, top: 500 },
+    { direction: 'right', left: 580, top: 500 },
+    { direction: 'up', left: 500, top: 420 },
+    { direction: 'down', left: 500, top: 580 },
+  ])('moves only the expected axis for $direction', async ({ direction, left, top }) => {
+    const scroller = () => {
+      const position = { left: 500, top: 500 };
+      return {
+        position,
+        scrollIntoView() {},
+        scrollBy({ left = 0, top = 0 }: ScrollToOptions) {
+          position.left += left;
+          position.top += top;
+        },
+      };
+    };
+    const viewport = scroller();
+    const element = scroller();
+    const document = {
+      querySelector: (selector: string) => (selector === '[data-enso-ref="e1"]' ? element : null),
+      querySelectorAll: () => [],
+    };
+    const byRef = target === 'element';
+    const source = pageScrollScript({ direction, amount: 80, ...(byRef ? { ref: 'e1' } : {}) });
+    const result: unknown = await new Function(
+      'window',
+      'document',
+      'requestAnimationFrame',
+      'setTimeout',
+      `return ${source}`
+    )(
+      viewport,
+      document,
+      (frame: () => void) => frame(),
+      () => {}
+    );
+
+    expect(result).toBe('ok');
+    expect((byRef ? element : viewport).position).toEqual({ left, top });
+    expect((byRef ? viewport : element).position).toEqual({ left: 500, top: 500 });
+  });
+});
+
 describe('drag point resolver', () => {
   it('resolves source/target in page space with real hit-testing', () => {
     const src = pageDragPointsScript({ ref: 'e1' }, { x: 2, y: 3 });

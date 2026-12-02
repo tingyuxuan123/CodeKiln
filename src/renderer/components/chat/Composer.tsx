@@ -1311,7 +1311,7 @@ export function Composer({
         {agentRecipient && <p className="sr-only">{t('Send only to the selected Agent')}</p>}
         <div
           data-composer-toolbar=""
-          className="flex items-end justify-between gap-[4px] border-t border-border/60 px-[8px] pt-[5px] pb-[8px]"
+          className="flex items-end justify-between gap-[4px] px-[8px] pt-[5px] pb-[8px]"
         >
           <div
             data-composer-tools=""

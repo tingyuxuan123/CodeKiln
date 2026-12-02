@@ -48,7 +48,7 @@ export function BrowserActivityRow({
             key={`${item.key}:${step.ordinal}`}
             className={cn(
               'flex min-h-6 min-w-0 items-center gap-2 text-sm text-muted-foreground',
-              step.status === 'failed' && 'text-destructive',
+              (step.status === 'failed' || step.status === 'not-dispatched') && 'text-destructive',
               step.status === 'unknown' && 'text-amber-600 dark:text-amber-400'
             )}
           >
@@ -60,6 +60,12 @@ export function BrowserActivityRow({
               {label}
             </span>
             {step.status === 'failed' && <span className="shrink-0 text-xs">{t('Failed')}</span>}
+            {failed && step.status === 'completed' && (
+              <span className="shrink-0 text-xs">{t('Completed')}</span>
+            )}
+            {step.status === 'not-dispatched' && (
+              <span className="shrink-0 text-xs">{t('Input not sent')}</span>
+            )}
             {step.status === 'unknown' && (
               <span className="shrink-0 text-xs">{t('Needs verification')}</span>
             )}

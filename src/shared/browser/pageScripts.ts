@@ -285,21 +285,22 @@ export const pageScrollScript = (opts: {
     typeof opts.amount === 'number' && Number.isFinite(opts.amount)
       ? Math.min(Math.abs(opts.amount), 10000)
       : 400;
-  const dir = opts.direction === 'up' || opts.direction === 'left' ? -1 : 1;
+  const axis = opts.direction === 'left' || opts.direction === 'right' ? 'left' : 'top';
+  const offset = (opts.direction === 'up' || opts.direction === 'left' ? -1 : 1) * amount;
   if (opts.ref) {
     return `(async () => {
       ${settleFramesSrc}
       const el = ${findByRef(opts.ref)};
       if (!el) return 'stale';
       el.scrollIntoView({ block: 'center', inline: 'nearest' });
-      el.scrollBy({ top: ${dir * amount}, behavior: 'instant' });
+      el.scrollBy({ ${axis}: ${offset}, behavior: 'instant' });
       await settleFrames();
       return 'ok';
     })()`;
   }
   return `(async () => {
     ${settleFramesSrc}
-    window.scrollBy({ top: ${dir * amount}, behavior: 'instant' });
+    window.scrollBy({ ${axis}: ${offset}, behavior: 'instant' });
     await settleFrames();
     return 'ok';
   })()`;

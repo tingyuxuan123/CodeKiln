@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
+import { parseBrowserActInterruption } from '@shared/browser/actionReceipt';
 import {
   type ChildSessionIdentity,
   DESIGNER_AGENT_TYPE_KEY,
@@ -279,7 +280,8 @@ interface PendingBrowser {
   controller: AbortController;
   timer: ReturnType<typeof setTimeout>;
 }
-const pendingBrowser = new Map<string, PendingBrowser>();
+type PendingBrowserRequest = PendingBrowser & { batch: boolean };
+const pendingBrowser = new Map<string, PendingBrowserRequest>();
 const seenBrowserRequests = new Map<string, string>();
 const pendingDesign = new Map<string, PendingBrowser>();
 const seenDesignRequests = new Set<string>();
@@ -297,14 +299,17 @@ function sameBrowserIdentity(
   return !('parent' in right);
 }
 
-function currentBrowserIdentity(identity: SessionIdentity | ChildSessionIdentity): boolean {
+function currentBrowserIdentity(
+  identity: SessionIdentity | ChildSessionIdentity,
+  allowPaused = false
+): boolean {
   const current = agentSessionIndex.currentIdentity(identity.sessionId);
   if (
     !current ||
     !sameBrowserIdentity(current, identity) ||
     !agentSessionIndex.isAlive(identity.sessionId) ||
     endedBrowserGenerations.has(browserGenerationKey(identity)) ||
-    pausedBrowserGenerations.has(browserGenerationKey(identity))
+    (!allowPaused && pausedBrowserGenerations.has(browserGenerationKey(identity)))
   )
     return false;
   if ('parent' in identity) {
@@ -314,10 +319,29 @@ function currentBrowserIdentity(identity: SessionIdentity | ChildSessionIdentity
       sameBrowserIdentity(parent, identity.parent) &&
       agentSessionIndex.isAlive(parent.sessionId) &&
       !endedBrowserGenerations.has(browserGenerationKey(parent)) &&
-      !pausedBrowserGenerations.has(browserGenerationKey(parent))
+      (allowPaused || !pausedBrowserGenerations.has(browserGenerationKey(parent)))
     );
   }
   return true;
+}
+
+function canReportCancelledBrowserBatch(entry: PendingBrowserRequest): boolean {
+  // A paused generation cannot start actions; only an admitted batch can report its stop.
+  return (
+    entry.batch && entry.controller.signal.aborted && currentBrowserIdentity(entry.identity, true)
+  );
+}
+
+function abortBrowserRequest(
+  requestId: string,
+  entry: PendingBrowserRequest,
+  keepBatchReceipt: boolean
+): void {
+  if (!keepBatchReceipt || !entry.batch) {
+    pendingBrowser.delete(requestId);
+    clearTimeout(entry.timer);
+  }
+  entry.controller.abort(new Error('Browser action aborted'));
 }
 
 function cancelBrowserRequests(
@@ -370,9 +394,7 @@ function cancelBrowserRequests(
       )
     )
       continue;
-    pendingBrowser.delete(requestId);
-    clearTimeout(entry.timer);
-    entry.controller.abort();
+    abortBrowserRequest(requestId, entry, phase === 'abort');
   }
 }
 
@@ -1666,7 +1688,10 @@ export function registerAgentHandlers(): void {
         endedBrowserGenerations.delete(browserGenerationKey(workerEvent.identity));
     }
     for (const entry of pendingBrowser.values()) {
-      if (!currentBrowserIdentity(entry.identity) || !browserToolAllowed(entry.identity))
+      if (
+        (!currentBrowserIdentity(entry.identity) && !canReportCancelledBrowserBatch(entry)) ||
+        !browserToolAllowed(entry.identity)
+      )
         cancelBrowserRequests(entry.identity);
     }
     for (const entry of pendingDesign.values()) {
@@ -1773,11 +1798,8 @@ export function registerAgentHandlers(): void {
     }
     if (workerEvent.type === 'browser-cancel') {
       const pending = pendingBrowser.get(workerEvent.requestId);
-      if (pending && sameBrowserIdentity(pending.identity, workerEvent.identity)) {
-        pendingBrowser.delete(workerEvent.requestId);
-        clearTimeout(pending.timer);
-        pending.controller.abort();
-      }
+      if (pending && sameBrowserIdentity(pending.identity, workerEvent.identity))
+        abortBrowserRequest(workerEvent.requestId, pending, true);
       return;
     }
     if (workerEvent.type === 'image-generation-invoke') {
@@ -1904,7 +1926,7 @@ export function registerAgentHandlers(): void {
         if (currentBrowserIdentity(identity)) reject('Browser action timed out');
       }, 65_000);
       timer.unref();
-      const entry: PendingBrowser = { identity, controller, timer };
+      const entry: PendingBrowserRequest = { identity, controller, timer, batch: op === 'act' };
       pendingBrowser.set(requestId, entry);
       const current = () =>
         pendingBrowser.get(requestId) === entry &&
@@ -1916,8 +1938,19 @@ export function registerAgentHandlers(): void {
           const result = await browserHost.invoke(identity.sessionId, op, params, {
             signal: controller.signal,
           });
-          if (!current()) return;
-          sendBrowserResultToSession(identity, requestId, { ok: true, result });
+          if (current()) {
+            sendBrowserResultToSession(identity, requestId, { ok: true, result });
+          } else if (
+            pendingBrowser.get(requestId) === entry &&
+            canReportCancelledBrowserBatch(entry) &&
+            browserToolAllowed(identity)
+          ) {
+            const receipt = parseBrowserActInterruption(result);
+            if (receipt) {
+              const { observation: _observation, ...progress } = receipt;
+              sendBrowserResultToSession(identity, requestId, { ok: true, result: progress });
+            }
+          }
         } catch (error) {
           if (current()) reject(error instanceof Error ? error.message : String(error));
         } finally {

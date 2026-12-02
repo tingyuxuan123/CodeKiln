@@ -75,6 +75,60 @@ describe('BrowserInvoker cancellation edges', () => {
     expect(emitCancel).toHaveBeenCalledTimes(1);
     expect(invoker.pendingCount).toBe(0);
   });
+
+  it('keeps one bounded receipt window for a stopped batch and returns it as a tool error', async () => {
+    const emit = vi.fn();
+    const emitCancel = vi.fn();
+    const invoker = new BrowserInvoker(identity, emit, { emitCancel });
+    const act = createBrowserTools(invoker).find((tool) => tool.name === 'browser_act')!;
+    const controller = new AbortController();
+    const result = act
+      .execute(
+        'call',
+        { steps: [{ action: 'scroll' }, { action: 'click', target: 'Save' }] },
+        controller.signal,
+        undefined,
+        undefined as never
+      )
+      .catch((error: unknown) => error);
+    const requestId = emit.mock.calls[0][0].requestId;
+
+    invoker.cancelAll('Browser action aborted', { waitForActReceipt: true });
+    controller.abort();
+    expect(emitCancel).toHaveBeenCalledExactlyOnceWith(requestId);
+    const receipt = {
+      kind: 'browser_act_interrupted',
+      completed: 1,
+      step: { ordinal: 2, delivery: 'possibly-dispatched' },
+      error: 'Browser action aborted',
+    };
+    expect(invoker.resolve({ requestId, ok: true, result: receipt })).toBe(true);
+    expect(await result).toMatchObject({
+      isError: true,
+      content: [{ type: 'text', text: JSON.stringify(receipt) }],
+    });
+    expect(invoker.pendingCount).toBe(0);
+  });
+
+  it('abandons the receipt wait when Main does not respond, without inventing progress', async () => {
+    vi.useFakeTimers();
+    try {
+      const emit = vi.fn();
+      const emitCancel = vi.fn();
+      const invoker = new BrowserInvoker(identity, emit, { timeoutMs: 50, emitCancel });
+      const result = invoker.invoke('act', {}).catch((error: unknown) => error);
+      const requestId = emit.mock.calls[0][0].requestId;
+      await vi.advanceTimersByTimeAsync(50);
+      expect(emitCancel).toHaveBeenCalledExactlyOnceWith(requestId);
+      expect(invoker.pendingCount).toBe(1);
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(await result).toMatchObject({ message: expect.stringContaining('timed out') });
+      expect(invoker.pendingCount).toBe(0);
+      expect(invoker.resolve({ requestId, ok: true, result: 'late' })).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe('createBrowserTools', () => {

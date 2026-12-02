@@ -2421,7 +2421,7 @@ export class SessionSupervisor {
         managed.asks.cancelAll();
         cancelContinuousMemory(managed.session.sessionManager);
         managed.ensoApp?.cancelAll('Enso capability invocation aborted');
-        managed.browser?.cancelAll('Browser action aborted');
+        managed.browser?.cancelAll('Browser action aborted', { waitForActReceipt: true });
         managed.design?.cancelAll('Design action aborted');
         managed.imageGeneration?.cancelAll('Image generation aborted');
         // 记下本轮在 Main 侧的 Run id 再清 currentTurnId：收口要把它带回去才能结算那条 Run，

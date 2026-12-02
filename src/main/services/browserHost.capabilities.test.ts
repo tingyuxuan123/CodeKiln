@@ -182,7 +182,11 @@ it('合批只用一个队列槽，成功按序执行，首错停止并说明已�
         { action: 'press', key: 'Enter' },
       ],
     })
-  ).rejects.toThrow(/step 2.*1 completed/is);
+  ).resolves.toMatchObject({
+    kind: 'browser_act_interrupted',
+    completed: 1,
+    step: { ordinal: 2, delivery: 'not-dispatched' },
+  });
   expect(contents.inputs).not.toContainEqual(expect.objectContaining({ keyCode: 'Enter' }));
   await host.dispose();
 });
@@ -213,7 +217,11 @@ it('合批拒绝坏的后续步骤、跨 tab 注入；中途人工操作后不�
         { action: 'press', key: 'Enter' },
       ],
     })
-  ).rejects.toThrow(/changed|manual|user/i);
+  ).resolves.toMatchObject({
+    completed: 0,
+    step: { ordinal: 1, delivery: 'possibly-dispatched' },
+    error: expect.stringMatching(/changed|manual|user/i),
+  });
   expect(contents.inputs).not.toContainEqual(expect.objectContaining({ keyCode: 'Enter' }));
   await host.dispose();
 });
@@ -268,7 +276,7 @@ it('连续操作按可见标签解析刚出现的控件，原生输入只投递�
   await host.dispose();
 });
 
-it('连续操作中止后不重放已完成的输入，不向后续步骤投递', async () => {
+it('批次等待中取消不向后续步骤投递', async () => {
   const { host, tabId, contents } = await open();
   let started!: () => void;
   const waiting = new Promise<void>((resolve) => {
@@ -291,10 +299,13 @@ it('连续操作中止后不重放已完成的输入，不向后续步骤投递'
     },
     { signal: controller.signal }
   );
-  const rejected = expect(act).rejects.toThrow(/abort/i);
   await waiting;
   controller.abort();
-  await rejected;
+  await expect(act).resolves.toMatchObject({
+    completed: 0,
+    step: { ordinal: 1, delivery: 'not-dispatched' },
+    error: expect.stringMatching(/abort/i),
+  });
   expect(contents.inputs).toEqual([]);
   await host.dispose();
 });

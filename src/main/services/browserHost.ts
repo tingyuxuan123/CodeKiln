@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import type { BrowserActInterruption } from '@shared/browser/actionReceipt';
 import {
   actionChanges,
   BROWSER_ACTION_BUDGET_MS,
@@ -385,6 +386,22 @@ const ACTION_FEEDBACK_OPS: ReadonlySet<BrowserHostOp> = new Set([
   'set_checked',
   'scroll_into_view',
 ]);
+
+type BrowserActProgress = Pick<BrowserActInterruption, 'completed' | 'step'>;
+
+function interruptedBrowserAct(
+  progress: BrowserActProgress,
+  tabId: string,
+  error: unknown
+): BrowserActInterruption {
+  return {
+    kind: 'browser_act_interrupted',
+    completed: progress.completed,
+    step: progress.step ? { ...progress.step } : null,
+    error: (error instanceof Error ? error.message : String(error)) || 'Browser action interrupted',
+    tabId,
+  };
+}
 
 export class BrowserHost {
   private readonly tabs = new Map<string, Tab>();
@@ -1445,6 +1462,13 @@ export class BrowserHost {
     // 工具一旦选定 tab，后续不带 tabId 的调用都跟随它；UI 面板可见性不得改写这个指针
     this.agentBySession.set(sessionId, target.id);
     const restoring = target.restoring;
+    const progress: BrowserActProgress | undefined = actions
+      ? { completed: 0, step: null }
+      : undefined;
+    const interrupted = (error: unknown) => {
+      if (!progress) throw error;
+      return interruptedBrowserAct(progress, target.id, error);
+    };
     let draining: Promise<unknown> | undefined;
     const task = target.queue
       .catch(() => {})
@@ -1497,7 +1521,11 @@ export class BrowserHost {
           if (signal.aborted) abort();
         });
         try {
-          running = this.run(sessionId, op, params, () => target, target).finally(() => {
+          const operation =
+            actions && progress
+              ? this.act(target, actions, progress)
+              : this.run(sessionId, op, params, () => target, target);
+          running = operation.finally(() => {
             settled = true;
             clearTimeout(graceTimer);
             // 取消只提前结束调用者等待；底层工作退出前保留自己的 signal 与队列槽位，
@@ -1541,7 +1569,7 @@ export class BrowserHost {
       .then(() => draining)
       .catch(() => {});
     const externalSignal = options?.signal;
-    if (!externalSignal) return task;
+    if (!externalSignal) return task.catch(interrupted);
     let removeExternalAbort = () => {};
     const externalAbort = new Promise<never>((_resolve, reject) => {
       const abort = () => reject(externalSignal.reason ?? new Error('Browser operation aborted'));
@@ -1551,7 +1579,7 @@ export class BrowserHost {
     });
     try {
       // 排队阶段也必须立即响应调用者取消；队列任务稍后检查 signal，不执行动作。
-      return await Promise.race([task, externalAbort]);
+      return await Promise.race([task, externalAbort]).catch(interrupted);
     } finally {
       removeExternalAbort();
     }
@@ -1576,7 +1604,6 @@ export class BrowserHost {
     mustTab: () => Tab,
     navigateTab?: Tab
   ): Promise<unknown> {
-    if (op === 'act') return this.act(mustTab(), parseBrowserActions(params));
     const navigation =
       op === 'navigation' &&
       isRecord(params) &&
@@ -1663,18 +1690,7 @@ export class BrowserHost {
       case 'press_key':
         return this.pressKey(mustTab(), paramString(params, 'key'));
       case 'scroll':
-        return this.runPage(
-          mustTab(),
-          pageScrollScript({
-            ...(isRecord(params) && typeof params.ref === 'string' ? { ref: params.ref } : {}),
-            ...(isRecord(params) && typeof params.direction === 'string'
-              ? { direction: params.direction }
-              : {}),
-            ...(isRecord(params) && typeof params.amount === 'number'
-              ? { amount: params.amount }
-              : {}),
-          })
-        );
+        return this.scroll(mustTab(), params);
       case 'select_option': {
         const values =
           isRecord(params) && Array.isArray(params.values)
@@ -1738,7 +1754,11 @@ export class BrowserHost {
   }
 
   /** Same tab queue and cancellation lease for every step; never re-enter invoke(). */
-  private async act(tab: Tab, steps: BrowserAction[]): Promise<unknown> {
+  private async act(
+    tab: Tab,
+    steps: BrowserAction[],
+    progress: BrowserActProgress
+  ): Promise<unknown> {
     for (const step of steps)
       if (step.action === 'navigate') this.allowUrl(step.url!, tab.ownerSessionId);
     const before = tab.actionEntries;
@@ -1756,17 +1776,16 @@ export class BrowserHost {
         throw new Error('browser_act time budget exceeded; do not replay completed steps.');
     };
     const timer = setTimeout(
-      () =>
-        controller?.abort(
-          new Error(
-            'browser_act time budget exceeded; input may already have been delivered. Inspect the page; do not replay the batch.'
-          )
-        ),
+      () => controller?.abort(new Error('browser_act time budget exceeded.')),
       BROWSER_ACTION_BUDGET_MS
     );
-    let completed = 0;
+    const onDispatch = () => {
+      this.assertTabActive(tab);
+      if (progress.step) progress.step.delivery = 'possibly-dispatched';
+    };
     try {
       for (const step of steps) {
+        progress.step = { ordinal: progress.completed + 1, delivery: 'not-dispatched' };
         const started = Date.now();
         this.assertTabActive(tab);
         let ref = step.ref;
@@ -1784,26 +1803,26 @@ export class BrowserHost {
         const p = { ...step, ...(ref ? { ref } : {}) };
         switch (step.action) {
           case 'click':
-            await this.click(tab, ref!);
+            await this.click(tab, ref!, onDispatch);
             break;
           case 'hover':
-            await this.pointer(tab, ref!, false);
+            await this.pointer(tab, ref!, false, onDispatch);
             break;
           case 'type':
           case 'fill':
-            await this.type(tab, ref!, step.text!, step.submit === true);
+            await this.type(tab, ref!, step.text!, step.submit === true, onDispatch);
             break;
           case 'press':
-            await this.pressKey(tab, step.key!);
+            await this.pressKey(tab, step.key!, onDispatch);
             break;
           case 'scroll':
-            await this.runOperation(tab.ownerSessionId, 'scroll', p, () => tab);
+            await this.scroll(tab, p, onDispatch);
             break;
           case 'select':
-            await this.selectOption(tab, ref!, step.values!);
+            await this.selectOption(tab, ref!, step.values!, onDispatch);
             break;
           case 'check':
-            await this.setChecked(tab, ref!, step.checked!);
+            await this.setChecked(tab, ref!, step.checked!, onDispatch);
             break;
           case 'wait':
             await this.waitFor(tab, {
@@ -1813,33 +1832,31 @@ export class BrowserHost {
             });
             break;
           case 'navigate':
-            await this.navigate(tab.ownerSessionId, step.url!, false, tab);
+            await this.navigate(tab.ownerSessionId, step.url!, false, tab, onDispatch);
             break;
         }
-        completed++;
         this.assertTabActive(tab);
+        progress.completed++;
+        progress.step = null;
         // No full snapshot between known steps. Dynamic targets are resolved just-in-time.
-        if (completed < steps.length && step.action !== 'wait') {
+        if (progress.completed < steps.length && step.action !== 'wait') {
           await this.settleAction(tab, started);
         }
       }
-      return { completed, ...(await this.observeAction(tab, before, since)) };
+      return { completed: progress.completed, ...(await this.observeAction(tab, before, since)) };
     } catch (error) {
-      const why = error instanceof Error ? error.message : String(error);
-      let currentPage = '';
+      const receipt = interruptedBrowserAct(progress, tab.id, error);
       try {
         // Observe only: never replay a failed step or resolve an old ref to a different node.
         this.assertTabActive(tab);
         const entries = await this.scanActionState(tab, false);
         const feedback = actionChanges(undefined, entries);
         if (tab.lastSnapshot) tab.lastSnapshot.refs = feedback.refs;
-        currentPage = `\nCurrent page (fresh refs; inspect before continuing):\n${feedback.text}`;
+        receipt.observation = feedback.text;
       } catch {
         // Cancellation, a manual edit or navigation can also prevent a safe recovery read.
       }
-      throw new Error(
-        `browser_act step ${Math.min(completed + 1, steps.length)} stopped (${completed} completed). ${why} The current step may have delivered input; inspect before retrying. Later steps were not executed. Do not replay completed steps.${currentPage}`
-      );
+      return receipt;
     } finally {
       clearTimeout(timer);
       tab.operationGuard = guard;
@@ -2029,12 +2046,19 @@ export class BrowserHost {
     return { tabs: list() };
   }
 
-  async navigate(sessionId: string, raw: string, newTab = false, target?: Tab): Promise<PageInfo> {
+  async navigate(
+    sessionId: string,
+    raw: string,
+    newTab = false,
+    target?: Tab,
+    onDispatch?: () => void
+  ): Promise<PageInfo> {
     const url = this.allowUrl(raw, sessionId);
     const tab =
       target ??
       (newTab ? this.createTab(sessionId) : (this.tabFor(sessionId) ?? this.createTab(sessionId)));
     tab.lastSnapshot = undefined;
+    onDispatch?.();
     await this.loadTabUrl(tab, url.href);
     this.assertTabActive(tab);
     this.requestReveal(sessionId, tab.id);
@@ -2331,8 +2355,13 @@ export class BrowserHost {
     return tab.lastSnapshot.text;
   }
 
-  private sendInput(tab: Tab, event: Electron.KeyboardInputEvent | Electron.MouseInputEvent): void {
+  private sendInput(
+    tab: Tab,
+    event: Electron.KeyboardInputEvent | Electron.MouseInputEvent,
+    onDispatch?: () => void
+  ): void {
     this.assertTabActive(tab);
+    onDispatch?.();
     tab.synthetic += 1;
     try {
       tab.view.webContents.sendInputEvent(event);
@@ -2341,10 +2370,10 @@ export class BrowserHost {
     }
   }
 
-  private async pressKey(tab: Tab, key: string): Promise<PageInfo> {
+  private async pressKey(tab: Tab, key: string, onDispatch?: () => void): Promise<PageInfo> {
     const { keyCode, modifiers: rawModifiers } = parseBrowserKey(key);
     const modifiers = rawModifiers as NonNullable<Electron.KeyboardInputEvent['modifiers']>;
-    this.sendInput(tab, { type: 'keyDown', keyCode, modifiers });
+    this.sendInput(tab, { type: 'keyDown', keyCode, modifiers }, onDispatch);
     if (keyCode.length === 1 && rawModifiers.length === 0)
       this.sendInput(tab, { type: 'char', keyCode });
     this.sendInput(tab, { type: 'keyUp', keyCode, modifiers });
@@ -2353,7 +2382,12 @@ export class BrowserHost {
     return this.pageInfo(tab.view.webContents);
   }
 
-  private async pointer(tab: Tab, ref: string, click: boolean): Promise<PageInfo> {
+  private async pointer(
+    tab: Tab,
+    ref: string,
+    click: boolean,
+    onDispatch?: () => void
+  ): Promise<PageInfo> {
     this.assertRef(tab, ref);
     const point: unknown = await tab.view.webContents.executeJavaScript(
       pagePrepareInputScript(ref),
@@ -2363,14 +2397,20 @@ export class BrowserHost {
     this.assertRef(tab, ref);
     if (!isRecord(point) || typeof point.x !== 'number' || typeof point.y !== 'number')
       throw interpretPageAction(ref, point, tab.lastSnapshot) ?? new Error('Invalid target point');
-    await this.pointerAt(tab, point.x, point.y, click);
+    await this.pointerAt(tab, point.x, point.y, click, onDispatch);
     return this.pageInfo(tab.view.webContents);
   }
 
-  private async pointerAt(tab: Tab, x: number, y: number, click: boolean): Promise<void> {
+  private async pointerAt(
+    tab: Tab,
+    x: number,
+    y: number,
+    click: boolean,
+    onDispatch?: () => void
+  ): Promise<void> {
     if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || y < 0)
       throw new Error('Invalid pointer coordinates');
-    this.sendInput(tab, { type: 'mouseMove', x, y });
+    this.sendInput(tab, { type: 'mouseMove', x, y }, onDispatch);
     if (click) {
       this.sendInput(tab, { type: 'mouseDown', x, y, button: 'left', clickCount: 1 });
       this.sendInput(tab, { type: 'mouseUp', x, y, button: 'left', clickCount: 1 });
@@ -2379,11 +2419,17 @@ export class BrowserHost {
     this.assertTabActive(tab);
   }
 
-  private click(tab: Tab, ref: string): Promise<PageInfo> {
-    return this.pointer(tab, ref, true);
+  private click(tab: Tab, ref: string, onDispatch?: () => void): Promise<PageInfo> {
+    return this.pointer(tab, ref, true, onDispatch);
   }
 
-  private async type(tab: Tab, ref: string, text: string, submit: boolean): Promise<PageInfo> {
+  private async type(
+    tab: Tab,
+    ref: string,
+    text: string,
+    submit: boolean,
+    onDispatch?: () => void
+  ): Promise<PageInfo> {
     this.assertRef(tab, ref);
     const prepared: unknown = await tab.view.webContents.executeJavaScript(
       pagePrepareInputScript(ref, true),
@@ -2395,7 +2441,7 @@ export class BrowserHost {
       throw (
         interpretPageAction(ref, prepared, tab.lastSnapshot) ?? new Error('Could not focus input')
       );
-    await this.pressKey(tab, process.platform === 'darwin' ? 'Meta+A' : 'Control+A');
+    await this.pressKey(tab, process.platform === 'darwin' ? 'Meta+A' : 'Control+A', onDispatch);
     this.assertRef(tab, ref);
     await this.pressKey(tab, 'Backspace');
     this.assertTabActive(tab);
@@ -2411,7 +2457,12 @@ export class BrowserHost {
     return this.pageInfo(tab.view.webContents);
   }
 
-  private async setChecked(tab: Tab, ref: string, checked: boolean): Promise<PageInfo> {
+  private async setChecked(
+    tab: Tab,
+    ref: string,
+    checked: boolean,
+    onDispatch?: () => void
+  ): Promise<PageInfo> {
     this.assertRef(tab, ref);
     const before: unknown = await tab.view.webContents.executeJavaScript(
       pageCheckedScript(ref),
@@ -2421,7 +2472,7 @@ export class BrowserHost {
       throw (
         interpretPageAction(ref, before, tab.lastSnapshot) ?? new Error('Element is not checkable')
       );
-    if (before !== checked) await this.click(tab, ref);
+    if (before !== checked) await this.click(tab, ref, onDispatch);
     this.assertTabActive(tab);
     const after: unknown = await tab.view.webContents.executeJavaScript(
       pageCheckedScript(ref),
@@ -2483,16 +2534,42 @@ export class BrowserHost {
     return this.stateOf(tab);
   }
 
-  private async runPage(tab: Tab, script: string, ref?: string): Promise<PageInfo> {
+  private async runPage(
+    tab: Tab,
+    script: string,
+    ref?: string,
+    onDispatch?: () => void
+  ): Promise<PageInfo> {
     if (ref) this.assertRef(tab, ref);
+    onDispatch?.();
     const outcome: unknown = await tab.view.webContents.executeJavaScript(script, true);
     const error = interpretPageAction(ref ?? '', outcome, tab.lastSnapshot);
     if (error) throw error;
     return this.pageInfo(tab.view.webContents);
   }
 
-  private async selectOption(tab: Tab, ref: string, values: string[]): Promise<PageInfo> {
+  private scroll(tab: Tab, params: unknown, onDispatch?: () => void): Promise<PageInfo> {
+    const { ref, direction, amount } = isRecord(params) ? params : {};
+    return this.runPage(
+      tab,
+      pageScrollScript({
+        ref: typeof ref === 'string' ? ref : undefined,
+        direction: typeof direction === 'string' ? direction : undefined,
+        amount: typeof amount === 'number' ? amount : undefined,
+      }),
+      undefined,
+      onDispatch
+    );
+  }
+
+  private async selectOption(
+    tab: Tab,
+    ref: string,
+    values: string[],
+    onDispatch?: () => void
+  ): Promise<PageInfo> {
     this.assertRef(tab, ref);
+    onDispatch?.();
     const outcome: unknown = await tab.view.webContents.executeJavaScript(
       pageSelectOptionScript(ref, values),
       true

@@ -1,3 +1,4 @@
+import { parseBrowserActInterruption } from '@shared/browser/actionReceipt';
 import { BROWSER_ACT_WAIT_TEXT_REQUIRED } from '@shared/browser/actions';
 
 /** Display-only projection. Labels never authorize actions or rewrite the worker's history. */
@@ -9,7 +10,7 @@ export interface BrowserLabel {
 export interface BrowserStepView {
   ordinal: number;
   label: BrowserLabel;
-  status: 'completed' | 'running' | 'failed' | 'pending' | 'unknown';
+  status: 'completed' | 'running' | 'failed' | 'pending' | 'unknown' | 'not-dispatched';
 }
 export interface BrowserToolView {
   label: BrowserLabel;
@@ -177,20 +178,32 @@ export function browserPresentation(
       : null;
   const waitIndex = invalidWait ? Number(invalidWait[1]) - 1 : -1;
   const invalidWaitStep = rawSteps[waitIndex]?.action === 'wait' ? waitIndex + 1 : undefined;
-  const stopped = /browser_act step (\d+) stopped \((\d+) completed\)/.exec(body);
+  const taggedInterruption = name === 'browser_act' && data.kind === 'browser_act_interrupted';
+  const receipt = taggedInterruption
+    ? parseBrowserActInterruption(data, rawSteps.length)
+    : undefined;
+  const stopped = taggedInterruption
+    ? null
+    : /browser_act step (\d+) stopped \((\d+) completed\)/.exec(body);
   // 没有结果里的 completed 或 stopped 计数，就没有「哪些步骤跑过」的证据：
   // 取消、超时、进程退出都可能已经投递输入，不能标成未执行。
-  const confirmed =
-    (typeof data.completed === 'number' && Number.isSafeInteger(data.completed)) || !!stopped;
+  const legacyConfirmed =
+    !taggedInterruption &&
+    ((typeof data.completed === 'number' && Number.isSafeInteger(data.completed)) || !!stopped);
   const completed =
-    !confirmed || invalidWaitStep
+    receipt?.completed ??
+    (!legacyConfirmed || invalidWaitStep
       ? 0
       : typeof data.completed === 'number' && Number.isSafeInteger(data.completed)
         ? Math.max(0, Math.min(rawSteps.length, data.completed))
-        : Math.min(rawSteps.length, Number(stopped![2]));
-  const interrupted = state === 'error' && !confirmed && !invalidWaitStep;
+        : Math.min(rawSteps.length, Number(stopped![2])));
+  const interrupted = state === 'error' && !receipt && !legacyConfirmed && !invalidWaitStep;
   const failedAt = stopped ? Number(stopped[1]) - 1 : completed;
-  const failedIndex = state === 'error' && !interrupted && !invalidWaitStep ? failedAt : -1;
+  const failedIndex = receipt
+    ? (receipt.step?.ordinal ?? 0) - 1
+    : state === 'error' && !interrupted && !invalidWaitStep
+      ? failedAt
+      : -1;
   const steps = rawSteps.map(
     (step, i): BrowserStepView => ({
       ordinal: i + 1,
@@ -200,7 +213,11 @@ export function browserPresentation(
         : i < completed
           ? 'completed'
           : i === failedIndex
-            ? 'failed'
+            ? receipt?.step?.delivery === 'possibly-dispatched'
+              ? 'unknown'
+              : receipt
+                ? 'not-dispatched'
+                : 'failed'
             : 'pending',
     })
   );
