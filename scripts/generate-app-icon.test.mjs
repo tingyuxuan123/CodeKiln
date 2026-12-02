@@ -19,8 +19,9 @@ const rgb = (hex) => [1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 1
 const INK = rgb(PLATE_BG);
 const MARK = rgb(MARK_FG);
 
-// 墨迹包围盒 x y w h：C 加右侧那颗点的外接矩形。
-const BOX = { x: 212, y: 212, w: 640, h: 600 };
+// 墨迹包围盒 x y w h：C 加右侧那颗点的外接矩形。点的直径等于环厚 110，
+// 所以它比 C 的外轮廓向右多探出 56，盒子宽度由点决定。
+const BOX = { x: 212, y: 212, w: 656, h: 600 };
 
 test('the artwork source is vector, two-tone, and declares its own ink box', async () => {
   const svg = await readFile(MARK_SOURCE, 'utf8');
@@ -29,7 +30,7 @@ test('the artwork source is vector, two-tone, and declares its own ink box', asy
   // 主体是一条 C（外弧 + 内弧 + 两端直切口），强调是那颗点。
   assert.equal(body.length, 1);
   assert.equal(body[0].match(/[Aa]/g)?.length, 2);
-  assert.match(accent, /^M772 512 a40 40 0 1 0 80 0 a40 40 0 1 0 -80 0 Z$/);
+  assert.match(accent, /^M756 512 a56 56 0 1 0 112 0 a56 56 0 1 0 -112 0 Z$/);
 });
 
 test('artwork parsing refuses damage instead of guessing', () => {

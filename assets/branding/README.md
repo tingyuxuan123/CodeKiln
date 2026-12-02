@@ -8,19 +8,21 @@ the only authoritative generator and renders each file straight from this path.
 ## Construction
 
 A ring with a **96° opening facing right**, stroke thickness 110 on a 1024 grid
-(outer radius 300, inner 190), and one 40-radius dot sitting in the middle of that
-opening, exactly on the outer radius. The C is the chamber; the dot is the only
-colour in the whole identity.
+(outer radius 300, inner 190), and one 56-radius dot sitting in the middle of that
+opening, exactly on the outer radius — its diameter (112) equals the ring thickness,
+so the accent reads as a bead held in the mouth rather than a speck. The C is the
+chamber; the dot is the only colour in the whole identity.
 
 ```
 C   M712.74 734.94 A300 300 0 1 1 712.74 289.06
     L639.13 370.80 A190 190 0 1 0 639.13 653.20 Z
-dot M772 512 a40 40 0 1 0 80 0 a40 40 0 1 0 -80 0 Z
+dot M756 512 a56 56 0 1 0 112 0 a56 56 0 1 0 -112 0 Z
 ```
 
 Two attributes drive the generator:
 
-- `data-box="212 212 640 600"` — the ink box of **everything including the dot**.
+- `data-box="212 212 656 600"` — the ink box of **everything including the dot**;
+  the dot's outward bulge is what sets the box's width, so growing the dot widens it.
   Layers fit against this box, never against the square canvas; fitting the canvas
   makes the menu-bar glyph the wrong size. `parseArtwork` rejects artwork without a
   path, without a box, without an accent shape, or with a box outside the viewBox.
