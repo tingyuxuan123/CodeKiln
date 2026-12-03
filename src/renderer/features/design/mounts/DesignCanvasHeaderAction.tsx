@@ -9,7 +9,7 @@ import { viewedDesignSessionId } from '../host/activity-route';
 import { getDesignListing, subscribeDesignListing } from '../vetta/src/vetd/design-listing';
 
 const CLASS_NAME =
-  'inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring';
+  'inline-flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring';
 
 export function DesignCanvasHeaderAction() {
   const { t } = useI18n();
@@ -32,23 +32,27 @@ export function DesignCanvasHeaderAction() {
       .then(({ openDesignDirectory }) => openDesignDirectory(listing.sessionId, rel, cwd))
       .catch(() => addToast({ type: 'error', title: t('Could not open the design canvas') }));
   };
-  const content = (
-    <>
-      <PanelsTopLeft className="size-4" aria-hidden />
-      <span>{t('Open canvas')}</span>
-    </>
-  );
+  const label = t('Open canvas');
+  const icon = <PanelsTopLeft className="size-4" aria-hidden />;
   const only = designs.length === 1 ? designs[0] : undefined;
   if (only) {
     return (
-      <button type="button" className={CLASS_NAME} title={only} onClick={() => open(only)}>
-        {content}
+      <button
+        type="button"
+        className={CLASS_NAME}
+        aria-label={label}
+        title={only}
+        onClick={() => open(only)}
+      >
+        {icon}
       </button>
     );
   }
   return (
     <Menu key={`${listing.sessionId}:${cwd}`}>
-      <MenuTrigger className={CLASS_NAME}>{content}</MenuTrigger>
+      <MenuTrigger className={CLASS_NAME} aria-label={label} title={label}>
+        {icon}
+      </MenuTrigger>
       <MenuPopup align="end" className="max-w-80">
         {designs.map((rel) => (
           <MenuItem key={rel} title={rel} onClick={() => open(rel)}>

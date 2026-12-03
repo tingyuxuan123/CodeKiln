@@ -53,7 +53,9 @@ describe('会话顶栏打开画布', () => {
     expect(container.querySelector('button')).toBeNull();
     publish('current', [`${cwd}/nested/screen.vetd`]);
     const button = container.querySelector('button');
-    expect(button?.textContent).toBe('Open canvas');
+    expect(button?.textContent).toBe('');
+    expect(button?.getAttribute('aria-label')).toBe('Open canvas');
+    expect(button?.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
     await act(async () => button?.click());
     expect(h.open).toHaveBeenCalledExactlyOnceWith('current', 'nested/screen.vetd', cwd);
   });
@@ -61,7 +63,9 @@ describe('会话顶栏打开画布', () => {
   it('有多份时由菜单打开指定稿件，同名项可用目录区分', async () => {
     publish('current', [`${cwd}/a/app.vetd`, `${cwd}/b/app.vetd`]);
     const trigger = container.querySelector<HTMLButtonElement>('[aria-haspopup="menu"]');
-    expect(trigger?.textContent).toContain('Open canvas');
+    expect(trigger?.textContent).toBe('');
+    expect(trigger?.getAttribute('aria-label')).toBe('Open canvas');
+    expect(trigger?.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
     await act(async () => trigger?.click());
     const items = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
     expect(items.map((item) => item.textContent)).toEqual(['a/app', 'b/app']);
