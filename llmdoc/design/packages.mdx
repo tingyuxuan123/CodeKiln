@@ -1,0 +1,33 @@
+---
+description: "设计包（.vetd）落点与画廊扫描契约：新建默认进 designs/、宿主建目录但不放宽写权限、只浅扫工作区根与 designs/ 并兼容根目录旧稿。"
+kind: architecture
+code:
+  paths:
+    - src/renderer/features/design/vetta/src/vetd/scaffold.ts
+    - src/renderer/features/design/vetta/src/vetd/manifest-types.ts
+    - src/renderer/features/design/vetta/src/vetd/migrate.ts
+    - src/renderer/features/design/vetta/src/canvas/CanvasTab.tsx
+    - src/renderer/features/design/vetta/src/tools.ts
+    - src/renderer/features/design/vetta/src/gallery/gallery-model.ts
+    - src/renderer/features/design/vetta/src/gallery/gallery-store.ts
+    - src/renderer/features/design/vetta/src/gallery/gallery-actions.ts
+---
+
+# 设计包落点与画廊扫描
+
+一个设计包就是 `<name>.vetd/` 目录。**落点由 `vetd/manifest-types.ts`（`workspaceDesignsDir`）单点决定**，新建画布与 `vetd_create` 工具走同一份脚手架，不要在调用处各自拼路径。
+
+## 落点与写权限
+
+- 画布新建（`canvas/CanvasTab.tsx`）与 `vetd_create` 工具（`tools.ts`）共用 `vetd/scaffold.ts`（`scaffoldDesign`）：脚手架是单写者，agent 只通过工具间接落包，不自己铺目录。
+- 新包默认落 `<workspace>/designs/<name>.vetd/`。`designs/` 由宿主在递归创建包内目录时一并建好，**因此不必、也不该为它放宽工作区普通目录的写权限**——放宽那条权限等于同时打开其它目录的写入。
+- 重名要在 `designs/` 与工作区根两处都避开：旧包留在原地继续可用，新建不能撞上它。
+
+## 画廊只看两层
+
+- 画廊（`gallery/gallery-model.ts` 的 `scanProjectDesigns`）只浅扫工作区根与 `designs/`，不递归仓库；某一处读不了只跳过该处，另一处照常出图。
+- 根目录旧稿是长期兼容形态，保留原位、照常打开；v1 旁挂形态（`x.vetd` 文件 + `x.vetd.d/` 目录）在扫描时就地迁移，因为不迁移旧设计就等于从画廊里消失。
+- 分享包的导入导出路径不受默认落点影响。
+
+画布、运行时、窗口与项目管理细节见 `docs/engineering-reference/guides/design-subsystem.md`；包内结构与清单字段以 `vetd/` 源码为准。
+

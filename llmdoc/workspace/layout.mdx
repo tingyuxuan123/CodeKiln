@@ -1,0 +1,37 @@
+---
+description: "工作台 classic/panes 两种布局的所有权与降级：分栏把导航并入会话侧栏、远程节点强制经典、macOS 红绿灯中心点由渲染层上报。"
+kind: architecture
+code:
+  paths:
+    - src/shared/workspaceLayout.ts
+    - src/renderer/App.tsx
+    - src/renderer/components/app/AppRail.tsx
+    - src/renderer/components/app/TitleBar.tsx
+    - src/renderer/components/chat/Sidebar.tsx
+    - src/renderer/components/settings/AppearanceSettings.tsx
+    - src/main/ipc/window.ts
+---
+
+# 工作台布局与窗口几何
+
+外观设置里的 `workspaceLayout` 只有 `classic` / `panes` 两值，**是摆放偏好，不是能力开关**：分栏只挪导航与标题栏的位置，不改任何会话、工作区或页面能力。能力差异不该按布局分支。
+
+## 取值与校验边界
+
+- 默认 `classic`，取值只经 `src/shared/workspaceLayout.ts`（`parseWorkspaceLayout`）解析。Main 写设置遇到未知值直接拒收该次写入，配置同步的载荷校验也报错，迁移期读到脏值才回落 `classic`。不要在两处对同一个字符串各写一套判定。
+- 它是可移植设置，随配置同步传播；不要再往别处存一份布局状态，否则多窗口会分裂。
+
+## 分栏要求「导航不换轨」
+
+- 分栏下图标轨不再单独占一列（不渲染 `AppRail` 的 rail 形态），导航并入展开的会话侧栏；图片工作台、设计画廊、扩展与插件页只换内容区，侧栏与导航保持原位。这就是分栏存在的理由，改回「整块替换内容区」等于退回经典。
+- 折叠仍沿用侧栏自己的折叠状态，不另存分栏专用开关。
+
+## 远程节点一律经典
+
+- `splitWorkspace` 要求 `!remoteNodeActive`：远程节点整块换成对方的目录与会话，本机没有窗口外壳，因此无论偏好如何都按经典渲染。新增布局分支时把这条降级放在同一处判断，别散到各子面板。
+
+## macOS 红绿灯按标题栏实际中心对齐
+
+- 只在分栏且 `darwin` 下生效。`TitleBar` 把标题栏实际垂直中心经 `setTrafficLightsCenter` 上报，Main 按原生按钮半径换算成上沿坐标并按窗口记住，恢复显示、退出全屏后重新应用；离开分栏或组件卸载时用 `null` 清除，恢复默认位置。
+- 为什么要绕一趟 IPC：标题栏高度随根字号变化，而 Electron 的坐标是按钮上沿不是中心，只有渲染层知道真实几何。历史坑与像素规则见 `docs/engineering-reference/big-question/traffic-lights.md`。
+

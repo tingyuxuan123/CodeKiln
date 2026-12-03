@@ -14,5 +14,6 @@ code:
 - **手动构建与发布是两件事。** 在 main 手动触发只保留验收产物；进入 main 的版本由对应的 `personal-v<version>` tag 触发发布路径。
 - **先验收、后公开、再推进个人更新清单。** 草稿下载验收通过才公开个人 prerelease。公开资产必须能无凭据下载并通过验证，才推进 `personal-updates`；任何前置步骤失败，都不能让客户端看到新版本清单。
 - **发布成功不表示用户已安装。** CI 和公开清单验证的是分发状态；用户下载、安装、重启是下一步，不热替换当前应用。
+- **更新源地址有两处，必须一起改。** 客户端的 `publish` 地址（`electron-builder.personal.yml`）与 feed 生成脚本里的下载前缀（`scripts/personal-release.mjs`）都要指向同一个发布仓库（当前为 `tingyuxuan123/CodeKiln`）。仓库迁移只改一处，客户端会拿到 404 或继续读旧源。
 
 具体命令和验收细节以仓库内的发布手册 `docs/engineering-reference/guides/releasing.md` 和当前 workflow 为准。

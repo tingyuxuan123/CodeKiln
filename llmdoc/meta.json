@@ -23,6 +23,12 @@
     "releases/windows-x64.mdx": {
       "validatedRevision": "d9ef0a1341a6209ec32504fde44201d1208dca51",
       "verifiedAt": "2026-12-01T01:45:25.930Z"
+    },
+    "workspace/layout.mdx": {
+      "validatedRevision": null
+    },
+    "design/packages.mdx": {
+      "validatedRevision": null
     }
   },
   "convergence": {

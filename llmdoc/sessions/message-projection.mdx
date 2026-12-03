@@ -7,6 +7,7 @@ code:
     - src/renderer/stores/sessions/messageCache.ts
     - src/renderer/stores/sessions/persistSnapshot.ts
     - src/renderer/stores/sessions/reducer.ts
+    - src/renderer/stores/sessions/settle.ts
     - src/renderer/stores/sessions/timeline.ts
 ---
 
@@ -15,6 +16,7 @@ code:
 - **权威源是 worker / JSONL，桌面正文只是可丢弃投影。** 本地状态只持久化会话元数据，不持久化一份正文副本；补回正文要走快照或已有的历史读取路径。
 - **乐观回显不证明已有权威正文。** 只有用户刚发出的本地消息时，冷会话仍需补水。不能用消息数组非空替代权威判定，否则用户的一条新消息就能挡住整段历史恢复。任何不会真正发给 worker 的发送都要在乐观回显前拒绝。
 - **丢弃越界消息要有恢复路径。** reducer 以事件序号防止回退，按索引替换整条消息。索引无法适配当前投影时，丢弃正文以避免空洞；store 识别脱节并请求快照。被丢弃的正文不算可见输出，不能延长无输出计时。
+- **「worker 已经不在了」只有一个收口清单。** worker-exited 事件、targeted 快照回空、落盘三条入口共用 `settle.ts`（`settledRunFields` / `failRunningWork`）。各清一半的后果是界面上留着假审批、假运行工具和永远不会结束的「压缩中」；`status`、`error`、正文与草稿不进清单，由调用点按各自语义决定。计时字段必须先并入 `activeMs` 再清空，只置空会把已跑的时长算丢。
 
 排查「刷新后只剩我刚发的一句话」时，先区分 renderer 是否只有乐观回显、worker / JSONL 是否仍有权威正文，再检查快照是否被请求；不要从时间线直接断定 worker 卡死。
 
