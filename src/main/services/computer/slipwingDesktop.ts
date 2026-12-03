@@ -1,6 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import type { AxTreeNode } from '@shared/computer/axTree';
 import {
+  type ComputerMode,
+  type DesktopWorkflowMethod,
+  isDesktopWorkflowRead,
+  normalizeDesktopWorkflow,
+} from '@shared/computer/desktopWorkflow';
+import {
   BackgroundUnavailableError,
   ComputerError,
   FrameError,
@@ -9,13 +15,30 @@ import {
 import { scaleCaptureSize } from '@shared/computer/frame';
 import type { ComputerCapabilities, ComputerWindowInfo } from '@shared/computer/types';
 import type { CaptureBytes, DesktopBackend, InputGuard, PointerOptions } from './backend';
+import { inputDelay, type SlipwingInput } from './slipwingInput';
 import { record } from './slipwingProtocol';
+import type { SlipwingWorkflow, SlipwingWorkflowOptions } from './slipwingWorkflow';
 import { isComputerInternalWindow } from './windowSource';
 
-type RunContext = { signal: AbortSignal; readOnly: boolean };
-type CommandContext = { signal?: AbortSignal; input?: string; timeoutMs?: number };
+type RunContext = {
+  signal: AbortSignal;
+  readOnly: boolean;
+  mode?: ComputerMode;
+  cancel?: (error: Error) => void;
+};
+type CommandContext = {
+  signal?: AbortSignal;
+  input?: string;
+  timeoutMs?: number;
+  mode?: ComputerMode;
+};
 
 export interface SlipwingDriver {
+  createInputSession?(
+    signal: AbortSignal,
+    onEscape?: (error: Error) => void
+  ): Promise<SlipwingInput>;
+  workflow?(options: SlipwingWorkflowOptions): SlipwingWorkflow;
   execute(args: string[], options: CommandContext): Promise<unknown>;
   showBehind(id: string): Promise<unknown>;
   minimizeBehind(id: string): Promise<unknown>;
@@ -179,6 +202,7 @@ function inputNote(result: unknown) {
 }
 
 class State {
+  inputSessions = new Set<SlipwingInput>();
   refs = new Map<string, RefEntry>();
   frames = new Map<string, Frame>();
   tails = new Map<string, Promise<unknown>>();
@@ -198,7 +222,11 @@ class State {
 
 /** Windows desktop only. The QuickJS guest never gets an executable, shell, or raw Slipwing command. */
 export class SlipwingDesktopBackend implements DesktopBackend {
+  readonly stableAxRefs = false;
+  readonly handlesPhysicalInput = true;
   private blocked?: ComputerError;
+  private physical?: Promise<SlipwingInput>;
+  private readonly fallbackSignal = new AbortController().signal;
 
   constructor(
     private readonly load: () => SlipwingDriver | undefined,
@@ -221,14 +249,176 @@ export class SlipwingDesktopBackend implements DesktopBackend {
     return driver;
   }
 
-  private async invoke(args: string[], options: Omit<CommandContext, 'signal'> = {}) {
+  private async invoke(args: string[], options: CommandContext = {}) {
     this.check();
     try {
-      return await this.driver().execute(args, { ...options, signal: this.context?.signal });
+      const signals = [this.context?.signal, options.signal].filter((s): s is AbortSignal => !!s);
+      const signal = signals.length ? AbortSignal.any(signals) : this.fallbackSignal;
+      // --headed is also the CLI permission gate for clipboard-set, which sends no HID input.
+      const headed = args.includes('--headed') && !args.includes('clipboard-set');
+      const nativeArgs =
+        headed && !args.some((a) => a === '--when-idle' || a.startsWith('--when-idle='))
+          ? ['--when-idle', '600', ...args]
+          : args;
+      const use = (actionSignal: AbortSignal) =>
+        this.driver().execute(nativeArgs, {
+          ...options,
+          mode: this.context?.mode,
+          signal: actionSignal,
+        });
+      return headed ? await (await this.inputSession()).run(args, signal, use) : await use(signal);
     } catch (error) {
       if (error instanceof ComputerError && error.code === 'foreground-taken') this.blocked = error;
       throw error;
     }
+  }
+
+  private inputSession(): Promise<SlipwingInput> {
+    this.check();
+    if (!this.physical) {
+      const driver = this.driver();
+      if (!driver.createInputSession)
+        throw new ComputerError(
+          'input-monitor-unavailable',
+          'A tagged physical-input monitor is required for foreground input. No input was sent.'
+        );
+      this.physical = driver
+        .createInputSession(this.context?.signal ?? this.fallbackSignal, (error) =>
+          this.context?.cancel?.(error)
+        )
+        .then((session) => {
+          this.state.inputSessions.add(session);
+          return session;
+        });
+    }
+    return this.physical;
+  }
+
+  private async waitForInput(expected?: Window): Promise<void> {
+    const monitor = await this.inputSession();
+    const signal = this.context?.signal ?? this.fallbackSignal;
+    for (;;) {
+      await monitor.wait(signal);
+      this.check();
+      if (!expected || !monitor.hasActivity()) return;
+      const live = await this.findWindow(expected.id);
+      if (!sameOwner(expected, live))
+        throw new ComputerError(
+          'target-changed',
+          'The paused workflow target changed. No input was sent.'
+        );
+      if (live.focused) return;
+      // Do not steal a different window back from the user after they took control.
+      await inputDelay(100, signal);
+    }
+  }
+
+  async endRun(): Promise<void> {
+    const monitor = await this.physical?.catch(() => undefined);
+    if (monitor) {
+      try {
+        await monitor.close();
+      } finally {
+        this.state.inputSessions.delete(monitor);
+      }
+    }
+  }
+
+  releaseAll(): void {
+    for (const monitor of this.state.inputSessions) void monitor.close().catch(() => {});
+    this.state.inputSessions.clear();
+  }
+
+  async desktopWorkflow(
+    method: DesktopWorkflowMethod,
+    args: unknown[],
+    context: Parameters<NonNullable<DesktopBackend['desktopWorkflow']>>[2]
+  ) {
+    const request = normalizeDesktopWorkflow(method, args);
+    if (!request) throw new ComputerError('invalid-arguments', 'Invalid desktop workflow request.');
+    const mode = this.context?.mode ?? 'background';
+    const readOnly = this.context?.readOnly === true;
+    const keys =
+      method === 'sequence' && Array.isArray(args[1])
+        ? args[1].flatMap((a) =>
+            typeof record(a).press === 'string' ? String(record(a).press).split('+') : []
+          )
+        : undefined;
+    if (readOnly && !isDesktopWorkflowRead(method))
+      throw new ComputerError('read-only', 'Desktop workflow input was not sent.');
+    const use = async (expected?: Window) => {
+      const driver = this.driver();
+      if (!driver.workflow) throw missing();
+      const workflow = driver.workflow({
+        mode,
+        readOnly,
+        allowFinal: context.allowFinal,
+        waitForInput: () => this.waitForInput(expected),
+        typingResumeSafe: async () => !(await this.inputSession()).hasKeyboardActivity(),
+        call: async (nativeArgs, options) => {
+          this.check();
+          const headed = nativeArgs.includes('--headed');
+          const read = [
+            'list-windows',
+            'list-apps',
+            'snapshot',
+            'get',
+            'screenshot',
+            'ocr',
+          ].includes(nativeArgs[0]);
+          if (!read) {
+            if (readOnly)
+              throw new ComputerError('read-only', 'Desktop workflow input was not sent.');
+            if (headed && mode === 'background')
+              throw new ComputerError(
+                'input-not-allowed',
+                'INPUT_NOT_ALLOWED: real input needs an explicitly authorized mode. No input was sent.'
+              );
+            await context.beforeInput();
+            if (expected && !sameOwner(expected, await this.findWindow(expected.id)))
+              throw new ComputerError(
+                'target-changed',
+                'The workflow target process changed. No input was sent.'
+              );
+          }
+          // Start the hook and wait before synthetic Escape temporarily unregisters the host hotkey.
+          if (headed) await this.waitForInput(expected);
+          const invoke = async () => {
+            if (headed) await this.waitForInput(expected);
+            if (headed && expected && !nativeArgs.includes('focus-window')) {
+              await this.raise(expected.id, context.guard);
+              const live = await this.findWindow(expected.id);
+              if (!sameOwner(expected, live) || !live.focused)
+                throw new ComputerError(
+                  'foreground-unavailable',
+                  'The workflow target could not take the foreground. No input was sent.'
+                );
+              await context.beforeInput();
+            }
+            return this.invoke(nativeArgs, {
+              input: options?.input,
+              timeoutMs: options?.timeout,
+              signal: options?.signal,
+            });
+          };
+          try {
+            return headed ? await context.withInput(invoke, keys) : await invoke();
+          } catch (error) {
+            const data = record(error);
+            if (typeof data.nativeCode === 'string')
+              throw Object.assign(
+                new Error(error instanceof Error ? error.message : 'Slipwing failed'),
+                { code: data.nativeCode, disposition: data.disposition }
+              );
+            throw error;
+          }
+        },
+      });
+      return workflow.invoke(method, request.args);
+    };
+    return !['apps', 'launch'].includes(method) && !readOnly
+      ? this.withWindow(String(args[0]), use)
+      : use();
   }
 
   async capabilities(): Promise<ComputerCapabilities> {
@@ -255,7 +445,7 @@ export class SlipwingDesktopBackend implements DesktopBackend {
 
   async windows(): Promise<ComputerWindowInfo[]> {
     return (await this.nativeWindows()).map(
-      ({ native: _native, instance: _instance, minimized: _minimized, ...win }) => win
+      ({ native: _native, instance: _instance, ...win }) => win
     );
   }
 
@@ -714,10 +904,9 @@ export class SlipwingDesktopBackend implements DesktopBackend {
       const children = Array.isArray(source.children)
         ? source.children.flatMap((child) => convert(child, ref ?? parent))
         : [];
-      if (!ref || !rawRef) return children;
       const states = words(source.states);
       const node: AxTreeNode = {
-        ref,
+        ref: ref ?? '',
         role: roleOf(text(source.role) ?? 'unknown'),
         title: text(source.name),
         value: text(source.value),
@@ -728,7 +917,7 @@ export class SlipwingDesktopBackend implements DesktopBackend {
         actions: words(source.available_actions),
         children,
       };
-      this.state.refs.set(ref, { raw: rawRef, target: id, node, parent });
+      if (ref && rawRef) this.state.refs.set(ref, { raw: rawRef, target: id, node, parent });
       return [node];
     };
     const nodes = convert(snap.tree);
@@ -862,9 +1051,10 @@ export class SlipwingDesktopBackend implements DesktopBackend {
   async axSetValue(ref: string, value: string, guard?: InputGuard) {
     if (Buffer.byteLength(value) > 128 * 1024)
       throw unsupported('a UI Automation value above 128 KiB');
-    // The caller can observe the value with el.value() without sending again.
+    // Reacquire the element and read .value without sending the write again.
     const result = await this.axAction(ref, 'set-value', guard, value);
-    inputNote(result);
+    const note = inputNote(result);
+    if (note) throw new ComputerError('slipwing-unconfirmed', note);
   }
 
   async axFocus() {

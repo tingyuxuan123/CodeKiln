@@ -21,14 +21,30 @@ export function decodeSlipwingReply(text: string): unknown {
   }
   if (typeof reply.ok !== 'boolean') throw invalid();
   const data = record(reply.ok ? reply.data : reply.error);
+  const receipt = (error: ComputerError, fallback?: string) => {
+    const source = record(data.disposition);
+    const delivery = ['not_delivered', 'delivered_verified', 'delivered_unverified'].includes(
+      String(source.delivery)
+    )
+      ? source.delivery
+      : undefined;
+    const retry = ['safe', 'unsafe'].includes(String(source.retry)) ? source.retry : undefined;
+    return Object.assign(error, {
+      nativeCode: typeof data.code === 'string' ? data.code.slice(0, 80) : fallback,
+      ...(delivery ? { disposition: { delivery, ...(retry ? { retry } : {}) } } : {}),
+    });
+  };
   const action = record(data.after_action ?? record(data.details).after_action ?? data);
   if (
     data.code === 'FOREGROUND_TAKEN' ||
     record(record(action.details).foreground).outcome === 'taken'
   ) {
-    throw new ComputerError(
-      'foreground-taken',
-      `The target app took the foreground. Ask the user to switch back. ${UNKNOWN_EFFECT}`
+    throw receipt(
+      new ComputerError(
+        'foreground-taken',
+        `The target app took the foreground. Ask the user to switch back. ${UNKNOWN_EFFECT}`
+      ),
+      'FOREGROUND_TAKEN'
     );
   }
   if (reply.ok) {
@@ -40,17 +56,19 @@ export function decodeSlipwingReply(text: string): unknown {
     data.code === 'STALE_SNAPSHOT' ||
     data.code === 'SNAPSHOT_NOT_FOUND'
   ) {
-    throw new StaleRefError('Slipwing reference');
+    throw receipt(new StaleRefError('Slipwing reference'));
   }
   if (data.code === 'INPUT_NOT_ALLOWED' || data.code === 'INPUT_BUSY') {
-    throw new ComputerError('slipwing-input-refused', `${data.code}: No input was sent.`);
+    throw receipt(new ComputerError('slipwing-input-refused', `${data.code}: No input was sent.`));
   }
   const code = typeof data.code === 'string' ? data.code.slice(0, 80) : 'ACTION_FAILED';
   const message = typeof data.message === 'string' ? `: ${data.message.slice(0, 480)}` : '';
   const refused = record(data.disposition).delivery === 'not_delivered';
-  throw new ComputerError(
-    'slipwing-action',
-    `${code}${message}. ${refused ? 'No input was sent.' : `Input may have been delivered. ${UNKNOWN_EFFECT}`}`
+  throw receipt(
+    new ComputerError(
+      'slipwing-action',
+      `${code}${message}. ${refused ? 'No input was sent.' : `Input may have been delivered. ${UNKNOWN_EFFECT}`}`
+    )
   );
 }
 

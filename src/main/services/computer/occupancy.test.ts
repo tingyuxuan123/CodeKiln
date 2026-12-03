@@ -21,6 +21,26 @@ function escHarness(extra: { syntheticGraceMs?: number; now?: () => number } = {
 }
 
 describe('ComputerOccupancy', () => {
+  it('原生标记输入检测接管时，旧 HID 注入计时不再触发退出，Esc 仍可取消', () => {
+    const abort = vi.fn();
+    let esc = () => {};
+    const occupancy = new ComputerOccupancy({
+      show: () => {},
+      hide: () => {},
+      registerEsc: (fn) => {
+        esc = fn;
+        return () => {};
+      },
+      hidSeconds: () => 0,
+      pollMs: 0,
+    });
+    occupancy.start(abort, { detectUserInput: false, immediateEsc: true });
+    occupancy.tick();
+    expect(abort).not.toHaveBeenCalled();
+    occupancy.beginSynthetic();
+    esc();
+    expect(abort).toHaveBeenCalledTimes(1);
+  });
   afterEach(() => {
     vi.useRealTimers();
   });

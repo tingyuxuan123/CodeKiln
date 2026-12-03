@@ -152,11 +152,21 @@ export class ComputerHost {
       // 后台投递不碰用户的鼠标键盘；第一次前台接管时才亮横幅、挂 Esc 与用户输入检测
       const lazyOccupancy = occupancy && {
         beginSynthetic: (synthetic?: { keys?: readonly string[] }) => {
-          occupancyGen ??= occupancy.start(() => {
-            const error = new Error(YIELD_MESSAGE);
-            error.name = 'ComputerYieldError';
-            controller.abort(error);
-          });
+          occupancyGen ??= occupancy.start(
+            () => {
+              const error = new Error(
+                backend.handlesPhysicalInput
+                  ? 'Computer control cancelled by Escape. Do not resume automatically.'
+                  : YIELD_MESSAGE
+              );
+              error.name = 'ComputerYieldError';
+              controller.abort(error);
+            },
+            {
+              detectUserInput: !backend.handlesPhysicalInput,
+              immediateEsc: backend.handlesPhysicalInput,
+            }
+          );
           occupancy.beginSynthetic(synthetic);
         },
         endSynthetic: () => occupancy.endSynthetic(),
@@ -359,6 +369,8 @@ export class ComputerHost {
               }
             : {}),
           persistVm: true,
+          mode: normalized.mode,
+          allowFinal: normalized.allowFinal,
         });
       } finally {
         // Late native calls still hold their per-app lease until their finally cleanup completes.

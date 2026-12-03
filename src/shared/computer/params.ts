@@ -1,3 +1,5 @@
+import { COMPUTER_MODES, type ComputerMode } from './desktopWorkflow';
+
 /** timeout 是整次 run 的墙钟预算（含截图、等待与输入耗时） */
 export const COMPUTER_DEFAULT_TIMEOUT_SEC = 60;
 export const COMPUTER_MAX_TIMEOUT_SEC = 120;
@@ -8,12 +10,16 @@ export interface ComputerRunParams {
   code: string;
   readOnly: boolean;
   timeoutSec: number;
+  mode?: ComputerMode;
+  allowFinal?: boolean;
 }
 
 export interface ComputerWireParams {
   code: string;
   read_only: boolean;
   timeout: number;
+  mode?: ComputerMode;
+  allow_final?: boolean;
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -50,14 +56,29 @@ export function normalizeComputerParams(value: unknown): ComputerRunParams | nul
   if (!record) return null;
   const code = typeof record.code === 'string' ? record.code : '';
   if (!code.trim()) return null;
+  const mode = record.mode === '' ? undefined : record.mode;
+  if (
+    mode !== undefined &&
+    (typeof mode !== 'string' || !COMPUTER_MODES.includes(mode as ComputerMode))
+  )
+    return null;
+  if (asBoolean(record.read_only) && mode !== undefined && mode !== 'background') return null;
   return {
     code,
     readOnly: asBoolean(record.read_only),
     timeoutSec: asTimeoutSec(record.timeout),
+    ...(mode !== undefined ? { mode: mode as ComputerMode } : {}),
+    ...(record.allow_final !== undefined ? { allowFinal: asBoolean(record.allow_final) } : {}),
   };
 }
 
 /** worker→Main 线上沿用工具入参键名，Main 侧再按同一口径归一化 */
 export function toComputerWireParams(params: ComputerRunParams): ComputerWireParams {
-  return { code: params.code, read_only: params.readOnly, timeout: params.timeoutSec };
+  return {
+    code: params.code,
+    read_only: params.readOnly,
+    timeout: params.timeoutSec,
+    ...(params.mode ? { mode: params.mode } : {}),
+    ...(params.allowFinal !== undefined ? { allow_final: params.allowFinal } : {}),
+  };
 }

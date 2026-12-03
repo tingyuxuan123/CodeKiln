@@ -8,6 +8,12 @@ import {
   formatAxTree,
   formatAxTreeDiff,
 } from '@shared/computer/axTree';
+import {
+  type ComputerMode,
+  DESKTOP_WORKFLOW_METHODS,
+  isDesktopWorkflowRead,
+  normalizeDesktopWorkflow,
+} from '@shared/computer/desktopWorkflow';
 import { ReadOnlyError, StaleRefError } from '@shared/computer/errors';
 import { type CaptureFrame, mapScreenshotPoint, pixelFingerprint } from '@shared/computer/frame';
 import { COORDINATE_SAFE_MAX_HEIGHT, COORDINATE_SAFE_MAX_WIDTH } from '@shared/computer/params';
@@ -292,7 +298,7 @@ function el(node) {
     title: node.title,
     value: node.value,
     description: node.description,
-    get bounds() { return host('axBounds', { ref: node.ref }); },
+    get bounds() { return node.ref ? host('axBounds', { ref: node.ref }) : Promise.resolve(node.bounds || null); },
     attributes() { return host('axAttributes', { ref: node.ref }); },
     actions() { return host('axActions', { ref: node.ref }); },
     parent() { return host('axParent', { ref: node.ref }).then(el); },
@@ -356,16 +362,16 @@ function win(info) {
   };
 }
 globalThis.desktop = {
-  windows(filter) { return host('windows', filter || {}).then((xs) => (Array.isArray(xs) ? xs : []).map(win)); },
+  windows(filter) { return host('windows', typeof filter === 'string' ? {} : (filter || {})).then((xs) => (Array.isArray(xs) ? xs : []).filter(w => typeof filter !== 'string' || [w.id,w.app,w.title].some(v => String(v || '').toLowerCase().includes(filter.toLowerCase()))).map(win)); },
   async window(idOrFilter) { return win(await host('window', idOrFilter)); },
   async app(idOrFilter, opts) { return win(await host('app', { ...(typeof idOrFilter === 'string' ? { app: idOrFilter } : (idOrFilter || {})), ...(opts || {}) })); },
   async focusedWindow() { return win(await host('focusedWindow', {})); },
-  async focused() { return win(await host('focusedWindow', {})); },
+  async focused(window) { return window === undefined ? win(await host('focusedWindow', {})) : host('desktop.workflow', {method:'focused', args:[window]}); },
   displays() { return host('displays', {}); },
   capabilities() { return host('capabilities', {}); },
   screenshot(opts) { return host('screenshot', { target: 'desktop', silent: !!(opts && opts.silent) }); },
-  click(x, y, opts) { return host('click', { target: 'desktop', x, y, ...(opts || {}) }); },
-  type(text, opts) { return host('type', { target: 'desktop', text: String(text), ...(opts || {}) }); },
+  click(x, y, opts) { return typeof x === 'string' ? host('desktop.workflow', {method:'click', args:[x,y,...(opts === undefined ? [] : [opts])]}) : host('click', { target: 'desktop', x, y, ...(opts || {}) }); },
+  type(...args) { return args.length >= 3 ? host('desktop.workflow', {method:'type', args}) : host('type', { target:'desktop', text:String(args[0]), ...(args[1] || {}) }); },
   press(chord, opts) { return host('press', { target: 'desktop', chord, ...(opts || {}) }); },
   elementAt(x, y) { return host('elementAt', { x, y }).then((n) => n ? el(n) : { axUnavailable: true, message: 'AX unavailable on this target' }); },
   focusedElement() { return host('focusedElement', {}).then((n) => n ? el(n) : { axUnavailable: true, message: 'AX unavailable on this target' }); },
@@ -374,6 +380,9 @@ globalThis.desktop = {
     write(text) { return host('clipboard.write', { text: String(text) }); },
   }),
 };
+for (const name of ${JSON.stringify(DESKTOP_WORKFLOW_METHODS.filter((name) => !['click', 'type', 'focused'].includes(name)))}) {
+  desktop[name] = (...args) => host('desktop.workflow', {method:name,args});
+}
 globalThis.assert = (cond, message) => {
   if (!cond) throw new Error(message || 'assertion failed');
 };
@@ -393,6 +402,9 @@ globalThis.wait = async (arg, opts) => {
   }
 };
 const __noConsole = () => { throw new Error('No console; use return / assert'); };
+globalThis.expect = globalThis.assert;
+globalThis.sleep = globalThis.wait;
+globalThis.log = (...values) => host('guest.log', {values});
 globalThis.console = { log: __noConsole, info: __noConsole, warn: __noConsole, error: __noConsole, debug: __noConsole };
 `;
 
@@ -455,6 +467,8 @@ export async function runComputerGuest(input: {
     pointer(input: { target: string; screenX: number; screenY: number; action: string }): void;
   };
   persistVm?: boolean;
+  mode?: ComputerMode;
+  allowFinal?: boolean;
 }): Promise<ComputerRunResult> {
   const screenshots: ComputerScreenshot[] = [];
   const logs: string[] = [];
@@ -469,7 +483,14 @@ export async function runComputerGuest(input: {
   // 墙钟预算：含截图、等待与输入耗时；外部 abort 同样收口到这里
   const run = new AbortController();
   const signal = run.signal;
-  const backend = input.backend.forRun?.({ signal, readOnly: input.readOnly }) ?? input.backend;
+  const mode = input.mode ?? 'background';
+  const backend =
+    input.backend.forRun?.({
+      signal,
+      readOnly: input.readOnly,
+      mode,
+      cancel: (error) => run.abort(error),
+    }) ?? input.backend;
   // 等用户授权与等别的 session 释放 app 不计入预算（原先等租约也在 run 开始之前），
   // 但累计有上限：worker 侧只比预算多等 30s，超出部分照常计时
   const budget = {
@@ -756,6 +777,64 @@ export async function runComputerGuest(input: {
       if (INPUT_METHODS.has(method)) await throwIfProtected();
       const args = asRecord(raw);
       switch (method) {
+        case 'guest.log': {
+          logs.push(JSON.stringify(args.values ?? []).slice(0, 4000));
+          return null;
+        }
+        case 'desktop.workflow': {
+          const request = normalizeDesktopWorkflow(args.method, args.args);
+          if (!request)
+            throw new Error(
+              'Invalid desktop workflow method or arguments; raw commands and browser access are not exposed.'
+            );
+          const read = isDesktopWorkflowRead(request.method);
+          if (input.readOnly && !read) throw new ReadOnlyError(`desktop.${request.method}`);
+          if (!backend.desktopWorkflow)
+            throw new Error('This desktop backend does not provide Slipwing workflow helpers.');
+          if (mode === 'background' && ['type', 'scroll', 'sequence'].includes(request.method)) {
+            throw new Error(
+              'INPUT_NOT_ALLOWED: this helper requires an explicitly authorized watch, record or direct mode. No input was sent.'
+            );
+          }
+          let target: string | undefined;
+          if (!['apps', 'launch'].includes(request.method)) {
+            const query = String(request.args[0]).toLowerCase();
+            const matching = (await backend.windows()).filter(
+              (w) =>
+                w.id.toLowerCase() === query ||
+                w.app.toLowerCase().includes(query) ||
+                w.title.toLowerCase().includes(query)
+            );
+            const open = matching.filter((w) => !w.minimized);
+            const pool = open.length ? open : matching;
+            if (pool.length !== 1)
+              throw new Error(
+                pool.length ? 'AMBIGUOUS_TARGET: choose one window id.' : 'WINDOW_NOT_FOUND'
+              );
+            target = pool[0].id;
+            request.args[0] = target;
+          }
+          const guard = read
+            ? undefined
+            : await withAccess({
+                target,
+                delivery: mode === 'background' ? 'background' : 'foreground',
+              });
+          const result = await backend.desktopWorkflow(request.method, request.args, {
+            ...(guard ? { guard } : {}),
+            beforeInput: async () => {
+              await throwIfProtected();
+              await guard?.check();
+              if (signal.aborted) throw abortError(signal);
+            },
+            withInput: (use, keys) => withSynthetic(use, keys),
+            allowFinal: input.allowFinal === true,
+          });
+          for (const step of result.steps) logs.push(step);
+          for (const warning of result.warnings) logs.push(`Warning: ${warning}`);
+          if (read && typeof result.value === 'string') await throwIfProtected(result.value);
+          return result.value ?? null;
+        }
         case 'capabilities':
           return capabilities;
         case 'displays':
@@ -1055,7 +1134,7 @@ export async function runComputerGuest(input: {
             await throwIfProtected(text);
             const target = String(args.target ?? '');
             // 同一元素跨快照保持同一 ref，diff 省略的未变行仍可用旧 ref；仍只在显式要求时给 diff
-            const disableDiff = args.diff !== true;
+            const disableDiff = args.diff !== true || backend.stableAxRefs === false;
             session.lastAx ??= new Map();
             const prev = session.lastAx.get(target);
             const result = !disableDiff && prev ? formatAxTreeDiff(prev, text) : text;
@@ -1264,7 +1343,7 @@ export async function runComputerGuest(input: {
   } finally {
     clearTimeout(deadline);
     try {
-      if (usedForeground) await backend.endRun?.();
+      if (usedForeground || backend.handlesPhysicalInput) await backend.endRun?.();
     } catch {
       // 恢复失败不覆盖 run 结果
     }

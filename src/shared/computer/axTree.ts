@@ -1,4 +1,5 @@
 export interface AxTreeNode {
+  /** Empty for observation-only native nodes with no actionable ref. */
   ref: string;
   role: string;
   title?: string;
@@ -72,7 +73,7 @@ export function formatAxTree(nodes: AxTreeNode[], indent = 0): string {
     const actions =
       node.actions && node.actions.length > 0 ? ` actions=${node.actions.join(',')}` : '';
     lines.push(
-      `${pad}${node.role} [ref=${node.ref}]${attr('title', node.title)}${attr('value', node.value)}${attr('description', node.description)}${flags}${actions}`
+      `${pad}${node.role}${node.ref ? ` [ref=${node.ref}]` : ''}${attr('title', node.title)}${attr('value', node.value)}${attr('description', node.description)}${flags}${actions}`
     );
     if (node.children?.length) lines.push(formatAxTree(node.children, indent + 1));
   }

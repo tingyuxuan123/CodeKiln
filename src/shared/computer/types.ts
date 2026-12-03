@@ -8,6 +8,7 @@ export interface ComputerWindowInfo {
   width: number;
   height: number;
   focused?: boolean;
+  minimized?: boolean;
 }
 
 export interface ComputerDisplayInfo {

@@ -1,5 +1,5 @@
 import type { AxTreeNode } from '@shared/computer/axTree';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { withAxErrors } from './axErrors';
 import { axFillEmptyRowTitle } from './axWalkBudget';
 import { AX_WORKER_EXITED } from './axWorkerClient';
@@ -25,6 +25,127 @@ async function run(code: string, opts: { readOnly?: boolean; backend?: FakeDeskt
 }
 
 describe('runComputerGuest', () => {
+  it('物理监控可能在第一次前台投递前创建，提前取消也必须关闭它', async () => {
+    const endRun=vi.fn(async()=>{});
+    const backend=Object.assign(new FakeDesktopBackend(),{handlesPhysicalInput:true,endRun,desktopWorkflow:async()=>{throw new Error('cancelled before first input');}});
+    await expect(runComputerGuest({code:`await desktop.type('w1','Draft','text',{at:'end'})`,backend,session:createComputerGuestSession(),readOnly:false,timeoutMs:5000,mode:'record'})).rejects.toThrow(/cancelled/);
+    expect(endRun).toHaveBeenCalledTimes(1);
+  });
+  it('Windows 官方风格的窗口字符串过滤不会返回其它窗口', async () => {
+    const backend = new FakeDesktopBackend();
+    await expect(
+      runComputerGuest({
+        code: `return (await desktop.windows('absent-window')).length`,
+        backend,
+        session: createComputerGuestSession(),
+        readOnly: true,
+        timeoutMs: 5000,
+      })
+    ).resolves.toMatchObject({ returnValue: 0 });
+  });
+  it('高级输入把 Escape 元数据交给现有接管保护，不吞掉目标的 Escape', async () => {
+    const beginSynthetic = vi.fn();
+    const backend = Object.assign(new FakeDesktopBackend(), {
+      desktopWorkflow: async (
+        _method: unknown,
+        _args: unknown,
+        context: {
+          withInput(use: () => Promise<unknown>, keys?: readonly string[]): Promise<unknown>;
+        }
+      ) => {
+        await context.withInput(async () => null, ['Escape']);
+        return { value: 1, steps: [], warnings: [] };
+      },
+    });
+    await runComputerGuest({
+      code: `await desktop.sequence('w1', [{press:'Escape'}])`,
+      backend,
+      session: createComputerGuestSession(),
+      readOnly: false,
+      timeoutMs: 5000,
+      mode: 'direct',
+      occupancy: { beginSynthetic, endSynthetic: () => {} },
+    });
+    expect(beginSynthetic).toHaveBeenCalledWith({ keys: ['Escape'] });
+  });
+  it('通过结构化桌面 API 调用高级读写，并保留步骤和未确认警告', async () => {
+    const calls: unknown[] = [];
+    const backend = Object.assign(new FakeDesktopBackend(), {
+      desktopWorkflow: async (method: string, args: unknown[]) => {
+        calls.push({ method, args });
+        return {
+          value: method === 'read' ? 'Draft field' : true,
+          steps: [`desktop.${method}`],
+          warnings: ['verify the window'],
+        };
+      },
+    });
+    const result = runComputerGuest({
+      code: `const text = await desktop.read('w1', {picture:false});
+        await desktop.fill('w1', 'Draft', '中文'); return text;`,
+      backend,
+      session: createComputerGuestSession(),
+      readOnly: false,
+      timeoutMs: 5_000,
+      settleMs: 0,
+    });
+    await expect(result).resolves.toMatchObject({ returnValue: 'Draft field' });
+    expect(calls).toEqual([
+      { method: 'read', args: ['w1', { picture: false }] },
+      { method: 'fill', args: ['w1', 'Draft', '中文'] },
+    ]);
+    expect((await result).text).toContain('verify the window');
+  });
+
+  it('高级桌面写入不能穿透只读模式', async () => {
+    const invoke = vi.fn(async () => ({ value: true, steps: [], warnings: [] }));
+    const backend = Object.assign(new FakeDesktopBackend(), { desktopWorkflow: invoke });
+    await expect(
+      runComputerGuest({
+        code: `await desktop.fill('w1', 'Draft', 'must-not-appear')`,
+        backend,
+        session: createComputerGuestSession(),
+        readOnly: true,
+        timeoutMs: 5_000,
+        settleMs: 0,
+      })
+    ).rejects.toThrow(/read.only/i);
+    expect(invoke).not.toHaveBeenCalled();
+  });
+  it('没有动作 ref 的静态文字可读取已观察的边界，但不能点击', async () => {
+    const backend = new FakeDesktopBackend();
+    const bounds = { x: 10, y: 20, width: 100, height: 30 };
+    backend.axQuery = async () => [{ ref: '', role: 'AXStaticText', title: 'Status', bounds }];
+    const result = runComputerGuest({
+      code: `const w = await desktop.window('w1'); const e = (await w.find({title:'Status'}))[0];
+        const bounds = await e.bounds; let blocked = false;
+        try { await e.click(); } catch { blocked = true; } return {bounds, blocked};`,
+      backend,
+      session: createComputerGuestSession(),
+      readOnly: false,
+      timeoutMs: 5_000,
+      settleMs: 0,
+    });
+    await expect(result).resolves.toMatchObject({ returnValue: { bounds, blocked: true } });
+    expect(backend.inputs).toEqual([]);
+  });
+  it('快照 ref 不稳定的后端不能用 diff 隐藏新编号', async () => {
+    const backend = Object.assign(new FakeDesktopBackend(), { stableAxRefs: false });
+    let next = 0;
+    backend.axSnapshot = async () => [{ ref: `e${++next}`, role: 'AXButton', title: 'Button' }];
+    const session = createComputerGuestSession();
+    const run = () =>
+      runComputerGuest({
+        code: 'const w = await desktop.window("w1"); return await w.ax({diff:true});',
+        backend,
+        session,
+        readOnly: false,
+        timeoutMs: 5_000,
+        settleMs: 0,
+      });
+    expect((await run()).text).toContain('[ref=e1]');
+    expect((await run()).text).toContain('[ref=e2]');
+  });
   it('aborts the active driver command when the guest reaches its deadline', async () => {
     const backend = new FakeDesktopBackend();
     const started = Promise.withResolvers<void>();

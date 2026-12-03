@@ -1,5 +1,7 @@
+import { formatAxTree } from '@shared/computer/axTree';
 import { describe, expect, it, vi } from 'vitest';
 import { SlipwingDesktopBackend, type SlipwingDriver } from './slipwingDesktop';
+import { SlipwingInputSession } from './slipwingInput';
 
 const target = 'w-8373';
 const windowInfo = {
@@ -25,6 +27,7 @@ function fixture(minimized = false) {
         };
       }
       if (args[0] === 'get') return { value: args.at(-1) === 'title' ? 'Draft' : null };
+      if (args[0] === 'set-value') return { disposition: { delivery: 'delivered_verified' } };
       return { disposition: { delivery: 'delivered_unverified' } };
     }),
     showBehind: vi.fn(async () => {
@@ -45,6 +48,91 @@ function fixture(minimized = false) {
 }
 
 describe('Windows Slipwing DesktopBackend', () => {
+  it('前台命令用标记监控，run 收尾释放；不把当前原生命令取消变成整个run取消', async () => {
+    const { backend, driver } = fixture();
+    const close = vi.fn(async () => {});
+    const monitor = new SlipwingInputSession({ close });
+    const createInputSession = vi.fn(async () => monitor);
+    Object.assign(driver, { createInputSession });
+    driver.execute.mockImplementation(async (args) =>
+      args[0] === 'list-windows'
+        ? [{ ...windowInfo, is_focused: true }]
+        : { disposition: { delivery: 'delivered_verified' } }
+    );
+    const controller = new AbortController();
+    const scoped = backend.forRun({ signal: controller.signal, readOnly: false, mode: 'record' });
+    await scoped.typeText(target, 'typed-once', { delivery: 'foreground' });
+    expect(createInputSession).toHaveBeenCalledTimes(1);
+    expect(driver.execute.mock.calls.find(([args]) => args.includes('type'))?.[0]).toContain(
+      '--when-idle'
+    );
+    expect(controller.signal.aborted).toBe(false);
+    await scoped.endRun();
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+  it('没有原生物理输入检测时前台输入 fail closed，不回退到注入计时猜测', async () => {
+    const { backend, driver } = fixture();
+    driver.execute.mockImplementation(async (args) =>
+      args[0] === 'list-windows'
+        ? [{ ...windowInfo, is_focused: true }]
+        : { disposition: { delivery: 'delivered_verified' } }
+    );
+    const scoped = backend.forRun({
+      signal: new AbortController().signal,
+      readOnly: false,
+      mode: 'record',
+    });
+    await expect(
+      scoped.typeText(target, 'must-not-send', { delivery: 'foreground' })
+    ).rejects.toThrow(/input.*monitor|input.*guard/i);
+    expect(driver.execute.mock.calls.some(([args]) => args.includes('--headed'))).toBe(false);
+  });
+  it('未确认的 AX 写入不报告成功，也不自动重发', async () => {
+    const { backend, driver } = fixture();
+    const field = (await backend.axQuery(target, { title: 'Draft' }))[0];
+    // withWindow first checks the owner, then dispatches the write.
+    driver.execute.mockReset();
+    driver.execute.mockImplementation(async (args) =>
+      args[0] === 'list-windows'
+        ? [windowInfo]
+        : { disposition: { delivery: 'delivered_unverified' } }
+    );
+    await expect(backend.axSetValue(field.ref, '一次')).rejects.toThrow(/do not repeat/i);
+    expect(driver.execute.mock.calls.filter(([args]) => args[0] === 'set-value')).toHaveLength(1);
+  });
+
+  it('保留 Slipwing 没有动作 ref 的窗口标题与静态状态文字', async () => {
+    const { backend, driver } = fixture();
+    driver.execute.mockResolvedValueOnce({
+      snapshot_id: 'sreadable',
+      tree: {
+        role: 'window',
+        name: 'Acceptance',
+        children: [
+          { role: 'statictext', name: 'Accepted test clicks: 1' },
+          { role: 'button', name: 'Click', ref_id: 'e1' },
+        ],
+      },
+    });
+    const nodes = await backend.axSnapshot(target);
+    expect(nodes[0]).toMatchObject({ role: 'AXWindow', title: 'Acceptance' });
+    expect(nodes[0].children).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          role: 'AXStaticText',
+          title: 'Accepted test clicks: 1',
+          ref: '',
+        }),
+        expect.objectContaining({
+          role: 'AXButton',
+          title: 'Click',
+          ref: expect.stringMatching(/^e\d+$/),
+        }),
+      ])
+    );
+    expect(formatAxTree(nodes)).toContain('AXStaticText title="Accepted test clicks: 1"');
+    expect(formatAxTree(nodes)).not.toContain('[ref=]');
+  });
   it('uses the text-only native clipboard commands, with no shell or file arguments', async () => {
     const { backend, driver } = fixture();
     driver.execute.mockResolvedValueOnce({ type: 'text', text: '文本' });

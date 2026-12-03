@@ -2,6 +2,25 @@ import { describe, expect, it } from 'vitest';
 import { decodeSlipwingReply, runDesktopProcess } from './slipwingProtocol';
 
 describe('Slipwing process protocol', () => {
+  it('保留官方引擎需要的原生错误码与明确的未送达收据，不把它们变成可重发猜测', () => {
+    expect(() =>
+      decodeSlipwingReply(
+        JSON.stringify({
+          ok: false,
+          error: {
+            code: 'ACTION_NOT_SUPPORTED',
+            message: 'refused',
+            disposition: { delivery: 'not_delivered', retry: 'safe' },
+          },
+        })
+      )
+    ).toThrow(
+      expect.objectContaining({
+        nativeCode: 'ACTION_NOT_SUPPORTED',
+        disposition: { delivery: 'not_delivered', retry: 'safe' },
+      })
+    );
+  });
   it('extracts only data from a valid native JSON envelope', () => {
     expect(decodeSlipwingReply('{"ok":true,"command":"list-windows","data":[]}')).toEqual([]);
     expect(() => decodeSlipwingReply('{"ok":true}')).toThrow(/invalid.*JSON/i);

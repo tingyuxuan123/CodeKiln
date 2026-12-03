@@ -18,7 +18,8 @@ type Koffi = {
   };
 };
 
-// GetLastInputInfo 同样计入 SendInput 注入的事件，与 mac 一样靠 occupancy 的合成输入窗口排除
+// GetLastInputInfo 包含 SendInput，不能证明物理接管。Slipwing 用带标记的原生 hook，
+// 在 ComputerHost 中禁用此取消源；这里仅保留平台空闲指标和旧后端兼容。
 function loadWinLastInput(koffi: Koffi): HidFn {
   const user32 = koffi.load('user32.dll');
   const kernel32 = koffi.load('kernel32.dll');

@@ -11,7 +11,14 @@ function bannerHtml(): string {
   const zh = app.getLocale().toLowerCase().startsWith('zh');
   const name = APP_DISPLAY_NAME;
   const title = zh ? `${name} 正在使用你的电脑` : `${name} is using your computer`;
-  const hint = zh ? 'Esc 取消' : 'Esc to cancel';
+  const hint =
+    process.platform === 'win32'
+      ? zh
+        ? '你操作时暂停 · Esc 取消'
+        : 'Pauses for your input · Esc to cancel'
+      : zh
+        ? 'Esc 取消'
+        : 'Esc to cancel';
   return (
     `<!doctype html><html><head><title>${COMPUTER_OCCUPANCY_WINDOW_TITLE}</title></head><body style="margin:0;height:100vh;display:flex;align-items:center;justify-content:center;gap:16px;` +
     `background:${BAR_COLOR};font:600 15px/1.2 -apple-system,BlinkMacSystemFont,sans-serif;color:#fff;` +

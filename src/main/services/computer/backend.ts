@@ -1,5 +1,10 @@
 import type { AxTreeNode } from '@shared/computer/axTree';
 import type {
+  ComputerMode,
+  DesktopWorkflowMethod,
+  DesktopWorkflowResult,
+} from '@shared/computer/desktopWorkflow';
+import type {
   ComputerAppIdentity,
   ComputerCapabilities,
   ComputerDisplayInfo,
@@ -54,8 +59,27 @@ export interface CaptureBytes {
 }
 
 export interface DesktopBackend {
+  /** Own tagged physical-input detection; the host must not use unfiltered idle-time aborts. */
+  readonly handlesPhysicalInput?: boolean;
+  desktopWorkflow?(
+    method: DesktopWorkflowMethod,
+    args: unknown[],
+    context: {
+      guard?: InputGuard;
+      beforeInput(): Promise<void>;
+      withInput<T>(use: () => Promise<T>, keys?: readonly string[]): Promise<T>;
+      allowFinal: boolean;
+    }
+  ): Promise<DesktopWorkflowResult>;
+  /** False when each snapshot issues new refs; AX diffs must then expose the full new tree. */
+  readonly stableAxRefs?: boolean;
   /** Bind cancellable native work to this guest's deadline, never to a global active run. */
-  forRun?(context: { signal: AbortSignal; readOnly: boolean }): DesktopBackend;
+  forRun?(context: {
+    signal: AbortSignal;
+    readOnly: boolean;
+    mode?: ComputerMode;
+    cancel?: (error: Error) => void;
+  }): DesktopBackend;
   capabilities(): Promise<ComputerCapabilities>;
   /** 一次 run 收尾（输入已投递完）：恢复 run 期间临时改动的系统状态，如输入法 */
   endRun?(): Promise<void>;

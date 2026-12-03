@@ -81,6 +81,24 @@ async function withPlatform<T>(platform: NodeJS.Platform, run: () => Promise<T>)
 }
 
 describe('ComputerHost', () => {
+  it('Slipwing 自带物理输入监控时，注入活动不取消整个 run', async () => {
+    const backend = Object.assign(new FakeDesktopBackend(), { handlesPhysicalInput: true });
+    const occupancy = new ComputerOccupancy({
+      show: () => {},
+      hide: () => {},
+      registerEsc: () => () => {},
+      hidSeconds: () => 0,
+      pollMs: 0,
+    });
+    const host = new ComputerHost(() => backend, occupancy);
+    const pending = host.invoke('native-input', 'run', {
+      code: `const w=await desktop.window('w1');await w.raise();await wait(500);return 'alive';`,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    occupancy.tick();
+    await expect(pending).resolves.toMatchObject({ returnValue: 'alive' });
+    host.close('native-input');
+  });
   beforeEach(() => {
     vi.clearAllMocks();
   });

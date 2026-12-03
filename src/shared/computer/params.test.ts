@@ -7,6 +7,15 @@ import {
 } from './params';
 
 describe('normalizeComputerParams', () => {
+  it('保留四种桌面模式与当次最终动作许可，拒绝未知模式和只读前台模式', () => {
+    for (const mode of ['background', 'watch', 'record', 'direct']) {
+      const parsed = normalizeComputerParams({ code: 'return 1', mode, allow_final: true });
+      expect(parsed).toMatchObject({ mode, allowFinal: true });
+      expect(normalizeComputerParams(toComputerWireParams(parsed!))).toEqual(parsed);
+    }
+    expect(normalizeComputerParams({ code: 'x', mode: 'anything' })).toBeNull();
+    expect(normalizeComputerParams({ code: 'x', mode: 'record', read_only: true })).toBeNull();
+  });
   it('收对象和 JSON 字符串，缺 code 返回 null', () => {
     expect(normalizeComputerParams(null)).toBeNull();
     expect(normalizeComputerParams('code')).toBeNull();
