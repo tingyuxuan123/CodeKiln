@@ -1,36 +1,63 @@
-version: 0.3.4
+version: 0.3.5
 files:
-  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.4/CodeKiln-0.3.4-arm64-mac.zip
-    sha512: lzIRMDX1I5sjwPbIuhR4/jrz6JN6GNncrrM2cBJQQ2H+3ZfXn+PjLZuep5CdULe6alIyx/1XJkPRmZ3MAhhBSg==
-    size: 189943350
-  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.4/CodeKiln-0.3.4-arm64.dmg
-    sha512: mZ6hUPQxUkSUSDtfwpbr961GDCoSFmyOZw3JsnECoERdYVIf6o4ICX0wBR1b4ph5QfHqMvjhJPoRYTSHgXA0Ww==
-    size: 184210498
-path: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.4/CodeKiln-0.3.4-arm64-mac.zip
-sha512: lzIRMDX1I5sjwPbIuhR4/jrz6JN6GNncrrM2cBJQQ2H+3ZfXn+PjLZuep5CdULe6alIyx/1XJkPRmZ3MAhhBSg==
-releaseDate: 2026-12-02T09:43:24.319Z
-releaseName: CodeKiln 0.3.4 — 个人测试
-releaseNotes: |
-  # CodeKiln 0.3.4
+  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.5/CodeKiln-0.3.5-arm64-mac.zip
+    sha512: 4YzUd6F1nwjWZ1X8WTI9Im7Z5BrBUVyeEDfeH3uucAKIiAlm3kHykXDxd6ryWRoqAAMXxqzH6ExAgF0eQXFDSA==
+    size: 189945785
+  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.5/CodeKiln-0.3.5-arm64.dmg
+    sha512: +ggsDY8tB+EN1q++PReulWsSXaTy4FgTi9TR4L0TYzRjaCk3eWfW5i5Iz1F3faX4GkzvrDk8Xltb3FRpnhiRQA==
+    size: 184204521
+path: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.5/CodeKiln-0.3.5-arm64-mac.zip
+sha512: 4YzUd6F1nwjWZ1X8WTI9Im7Z5BrBUVyeEDfeH3uucAKIiAlm3kHykXDxd6ryWRoqAAMXxqzH6ExAgF0eQXFDSA==
+releaseDate: 2026-12-03T03:23:15.501Z
+releaseName: CodeKiln 0.3.5 — 个人测试
+releaseNotes: >
+  # CodeKiln 0.3.5
 
-  ## 浏览器批次中止后不再丢失进度
 
-  - 让模型连续操作浏览器时，如果中途失败或被取消，以前只抛一段文字：做到第几步、当前那一下到底点出去了没有，全混在一起，模型容易把已经生效的点击再点一遍，或者把没发出去的输入当成失败重试。
-  - 现在中止会返回一份结构化回执：已完成的步数、当前步处于「可能已投递」还是「未投递」、以及可选的页面观察结果。渲染层据此在每一行标出**已完成**、**需要核对**、**输入未投递**、**未执行**，不用猜。
-  - 取消时不再瞬间掐断：工具侧限时等待收尾回执，只有主进程已受理的批次才放行，避免取消后进度凭空消失。
-  - 顺带修掉两个小毛病：左右方向的滚动以前只滚了垂直轴，现在真的横向滚动；输入框上方的工具栏多出一条多余的上边框，已去掉。
+  ## 新工作台布局：项目导航并入会话侧栏
 
-  ## 品牌图标重出，小尺寸不再看成杂点
 
-  - 标志里那颗蓝点原来半径 40，缩到 16px 菜单栏和通知图标时糊成一个点，看不出是被 C 含住的一颗珠。
-  - 半径改为 56，直径正好等于环厚，点与环同宽，缩到最小尺寸依然读得出来。
-  - 墨迹包围盒随之从 640 宽变成 656（最右侧由点决定），SVG 源、包围盒断言与品牌说明同步更新，Mac 的 icns、Windows 的 ico、托盘、Android 与通知图标全部由生成器从源文件重出，不再手工改单张图。
+  - 外观设置新增「工作台布局」，可在**经典布局**与**分栏布局**之间切换。默认仍是经典布局，
+    不主动切换的话，界面和以前完全一样。
+  - 分栏下项目导航固定收进会话侧栏，聊天、图片工作台、设计、扩展共用同一条导航轨：
+    换界面时不再整条图标轨跟着换，位置也不再跳动。
+  - 分栏下项目导航占掉了左侧空间，生图历史改从画图标题栏的「生图会话」弹层打开，
+    不再固定占一列；经典布局仍是左侧历史列。
+  - macOS 左上角红绿灯按会话卡片标题栏的实际中心重新对齐，高度会随根字号变化；
+    关闭弹窗、退出全屏后会重新套用该窗口最后一次的对齐值，切回经典布局则清除偏移，
+    恢复系统默认位置。
+  - 布局偏好进入设置持久化与配置同步，换设备或重装后跟着其它外观设置一起回来。
+
+
+  ## 新建设计默认落在 designs/
+
+
+  - 界面新建画布与 `vetd_create` 共用同一套脚手架，新设计落在工作区
+    `designs/<name>.vetd/`，不再直接铺在项目根目录；首次建包时由宿主一并建好 `designs/`，
+    没有放宽普通目录的写权限。
+  - 画廊只浅扫工作区根与 `designs/` 两处，不递归遍历仓库。根目录下的旧设计稿原位保留、
+    继续可打开，不要求手动搬家。
+  - 重名检查同时看这两处，新建时不会撞上根目录里已有的同名旧稿。
+
+
+  ## 紧凑底栏不再把询问入口挤成小图标
+
+
+  - 紧凑模式底栏空间不足时，「Ask CodeKiln」入口改为不渲染，避免图标被压成 `size-4`
+    那种比其它按钮小一号的样子。
+  - 常规模式下该按钮改用底栏按钮基类，尺寸与悬停表现跟相邻按钮一致。
+
 
   ## 说明
 
-  - 本次只改浏览器工具的回执与界面标注、以及品牌图形资源，应用逻辑、数据目录、签名证书和本地存储都没有变，旧设置、会话、项目与记忆不受影响，已存 API key 不需要重新输入。
-  - 个人通道仍需你在软件内手动下载、安装并重启；不会热替换正在运行的应用。
+
+  - 签名证书、应用数据目录、本地存储键都没有变，旧设置、会话、项目与记忆不受影响，
+    已存的 API key 不需要重新输入；布局默认值不变，升级后界面维持经典布局。
+  - 个人通道仍需你在软件内手动下载、安装并重启，不会热替换正在运行的应用。
+
 
   ---
 
-  个人测试通道 0.3.4：仅供信任 EnsoCode Local Signing 证书的 Mac arm64 使用。不是正式发布（latest），未公证。安装与重启由用户操作。
+
+  个人测试通道 0.3.5：仅供信任 EnsoCode Local Signing 证书的 Mac arm64
+  使用。不是正式发布（latest），未公证。安装与重启由用户操作。
