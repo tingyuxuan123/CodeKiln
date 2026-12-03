@@ -189,18 +189,20 @@ export function AppRail({
               <StatusBar />
             </>
           )}
-          <RailTip label={t('Ask CodeKiln')}>
-            <button
-              type="button"
-              onClick={() => {
-                void window.electronAPI.window.summonAgent({ typeKey: ENSO_AGENT_TYPE_KEY });
-              }}
-              className={cn(footerButton, !compactFooter && 'text-brand hover:text-brand')}
-              aria-label={t('Ask CodeKiln')}
-            >
-              <AskCodeKilnIcon className={compactFooter ? 'size-4' : 'size-[19px]'} />
-            </button>
-          </RailTip>
+          {!compactFooter && (
+            <RailTip label={t('Ask CodeKiln')}>
+              <button
+                type="button"
+                onClick={() => {
+                  void window.electronAPI.window.summonAgent({ typeKey: ENSO_AGENT_TYPE_KEY });
+                }}
+                className={cn(RAIL_BUTTON, 'text-brand hover:text-brand')}
+                aria-label={t('Ask CodeKiln')}
+              >
+                <AskCodeKilnIcon className="size-[19px]" />
+              </button>
+            </RailTip>
+          )}
           <RailTip label={t('Settings')} shortcut={shortcut(bindings['open-settings'])}>
             <button
               type="button"
