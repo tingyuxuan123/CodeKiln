@@ -23,7 +23,6 @@ interface SettingsSlice
       | 'virtualModels'
       | 'disabledBuiltinTools'
       | 'openLinksInBuiltinBrowser'
-      | 'voiceInputDevice'
       | 'projects'
     > {
   language: Locale | 'system';
@@ -74,7 +73,6 @@ let state: SettingsSlice = {
   virtualModels: [],
   disabledBuiltinTools: [],
   openLinksInBuiltinBrowser: false,
-  voiceInputDevice: 'default',
   // 收藏在手机上只有会话级效果：星标点了要给反馈，但不写桌面配置
   favoriteModels: [],
   toggleFavoriteModel: (ref) =>

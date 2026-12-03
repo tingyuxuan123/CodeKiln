@@ -1032,11 +1032,11 @@
 }
 
 /* Match the design's 48px capsule + a separate 48px send button with an 8px gap.
-   Stable slots keep attachments/voice from accidentally changing the layout. */
+   Stable slots keep attachments from accidentally changing the layout. */
 .phone-dock [data-composer-appearance="phone"] {
   position: relative;
   display: grid;
-  grid-template: "images images images" auto "attach editor voice" auto / 36px minmax(0, 1fr) auto;
+  grid-template: "images images" auto "attach editor" auto / 36px minmax(0, 1fr);
   align-items: center;
   column-gap: 6px;
   min-height: 48px;
@@ -1078,25 +1078,6 @@
   height: 36px;
   border-radius: 999px;
   color: var(--ink);
-}
-.phone-dock [data-composer-voice] {
-  grid-area: voice;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-.phone-dock [data-composer-voice]:empty {
-  display: none;
-}
-.phone-dock [data-composer-voice] button {
-  min-width: 36px;
-  min-height: 36px;
-  border-radius: 999px;
-  color: var(--ink);
-}
-.phone-dock [data-composer-voice] svg {
-  width: 22px;
-  height: 22px;
 }
 .phone-dock [data-slot="composer"] [data-composer-action-button] {
   position: absolute;

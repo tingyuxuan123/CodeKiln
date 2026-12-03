@@ -162,7 +162,6 @@ export function App() {
   );
   /** 已收到桌面下发的 push-config；旧版桌面不会发，开关据此提示升级 */
   const [pushConfigReady, setPushConfigReady] = useState(false);
-  const [voiceInput, setVoiceInput] = useState(false);
   const [filesAvailable, setFilesAvailable] = useState(false);
   /** 桌面能按权威根解析会话里的图片（旧桌面没有 images 能力，保持纯文本回退） */
   const [imagesAvailable, setImagesAvailable] = useState(false);
@@ -273,7 +272,6 @@ export function App() {
     setPushConfigReady(false);
     setHistoryPending(new Set());
     setTransport('relay');
-    setVoiceInput(false);
     setFilesAvailable(false);
     setPreviewAvailable(false);
     setImagesAvailable(false);
@@ -306,7 +304,6 @@ export function App() {
         setRttMs(null);
       },
       onRtt: setRttMs,
-      onVoiceInput: setVoiceInput,
       onReadOnly: (readOnly) => {
         setDeviceReadOnly(readOnly);
         if (!readOnly) setReadOnlyRejected(false);
@@ -675,15 +672,6 @@ export function App() {
 
   const openDrawer = showDrawer;
 
-  const voice = voiceInput
-    ? (onPartial: Parameters<PairClient['startVoice']>[0]) =>
-        clientRef.current?.startVoice(onPartial) ?? {
-          push: () => {},
-          finish: () => Promise.resolve({ ok: false as const, error: 'failed' as const }),
-          cancel: () => {},
-        }
-    : undefined;
-
   const togglePush = async (next: boolean) => {
     setPushError(null);
     if (!next) {
@@ -824,7 +812,6 @@ export function App() {
           )}
           historyLoading={Boolean(activeId && historyPending.has(activeId))}
           onLoadOlder={() => activeId && clientRef.current?.requestHistory(activeId)}
-          voice={voice}
           queued={withoutQueuedIds(entry?.queued, queueEchoes, activeId ?? '')}
           echoes={queueEchoes}
           notice={notice}

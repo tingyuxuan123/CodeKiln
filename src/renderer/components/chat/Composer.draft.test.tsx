@@ -40,7 +40,6 @@ vi.mock('../../plugins/triggers', () => ({
   extractTriggerQuery: () => null,
 }));
 vi.mock('./ModelPicker', () => ({ requestOpenChatModelPicker: vi.fn() }));
-vi.mock('./VoiceInputButton', () => ({ VoiceInputButton: () => null }));
 
 let root: Root;
 let container: HTMLDivElement;

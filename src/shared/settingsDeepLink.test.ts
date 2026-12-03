@@ -64,6 +64,10 @@ describe('parseSettingsDeepLink', () => {
     expect(parseSettingsDeepLink({ category: 'presets', rowId: 'presets.root' })).toBeNull();
   });
 
+  it('已移除的语音输入设置深链被拒绝', () => {
+    expect(parseSettingsDeepLink({ category: 'voice', rowId: 'voice.root' })).toBeNull();
+  });
+
   it('非法分类返回 null', () => {
     expect(parseSettingsDeepLink({ category: 'nope', rowId: 'x' })).toBeNull();
   });

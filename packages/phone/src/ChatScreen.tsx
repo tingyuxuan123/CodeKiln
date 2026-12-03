@@ -1,7 +1,6 @@
 import type { CatalogEntry } from '@enso/pair';
 import { localCompactionNoticeIndex } from '@shared/pair/guestProjection';
 import type { AttachedImage, ProjectedMessage, SlashCommand } from '@shared/types/agent';
-import type { StartVoiceSession } from '@shared/types/speech';
 import { ArrowUp, Bot, EllipsisVertical, Loader2, Lock } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ApprovalBar } from '@/components/chat/ApprovalBar';
@@ -66,8 +65,6 @@ interface Props {
   /** 上滑翻页在途 */
   historyLoading?: boolean;
   onLoadOlder?(): void;
-  /** 桌面语音识别可用时才给：Composer 据此显示麦克风 */
-  voice?: StartVoiceSession;
   /** coworker tab 组（仅当父会话雇有 coworker 时有值）：主会话 + 子会话 */
   tabGroup?: { parent: CatalogEntry; children: CatalogEntry[] };
   onSelectTab?(sessionId: string): void;
@@ -523,8 +520,6 @@ export function ChatScreen(props: Props) {
                     return undefined;
                   }}
                   onAbort={props.onAbort}
-                  voice={props.voice}
-                  voiceMode="hold"
                 />
               ) : null}
               {!readOnly && !pendingInput && (

@@ -150,7 +150,7 @@ function KeybindingsSection() {
       return;
     }
     const binding = eventToBinding(e, {
-      allowBare: capturing === 'send-message' || capturing === 'voice-hold',
+      allowBare: capturing === 'send-message',
     });
     if (!binding) return;
     const taken = KEYBINDING_ACTIONS.find(

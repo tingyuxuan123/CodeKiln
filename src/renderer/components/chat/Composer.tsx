@@ -13,7 +13,6 @@ import type {
   MentionCandidate,
   UiElementMentionCandidate,
 } from '@shared/types/mentions';
-import type { StartVoiceSession } from '@shared/types/speech';
 import { ArrowUp, CircleStop, ImagePlus, Plus, SlashSquare, Square, X } from 'lucide-react';
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
@@ -69,7 +68,6 @@ import {
   registerComposerInsertUiElements,
 } from './composerMentionBridge';
 import { COMPOSER_DROP_ID } from './dragDrop';
-import { HoldToTalk, HoldToTalkToggle } from './HoldToTalk';
 import { applyInjectedDraft } from './injectedDraft';
 import { MentionChip } from './MentionChip';
 import { MentionEditor, type MentionEditorHandle, type MentionEditorState } from './MentionEditor';
@@ -86,7 +84,6 @@ import type { ChatMentionMeta } from './mentionPickerDisplay';
 import { SlashChip } from './SlashChip';
 import { filterComposerCommands } from './skillCompletion';
 import { appendSlash, foldLeadingSkills, removeSlash, slashChain } from './slashChain';
-import { VoiceInputButton } from './VoiceInputButton';
 
 // 弹窗挂在输入框上方、向上长：mb-2 的 8px 间隙 + 窗口顶部留一点呼吸空间。
 const MENTION_POPUP_MARGIN = 16;
@@ -148,12 +145,6 @@ interface ComposerProps {
   placeholder?: string;
   /** Plan 模式：边框提示当前只读规划 */
   planMode?: boolean;
-  /** 语音输入：给出即显示麦克风，边录边推 16kHz PCM；桌面走 IPC，手机走配对信道 */
-  voice?: StartVoiceSession;
-  /** 录音前向系统申请麦克风（macOS 需主进程发起） */
-  requestMicAccess?: () => Promise<boolean>;
-  /** hold = 手机微信式：麦克风切出输入框下方的「按住 说话」 */
-  voiceMode?: 'click' | 'hold';
   /** 超长纯文本粘贴落盘为 txt；不传（如 ssh 项目）则保持插入正文 */
   savePastedText?: (text: string) => Promise<PastedTextFileResult>;
 }
@@ -189,9 +180,6 @@ export function Composer({
   isolated = false,
   placeholder: placeholderText,
   planMode = false,
-  voice,
-  requestMicAccess,
-  voiceMode = 'click',
   savePastedText,
 }: ComposerProps) {
   const { t } = useI18n();
@@ -199,7 +187,7 @@ export function Composer({
   const pendingAccess = usePendingDeviceAccess(deviceAccessSessionId);
   const locked = approvalLocked || pendingAccess;
   // Each unlocked interval belongs to one draft. Retained callbacks (file reads,
-  // transcription, plugin picks) must not write after a lock or session switch.
+  // plugin picks) must not write after a lock or session switch.
   const scope = useMemo(
     () => ({ focusKey, deviceAccessSessionId, pendingAccess }),
     [focusKey, deviceAccessSessionId, pendingAccess]
@@ -222,12 +210,8 @@ export function Composer({
   useLayoutEffect(() => {
     if (!isolated) return registerComposerInsertBlocker(editBlocked);
   }, [isolated, editBlocked]);
-  const [holdToTalk, setHoldToTalk] = useState(false);
-  // 断线重连时语音会短暂不可用：不清掉按住说话，恢复后原样回来
-  const holdVoice = voiceMode === 'hold' ? voice : undefined;
   const keybindings = useSettingsStore((s) => s.keybindings);
   const sendBinding = effectiveKeybindings(keybindings)['send-message'];
-  const voiceHoldBinding = effectiveKeybindings(keybindings)['voice-hold'];
   const mentionPickerId = useId();
   const commandPickerId = useId();
   const [images, setImages] = useState<AttachedImage[]>([]);
@@ -1372,32 +1356,6 @@ export function Composer({
                   <SlashSquare aria-hidden="true" className="size-[calc(15rem/14)]" />
                 </button>
               )}
-            <span data-composer-voice="" className="contents">
-              {holdVoice ? (
-                <HoldToTalkToggle
-                  active={holdToTalk}
-                  disabled={locked}
-                  onChange={(active) => {
-                    setHoldToTalk(active);
-                    // 按住说话时收起软键盘；切回键盘直接聚焦
-                    if (active) (document.activeElement as HTMLElement | null)?.blur();
-                    else editorRef.current?.focus();
-                  }}
-                />
-              ) : voice ? (
-                <VoiceInputButton
-                  startSession={voice}
-                  requestMicAccess={requestMicAccess}
-                  disabled={locked}
-                  holdBinding={voiceHoldBinding || undefined}
-                  holdScope={composerRef}
-                  onText={(text) => {
-                    editorRef.current?.insertText(text);
-                    editorRef.current?.focus();
-                  }}
-                />
-              ) : null}
-            </span>
             {toolbar}
             {!isolated && <PluginStatusItems sessionId={focusKey ?? null} />}
             {!isolated && (
@@ -1472,17 +1430,6 @@ export function Composer({
           )}
         </div>
       </div>
-      {holdVoice && holdToTalk ? (
-        <HoldToTalk
-          startSession={holdVoice}
-          disabled={locked}
-          onText={(text) => {
-            editorRef.current?.insertText(text);
-            // 插入会聚焦编辑器，按住说话模式下不弹键盘
-            (document.activeElement as HTMLElement | null)?.blur();
-          }}
-        />
-      ) : null}
       <Dialog open={preview !== null} onOpenChange={(open) => !open && setPreview(null)}>
         <DialogContent className="max-w-md">
           <DialogHeader>
