@@ -109,6 +109,11 @@ export function emptyManifest(): VetdManifest {
  */
 export const MANIFEST_FILE = "design.json";
 
+/** 默认存放工作区新建 `.vetd/` 包的目录；旧包仍可留在工作区根。 */
+export function workspaceDesignsDir(cwd: string): string {
+	return `${cwd.replace(/\/+$/, "")}/designs`;
+}
+
 /** `x.vetd/` → 其中的 manifest 文件。 */
 export function manifestPathOf(designPath: string): string {
 	return `${designPath}/${MANIFEST_FILE}`;

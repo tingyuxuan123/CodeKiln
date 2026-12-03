@@ -1,7 +1,7 @@
 import type { PluginFsApi } from "@vetta-org/plugin-sdk";
 import { designPackageJson, PACKAGE_FILE } from "./design-package";
 import type { InteractionMode } from "./interaction-mode";
-import { emptyManifest, type FrameSize, manifestPathOf, type VetdManifest } from "./manifest-types";
+import { emptyManifest, type FrameSize, manifestPathOf, type VetdManifest, workspaceDesignsDir } from "./manifest-types";
 import type { StatusBarSetting } from "./status-bar";
 
 // 注意：这段是写进用户项目里的产物文件，不是插件 UI 文案，所以不走 locales；
@@ -36,7 +36,7 @@ export interface ScaffoldResult {
 }
 
 /**
- * Create a design bundle skeleton (`x.vetd/` + design.json). The plugin —
+ * Create a design bundle skeleton (`designs/x.vetd/` + design.json). The plugin —
  * not the agent — always writes this scaffold (single-writer rule); the agent
  * goes through the vetd_create tool which lands here.
  *
@@ -56,13 +56,17 @@ export async function scaffoldDesign(
 	interactionMode?: InteractionMode | null,
 ): Promise<ScaffoldResult> {
 	const name = sanitizeDesignName(rawName);
-	cwd = cwd.replace(/\/+$/, "");
-	let vetdPath = `${cwd}/${name}.vetd`;
+	const designsDir = workspaceDesignsDir(cwd);
+	const projectRoot = cwd.replace(/\/+$/, "");
+	let bundleName = `${name}.vetd`;
 	let suffix = 1;
-	while ((await fs.stat(vetdPath)) !== null) {
-		vetdPath = `${cwd}/${name}-${suffix}.vetd`;
+	// 根目录旧稿也仍在选择列表里，继续避开那些已被占用的名字。
+	while ((await fs.stat(`${designsDir}/${bundleName}`)) !== null || (await fs.stat(`${projectRoot}/${bundleName}`)) !== null) {
+		bundleName = `${name}-${suffix}.vetd`;
 		suffix += 1;
 	}
+	const vetdPath = `${designsDir}/${bundleName}`;
+	// 递归创建包内的目录时由宿主一并建好 designs/，无需给工作区普通目录额外写权限。
 	await fs.createDirectory(`${vetdPath}/frames`);
 	await fs.createDirectory(`${vetdPath}/components`);
 	await fs.createDirectory(`${vetdPath}/assets`);

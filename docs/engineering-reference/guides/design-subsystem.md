@@ -65,6 +65,9 @@ Open Vetta 的业务代码保留在 `src/renderer/features/design/vetta/`，宿�
   问题做成永久的全局折叠设置，也不改生图工作台自己的会话侧栏。
 - 项目创建仅收名称，Main 落在 Documents/EnsoCode/Designs；现有 source authority 登记。
   “隐藏”只影响设计画廊，可恢复，不删除目录/会话或撤销项目权限。坏来源单独跳过。
+- 界面和 `vetd_create` 共用脚手架：新建画布默认落在当前工作区的 `designs/<name>.vetd/`，首次建包时
+  一并建好 `designs/`，不放宽 Main 普通目录写权限。画廊只浅扫工作区根和 `designs/`，根目录旧稿保留原位
+  并继续可打开；两处重名均会在新建时避开。分享包导入、导出路径不受此默认值影响。
 - 画廊只导航 root 会话；child 按父+tab 路由，不能直接设为根 activeId。
   离开画廊后的创建/导入回调不得抢回导航；已完成写入不伪称已取消。
 

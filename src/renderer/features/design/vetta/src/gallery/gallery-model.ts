@@ -1,13 +1,10 @@
 /**
  * 画廊的数据模型：把「侧边栏里的项目」变成「设计稿卡片」。
  *
- * 一张卡 = 一个项目。收集条件是项目根目录下直接躺着 `x.vetd/` 包——只看一层，不做
- * 递归列举：画廊要对**所有**项目扫一遍，递归一个大仓库的代价会让这个页面打不开，
- * 而 scaffoldDesign 与导入本来就只往项目根写（`${cwd}/${name}.vetd`）。
- * 代价是用户手动挪进子目录的设计收不到，这是明确取舍。
+ * 一张卡 = 一个项目。只看 `designs/` 和项目根下直属的设计包，兼容旧稿且不递归遍历仓库。
  */
 import type { PluginFsApi, PluginOfficialSessionSummary } from "@vetta-org/plugin-sdk";
-import { designNameOf, MANIFEST_FILE } from "../vetd/manifest-types";
+import { designNameOf, MANIFEST_FILE, workspaceDesignsDir } from "../vetd/manifest-types";
 import { migrateLegacyDesign } from "../vetd/migrate";
 
 /** 项目里的一份设计。 */
@@ -43,22 +40,19 @@ export function basenameOf(path: string): string {
 const LEGACY_SIDECAR_SUFFIX = ".vetd.d";
 
 /**
- * 扫一个项目根，返回其中的设计（最近改动在前），顺手把遇到的 v1 遗留形态就地迁移。
+ * 浅扫一个项目，按最近改动排序，并保留对根目录 v1 遗留形态的就地迁移。
  *
  * 迁移放在扫描里而不是「点进去才升级」：画廊是设计的注册中心，旧格式不迁就根本不
  * 会出现在这里，用户看不到自然也点不进去，那份设计等于消失了。
  * {@link migrateLegacyDesign} 幂等且分步崩溃安全，重复扫描不会造成二次伤害。
  *
- * 目录读不了（项目被删/被移走/权限没授）一律当作「没有设计」：画廊是个总览页，
- * 一个坏掉的项目不该让整页报错。
+ * 目录读不了（不存在/权限不足等）只跳过该处，不影响另一处或其它项目。
  */
 export async function scanProjectDesigns(fs: PluginFsApi, cwd: string): Promise<GalleryDesign[]> {
-	let entries: Awaited<ReturnType<PluginFsApi["readDir"]>>;
-	try {
-		entries = await fs.readDir(cwd);
-	} catch {
-		return [];
-	}
+	const [entries, defaultEntries] = await Promise.all([
+		fs.readDir(cwd).catch(() => []),
+		fs.readDir(workspaceDesignsDir(cwd)).catch(() => []),
+	]);
 	const bundleNames = new Set(entries.filter((entry) => entry.isDirectory).map((entry) => entry.name));
 	const designs: GalleryDesign[] = [];
 	for (const entry of entries) {
@@ -70,6 +64,10 @@ export async function scanProjectDesigns(fs: PluginFsApi, cwd: string): Promise<
 			designs.push(await describeDesign(fs, legacyPath, entry.modifiedAt));
 			continue;
 		}
+		if (!entry.isDirectory || !entry.name.endsWith(".vetd")) continue;
+		designs.push(await describeDesign(fs, entry.path, entry.modifiedAt));
+	}
+	for (const entry of defaultEntries) {
 		if (!entry.isDirectory || !entry.name.endsWith(".vetd")) continue;
 		designs.push(await describeDesign(fs, entry.path, entry.modifiedAt));
 	}

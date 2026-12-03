@@ -46,7 +46,7 @@ const create = (input: CreateInput) =>
 		actions: { tools: { enable: vi.fn() } },
 	} as never) as Promise<Record<string, unknown>>;
 
-const savedDirection = (name: string) => JSON.parse(files.get(`${CWD}/${name}.vetd/direction.json`) ?? "null");
+const savedDirection = (name: string) => JSON.parse(files.get(`${CWD}/designs/${name}.vetd/direction.json`) ?? "null");
 
 beforeEach(() => {
 	files = new Map();

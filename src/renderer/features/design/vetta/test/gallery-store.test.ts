@@ -40,7 +40,7 @@ beforeEach(() => {
 		workspacePath: "/work",
 		projects: [project("/work/a"), project("/work/b"), project("/work/c")],
 	}));
-	readDir.mockReset().mockImplementation(async (path: string) => entries(path));
+	readDir.mockReset().mockImplementation(async (path: string) => (path.endsWith("/designs") ? [] : entries(path)));
 	loadCover.mockReset().mockResolvedValue("data:image/jpeg;cached");
 	composeCover.mockReset().mockResolvedValue("data:image/jpeg;composed");
 });
@@ -64,7 +64,6 @@ describe("gallery background work", () => {
 		const { loadGallery } = await import("../src/gallery/gallery-store");
 		const pending = loadGallery();
 		await firstTwo;
-		expect(readDir).toHaveBeenCalledTimes(3);
 		expect(loadCover).toHaveBeenCalledTimes(2);
 		expect(peak).toBe(2);
 		release();
@@ -74,8 +73,10 @@ describe("gallery background work", () => {
 		expect(composeCover).not.toHaveBeenCalled();
 
 		listProjects.mockResolvedValue({ workspacePath: "/work", projects: [project("/work/new")] });
+		readDir.mockImplementation(async (path: string) => (path === "/work/new/designs" ? entries(path) : []));
 		const second = await loadGallery();
 		expect(second.cards.map((card) => card.name)).toEqual(["new"]);
+		expect(second.cards[0]?.cover.vetdPath).toBe("/work/new/designs/main.vetd");
 		expect(listProjects).toHaveBeenCalledTimes(2);
 	});
 

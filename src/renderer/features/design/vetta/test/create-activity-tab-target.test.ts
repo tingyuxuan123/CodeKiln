@@ -48,17 +48,19 @@ describe("vetd_create activity-tab target", () => {
 			writeFile: vi.fn(async () => {}),
 		} as unknown as PluginFsApi;
 
-		await createHandler({
+		const result = await createHandler({
 			host: { fs },
 			session: { cwd: SESSION_CWD },
 			trigger: { input: { name: "dashboard", product: "desktop", kind: "analytics", brief: "marketing analytics" } },
 			actions: { tools: { enable: enableTool } },
 		} as never);
 
+		const vetdPath = `${SESSION_CWD}/designs/dashboard.vetd`;
+		expect(result).toMatchObject({ ok: true, vetdPath, sourcesDir: vetdPath });
 		expect(setActivityTabVisible).toHaveBeenCalledWith("canvas", true, { cwd: SESSION_CWD });
 		expect(openActivityTab).toHaveBeenCalledWith("canvas", { width: "max", cwd: SESSION_CWD });
 		expect(takePendingDesignPath("C:/work/foreground")).toBeNull();
-		expect(takePendingDesignPath(SESSION_CWD)).toBe(`${SESSION_CWD}/dashboard.vetd`);
+		expect(takePendingDesignPath(SESSION_CWD)).toBe(vetdPath);
 		expect(enableTool.mock.calls.map(([toolName]) => toolName)).toEqual([...DESIGN_ONLY_TOOLS]);
 	});
 

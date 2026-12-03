@@ -15,17 +15,21 @@ function design(name: string, modifiedAt: number): GalleryDesign {
 	return { vetdPath: `/w/p/${name}.vetd`, name, modifiedAt };
 }
 
-function fsStub(entries: Array<{ name: string; isDirectory: boolean; modifiedAt?: number }>, manifests: Record<string, number> = {}) {
+type EntryFixture = { name: string; isDirectory: boolean; modifiedAt?: number };
+
+function fsStub(directories: Record<string, EntryFixture[]>, manifests: Record<string, number> = {}) {
 	return {
-		readDir: vi.fn(async (dir: string) =>
-			entries.map((entry) => ({
+		readDir: vi.fn(async (dir: string) => {
+			const entries = directories[dir];
+			if (!entries) throw new Error("directory unavailable");
+			return entries.map((entry) => ({
 				name: entry.name,
 				path: `${dir}/${entry.name}`,
 				isDirectory: entry.isDirectory,
 				size: 0,
 				modifiedAt: entry.modifiedAt ?? 0,
-			})),
-		),
+			}));
+		}),
 		stat: vi.fn(async (path: string) => {
 			const found = manifests[path];
 			return found === undefined ? null : { size: 1, modifiedAt: found, createdAt: 0 };
@@ -34,23 +38,33 @@ function fsStub(entries: Array<{ name: string; isDirectory: boolean; modifiedAt?
 }
 
 describe("scanProjectDesigns", () => {
-	it("只认根目录一层里的 .vetd 目录", async () => {
-		const fs = fsStub([
-			{ name: "a.vetd", isDirectory: true },
-			{ name: "notes.md", isDirectory: false },
-			{ name: "b.vetd", isDirectory: false }, // 老的打包文件形态，不是设计包
-			{ name: "src", isDirectory: true },
-		]);
+	it("合并根目录和 designs/ 的直属设计，不递归扫描其它子目录", async () => {
+		const fs = fsStub({
+			"/w/p": [
+				{ name: "old.vetd", isDirectory: true, modifiedAt: 100 },
+				{ name: "designs", isDirectory: true },
+				{ name: "src", isDirectory: true },
+			],
+			"/w/p/designs": [
+				{ name: "new.vetd", isDirectory: true, modifiedAt: 200 },
+				{ name: "share.vetd", isDirectory: false },
+				{ name: "archive", isDirectory: true },
+			],
+			"/w/p/designs/archive": [{ name: "hidden.vetd", isDirectory: true }],
+			"/w/p/src": [{ name: "example.vetd", isDirectory: true }],
+		});
 		const designs = await scanProjectDesigns(fs, "/w/p");
-		expect(designs.map((item) => item.name)).toEqual(["a"]);
+		expect(designs.map((item) => item.vetdPath)).toEqual(["/w/p/designs/new.vetd", "/w/p/old.vetd"]);
 	});
 
 	it("时间取 design.json 的 mtime，缺失时退回目录 mtime", async () => {
 		const fs = fsStub(
-			[
-				{ name: "a.vetd", isDirectory: true, modifiedAt: 100 },
-				{ name: "b.vetd", isDirectory: true, modifiedAt: 900 },
-			],
+			{
+				"/w/p": [
+					{ name: "a.vetd", isDirectory: true, modifiedAt: 100 },
+					{ name: "b.vetd", isDirectory: true, modifiedAt: 900 },
+				],
+			},
 			{ "/w/p/a.vetd/design.json": 5000 },
 		);
 		const designs = await scanProjectDesigns(fs, "/w/p");
@@ -61,9 +75,14 @@ describe("scanProjectDesigns", () => {
 		]);
 	});
 
-	it("目录读不了时当作没有设计，而不是让整页失败", async () => {
-		const fs = { readDir: vi.fn(async () => Promise.reject(new Error("nope"))) } as unknown as PluginFsApi;
-		await expect(scanProjectDesigns(fs, "/gone")).resolves.toEqual([]);
+	it("根目录不能列举时仍显示可读取的 designs/", async () => {
+		const fs = fsStub({ "/w/p/designs": [{ name: "only.vetd", isDirectory: true }] });
+		const designs = await scanProjectDesigns(fs, "/w/p");
+		expect(designs.map((item) => item.vetdPath)).toEqual(["/w/p/designs/only.vetd"]);
+	});
+
+	it("两处目录都读不了时当作没有设计，而不是让整页失败", async () => {
+		await expect(scanProjectDesigns(fsStub({}), "/gone")).resolves.toEqual([]);
 	});
 });
 

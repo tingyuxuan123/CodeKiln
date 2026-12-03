@@ -42,7 +42,7 @@ const create = (input: CreateInput) =>
 		actions: { tools: { enable: vi.fn() } },
 	} as never) as Promise<Record<string, unknown>>;
 
-const manifestOf = (name: string) => JSON.parse(files.get(`${CWD}/${name}.vetd/design.json`) ?? "null");
+const manifestOf = (name: string) => JSON.parse(files.get(`${CWD}/designs/${name}.vetd/design.json`) ?? "null");
 
 beforeEach(() => {
 	files = new Map();
