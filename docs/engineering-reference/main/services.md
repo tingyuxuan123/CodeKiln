@@ -140,20 +140,18 @@ worker 侧的 `SessionSupervisor` 在 `src/agent/`（与 main/renderer/shared �
 
 ## 桌面后台输入、原生插件与托管代审
 
-**后台桌面输入**（`services/computer/`）
-- 所有平台默认后台；不能因平台或控件不支持就改走物理键鼠。真实键鼠、提窗或启动应用须在这一轮
-  获得单独真人批准；完全放行、代审、已有应用许可都不能代替，授权不保留在 guest VM。
-- 目标在系统前台或不能核实前台归属就停止后台写入，截图和 AX 读取照常。macOS 后台输入不切换
-  全局输入法；Windows 后台只走支持的 UI Automation 操作，`SetFocus` 属于显式前台操作。
-- macOS 目标按 canonical 路径和 bundle id 授权，按 exact pid/bundle/path 复核；后台租约同 app 串行、
-  不同 app 可并行。首次应用授权只在 CodeKiln 已有焦点时提示，否则暂缓。画中画只显示被操作窗口，
-  点击指针画进画中画；
+**macOS 后台桌面输入**（`services/computer/`）
+- 目标应用身份是 canonical 路径 + bundle id，不是名称或 pid；每个动作执行前重新解析窗口并按
+  exact pid/bundle/path 复核，租约按 app 串行、不同 app 并行。
+- 后台路线禁止回退 `hid` 全局事件或前台接管；解析不到窗口、授权被撤销、pid 失效都 fail-closed。
+  用户明确要求前台投递时才允许前台路径。
+- 应用授权（一次 / 本次会话 / 永远）由 Main 独立询问，与工具审批无关；受保护底线与 assistant
+  代审都不能替代它。画中画只显示被操作窗口，点击指针画进画中画，不覆盖用户正在用的应用；
   一轮结束后延时收起，用户关闭过的窗口本轮不再弹。
 - 内置 `computer` 对实际呈现的 AX 引用记录 role/title/description；动作在原授权与 guard 后复核，
   身份变化则拒绝并要求重新 `ax()/find()`。diff 省略的行和旧 ref 解析不能悄悄更新身份，
   AXPress 失败转坐标前仍需核对；value/focus/selection、合成行标题不作身份。
   这不是原子核验与投递，字段完全相同的元素复用仍有盲区。
-  输入回执不证明操作达成，`pixelsChanged` 只是截图差异的线索，需读回状态；不明时不重复投递。
   回归：`computer/guest.test.ts`、`computer/backgroundSafety.test.ts`、`shared/computer/axTree.test.ts`。
 
 **原生插件**（`services/extensionPlugins/`、`pluginHost/`、`renderer/plugins/`、[plugins.md](../../plugins.md)）

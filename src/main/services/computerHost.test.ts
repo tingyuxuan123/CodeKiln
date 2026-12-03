@@ -164,7 +164,6 @@ describe('ComputerHost', () => {
     const pending = host.invoke('s1', 'run', {
       code: 'const w = await desktop.window("w1"); await w.raise(); await wait(8000); return 1',
       timeout: 10,
-      allow_foreground: true,
     });
     await new Promise((resolve) => setTimeout(resolve, 30));
     esc();
@@ -191,7 +190,6 @@ describe('ComputerHost', () => {
     expect(events).toEqual([]);
     await host.invoke('s1', 'run', {
       code: 'const w = await desktop.window("w1"); await w.press("Enter", { delivery: "foreground" })',
-      allow_foreground: true,
     });
     expect(events).toEqual(['show', 'hide']);
   });
@@ -210,74 +208,6 @@ describe('ComputerHost', () => {
       read_only: true,
     });
     expect(events).toEqual([]);
-  });
-
-  it.each([
-    'const w = await desktop.window("w1"); await w.type("x", { delivery: "foreground" });',
-    'const w = await desktop.window("w1"); await w.raise();',
-    'await desktop.app("Finder");',
-    'await desktop.app("Safari", { pane: "Appearance" });',
-  ])('未批准的 run 不得激活或启动窗口：%s', async (code) => {
-    const backend = new FakeDesktopBackend();
-    if (code.includes('Finder')) backend.windowsList = [];
-    const host = new ComputerHost(() => backend);
-    await expect(host.invoke('s', 'run', { code })).rejects.toThrow(/foreground.*approval/i);
-    expect(backend.inputs).toEqual([]);
-    expect(backend.raised).toEqual([]);
-    expect(backend.launches).toEqual([]);
-  });
-
-  it('批准不随持久 JS 跨 run；动态构造 delivery 也不能绕过', async () => {
-    const backend = new FakeDesktopBackend();
-    const host = new ComputerHost(() => backend);
-    await host.invoke('s', 'run', {
-      code: 'globalThis.w = await desktop.window("w1"); await w.type("one", { delivery: "foreground" });',
-      allow_foreground: true,
-    });
-    await expect(
-      host.invoke('s', 'run', {
-        code: 'await w.type("two", { delivery: ["fore", "ground"].join("") });',
-      })
-    ).rejects.toThrow(/foreground.*approval/i);
-    expect(backend.inputs).toEqual([{ method: 'type', delivery: 'foreground' }]);
-  });
-
-  it.each([1, undefined])('前台身份为 %s 时后台 AX 写停止，但仍可读窗口', async (pid) => {
-    const backend = Object.assign(new FakeDesktopBackend(), { foregroundPid: async () => pid });
-    const setValue = vi.spyOn(backend, 'axSetValue');
-    const host = new ComputerHost(() => backend);
-    const code =
-      'const w = await desktop.window("w1"); const [el] = await w.find({ title: "Save" });';
-    await expect(
-      host.invoke('s', 'run', { code: `${code} return el.ref`, read_only: true })
-    ).resolves.toBeDefined();
-    await expect(
-      host.invoke('s', 'run', { code: `${code} await el.setValue("x");` })
-    ).rejects.toThrow(/using the target app|cannot determine.*foreground/i);
-    expect(setValue).not.toHaveBeenCalled();
-    expect(backend.raised).toEqual([]);
-  });
-
-  it('你切到目标应用时中止整段后台脚本，不能 catch 后继续写', async () => {
-    let frontPid = 99;
-    const backend = Object.assign(new FakeDesktopBackend(), {
-      foregroundPid: async () => frontPid,
-    });
-    const keyChord = vi.spyOn(backend, 'keyChord');
-    const type = backend.typeText.bind(backend);
-    backend.typeText = async (...args) => {
-      await type(...args);
-      frontPid = 1;
-    };
-    const host = new ComputerHost(() => backend);
-    await expect(
-      host.invoke('s', 'run', {
-        code: 'const w = await desktop.window("w1"); await w.type("one"); try { await w.type("two"); } catch {} await w.press("Enter");',
-      })
-    ).rejects.toThrow(/using the target app/i);
-    expect(backend.inputs).toEqual([{ method: 'type', delivery: 'background' }]);
-    expect(keyChord).not.toHaveBeenCalled();
-    expect(backend.raised).toEqual([]);
   });
 
   it('worker 发来的 read_only 线格式在 Main 真正生效', async () => {
@@ -359,11 +289,11 @@ describe('ComputerHost', () => {
     const fg = (id: string, label: string, ms: number) =>
       `const w = await desktop.window("${id}"); await w.press("a", { delivery: "foreground" }); await wait(${ms}); return "${label}"`;
     const a = host
-      .invoke('a', 'run', { code: fg('w1', 'a', 80), allow_foreground: true })
+      .invoke('a', 'run', { code: fg('w1', 'a', 80) })
       .then((r) => order.push(String(r.returnValue)));
     await new Promise((resolve) => setTimeout(resolve, 20));
     const b = host
-      .invoke('b', 'run', { code: fg('w2', 'b', 0), allow_foreground: true })
+      .invoke('b', 'run', { code: fg('w2', 'b', 0) })
       .then((r) => order.push(String(r.returnValue)));
     await Promise.all([a, b]);
     expect(order).toEqual(['a', 'b']);
@@ -395,7 +325,6 @@ describe('ComputerHost', () => {
     events.length = 0;
     await host.invoke('s1', 'run', {
       code: 'const w = await desktop.window("w2"); await w.type("x", { delivery: "foreground" })',
-      allow_foreground: true,
     });
     expect(events).toEqual(['end']);
   });
@@ -459,7 +388,6 @@ describe('ComputerHost', () => {
     await expect(
       host.invoke('s1', 'run', {
         code: 'await desktop.press("cmd+v", { delivery: "foreground" })',
-        allow_foreground: true,
       })
     ).rejects.toThrow(/not allowed computer control of Safari/);
     expect(prompts).toEqual(['test.safari']);
@@ -473,7 +401,6 @@ describe('ComputerHost', () => {
     await expect(
       host.invoke('s1', 'run', {
         code: 'await desktop.type("x", { delivery: "foreground" })',
-        allow_foreground: true,
       })
     ).rejects.toThrow(/which app/);
     expect(backend.inputs).toEqual([]);
@@ -552,10 +479,7 @@ describe('ComputerHost', () => {
         },
       }),
     });
-    await host.invoke('s1', 'run', {
-      code: 'await desktop.type("x", { delivery: "foreground" })',
-      allow_foreground: true,
-    });
+    await host.invoke('s1', 'run', { code: 'await desktop.type("x", { delivery: "foreground" })' });
     expect(backend.raised).toEqual(['w1']);
     expect(backend.inputs).toEqual([{ method: 'type', delivery: 'foreground' }]);
   });
@@ -607,10 +531,7 @@ describe('ComputerHost', () => {
         }),
       });
       await expect(
-        host.invoke('s', 'run', {
-          code: 'await desktop.type("x", { delivery: "foreground" })',
-          allow_foreground: true,
-        })
+        host.invoke('s', 'run', { code: 'await desktop.type("x", { delivery: "foreground" })' })
       ).rejects.toThrow(/changed/);
       expect(backend.inputs).toEqual([]);
       if (change === 'replacement') expect(backend.raised).toEqual([]);
@@ -624,7 +545,7 @@ describe('ComputerHost', () => {
       host.invoke('s', 'run', {
         code: 'await desktop.screenshot(); await desktop.click(1, 1)',
       })
-    ).rejects.toThrow(/desktop\.window.*no input was sent/i);
+    ).rejects.toThrow(/desktop\.window.*delivery.*foreground/);
     expect(backend.clicks).toEqual([]);
   });
 

@@ -66,6 +66,8 @@ async function capturePermission(): Promise<ComputerPermissionState> {
 }
 
 const AX_DESKTOP_TARGET = 'desktop';
+/** 物理输入停顿超过该秒数才临时切换输入法布局，避免打乱用户正在进行的输入 */
+const USER_TYPING_IDLE_SECONDS = 1;
 
 function axPermission(): ComputerPermissionState {
   return systemPreferences.isTrustedAccessibilityClient(false) ? 'granted' : 'denied';
@@ -143,10 +145,6 @@ export class MacosDesktopBackend implements DesktopBackend {
         };
       })
       .filter((window) => !isComputerInternalWindow(window));
-  }
-
-  async foregroundPid(): Promise<number | undefined> {
-    return (await this.nativeOrNull())?.frontPid();
   }
 
   async capture(target: string, maxWidth: number, maxHeight: number): Promise<CaptureBytes> {
@@ -606,6 +604,17 @@ export class MacosDesktopBackend implements DesktopBackend {
     );
   }
 
+  /** 输入法激活时需切英文布局；用户正在打字就不切（会打乱用户输入），改为提醒模型核对 */
+  private layoutPlan(native: MacosNative): { englishLayout: boolean; note?: string } {
+    if (!native.inputMethodActive()) return { englishLayout: false };
+    const idle = hidSecondsSinceLastEvent();
+    if (idle !== null && idle >= USER_TYPING_IDLE_SECONDS) return { englishLayout: true };
+    return {
+      englishLayout: false,
+      note: 'An input method is active and the user is typing, so the layout was not switched; verify the text with ax() or el.value',
+    };
+  }
+
   async typeText(target: string, text: string, opts?: PointerOptions): Promise<InputOutcome> {
     const native = await this.requireNative('input');
     if ((opts?.delivery ?? 'background') === 'foreground') {
@@ -619,19 +628,15 @@ export class MacosDesktopBackend implements DesktopBackend {
       'typing',
       opts?.guard
     );
-    const inputMethodActive = native.inputMethodActive();
+    const plan = this.layoutPlan(native);
     await this.inFocus(
       native,
       pid,
       windowId,
-      (guard) => native.pidTypeText(pid, text, { guard }),
+      (guard) => native.pidTypeText(pid, text, { englishLayout: plan.englishLayout, guard }),
       guard
     );
-    return inputMethodActive
-      ? {
-          note: 'The system input source was not switched. Verify the text with ax() or el.value; the input method may have intercepted it.',
-        }
-      : {};
+    return plan.note ? { note: plan.note } : {};
   }
 
   async keyChord(target: string, keys: string[], opts?: PointerOptions): Promise<InputOutcome> {

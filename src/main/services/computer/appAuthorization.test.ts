@@ -141,15 +141,6 @@ describe('readAllowedApps', () => {
 });
 
 describe('AppAuthorizer', () => {
-  it('主窗口不在前台时暂缓授权，不记为拒绝，用户回来还能授权', async () => {
-    const { auth, prompts } = authorizer(tempFile(), ['deferred', 'once']);
-    await expect(auth.authorize('s1', textEdit)).rejects.toMatchObject({
-      code: 'app-prompt-deferred',
-    });
-    expect(auth.isAuthorized('s1', textEdit)).toBe(false);
-    await expect(auth.authorize('s1', textEdit)).resolves.toBeUndefined();
-    expect(prompts).toEqual(['TextEdit', 'TextEdit']);
-  });
   it('unchanged allowlist checks use memory, and revoke denies the next check', async () => {
     const file = tempFile();
     const { auth } = authorizer(file, ['always']);

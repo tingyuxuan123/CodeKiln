@@ -75,7 +75,11 @@ export interface MacosNative {
   }): Promise<void>;
   /** 键盘事件直投 pid（不经 HID，不切换系统输入法） */
   pidKeyChord(pid: number, keys: string[], guard?: InputGuard): Promise<void>;
-  pidTypeText(pid: number, text: string, opts?: { guard?: InputGuard }): Promise<void>;
+  pidTypeText(
+    pid: number,
+    text: string,
+    opts?: { englishLayout?: boolean; guard?: InputGuard }
+  ): Promise<void>;
   move(x: number, y: number): Promise<void>;
   drag(points: Array<{ x: number; y: number }>): Promise<void>;
   scroll(x: number, y: number, dx: number, dy: number): Promise<void>;
@@ -630,6 +634,15 @@ async function load(): Promise<MacosNative | null> {
       CFRelease(now);
     }
   };
+  /** 后台输入的输入法处理：只在本次输入期间持有英文布局声明 */
+  const withScopedEnglishLayout = async <T>(fn: () => Promise<T>): Promise<T> => {
+    try {
+      await layoutLease.acquire();
+      return await fn();
+    } finally {
+      await layoutLease.release();
+    }
+  };
   const kCGEventFlagsChanged = 12;
   const postPidFlags = (pid: number, code: number, flags: number) => {
     const event = CGEventCreateKeyboardEvent(null, code, true);
@@ -907,18 +920,23 @@ async function load(): Promise<MacosNative | null> {
       }
     },
     async pidTypeText(pid, text, opts) {
-      for (const char of text) {
-        await opts?.guard?.check();
-        const mapped = macKeyForAsciiChar(char);
-        // 键码给出物理键（e.code），Unicode 串给出字符；后台不切换系统输入法。
-        const control = char === '\n' || char === '\r' || char === '\t';
-        const code = mapped?.code ?? 0;
-        const flags = mapped?.flags ?? 0;
-        postPidKey(pid, code, true, flags, control ? undefined : char);
-        // Paired synchronously: cancellation cannot strand a key down between events.
-        postPidKey(pid, code, false, flags, control ? undefined : char);
-        await sleep(3);
-      }
+      if (!text) return;
+      const send = async () => {
+        for (const char of text) {
+          await opts?.guard?.check();
+          const mapped = macKeyForAsciiChar(char);
+          // 键码给出物理键（e.code），Unicode 串给出字符：不依赖当前布局
+          const control = char === '\n' || char === '\r' || char === '\t';
+          const code = mapped?.code ?? 0;
+          const flags = mapped?.flags ?? 0;
+          postPidKey(pid, code, true, flags, control ? undefined : char);
+          // Paired synchronously: cancellation cannot strand a key down between events.
+          postPidKey(pid, code, false, flags, control ? undefined : char);
+          await sleep(3);
+        }
+      };
+      if (opts?.englishLayout) await withScopedEnglishLayout(send);
+      else await send();
     },
     async move(x, y) {
       postMouse(kCGEventMouseMoved, x, y);

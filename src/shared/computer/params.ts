@@ -7,15 +7,12 @@ export const COORDINATE_SAFE_MAX_HEIGHT = 896;
 export interface ComputerRunParams {
   code: string;
   readOnly: boolean;
-  allowForeground?: true;
   timeoutSec: number;
 }
 
 export interface ComputerWireParams {
   code: string;
   read_only: boolean;
-  /** Worker emits true only after the user approves this exact run. */
-  allow_foreground?: true;
   timeout: number;
 }
 
@@ -53,21 +50,14 @@ export function normalizeComputerParams(value: unknown): ComputerRunParams | nul
   if (!record) return null;
   const code = typeof record.code === 'string' ? record.code : '';
   if (!code.trim()) return null;
-  const readOnly = asBoolean(record.read_only);
   return {
     code,
-    readOnly,
-    ...(!readOnly && asBoolean(record.allow_foreground) ? { allowForeground: true } : {}),
+    readOnly: asBoolean(record.read_only),
     timeoutSec: asTimeoutSec(record.timeout),
   };
 }
 
 /** worker→Main 线上沿用工具入参键名，Main 侧再按同一口径归一化 */
 export function toComputerWireParams(params: ComputerRunParams): ComputerWireParams {
-  return {
-    code: params.code,
-    read_only: params.readOnly,
-    ...(!params.readOnly && params.allowForeground ? { allow_foreground: true } : {}),
-    timeout: params.timeoutSec,
-  };
+  return { code: params.code, read_only: params.readOnly, timeout: params.timeoutSec };
 }

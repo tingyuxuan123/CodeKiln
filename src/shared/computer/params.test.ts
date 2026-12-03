@@ -48,15 +48,4 @@ describe('toComputerWireParams', () => {
       timeoutSec: 12,
     });
   });
-
-  it('明确前台请求才跨进程传递，只读与脏值都不能开启', () => {
-    const requested = normalizeComputerParams('{"code":"x","allow_foreground":"true"}')!;
-    expect(toComputerWireParams(requested)).toMatchObject({ allow_foreground: true });
-    expect(normalizeComputerParams(toComputerWireParams(requested))).toEqual(requested);
-    for (const raw of [{ allow_foreground: 1 }, { allow_foreground: true, read_only: true }]) {
-      expect(
-        toComputerWireParams(normalizeComputerParams({ code: 'x', ...raw })!)
-      ).not.toHaveProperty('allow_foreground');
-    }
-  });
 });

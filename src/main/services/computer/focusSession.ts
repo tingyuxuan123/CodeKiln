@@ -35,7 +35,7 @@ const DEFAULTS = {
 function userActiveError(): ComputerError {
   return new ComputerError(
     'user-active',
-    'The user is using the target app right now; background input stopped. Some events may already have been sent. Ask before continuing.'
+    'The user is using the target app right now; background input was not sent. Wait until they switch away, or ask them.'
   );
 }
 
@@ -50,7 +50,6 @@ export class FocusSession {
   private userFront: number | undefined;
   private steals = 0;
   private closed = false;
-  private interrupted?: ComputerError;
   /** 进行中的动作数；大于 0 时不按空闲收尾 */
   busy = 0;
   private readonly options: Required<FocusSessionOptions>;
@@ -78,7 +77,6 @@ export class FocusSession {
 
   async enforce(windowId: number): Promise<void> {
     if (this.closed) throw new Error('focus session closed');
-    if (this.interrupted) throw this.interrupted;
     const front = this.deps.frontPid();
     if (front === this.pid) {
       // 目标就是真前台：合成激活态与“用户原前台”都已作废，不能再按窃取处理
@@ -121,7 +119,7 @@ export class FocusSession {
     if (!restored || this.steals > this.options.maxSteals) {
       return new ComputerError(
         'focus-steal',
-        'The target app keeps taking the foreground from the user; background input stopped. Ask before continuing.'
+        'The target app keeps taking the foreground from the user; background input stopped. Use delivery:"foreground" or ask the user.'
       );
     }
     return undefined;
@@ -130,31 +128,35 @@ export class FocusSession {
   async guard<T>(windowId: number, fn: () => Promise<T>): Promise<T> {
     await this.enforce(windowId);
     this.assertSafe();
+    let pending: ComputerError | undefined;
     const timer =
       this.options.pollMs > 0
         ? setInterval(() => {
-            this.interrupted ??= this.detectSteal();
+            pending ??= this.detectSteal();
           }, this.options.pollMs)
         : undefined;
+    let result: T;
     this.busy += 1;
     try {
-      const result = await fn();
-      this.assertSafe();
-      return result;
+      result = await fn();
     } catch (error) {
-      // 动作本身失败时只做还回，不改写它的错误
-      this.interrupted ??= this.detectSteal();
-      throw error;
-    } finally {
       this.busy -= 1;
       if (timer) clearInterval(timer);
+      // 动作本身失败时只做还回，不改写它的错误
+      this.detectSteal();
+      throw error;
     }
+    this.busy -= 1;
+    if (timer) clearInterval(timer);
+    const error = pending ?? this.detectSteal();
+    if (error) throw error;
+    return result;
   }
 
   assertSafe(): void {
     if (this.closed) throw new Error('focus session closed');
-    this.interrupted ??= this.detectSteal();
-    if (this.interrupted) throw this.interrupted;
+    const error = this.detectSteal();
+    if (error) throw error;
     if (this.deps.frontPid() === this.pid && this.userActive()) throw userActiveError();
   }
 

@@ -60,8 +60,6 @@ export interface DesktopBackend {
   appForRef?(ref: string): Promise<TargetApp | null>;
   /** Identity-only lookup: cleanup must not depend on windows, foreground or authorization. */
   appForProcess?(pid: number): Promise<TargetApp | null>;
-  /** Actual OS front app. Undefined means it could not be verified, not that the desktop is idle. */
-  foregroundPid?(): Promise<number | undefined>;
   /** ref 登记在哪个窗口（或 desktop） */
   targetForRef?(ref: string): string;
   /** desktop 级前台输入实际会落到的 app：有落点时取该点最上层窗口，否则取系统前台 */

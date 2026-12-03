@@ -195,28 +195,6 @@ describe('FocusSession.guard（焦点窃取防护）', () => {
       vi.useRealTimers();
     }
   });
-
-  it('轮询发现用户切进目标后，即使马上切走也不发下一段输入', async () => {
-    vi.useFakeTimers();
-    try {
-      const { deps, state } = fakeDeps();
-      const session = new FocusSession(42, deps, { pollMs: 10 });
-      const send = vi.fn();
-      await expect(
-        session.guard(9, async () => {
-          state.front = 42;
-          state.hid = 0.1;
-          await vi.advanceTimersByTimeAsync(15);
-          state.front = 100;
-          session.assertSafe();
-          send();
-        })
-      ).rejects.toMatchObject({ code: 'user-active' });
-      expect(send).not.toHaveBeenCalled();
-    } finally {
-      vi.useRealTimers();
-    }
-  });
 });
 
 describe('FocusRegistry', () => {

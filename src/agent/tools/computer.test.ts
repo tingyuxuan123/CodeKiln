@@ -1,7 +1,7 @@
 import { pixelFingerprint } from '@shared/computer/frame';
 import { describe, expect, it, vi } from 'vitest';
 import { ApprovalGate } from '../approval';
-import { ComputerInvoker, createComputerTool } from './computer';
+import { ComputerInvoker, createComputerTool, withComputerApproval } from './computer';
 
 const identity = { sessionId: 's1', generation: '11111111-1111-4111-8111-111111111111' };
 
@@ -86,7 +86,6 @@ describe('createComputerTool', () => {
       .properties;
     expect(properties.code.type).toBe('string');
     expect(properties.read_only.type).toBe('boolean');
-    expect(properties.allow_foreground.type).toBe('boolean');
     expect(properties.timeout.type).toBe('number');
     await expect(tool.execute('c1', {}, undefined, undefined, undefined as never)).rejects.toThrow(
       /code/
@@ -138,81 +137,18 @@ describe('createComputerTool', () => {
       },
     ]);
   });
-
-  it('没有真人审批入口时，模型传 allow_foreground 也不会发到 Main', async () => {
-    const emit = vi.fn();
-    const tool = createComputerTool(new ComputerInvoker(identity, emit));
-    await expect(
-      tool.execute(
-        'c1',
-        { code: 'return 1', allow_foreground: true },
-        undefined,
-        undefined,
-        undefined as never
-      )
-    ).rejects.toThrow(/approval/i);
-    expect(emit).not.toHaveBeenCalled();
-  });
 });
 
-describe('computer approval', () => {
-  it.each(['full', 'assistant'] as const)(
-    '前台授权在 %s 档也必须真人逐次批准，不能记为会话许可',
-    async (mode) => {
-      const review = vi.fn(async () => ({ decision: 'auto_allow' as const }));
-      const onRequest = vi.fn();
-      const emit = vi.fn();
-      const invoker = new ComputerInvoker(identity, emit);
-      const gate = new ApprovalGate(mode, onRequest, () => {}, { review });
-      const tool = createComputerTool(invoker, gate);
-      const code = 'const w = await desktop.window("w1"); await w.raise()';
-      const execute = (id: string) =>
-        tool.execute(
-          id,
-          { code, allow_foreground: true },
-          undefined,
-          undefined,
-          undefined as never
-        );
-
-      const first = execute('foreground-1');
-      const settled = first.catch((error: unknown) => error);
-      try {
-        expect(emit).not.toHaveBeenCalled();
-        expect(review).not.toHaveBeenCalled();
-        expect(onRequest).toHaveBeenCalledWith(
-          expect.objectContaining({
-            protected: 'desktop-control',
-            summary: expect.stringMatching(/foreground/i),
-          })
-        );
-        gate.respond(onRequest.mock.calls[0]?.[0]?.requestId as string, 'allowSession');
-        await vi.waitFor(() => expect(emit).toHaveBeenCalledTimes(1));
-        const sent = emit.mock.calls[0]?.[0];
-        expect(sent.params).toMatchObject({ code, allow_foreground: true });
-        invoker.resolve({ requestId: sent.requestId, ok: true, result: { text: 'done' } });
-        await first;
-
-        const next = execute('foreground-2');
-        const nextResult = expect(next).rejects.toThrow(/denied/i);
-        expect(onRequest).toHaveBeenCalledTimes(2);
-        expect(emit).toHaveBeenCalledTimes(1);
-        gate.respond(onRequest.mock.calls[1]?.[0]?.requestId as string, 'deny');
-        await nextResult;
-      } finally {
-        gate.cancelAll();
-        invoker.cancelAll();
-        await settled;
-      }
-    }
-  );
-
+describe('withComputerApproval', () => {
   it('assistant 的写操作不交给分类器自动放行', async () => {
     const review = vi.fn(async () => ({ decision: 'auto_allow' as const }));
     const onRequest = vi.fn();
     const emit = vi.fn();
     const gate = new ApprovalGate('assistant', onRequest, () => {}, { review });
-    const tool = createComputerTool(new ComputerInvoker(identity, emit), gate);
+    const tool = withComputerApproval(
+      gate,
+      createComputerTool(new ComputerInvoker(identity, emit))
+    );
     const pending = tool.execute(
       'c1',
       { code: 'await desktop.type("hello")' },
@@ -235,7 +171,7 @@ describe('computer approval', () => {
     const invoker = new ComputerInvoker(identity, emit);
     const onRequest = vi.fn();
     const gate = new ApprovalGate('supervised', onRequest, () => {});
-    const tool = createComputerTool(invoker, gate);
+    const tool = withComputerApproval(gate, createComputerTool(invoker));
 
     const readPending = tool.execute(
       'c1',
@@ -269,7 +205,10 @@ describe('computer approval', () => {
   it('审批展示完整代码，不截断到开头几百字', async () => {
     const onRequest = vi.fn();
     const gate = new ApprovalGate('supervised', onRequest, () => {});
-    const tool = createComputerTool(new ComputerInvoker(identity, vi.fn()), gate);
+    const tool = withComputerApproval(
+      gate,
+      createComputerTool(new ComputerInvoker(identity, vi.fn()))
+    );
     const code = `${'// padding\n'.repeat(60)}await desktop.app("Terminal")`;
     void tool.execute('c1', { code }, undefined, undefined, undefined as never).catch(() => {});
     expect(onRequest.mock.calls[0]?.[0]?.summary).toBe(code);

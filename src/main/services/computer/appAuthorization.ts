@@ -6,8 +6,8 @@ import type { ComputerAllowedApp, ComputerAppIdentity } from '@shared/computer/t
 
 export { appIdentityKey } from '@shared/computer/appIdentity';
 
-/** dismissed：提示被关闭；deferred：主窗口不在前台，未弹提示。两者都不记为拒绝。 */
-export type AppPromptAnswer = 'once' | 'always' | 'deny' | 'dismissed' | 'deferred';
+/** dismissed：提示被关闭（run 中止或超时未答），不记为拒绝 */
+export type AppPromptAnswer = 'once' | 'always' | 'deny' | 'dismissed';
 
 /** 等待用户回答的上限：须小于 worker 侧超出 run 预算的余量（30s） */
 export const APP_PROMPT_TIMEOUT_MS = 25_000;
@@ -228,12 +228,6 @@ export class AppAuthorizer {
       throw new ComputerError(
         'app-prompt-dismissed',
         `The user did not answer whether to allow computer control of ${app.name}. Ask the user to allow it, then retry.`
-      );
-    }
-    if (answer === 'deferred') {
-      throw new ComputerError(
-        'app-prompt-deferred',
-        `App permission for ${app.name} was not requested because CodeKiln is not focused. No input was sent. Ask the user to return to CodeKiln before requesting permission again.`
       );
     }
     if (answer !== 'once' && answer !== 'always') {

@@ -16,13 +16,7 @@ import {
 import { withAxErrors } from './axErrors';
 import { axPressFallbackMessage, isAxPressUnsupported } from './axJob';
 import { AX_SNAPSHOT_DEFAULT_DEPTH } from './axWalkBudget';
-import type {
-  AxClickVerification,
-  CaptureBytes,
-  DesktopBackend,
-  InputGuard,
-  PointerOptions,
-} from './backend';
+import type { AxClickVerification, CaptureBytes, DesktopBackend, PointerOptions } from './backend';
 import { loadWin32Native, type Win32Native } from './win32Native';
 import {
   findCapturerWindowSource,
@@ -68,7 +62,7 @@ export class WindowsDesktopBackend implements DesktopBackend {
       inputPermission: native ? 'granted' : 'unsupported',
       axPermission: native ? 'granted' : 'unsupported',
       detail: native
-        ? 'Background actions use UI Automation (ax()/find()). Windows pixel and keyboard input require foreground approval. cmd in shortcuts means Ctrl.'
+        ? 'Windows input uses SendInput and brings the target window to the front. UI Automation tree is available via ax()/find(). cmd in shortcuts means Ctrl.'
         : 'Native input bridge unavailable.',
     };
   }
@@ -106,11 +100,6 @@ export class WindowsDesktopBackend implements DesktopBackend {
         height: 0,
       }))
       .filter((window) => !isComputerInternalWindow(window));
-  }
-
-  async foregroundPid(): Promise<number | undefined> {
-    const native = await this.nativeOrNull();
-    return (await native?.windows())?.find((window) => window.focused)?.pid;
   }
 
   async capture(target: string, maxWidth: number, maxHeight: number): Promise<CaptureBytes> {
@@ -206,9 +195,7 @@ export class WindowsDesktopBackend implements DesktopBackend {
         'Windows pixel click cannot target a window in background'
       );
     }
-    const native = await this.requireNative();
-    await opts?.guard?.check();
-    await native.click(screenX, screenY, {
+    await (await this.requireNative()).click(screenX, screenY, {
       button: opts?.button,
       count: opts?.count,
       modifiers: opts?.modifiers,
@@ -338,10 +325,6 @@ export class WindowsDesktopBackend implements DesktopBackend {
     return { ...(await withAxErrors(() => native.axNode(handle), ref)), ref };
   }
 
-  targetForRef(ref: string): string {
-    return this.registry.targetOf(ref);
-  }
-
   async axAttributes(ref: string) {
     const native = await this.requireNative();
     const handle = this.registry.resolve(ref);
@@ -362,30 +345,27 @@ export class WindowsDesktopBackend implements DesktopBackend {
     return null;
   }
 
-  async axPerform(ref: string, action: string, guard?: InputGuard) {
+  async axPerform(ref: string, action: string) {
     const native = await this.requireNative();
     const handle = this.registry.resolve(ref);
-    await guard?.check();
     await withAxErrors(() => native.axPerform(handle, action), ref);
   }
 
-  async axSetValue(ref: string, value: string, guard?: InputGuard) {
+  async axSetValue(ref: string, value: string) {
     const native = await this.requireNative();
     const handle = this.registry.resolve(ref);
-    await guard?.check();
     await withAxErrors(() => native.axSetValue(handle, value), ref);
   }
 
-  async axFocus(ref: string, guard?: InputGuard) {
+  async axFocus(ref: string) {
     const native = await this.requireNative();
     const handle = this.registry.resolve(ref);
-    await guard?.check();
     await withAxErrors(() => native.axFocus(handle), ref);
   }
 
-  async axClick(ref: string, opts?: PointerOptions, verification?: AxClickVerification) {
+  async axClick(ref: string, _opts?: PointerOptions, verification?: AxClickVerification) {
     try {
-      await this.axPerform(ref, 'press', opts?.guard);
+      await this.axPerform(ref, 'press');
     } catch (error) {
       if (!isAxPressUnsupported(error)) throw error;
       const node = await this.axNode(ref);
@@ -394,17 +374,12 @@ export class WindowsDesktopBackend implements DesktopBackend {
       if (!bounds || bounds.width <= 0 || bounds.height <= 0) {
         throw new Error(axPressFallbackMessage(node.role, ref));
       }
-      if (opts?.delivery !== 'foreground') {
-        throw new BackgroundUnavailableError('This Windows control has no background press action');
-      }
-      const target = this.targetForRef(ref);
-      if (!(await this.windows()).some((window) => window.id === target && window.focused)) {
-        throw new ComputerError(
-          'target-changed',
-          'The AX target is not in front; input was not sent.'
-        );
-      }
-      await this.click(target, bounds.x + bounds.width / 2, bounds.y + bounds.height / 2, opts);
+      await this.click(
+        this.registry.targetOf(ref),
+        bounds.x + bounds.width / 2,
+        bounds.y + bounds.height / 2,
+        { delivery: 'foreground' }
+      );
     }
   }
 
