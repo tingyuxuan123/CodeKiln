@@ -16,6 +16,7 @@
 | [repo-migration.md](repo-migration.md) | 从 fork 迁到独立仓库、切换个人更新源、旧仓库回退 |
 | [reproducible-review.md](reproducible-review.md) | 需要可复跑证据的代码审查和验收 |
 | [windows-slipwing-acceptance.md](windows-slipwing-acceptance.md) | Windows Slipwing 桌面后端与 macOS 的共用真机验收 |
+| [windows-slipwing-workflows.md](windows-slipwing-workflows.md) | Slipwing 官方桌面编排、模式、安全边界与尚未接入的 CLI 能力 |
 | [kettu-borrow-plan.md](kettu-borrow-plan.md) | 从 Kettu 借鉴的改造计划、批次与验收口径 |
 
 ## 本仓库的层
