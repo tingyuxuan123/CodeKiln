@@ -655,14 +655,34 @@ describe('设置持久化迁移', () => {
     });
   });
 
-  it('hydrate 时已下架的识别模型落回当前值，合法模型照常恢复', () => {
+  it('v23 → v24 清除全部语音设置，hydrate 不恢复旧字段且保留已有清理行为', () => {
     const current = {
       editMode: 'apply_patch' as const,
       accentColor: 'violet' as const,
-      voiceModel: 'qwen3-asr',
+      memoryModelIdleMinutes: 0,
     };
-    expect(mergeSettingsState({ voiceModel: 'enso-asr' }, current).voiceModel).toBe('qwen3-asr');
-    expect(mergeSettingsState({ voiceModel: 'x-asr' }, current).voiceModel).toBe('x-asr');
+    const legacy = {
+      voiceInputEnabled: true,
+      voiceInputDevice: 'legacy-microphone',
+      voiceModel: 'qwen3-asr',
+      voiceCorrectionEnabled: true,
+      voiceCorrectionModel: 'remote',
+      voiceCorrectionRemoteModel: { providerId: 'p', modelId: 'm' },
+      voiceVocabulary: 'CodeKiln',
+      voiceGeminiApiKey: 'legacy-secret',
+      lcuEnabled: true,
+      hashlineEditEnabled: true,
+      memoryDistillEnabled: true,
+      disabledBuiltinTools: ['memory', 'browser'],
+    };
+    const migrated = migrateSettings(legacy, 23);
+    for (const key of Object.keys(legacy).filter((key) => key.startsWith('voice'))) {
+      expect(migrated).not.toHaveProperty(key);
+    }
+    const expected = { ...current, disabledBuiltinTools: ['browser'] };
+    expect(mergeSettingsState(migrated, current)).toEqual(expected);
+    expect(mergeSettingsState(legacy, current)).toEqual(expected);
+    expect(legacy.voiceGeminiApiKey).toBe('legacy-secret');
   });
 
   it('已是当前版本时原样返回，不重复搬运', () => {
@@ -703,10 +723,9 @@ describe('设置持久化迁移', () => {
     expect(migrateSettings(expected, 20)).toEqual(expected);
   });
 
-  it('v22 → v23 清除旧 Wiki 设置但保留本地模型、语音和连续记忆压缩设置', () => {
+  it('v22 → v23 清除旧 Wiki 设置但保留本地模型和连续记忆压缩设置', () => {
     const kept = {
       memoryModelIdleMinutes: 0,
-      voiceCorrectionModel: 'remote',
       compactStrategy: 'continuous-memory',
       disabledBuiltinTools: ['browser'],
       projects: [{ id: 'p1', disabledBuiltinTools: ['workflow'] }, null],

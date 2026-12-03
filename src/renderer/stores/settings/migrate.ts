@@ -17,7 +17,6 @@ import {
   COMPUTER_DEFAULT_OFF_SETTINGS_VERSION,
   effectiveSubagentAllowedModes,
 } from '@shared/types/builtinTools';
-import { isSpeechModelId } from '@shared/types/speech';
 import { parseWebSearchChain } from '@shared/webSearchChain';
 import { parseWorkspaceLayout } from '@shared/workspaceLayout';
 import { DEFAULT_MONO_FONT_FAMILY, normalizeDesktopChatTypography } from '@/lib/desktopTypography';
@@ -34,7 +33,7 @@ import { DEFAULT_MONO_FONT_FAMILY, normalizeDesktopChatTypography } from '@/lib/
  */
 
 /** 当前持久化数据版本；改数据形状时 +1 并在 `migrateSettings` 里加一段 */
-export const SETTINGS_VERSION = 23;
+export const SETTINGS_VERSION = 24;
 
 export function mergeSettingsState<T extends { editMode: EditMode; accentColor: AccentColor }>(
   persisted: unknown,
@@ -42,7 +41,7 @@ export function mergeSettingsState<T extends { editMode: EditMode; accentColor: 
 ): T {
   if (!persisted || typeof persisted !== 'object' || Array.isArray(persisted)) return current;
   const source = stripLegacyMemorySettings(persisted as Record<string, unknown>);
-  const { hashlineEditEnabled, bashInterceptEnabled, voiceModel, lcuEnabled, ...rest } = source;
+  const { hashlineEditEnabled, bashInterceptEnabled, lcuEnabled, ...rest } = source;
   const editMode =
     'editMode' in source || 'hashlineEditEnabled' in source
       ? resolveEditMode(source.editMode, hashlineEditEnabled)
@@ -54,8 +53,6 @@ export function mergeSettingsState<T extends { editMode: EditMode; accentColor: 
     'lightPalette' in source || 'lightPalette' in current
       ? { lightPalette: parseLightPalette(source.lightPalette) ?? DEFAULT_LIGHT_PALETTE }
       : {};
-  // 已下架的识别模型（如 enso-asr）保留当前值，与 Main 的回落一致
-  const voice = isSpeechModelId(voiceModel) ? { voiceModel } : {};
   const search =
     'webSearchChain' in source
       ? { webSearchChain: parseWebSearchChain(source.webSearchChain) }
@@ -85,7 +82,6 @@ export function mergeSettingsState<T extends { editMode: EditMode; accentColor: 
   return {
     ...current,
     ...rest,
-    ...voice,
     ...search,
     ...codeSearch,
     ...('imageGeneration' in source
@@ -139,6 +135,7 @@ export function mergeSettingsState<T extends { editMode: EditMode; accentColor: 
  * v18 → v19：统计行旧默认精简为 Token / 缓存 / 上下文，保留自定义顺序、完整预设和全关。
  * v19 → v20：桌面采用 Kettu 默认字体与字号；只迁移完整旧默认，保留自定义排版与字体。
  * v22 → v23：移除内置 Wiki 设置（包括更早的项目记忆设置），保留本地模型空闲设置。不读写用户笔记文件。
+ * v23 → v24: 移除语音输入设置。
  */
 export function migrateSettings(persisted: unknown, version: number): unknown {
   if (version >= SETTINGS_VERSION) return persisted;
@@ -307,6 +304,16 @@ const LEGACY_MEMORY_SETTINGS = [
 function stripLegacyMemorySettings(state: Record<string, unknown>): Record<string, unknown> {
   const migrated = { ...state };
   for (const key of LEGACY_MEMORY_SETTINGS) delete migrated[key];
+  for (const key of [
+    'voiceInputEnabled',
+    'voiceInputDevice',
+    'voiceModel',
+    'voiceCorrectionEnabled',
+    'voiceCorrectionModel',
+    'voiceCorrectionRemoteModel',
+    'voiceVocabulary',
+    'voiceGeminiApiKey',
+  ]) delete migrated[key];
   const stripTool = (entry: Record<string, unknown>): Record<string, unknown> => {
     const disabled = entry.disabledBuiltinTools;
     return Array.isArray(disabled) && disabled.includes('memory')
