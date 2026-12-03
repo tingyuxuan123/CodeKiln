@@ -1,5 +1,13 @@
 # Third-party notices
 
+## Slipwing desktop driver (Windows x64)
+
+CodeKiln bundles the desktop executable and window/frame helpers from
+[Slipwing 0.5.0](https://github.com/narmi924/slipwing/tree/v0.5.0), including its
+fork of Vercel Labs' `agent-desktop`, under Apache-2.0. The original license
+and NOTICE accompany the driver under the installed `resources/slipwing/`.
+CodeKiln does not ship or invoke the Slipwing browser or its skill installer.
+
 ## CodeKiln Android icons
 
 The native Android icons in `android/app/src/main/java/io/github/tingyuxuan123/codekiln/ui/EnsoIcons.kt`

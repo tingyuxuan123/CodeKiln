@@ -18,23 +18,27 @@ vi.mock('./axWorkerThread?modulePath', () => ({ default: '/tmp/ax-worker.js' }))
 
 import { MacosDesktopBackend } from './macos';
 import { createDesktopBackend, isComputerPlatformSupported } from './platform';
+import { SlipwingDesktopBackend } from './slipwingDesktop';
 import { UnsupportedDesktopBackend } from './unsupported';
-import { WindowsDesktopBackend } from './win32';
 
 describe('createDesktopBackend', () => {
   it('macOS 与 Windows 可用，其它平台不支持', () => {
     expect(createDesktopBackend('darwin')).toBeInstanceOf(MacosDesktopBackend);
-    expect(createDesktopBackend('win32')).toBeInstanceOf(WindowsDesktopBackend);
+    expect(createDesktopBackend('win32')).toBeInstanceOf(SlipwingDesktopBackend);
     expect(createDesktopBackend('linux')).toBeInstanceOf(UnsupportedDesktopBackend);
     expect(isComputerPlatformSupported('darwin')).toBe(true);
     expect(isComputerPlatformSupported('win32')).toBe(true);
     expect(isComputerPlatformSupported('linux')).toBe(false);
   });
 
-  it('Windows 能截图；本机有 native 桥时 AX 可用', async () => {
-    const caps = await createDesktopBackend('win32').capabilities();
-    expect(caps.platform).toBe('win32');
-    expect(caps.capture).toBe(true);
-    expect(caps.ax).toBe(process.platform === 'win32');
+  it('Windows 不在 Slipwing 缺失时退回旧的截图/输入后端', async () => {
+    const backend = new SlipwingDesktopBackend(() => undefined);
+    expect(await backend.capabilities()).toMatchObject({
+      platform: 'win32',
+      capture: false,
+      input: false,
+      ax: false,
+    });
+    await expect(backend.windows()).rejects.toThrow(/Slipwing/);
   });
 });

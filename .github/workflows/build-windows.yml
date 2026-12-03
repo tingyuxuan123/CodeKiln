@@ -119,6 +119,9 @@ jobs:
         env:
           npm_config_arch: x64
 
+      - name: Prepare bundled Slipwing desktop (Windows x64)
+        run: pnpm slipwing:prepare
+
       - name: Verify Windows design paths
         run: >-
           pnpm exec vitest run src/shared/design/paths.test.ts
@@ -129,13 +132,14 @@ jobs:
       - name: Build Windows
         run: pnpm exec electron-builder --win --x64 --publish never
 
-      - name: Smoke test packaged natives and design engine
+      - name: Smoke test packaged natives, design engine, and Slipwing
         env:
           ELECTRON_RUN_AS_NODE: '1'
         run: |
           set -euo pipefail
           dist/win-unpacked/CodeKiln.exe scripts/smoke-packaged-natives.cjs dist/win-unpacked/resources
           dist/win-unpacked/CodeKiln.exe scripts/smoke-packaged-design.cjs dist/win-unpacked/resources
+          dist/win-unpacked/CodeKiln.exe scripts/smoke-packaged-slipwing.cjs dist/win-unpacked/resources
 
       - name: Verify Windows release assets
         run: |

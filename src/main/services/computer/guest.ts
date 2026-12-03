@@ -16,7 +16,13 @@ import type { ComputerRunResult, ComputerScreenshot } from '@shared/computer/typ
 import { JSException, type JSValueHandle, QuickJS } from 'quickjs-wasi';
 import { describeAxOutcome, describeAxWorkerExited } from './axStatus';
 import { AX_WORKER_EXITED } from './axWorkerClient';
-import type { AxClickVerification, DesktopBackend, InputGuard, PointerOptions } from './backend';
+import type {
+  AxClickVerification,
+  CaptureBytes,
+  DesktopBackend,
+  InputGuard,
+  PointerOptions,
+} from './backend';
 import { cropPngAround } from './clickCrop';
 import { hiddenBehindOthers } from './coverage';
 import { resolveMacKey } from './macKey';
@@ -41,7 +47,7 @@ interface HostCall {
 }
 
 export interface ComputerGuestSession {
-  frames: Map<string, CaptureFrame>;
+  frames: Map<string, CaptureFrame & Pick<CaptureBytes, 'pointerFrame'>>;
   lastHash: Map<string, string>;
   lastFocusedId?: string;
   vm?: QuickJS;
@@ -463,6 +469,7 @@ export async function runComputerGuest(input: {
   // 墙钟预算：含截图、等待与输入耗时；外部 abort 同样收口到这里
   const run = new AbortController();
   const signal = run.signal;
+  const backend = input.backend.forRun?.({ signal, readOnly: input.readOnly }) ?? input.backend;
   // 等用户授权与等别的 session 释放 app 不计入预算（原先等租约也在 run 开始之前），
   // 但累计有上限：worker 侧只比预算多等 30s，超出部分照常计时
   const budget = {
@@ -596,7 +603,7 @@ export async function runComputerGuest(input: {
     const observed = session.axSeen?.get(ref);
     if (!observed) throw new StaleRefError(ref, 'has no recent observation');
     const check = (node: AxTreeNode) => checkAxNode(ref, observed, node);
-    const node = await input.backend.axNode(ref);
+    const node = await backend.axNode(ref);
     check(node);
     return { node, check };
   };
@@ -613,6 +620,7 @@ export async function runComputerGuest(input: {
     ref?: string
   ): Promise<{ delivery: Delivery; outcome: T | undefined }> => {
     const opts = pointerOpts(raw, defaultDelivery);
+    if (point && target) opts.pointerFrame = session.frames.get(target)?.pointerFrame;
     const guard = await withAccess({
       target,
       ...(ref ? { ref } : {}),
@@ -630,9 +638,9 @@ export async function runComputerGuest(input: {
       let raised = false;
       if (target && target !== 'desktop') {
         const front = async () =>
-          (await input.backend.windows()).find((item) => item.id === target)?.focused === true;
+          (await backend.windows()).find((item) => item.id === target)?.focused === true;
         if (!(await front())) {
-          await input.backend.raise(target, guard || undefined);
+          await backend.raise(target, guard || undefined);
           await settle();
           if (!(await front())) throw new Error(NOT_FRONT_MESSAGE(target));
           raised = true;
@@ -650,7 +658,7 @@ export async function runComputerGuest(input: {
     return withAccess({ ref, delivery });
   };
   const throwIfProtected = async (axText?: string) => {
-    const listed = await input.backend.windows();
+    const listed = await backend.windows();
     const blob = [axText ?? '', ...listed.map((window) => `${window.app}\n${window.title}`)].join(
       '\n'
     );
@@ -691,7 +699,7 @@ export async function runComputerGuest(input: {
   };
 
   try {
-    const capabilities = await Promise.race([input.backend.capabilities(), aborted]);
+    const capabilities = await Promise.race([backend.capabilities(), aborted]);
     // macOS never silently falls back to the real keyboard/mouse when SkyLight is unavailable.
     defaultDelivery =
       capabilities.platform === 'darwin' || capabilities.backgroundInput
@@ -751,22 +759,22 @@ export async function runComputerGuest(input: {
         case 'capabilities':
           return capabilities;
         case 'displays':
-          return input.backend.displays();
+          return backend.displays();
         case 'windows': {
-          const all = await input.backend.windows();
+          const all = await backend.windows();
           return applyFocus(
             all.filter((window) => matchWindow(window, args)),
             input.session.lastFocusedId
           );
         }
         case 'window': {
-          const all = await input.backend.windows();
+          const all = await backend.windows();
           const found = resolveWindow(all, raw);
           if (!found) throw new Error('no window matched the filter');
           return applyFocus([found], input.session.lastFocusedId)[0];
         }
         case 'focusedWindow': {
-          const all = await input.backend.windows();
+          const all = await backend.windows();
           const focused =
             applyFocus(all, input.session.lastFocusedId).find((window) => window.focused) ?? all[0];
           if (!focused) throw new Error('no focused window');
@@ -776,7 +784,7 @@ export async function runComputerGuest(input: {
           const name = appLaunchName(raw);
           if (!name) throw new Error('app requires a name');
           const find = async () => {
-            const all = await input.backend.windows();
+            const all = await backend.windows();
             const found = resolveWindow(all, { app: name });
             return found ? applyFocus([found], input.session.lastFocusedId)[0] : undefined;
           };
@@ -784,7 +792,7 @@ export async function runComputerGuest(input: {
           const pane = typeof args.pane === 'string' ? args.pane.trim() : '';
           if (existing && !pane) return existing;
           if (input.readOnly) throw new ReadOnlyError('app');
-          await input.backend.launchApp(name, pane ? { pane } : undefined);
+          await backend.launchApp(name, pane ? { pane } : undefined);
           const deadline = Date.now() + 8_000;
           while (true) {
             if (signal.aborted) throw abortError(signal);
@@ -801,7 +809,7 @@ export async function runComputerGuest(input: {
         case 'screenshot': {
           const target = typeof args.target === 'string' ? args.target : 'desktop';
           const silent = args.silent === true;
-          const frame = await input.backend.capture(
+          const frame = await backend.capture(
             target,
             COORDINATE_SAFE_MAX_WIDTH,
             COORDINATE_SAFE_MAX_HEIGHT
@@ -814,6 +822,7 @@ export async function runComputerGuest(input: {
             sourceHeight: frame.sourceHeight,
             originX: frame.originX,
             originY: frame.originY,
+            ...(frame.pointerFrame ? { pointerFrame: frame.pointerFrame } : {}),
           });
           const shot: ComputerScreenshot = {
             mimeType: 'image/png',
@@ -830,7 +839,7 @@ export async function runComputerGuest(input: {
           const hash = pixelFingerprint(shot.data);
           input.session.lastHash.set(target, hash);
           const hidden =
-            target !== 'desktop' && hiddenBehindOthers(await input.backend.windows(), target);
+            target !== 'desktop' && hiddenBehindOthers(await backend.windows(), target);
           return {
             width: frame.width,
             height: frame.height,
@@ -843,8 +852,14 @@ export async function runComputerGuest(input: {
           };
         }
         case 'getState': {
-          const [shot, ax] = await Promise.all([dispatch('screenshot', raw), dispatch('ax', raw)]);
-          return { ...asRecord(shot), ax };
+          // A failed AX read must not release the run lease while its parallel capture is still cleaning up.
+          const [shot, ax] = await Promise.allSettled([
+            dispatch('screenshot', raw),
+            dispatch('ax', raw),
+          ]);
+          if (shot.status === 'rejected') throw shot.reason;
+          if (ax.status === 'rejected') throw ax.reason;
+          return { ...asRecord(shot.value), ax: ax.value };
         }
         case 'click':
         case 'move': {
@@ -859,8 +874,8 @@ export async function runComputerGuest(input: {
             args,
             async (opts) =>
               method === 'move'
-                ? input.backend.move(target, mapped.screenX, mapped.screenY, opts)
-                : input.backend.click(target, mapped.screenX, mapped.screenY, opts),
+                ? backend.move(target, mapped.screenX, mapped.screenY, opts)
+                : backend.click(target, mapped.screenX, mapped.screenY, opts),
             target,
             undefined,
             { x: mapped.screenX, y: mapped.screenY }
@@ -870,7 +885,7 @@ export async function runComputerGuest(input: {
           if (method === 'click') await settle();
           if (method === 'click') await throwIfProtected();
           const probe: Partial<Awaited<ReturnType<typeof probePixels>>> =
-            method === 'click' ? await probePixels(input.backend, input.session, target) : {};
+            method === 'click' ? await probePixels(backend, input.session, target) : {};
           const { png, ...hashProbe } = probe;
           if (png && method === 'click') {
             const crop = cropPngAround(png, Number(args.x), Number(args.y));
@@ -895,6 +910,7 @@ export async function runComputerGuest(input: {
             screenY: mapped.screenY,
             delivery,
             ...(outcome && typeof outcome === 'object' ? { via: outcome.via } : {}),
+            ...(outcome?.note ? { note: outcome.note } : {}),
             clickSpace: target,
             hashNote: 'afterHash is immediate; next screenshot() is the current frame',
             ...hashProbe,
@@ -909,7 +925,7 @@ export async function runComputerGuest(input: {
           const { delivery } = await deliver(
             args,
             (opts) =>
-              input.backend.drag(
+              backend.drag(
                 target,
                 mapped.map((point) => ({ x: point.screenX, y: point.screenY })),
                 opts
@@ -937,14 +953,7 @@ export async function runComputerGuest(input: {
           const { delivery } = await deliver(
             args,
             (opts) =>
-              input.backend.scroll(
-                target,
-                mapped.screenX,
-                mapped.screenY,
-                delta.dx,
-                delta.dy,
-                opts
-              ),
+              backend.scroll(target, mapped.screenX, mapped.screenY, delta.dx, delta.dy, opts),
             target,
             undefined,
             { x: mapped.screenX, y: mapped.screenY }
@@ -952,7 +961,7 @@ export async function runComputerGuest(input: {
           if (delivery === 'background')
             showPointer(target, mapped.screenX, mapped.screenY, 'scroll');
           await settle();
-          const probe = await probePixels(input.backend, input.session, target);
+          const probe = await probePixels(backend, input.session, target);
           const { png: _png, ...hashProbe } = probe;
           return {
             ok: true,
@@ -972,7 +981,7 @@ export async function runComputerGuest(input: {
           const target = String(args.target ?? '');
           const { delivery, outcome } = await deliver(
             args,
-            async (opts) => input.backend.typeText(target, String(args.text ?? ''), opts),
+            async (opts) => backend.typeText(target, String(args.text ?? ''), opts),
             target
           );
           await settle();
@@ -1001,7 +1010,7 @@ export async function runComputerGuest(input: {
           const target = String(args.target ?? '');
           const { delivery, outcome } = await deliver(
             args,
-            async (opts) => input.backend.keyChord(target, keys, opts),
+            async (opts) => backend.keyChord(target, keys, opts),
             target,
             keys
           );
@@ -1024,10 +1033,10 @@ export async function runComputerGuest(input: {
         case 'raise': {
           const raised = String(args.target ?? '');
           const guard = await withAccess({ target: raised, delivery: 'foreground' });
-          await withSynthetic(() => input.backend.raise(raised, guard || undefined));
+          await withSynthetic(() => backend.raise(raised, guard || undefined));
           input.session.lastFocusedId = raised;
           await settle();
-          const raisedWindows = await input.backend.windows();
+          const raisedWindows = await backend.windows();
           const raisedWindow =
             raisedWindows.find((window) => window.id === raised) ??
             raisedWindows.find((window) => window.focused) ??
@@ -1036,7 +1045,7 @@ export async function runComputerGuest(input: {
         }
         case 'ax': {
           try {
-            const nodes = await input.backend.axSnapshot(String(args.target ?? ''), {
+            const nodes = await backend.axSnapshot(String(args.target ?? ''), {
               maxDepth: typeof args.maxDepth === 'number' ? args.maxDepth : undefined,
               all: args.all === true,
             });
@@ -1084,7 +1093,7 @@ export async function runComputerGuest(input: {
           }
         }
         case 'find': {
-          const found = await input.backend.axQuery(String(args.target ?? ''), {
+          const found = await backend.axQuery(String(args.target ?? ''), {
             role: typeof args.role === 'string' ? args.role : undefined,
             title: typeof args.title === 'string' ? args.title : undefined,
             value: typeof args.value === 'string' ? args.value : undefined,
@@ -1096,7 +1105,7 @@ export async function runComputerGuest(input: {
         }
         case 'ref': {
           const ref = String(args.ref ?? '');
-          const node = await input.backend.axNode(ref);
+          const node = await backend.axNode(ref);
           const observed = session.axSeen?.get(ref);
           // 解析已知编号不算重新观察，不能把被复用的旧 ref 悄悄绑定给新元素。
           if (observed) checkAxNode(ref, observed, node);
@@ -1104,30 +1113,30 @@ export async function runComputerGuest(input: {
           return node;
         }
         case 'elementAt': {
-          const node = await input.backend.axElementAt(Number(args.x), Number(args.y));
+          const node = await backend.axElementAt(Number(args.x), Number(args.y));
           rememberAx([node]);
           return node;
         }
         case 'focusedElement': {
-          const node = await input.backend.axFocused();
+          const node = await backend.axFocused();
           rememberAx([node]);
           return node;
         }
         case 'axBounds':
-          return (await input.backend.axNode(String(args.ref ?? ''))).bounds ?? null;
+          return (await backend.axNode(String(args.ref ?? ''))).bounds ?? null;
         case 'axAttributes':
-          return input.backend.axAttributes(String(args.ref ?? ''));
+          return backend.axAttributes(String(args.ref ?? ''));
         case 'axActions': {
-          const node = await input.backend.axNode(String(args.ref ?? ''));
+          const node = await backend.axNode(String(args.ref ?? ''));
           return node.actions ?? [];
         }
         case 'axChildren': {
-          const nodes = await input.backend.axChildren(String(args.ref ?? ''));
+          const nodes = await backend.axChildren(String(args.ref ?? ''));
           rememberAx(nodes);
           return nodes;
         }
         case 'axParent': {
-          const node = await input.backend.axParent(String(args.ref ?? ''));
+          const node = await backend.axParent(String(args.ref ?? ''));
           rememberAx([node]);
           return node;
         }
@@ -1135,7 +1144,7 @@ export async function runComputerGuest(input: {
           const ref = String(args.ref ?? '');
           const guard = await accessRef(ref);
           await verifyActionRef(ref);
-          await input.backend.axPerform(ref, String(args.action ?? 'press'), guard || undefined);
+          await backend.axPerform(ref, String(args.action ?? 'press'), guard || undefined);
           await settle();
           return { ok: true };
         }
@@ -1143,7 +1152,7 @@ export async function runComputerGuest(input: {
           const ref = String(args.ref ?? '');
           const guard = await accessRef(ref);
           await verifyActionRef(ref);
-          await input.backend.axSetValue(ref, String(args.value ?? ''), guard || undefined);
+          await backend.axSetValue(ref, String(args.value ?? ''), guard || undefined);
           await settle();
           return { ok: true };
         }
@@ -1151,7 +1160,7 @@ export async function runComputerGuest(input: {
           const ref = String(args.ref ?? '');
           const guard = await accessRef(ref);
           await verifyActionRef(ref);
-          await input.backend.axFocus(ref, guard || undefined);
+          await backend.axFocus(ref, guard || undefined);
           await settle();
           return { ok: true };
         }
@@ -1159,8 +1168,8 @@ export async function runComputerGuest(input: {
           const ref = String(args.ref ?? '');
           await deliver(
             args,
-            (opts, verification) => input.backend.axClick(ref, opts, verification),
-            input.backend.targetForRef?.(ref),
+            (opts, verification) => backend.axClick(ref, opts, verification),
+            backend.targetForRef?.(ref),
             undefined,
             undefined,
             ref
@@ -1170,9 +1179,9 @@ export async function runComputerGuest(input: {
           return { ok: true };
         }
         case 'clipboard.read':
-          return input.backend.clipboardRead();
+          return backend.clipboardRead();
         case 'clipboard.write':
-          await input.backend.clipboardWrite(String(args.text ?? ''));
+          await backend.clipboardWrite(String(args.text ?? ''));
           return { ok: true };
         case 'wait': {
           const ms = Math.min(Math.max(Number(args.ms) || 0, 0), 60_000);
@@ -1255,7 +1264,7 @@ export async function runComputerGuest(input: {
   } finally {
     clearTimeout(deadline);
     try {
-      if (usedForeground) await input.backend.endRun?.();
+      if (usedForeground) await backend.endRun?.();
     } catch {
       // 恢复失败不覆盖 run 结果
     }

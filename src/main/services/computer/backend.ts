@@ -13,6 +13,8 @@ export interface PointerOptions {
   delivery?: 'background' | 'foreground';
   /** Main-only capability. Never populated from guest/renderer fields. */
   guard?: InputGuard;
+  /** Main-only handle for the exact capture that supplied these coordinates. */
+  pointerFrame?: string;
 }
 
 export interface InputGuard {
@@ -29,6 +31,7 @@ export interface AxClickVerification {
 /** 点击实际走的路径：可 press 的控件走 AXPress，其余为合成事件 */
 export interface ClickOutcome {
   via: 'axPress' | 'synthetic' | 'hid';
+  note?: string;
 }
 
 export interface InputOutcome {
@@ -47,9 +50,12 @@ export interface CaptureBytes {
   originX: number;
   originY: number;
   target: string;
+  pointerFrame?: string;
 }
 
 export interface DesktopBackend {
+  /** Bind cancellable native work to this guest's deadline, never to a global active run. */
+  forRun?(context: { signal: AbortSignal; readOnly: boolean }): DesktopBackend;
   capabilities(): Promise<ComputerCapabilities>;
   /** 一次 run 收尾（输入已投递完）：恢复 run 期间临时改动的系统状态，如输入法 */
   endRun?(): Promise<void>;

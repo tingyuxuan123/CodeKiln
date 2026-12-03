@@ -25,6 +25,43 @@ async function run(code: string, opts: { readOnly?: boolean; backend?: FakeDeskt
 }
 
 describe('runComputerGuest', () => {
+  it('aborts the active driver command when the guest reaches its deadline', async () => {
+    const backend = new FakeDesktopBackend();
+    const started = Promise.withResolvers<void>();
+    const stopped = Promise.withResolvers<void>();
+    const session = createComputerGuestSession();
+    const scopedBackend = Object.assign(backend, {
+      forRun: ({ signal }: { signal: AbortSignal }) => {
+        backend.windows = async () => {
+          started.resolve();
+          return new Promise<never>((_, reject) => {
+            signal.addEventListener(
+              'abort',
+              () => {
+                stopped.resolve();
+                reject(signal.reason);
+              },
+              { once: true }
+            );
+          });
+        };
+        return backend;
+      },
+    });
+    const pending = runComputerGuest({
+      code: 'await desktop.windows();',
+      readOnly: false,
+      timeoutMs: 250,
+      backend: scopedBackend,
+      session,
+    });
+    const deadline = expect(pending).rejects.toThrow(/time budget/);
+    await Promise.race([started.promise, pending]);
+    await deadline;
+    await stopped.promise;
+    await session.inflight;
+  });
+
   it.each([false, true])(
     'foreground AX coordinate fallback confirms focus before clicking (raise fails: %s)',
     async (fails) => {
