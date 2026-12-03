@@ -1,0 +1,24 @@
+---
+description: "后台电脑操控与桌面控制授权（foreground approval）：前台占用停机、单次真人批准、投递不等于效果。"
+kind: architecture
+code:
+  paths:
+    - src/agent/tools/computer.ts
+    - src/agent/approval.ts
+    - src/shared/computer/params.ts
+    - src/main/services/computerHost.ts
+    - src/main/services/computer/guest.ts
+    - src/main/services/computer/backend.ts
+    - src/main/services/computer/appApprovalPrompt.ts
+    - src/main/services/computer/appAuthorization.ts
+    - src/main/services/computer/focusSession.ts
+    - src/main/services/computer/macos.ts
+    - src/main/services/computer/macosNative.ts
+    - src/main/services/computer/win32.ts
+---
+
+# 后台电脑操控
+
+- 默认后台，不切系统输入法、不降级为真实键鼠。Windows UIA `press` 可后台投递，失败不转真实点击。真实键鼠、提窗、启动应用或设置页、Windows `el.focus()` 需 Worker 经 `desktop-control` 真人单次批准才传 `allow_foreground`；代审、会话许可和持久 guest 不授予该权限。Main 应用白名单独立，CodeKiln 已获焦才弹首次授权；暂缓不算拒绝。
+- 窗口后台输入和无障碍写入前，Main 比对目标与真实前台 PID。目标应用在前台（即使无键鼠活动）或身份不明即终止本次运行，guest 捕获也不能继续；macOS 中途发现用户占用也停止后续事件。
+- `ok` 只是投递回执，`effect: 'unverified'`；`pixelsChanged` 只作视觉提示，不可比较则省略。核验新状态，不重放不确定动作；提窗须确认系统确已聚焦目标。
