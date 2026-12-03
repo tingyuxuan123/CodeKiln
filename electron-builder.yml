@@ -40,6 +40,9 @@ files:
   - THIRD_PARTY_NOTICES.md
   # 已作为 extraResources 的 helpers 目录整份拷到 app 外，不再进 asar（二进制无法从 asar 内执行）
   - '!out/helpers{,/**/*}'
+  # afterPack only ships the pinned Slipwing desktop payload in Windows x64 resources.
+  - '!out/slipwing{,/**/*}'
+  - '!out/.slipwing-*/**'
   - '!**/.vscode/*'
   - '!src/*'
   - '!electron.vite.config.{js,ts,mjs,cjs}'

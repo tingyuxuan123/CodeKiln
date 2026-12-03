@@ -133,7 +133,7 @@ const DESCRIPTION =
   'Coordinates belong to the latest screenshot of that same target. ' +
   (process.platform === 'darwin'
     ? 'Clicks, typing, keys, scrolls and drags go to the target window in the background by default: the user keeps using their computer and their focus is not touched. Pass { delivery: "foreground" } only for what background cannot do (trackpad gestures, games reading physical keys, desktop-level input); that takes over the real mouse and keyboard. '
-    : 'Pixel/keyboard input takes over the foreground: the target window is brought to the front first, and input is refused if it cannot be. ') +
+    : 'On Windows, Slipwing targets windows in the background by default. Real keyboard shortcuts, drag and screen scroll require explicit foreground delivery after the user agrees. ') +
   'AX el.setValue/perform/focus work without taking over. ' +
   'A delivered click does not prove the outcome — verify from fresh state. ' +
   'Cancellation cannot roll back input already delivered. Other apps share this desktop. ' +
@@ -149,7 +149,7 @@ const DARWIN_GUIDELINES = [
 ];
 
 const WINDOWS_GUIDELINES = [
-  'Windows: prefer ax()/find() [ref=eN] (UI Automation). "cmd"/"command" in shortcuts means Ctrl; use "win" for the Windows key. Pixel/keyboard input brings the window to the front; apps running as administrator cannot receive SendInput.',
+  'Windows: prefer ax()/find() [ref=eN] and el.setValue() (UI Automation). win.type() can post text in the background only to apps that accept it; verify it landed. A refused or unconfirmed action never permits automatic foreground fallback or retry. "cmd"/"command" in shortcuts means Ctrl.',
 ];
 
 export function createComputerTool(invoker: ComputerInvoker): ToolDefinition {
