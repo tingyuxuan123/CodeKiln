@@ -8,7 +8,7 @@ import {
   formatAxTree,
   formatAxTreeDiff,
 } from '@shared/computer/axTree';
-import { ReadOnlyError, StaleRefError } from '@shared/computer/errors';
+import { ComputerError, ReadOnlyError, StaleRefError } from '@shared/computer/errors';
 import { type CaptureFrame, mapScreenshotPoint, pixelFingerprint } from '@shared/computer/frame';
 import { COORDINATE_SAFE_MAX_HEIGHT, COORDINATE_SAFE_MAX_WIDTH } from '@shared/computer/params';
 import { isReadOnlyAllowed } from '@shared/computer/readOnly';
@@ -43,7 +43,6 @@ interface HostCall {
 export interface ComputerGuestSession {
   frames: Map<string, CaptureFrame>;
   lastHash: Map<string, string>;
-  lastFocusedId?: string;
   vm?: QuickJS;
   primed?: boolean;
   host?: GuestHostBridge;
@@ -167,15 +166,11 @@ const NOT_FRONT_MESSAGE = (target: string) =>
 const HIDDEN_WINDOW_NOTE =
   'window is covered by other windows; Chrome/Electron-based apps stop repainting while covered, so this image may be stale — verify with ax()/el.value instead of raising it';
 
-/** 显式 delivery 优先；缺省按平台能力：支持后台投递时走后台，否则前台接管 */
-function pointerOpts(raw: unknown, fallback: Delivery = 'foreground'): PointerOptions {
+/** 能力缺失不是前台授权；所有平台默认后台。 */
+function pointerOpts(raw: unknown): PointerOptions & { delivery: Delivery } {
   const record = asRecord(raw);
-  const delivery: Delivery =
-    record.delivery === 'background' || record.delivery === 'foreground'
-      ? record.delivery
-      : fallback;
   return {
-    delivery,
+    delivery: record.delivery === 'foreground' ? 'foreground' : 'background',
     ...(typeof record.button === 'string' ? { button: record.button } : {}),
     ...(typeof record.count === 'number' ? { count: record.count } : {}),
     ...(Array.isArray(record.modifiers)
@@ -184,15 +179,10 @@ function pointerOpts(raw: unknown, fallback: Delivery = 'foreground'): PointerOp
   };
 }
 
-function applyFocus<T extends { id: string; focused?: boolean }>(
-  windows: T[],
-  lastFocusedId?: string
-): T[] {
-  if (!lastFocusedId) return windows;
-  return windows.map((window) => ({ ...window, focused: window.id === lastFocusedId }));
-}
-
 export const DEFAULT_SETTLE_MS = 120;
+
+/** 事件投递或 AX 返回不等于用户想要的界面变化。 */
+const INPUT_RECEIPT = { ok: true, effect: 'unverified' } as const;
 /** 低于 worker 侧 COMPUTER_INVOKE_GRACE_MS（30s），留出收尾时间 */
 const DEFAULT_ACCESS_GRACE_MS = 25_000;
 
@@ -242,7 +232,7 @@ async function probePixels(
 ): Promise<{
   beforeHash?: string;
   afterHash?: string;
-  pixelsChanged: boolean;
+  pixelsChanged?: boolean;
   png?: Buffer;
 }> {
   const beforeHash = session.lastHash.get(target);
@@ -257,11 +247,11 @@ async function probePixels(
     return {
       beforeHash,
       afterHash,
-      pixelsChanged: Boolean(beforeHash) && beforeHash !== afterHash,
+      ...(beforeHash ? { pixelsChanged: beforeHash !== afterHash } : {}),
       png: frame.png,
     };
   } catch {
-    return { beforeHash, pixelsChanged: false };
+    return { beforeHash };
   }
 }
 
@@ -419,6 +409,8 @@ function abortError(signal: AbortSignal): Error {
 export async function runComputerGuest(input: {
   code: string;
   readOnly: boolean;
+  /** Per-run grant from the trusted host, outside the persisted guest VM. */
+  allowForeground?: boolean;
   timeoutMs: number;
   signal?: AbortSignal;
   backend: DesktopBackend;
@@ -437,6 +429,8 @@ export async function runComputerGuest(input: {
     target?: string;
     ref?: string;
     delivery: Delivery;
+    /** A launch has no trustworthy window/app identity yet; take only the foreground lease. */
+    launch?: true;
     /** desktop 级指针动作的屏幕落点，用于判断实际收到输入的 app */
     point?: { x: number; y: number };
     signal: AbortSignal;
@@ -529,7 +523,6 @@ export async function runComputerGuest(input: {
   const settleMs = input.settleMs ?? DEFAULT_SETTLE_MS;
   /** 只有前台输入会临时改系统状态（输入法等），后台 run 不能去恢复别人的前台输入 */
   let usedForeground = false;
-  let defaultDelivery: Delivery = 'foreground';
   const showPointer = (target: string, screenX: number, screenY: number, action: string) => {
     try {
       input.feedback?.pointer({ target, screenX, screenY, action });
@@ -545,8 +538,16 @@ export async function runComputerGuest(input: {
     target?: string;
     ref?: string;
     delivery: Delivery;
+    launch?: true;
     point?: { x: number; y: number };
   }) => {
+    if (request.delivery === 'foreground' && input.allowForeground !== true) {
+      throw new ComputerError(
+        'foreground-approval-required',
+        'Foreground control requires one-time user approval. Continue in the background or ask the user; no input was sent.'
+      );
+    }
+    if (signal.aborted) throw abortError(signal);
     if (!input.access) return;
     pauseBudget();
     try {
@@ -612,11 +613,11 @@ export async function runComputerGuest(input: {
     point?: { x: number; y: number },
     ref?: string
   ): Promise<{ delivery: Delivery; outcome: T | undefined }> => {
-    const opts = pointerOpts(raw, defaultDelivery);
+    const opts = pointerOpts(raw);
     const guard = await withAccess({
       target,
       ...(ref ? { ref } : {}),
-      delivery: opts.delivery ?? 'foreground',
+      delivery: opts.delivery,
       ...(point ? { point } : {}),
     });
     if (guard) opts.guard = guard;
@@ -692,11 +693,6 @@ export async function runComputerGuest(input: {
 
   try {
     const capabilities = await Promise.race([input.backend.capabilities(), aborted]);
-    // macOS never silently falls back to the real keyboard/mouse when SkyLight is unavailable.
-    defaultDelivery =
-      capabilities.platform === 'darwin' || capabilities.backgroundInput
-        ? 'background'
-        : 'foreground';
     if (!primed) {
       vm.newFunction('__ensoHost', (methodHandle: JSValueHandle, argsHandle: JSValueHandle) => {
         const method = methodHandle.toString();
@@ -754,37 +750,33 @@ export async function runComputerGuest(input: {
           return input.backend.displays();
         case 'windows': {
           const all = await input.backend.windows();
-          return applyFocus(
-            all.filter((window) => matchWindow(window, args)),
-            input.session.lastFocusedId
-          );
+          return all.filter((window) => matchWindow(window, args));
         }
         case 'window': {
           const all = await input.backend.windows();
           const found = resolveWindow(all, raw);
           if (!found) throw new Error('no window matched the filter');
-          return applyFocus([found], input.session.lastFocusedId)[0];
+          return found;
         }
         case 'focusedWindow': {
           const all = await input.backend.windows();
-          const focused =
-            applyFocus(all, input.session.lastFocusedId).find((window) => window.focused) ?? all[0];
+          const focused = all.find((window) => window.focused);
           if (!focused) throw new Error('no focused window');
           return focused;
         }
         case 'app': {
           const name = appLaunchName(raw);
           if (!name) throw new Error('app requires a name');
-          const find = async () => {
-            const all = await input.backend.windows();
-            const found = resolveWindow(all, { app: name });
-            return found ? applyFocus([found], input.session.lastFocusedId)[0] : undefined;
-          };
+          const find = async () => resolveWindow(await input.backend.windows(), { app: name });
           const existing = await find();
           const pane = typeof args.pane === 'string' ? args.pane.trim() : '';
           if (existing && !pane) return existing;
           if (input.readOnly) throw new ReadOnlyError('app');
-          await input.backend.launchApp(name, pane ? { pane } : undefined);
+          const guard = await withAccess({ delivery: 'foreground', launch: true });
+          await withSynthetic(async () => {
+            await guard?.check();
+            await input.backend.launchApp(name, pane ? { pane } : undefined);
+          });
           const deadline = Date.now() + 8_000;
           while (true) {
             if (signal.aborted) throw abortError(signal);
@@ -887,7 +879,7 @@ export async function runComputerGuest(input: {
             }
           }
           return {
-            ok: true,
+            ...INPUT_RECEIPT,
             target,
             x: Number(args.x),
             y: Number(args.y),
@@ -923,7 +915,7 @@ export async function runComputerGuest(input: {
             showPointer(target, last.screenX, last.screenY, 'drag');
           }
           await settle();
-          return { ok: true, delivery };
+          return { ...INPUT_RECEIPT, delivery };
         }
         case 'scroll': {
           const target = String(args.target ?? '');
@@ -955,7 +947,7 @@ export async function runComputerGuest(input: {
           const probe = await probePixels(input.backend, input.session, target);
           const { png: _png, ...hashProbe } = probe;
           return {
-            ok: true,
+            ...INPUT_RECEIPT,
             target,
             x: Number(args.x),
             y: Number(args.y),
@@ -977,11 +969,10 @@ export async function runComputerGuest(input: {
           );
           await settle();
           return {
-            ok: true,
+            ...INPUT_RECEIPT,
             target: String(args.target ?? ''),
             chars: String(args.text ?? '').length,
             delivery,
-            ax: 'no AX, assumed keystrokes delivered',
             ...(outcome && typeof outcome === 'object' && outcome.note
               ? { note: outcome.note }
               : {}),
@@ -1007,7 +998,7 @@ export async function runComputerGuest(input: {
           );
           await settle();
           return {
-            ok: true,
+            ...INPUT_RECEIPT,
             target: String(args.target ?? ''),
             keys,
             mapped: keys.map((key) => {
@@ -1025,14 +1016,12 @@ export async function runComputerGuest(input: {
           const raised = String(args.target ?? '');
           const guard = await withAccess({ target: raised, delivery: 'foreground' });
           await withSynthetic(() => input.backend.raise(raised, guard || undefined));
-          input.session.lastFocusedId = raised;
           await settle();
-          const raisedWindows = await input.backend.windows();
-          const raisedWindow =
-            raisedWindows.find((window) => window.id === raised) ??
-            raisedWindows.find((window) => window.focused) ??
-            raisedWindows[0];
-          return raisedWindow ? { ...raisedWindow, focused: true } : { id: raised, focused: true };
+          const raisedWindow = (await input.backend.windows()).find(
+            (window) => window.id === raised
+          );
+          if (raisedWindow?.focused !== true) throw new Error(NOT_FRONT_MESSAGE(raised));
+          return raisedWindow;
         }
         case 'ax': {
           try {
@@ -1133,11 +1122,18 @@ export async function runComputerGuest(input: {
         }
         case 'axPerform': {
           const ref = String(args.ref ?? '');
+          const action = String(args.action ?? 'press');
+          if (/^(?:AX)?raise$/iu.test(action.trim())) {
+            throw new ComputerError(
+              'foreground-approval-required',
+              'Use win.raise() with one-time foreground approval to raise a window.'
+            );
+          }
           const guard = await accessRef(ref);
           await verifyActionRef(ref);
-          await input.backend.axPerform(ref, String(args.action ?? 'press'), guard || undefined);
+          await input.backend.axPerform(ref, action, guard || undefined);
           await settle();
-          return { ok: true };
+          return INPUT_RECEIPT;
         }
         case 'axSetValue': {
           const ref = String(args.ref ?? '');
@@ -1145,19 +1141,25 @@ export async function runComputerGuest(input: {
           await verifyActionRef(ref);
           await input.backend.axSetValue(ref, String(args.value ?? ''), guard || undefined);
           await settle();
-          return { ok: true };
+          return INPUT_RECEIPT;
         }
         case 'axFocus': {
           const ref = String(args.ref ?? '');
-          const guard = await accessRef(ref);
+          // Windows UI Automation SetFocus changes real keyboard focus, unlike an AX value write.
+          const foreground = capabilities.platform === 'win32';
+          const guard = foreground
+            ? await withAccess({ ref, delivery: 'foreground' })
+            : await accessRef(ref);
           await verifyActionRef(ref);
-          await input.backend.axFocus(ref, guard || undefined);
+          const focus = () => input.backend.axFocus(ref, guard || undefined);
+          if (foreground) await withSynthetic(focus);
+          else await focus();
           await settle();
-          return { ok: true };
+          return { ...INPUT_RECEIPT, delivery: foreground ? 'foreground' : 'background' };
         }
         case 'axClick': {
           const ref = String(args.ref ?? '');
-          await deliver(
+          const { delivery } = await deliver(
             args,
             (opts, verification) => input.backend.axClick(ref, opts, verification),
             input.backend.targetForRef?.(ref),
@@ -1167,7 +1169,7 @@ export async function runComputerGuest(input: {
           );
           await settle();
           await throwIfProtected();
-          return { ok: true };
+          return { ...INPUT_RECEIPT, delivery };
         }
         case 'clipboard.read':
           return input.backend.clipboardRead();
@@ -1212,6 +1214,15 @@ export async function runComputerGuest(input: {
         vm.executePendingJobs();
       } catch (error) {
         if (signal.aborted) throw abortError(signal);
+        if (
+          error instanceof ComputerError &&
+          (error.code === 'user-active' || error.code === 'focus-steal')
+        ) {
+          // A native background action may observe a switch after some events were sent.
+          // Do not let guest code catch it and keep driving the desktop.
+          run.abort(error);
+          throw error;
+        }
         session.inflight = undefined;
         const message = error instanceof Error ? error.message : String(error);
         const name = error instanceof Error ? error.name : 'Error';

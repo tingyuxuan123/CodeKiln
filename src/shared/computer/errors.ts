@@ -18,7 +18,7 @@ export class BackgroundUnavailableError extends ComputerError {
   constructor(detail: string) {
     super(
       'background-unavailable',
-      `${detail}; retry with delivery:"foreground" or use AX actions`
+      `${detail}; no foreground fallback. Use accessibility actions when available, or ask the user for help.`
     );
     this.name = 'BackgroundUnavailable';
   }

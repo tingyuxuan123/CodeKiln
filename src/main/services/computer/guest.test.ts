@@ -1,5 +1,5 @@
 import type { AxTreeNode } from '@shared/computer/axTree';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { withAxErrors } from './axErrors';
 import { axFillEmptyRowTitle } from './axWalkBudget';
 import { AX_WORKER_EXITED } from './axWorkerClient';
@@ -11,11 +11,15 @@ import {
   runComputerGuest,
 } from './guest';
 
-async function run(code: string, opts: { readOnly?: boolean; backend?: FakeDesktopBackend } = {}) {
+async function run(
+  code: string,
+  opts: { readOnly?: boolean; allowForeground?: boolean; backend?: FakeDesktopBackend } = {}
+) {
   const backend = opts.backend ?? new FakeDesktopBackend();
   const result = await runComputerGuest({
     code,
     readOnly: opts.readOnly === true,
+    allowForeground: opts.allowForeground,
     timeoutMs: 10_000,
     backend,
     session: createComputerGuestSession(),
@@ -36,7 +40,7 @@ describe('runComputerGuest', () => {
       };
       const pending = run(
         'const w = await desktop.window("w1"); const els = await w.find({ title: "Save" }); await els[0].click({ delivery: "foreground" });',
-        { backend }
+        { backend, allowForeground: true }
       );
       if (fails) await expect(pending).rejects.toThrow(/could not be brought/);
       else await pending;
@@ -166,6 +170,23 @@ describe('runComputerGuest', () => {
     await expect(
       run(`const win = await desktop.window('w1'); await win.click(1, 1)`)
     ).rejects.toThrow(/screenshot/);
+  });
+
+  it('点击已投递但截屏失败时，区分未验收和画面没变化', async () => {
+    const backend = new FakeDesktopBackend();
+    const capture = backend.capture.bind(backend);
+    let captures = 0;
+    backend.capture = async (target) => {
+      if (++captures > 1) throw new Error('capture unavailable');
+      return capture(target);
+    };
+    const { result } = await run(
+      'const w = await desktop.window("w1"); await w.screenshot(); return await w.click(10, 5);',
+      { backend }
+    );
+    expect(backend.clicks).toHaveLength(1);
+    expect(result.returnValue).toMatchObject({ ok: true, effect: 'unverified' });
+    expect(result.returnValue).not.toHaveProperty('pixelsChanged');
   });
 
   it('assert 失败、clipboard 写', async () => {
@@ -319,7 +340,7 @@ describe('runComputerGuest', () => {
         pressed,
       };
     `,
-      { backend }
+      { backend, allowForeground: true }
     );
     expect(result.returnValue).toMatchObject({
       clipType: 'function',
@@ -425,7 +446,10 @@ describe('runComputerGuest', () => {
   it('desktop.app 没有窗口则 launch 再返回', async () => {
     const backend = new FakeDesktopBackend();
     backend.windowsList = [];
-    const { result } = await run(`return (await desktop.app('Finder')).id`, { backend });
+    const { result } = await run(`return (await desktop.app('Finder')).id`, {
+      backend,
+      allowForeground: true,
+    });
     expect(result.returnValue).toBe('launched');
     expect(backend.launches).toEqual(['Finder']);
   });
@@ -433,7 +457,10 @@ describe('runComputerGuest', () => {
   it('desktop.app pane 传给 launchApp', async () => {
     const backend = new FakeDesktopBackend();
     backend.windowsList = [];
-    await run(`await desktop.app('系统设置', { pane: '外观' })`, { backend });
+    await run(`await desktop.app('系统设置', { pane: '外观' })`, {
+      backend,
+      allowForeground: true,
+    });
     expect(backend.launches).toEqual(['系统设置']);
     expect(backend.panes).toEqual(['外观']);
   });
@@ -617,6 +644,7 @@ describe('AX ref 防误操作', () => {
     const { node, effects, once } = fixture();
     const code = `const el = ${observe}; try { await ${action}; return 'sent'; } catch (e) { return e.name; }`;
     const result = await once(code, {
+      allowForeground: true,
       // 模拟等待审批/租约期间变化；验证不能放在这个异步边界之前。
       access: async () => ({
         check: async () => {
@@ -626,7 +654,9 @@ describe('AX ref 防误操作', () => {
     });
     expect({ result: result.returnValue, effects }).toEqual({ result: 'StaleRef', effects: [] });
     await once('await w.ax()');
-    await expect(once(code)).resolves.toMatchObject({ returnValue: 'sent' });
+    await expect(once(code, { allowForeground: true })).resolves.toMatchObject({
+      returnValue: 'sent',
+    });
     expect(effects).toEqual([`${method}:${node.title}`]);
   });
 
@@ -885,6 +915,7 @@ describe('runComputerGuest 生命周期', () => {
       `const w = await desktop.window('w1'); await w.type('x', { delivery: 'foreground' })`,
       {
         backend,
+        allowForeground: true,
       }
     );
     expect(ended).toBe(1);
@@ -892,6 +923,7 @@ describe('runComputerGuest 生命周期', () => {
       runComputerGuest({
         code: `const w = await desktop.window('w1'); await w.press('a', { delivery: 'foreground' }); for (;;) await wait(20);`,
         readOnly: false,
+        allowForeground: true,
         timeoutMs: 60,
         backend,
         session: createComputerGuestSession(),
@@ -915,10 +947,16 @@ describe('投递方式与桌面接管', () => {
       },
     };
   };
-  const runWith = (code: string, backend: FakeDesktopBackend, occupancy = tracker()) =>
+  const runWith = (
+    code: string,
+    backend: FakeDesktopBackend,
+    occupancy = tracker(),
+    allowForeground = false
+  ) =>
     runComputerGuest({
       code,
       readOnly: false,
+      allowForeground,
       timeoutMs: 10_000,
       backend,
       session: createComputerGuestSession(),
@@ -945,19 +983,21 @@ describe('投递方式与桌面接管', () => {
     await runWith(
       `const w = await desktop.window('w1'); await w.screenshot(); return (await w.click(1, 1, { delivery: 'foreground' })).delivery`,
       backend,
-      loud
+      loud,
+      true
     );
     expect(backend.clicks.at(-1)?.delivery).toBe('foreground');
     expect(loud.calls).toEqual(['begin', 'end']);
   });
 
-  it('平台不支持后台投递时缺省前台接管；显式 background 不接管', async () => {
+  it('平台不支持后台投递时，缺省和显式 background 都不接管', async () => {
     const backend = new FakeDesktopBackend();
     backend.backgroundInput = false;
     const occupancy = tracker();
     const result = await runWith(script, backend, occupancy);
-    expect(result.returnValue).toEqual(['foreground', 'foreground', 'foreground']);
-    expect(occupancy.calls).toEqual(['begin', 'end', 'begin', 'end', 'begin', 'end']);
+    expect(result.returnValue).toEqual(['background', 'background', 'background']);
+    expect(occupancy.calls).toEqual([]);
+    expect(backend.raised).toEqual([]);
     const quiet = tracker();
     await runWith(
       `const w = await desktop.window('w1'); await w.screenshot(); return (await w.click(1, 1, { delivery: 'background' })).delivery`,
@@ -974,6 +1014,7 @@ describe('投递方式与桌面接管', () => {
     await runComputerGuest({
       code: `const w = await desktop.window('w1'); await w.screenshot(); await w.click(1, 1); await w.type('x', { delivery: 'foreground' }); const [el] = await w.find({ title: 'Save' }); await el.setValue('v'); await el.press();`,
       readOnly: false,
+      allowForeground: true,
       timeoutMs: 10_000,
       backend,
       session: createComputerGuestSession(),
@@ -1048,6 +1089,7 @@ describe('投递方式与桌面接管', () => {
     await runComputerGuest({
       code: `const w = await desktop.window('w1'); await w.screenshot(); await w.click(10, 5); await w.scroll(10, 5, 0, 3); await w.type('x'); await w.click(10, 5, { delivery: 'foreground' });`,
       readOnly: false,
+      allowForeground: true,
       timeoutMs: 10_000,
       backend,
       session: createComputerGuestSession(),
@@ -1066,8 +1108,10 @@ describe('投递方式与桌面接管', () => {
     backend.backgroundInput = false;
     backend.windowsList[0] = { ...backend.windowsList[0], focused: false };
     await runWith(
-      `const w = await desktop.window('w1'); await w.press('cmd+a'); await w.type('x')`,
-      backend
+      `const w = await desktop.window('w1'); await w.press('cmd+a', { delivery: 'foreground' }); await w.type('x', { delivery: 'foreground' })`,
+      backend,
+      undefined,
+      true
     );
     expect(backend.raised).toEqual(['w1']);
     expect(backend.inputs.map((item) => item.method)).toEqual(['press', 'type']);
@@ -1079,7 +1123,12 @@ describe('投递方式与桌面接管', () => {
     backend.windowsList[0] = { ...backend.windowsList[0], focused: false };
     backend.raiseFails = true;
     await expect(
-      runWith(`const w = await desktop.window('w1'); await w.type('secret')`, backend)
+      runWith(
+        `const w = await desktop.window('w1'); await w.type('secret', { delivery: 'foreground' })`,
+        backend,
+        undefined,
+        true
+      )
     ).rejects.toThrow(/could not be brought to the front/);
     expect(backend.inputs).toEqual([]);
   });
@@ -1089,9 +1138,53 @@ describe('投递方式与桌面接管', () => {
     await runWith(
       `const w = await desktop.window('w1'); await w.raise()`,
       new FakeDesktopBackend(),
-      occupancy
+      occupancy,
+      true
     );
     expect(occupancy.calls).toEqual(['begin', 'end']);
+  });
+
+  it('raise 没有实际改变焦点时，不返回成功或在后续查询中伪造焦点', async () => {
+    const backend = new FakeDesktopBackend();
+    backend.windowsList[0].focused = false;
+    backend.raiseFails = true;
+    const { result } = await run(
+      `const w = await desktop.window('w1');
+       try { await w.raise(); } catch (error) {
+         return { error: error.message, focused: (await desktop.window('w1')).focused };
+       }
+       return 'unexpected success';`,
+      { backend, allowForeground: true }
+    );
+    expect(result.returnValue).toEqual({
+      error: expect.stringMatching(/could not be brought to the front/),
+      focused: false,
+    });
+  });
+
+  it.each(['raise', 'AXRaise'])('AX %s 只能用走前台批准的 win.raise()', async (action) => {
+    const backend = new FakeDesktopBackend();
+    const perform = vi.spyOn(backend, 'axPerform');
+    await expect(
+      run(
+        `const w = await desktop.window('w1'); const [el] = await w.find({ title: 'Save' }); await el.perform('${action}')`,
+        { backend }
+      )
+    ).rejects.toThrow(/win\.raise.*approval/i);
+    expect(perform).not.toHaveBeenCalled();
+    expect(backend.raised).toEqual([]);
+  });
+
+  it('Windows UI Automation SetFocus 默认不更改系统焦点', async () => {
+    const backend = new FakeDesktopBackend();
+    const capabilities = await backend.capabilities();
+    backend.capabilities = async () => ({ ...capabilities, platform: 'win32' });
+    const focus = vi.spyOn(backend, 'axFocus');
+    const code = `const w = await desktop.window('w1'); const [el] = await w.find({ title: 'Save' }); await el.focus()`;
+    await expect(run(code, { backend })).rejects.toThrow(/foreground.*approval/i);
+    expect(focus).not.toHaveBeenCalled();
+    await run(code, { backend, allowForeground: true });
+    expect(focus).toHaveBeenCalledOnce();
   });
 });
 

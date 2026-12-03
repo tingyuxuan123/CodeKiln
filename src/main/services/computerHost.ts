@@ -165,9 +165,21 @@ export class ComputerHost {
         target?: string;
         ref?: string;
         delivery: 'background' | 'foreground';
+        launch?: true;
         point?: { x: number; y: number };
         signal: AbortSignal;
       }): Promise<InputGuard> => {
+        if (request.signal.aborted) throw abortedError(request.signal);
+        if (request.launch) {
+          await this.leases.acquire(owner, [FOREGROUND_LEASE], request.signal, {
+            [FOREGROUND_LEASE]: 'the foreground desktop',
+          });
+          return {
+            check: async () => {
+              if (request.signal.aborted) throw abortedError(request.signal);
+            },
+          };
+        }
         const resolveApp = () =>
           request.ref
             ? backend.appForRef?.(request.ref)
@@ -180,6 +192,27 @@ export class ComputerHost {
           : !desktop && request.target
             ? await backend.appForTarget?.(request.target)
             : null;
+        // Read the live OS focus, not the guest's last snapshot. Pause even if the user
+        // briefly stops typing in the active app; other apps may still be used in background.
+        const checkBackground = async () => {
+          if (request.delivery !== 'background' || !backend.foregroundPid) return;
+          const target = request.ref ? backend.targetForRef?.(request.ref) : request.target;
+          const targetPid =
+            app?.pid ?? (await backend.windows()).find((window) => window.id === target)?.pid;
+          const foregroundPid = await backend.foregroundPid();
+          if (request.signal.aborted) throw abortedError(request.signal);
+          if (!targetPid || !foregroundPid || targetPid === foregroundPid) {
+            const error = new ComputerError(
+              'user-active',
+              !targetPid || !foregroundPid
+                ? 'Cannot determine the foreground or target app. Background control stopped; ask the user before continuing.'
+                : 'The user is using the target app (it is in the foreground). Background control stopped; ask the user to switch away before continuing.'
+            );
+            controller.abort(error);
+            throw error;
+          }
+        };
+        await checkBackground();
         // 真实键鼠落在 desktop 上时，授权与加锁对象是实际收到输入的 app，判断不了就拒绝
         if (desktop && request.delivery === 'foreground' && backend.appForDesktopInput) {
           app = await backend.appForDesktopInput({ point: request.point });
@@ -208,7 +241,7 @@ export class ComputerHost {
         } else if (backend.appForTarget || backend.appForRef) {
           throw new ComputerError(
             'app-unknown',
-            'Cannot identify the target app; use desktop.window(...) / desktop.app(...) or {delivery:"foreground"}; input was not sent.'
+            'Cannot identify the target app; use desktop.window(...) to choose a window. No input was sent.'
           );
         } else if (request.ref) {
           // 后端给不出 app 身份（如 Windows）：AX 写操作退回全局串行
@@ -267,7 +300,10 @@ export class ComputerHost {
         const guard: InputGuard = {
           check: async (cleanup = false, snapshot) => {
             if (!cleanup && request.signal.aborted) throw abortedError(request.signal);
-            if (!expected) return;
+            if (!expected) {
+              if (!cleanup) await checkBackground();
+              return;
+            }
             const current =
               snapshot !== undefined
                 ? snapshot
@@ -295,6 +331,7 @@ export class ComputerHost {
                 'App authorization expired or was revoked; input was not sent.'
               );
             }
+            if (!cleanup) await checkBackground();
           },
         };
         await guard.check();
@@ -320,6 +357,7 @@ export class ComputerHost {
         return await runComputerGuest({
           code: normalized.code,
           readOnly: normalized.readOnly,
+          allowForeground: normalized.allowForeground,
           timeoutMs: normalized.timeoutSec * 1000,
           signal: controller.signal,
           backend,

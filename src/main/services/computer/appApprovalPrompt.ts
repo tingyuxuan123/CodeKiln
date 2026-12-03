@@ -19,8 +19,8 @@ export async function promptComputerAppAccess(
       ? `允许 ${name} 操作「${target.name}」？`
       : `Allow ${name} to control “${target.name}”?`,
     detail: zh
-      ? `此授权允许 AI 对「${target.name}」执行点击、输入及其他操作（包括后台操作）。截图和辅助功能内容读取不受此授权控制。\n${target.path}`
-      : `This allows the AI to click, type, and perform other actions in “${target.name}”, including in the background. Screenshots and accessibility reads are not controlled by this permission.\n${target.path}`,
+      ? `此授权允许 AI 操作「${target.name}」；使用真实鼠标、键盘或切换前台还需逐次批准。截图和辅助功能内容读取不受此授权控制。\n${target.path}`
+      : `This allows the AI to control “${target.name}”. Using the real mouse or keyboard or switching the foreground requires separate approval. This permission does not control screenshots or accessibility reads.\n${target.path}`,
     buttons: zh ? ['允许', '拒绝'] : ['Allow', 'Deny'],
     defaultId: 1,
     cancelId: 1,
@@ -31,13 +31,18 @@ export async function promptComputerAppAccess(
     signal,
   };
   // 按需加载：主窗口模块牵连更新器等，computer 宿主加载时不该带上它们
-  const { focusMainWindow, getMainWindow } = await import('../../windows/MainWindow');
+  const { getMainWindow } = await import('../../windows/MainWindow');
+  if (signal.aborted) return 'dismissed';
   const current = getMainWindow();
-  const parent =
-    current && !current.isDestroyed() && current.isVisible() && !current.isMinimized()
-      ? current
-      : focusMainWindow();
-  const result = await dialog.showMessageBox(parent, options);
+  if (
+    !current ||
+    current.isDestroyed() ||
+    !current.isVisible() ||
+    current.isMinimized() ||
+    !current.isFocused()
+  )
+    return 'deferred';
+  const result = await dialog.showMessageBox(current, options);
   if (signal.aborted) return 'dismissed';
   if (result.response !== 0) return 'deny';
   return result.checkboxChecked ? 'always' : 'once';

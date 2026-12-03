@@ -307,7 +307,7 @@ import { installStableToolOrder } from './toolOrder';
 import { ToolOutputBudget } from './toolOutputBudget';
 import { BrowserInvoker, createBrowserTools, withNavigateApproval } from './tools/browser';
 import { createCodeSearchTool } from './tools/codeSearch';
-import { ComputerInvoker, createComputerTool, withComputerApproval } from './tools/computer';
+import { ComputerInvoker, createComputerTool } from './tools/computer';
 import { createDesignTools, DesignInvoker } from './tools/design';
 import { createEnsoAppTool, EnsoAppInvoker } from './tools/ensoApp';
 import { createEnsoCapabilitiesTool } from './tools/ensoCapabilities';
@@ -3591,9 +3591,7 @@ export class SessionSupervisor {
           ])
         : []),
       ...builtin('todo', [createTodoTool((todos) => todoReminder.update(todos))]),
-      ...(computer
-        ? builtin('computer', [withComputerApproval(gate, createComputerTool(computer))])
-        : []),
+      ...(computer ? builtin('computer', [createComputerTool(computer, gate)]) : []),
       ...(deviceTools
         ? builtin(
             DEVICE_TOOLS_BUILTIN_ID,

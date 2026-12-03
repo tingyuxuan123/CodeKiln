@@ -18,7 +18,7 @@ export class FakeDesktopBackend implements DesktopBackend {
   readonly launches: string[] = [];
   readonly panes: string[] = [];
   clipboard = '';
-  /** 能力上报的后台投递；false 时 guest 缺省走前台接管 */
+  /** 能力上报的后台投递；false 时也不得让 guest 改走前台 */
   backgroundInput = true;
   /** 每个 run 内各动作开始/结束的时间线，用于断言并行与串行 */
   readonly timeline: string[] = [];
