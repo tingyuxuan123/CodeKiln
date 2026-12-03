@@ -1,41 +1,37 @@
-version: 0.3.6
+version: 0.3.7
 files:
-  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.6/CodeKiln-0.3.6-arm64-mac.zip
-    sha512: EBiKcFCKEXvbxhEPmngZ5/zZzrzWfbOtuAH0s2j9PBd67n9ioOwO87CwAXD6MhboPCpvBuABHi5/bSWCUR414w==
-    size: 189946428
-  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.6/CodeKiln-0.3.6-arm64.dmg
-    sha512: Z/98f+yK6S11ZKmerPfV7HwMzDzEynrqri8TQuP7Jjzf9TLRZOxXnc2zlkml2dQsbH6gMRHA5sgUO5vUchrRtQ==
-    size: 184205780
-path: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.6/CodeKiln-0.3.6-arm64-mac.zip
-sha512: EBiKcFCKEXvbxhEPmngZ5/zZzrzWfbOtuAH0s2j9PBd67n9ioOwO87CwAXD6MhboPCpvBuABHi5/bSWCUR414w==
-releaseDate: 2026-12-03T07:40:05.814Z
-releaseName: CodeKiln 0.3.6 — 个人测试
+  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.7/CodeKiln-0.3.7-arm64-mac.zip
+    sha512: LjulVgUtJmjoUGv8+mDCczCVqAYOMYKQTmUMg9oC8SpoGOqOkrdK7wkVEyNlSBR44qKMqaJt1nafNZf+Fe+1ZA==
+    size: 189946211
+  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.7/CodeKiln-0.3.7-arm64.dmg
+    sha512: lLTKME+S1ye0ROrt6uOBw4/pOEzXO+luYxtBJBRC5ZAE361t5lg9LGI/7o7hkOuIROvk1RxXTcF8sPdvtstfmw==
+    size: 184205678
+path: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.7/CodeKiln-0.3.7-arm64-mac.zip
+sha512: LjulVgUtJmjoUGv8+mDCczCVqAYOMYKQTmUMg9oC8SpoGOqOkrdK7wkVEyNlSBR44qKMqaJt1nafNZf+Fe+1ZA==
+releaseDate: 2026-12-03T11:29:25.155Z
+releaseName: CodeKiln 0.3.7 — 个人测试
 releaseNotes: >
-  # CodeKiln 0.3.6
-
-
-  ## 会话顶栏
-
-
-  - 「打开画布」只保留图标，给会话标题留出更多空间。单份设计仍直接打开，多份仍可从菜单选择。
-
-  - 修复 macOS 分栏布局中会话顶栏空白处拖不动窗口的问题。页签和右侧按钮仍可正常操作。
+  # CodeKiln 0.3.7
 
 
   ## 电脑操控
 
 
-  - 默认只在后台操控，不会因后台输入不可用就改用真实鼠标或键盘。后台打字也不会切换系统输入法。
+  - 撤销 0.3.6 对电脑操控的收紧，行为回到 0.3.5 及更早版本。
 
-  - 目标应用正在前台使用，或无法确认前台归属时，停止本次后台操控。首次应用授权不会把 CodeKiln 拉到前台。
+  - 目标窗口正好在前台时，后台输入不再被整段中止。
 
-  - 真实键鼠、提窗及启动新应用需要对本次工具调用单独批准，即使已经开启「完全放行」。
+  - 后台投递不可用时，可以再用 `delivery:"foreground"` 改为前台投递，错误提示也会给出这条指引。
 
-  - 区分动作已投递和效果已确认，不把一次点击回执当作操作成功。
+  - 首次应用授权会重新把 CodeKiln 窗口提到前台再询问，不再因为主窗口未激活就直接放弃授权。
+
+  - `computer` 工具取消 `allow_foreground` 参数与逐次真人批准，审批回到改动前的单层入口。
+
+  - 一次后台动作被中断后，错误不再滞留给后续动作。
 
 
   ---
 
 
-  个人测试通道 0.3.6：仅供信任 EnsoCode Local Signing 证书的 Mac arm64
+  个人测试通道 0.3.7：仅供信任 EnsoCode Local Signing 证书的 Mac arm64
   使用。不是正式发布（latest），未公证。安装与重启由用户操作。
