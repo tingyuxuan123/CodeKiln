@@ -175,6 +175,33 @@ describe('会话页签条', () => {
     expect(parent.textContent).toBe('Main');
   });
 
+  it('窗口拖动只命中页签和右侧按钮之间的留白', () => {
+    const document = parseHTML(
+      renderToStaticMarkup(
+        <CoworkerTabs
+          parentId="parent"
+          displayedId="parent"
+          windowDragRegion
+          trailing={<button type="button" data-test-header-action />}
+        />
+      )
+    ).document;
+    const header = document.querySelector('[data-slot="conversation-tabs"]')!;
+    const scroller = header.querySelector('[data-slot="conversation-tab-scroller"]');
+    const action = header.querySelector('[data-test-header-action]');
+    const dragRegion = header.querySelector('.drag-region');
+    expect(dragRegion?.getAttribute('aria-hidden')).toBe('true');
+    expect(dragRegion?.previousElementSibling).toBe(scroller);
+    expect(dragRegion?.nextElementSibling).toBe(action);
+    for (const button of header.querySelectorAll('button')) {
+      expect(button.closest('.drag-region')).toBeNull();
+    }
+  });
+
+  it('有独立标题栏时不在会话页签条添加窗口拖动区', () => {
+    expect(render('parent').querySelector('.drag-region')).toBeNull();
+  });
+
   it('协作者页签为悬停操作预留右缘槽位，操作不会压住标题', () => {
     const document = render('parent');
     const lane = document.querySelector('[data-slot="tab-action-lane"]');

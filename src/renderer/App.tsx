@@ -838,7 +838,10 @@ export default function App() {
                         extensionsActive || pluginActive ? 'hidden' : 'flex'
                       )}
                     >
-                      <ChatView headerActions={splitWorkspace ? viewActions : undefined} />
+                      <ChatView
+                        headerActions={splitWorkspace ? viewActions : undefined}
+                        windowDragRegion={macSplitWorkspace}
+                      />
                     </div>
                     {extensionsActive && (
                       <div

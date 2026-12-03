@@ -56,10 +56,12 @@ function wheelLineHeightPx(el: HTMLElement): number {
 export function CoworkerTabs({
   parentId,
   displayedId,
+  windowDragRegion,
   trailing,
 }: {
   parentId: string;
   displayedId: string;
+  windowDragRegion?: boolean;
   trailing?: React.ReactNode;
 }) {
   const { t } = useI18n();
@@ -138,7 +140,10 @@ export function CoworkerTabs({
       <div
         data-slot="conversation-tab-scroller"
         ref={scrollerRef}
-        className="flex min-w-0 flex-1 items-center gap-[calc(4rem/14)] overflow-x-auto [scrollbar-width:none]"
+        className={cn(
+          'flex min-w-0 items-center gap-[calc(4rem/14)] overflow-x-auto [scrollbar-width:none]',
+          !windowDragRegion && 'flex-1'
+        )}
       >
         <div
           role="tablist"
@@ -299,6 +304,8 @@ export function CoworkerTabs({
           <Plus className="size-[calc(14rem/14)]" />
         </button>
       </div>
+      {/* 窗口拖动只占剩余留白；页签溢出时此区缩为零，不拦截滚动或点击。 */}
+      {windowDragRegion && <div aria-hidden="true" className="drag-region flex-1 self-stretch" />}
       {trailing}
       {hiring && <HireCoworkerDialog parentId={parentId} onClose={() => setHiring(false)} />}
       <ConfirmDialog

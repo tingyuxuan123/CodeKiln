@@ -84,7 +84,13 @@ const pickSuggestion = (prompt: string) => {
   if (insertComposerText(prompt)) requestFocusComposer();
 };
 
-export function ChatView({ headerActions }: { headerActions?: ReactNode }) {
+export function ChatView({
+  headerActions,
+  windowDragRegion,
+}: {
+  headerActions?: ReactNode;
+  windowDragRegion?: boolean;
+}) {
   const { t } = useI18n();
   const providers = useMaterializedProviders();
   const virtualModels = useSettingsStore((state) => state.virtualModels);
@@ -416,6 +422,7 @@ export function ChatView({ headerActions }: { headerActions?: ReactNode }) {
       <CoworkerTabs
         parentId={chrome.parentId}
         displayedId={chrome.id}
+        windowDragRegion={windowDragRegion}
         trailing={
           <div className="flex min-w-0 shrink-0 items-center gap-1.5">
             <ChatWidthToggle />

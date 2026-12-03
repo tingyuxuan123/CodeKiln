@@ -83,7 +83,11 @@ vi.mock('@/components/chat/Sidebar', () => ({
     );
   },
 }));
-vi.mock('@/components/chat/ChatView', () => ({ ChatView: shell.mark('chat-view') }));
+vi.mock('@/components/chat/ChatView', () => ({
+  ChatView: ({ windowDragRegion }: { windowDragRegion?: boolean }) => (
+    <div data-slot="chat-view" data-window-drag-region={windowDragRegion ? '' : undefined} />
+  ),
+}));
 vi.mock('@/components/sidepanel/SidePanel', () => ({
   SidePanel: shell.mark('side-panel'),
 }));
@@ -273,6 +277,7 @@ it('分栏模式收起导航时不显示图标轨，可从左上角重新展开'
   const chat = container.querySelector('[data-slot="chat-view"]');
   const toggle = container.querySelector<HTMLButtonElement>('[data-slot="title-bar"] button');
   const titleBar = toggle?.closest('[data-slot="title-bar"]');
+  expect(chat?.hasAttribute('data-window-drag-region')).toBe(true);
   expect(toggle?.getAttribute('aria-pressed')).toBe('true');
   expect(titleBar?.hasAttribute('data-align-traffic-lights')).toBe(true);
 
@@ -286,4 +291,9 @@ it('分栏模式收起导航时不显示图标轨，可从左上角重新展开'
   await act(() => toggle?.click());
   expect(toggle?.getAttribute('aria-pressed')).toBe('true');
   expect(sidebar?.querySelector('[data-slot="workspace-links"]')).not.toBeNull();
+});
+
+it('经典布局保留独立标题栏，不把会话页签条当作窗口标题栏', async () => {
+  await mountApp();
+  expect(container.querySelector('[data-slot="chat-view"][data-window-drag-region]')).toBeNull();
 });
