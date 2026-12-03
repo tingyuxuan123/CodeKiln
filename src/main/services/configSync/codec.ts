@@ -22,6 +22,7 @@ import {
   resolveEditMode,
   THINKING_LEVELS,
 } from '@shared/types';
+import { parseWorkspaceLayout } from '@shared/workspaceLayout';
 import { hasBase64Shape } from './assets';
 import type { ConfigSyncBundle, ConfigSyncMcpServer, ConfigSyncProvider } from './types';
 import { CONFIG_SYNC_MCP_OMISSIONS, CONFIG_SYNC_PROVIDER_OMISSIONS } from './types';
@@ -79,6 +80,7 @@ const STATE_KEYS = [
   'subagentAllowedModes',
   'theme',
   'lightPalette',
+  'workspaceLayout',
   'accentColor',
   'chatTypography',
   'language',
@@ -970,6 +972,8 @@ export function validateBundle(value: unknown): ConfigSyncBundle {
     throw new Error('Invalid state.theme');
   if (state.lightPalette !== undefined && parseLightPalette(state.lightPalette) === null)
     throw new Error('Invalid state.lightPalette');
+  if (state.workspaceLayout !== undefined && parseWorkspaceLayout(state.workspaceLayout) === null)
+    throw new Error('Invalid state.workspaceLayout');
   if (state.accentColor !== undefined && parseAccentColor(state.accentColor) === null)
     throw new Error('Invalid state.accentColor');
   if (state.chatTypography !== undefined && parseChatTypography(state.chatTypography) === null)

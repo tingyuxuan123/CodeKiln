@@ -46,12 +46,15 @@ import {
   RefreshCw,
   Search,
   Settings,
+  SquarePen,
   Trash2,
 } from 'lucide-react';
 import type * as React from 'react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ExtensionsIcon } from '@/components/app/NavIcons';
+import { StatusBar } from '@/components/app/StatusBar';
+import { UpdateRailItem } from '@/components/app/UpdateRailItem';
 import { AddProjectDialog, type AddProjectResult } from '@/components/chat/AddProjectDialog';
 import { ConfirmDialog } from '@/components/chat/ConfirmDialog';
 import { ConversationStatusIndicator } from '@/components/chat/ConversationStatusIndicator';
@@ -165,6 +168,8 @@ interface SidebarProps {
   view: SidebarView;
   onViewChange: (view: SidebarView) => void;
   onOpenSearch?: () => void;
+  workspaceLinks?: React.ReactNode;
+  navigationFooter?: React.ReactNode;
   extensionsActive: boolean;
   onToggleExtensions: () => void;
   onOpenChat: () => void;
@@ -176,6 +181,8 @@ export function Sidebar({
   view,
   onViewChange,
   onOpenSearch,
+  workspaceLinks,
+  navigationFooter,
   extensionsActive,
   onToggleExtensions,
   onOpenChat,
@@ -759,6 +766,48 @@ export function Sidebar({
     return parts.join('; ');
   };
 
+  const NewTaskIcon = workspaceLinks ? SquarePen : CirclePlus;
+  const NewTemporaryChatIcon = workspaceLinks ? SquarePen : MessageSquarePlus;
+  const newConversationIconClass = cn(
+    'size-[calc(17rem/14)] shrink-0',
+    workspaceLinks ? 'text-foreground' : 'text-brand'
+  );
+  const viewSwitcher = (
+    <div className="flex shrink-0 items-center gap-2 px-[12px] pt-[12px]">
+      <Tabs
+        value={view}
+        onValueChange={(value) => {
+          if (value !== 'projects' && value !== 'conversations') return;
+          onViewChange(value);
+          setListQuery('');
+        }}
+        className="min-w-0 flex-1"
+      >
+        <TabsList className="h-[calc(36rem/14)] w-full">
+          <TabsTab value="projects" className="h-full flex-1 text-[calc(13rem/14)]">
+            {t('Projects')}
+          </TabsTab>
+          <TabsTab value="conversations" className="h-full flex-1 text-[calc(13rem/14)]">
+            {t('Conversations')}
+          </TabsTab>
+        </TabsList>
+      </Tabs>
+      {onOpenSearch && (
+        <button
+          type="button"
+          onClick={onOpenSearch}
+          className="flex size-[calc(36rem/14)] shrink-0 items-center justify-center rounded-md bg-secondary text-muted-foreground transition-colors hover:bg-secondary/80 hover:text-foreground"
+          title={
+            searchShortcut ? `${t('Search anything')} (${searchShortcut})` : t('Search anything')
+          }
+          aria-label={t('Search anything')}
+        >
+          <Search className="size-4" />
+        </button>
+      )}
+    </div>
+  );
+
   return (
     <motion.aside
       initial={false}
@@ -769,45 +818,14 @@ export function Sidebar({
       data-enso="sidebar"
       data-workbench-sidebar=""
       aria-hidden={collapsed || undefined}
-      className="flex shrink-0 flex-col overflow-hidden bg-nav"
+      className={cn('flex shrink-0 flex-col overflow-hidden', !workspaceLinks && 'bg-nav')}
     >
       {/* 收起后整栏让位：搜索 / 设置 / 询问 Enso / 展开入口都在全局图标轨上 */}
       <div
         className={cn('flex h-full min-h-0 flex-col', collapsed && 'hidden')}
         style={{ width: width ? Math.max(0, width - 2) : undefined }}
       >
-        {/* 项目 / 临时对话分段 + 全局搜索 */}
-        <div className="flex shrink-0 items-center gap-2 px-[12px] pt-[12px]">
-          <Tabs
-            value={view}
-            onValueChange={(value) => {
-              if (value !== 'projects' && value !== 'conversations') return;
-              onViewChange(value);
-              setListQuery('');
-            }}
-            className="min-w-0 flex-1"
-          >
-            <TabsList className="h-[calc(36rem/14)] w-full">
-              <TabsTab value="projects" className="h-full flex-1 text-[calc(13rem/14)]">
-                {t('Projects')}
-              </TabsTab>
-              <TabsTab value="conversations" className="h-full flex-1 text-[calc(13rem/14)]">
-                {t('Conversations')}
-              </TabsTab>
-            </TabsList>
-          </Tabs>
-          <button
-            type="button"
-            onClick={onOpenSearch}
-            className="flex size-[calc(36rem/14)] shrink-0 items-center justify-center rounded-md bg-secondary text-muted-foreground transition-colors hover:bg-secondary/80 hover:text-foreground"
-            title={
-              searchShortcut ? `${t('Search anything')} (${searchShortcut})` : t('Search anything')
-            }
-            aria-label={t('Search anything')}
-          >
-            <Search className="size-4" />
-          </button>
-        </div>
+        {!workspaceLinks && viewSwitcher}
         {/* 新建任务：在当前（或第一个）项目开新会话，与 ⌘N 同一动作 */}
         {!temporaryView && (
           <button
@@ -819,7 +837,7 @@ export function Sidebar({
             }}
             className="mx-[12px] mt-[12px] flex h-[calc(36rem/14)] shrink-0 items-center gap-2 rounded-md px-1.5 text-left transition-colors hover:bg-accent disabled:opacity-50"
           >
-            <CirclePlus className="size-[calc(17rem/14)] shrink-0 text-brand" />
+            <NewTaskIcon className={newConversationIconClass} />
             <span className="text-[calc(14rem/14)]">{t('New task')}</span>
             {newTaskShortcut && (
               <span className="ml-auto rounded border border-border px-1 text-[calc(11rem/14)] text-muted-foreground">
@@ -837,7 +855,7 @@ export function Sidebar({
             }}
             className="mx-[12px] mt-[12px] flex h-[calc(36rem/14)] shrink-0 items-center gap-2 rounded-md px-1.5 text-left transition-colors hover:bg-accent disabled:opacity-50"
           >
-            <MessageSquarePlus className="size-[calc(17rem/14)] shrink-0 text-brand" />
+            <NewTemporaryChatIcon className={newConversationIconClass} />
             <span className="text-[calc(14rem/14)]">{t('Start a temporary chat')}</span>
             {newTaskShortcut && (
               <span className="ml-auto rounded border border-border px-1 text-[calc(11rem/14)] text-muted-foreground">
@@ -846,6 +864,7 @@ export function Sidebar({
             )}
           </button>
         )}
+        {workspaceLinks}
         <button
           type="button"
           data-slot="extensions-nav"
@@ -861,6 +880,7 @@ export function Sidebar({
           <ExtensionsIcon className="size-[calc(17rem/14)] shrink-0" active={extensionsActive} />
           {t('Extensions')}
         </button>
+        {workspaceLinks && viewSwitcher}
         {/* 项目标题行：全部折叠/展开 + 添加项目或分组 */}
         {!temporaryView && (
           <>
@@ -1514,9 +1534,18 @@ export function Sidebar({
         </div>
 
         {/* 底部：当前节点（本机 / 远程）+ 归档入口 */}
+        {navigationFooter && (
+          <div className="flex shrink-0 items-center justify-end gap-1 px-3 pb-1 empty:hidden">
+            <UpdateRailItem />
+            <StatusBar className="flex-row" />
+          </div>
+        )}
         <div
           data-slot="sidebar-footer"
-          className="flex shrink-0 items-center gap-1 border-t border-line px-3 py-2"
+          className={cn(
+            'flex shrink-0 items-center gap-1 border-t border-line px-3 py-2',
+            navigationFooter && 'gap-0.5 ps-3 pe-2'
+          )}
         >
           <NodeSwitcher className="h-[calc(32rem/14)] max-w-none flex-1 px-2 text-[calc(13rem/14)]" />
           <button
@@ -1528,8 +1557,13 @@ export function Sidebar({
             title={`${t('Archived')} (${archivedCount})`}
           >
             <Archive className="h-4 w-4 shrink-0" />
-            {archivedCount > 0 && <span className="tabular-nums">{archivedCount}</span>}
+            {archivedCount > 0 && (
+              <span className="tabular-nums">
+                {navigationFooter && archivedCount > 99 ? '99+' : archivedCount}
+              </span>
+            )}
           </button>
+          {navigationFooter}
         </div>
       </div>
 

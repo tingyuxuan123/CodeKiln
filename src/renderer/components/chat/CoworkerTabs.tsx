@@ -133,7 +133,7 @@ export function CoworkerTabs({
   return (
     <div
       data-slot="conversation-tabs"
-      className="flex h-[var(--workbench-header-height)] shrink-0 items-center gap-[calc(4rem/14)] border-b border-line bg-background px-2.5"
+      className="flex h-[var(--workbench-header-height)] shrink-0 items-center gap-[calc(4rem/14)] border-b border-line bg-background ps-[var(--workbench-header-start,calc(var(--spacing)*2.5))] pe-2.5"
     >
       <div
         data-slot="conversation-tab-scroller"

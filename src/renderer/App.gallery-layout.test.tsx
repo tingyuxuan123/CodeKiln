@@ -5,6 +5,8 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useDesignRegistry } from '@/features/design/host/registry';
 import { GALLERY_VIEW_ID } from '@/features/design/vetta/src/tab-ids';
+import { useImageStudioStore } from '@/features/imageStudio/store';
+import { useSettingsStore } from '@/stores/settings';
 import { useSidebarStore } from '@/stores/sidebar';
 import App from './App';
 
@@ -44,6 +46,7 @@ const shell = vi.hoisted(() => {
       },
     });
   const api = withFallback({
+    env: { platform: 'darwin' },
     settings: { read: async () => ({}), writeKey: async () => {} },
     sourceAuthority: {
       read: async () => ({ projects: [], conversations: [] }),
@@ -59,13 +62,25 @@ const shell = vi.hoisted(() => {
 });
 
 vi.mock('@/components/chat/Sidebar', () => ({
-  Sidebar: (props: { width?: number; collapsed: boolean }) => {
+  Sidebar: (props: {
+    width?: number;
+    collapsed: boolean;
+    workspaceLinks?: React.ReactNode;
+    navigationFooter?: React.ReactNode;
+    onToggleExtensions: () => void;
+  }) => {
     shell.sidebar = {
       width: props.width,
       collapsed: props.collapsed,
       mounts: shell.sidebar.mounts + 1,
     };
-    return <div data-slot="project-sidebar" />;
+    return (
+      <div data-slot="project-sidebar">
+        {props.workspaceLinks}
+        <button type="button" data-slot="extensions-nav" onClick={props.onToggleExtensions} />
+        {props.navigationFooter}
+      </div>
+    );
   },
 }));
 vi.mock('@/components/chat/ChatView', () => ({ ChatView: shell.mark('chat-view') }));
@@ -74,11 +89,23 @@ vi.mock('@/components/sidepanel/SidePanel', () => ({
 }));
 vi.mock('@/components/app/StatusBar', () => ({ StatusBar: shell.mark('status-bar') }));
 vi.mock('@/components/app/TitleBar', () => ({
-  TitleBar: () => <div data-slot="title-bar" />,
+  TitleBar: ({
+    alignTrafficLights,
+    leading,
+  }: {
+    alignTrafficLights?: boolean;
+    leading?: React.ReactNode;
+  }) => (
+    <div data-slot="title-bar" data-align-traffic-lights={alignTrafficLights ? '' : undefined}>
+      {leading}
+    </div>
+  ),
 }));
 vi.mock('@/components/app/BackgroundLayer', () => ({ BackgroundLayer: () => null }));
 vi.mock('@/components/app/UpdateRailItem', () => ({ UpdateRailItem: () => null }));
-vi.mock('@/components/extensions/ExtensionsPage', () => ({ ExtensionsPage: () => null }));
+vi.mock('@/components/extensions/ExtensionsPage', () => ({
+  ExtensionsPage: shell.mark('extensions-page'),
+}));
 vi.mock('@/components/nodes/RemoteNodeView', () => ({ RemoteNodeView: () => null }));
 vi.mock('@/components/oauth/OauthCredentialBootstrap', () => ({
   OauthCredentialBootstrap: () => null,
@@ -87,7 +114,7 @@ vi.mock('@/components/onboarding/Onboarding', () => ({ Onboarding: () => null })
 vi.mock('@/components/search/WorkspaceSearchDialog', () => ({
   WorkspaceSearchDialog: () => null,
 }));
-vi.mock('@/features/imageStudio/ImageStudio', () => ({ ImageStudio: () => null }));
+vi.mock('@/features/imageStudio/ImageStudio', () => ({ ImageStudio: shell.mark('image-studio') }));
 vi.mock('@/features/design/DesignRuntimeHost', () => ({ DesignRuntimeHost: () => null }));
 vi.mock('@/features/design/DesignWindowRelay', () => ({ DesignWindowRelay: () => null }));
 vi.mock('@/features/design/mounts/DesignGlobalSlots', () => ({ DesignGlobalSlots: () => null }));
@@ -136,6 +163,8 @@ beforeEach(() => {
   shell.sidebar = { width: undefined, collapsed: false, mounts: 0 };
   localStorage.setItem('enso-sidebar-width', '264');
   useSidebarStore.setState({ collapsed: false, auto: false });
+  useSettingsStore.setState({ workspaceLayout: 'classic' });
+  useImageStudioStore.setState({ open: false });
   useDesignRegistry.setState({ contributions: [], ui: {}, canvasSessionId: null });
   container = document.createElement('div');
   document.body.append(container);
@@ -211,4 +240,50 @@ describe('设计画廊占用整块工作区', () => {
     expect(useSidebarStore.getState().collapsed).toBe(false);
     expect(localStorage.getItem('enso-sidebar-collapsed')).not.toBe('1');
   });
+});
+
+it('分栏模式切换图片、设计与扩展时，项目导航始终留在原位', async () => {
+  useSettingsStore.setState({ workspaceLayout: 'panes' });
+  await mountApp();
+  const sidebar = sidebarSlot();
+  const links = sidebar?.querySelector('[data-slot="workspace-links"]');
+  expect(links).not.toBeNull();
+  expect(container.querySelector('[data-rail-view="code"]')).toBeNull();
+
+  for (const [selector, activeSlot] of [
+    ['[data-rail-view="images"]', 'image-studio'],
+    ['[data-rail-view="design"]', 'design-gallery'],
+    ['[data-slot="extensions-nav"]', 'extensions-page'],
+    ['[data-slot="extensions-nav"]', 'chat-view'],
+  ]) {
+    const destination = sidebar?.querySelector<HTMLButtonElement>(selector);
+    expect(destination).not.toBeNull();
+    await act(() => destination?.click());
+    expect(container.querySelector('[data-workspace-layout="panes"]')).not.toBeNull();
+    expect(sidebarSlot()).toBe(sidebar);
+    expect(sidebar?.querySelector('[data-slot="workspace-links"]')).toBe(links);
+    expect(container.querySelector(`[data-slot="${activeSlot}"]`)?.closest('.hidden')).toBeNull();
+  }
+});
+
+it('分栏模式收起导航时不显示图标轨，可从左上角重新展开', async () => {
+  useSettingsStore.setState({ workspaceLayout: 'panes' });
+  await mountApp();
+  const sidebar = sidebarSlot();
+  const chat = container.querySelector('[data-slot="chat-view"]');
+  const toggle = container.querySelector<HTMLButtonElement>('[data-slot="title-bar"] button');
+  const titleBar = toggle?.closest('[data-slot="title-bar"]');
+  expect(toggle?.getAttribute('aria-pressed')).toBe('true');
+  expect(titleBar?.hasAttribute('data-align-traffic-lights')).toBe(true);
+
+  await act(() => toggle?.click());
+  expect(toggle?.getAttribute('aria-pressed')).toBe('false');
+  expect(titleBar?.hasAttribute('data-align-traffic-lights')).toBe(true);
+  expect(container.querySelector('[data-slot="app-rail"]')).toBeNull();
+  expect(container.querySelector('[data-slot="chat-view"]')).toBe(chat);
+  expect(sidebarSlot()).toBe(sidebar);
+
+  await act(() => toggle?.click());
+  expect(toggle?.getAttribute('aria-pressed')).toBe('true');
+  expect(sidebar?.querySelector('[data-slot="workspace-links"]')).not.toBeNull();
 });

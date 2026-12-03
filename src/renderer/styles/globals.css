@@ -259,6 +259,27 @@
     border-width: 0;
   }
 
+  [data-workspace-layout='panes'] {
+    --workbench-card-gap: 8px;
+    --workbench-title-top: calc(var(--workbench-card-gap) + 1px);
+    --workbench-title-bottom: calc(var(--workbench-title-top) + var(--workbench-header-height));
+    --workbench-corner-inset: 78px;
+    --workbench-corner-width: calc(var(--workbench-corner-inset) + 16px + 56rem / 14);
+  }
+
+  /* 左侧导航收起时，预留 macOS 窗口按钮和两枚标题栏图标的位置。 */
+  [data-workbench-inline-title] {
+    --workbench-header-start: var(--workbench-corner-width);
+  }
+
+  [data-workspace-layout='panes'] [data-workbench-card] {
+    margin-top: var(--workbench-card-gap);
+  }
+
+  [data-workspace-layout='panes'] [data-workbench-sidebar] {
+    border-color: transparent;
+  }
+
   /*
    * Windows 原生窗口按钮模式挂 enso-win-native，圆角和外框由 DWM 绘制。
    * 工作区 HTML 保持透明，以便内嵌浏览器视图从下方透出。

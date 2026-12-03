@@ -7,10 +7,11 @@ import {
   useSensor,
   useSensors,
 } from '@dnd-kit/core';
-import { PanelRight } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Folder, PanelRight, Search } from 'lucide-react';
+import { type CSSProperties, useCallback, useEffect, useRef, useState } from 'react';
 import { AppRail } from '@/components/app/AppRail';
 import { BackgroundLayer } from '@/components/app/BackgroundLayer';
+import { SidebarToggleIcon } from '@/components/app/NavIcons';
 import { TitleBar } from '@/components/app/TitleBar';
 import { requestOpenChatFind } from '@/components/chat/ChatFindBar';
 import { ChatView } from '@/components/chat/ChatView';
@@ -62,6 +63,7 @@ import { useI18n } from '@/i18n';
 import { effectiveKeybindings, eventToBinding, isEventInSidePanel } from '@/lib/keybindings';
 import {
   addSidePanelBtw,
+  addSidePanelFiles,
   addSidePanelMobileDevices,
   addSidePanelTerminal,
   closeActiveSidePanelTab,
@@ -111,6 +113,7 @@ const MAX_WIDTH = 420;
 
 export default function App() {
   const onboarded = useSettingsStore((s) => s.onboarded);
+  const workspaceLayout = useSettingsStore((s) => s.workspaceLayout);
   useBackgroundImage();
   useGenerationStallTimeout();
   useAutoArchiveScan();
@@ -238,6 +241,7 @@ export default function App() {
   // 右侧面板:手柄在面板左缘,向左拖加宽;拖拽中暂停宽度 spring 动画防抖动
   const [sideResizing, setSideResizing] = useState(false);
   const workspaceRef = useRef<HTMLDivElement>(null);
+  const projectSidebarRef = useRef<HTMLDivElement>(null);
   const sidebarWidthRef = useRef(width);
   sidebarWidthRef.current = width;
   /** 面板已到上限后继续往左拖的累计距离；一次拖拽结束清零 */
@@ -254,9 +258,9 @@ export default function App() {
     const nudgeWidth = studio.open ? studio.nudgeHistoryWidth : side.nudgeWidth;
     const sidebar = useSidebarStore.getState();
     // 项目栏收起 / 展开带宽度动画：按动画结束后的工作区宽度算，拖动不被半途的宽度截住
-    const aside = document.querySelector<HTMLElement>(
-      studio.open ? '[data-slot="image-studio-sidebar"]' : '[data-slot="project-sidebar"]'
-    );
+    const aside =
+      projectSidebarRef.current ??
+      document.querySelector<HTMLElement>('[data-slot="image-studio-sidebar"]');
     const settle = (collapsed: boolean) =>
       workspace.clientWidth +
       (aside?.getBoundingClientRect().width ?? 0) -
@@ -341,13 +345,24 @@ export default function App() {
     s.activeId ? s.sessions[s.activeId]?.title : undefined
   );
   const studioActive = studioOpen && !remoteNodeActive && !galleryActive && !pluginActive;
+  const extensionsActive =
+    extensionsOpen && !remoteNodeActive && !galleryActive && !studioActive && !pluginActive;
+  const splitWorkspace = workspaceLayout === 'panes' && !remoteNodeActive;
   const activePanelOpen = studioActive ? studioHistoryOpen : sideOpen;
   // 与 Code 共用自动收放：只恢复为当前面板临时收起的侧栏，不覆盖用户手动收起。
   useEffect(() => {
     if (!activePanelOpen && sidebarAuto) useSidebarStore.getState().autoRestore();
   }, [activePanelOpen, sidebarAuto]);
-  const extensionsActive =
-    extensionsOpen && !remoteNodeActive && !galleryActive && !studioActive && !pluginActive;
+  const integratedNavigation = splitWorkspace && !collapsed;
+  const macSplitWorkspace = splitWorkspace && window.electronAPI.env.platform === 'darwin';
+  const sidebarTitleBar = macSplitWorkspace && !collapsed;
+  const inlineTitleBar =
+    macSplitWorkspace &&
+    collapsed &&
+    !galleryActive &&
+    !extensionsActive &&
+    !pluginActive &&
+    (studioActive || !sideFullscreen);
   useEffect(() => {
     if (!pluginWorkspace) return;
     setExtensionsOpen(false);
@@ -541,15 +556,46 @@ export default function App() {
   );
 
   // 从其他工作台回到普通会话。
-  const codeRail = remoteNodeActive
-    ? undefined
-    : {
-        active: !studioActive && !galleryActive && !extensionsActive && !pluginActive,
-        onToggle: () => {
-          closeWorkspacePage();
-        },
-      };
-  // 标题栏右侧的显示控制：图片历史、画廊 header 与右侧面板。
+  const codeRail =
+    remoteNodeActive || splitWorkspace
+      ? undefined
+      : {
+          active: !studioActive && !galleryActive && !extensionsActive && !pluginActive,
+          onToggle: () => {
+            closeWorkspacePage();
+          },
+        };
+  const openWorkspaceSearch = () => {
+    closeWorkspacePage();
+    setSearchOpen(true);
+  };
+  const sidebarLabel = t(collapsed ? 'Expand sidebar' : 'Collapse sidebar');
+  const sidebarTitleActions = splitWorkspace ? (
+    <div className="flex items-center gap-1">
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon-sm"
+        aria-label={sidebarLabel}
+        title={sidebarLabel}
+        aria-pressed={!collapsed}
+        onClick={toggleSidebar}
+      >
+        <SidebarToggleIcon className="size-[18px]" />
+      </Button>
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon-sm"
+        aria-label={t('Search anything')}
+        title={t('Search anything')}
+        onClick={openWorkspaceSearch}
+      >
+        <Search />
+      </Button>
+    </div>
+  ) : undefined;
+  // 图片历史、画廊标题操作和 Code 右侧面板开关。
   const viewActions = studioActive ? (
     <button
       type="button"
@@ -566,6 +612,18 @@ export default function App() {
   ) : extensionsActive || remoteNodeActive || pluginActive ? undefined : (
     <>
       <DesignCanvasHeaderAction />
+      {splitWorkspace && (
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          aria-label={t('Files')}
+          title={t('Files')}
+          onClick={() => addSidePanelFiles({ title: t('Files') })}
+        >
+          <Folder />
+        </Button>
+      )}
       <button
         type="button"
         className={cn(
@@ -575,15 +633,84 @@ export default function App() {
         onClick={toggleSidePanel}
         aria-label={t('Toggle side panel')}
         title={t('Toggle side panel')}
+        aria-pressed={sideOpen}
       >
         <PanelRight className="h-4 w-4" />
       </button>
     </>
   );
 
+  const appRail = (
+    <AppRail
+      placement={splitWorkspace ? 'sidebar-links' : 'rail'}
+      sidebarCollapsed={remoteNodeActive || pluginActive || splitWorkspace ? undefined : collapsed}
+      onToggleSidebar={
+        remoteNodeActive || pluginActive || splitWorkspace ? undefined : toggleSidebar
+      }
+      onOpenSearch={remoteNodeActive ? undefined : openWorkspaceSearch}
+      designGallery={
+        galleryAvailable
+          ? {
+              label: designT('gallery.nav.label'),
+              active: galleryActive,
+              onToggle: () => {
+                if (galleryActive) closeDesignGallery();
+                else {
+                  closeWorkspacePage();
+                  openDesignGallery();
+                }
+              },
+            }
+          : undefined
+      }
+      imageStudio={
+        !remoteNodeActive
+          ? {
+              active: studioActive,
+              onToggle: () => {
+                const next = !studioActive;
+                closeWorkspacePage();
+                useImageStudioStore.getState().setOpen(next);
+              },
+            }
+          : undefined
+      }
+      codeWorkspace={codeRail}
+      pluginViews={
+        remoteNodeActive
+          ? undefined
+          : activitybarPluginViews(pluginViews).map((view) => ({
+              ...view,
+              active:
+                pluginActive &&
+                activePluginView?.pluginId === view.pluginId &&
+                activePluginView?.id === view.id,
+              onToggle: () => {
+                const selected =
+                  pluginActive &&
+                  activePluginView?.pluginId === view.pluginId &&
+                  activePluginView?.id === view.id;
+                closeWorkspacePage();
+                if (!selected) openPluginWorkspace(view, activeConversationId);
+              },
+            }))
+      }
+    />
+  );
+
   return (
     // 不能给外壳刷实底：浏览器 guest 沉到 workbench 之下时，这里任何不透明像素都会盖住挖孔
-    <div data-enso="canvas" className="relative isolate flex h-screen flex-col text-foreground">
+    <div
+      data-enso="canvas"
+      data-workspace-layout={splitWorkspace ? 'panes' : 'classic'}
+      data-workbench-inline-title={inlineTitleBar ? '' : undefined}
+      className="relative isolate flex h-screen flex-col text-foreground"
+      style={
+        sidebarTitleBar
+          ? ({ '--workspace-sidebar-width': `${width}px` } as CSSProperties)
+          : undefined
+      }
+    >
       <PluginThemeHost />
       {!remoteNodeActive && <PluginUiHost />}
       <SessionActivityAttributes />
@@ -596,7 +723,16 @@ export default function App() {
       <BackgroundLayer />
       <OauthCredentialBootstrap />
       <TitleBar
-        leading={galleryActive ? <DesignGalleryHeader side="left" /> : undefined}
+        alignTrafficLights={macSplitWorkspace}
+        className={cn(
+          macSplitWorkspace &&
+            'absolute inset-s-[var(--workbench-card-gap)] top-(--workbench-title-top) z-20 h-[var(--workbench-header-height)] pl-(--workbench-corner-inset)',
+          sidebarTitleBar && 'w-[calc(var(--workspace-sidebar-width)-var(--workbench-card-gap))]',
+          macSplitWorkspace && collapsed && 'w-(--workbench-corner-width)'
+        )}
+        leading={
+          sidebarTitleActions ?? (galleryActive ? <DesignGalleryHeader side="left" /> : undefined)
+        }
         heading={
           // 标题栏不再重复品牌字；只有图片工作台 / 扩展页给出自己的标题
           studioActive ? (
@@ -609,90 +745,31 @@ export default function App() {
             <span className="truncate font-medium text-sm">{t('Extensions')}</span>
           ) : undefined
         }
-        actions={viewActions}
+        actions={splitWorkspace ? undefined : viewActions}
       />
       {/* 外壳：图标轨 + 侧栏铺在外壳底色上，工作区是浮在外壳里的一块圆角卡片
           （留缝、圆角与裁切见 globals.css 的 workbench-card 规则）。 */}
-      <div className="flex min-h-0 flex-1">
-        <AppRail
-          sidebarCollapsed={remoteNodeActive || pluginActive ? undefined : collapsed}
-          onToggleSidebar={remoteNodeActive || pluginActive ? undefined : toggleSidebar}
-          onOpenSearch={
-            remoteNodeActive
-              ? undefined
-              : () => {
-                  closeWorkspacePage();
-                  setSearchOpen(true);
-                }
-          }
-          designGallery={
-            galleryAvailable
-              ? {
-                  label: designT('gallery.nav.label'),
-                  active: galleryActive,
-                  onToggle: () => {
-                    if (galleryActive) closeDesignGallery();
-                    else {
-                      closeWorkspacePage();
-                      openDesignGallery();
-                    }
-                  },
-                }
-              : undefined
-          }
-          imageStudio={
-            !remoteNodeActive
-              ? {
-                  active: studioActive,
-                  onToggle: () => {
-                    const next = !studioActive;
-                    closeWorkspacePage();
-                    useImageStudioStore.getState().setOpen(next);
-                  },
-                }
-              : undefined
-          }
-          codeWorkspace={codeRail}
-          pluginViews={
-            remoteNodeActive
-              ? undefined
-              : activitybarPluginViews(pluginViews).map((view) => ({
-                  ...view,
-                  active:
-                    pluginActive &&
-                    activePluginView?.pluginId === view.pluginId &&
-                    activePluginView?.id === view.id,
-                  onToggle: () => {
-                    const selected =
-                      pluginActive &&
-                      activePluginView?.pluginId === view.pluginId &&
-                      activePluginView?.id === view.id;
-                    closeWorkspacePage();
-                    if (!selected) openPluginWorkspace(view, activeConversationId);
-                  },
-                }))
-          }
-        />
+      <div
+        className={cn(
+          'flex min-h-0 flex-1',
+          macSplitWorkspace && collapsed && !inlineTitleBar && 'pt-(--workbench-title-bottom)'
+        )}
+      >
+        {!splitWorkspace && appRail}
         {remoteNodeActive ? (
           // 远程节点态：整块换成对方的目录与会话；本机 Sidebar/ChatView/SidePanel 卸载
           <RemoteNodeView nodeId={activeNodeId} sidebarWidth={width} />
-        ) : studioActive ? (
-          <ImageStudio
-            collapsed={collapsed}
-            sidebarWidth={width}
-            onResize={handleResize}
-            onHistoryResize={handleSideResize}
-            onHistoryResizingChange={handleSideResizing}
-            workspaceRef={workspaceRef}
-          />
         ) : (
           <DndContext sensors={dndSensors} collisionDetection={dndCollision}>
-            {/* 画廊是全屏接管：不渲染聊天项目侧栏和它的手柄，让画廊从图标轨右侧铺满。
-                只是这次渲染不挂载，宽度和折叠偏好仍留在 state / localStorage 里。 */}
-            {!galleryActive && !pluginActive && (
+            {/* 分栏工作台共用项目栏；经典布局的工作台仍可接管整块内容区。 */}
+            {(splitWorkspace || (!galleryActive && !pluginActive && !studioActive)) && (
               <>
                 <div
-                  className="flex min-h-0 shrink-0"
+                  ref={projectSidebarRef}
+                  className={cn(
+                    'flex min-h-0 shrink-0',
+                    sidebarTitleBar && 'pt-(--workbench-title-bottom)'
+                  )}
                   onClickCapture={(event) => {
                     if (isDesignSessionSelection(event.target)) closeWorkspacePage();
                   }}
@@ -712,10 +789,11 @@ export default function App() {
                       setExtensionsOpen(!extensionsActive);
                     }}
                     onOpenChat={closeWorkspacePage}
-                    onOpenSearch={() => {
-                      closeWorkspacePage();
-                      setSearchOpen(true);
-                    }}
+                    onOpenSearch={splitWorkspace ? undefined : openWorkspaceSearch}
+                    workspaceLinks={integratedNavigation ? appRail : undefined}
+                    navigationFooter={
+                      integratedNavigation ? <AppRail placement="sidebar-footer" /> : undefined
+                    }
                   />
                 </div>
                 {!collapsed && (
@@ -723,60 +801,76 @@ export default function App() {
                 )}
               </>
             )}
-            {/* 卡片底色由子面板各自提供：这层若刷实底会挡住浏览器挖孔。
-                圆角、四周留缝与细线在 globals.css 的 workbench-card / workbench-pane 规则里，
-                让侧栏、聊天区与右侧面板保持四角一致的圆角悬浮卡片几何。 */}
-            <div
-              ref={workspaceRef}
-              data-slot="workbench-main"
-              data-enso="main"
-              data-workbench-card=""
-              data-workbench-split={galleryActive || pluginActive ? undefined : ''}
-              className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden"
-            >
-              {galleryActive ? (
-                <DesignGallery />
-              ) : (
-                <>
-                  <div
-                    data-workbench-pane=""
-                    className={cn(
-                      'min-h-0 min-w-0 flex-1 flex-col overflow-hidden',
-                      extensionsActive || pluginActive ? 'hidden' : 'flex'
-                    )}
-                  >
-                    <ChatView />
-                  </div>
-                  {extensionsActive && (
+            {/* 卡片底色由子面板各自提供，外层保持透明以便浏览器挖孔。 */}
+            {studioActive ? (
+              <ImageStudio
+                collapsed={collapsed}
+                sidebarWidth={width}
+                onResize={handleResize}
+                onHistoryResize={handleSideResize}
+                onHistoryResizingChange={handleSideResizing}
+                workspaceRef={workspaceRef}
+                headerActions={splitWorkspace ? viewActions : undefined}
+              />
+            ) : (
+              <div
+                ref={workspaceRef}
+                data-slot="workbench-main"
+                data-enso="main"
+                data-workbench-card=""
+                data-workbench-split={galleryActive || pluginActive ? undefined : ''}
+                className={cn(
+                  'relative flex min-h-0 min-w-0 flex-1 overflow-hidden',
+                  galleryActive && splitWorkspace && 'flex-col'
+                )}
+              >
+                {galleryActive ? (
+                  <>
+                    {splitWorkspace && <DesignGalleryHeader side="workspace" />}
+                    <DesignGallery />
+                  </>
+                ) : (
+                  <>
                     <div
                       data-workbench-pane=""
-                      className="flex min-h-0 min-w-0 flex-1 overflow-hidden"
+                      className={cn(
+                        'min-h-0 min-w-0 flex-1 flex-col overflow-hidden',
+                        extensionsActive || pluginActive ? 'hidden' : 'flex'
+                      )}
                     >
-                      <ExtensionsPage onBack={closeWorkspacePage} request={extensionRequest} />
+                      <ChatView headerActions={splitWorkspace ? viewActions : undefined} />
                     </div>
-                  )}
-                  {pluginActive && activePluginView && pluginWorkspace && (
-                    <PluginWorkspacePage
-                      view={activePluginView}
-                      sessionId={pluginWorkspace.sessionId}
-                      onBack={closeWorkspacePage}
+                    {extensionsActive && (
+                      <div
+                        data-workbench-pane=""
+                        className="flex min-h-0 min-w-0 flex-1 overflow-hidden"
+                      >
+                        <ExtensionsPage onBack={closeWorkspacePage} request={extensionRequest} />
+                      </div>
+                    )}
+                    {pluginActive && activePluginView && pluginWorkspace && (
+                      <PluginWorkspacePage
+                        view={activePluginView}
+                        sessionId={pluginWorkspace.sessionId}
+                        onBack={closeWorkspacePage}
+                      />
+                    )}
+                    {sideOpen && !sideFullscreen && !extensionsActive && !pluginActive && (
+                      <ResizeHandle
+                        onResize={handleSideResize}
+                        onResizingChange={handleSideResizing}
+                        className="w-[var(--workbench-card-gap)]"
+                      />
+                    )}
+                    <SidePanel
+                      width={sideWidth}
+                      resizing={sideResizing}
+                      workspaceHidden={extensionsActive || pluginActive}
                     />
-                  )}
-                  {sideOpen && !sideFullscreen && !extensionsActive && !pluginActive && (
-                    <ResizeHandle
-                      onResize={handleSideResize}
-                      onResizingChange={handleSideResizing}
-                      className="w-[var(--workbench-card-gap)]"
-                    />
-                  )}
-                  <SidePanel
-                    width={sideWidth}
-                    resizing={sideResizing}
-                    workspaceHidden={extensionsActive || pluginActive}
-                  />
-                </>
-              )}
-            </div>
+                  </>
+                )}
+              </div>
+            )}
           </DndContext>
         )}
       </div>

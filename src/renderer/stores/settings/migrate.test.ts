@@ -2,6 +2,19 @@ import { STATUS_LINE_PRESETS, STATUS_LINE_SEGMENT_IDS } from '@shared/statusLine
 import { describe, expect, it } from 'vitest';
 import { mergeSettingsState, migrateSettings, SETTINGS_VERSION } from './migrate';
 
+it('restores a saved workspace layout and falls back to Classic for old or invalid settings', () => {
+  const current = {
+    editMode: 'apply_patch' as const,
+    accentColor: 'ocean' as const,
+    workspaceLayout: 'panes',
+  };
+  expect(mergeSettingsState({}, current).workspaceLayout).toBe('classic');
+  expect(mergeSettingsState({ workspaceLayout: 'unknown' }, current).workspaceLayout).toBe(
+    'classic'
+  );
+  expect(mergeSettingsState({ workspaceLayout: 'panes' }, current).workspaceLayout).toBe('panes');
+});
+
 it.each([true, false, 'false'])('水合时丢弃旧 LCU 设置 %s，不改变内置 Computer', (lcuEnabled) => {
   const current = { editMode: 'apply_patch' as const, accentColor: 'ocean' as const };
   const restored = mergeSettingsState({ lcuEnabled, disabledBuiltinTools: ['computer'] }, current);

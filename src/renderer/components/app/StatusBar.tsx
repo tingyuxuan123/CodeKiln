@@ -12,7 +12,7 @@ import { summarizeWorkbench } from './statusBarSummary';
  * 图标轨上的只读摘要：保留全局运行 / 待处理计数及远程异常，空闲时不占位。
  * 计数始终属于本机会话，切到远程节点或其它工作模式也不丢失。
  */
-export function StatusBar() {
+export function StatusBar({ className }: { className?: string }) {
   const { t } = useI18n();
   const nodes = useRemoteNodesStore((s) => s.nodes);
   const activeNodeId = useRemoteNodesStore((s) => s.activeNodeId);
@@ -29,7 +29,7 @@ export function StatusBar() {
       role="status"
       aria-label={t('Workbench')}
       aria-atomic="true"
-      className="flex shrink-0 flex-col items-center gap-1"
+      className={cn('flex shrink-0 flex-col items-center gap-1', className)}
     >
       {remoteUnavailable && (
         <StatusItem

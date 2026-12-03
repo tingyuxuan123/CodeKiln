@@ -3,6 +3,24 @@ export interface NavIconProps {
   active?: boolean;
 }
 
+export function SidebarToggleIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.75}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className={className}
+    >
+      <rect x="2.5" y="3.5" width="19" height="17" rx="4.5" />
+      <path d="M9.5 3.5v17M5.75 7.5h.25m-.25 3h.25" />
+    </svg>
+  );
+}
+
 /**
  * Code 主工作区图标：开放式 `</>` 几何字符，打破图标轨的连续方框堆叠。
  */

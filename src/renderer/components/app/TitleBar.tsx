@@ -1,7 +1,7 @@
 import { ENSO_AGENT_TYPE_KEY } from '@shared/builtinAgents';
 import { WINDOWS_CAPTION_BUTTONS_WIDTH } from '@shared/windowControls';
 import { Copy, Minus, Square, X } from 'lucide-react';
-import { useRef } from 'react';
+import { useLayoutEffect, useRef } from 'react';
 import { useNativeWindowControls } from '@/hooks/useNativeWindowControls';
 import { useWindowMaximized } from '@/hooks/useWindowMaximized';
 import { useI18n } from '@/i18n';
@@ -17,6 +17,7 @@ interface TitleBarProps {
   leading?: React.ReactNode;
   /** 只读的标题内容（不拦截拖拽）；与 leading 二选一 */
   heading?: React.ReactNode;
+  alignTrafficLights?: boolean;
 }
 
 export function SummonEnsoButton({ label = true }: { label?: boolean }) {
@@ -45,12 +46,40 @@ export function SummonEnsoButton({ label = true }: { label?: boolean }) {
  * Preserve native caption controls and Snap Layouts on Windows, traffic lights
  * on macOS, and renderer caption controls on Linux.
  */
-export function TitleBar({ title, className, actions, leading, heading }: TitleBarProps) {
+export function TitleBar({
+  title,
+  className,
+  actions,
+  leading,
+  heading,
+  alignTrafficLights,
+}: TitleBarProps) {
   const { t } = useI18n();
   const isMac = window.electronAPI.env.platform === 'darwin';
   const isWindows = window.electronAPI.env.platform === 'win32';
   const headerRef = useRef<HTMLElement>(null);
   useNativeWindowControls(headerRef);
+  useLayoutEffect(() => {
+    const header = headerRef.current;
+    const setCenter = window.electronAPI.window.setTrafficLightsCenter;
+    if (!isMac || !alignTrafficLights || !header || typeof setCenter !== 'function') return;
+
+    let lastCenter: number | undefined;
+    const sync = () => {
+      const { top, height } = header.getBoundingClientRect();
+      const center = Math.round(top + height / 2);
+      if (!height || center === lastCenter) return;
+      lastCenter = center;
+      void setCenter(center).catch(() => {});
+    };
+    sync();
+    const observer = new ResizeObserver(sync);
+    observer.observe(header);
+    return () => {
+      observer.disconnect();
+      void setCenter(null).catch(() => {});
+    };
+  }, [alignTrafficLights, isMac]);
   const maximized = useWindowMaximized();
   const nativeControlsInset = `calc(100% - env(titlebar-area-width, calc(100% - ${WINDOWS_CAPTION_BUTTONS_WIDTH}px)))`;
 

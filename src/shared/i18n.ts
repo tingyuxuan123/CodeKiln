@@ -422,6 +422,7 @@ export const zhTranslations: Record<string, string> = {
   'Search conversations': '搜索对话',
   'Close image studio': '关闭图片工作台',
   'Image history': '生图历史',
+  'Image conversations': '生图会话',
   'Close image history': '关闭生图历史',
   'Drawing settings': '画图设置',
   'Options apply to this studio only; your image service defaults stay unchanged.':
@@ -790,6 +791,9 @@ export const zhTranslations: Record<string, string> = {
     '图片保存失败，这条消息未发送，请重试。',
   'Add to favorites': '添加收藏',
   Appearance: '外观',
+  'Workspace layout': '工作台布局',
+  'Classic layout': '经典布局',
+  'Split layout': '分栏布局',
   'Bold font weight': '粗体字重',
   'Terminal shell': '终端 Shell',
   'System default': '系统默认',

@@ -24,6 +24,7 @@ import {
 import { parseImageGenerationSettings } from '@shared/imageGeneration';
 import { normalizeSshTimeoutSeconds } from '@shared/sshTimeout';
 import { IPC_CHANNELS, isEditMode, resolveEditMode } from '@shared/types';
+import { parseWorkspaceLayout } from '@shared/workspaceLayout';
 import { app, BrowserWindow, ipcMain } from 'electron';
 import { approvalReviewerConsentConfiguration } from '../services/configSync/approvalReviewerConsent';
 import { readStoredOauthCredentialKeys } from '../services/oauthProviders';
@@ -55,6 +56,7 @@ export const SETTINGS_STATE_FIELDS = [
   'pluginAutoUpdate',
   'pluginTheme',
   'lightPalette',
+  'workspaceLayout',
   'accentColor',
   'chatTypography',
   'language',
@@ -381,6 +383,7 @@ function scheduleWrite(
         if (!typography) return false;
         normalized = { ...normalized, chatTypography: typography };
       }
+      if ('workspaceLayout' in state && !parseWorkspaceLayout(state.workspaceLayout)) return false;
       if ('fileOpenRules' in state) {
         const rules = parseFileOpenRules(state.fileOpenRules);
         if (!rules) return false;

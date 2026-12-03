@@ -29,6 +29,7 @@ import type { ModelPricing, PricingTable } from '@shared/usage/pricing';
 import type { VirtualModelEntry } from '@shared/virtualModels';
 import type { WebSearchChainEntry } from '@shared/webSearchChain';
 import type { WindowsLocalShell } from '@shared/windowsLocalShell';
+import type { WorkspaceLayout } from '@shared/workspaceLayout';
 import type { OauthCredentialSnapshot } from '@/stores/oauthCredentials';
 
 export type DefaultModelRevalidation =
@@ -208,6 +209,7 @@ export interface SettingsState {
   pinUnfinishedTodos: boolean;
   /** 聊天列铺满：去掉两侧阶梯 max-w；缺省 false（居中阅读宽度） */
   chatWide: boolean;
+  workspaceLayout: WorkspaceLayout;
   /** 仅主 agent 发送完成/失败通知；coworker 提问/审批仍提醒；缺省 true */
   notifyMainAgentOnly: boolean;
   /** 同一父会话同时在编 coworker 上限；缺省 5，范围 1–20 */
@@ -333,6 +335,7 @@ export interface SettingsState {
 
   // Setters
   setTheme: (theme: Theme) => void;
+  setWorkspaceLayout: (layout: WorkspaceLayout) => void;
   setPluginTheme: (theme: string) => void;
   setPluginAutoUpdate: (enabled: boolean) => void;
   setLightPalette: (palette: import('@shared/lightPalette').LightPalette) => void;

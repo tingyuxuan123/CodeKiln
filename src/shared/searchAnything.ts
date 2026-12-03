@@ -213,6 +213,7 @@ const STATIC_CATALOG: SettingsSearchEntry[] = [
   { id: 'general.updates', category: 'general', title: 'Updates' },
   { id: 'shortcuts.root', category: 'shortcuts', title: 'Shortcuts' },
   { id: 'appearance.theme', category: 'appearance', title: 'Theme mode' },
+  { id: 'appearance.workspaceLayout', category: 'appearance', title: 'Workspace layout' },
   {
     id: 'appearance.chatTypography',
     category: 'appearance',

@@ -210,6 +210,7 @@ const initialState = {
   collapseCompletedActivity: true,
   pinUnfinishedTodos: true,
   chatWide: false,
+  workspaceLayout: 'classic' as const,
   notifyMainAgentOnly: true,
   maxActiveCoworkers: DEFAULT_MAX_ACTIVE_COWORKERS,
   autoRetryLimit: DEFAULT_AUTO_RETRY_LIMIT,
@@ -287,6 +288,7 @@ export const useSettingsStore = create<SettingsState>()(
       ...initialState,
       setPluginTheme: (pluginTheme) => set({ pluginTheme }),
       setPluginAutoUpdate: (pluginAutoUpdate) => set({ pluginAutoUpdate }),
+      setWorkspaceLayout: (workspaceLayout) => set({ workspaceLayout }),
 
       setTheme: (theme) => {
         const { terminalTheme, lightPalette } = get();

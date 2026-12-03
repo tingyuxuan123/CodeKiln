@@ -127,6 +127,7 @@ export const IPC_CHANNELS = {
   WINDOW_MAXIMIZED_CHANGED: 'window:maximized-changed',
   WINDOW_FULLSCREEN_CHANGED: 'window:fullscreen-changed',
   WINDOW_SET_TRAFFIC_LIGHTS_VISIBLE: 'window:set-traffic-lights-visible',
+  WINDOW_SET_TRAFFIC_LIGHTS_CENTER: 'window:set-traffic-lights-center',
   WINDOW_OPEN_SETTINGS: 'window:open-settings',
   /** main → settings renderer：打开后切分类并闪行 */
   SETTINGS_DEEP_LINK: 'settings:deep-link',

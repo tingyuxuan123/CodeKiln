@@ -640,6 +640,8 @@ const ACCENT_LABELS = {
 } as const satisfies Record<AccentColor, string>;
 
 export function AppearanceSettings() {
+  const workspaceLayout = useSettingsStore((state) => state.workspaceLayout);
+  const setWorkspaceLayout = useSettingsStore((state) => state.setWorkspaceLayout);
   const pluginTheme = useSettingsStore((state) => state.pluginTheme);
   const setPluginTheme = useSettingsStore((state) => state.setPluginTheme);
   const pluginThemes = usePluginThemesStore((state) => state.themes);
@@ -772,6 +774,47 @@ export function AppearanceSettings() {
       <h3 className="text-[calc(18rem/14)] font-semibold leading-[calc(26rem/14)]">
         {t('Appearance')}
       </h3>
+      <section className="space-y-[12px]" data-settings-row="appearance.workspaceLayout">
+        <h4 id="workspace-layout-label" className="text-[calc(14rem/14)] font-medium">
+          {t('Workspace layout')}
+        </h4>
+        <div
+          className="grid grid-cols-2 gap-[12px]"
+          role="group"
+          aria-labelledby="workspace-layout-label"
+        >
+          {(['classic', 'panes'] as const).map((layout) => (
+            <button
+              key={layout}
+              type="button"
+              aria-pressed={workspaceLayout === layout}
+              onClick={() => setWorkspaceLayout(layout)}
+              className={cn(
+                'flex flex-col items-start gap-2 rounded-lg border p-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                workspaceLayout === layout
+                  ? 'border-selection-border bg-selection text-selection-foreground'
+                  : 'border-border hover:bg-accent'
+              )}
+            >
+              <span
+                aria-hidden
+                className="flex h-14 w-full max-w-56 flex-col gap-1.5 rounded-md border border-border bg-shell p-1.5"
+              >
+                {layout === 'classic' && <span className="h-1.5 shrink-0 rounded-sm bg-muted" />}
+                <span className="flex min-h-0 flex-1 gap-1">
+                  {layout === 'classic' && <span className="w-[7%] rounded-sm bg-muted" />}
+                  <span className="w-[25%] rounded-sm bg-nav" />
+                  <span className="flex-1 rounded-sm border border-border bg-background" />
+                  <span className="w-[29%] rounded-sm border border-border bg-panel" />
+                </span>
+              </span>
+              <span className="text-[calc(13rem/14)] font-medium">
+                {layout === 'classic' ? t('Classic layout') : t('Split layout')}
+              </span>
+            </button>
+          ))}
+        </div>
+      </section>
       <section className="space-y-[12px]" data-settings-row="appearance.themes">
         <div>
           <h4 className="text-[calc(14rem/14)] font-medium">{t('Themes')}</h4>

@@ -9,12 +9,23 @@ import { GALLERY_VIEW_ID } from '../vetta/src/tab-ids';
 import { DesignRoot } from './DesignRoot';
 
 /** Subscribe outside App: upstream publishes fresh ReactNodes after each view render. */
-export function DesignGalleryHeader({ side }: { side: 'left' | 'right' }) {
+export function DesignGalleryHeader({ side }: { side: 'left' | 'right' | 'workspace' }) {
   const header = useDesignRegistry((state) => state.ui[`header:${GALLERY_VIEW_ID}`]) as
     | PluginWorkspaceViewHeader
     | null
     | undefined;
   const { t } = useTranslation();
+  if (side === 'workspace') {
+    if (!header?.left && !header?.right) return null;
+    return (
+      <DesignRoot>
+        <div className="drag-region flex min-h-[var(--workbench-header-height)] shrink-0 items-center gap-2 border-b border-line bg-background px-2.5">
+          <div className="no-drag flex min-w-0 flex-1 items-center">{header.left}</div>
+          <div className="no-drag flex shrink-0 items-center">{header.right}</div>
+        </div>
+      </DesignRoot>
+    );
+  }
   return (
     <DesignRoot>
       {header?.[side] ??

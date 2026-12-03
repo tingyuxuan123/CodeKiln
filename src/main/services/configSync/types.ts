@@ -18,6 +18,7 @@ import type {
   ThinkingLevel,
 } from '@shared/types';
 import type { PricingTable } from '@shared/usage/pricing';
+import type { WorkspaceLayout } from '@shared/workspaceLayout';
 
 export const CONFIG_SYNC_PROVIDER_OMISSIONS = [
   'apiKey',
@@ -93,6 +94,7 @@ export interface ConfigSyncState {
   subagentAllowedModes?: ('task' | 'coworker')[];
   theme?: 'light' | 'dark' | 'system' | 'sync-terminal';
   lightPalette?: LightPalette;
+  workspaceLayout?: WorkspaceLayout;
   accentColor?: AccentColor;
   chatTypography?: ChatTypography;
   language?: Locale;

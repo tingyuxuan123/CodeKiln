@@ -61,6 +61,10 @@ if (visible) {
 `TRAFFIC_LIGHT_POSITION` 从 `src/main/windows/createAppWindow.ts` 导出，
 创建窗口和恢复显示共用同一个常量，避免两处漂移。
 
+分栏的左上角控件始终与会话卡片标题栏对齐，高度会随根字号变化。`TitleBar` 把实际垂直中心交给 Main，
+Main 按原生按钮的半径把中心转换成 Electron 需要的上沿坐标，保留原生按钮的横向位置。弹窗关闭或退出全屏后，
+Main 重新应用该窗口最后一次对齐值。离开分栏布局时清除偏移，恢复默认位置。
+
 ## 相关
 
 隐藏/显示的调用方是 `src/renderer/hooks/useTrafficLightsGuard.ts`，

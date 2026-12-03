@@ -35,6 +35,7 @@ const SUMMARY_CATEGORIES: readonly Exclude<Category, 'subagentModels' | 'setting
 const SCALAR_SETTING_KEYS = [
   'theme',
   'lightPalette',
+  'workspaceLayout',
   'accentColor',
   'chatTypography',
   'language',
@@ -769,6 +770,7 @@ export function planImport(
   for (const key of [
     'theme',
     'lightPalette',
+    'workspaceLayout',
     'accentColor',
     'chatTypography',
     'language',

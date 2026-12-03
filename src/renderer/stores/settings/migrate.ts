@@ -19,6 +19,7 @@ import {
 } from '@shared/types/builtinTools';
 import { isSpeechModelId } from '@shared/types/speech';
 import { parseWebSearchChain } from '@shared/webSearchChain';
+import { parseWorkspaceLayout } from '@shared/workspaceLayout';
 import { DEFAULT_MONO_FONT_FAMILY, normalizeDesktopChatTypography } from '@/lib/desktopTypography';
 
 /**
@@ -94,6 +95,9 @@ export function mergeSettingsState<T extends { editMode: EditMode; accentColor: 
     ...contextMenuOpening,
     ...browserLinkOpening,
     ...design,
+    ...('workspaceLayout' in source || 'workspaceLayout' in current
+      ? { workspaceLayout: parseWorkspaceLayout(source.workspaceLayout) ?? 'classic' }
+      : {}),
     ...('pluginAutoUpdate' in source || 'pluginAutoUpdate' in current
       ? { pluginAutoUpdate: source.pluginAutoUpdate !== false }
       : {}),

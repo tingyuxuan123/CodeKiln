@@ -49,6 +49,17 @@ describe('config sync portable preference contract', () => {
       expect(SYNC_FIELDS).not.toContain(key);
     }
   });
+  it('工作台布局随外观设置同步，导入时只接受两种已知布局', () => {
+    expect(SYNC_FIELDS).toContain('workspaceLayout');
+    expect(CONFIG_SYNC_COMMIT_FIELDS).toContain('workspaceLayout');
+    const input = validateBundle(bundle({ workspaceLayout: 'panes' }));
+    for (const mode of ['merge', 'replace'] as const) {
+      expect(planImport({}, input, mode).state).toHaveProperty('workspaceLayout', 'panes');
+    }
+    expect(() =>
+      validateBundle({ ...input, state: { ...input.state, workspaceLayout: ['panes'] } })
+    ).toThrow('Invalid state.workspaceLayout');
+  });
   it('完整聊天排版对象可同步，恶意值、部分对象和额外属性导入时拒绝', () => {
     const typography = {
       body: { fontSize: 15, fontWeight: 400 },

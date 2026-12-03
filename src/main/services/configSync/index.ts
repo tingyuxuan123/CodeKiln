@@ -60,6 +60,7 @@ export const CONFIG_SYNC_FIELD_POLICY = {
   pluginTheme: { mode: 'excluded', reason: 'references a device-local installed plugin theme' },
   pluginAutoUpdate: { mode: 'excluded', reason: 'device-local installed plugin update policy' },
   lightPalette: { mode: 'portable' },
+  workspaceLayout: { mode: 'portable' },
   chatTypography: { mode: 'portable' },
   language: { mode: 'portable' },
   terminalTheme: { mode: 'portable' },

@@ -13,6 +13,7 @@ import {
   Image,
   Layers,
   Loader2,
+  MessagesSquare,
   Palette,
   Paperclip,
   Search,
@@ -21,7 +22,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { type RefObject, useEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, type RefObject, useEffect, useMemo, useRef, useState } from 'react';
 import { CopyButton } from '@/components/chat/CopyButton';
 import { GeneratedImageSkeleton } from '@/components/chat/GeneratedImageSkeleton';
 import { ResizeHandle } from '@/components/chat/ResizeHandle';
@@ -37,6 +38,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
+import { Popover, PopoverPopup, PopoverTrigger } from '@/components/ui/popover';
 import { useI18n } from '@/i18n';
 import { effectiveKeybindings, eventToBinding, formatBinding } from '@/lib/keybindings';
 import { cn } from '@/lib/utils';
@@ -62,6 +64,7 @@ export function ImageStudio({
   onHistoryResize,
   onHistoryResizingChange,
   workspaceRef,
+  headerActions,
 }: {
   collapsed: boolean;
   sidebarWidth: number;
@@ -69,6 +72,7 @@ export function ImageStudio({
   onHistoryResize(deltaX: number): void;
   onHistoryResizingChange(resizing: boolean): void;
   workspaceRef: RefObject<HTMLDivElement | null>;
+  headerActions?: ReactNode;
 }) {
   const { t } = useI18n();
   const summaries = useImageStudioStore((s) => s.summaries);
@@ -212,131 +216,136 @@ export function ImageStudio({
     item.title.toLowerCase().includes(query.toLowerCase())
   );
   if (oldestFirst) visible.reverse();
+  const conversationList = (
+    <>
+      <div className="flex h-[44px] shrink-0 items-center px-3">
+        <span className="text-[calc(13rem/14)] font-medium">{t('Conversations')}</span>
+        <button
+          type="button"
+          className={cn(iconButton, 'ml-auto')}
+          aria-label={t('Search conversations')}
+          onClick={() => setSearch(!search)}
+        >
+          <Search className="size-4" />
+        </button>
+      </div>
+      {search && (
+        <div className="px-3 pb-2">
+          <Input
+            autoFocus
+            aria-label={t('Search conversations')}
+            placeholder={t('Search conversations')}
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+          />
+        </div>
+      )}
+      <button
+        type="button"
+        className="mx-3 flex min-h-9 shrink-0 items-center gap-2 rounded-md px-1.5 text-sm hover:bg-accent"
+        onClick={() => void createSession()}
+      >
+        <CirclePlus className="size-[17px] text-primary" />
+        {t('New conversation')}
+        <kbd className="ml-auto rounded border border-border px-1 text-[calc(11rem/14)] text-muted-foreground">
+          {formatBinding(bindings['new-conversation'])}
+        </kbd>
+      </button>
+      <div className="mt-4 flex items-center px-4 pb-1 text-xs text-muted-foreground">
+        <span>{t('Recent')}</span>
+        <button
+          type="button"
+          aria-label={t('Reverse time order')}
+          className={cn(iconButton, 'ml-auto size-6')}
+          onClick={() => setOldestFirst(!oldestFirst)}
+          aria-pressed={oldestFirst}
+        >
+          <ArrowDownWideNarrow className="size-3.5" />
+        </button>
+      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
+        {visible.map((item) => (
+          <div
+            key={item.id}
+            className={cn(
+              'group flex min-h-8 items-center rounded-md',
+              activeId === item.id ? 'bg-selection text-selection-foreground' : 'hover:bg-accent/60'
+            )}
+          >
+            <button
+              type="button"
+              onClick={() => void actions.select(item.id)}
+              className="flex min-w-0 flex-1 items-center gap-2 px-2 py-1.5 text-left text-[calc(13rem/14)]"
+              aria-current={activeId === item.id ? 'page' : undefined}
+            >
+              <Image className="size-4 shrink-0 text-muted-foreground" />
+              <span className="min-w-0 flex-1 truncate">
+                {item.title ? item.title : t('New conversation')}
+              </span>
+              <span className="flex shrink-0 items-center gap-1 text-[calc(11rem/14)] text-muted-foreground">
+                <Layers className="size-3" />
+                {item.imageCount}
+              </span>
+            </button>
+            <button
+              type="button"
+              aria-label={t('Delete conversation')}
+              className={cn(
+                iconButton,
+                'mr-1 size-6 opacity-0 group-hover:opacity-100 focus-visible:opacity-100'
+              )}
+              onClick={() => setDeleteId(item.id)}
+            >
+              <Trash2 className="size-3" />
+            </button>
+          </div>
+        ))}
+        {!visible.length && (
+          <p className="mx-2 mt-5 rounded-md border border-dashed border-border px-3 py-6 text-center text-xs text-muted-foreground">
+            {t(query ? 'No matching conversations' : 'Your image conversations will appear here.')}
+          </p>
+        )}
+      </div>
+    </>
+  );
   return (
     <section
       className="flex min-h-0 min-w-0 flex-1"
       data-slot="image-studio"
       aria-label={t('Image studio')}
     >
-      <motion.aside
-        initial={false}
-        animate={{ width: collapsed ? 0 : sidebarWidth }}
-        transition={imageStudioPanelTransition({
-          resizing,
-          reducedMotion,
-          targetW: collapsed ? 0 : sidebarWidth,
-        })}
-        aria-hidden={collapsed || undefined}
-        className="flex min-h-0 shrink-0 flex-col overflow-hidden bg-nav"
-        data-slot="image-studio-sidebar"
-        data-workbench-sidebar=""
-      >
-        {/* 正文按目标宽度固定，宽度动画只裁剪外壳，收起时与 Code 项目侧栏一样整块让位 */}
-        <div
-          className={cn('flex h-full min-h-0 flex-col', collapsed && 'hidden')}
-          style={{ width: Math.max(0, sidebarWidth - 2) }}
-          data-slot="image-studio-sidebar-body"
-        >
-          <div className="flex h-[44px] shrink-0 items-center px-3">
-            <span className="text-[calc(13rem/14)] font-medium">{t('Conversations')}</span>
-            <button
-              type="button"
-              className={cn(iconButton, 'ml-auto')}
-              aria-label={t('Search conversations')}
-              onClick={() => setSearch(!search)}
-            >
-              <Search className="size-4" />
-            </button>
-          </div>
-          {search && (
-            <div className="px-3 pb-2">
-              <Input
-                autoFocus
-                aria-label={t('Search conversations')}
-                placeholder={t('Search conversations')}
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-              />
-            </div>
-          )}
-          <button
-            type="button"
-            className="mx-3 flex min-h-9 shrink-0 items-center gap-2 rounded-md px-1.5 text-sm hover:bg-accent"
-            onClick={() => void createSession()}
+      {!headerActions && (
+        <>
+          <motion.aside
+            initial={false}
+            animate={{ width: collapsed ? 0 : sidebarWidth }}
+            transition={imageStudioPanelTransition({
+              resizing,
+              reducedMotion,
+              targetW: collapsed ? 0 : sidebarWidth,
+            })}
+            aria-hidden={collapsed || undefined}
+            className="flex min-h-0 shrink-0 flex-col overflow-hidden bg-nav"
+            data-slot="image-studio-sidebar"
+            data-workbench-sidebar=""
           >
-            <CirclePlus className="size-[17px] text-primary" />
-            {t('New conversation')}
-            <kbd className="ml-auto rounded border border-border px-1 text-[calc(11rem/14)] text-muted-foreground">
-              {formatBinding(bindings['new-conversation'])}
-            </kbd>
-          </button>
-          <div className="mt-4 flex items-center px-4 pb-1 text-xs text-muted-foreground">
-            <span>{t('Recent')}</span>
-            <button
-              type="button"
-              aria-label={t('Reverse time order')}
-              className={cn(iconButton, 'ml-auto size-6')}
-              onClick={() => setOldestFirst(!oldestFirst)}
-              aria-pressed={oldestFirst}
+            {/* 正文按目标宽度固定，宽度动画只裁剪外壳，收起时与 Code 项目侧栏一样整块让位 */}
+            <div
+              className={cn('flex h-full min-h-0 flex-col', collapsed && 'hidden')}
+              style={{ width: Math.max(0, sidebarWidth - 2) }}
+              data-slot="image-studio-sidebar-body"
             >
-              <ArrowDownWideNarrow className="size-3.5" />
-            </button>
-          </div>
-          <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
-            {visible.map((item) => (
-              <div
-                key={item.id}
-                className={cn(
-                  'group flex min-h-8 items-center rounded-md',
-                  activeId === item.id
-                    ? 'bg-selection text-selection-foreground'
-                    : 'hover:bg-accent/60'
-                )}
-              >
-                <button
-                  type="button"
-                  onClick={() => void actions.select(item.id)}
-                  className="flex min-w-0 flex-1 items-center gap-2 px-2 py-1.5 text-left text-[calc(13rem/14)]"
-                  aria-current={activeId === item.id ? 'page' : undefined}
-                >
-                  <Image className="size-4 shrink-0 text-muted-foreground" />
-                  <span className="min-w-0 flex-1 truncate">
-                    {item.title ? item.title : t('New conversation')}
-                  </span>
-                  <span className="flex shrink-0 items-center gap-1 text-[calc(11rem/14)] text-muted-foreground">
-                    <Layers className="size-3" />
-                    {item.imageCount}
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  aria-label={t('Delete conversation')}
-                  className={cn(
-                    iconButton,
-                    'mr-1 size-6 opacity-0 group-hover:opacity-100 focus-visible:opacity-100'
-                  )}
-                  onClick={() => setDeleteId(item.id)}
-                >
-                  <Trash2 className="size-3" />
-                </button>
-              </div>
-            ))}
-            {!visible.length && (
-              <p className="mx-2 mt-5 rounded-md border border-dashed border-border px-3 py-6 text-center text-xs text-muted-foreground">
-                {t(
-                  query ? 'No matching conversations' : 'Your image conversations will appear here.'
-                )}
-              </p>
-            )}
-          </div>
-        </div>
-      </motion.aside>
-      {!collapsed && (
-        <ResizeHandle
-          onResize={onResize}
-          onResizingChange={setResizing}
-          className="ml-[3px] -mr-[3px]"
-        />
+              {conversationList}
+            </div>
+          </motion.aside>
+          {!collapsed && (
+            <ResizeHandle
+              onResize={onResize}
+              onResizingChange={setResizing}
+              className="ml-[3px] -mr-[3px]"
+            />
+          )}
+        </>
       )}
       <div
         ref={workspaceRef}
@@ -349,6 +358,28 @@ export function ImageStudio({
           data-workbench-pane=""
           className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background"
         >
+          {headerActions && (
+            <header className="flex h-[var(--workbench-header-height)] shrink-0 items-center gap-2 border-b border-line ps-[var(--workbench-header-start,calc(var(--spacing)*2.5))] pe-2.5">
+              <span className="min-w-0 flex-1 truncate text-sm font-medium">
+                {session?.title || t('Image studio')}
+              </span>
+              <div className="no-drag flex items-center gap-1">
+                <Popover>
+                  <PopoverTrigger
+                    className={iconButton}
+                    aria-label={t('Image conversations')}
+                    title={t('Image conversations')}
+                  >
+                    <MessagesSquare className="size-4" />
+                  </PopoverTrigger>
+                  <PopoverPopup align="end" className="w-72 [&_[data-slot=popover-viewport]]:p-0">
+                    <div className="flex h-[min(380px,60vh)] flex-col">{conversationList}</div>
+                  </PopoverPopup>
+                </Popover>
+                {headerActions}
+              </div>
+            </header>
+          )}
           {!turns.length ? (
             <div className="flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto px-6 py-8 text-center">
               <span className="flex size-14 shrink-0 items-center justify-center rounded-2xl bg-primary/10 text-primary">

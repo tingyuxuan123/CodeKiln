@@ -8,12 +8,25 @@ import {
   sendToWindow,
   TRAFFIC_LIGHT_POSITION,
 } from '../windows/createAppWindow';
-import { focusMainWindow, isMainWebContents } from '../windows/MainWindow';
+import { focusMainWindow, getMainWindow, isMainWebContents } from '../windows/MainWindow';
 import { openSettingsWindow } from '../windows/SettingsWindow';
 import { parseOpenSettingsRequest } from './searchAnything';
 
 let pendingDeepLink: ReturnType<typeof parseOpenSettingsRequest> = null;
 let pendingExtensionsLink: ReturnType<typeof parseOpenSettingsRequest> = null;
+const trafficLightTopByWindow = new WeakMap<BrowserWindow, number>();
+const hiddenTrafficLights = new WeakSet<BrowserWindow>();
+// Electron positions the top of the native 14px capsule, not its center.
+const MAC_TRAFFIC_LIGHT_RADIUS = 7;
+
+function applyTrafficLightPosition(win: BrowserWindow): void {
+  if (hiddenTrafficLights.has(win) || win.isFullScreen()) return;
+  win.setWindowButtonPosition({
+    x: TRAFFIC_LIGHT_POSITION.x,
+    y: trafficLightTopByWindow.get(win) ?? TRAFFIC_LIGHT_POSITION.y,
+  });
+}
+
 export function openSettingsDeepLink(raw: unknown): void {
   const link = parseOpenSettingsRequest(raw);
   // 保留旧原生插件安装 / 定位链接，但不再把它们投到 Claude Code 的设置分类。
@@ -111,13 +124,27 @@ export function registerWindowHandlers(): void {
 
   ipcMain.handle(IPC_CHANNELS.WINDOW_SET_TRAFFIC_LIGHTS_VISIBLE, (event, visible: unknown) => {
     if (typeof visible !== 'boolean' || process.platform !== 'darwin') return;
-    const win = senderWindow(event);
+    const win = isMainWebContents(event.sender.id) ? getMainWindow() : senderWindow(event);
     if (!win) return;
+    if (visible) hiddenTrafficLights.delete(win);
+    else hiddenTrafficLights.add(win);
     win.setWindowButtonVisibility(visible);
-    // setWindowButtonVisibility 会把按钮位置重置为系统默认，恢复显示时需要重新设置
-    if (visible) {
-      win.setWindowButtonPosition(TRAFFIC_LIGHT_POSITION);
+    // 恢复显示会重置原生位置，重新应用当前标题栏的对齐值。
+    if (visible) applyTrafficLightPosition(win);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.WINDOW_SET_TRAFFIC_LIGHTS_CENTER, (event, center: unknown) => {
+    if (process.platform !== 'darwin' || !isMainWebContents(event.sender.id)) return;
+    const win = getMainWindow();
+    if (!win) return;
+    if (center === null) {
+      trafficLightTopByWindow.delete(win);
+    } else {
+      if (typeof center !== 'number' || !Number.isFinite(center) || center < 16 || center > 56)
+        return;
+      trafficLightTopByWindow.set(win, Math.round(center - MAC_TRAFFIC_LIGHT_RADIUS));
     }
+    applyTrafficLightPosition(win);
   });
 
   ipcMain.handle(IPC_CHANNELS.WINDOW_OPEN_SETTINGS, (_event, raw: unknown) => {
@@ -197,5 +224,8 @@ export function attachWindowStateEvents(win: BrowserWindow): void {
   win.on('maximize', () => send(IPC_CHANNELS.WINDOW_MAXIMIZED_CHANGED, true));
   win.on('unmaximize', () => send(IPC_CHANNELS.WINDOW_MAXIMIZED_CHANGED, false));
   win.on('enter-full-screen', () => send(IPC_CHANNELS.WINDOW_FULLSCREEN_CHANGED, true));
-  win.on('leave-full-screen', () => send(IPC_CHANNELS.WINDOW_FULLSCREEN_CHANGED, false));
+  win.on('leave-full-screen', () => {
+    if (process.platform === 'darwin') applyTrafficLightPosition(win);
+    send(IPC_CHANNELS.WINDOW_FULLSCREEN_CHANGED, false);
+  });
 }

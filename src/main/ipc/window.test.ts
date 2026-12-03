@@ -6,6 +6,9 @@ const mocks = vi.hoisted(() => ({
     isDestroyed: () => false,
     setTitleBarOverlay: vi.fn(),
     setBackgroundColor: vi.fn(),
+    isFullScreen: () => false,
+    setWindowButtonPosition: vi.fn(),
+    setWindowButtonVisibility: vi.fn(),
   },
   contents: { id: 2 },
 }));
@@ -22,12 +25,52 @@ vi.mock('../windows/createAppWindow', () => ({
   TRAFFIC_LIGHT_POSITION: { x: 16, y: 16 },
 }));
 vi.mock('../services/agentHost', () => ({ agentTypeRegistrySnapshot: vi.fn() }));
-vi.mock('../windows/MainWindow', () => ({ focusMainWindow: vi.fn() }));
+vi.mock('../windows/MainWindow', () => ({
+  focusMainWindow: vi.fn(),
+  getMainWindow: () => mocks.win,
+  isMainWebContents: (id: number) => id === mocks.contents.id,
+}));
 vi.mock('../windows/SettingsWindow', () => ({ openSettingsWindow: vi.fn() }));
 vi.mock('./searchAnything', () => ({ parseOpenSettingsRequest: vi.fn() }));
 
 import { ipcMain } from 'electron';
 import { registerWindowHandlers } from './window';
+
+describe('macOS 收起时对齐窗口按钮与标题栏中心', () => {
+  const centerChannel = IPC_CHANNELS.WINDOW_SET_TRAFFIC_LIGHTS_CENTER;
+  function invoke(channel: string, value: unknown, senderId = 2) {
+    const handler = vi.mocked(ipcMain.handle).mock.calls.find(([key]) => key === channel)?.[1];
+    if (!handler) throw new Error(`Missing window handler: ${channel}`);
+    return handler({ sender: { id: senderId } } as Electron.IpcMainInvokeEvent, value);
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.spyOn(process, 'platform', 'get').mockReturnValue('darwin');
+    registerWindowHandlers();
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  it('红绿灯跟随收起后的标题栏，弹窗收回时恢复到最新位置，展开后复位', () => {
+    const visibility = IPC_CHANNELS.WINDOW_SET_TRAFFIC_LIGHTS_VISIBLE;
+    invoke(centerChannel, 29);
+    expect(mocks.win.setWindowButtonPosition).toHaveBeenLastCalledWith({ x: 16, y: 22 });
+    invoke(visibility, false);
+    invoke(centerChannel, 31.4);
+    expect(mocks.win.setWindowButtonPosition).toHaveBeenCalledTimes(1);
+    invoke(visibility, true);
+    expect(mocks.win.setWindowButtonPosition).toHaveBeenLastCalledWith({ x: 16, y: 24 });
+    invoke(centerChannel, null);
+    expect(mocks.win.setWindowButtonPosition).toHaveBeenLastCalledWith({ x: 16, y: 16 });
+  });
+
+  it('忽略越界的中心位置和非主窗口请求', () => {
+    invoke(centerChannel, 1000);
+    invoke(centerChannel, Number.NaN);
+    invoke(centerChannel, 29, 1);
+    expect(mocks.win.setWindowButtonPosition).not.toHaveBeenCalled();
+  });
+});
 
 describe('Windows 标题栏背景', () => {
   beforeEach(() => {

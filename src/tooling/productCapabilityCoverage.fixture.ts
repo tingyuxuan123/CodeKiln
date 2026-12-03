@@ -26,6 +26,7 @@ export const SETTINGS_DATA_COVERAGE = {
   pluginTheme: excluded('用户选择的本机插件主题，插件代码与样式授权不能由 Agent 修改。'),
   pluginAutoUpdate: excluded('本机已安装插件自动更新策略，保留用户决定。'),
   lightPalette: excluded('Desktop light palette; user-selected appearance preference.'),
+  workspaceLayout: excluded('User-selected desktop workspace layout.'),
   accentColor: surfaces('appearance.accent'),
   chatTypography: excluded('Renderer chat typography preference; not an Enso capability.'),
   language: surfaces('general.language'),
@@ -168,6 +169,7 @@ export const SETTINGS_DATA_COVERAGE = {
 /** SettingsState 新增 action 时，此 Record 会在编译期要求登记或明确排除。 */
 export const SETTINGS_ACTION_COVERAGE = {
   setTheme: surfaces('appearance.theme'),
+  setWorkspaceLayout: excluded('User-selected desktop workspace layout.'),
   setPluginTheme: excluded('用户选择的本机插件主题。'),
   setPluginAutoUpdate: excluded('本机插件更新策略由用户设置。'),
   setLightPalette: excluded('Desktop light palette; user-selected appearance preference.'),
@@ -431,6 +433,7 @@ export const IPC_PRODUCT_COVERAGE = {
   WINDOW_MAXIMIZED_CHANGED: excluded('Renderer window-state event transport.'),
   WINDOW_FULLSCREEN_CHANGED: excluded('Renderer fullscreen-state event transport.'),
   WINDOW_SET_TRAFFIC_LIGHTS_VISIBLE: excluded('macOS title-bar implementation detail.'),
+  WINDOW_SET_TRAFFIC_LIGHTS_CENTER: excluded('macOS title-bar implementation detail.'),
   WINDOW_OPEN_SETTINGS: surfaces('window.open-settings'),
   SETTINGS_DEEP_LINK: excluded('Settings window deep-link transport.'),
   SETTINGS_DEEP_LINK_CONSUME: excluded('Settings window deep-link handshake.'),

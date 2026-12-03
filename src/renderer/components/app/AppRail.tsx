@@ -17,6 +17,7 @@ import { StatusBar } from './StatusBar';
 import { UpdateRailItem } from './UpdateRailItem';
 
 interface AppRailProps {
+  placement?: 'rail' | 'sidebar-links' | 'sidebar-footer';
   /** 侧栏是否收起；仅在可收起的视图传入 */
   sidebarCollapsed?: boolean;
   onToggleSidebar?: () => void;
@@ -46,6 +47,7 @@ const RAIL_SELECTED = 'bg-selection text-brand hover:bg-selection hover:text-bra
  * 图标不带文字，名称走右侧悬浮提示。
  */
 export function AppRail({
+  placement = 'rail',
   sidebarCollapsed,
   onToggleSidebar,
   onOpenSearch,
@@ -59,13 +61,29 @@ export function AppRail({
   const bindings = effectiveKeybindings(keybindings);
   const shortcut = (binding?: string) => (binding ? formatBinding(binding) : undefined);
   const sidebarLabel = sidebarCollapsed ? t('Expand sidebar') : t('Collapse sidebar');
+  const showLabels = placement === 'sidebar-links';
+  const compactFooter = placement === 'sidebar-footer';
+  const footerButton = cn(RAIL_BUTTON, compactFooter && 'size-8');
+  const viewButton = (selected: boolean) =>
+    cn(
+      RAIL_BUTTON,
+      showLabels &&
+        'h-8 w-full shrink-0 justify-start gap-2 px-2 text-left text-sm text-foreground',
+      selected && RAIL_SELECTED
+    );
 
   return (
     <nav
-      data-slot="app-rail"
+      data-slot={showLabels ? 'workspace-links' : 'app-rail'}
+      data-placement={placement}
       aria-label="CodeKiln"
       // 固定像素宽：根字号可调（--font-size-base），图标轨不随 rem 缩放
-      className="flex w-[56px] shrink-0 flex-col items-center gap-[8px] bg-shell pt-[4px] pb-[12px]"
+      className={cn(
+        'flex shrink-0 items-center',
+        placement === 'rail' && 'w-[56px] flex-col gap-[8px] bg-shell pt-[4px] pb-[12px]',
+        placement === 'sidebar-links' && 'mx-3 mt-1 max-h-32 flex-col gap-0.5 overflow-y-auto',
+        compactFooter && 'gap-0.5'
+      )}
     >
       {onToggleSidebar && (
         <RailTip label={sidebarLabel} shortcut={shortcut(bindings['toggle-sidebar'])}>
@@ -118,12 +136,13 @@ export function AppRail({
           <button
             type="button"
             onClick={imageStudio.onToggle}
-            className={cn(RAIL_BUTTON, imageStudio.active && RAIL_SELECTED)}
+            className={viewButton(imageStudio.active)}
             aria-label={t('Image studio')}
             data-rail-view="images"
             aria-pressed={imageStudio.active}
           >
             <ImageStudioIcon className="size-[19px]" active={imageStudio.active} />
+            {showLabels && <span className="truncate">{t('Image studio')}</span>}
           </button>
         </RailTip>
       )}
@@ -132,12 +151,13 @@ export function AppRail({
           <button
             type="button"
             onClick={designGallery.onToggle}
-            className={cn(RAIL_BUTTON, designGallery.active && RAIL_SELECTED)}
+            className={viewButton(designGallery.active)}
             aria-label={designGallery.label}
             data-rail-view="design"
             aria-pressed={designGallery.active}
           >
             <DesignGalleryIcon className="size-[19px]" active={designGallery.active} />
+            {showLabels && <span className="truncate">{designGallery.label}</span>}
           </button>
         </RailTip>
       )}
@@ -146,7 +166,7 @@ export function AppRail({
           <button
             type="button"
             onClick={view.onToggle}
-            className={cn(RAIL_BUTTON, view.active && RAIL_SELECTED)}
+            className={viewButton(view.active)}
             aria-label={view.title}
             aria-pressed={view.active}
             data-rail-view={`plugin:${view.pluginId}:${view.id}`}
@@ -154,36 +174,45 @@ export function AppRail({
             <PluginIcon
               pluginId={view.pluginId}
               icon={view.icon}
-              className="size-[19px] object-contain"
+              className="size-[19px] shrink-0 object-contain"
             />
+            {showLabels && <span className="truncate">{view.title}</span>}
           </button>
         </RailTip>
       ))}
-      <div className="flex-1" />
-      <UpdateRailItem />
-      <StatusBar />
-      <RailTip label={t('Ask CodeKiln')}>
-        <button
-          type="button"
-          onClick={() => {
-            void window.electronAPI.window.summonAgent({ typeKey: ENSO_AGENT_TYPE_KEY });
-          }}
-          className={cn(RAIL_BUTTON, 'text-brand hover:text-brand')}
-          aria-label={t('Ask CodeKiln')}
-        >
-          <AskCodeKilnIcon className="size-[19px]" />
-        </button>
-      </RailTip>
-      <RailTip label={t('Settings')} shortcut={shortcut(bindings['open-settings'])}>
-        <button
-          type="button"
-          onClick={() => void window.electronAPI.window.openSettings()}
-          className={RAIL_BUTTON}
-          aria-label={t('Settings')}
-        >
-          <SettingsGearIcon className="size-[19px]" />
-        </button>
-      </RailTip>
+      {!showLabels && (
+        <>
+          {!compactFooter && (
+            <>
+              <div className="flex-1" />
+              <UpdateRailItem />
+              <StatusBar />
+            </>
+          )}
+          <RailTip label={t('Ask CodeKiln')}>
+            <button
+              type="button"
+              onClick={() => {
+                void window.electronAPI.window.summonAgent({ typeKey: ENSO_AGENT_TYPE_KEY });
+              }}
+              className={cn(footerButton, !compactFooter && 'text-brand hover:text-brand')}
+              aria-label={t('Ask CodeKiln')}
+            >
+              <AskCodeKilnIcon className={compactFooter ? 'size-4' : 'size-[19px]'} />
+            </button>
+          </RailTip>
+          <RailTip label={t('Settings')} shortcut={shortcut(bindings['open-settings'])}>
+            <button
+              type="button"
+              onClick={() => void window.electronAPI.window.openSettings()}
+              className={footerButton}
+              aria-label={t('Settings')}
+            >
+              <SettingsGearIcon className={compactFooter ? 'size-4' : 'size-[19px]'} />
+            </button>
+          </RailTip>
+        </>
+      )}
     </nav>
   );
 }

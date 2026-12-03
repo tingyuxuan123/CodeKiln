@@ -13,7 +13,7 @@ import { isBuiltinToolEnabledForProject } from '@shared/types/builtinTools';
 import type { AgentTypeMentionCandidate } from '@shared/types/mentions';
 import { isVirtualRef, modelDisplayName } from '@shared/virtualModels';
 import { Loader2 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { AgentChildOauthHost } from '@/components/agent/AgentChildOauthHost';
 import { addToast } from '@/components/ui/toast';
@@ -84,7 +84,7 @@ const pickSuggestion = (prompt: string) => {
   if (insertComposerText(prompt)) requestFocusComposer();
 };
 
-export function ChatView() {
+export function ChatView({ headerActions }: { headerActions?: ReactNode }) {
   const { t } = useI18n();
   const providers = useMaterializedProviders();
   const virtualModels = useSettingsStore((state) => state.virtualModels);
@@ -420,6 +420,7 @@ export function ChatView() {
           <div className="flex min-w-0 shrink-0 items-center gap-1.5">
             <ChatWidthToggle />
             <span className="flex items-center px-0.5">{statusDot}</span>
+            {headerActions}
           </div>
         }
       />
