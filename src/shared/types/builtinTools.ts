@@ -39,7 +39,7 @@ export const BUILTIN_TOOLS: BuiltinToolInfo[] = [
     id: 'browser',
     name: 'Browser',
     description:
-      "Built-in browser: open pages in CodeKiln's own Chromium, read snapshots, click and type by ref",
+      'Use the selected browser to open pages, read snapshots, and interact with controls',
   },
   {
     id: 'design',

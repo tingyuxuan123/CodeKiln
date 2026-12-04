@@ -744,7 +744,12 @@ export const IPC_PRODUCT_COVERAGE = {
   BROWSER_EXTERNAL_SET_TARGET: excluded(
     'Switching the browser target; only the user picks it, never a capability call.'
   ),
-  BROWSER_EXTERNAL_CHANGED: excluded('User browser connection state push; renderer UI only.'),
+  BROWSER_EXTERNAL_SHOW_EXTENSION: excluded(
+    'Reveals the fixed bundled browser extension folder; renderer UI only.'
+  ),
+  BROWSER_EXTERNAL_CHANGED: excluded(
+    'User browser connection and conversation target state push; renderer UI only.'
+  ),
   BROWSER_SET_DEVTOOLS: excluded('Side panel browser native DevTools toggle; renderer UI only.'),
   BROWSER_SET_DEVTOOLS_VIEWPORT: excluded(
     'Side panel browser DevTools overlay geometry; renderer UI only.'

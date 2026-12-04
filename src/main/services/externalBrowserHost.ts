@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { findActionTarget, parseBrowserActions } from '@shared/browser/actions';
 import type { ExternalBridgeHello } from '@shared/browser/externalBridge';
 import { assertExternalBrowserOp } from '@shared/browser/externalBridge';
@@ -108,11 +109,16 @@ function describeException(raw: Record<string, unknown>): string {
 export class ExternalBrowserHost {
   private readonly sessions = new Map<string, number | null>();
   private readonly tabs = new Map<number, TabState>();
+  private connection = new AbortController();
+  private connectionScope = randomBytes(8).toString('hex');
 
   constructor(private readonly transport: () => ExternalBridgeTransport | null) {}
 
   /** 断开时把本后端的会话绑定与 tab 记忆一起丢掉：重连后是新的一代。 */
   reset(): void {
+    this.connection.abort(new Error('Your browser disconnected from CodeKiln'));
+    this.connection = new AbortController();
+    this.connectionScope = randomBytes(8).toString('hex');
     this.sessions.clear();
     this.tabs.clear();
   }
@@ -142,8 +148,10 @@ export class ExternalBrowserHost {
     options?: { signal?: AbortSignal }
   ): Promise<unknown> {
     assertExternalBrowserOp(op);
-    const signal = options?.signal;
-    signal?.throwIfAborted();
+    const signal = options?.signal
+      ? AbortSignal.any([this.connection.signal, options.signal])
+      : this.connection.signal;
+    signal.throwIfAborted();
     if (op === 'tabs') return this.handleTabs(sessionId, params, signal);
     if (op === 'act') return this.act(sessionId, params, signal);
     const tab = await this.resolveTab(sessionId, params, signal);
@@ -154,10 +162,7 @@ export class ExternalBrowserHost {
 
   private require(): ExternalBridgeTransport {
     const transport = this.transport();
-    if (!transport)
-      throw new Error(
-        'CodeKiln is not paired with your browser: open the browser extension options page and paste the pairing token.'
-      );
+    if (!transport) throw new Error('No browser is connected to CodeKiln.');
     return transport;
   }
 
@@ -167,7 +172,9 @@ export class ExternalBrowserHost {
     signal?: AbortSignal
   ): Promise<unknown> {
     signal?.throwIfAborted();
-    return this.require().send(method, params, signal);
+    const result = await this.require().send(method, params, signal);
+    signal?.throwIfAborted();
+    return result;
   }
 
   /** 共享给 CodeKiln 的 tab，按浏览器给的顺序。 */
@@ -184,7 +191,7 @@ export class ExternalBrowserHost {
       if (!known) {
         this.tabs.set(tab.tabId, {
           description: tab,
-          snapshotScope: `t${tab.tabId}`,
+          snapshotScope: `t${tab.tabId}-${this.connectionScope}`,
           snapshotSeq: 0,
           generation: 0,
         });

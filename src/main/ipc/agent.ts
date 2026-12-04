@@ -3,6 +3,7 @@ import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { parseBrowserActInterruption } from '@shared/browser/actionReceipt';
 import { parseBrowserTarget } from '@shared/browser/target';
+import { withBrowserTarget } from '@shared/browser/targetReceipt';
 import {
   type ChildSessionIdentity,
   DESIGNER_AGENT_TYPE_KEY,
@@ -1965,9 +1966,12 @@ export function registerAgentHandlers(): void {
       void (async () => {
         try {
           // 后端按会话选择分派：默认内置，用户明确切到外置才走用户的浏览器。
+          // 同一个 target 写进回执：模型和渲染层据此知道这次请求落在哪个浏览器，
+          // 既不用相信模型对会话的描述，也不靠默认值猜。
+          const target = browserTargets.get(identity.sessionId);
           const external = externalBrowserHost();
           const result =
-            browserTargets.get(identity.sessionId) === 'external'
+            target === 'external'
               ? await (external
                   ? external.invoke(identity.sessionId, op, params, {
                       signal: controller.signal,
@@ -1979,7 +1983,10 @@ export function registerAgentHandlers(): void {
                   signal: controller.signal,
                 });
           if (current()) {
-            sendBrowserResultToSession(identity, requestId, { ok: true, result });
+            sendBrowserResultToSession(identity, requestId, {
+              ok: true,
+              result: withBrowserTarget(result, target),
+            });
           } else if (
             pendingBrowser.get(requestId) === entry &&
             canReportCancelledBrowserBatch(entry) &&
@@ -1988,7 +1995,10 @@ export function registerAgentHandlers(): void {
             const receipt = parseBrowserActInterruption(result);
             if (receipt) {
               const { observation: _observation, ...progress } = receipt;
-              sendBrowserResultToSession(identity, requestId, { ok: true, result: progress });
+              sendBrowserResultToSession(identity, requestId, {
+                ok: true,
+                result: withBrowserTarget(progress, target),
+              });
             }
           }
         } catch (error) {

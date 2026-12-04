@@ -729,12 +729,11 @@ export function withNavigateApproval(gate: ApprovalGate, tool: ToolDefinition): 
               .filter((host) => host && !isLoopbackHost(host))
           ),
         ];
-        if (hosts.length)
-          summary = `Open ${hosts.join(', ')} in the built-in browser (browser_act)`;
+        if (hosts.length) summary = `Open ${hosts.join(', ')} in the browser (browser_act)`;
       } else if (tool.name === 'browser_navigate') {
         try {
           const host = typeof params?.url === 'string' ? assertAllowedUrl(params.url).hostname : '';
-          if (host && !isLoopbackHost(host)) summary = `Open ${host} in the built-in browser`;
+          if (host && !isLoopbackHost(host)) summary = `Open ${host} in the browser`;
         } catch {
           // The tool reports malformed URLs.
         }

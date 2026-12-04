@@ -1,7 +1,8 @@
+import { join } from 'node:path';
 import { parseBrowserTarget } from '@shared/browser/target';
 import { parseBrowserViewport, viewportToDip } from '@shared/browser/viewport';
 import { IPC_CHANNELS } from '@shared/types';
-import { ipcMain, type WebContents } from 'electron';
+import { app, ipcMain, shell, type WebContents } from 'electron';
 import { browserHost } from '../services/browserHost';
 import {
   externalBrowserState,
@@ -236,7 +237,13 @@ export function registerBrowserHandlers(): void {
       return externalBrowserState(sessionId);
     }
   );
-  onExternalBrowserChange((connected) => {
-    sendToAllWindows(IPC_CHANNELS.BROWSER_EXTERNAL_CHANGED, { connected });
+  ipcMain.handle(IPC_CHANNELS.BROWSER_EXTERNAL_SHOW_EXTENSION, (event) => {
+    if (!fromMainRenderer(event)) return false;
+    const resources = app.isPackaged ? process.resourcesPath : join(app.getAppPath(), 'resources');
+    shell.showItemInFolder(join(resources, 'browser-extension'));
+    return true;
+  });
+  onExternalBrowserChange((change) => {
+    sendToAllWindows(IPC_CHANNELS.BROWSER_EXTERNAL_CHANGED, change);
   });
 }

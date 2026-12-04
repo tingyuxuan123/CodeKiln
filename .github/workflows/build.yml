@@ -33,6 +33,12 @@ jobs:
       - name: Setup pnpm
         uses: pnpm/action-setup@v5
 
+      - name: Setup Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: packages/browser-native-host/go.mod
+          cache: false
+
       - name: Get pnpm store directory
         run: echo "STORE_PATH=$(pnpm store path --silent)" >> $GITHUB_ENV
 
@@ -45,6 +51,12 @@ jobs:
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+
+      - name: Test browser native host
+        working-directory: packages/browser-native-host
+        run: |
+          go test ./...
+          go test -tags testfixture ./...
 
       - name: Validate version and run release gates
         run: pnpm release:check
@@ -107,6 +119,12 @@ jobs:
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v5
+
+      - name: Setup Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: packages/browser-native-host/go.mod
+          cache: false
 
       - name: Install dependencies
         # 关掉构建结果缓存：否则 ripgrep 等 postinstall 会复用本机架构的产物
@@ -243,6 +261,12 @@ jobs:
       - name: Setup pnpm
         uses: pnpm/action-setup@v5
 
+      - name: Setup Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: packages/browser-native-host/go.mod
+          cache: false
+
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
         env:
@@ -301,6 +325,12 @@ jobs:
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v5
+
+      - name: Setup Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: packages/browser-native-host/go.mod
+          cache: false
 
       - name: Get pnpm store directory
         run: echo "STORE_PATH=$(pnpm store path --silent)" >> $GITHUB_ENV

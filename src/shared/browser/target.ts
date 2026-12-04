@@ -12,13 +12,13 @@ export function parseBrowserTarget(value: unknown): BrowserTarget | null {
     : null;
 }
 
-/** 渲染层看到的完整状态：连接情况、可用性、以及抄进扩展的配对令牌。 */
+/** 渲染层只拿到可观察状态，不接触原生宿主的连接凭据。 */
 export interface ExternalBrowserUiState {
   target: BrowserTarget;
   connected: boolean;
   browser: string | null;
   engine: string | null;
-  /** 只下发给主窗口渲染进程，用于设置页显示。 */
-  pairingToken: string | null;
   unavailableReason: string | null;
 }
+
+export type ExternalBrowserChange = { connected: boolean; sessionId?: string };

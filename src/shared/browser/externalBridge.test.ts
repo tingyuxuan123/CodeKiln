@@ -5,12 +5,9 @@ import {
   EXTERNAL_BRIDGE_PROTOCOL,
   EXTERNAL_BROWSER_OPS,
   isExternalBrowserOp,
-  normalizePairingToken,
   parseExternalBridgeMessage,
   serializeExternalBridgeRequest,
 } from './externalBridge';
-
-const TOKEN = 'a'.repeat(64);
 
 describe('assertExternalBrowserOp', () => {
   it('accepts every op the external backend implements', () => {
@@ -40,21 +37,6 @@ describe('assertExternalBrowserOp', () => {
   it('refuses unknown ops', () => {
     expect(() => assertExternalBrowserOp('rm-rf')).toThrow(/Unknown browser op/);
     expect(() => assertExternalBrowserOp('')).toThrow(/Unknown browser op/);
-  });
-});
-
-describe('normalizePairingToken', () => {
-  it('accepts a pasted token, with the spacing a paste picks up', () => {
-    expect(normalizePairingToken(TOKEN)).toBe(TOKEN);
-    expect(normalizePairingToken(`  ${TOKEN}  `)).toBe(TOKEN);
-    expect(normalizePairingToken(TOKEN.toUpperCase())).toBe(TOKEN);
-    expect(normalizePairingToken(TOKEN.replace(/(.{8})/g, '$1-'))).toBe(TOKEN);
-  });
-
-  it('refuses anything that is not the full 32 bytes hex', () => {
-    for (const bad of [null, undefined, '', 'a'.repeat(63), 'a'.repeat(65), 'z'.repeat(64), 12]) {
-      expect(normalizePairingToken(bad)).toBeNull();
-    }
   });
 });
 

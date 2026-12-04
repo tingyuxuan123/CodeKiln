@@ -48,6 +48,9 @@ files:
   # afterPack only ships the pinned Slipwing desktop payload in Windows x64 resources.
   - '!out/slipwing{,/**/*}'
   - '!out/.slipwing-*/**'
+  # afterPack builds the standalone native messaging helper; only the copy under
+  # resources/browser-native-host is shipped (a binary cannot run from asar).
+  - '!out/browser-native-host{,/**/*}'
   - '!**/.vscode/*'
   - '!src/*'
   - '!electron.vite.config.{js,ts,mjs,cjs}'

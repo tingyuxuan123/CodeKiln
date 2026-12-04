@@ -1,5 +1,5 @@
 import type { BrowserTarget, ExternalBrowserUiState } from '@shared/browser/target';
-import { AppWindow, Check, ChevronDown, Globe, KeyRound } from 'lucide-react';
+import { AppWindow, Check, ChevronDown, FolderOpen, Globe } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { Popover, PopoverPopup, PopoverTrigger } from '@/components/ui/popover';
 import { useI18n } from '@/i18n';
@@ -29,23 +29,36 @@ interface BrowserTargetToggleProps {
 
 /**
  * composer 工具行的浏览器目标开关。默认内置；切到「你自己的浏览器」是提高
- * 权限（用户的登录态、扩展、内网站点），所以只有用户能拨，模型不能自己切。
+ * 权限（用户的登录态、扩展、内网站点），模型不能绕过应用的审批。
  */
 export function BrowserTargetToggle({ conversationId, compact = false }: BrowserTargetToggleProps) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
-  const [state, setState] = useState<ExternalBrowserUiState | null>(null);
+  const [loaded, setLoaded] = useState<{
+    conversationId: string;
+    state: ExternalBrowserUiState | null;
+  }>();
   const [error, setError] = useState<string | null>(null);
+  const state = loaded?.conversationId === conversationId ? loaded.state : null;
 
   useEffect(() => {
     let live = true;
+    let version = 0;
     const load = () => {
-      void window.electronAPI.browser.externalState(conversationId).then((next) => {
-        if (live) setState(next);
-      });
+      const request = ++version;
+      void window.electronAPI.browser.externalState(conversationId).then(
+        (next) => {
+          if (live && request === version) setLoaded({ conversationId, state: next });
+        },
+        () => {
+          if (live && request === version) setLoaded({ conversationId, state: null });
+        }
+      );
     };
     load();
-    const off = window.electronAPI.browser.onExternalChanged(load);
+    const off = window.electronAPI.browser.onExternalChanged(({ sessionId }) => {
+      if (!sessionId || sessionId === conversationId) load();
+    });
     return () => {
       live = false;
       off();
@@ -56,11 +69,11 @@ export function BrowserTargetToggle({ conversationId, compact = false }: Browser
     async (next: BrowserTarget) => {
       setError(null);
       try {
-        const updated = await window.electronAPI.browser.setExternalTarget(conversationId, next);
-        if (updated) setState(updated);
+        // Main sends a scoped update for every changed selection, including this one.
+        await window.electronAPI.browser.setExternalTarget(conversationId, next);
         setOpen(false);
-      } catch (cause) {
-        setError(cause instanceof Error ? cause.message : String(cause));
+      } catch {
+        setError('Could not switch browsers. Check the connection and try again.');
       }
     },
     [conversationId]
@@ -91,7 +104,7 @@ export function BrowserTargetToggle({ conversationId, compact = false }: Browser
           const optionMeta = TARGET_META[option];
           const Icon = optionMeta.icon;
           const selected = option === target;
-          const disabled = option === 'external' && blocked !== null && !selected;
+          const disabled = option === 'external' && !state?.connected;
           return (
             <button
               key={option}
@@ -108,7 +121,7 @@ export function BrowserTargetToggle({ conversationId, compact = false }: Browser
               <span className="min-w-0 flex-1">
                 <span className="block">{t(optionMeta.labelKey)}</span>
                 <span className="block text-[calc(11rem/14)] text-muted-foreground">
-                  {disabled ? t(blocked ?? '') : t(optionMeta.descKey)}
+                  {t(optionMeta.descKey)}
                 </span>
               </span>
               {selected && <Check className="mt-0.5 h-3.5 w-3.5 shrink-0" />}
@@ -118,31 +131,30 @@ export function BrowserTargetToggle({ conversationId, compact = false }: Browser
         {blocked && (
           <div className="mt-1 space-y-2 rounded-md bg-muted/40 px-2 py-2 text-[calc(11rem/14)] text-muted-foreground">
             <p className="m-0">{t(blocked)}</p>
-            {state?.pairingToken && (
-              <div className="flex items-center gap-2">
-                <KeyRound className="h-3 w-3 shrink-0" />
-                <code className="min-w-0 flex-1 truncate font-mono text-[calc(10rem/14)]">
-                  {state.pairingToken}
-                </code>
-                <button
-                  type="button"
-                  className="shrink-0 rounded border border-border px-1.5 py-0.5 hover:bg-muted"
-                  onClick={() => void navigator.clipboard.writeText(state.pairingToken ?? '')}
-                >
-                  {t('Copy')}
-                </button>
-              </div>
-            )}
             <p className="m-0">
               {t(
-                'Install the bundled CodeKiln extension in your browser, then paste this token on its options page.'
+                'In Chrome extensions, enable Developer mode and load the bundled extension unpacked. It connects automatically while CodeKiln is open.'
               )}
             </p>
+            <button
+              type="button"
+              className="flex items-center gap-1.5 rounded-md px-1.5 py-1 text-foreground hover:bg-muted"
+              onClick={() => {
+                setError(null);
+                const failed = () => setError('Could not show the browser extension folder.');
+                void window.electronAPI.browser.showExternalExtension().then((ok) => {
+                  if (!ok) failed();
+                }, failed);
+              }}
+            >
+              <FolderOpen className="size-3.5" aria-hidden />
+              {t('Show extension folder')}
+            </button>
           </div>
         )}
         {error && (
           <p className="m-0 px-2 py-1 text-[calc(11rem/14)] text-destructive" role="alert">
-            {error}
+            {t(error)}
           </p>
         )}
       </PopoverPopup>

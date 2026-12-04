@@ -2412,8 +2412,8 @@ export const zhTranslations: Record<string, string> = {
     '向用户提问并等待回答(带选项/超时)',
   'Background shell task: run long commands in the background and notify on completion':
     '后台 shell 任务:长命令挂后台跑,完成时通知',
-  "Built-in browser: open pages in CodeKiln's own Chromium, read snapshots, click and type by ref":
-    '内嵌浏览器:在 CodeKiln 自带 Chromium 里打开页面,读快照,按 ref 点击与输入',
+  'Use the selected browser to open pages, read snapshots, and interact with controls':
+    '使用所选浏览器打开页面、读取快照及操作网页控件',
   'UI design canvas: create and verify standalone Vetta design documents':
     'UI 设计画布：创建与验证独立的 Vetta 设计文档',
   "Web search and fetch: search with the session model's built-in search (falls back to a keyless service) and read public pages as markdown":
@@ -3217,6 +3217,22 @@ export const zhTranslations: Record<string, string> = {
   'Main window': '主窗口',
   Window: '窗口',
   'Built-in browser': '内置浏览器',
+  "CodeKiln's own browser, with its own sign-ins": 'CodeKiln 内置的浏览器，使用独立的登录状态',
+  'Your own Chrome, on the tabs in the CodeKiln group':
+    '使用你自己的 Chrome，仅限 CodeKiln 标签组中的页面',
+  'No browser is connected to CodeKiln.': '尚未连接你的浏览器。',
+  'Your browser is not connected to CodeKiln': '尚未连接你的浏览器。',
+  'Your browser disconnected from CodeKiln': '你的浏览器已断开连接。',
+  'Use the installed CodeKiln app to connect your browser.':
+    '请使用已安装的 CodeKiln 连接你的浏览器。',
+  'The external browser bridge is not running. Restart CodeKiln.':
+    '浏览器连接服务未启动，请重启 CodeKiln。',
+  'In Chrome extensions, enable Developer mode and load the bundled extension unpacked. It connects automatically while CodeKiln is open.':
+    '在 Chrome 的「扩展程序」页面开启开发者模式，点击「加载已解压的扩展程序」，选择下方目录。CodeKiln 打开时会自动连接。',
+  'Show extension folder': '显示扩展程序目录',
+  'Could not show the browser extension folder.': '无法显示扩展程序目录。',
+  'Could not switch browsers. Check the connection and try again.':
+    '切换浏览器失败，请检查连接后重试。',
   Service: '服务',
   Tool: '工具',
   'Child process': '子进程',
@@ -3587,6 +3603,9 @@ export const zhTranslations: Record<string, string> = {
   'Get Android Studio': '获取 Android Studio',
   'Apple’s steps': 'Apple 的步骤',
   'Android’s steps': 'Android 的步骤',
+  // 浏览器目标回执：时间线按回执标出实际执行的那个浏览器。
+  'Your browser': '你的浏览器',
+  'Choose browser': '选择浏览器',
 };
 
 export function normalizeLocale(input?: string): Locale {

@@ -401,7 +401,7 @@ describe('withNavigateApproval', () => {
     expect(ask).toHaveBeenCalledWith(
       'browser_navigate',
       'mcp',
-      'Open example.com in the built-in browser',
+      'Open example.com in the browser',
       undefined
     );
   });

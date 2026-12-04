@@ -74,16 +74,6 @@ export function assertExternalBrowserOp(op: string): asserts op is ExternalBrows
   throw new Error(`Unknown browser op: ${op || '(empty)'}`);
 }
 
-/** 配对令牌：32 字节 hex。用户粘贴一次，扩展存进 chrome.storage.local。 */
-const PAIRING_TOKEN = /^[0-9a-f]{64}$/;
-
-/** 粘贴会带上空间、换行、分组连字符：先抹掉再判，不因为格式让用户配对失败。 */
-export function normalizePairingToken(value: unknown): string | null {
-  if (typeof value !== 'string') return null;
-  const token = value.replace(/[\s-]+/g, '').toLowerCase();
-  return PAIRING_TOKEN.test(token) ? token : null;
-}
-
 const BRIDGE_ID = /^[A-Za-z0-9_-]{1,128}$/;
 const BRIDGE_METHOD = /^[A-Za-z][A-Za-z0-9]*(?:\.[A-Za-z][A-Za-z0-9]*)?$/;
 const BRIDGE_EVENT = /^[A-Za-z][A-Za-z0-9.-]{0,63}$/;
@@ -99,7 +89,7 @@ export interface ExternalBridgeHello {
   engine: string;
   version: string;
   fileAccess: boolean | null;
-  /** 浏览器可执行文件路径，由 native host 补；WebSocket 下没有。 */
+  /** Optional browser executable metadata; not used for authorization. */
   path: string | null;
 }
 

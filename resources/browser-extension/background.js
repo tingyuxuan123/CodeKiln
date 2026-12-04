@@ -1,14 +1,12 @@
 // CodeKiln's browser extension: lets CodeKiln's agents use the tabs shared
 // with them, those of the "CodeKiln" tab group (theirs, and any the user
-// puts there or shares with the toolbar button). CodeKiln is reached over a
-// loopback WebSocket the desktop app serves (src/main/services/
-// externalBrowserBridge.ts), paired once with a token the user pastes on
-// the options page.
+// puts there or shares with the toolbar button). Chrome starts CodeKiln's
+// registered Native Messaging host. The host can wait for the desktop app
+// without closing Chrome's port or asking the user for a pairing code.
 //
 // CodeKiln asks {id, method, params} and is answered {id, result} or
 // {id, error}; what happens is told as {type: "event", event, ...}. The
-// first frame this side sends is {type: "auth", token}; the app answers
-// {type: "bridge", connected: true} once it accepts it.
+// host reports the desktop app's state as {type: "bridge", connected}.
 //
 // Kept thin, so that CodeKiln grows without it: what an agent does in a page
 // is CodeKiln's, through the DevTools protocol passed on as it is (cdp, with
@@ -19,11 +17,7 @@
 // new method here is said in CAPABILITIES; BRIDGE goes up only for a change
 // an older CodeKiln would get wrong.
 
-// The loopback ports the app may be serving on, lowest first: it binds the
-// first free one of the same range.
-const PORTS = [45871, 45872, 45873, 45874, 45875];
-// Where the pairing token lives, written there once by the options page.
-const TOKEN_KEY = 'pairingToken';
+const HOST = 'com.j3n5en.codekiln.browser';
 const GROUP = 'CodeKiln';
 const PROTOCOL = '1.3';
 // What CodeKiln and this extension say to each other: one more with each
@@ -32,13 +26,13 @@ const BRIDGE = 1;
 // What CodeKiln may ask of this version, beyond BRIDGE 1's first methods
 // (tabs.*, cdp, detach, watch): told in the hello.
 const CAPABILITIES = ['cdp.session', 'call', 'subscribe', 'configure'];
-// What the toolbar button opens while CodeKiln is not there to connect to:
-// the page where the user pairs this extension.
-const HELP = chrome.runtime.getURL('options.html');
+const HELP = chrome.runtime.getURL('help.html');
 
 let port = null;
-let connected = false; // To CodeKiln, not just its socket.
-let paired = false; // The user has pasted a pairing token.
+let connected = false; // To CodeKiln, not just its native host.
+let generation = 0;
+let retryTimer;
+let retryDelay = 500;
 const attached = new Set(); // Tabs the debugger is attached to.
 let watching = null; // The tab CodeKiln watches the user in, recording.
 // How CodeKiln wants it (configure), as long as it is connected.
@@ -48,122 +42,41 @@ const subscribed = new Set(); // The browser's events CodeKiln is told of.
 
 // --- The connection.
 
-// The token the user pasted on the options page: without it CodeKiln cannot
-// tell this extension from anything else on the machine.
-async function pairingToken() {
-  try {
-    const stored = await chrome.storage.local.get(TOKEN_KEY);
-    const token = stored?.[TOKEN_KEY];
-    return typeof token === 'string' && token ? token : null;
-  } catch (error) {
-    return null;
-  }
+function reconnect() {
+  if (retryTimer) return;
+  retryTimer = setTimeout(() => {
+    retryTimer = undefined;
+    connect();
+  }, retryDelay);
+  retryDelay = Math.min(8000, retryDelay * 2);
 }
 
-// What is left of a socket once it carries CodeKiln's messages: the same
-// send() the native host port had, so nothing below this line changed.
-function wrap(socket) {
-  socket.onmessage = (message) => {
-    let parsed;
-    try {
-      parsed = JSON.parse(message.data);
-    } catch (error) {
-      return; // Not CodeKiln's framing: drop it.
-    }
-    received(parsed);
-  };
-  socket.onclose = () => {
-    port = null;
-    setConnected(false);
-    // The alarm at the bottom tries again; a running app reconnects sooner.
-  };
-  socket.onerror = () => {
-    // onclose follows.
-  };
-  return {
-    postMessage: (message) => {
-      if (socket.readyState !== WebSocket.OPEN) return;
-      try {
-        socket.send(JSON.stringify(message));
-      } catch (error) {
-        // Gone: onclose says so.
-      }
-    },
-  };
-}
-
-// One port, one token, one short wait: the app answers the auth frame with
-// {type: "bridge", connected: true} once it accepts it. Anything else on
-// this range is not CodeKiln, and the next port is tried.
-function probe(portNumber, token) {
-  return new Promise((resolve) => {
-    let settled = false;
-    const socket = new WebSocket(`ws://127.0.0.1:${portNumber}/`);
-    const finish = (accepted) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      if (accepted) {
-        adopt(socket);
-        resolve(true);
-        return;
-      }
-      try {
-        socket.close();
-      } catch (error) {
-        // Already gone.
-      }
-      resolve(false);
-    };
-    const timer = setTimeout(() => finish(false), 800);
-    socket.onopen = () => {
-      try {
-        socket.send(JSON.stringify({ type: 'auth', token }));
-      } catch (error) {
-        finish(false);
-      }
-    };
-    socket.onmessage = (message) => {
-      let parsed;
-      try {
-        parsed = JSON.parse(message.data);
-      } catch (error) {
-        finish(false);
-        return;
-      }
-      finish(parsed?.type === 'bridge' && parsed.connected === true);
-    };
-    socket.onerror = () => finish(false);
-    socket.onclose = () => finish(false);
-  });
-}
-
-// The accepted socket becomes the port: what received() is told, and what
-// send() writes to, is unchanged from the native host days.
-function adopt(socket) {
-  port = wrap(socket);
-  setConnected(true);
-}
-
-async function connect() {
+function connect() {
   if (port) return;
-  const token = await pairingToken();
-  paired = Boolean(token);
-  if (!token) {
-    // Not paired yet: the badge says so, and the options page pairs it.
-    connected = false;
-    showState();
+  let next;
+  try {
+    next = chrome.runtime.connectNative(HOST);
+  } catch (error) {
+    reconnect();
     return;
   }
-  for (const portNumber of PORTS) {
-    if (await probe(portNumber, token)) return;
-  }
-  showState();
+  port = next;
+  next.onMessage.addListener((message) => {
+    if (port === next) void received(message);
+  });
+  next.onDisconnect.addListener(() => {
+    void chrome.runtime.lastError; // Chrome reports a missing host here, not as a thrown error.
+    if (port !== next) return;
+    port = null;
+    setConnected(false);
+    reconnect();
+  });
 }
 
 function setConnected(value) {
   if (connected === value) return;
   connected = value;
+  generation += 1;
   // CodeKiln gone: nothing watches any more, and the next one says again
   // what it wants.
   if (!value) {
@@ -172,10 +85,13 @@ function setConnected(value) {
     subscribed.clear();
   }
   showState();
-  if (value) hello();
+  if (value) {
+    retryDelay = 500;
+    void hello(generation);
+  }
 }
 
-async function hello() {
+async function hello(current) {
   // Whether the user let it reach file:// pages and local files (to open an
   // HTML file, to choose files for a page's input): "Allow access to file
   // URLs", off till they turn it on, the extension reloaded when they do.
@@ -185,7 +101,7 @@ async function hello() {
   // The engine, which tells a browser that borrows another's name (Cent
   // Browser says Google Chrome): its version is what differs.
   const version = await chromiumVersion();
-  if (!connected) return;
+  if (!connected || current !== generation) return;
   send({
     type: 'hello',
     protocol: BRIDGE,
@@ -214,20 +130,12 @@ async function chromiumVersion() {
 function showState() {
   chrome.action.setBadgeBackgroundColor({ color: '#c0392b' });
   chrome.action.setBadgeText({ text: watching !== null ? 'REC' : connected ? '' : '!' });
-  chrome.action.setTitle({
-    title:
-      watching !== null
-        ? 'CodeKiln is watching: click when you are done'
-        : connected
-          ? 'CodeKiln: connected'
-          : paired
-            ? 'CodeKiln: not running'
-            : 'CodeKiln: not paired — click to paste your pairing token',
-  });
+  const state = watching !== null ? 'watching' : connected ? 'connected' : 'disconnected';
+  chrome.action.setTitle({ title: chrome.i18n.getMessage(state) });
 }
 
 // Whether CodeKiln is connected, given a moment to: a worker just woken has
-// its socket to open, which the running app then accepts.
+// its native host to find the running app.
 async function connection() {
   for (let waited = 0; !connected && port && waited < 1500; waited += 100) {
     await new Promise((resolve) => setTimeout(resolve, 100));
@@ -246,7 +154,7 @@ function send(message) {
   try {
     port.postMessage(message);
   } catch (error) {
-    // Gone: the socket's close handler says so.
+    // Gone: the native port's disconnect handler says so.
   }
 }
 
@@ -259,12 +167,13 @@ async function received(message) {
     setConnected(message.connected === true);
     return;
   }
-  if (message.id === undefined) return;
+  if (!connected || message.id === undefined) return;
+  const current = generation;
   try {
     const result = await handle(message.method, message.params ?? {});
-    send({ id: message.id, result: result ?? null });
+    if (connected && generation === current) send({ id: message.id, result: result ?? null });
   } catch (error) {
-    send({ id: message.id, error: String(error?.message ?? error) });
+    if (connected && generation === current) send({ id: message.id, error: String(error?.message ?? error) });
   }
 }
 
@@ -653,13 +562,14 @@ chrome.tabs.onRemoved.addListener((tabId) => {
 });
 
 // --- Kept connected: at start, and now and then while CodeKiln is away.
-// The app may start after the browser, or restart under it; the alarm brings
-// this worker back to try again, and a live socket keeps it awake.
+// The native host lasts while Chrome's port is open and can reconnect when
+// the desktop app restarts. The alarm recovers if the host is not installed yet.
 
-chrome.action.setBadgeText({ text: '!' });
-chrome.action.setBadgeBackgroundColor({ color: '#c0392b' });
+showState();
 chrome.runtime.onStartup.addListener(connect);
 chrome.runtime.onInstalled.addListener(connect);
 chrome.alarms.create('connect', { periodInMinutes: 1 });
-chrome.alarms.onAlarm.addListener(connect);
+chrome.alarms.onAlarm.addListener((alarm) => {
+  if (alarm.name === 'connect') connect();
+});
 connect();

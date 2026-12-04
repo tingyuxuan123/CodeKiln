@@ -1,7 +1,7 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
-import { buildTimeline, type TimelineItem } from '@/stores/sessions/timeline';
+import { buildTimeline, foldTimeline, type TimelineItem } from '@/stores/sessions/timeline';
 import { TimelineRow } from './TimelineRow';
 
 vi.mock('@/i18n', () => ({
@@ -46,6 +46,51 @@ function row(
 const render = (item: TimelineItem) => renderToStaticMarkup(createElement(TimelineRow, { item }));
 
 describe('browser steps are not debugging output', () => {
+  it('a collapsed group names the browser only when every call receipt agrees', () => {
+    const group = (outputs: string[]) => {
+      const calls = outputs.map((_, i) => ({
+        type: 'toolCall' as const,
+        id: `g${i}`,
+        name: 'browser_click',
+        arguments: { ref: 'e1' },
+      }));
+      const results = outputs.map((text, i) => ({
+        role: 'toolResult' as const,
+        toolName: 'browser_click',
+        toolCallId: `g${i}`,
+        isError: false,
+        content: [{ type: 'text' as const, text }],
+      }));
+      const rows = buildTimeline([{ role: 'assistant', content: calls }, ...results], false);
+      return foldTimeline(rows, false, new Set())[0];
+    };
+    const external = render(
+      group(['{"browserTarget":"external"}', '{"browserTarget":"external"}'])
+    );
+    expect(external).toContain('Used browser 2 times');
+    expect(external).toContain('Your browser');
+    const mixed = render(group(['{"browserTarget":"external"}', '{"browserTarget":"builtin"}']));
+    expect(mixed).toContain('Used browser 2 times');
+    expect(mixed).not.toContain('Your browser');
+    expect(mixed).not.toContain('Built-in browser');
+  });
+
+  it('names the browser from the receipt and stays silent when there is none', () => {
+    const external = render(
+      row('browser_click', { ref: 'e1' }, JSON.stringify({ browserTarget: 'external' }))
+    );
+    expect(external).toContain('Your browser');
+    expect(external).not.toContain('Built-in browser');
+    const builtin = render(
+      row('browser_click', { ref: 'e1' }, JSON.stringify({ browserTarget: 'builtin' }))
+    );
+    expect(builtin).toContain('Built-in browser');
+    expect(builtin).not.toContain('Your browser');
+    const legacy = render(row('browser_click', { ref: 'e1' }, '{"tabId":"tab-1"}'));
+    expect(legacy).not.toContain('Your browser');
+    expect(legacy).not.toContain('Built-in browser');
+  });
+
   it('marks interrupted batch outcomes as unknown, never as unexecuted without evidence', () => {
     const html = render(
       row(

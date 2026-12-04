@@ -16,8 +16,7 @@ export function externalBrowserUnavailableReason(state: {
   connected: boolean;
 }): string | null {
   if (!state.bridgeRunning) return 'The external browser bridge is not running. Restart CodeKiln.';
-  if (!state.connected)
-    return 'No browser is connected to CodeKiln. Install the extension, paste the pairing token, and keep the browser open.';
+  if (!state.connected) return 'No browser is connected to CodeKiln.';
   return null;
 }
 

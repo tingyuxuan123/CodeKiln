@@ -13,10 +13,11 @@ describe('externalBrowserUnavailableReason', () => {
     );
   });
 
-  it('refuses when no browser is paired, instead of falling back to the built-in one', () => {
-    expect(externalBrowserUnavailableReason({ bridgeRunning: true, connected: false })).toMatch(
-      /pairing token/
-    );
+  it('refuses when no browser is connected, instead of falling back to the built-in one', () => {
+    const reason = externalBrowserUnavailableReason({ bridgeRunning: true, connected: false });
+    expect(reason).toMatch(/No browser is connected/);
+    // 连接由扩展自己建立：不再让用户手工粘贴配对令牌。
+    expect(reason).not.toMatch(/pairing token|paste/i);
   });
 });
 

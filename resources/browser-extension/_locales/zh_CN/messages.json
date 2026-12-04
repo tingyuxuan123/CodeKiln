@@ -1,4 +1,10 @@
 {
   "name": { "message": "CodeKiln" },
-  "description": { "message": "让 CodeKiln 的 agent 使用你共享给它的标签页：打开、阅读、点击和输入，全程在你眼前。" }
+  "description": { "message": "让 CodeKiln 助手使用你共享给它的标签页：打开、阅读、点击和输入，全程可见。" },
+  "watching": { "message": "CodeKiln 正在观察：完成后点击停止" },
+  "connected": { "message": "CodeKiln：已连接" },
+  "disconnected": { "message": "CodeKiln：未连接，点击查看帮助" },
+  "helpHeading": { "message": "连接到 CodeKiln" },
+  "helpStart": { "message": "打开或重启已安装的最新版 CodeKiln，并保持浏览器打开。扩展会自动连接，不需要配对。" },
+  "helpShare": { "message": "连接后，点击工具栏上的 CodeKiln 扩展图标即可共享当前标签页。CodeKiln 只操作 CodeKiln 标签组中的页面。" }
 }

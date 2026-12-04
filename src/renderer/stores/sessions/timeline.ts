@@ -1,4 +1,5 @@
 import type { ApprovalReviewRecord } from '@shared/approvalReviewRecord';
+import type { BrowserTarget } from '@shared/browser/target';
 import type { PluginArtifactInfo } from '@shared/extensionPlugins/protocol';
 import { generatedImageFromOutput, isImageToolName } from '@shared/imageGeneration';
 import { IMAGE_EXTENSIONS, mediaExtension } from '@shared/localImage';
@@ -150,7 +151,14 @@ export type TimelineItem =
       exploring: boolean;
       /** 连续命令组（对齐 ZCode「终端 · N 个命令」）；探索组缺省 */
       terminal?: boolean;
-      browser?: { count: number; thinkingMs: number | null; failed: number; warnings: number };
+      browser?: {
+        count: number;
+        thinkingMs: number | null;
+        failed: number;
+        warnings: number;
+        /** 组内每条回执都指向同一个浏览器时才填；有分歧或缺回执就不写。 */
+        target?: BrowserTarget;
+      };
       /** 回合工作日志：本轮最终答案之前的全部过程行（思考 / 工具 / 中间叙述）；普通工具组缺省 */
       worklog?: {
         status: WorklogStatus;
@@ -1924,6 +1932,12 @@ function foldBrowserSegments(
       );
       const known = thoughts.filter((row) => row.durationMs !== null);
       const key = `browser-${first.key}`;
+      // 组头只在每条回执都指向同一浏览器时署名；混用或缺回执时不代表组内实际执行。
+      const targets = tools.map((row) => row.browser?.target);
+      const target =
+        targets.length && targets[0] && targets.every((value) => value === targets[0])
+          ? targets[0]
+          : undefined;
       result.push({
         kind: 'tool-group',
         key,
@@ -1935,6 +1949,7 @@ function foldBrowserSegments(
           tools.some((row) => row.state === 'running' || row.state === 'reviewing'),
         browser: {
           count,
+          ...(target ? { target } : {}),
           thinkingMs: known.length
             ? known.reduce((sum, row) => sum + Math.max(0, row.durationMs ?? 0), 0)
             : null,

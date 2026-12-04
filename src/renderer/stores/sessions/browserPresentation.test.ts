@@ -139,4 +139,38 @@ describe('browser step presentation', () => {
     expect(JSON.stringify(view)).not.toMatch(/password|secret|private/);
     expect(browserPresentation('read', {}, '', 'ok')).toBeUndefined();
   });
+
+  it('shows which browser ran the action only when the result receipt says so', () => {
+    expect(
+      browserPresentation('browser_click', { ref: 'e1' }, '{"browserTarget":"external"}', 'ok')
+        ?.target
+    ).toBe('external');
+    expect(
+      browserPresentation('browser_click', { ref: 'e1' }, '{"browserTarget":"builtin"}', 'ok')
+        ?.target
+    ).toBe('builtin');
+    // 旧记录没有回执：不猜内置，也不看模型的描述。
+    expect(
+      browserPresentation('browser_click', { ref: 'e1' }, '{"tabId":"tab-1"}', 'ok')?.target
+    ).toBeUndefined();
+    expect(
+      browserPresentation(
+        'browser_click',
+        { ref: 'e1', description: 'in your browser' },
+        '{"browserTarget":"chrome"}',
+        'ok'
+      )?.target
+    ).toBeUndefined();
+  });
+
+  it('carries the receipt target through a stopped batch', () => {
+    const view = browserPresentation(
+      'browser_act',
+      { steps: [{ action: 'click', target: 'Start' }] },
+      '{"kind":"browser_act_interrupted","completed":0,"step":{"ordinal":1,"delivery":"possibly-dispatched"},"error":"Browser action aborted","browserTarget":"external"}',
+      'error'
+    );
+    expect(view?.target).toBe('external');
+    expect(view?.steps.map((step) => step.status)).toEqual(['unknown']);
+  });
 });

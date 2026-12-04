@@ -1,4 +1,8 @@
-import type { BrowserTarget, ExternalBrowserUiState } from '@shared/browser/target';
+import type {
+  BrowserTarget,
+  ExternalBrowserChange,
+  ExternalBrowserUiState,
+} from '@shared/browser/target';
 import type {
   BtwAbortRequest,
   BtwDisposeRequest,
@@ -1385,8 +1389,10 @@ const electronAPI = {
       target: BrowserTarget
     ): Promise<ExternalBrowserUiState | null> =>
       ipcRenderer.invoke(IPC_CHANNELS.BROWSER_EXTERNAL_SET_TARGET, conversationId, target),
-    onExternalChanged: (callback: (event: { connected: boolean }) => void): (() => void) => {
-      const listener = (_: unknown, event: { connected: boolean }) => callback(event);
+    showExternalExtension: (): Promise<boolean> =>
+      ipcRenderer.invoke(IPC_CHANNELS.BROWSER_EXTERNAL_SHOW_EXTENSION),
+    onExternalChanged: (callback: (event: ExternalBrowserChange) => void): (() => void) => {
+      const listener = (_: unknown, event: ExternalBrowserChange) => callback(event);
       ipcRenderer.on(IPC_CHANNELS.BROWSER_EXTERNAL_CHANGED, listener);
       return () => ipcRenderer.removeListener(IPC_CHANNELS.BROWSER_EXTERNAL_CHANGED, listener);
     },

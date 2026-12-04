@@ -29,8 +29,8 @@ export function createBrowserTargetTool(
       'Choose which browser the browser_* tools drive for this conversation. Defaults to the ' +
       'built-in browser (CodeKiln owns it; it has its own sign-ins). Switch to "external" ONLY ' +
       'when the user asked for their own browser — it raises what the agent can reach, so the ' +
-      'user is asked to confirm. It fails when no browser is paired with CodeKiln; never retry ' +
-      'silently, tell the user what is missing. Once switched, the choice holds for this ' +
+      'user is asked to confirm. It fails when the user’s browser is not connected yet; never ' +
+      'retry silently, tell the user what is missing. Once switched, the choice holds for this ' +
       'conversation; switch back with "builtin" when the user is done.',
     promptSnippet:
       "browser_target: pick built-in vs the user's own browser for browser_* tools — propose " +

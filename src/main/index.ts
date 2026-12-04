@@ -116,7 +116,7 @@ if (!gotTheLock) {
     });
 
     registerIpcHandlers();
-    // 用户自己浏览器的扩展通道：只绑 loopback，配对后才会被使用。
+    // 用户自己浏览器：打包版注册 Chrome 原生宿主，扩展安装后自动连接。
     startExternalBrowserBridge();
     if (app.isPackaged) app.setAsDefaultProtocolClient('codekiln');
     pluginInstallInbox.start((url) => {

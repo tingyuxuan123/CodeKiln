@@ -1,5 +1,7 @@
 import { parseBrowserActInterruption } from '@shared/browser/actionReceipt';
 import { BROWSER_ACT_WAIT_TEXT_REQUIRED } from '@shared/browser/actions';
+import type { BrowserTarget } from '@shared/browser/target';
+import { browserTargetOf } from '@shared/browser/targetReceipt';
 
 /** Display-only projection. Labels never authorize actions or rewrite the worker's history. */
 export interface BrowserLabel {
@@ -16,6 +18,8 @@ export interface BrowserToolView {
   label: BrowserLabel;
   steps: BrowserStepView[];
   count: number;
+  /** 回执里记录的实际执行目标；没有回执就不给，绝不按默认值猜。 */
+  target?: BrowserTarget;
   error?: string;
   invalidWaitStep?: number;
   warning?: string;
@@ -142,6 +146,8 @@ function stepLabel(
       return { key: 'Drag page control' };
     case 'lock':
       return { key: 'Keep browser open' };
+    case 'target':
+      return { key: 'Choose browser' };
     case 'act':
       return { key: 'Operate browser' };
     default:
@@ -159,6 +165,7 @@ export function browserPresentation(
   if (!name.startsWith('browser_')) return undefined;
   const args = record(raw) ? raw : {};
   const data = resultRecord(output);
+  const target = browserTargetOf(data);
   const action = name === 'browser_interact' ? String(args.action) : name.slice('browser_'.length);
   const label = stepLabel(action, args, refs);
   const rawSteps =
@@ -228,6 +235,7 @@ export function browserPresentation(
   return {
     label,
     steps,
+    ...(target ? { target } : {}),
     count: interrupted
       ? 1
       : rawSteps.length

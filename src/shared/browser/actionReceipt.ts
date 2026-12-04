@@ -1,4 +1,6 @@
 import { BROWSER_ACTION_MAX_STEPS } from './actions';
+import { type BrowserTarget, parseBrowserTarget } from './target';
+import { BROWSER_TARGET_FIELD } from './targetReceipt';
 
 export interface BrowserActInterruption {
   kind: 'browser_act_interrupted';
@@ -8,6 +10,8 @@ export interface BrowserActInterruption {
   error: string;
   tabId?: string;
   observation?: string;
+  /** 哪个浏览器执行了这一批；由 Main 的分派回执写入，缺省表示没有回执。 */
+  browserTarget?: BrowserTarget;
 }
 
 const record = (value: unknown): value is Record<string, unknown> =>
@@ -19,6 +23,7 @@ export function parseBrowserActInterruption(
 ): BrowserActInterruption | undefined {
   if (!record(value) || value.kind !== 'browser_act_interrupted') return undefined;
   const { completed, step, error, tabId, observation } = value;
+  const browserTarget = parseBrowserTarget(value[BROWSER_TARGET_FIELD]) ?? undefined;
   if (
     typeof completed !== 'number' ||
     !Number.isSafeInteger(completed) ||
@@ -45,5 +50,6 @@ export function parseBrowserActInterruption(
     error,
     ...(tabId !== undefined ? { tabId } : {}),
     ...(observation !== undefined ? { observation } : {}),
+    ...(browserTarget ? { browserTarget } : {}),
   };
 }

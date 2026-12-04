@@ -1,27 +1,24 @@
 {
   "manifest_version": 3,
   "name": "__MSG_name__",
-  "version": "0.1.0",
+  "version": "0.2.0",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAxy6cjPZGi1TFuTbxSNSNy/s16llN9+Tnyswr+guVWeE5BEEmKMivyrdEU5PKal9DryTog29pwgyWNXm+auKxjrZlXjNY5wrD3EPi08LbxG5TACMXTkpO8HlTFRMXxVdNvNUuWC2Hs8t+HwOz5UDqs86H/XCRTuHJBDDxojFLPWAfRaHsvR2WLygYAnLKJ58q5cSrHD4bQvCbem8Tp0HohlaXeaJO+bNNcbvsEW8IWVlIjNxL1WalPKBRLuAuLaY9beyMs80JE0UEfgnP3HN++wqAVEkXFOKUFPzAeG16rlekvUrPb9xa0OtHZq/1hDko6AkAdjl69bNLjy+2Na5dbwIDAQAB",
   "description": "__MSG_description__",
   "default_locale": "en",
   "minimum_chrome_version": "125",
   "background": {
     "service_worker": "background.js"
   },
-  "options_ui": {
-    "page": "options.html",
-    "open_in_tab": true
-  },
   "permissions": [
+    "nativeMessaging",
     "debugger",
     "activeTab",
     "tabs",
     "tabGroups",
-    "alarms",
-    "storage"
+    "alarms"
   ],
   "action": {
-    "default_title": "BaoCode",
+    "default_title": "__MSG_name__",
     "default_icon": {
       "16": "icons/icon-16.png",
       "32": "icons/icon-32.png"

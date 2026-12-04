@@ -421,6 +421,7 @@ export const IPC_CHANNELS = {
   /** renderer → main:本会话用哪个浏览器（内置 / 用户自己的） */
   BROWSER_EXTERNAL_STATE: 'browser:external-state',
   BROWSER_EXTERNAL_SET_TARGET: 'browser:external-set-target',
+  BROWSER_EXTERNAL_SHOW_EXTENSION: 'browser:external-show-extension',
   /** main → renderer:外置浏览器连接状态或选择变了 */
   BROWSER_EXTERNAL_CHANGED: 'browser:external-changed',
   BROWSER_CLOSE_TAB: 'browser:close-tab',

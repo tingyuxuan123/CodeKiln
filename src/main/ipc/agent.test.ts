@@ -49,6 +49,10 @@ const mocks = vi.hoisted(() => ({
   designHook: vi.fn(),
   designSettingsListener: undefined as undefined | (() => void),
   browserInvoke: vi.fn(),
+  browserTargetsRegistry:
+    null as unknown as import('../services/browserTargets').BrowserTargetRegistry,
+  externalHostAvailable: false,
+  externalHostInvoke: vi.fn(),
   browserSessionEnabled: vi.fn(() => true),
   sessionApprovalMode: vi.fn<() => 'full' | 'supervised' | undefined>(() => undefined),
   setSessionApprovalMode: vi.fn(() => ({ ok: true })),
@@ -220,6 +224,30 @@ vi.mock('../services/browserHost', () => ({
     closeForSession: vi.fn(async () => {}),
   },
 }));
+// 外置浏览器的传输层不属于这个测试：只保留会话选择与可用性，路由事实由 dispatch 负责。
+vi.mock('../services/externalBrowser', async () => {
+  const { BrowserTargetRegistry } = await vi.importActual<
+    typeof import('../services/browserTargets')
+  >('../services/browserTargets');
+  const browserTargets = new BrowserTargetRegistry();
+  mocks.browserTargetsRegistry = browserTargets;
+  return {
+    browserTargets,
+    externalBrowserHost: () =>
+      mocks.externalHostAvailable ? { invoke: mocks.externalHostInvoke } : null,
+    externalBrowserState: (sessionId: string) => ({
+      target: browserTargets.get(sessionId),
+      connected: mocks.externalHostAvailable,
+      browser: null,
+      engine: null,
+      unavailableReason: null,
+    }),
+    setBrowserTarget: (sessionId: string, target: 'builtin' | 'external') => {
+      browserTargets.set(sessionId, target);
+      return browserTargets.get(sessionId);
+    },
+  };
+});
 vi.mock('../services/computerHost', () => ({
   computerHost: {
     invoke: mocks.computerInvoke,
@@ -1554,6 +1582,43 @@ describe('agent IPC 标题总结：回退链全部可解析候选一次性下发
       mocks.browserInvoke.mockReset().mockResolvedValue({ ok: true });
       mocks.sendBrowserResult.mockReset();
       mocks.browserCancellationListener?.(parent, 'resume');
+      mocks.browserTargetsRegistry.clear(parent.sessionId);
+      mocks.externalHostAvailable = false;
+      mocks.externalHostInvoke.mockReset();
+    });
+    it('回执带上实际执行请求的内置浏览器，模型与时间线据此判断', async () => {
+      mocks.browserInvoke.mockResolvedValue({ tabId: 'tab-1' });
+      invoke('builtin-receipt');
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(mocks.sendBrowserResult).toHaveBeenCalledWith(parent, 'builtin-receipt', {
+        ok: true,
+        result: { tabId: 'tab-1', browserTarget: 'builtin' },
+      });
+    });
+    it('选了外置而没连上时不回退内置，也不冒充内置执行', async () => {
+      mocks.browserTargetsRegistry.set(parent.sessionId, 'external');
+      invoke('external-missing');
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(mocks.browserInvoke).not.toHaveBeenCalled();
+      expect(mocks.sendBrowserResult).toHaveBeenCalledWith(parent, 'external-missing', {
+        ok: false,
+        error: expect.stringMatching(/external browser/i),
+      });
+    });
+    it('外置连上时回执写外置，内置宿主一次都不碰', async () => {
+      mocks.browserTargetsRegistry.set(parent.sessionId, 'external');
+      mocks.externalHostAvailable = true;
+      mocks.externalHostInvoke.mockResolvedValue({ matched: 1 });
+      invoke('external-ready');
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(mocks.browserInvoke).not.toHaveBeenCalled();
+      expect(mocks.sendBrowserResult).toHaveBeenCalledWith(parent, 'external-ready', {
+        ok: true,
+        result: { matched: 1, browserTarget: 'external' },
+      });
     });
     it('旧 generation、结束会话及禁用 browser 均不执行宿主', () => {
       invoke('stale', {
@@ -1619,7 +1684,7 @@ describe('agent IPC 标题总结：回退链全部可解析候选一次性下发
         await Promise.resolve();
         expect(mocks.sendBrowserResult).toHaveBeenLastCalledWith(parent, requestId, {
           ok: true,
-          result: receipt,
+          result: { ...receipt, browserTarget: 'builtin' },
         });
       }
     );

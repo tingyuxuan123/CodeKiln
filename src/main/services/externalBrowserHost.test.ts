@@ -52,9 +52,28 @@ function fakeTransport(options: {
 const evaluated = (value: unknown) => ({ result: { type: 'object', value } });
 
 describe('ExternalBrowserHost', () => {
-  it('refuses to run without a paired browser instead of degrading to the built-in one', async () => {
+  it('does not continue an old operation on a replacement connection', async () => {
+    const oldTabs = Promise.withResolvers<unknown>();
+    const oldTransport: ExternalBridgeTransport = {
+      hello: () => null,
+      send: () => oldTabs.promise,
+    };
+    const next = fakeTransport({});
+    let transport = oldTransport;
+    const host = new ExternalBrowserHost(() => transport);
+    const oldOperation = expect(host.invoke('s1', 'snapshot', {})).rejects.toThrow(/disconnected/);
+    transport = next;
+    host.reset();
+    oldTabs.resolve([SHARED_TAB]);
+    await oldOperation;
+    expect(next.calls).toEqual([]);
+  });
+
+  it('refuses to run without a connected browser instead of asking for manual pairing', async () => {
     const host = new ExternalBrowserHost(() => null);
-    await expect(host.invoke('s1', 'snapshot', {})).rejects.toThrow(/pairing token/i);
+    await expect(host.invoke('s1', 'snapshot', {})).rejects.toThrow(
+      'No browser is connected to CodeKiln.'
+    );
   });
 
   it('refuses cdp on the user browser', async () => {

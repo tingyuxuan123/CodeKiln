@@ -1,3 +1,4 @@
+import type { BrowserTarget } from '@shared/browser/target';
 import { Globe } from 'lucide-react';
 import { type TFunction, useI18n } from '@/i18n';
 import { cn } from '@/lib/utils';
@@ -11,6 +12,10 @@ const labelText = (label: BrowserLabel, t: TFunction) =>
   label.text ??
   t(label.key ?? 'Operate browser', label.target ? { target: label.target } : undefined);
 
+/** 回执说了哪个浏览器就说哪个；没有回执时什么也不说。 */
+const targetText = (target: BrowserTarget | undefined, t: TFunction) =>
+  target === 'external' ? t('Your browser') : target === 'builtin' ? t('Built-in browser') : null;
+
 /** Deliberately no JSON/argument/output card. Full technical results remain in authoritative history. */
 export function BrowserActivityRow({
   item,
@@ -20,6 +25,7 @@ export function BrowserActivityRow({
   view: BrowserToolView;
 }) {
   const { t } = useI18n();
+  const target = targetText(view.target, t);
   const busy = item.state === 'running' || item.state === 'reviewing';
   const failed = item.state === 'error';
   const labels = view.steps.length
@@ -41,7 +47,7 @@ export function BrowserActivityRow({
       data-tool-nested={item.nested ? '' : undefined}
       className="min-w-0 space-y-1.5"
     >
-      {labels.map((step) => {
+      {labels.map((step, index) => {
         const label = labelText(step.label, t);
         return (
           <div
@@ -59,6 +65,11 @@ export function BrowserActivityRow({
             >
               {label}
             </span>
+            {index === 0 && target && (
+              <span className="shrink-0 text-xs opacity-70" data-browser-target={view.target}>
+                {target}
+              </span>
+            )}
             {step.status === 'failed' && <span className="shrink-0 text-xs">{t('Failed')}</span>}
             {failed && step.status === 'completed' && (
               <span className="shrink-0 text-xs">{t('Completed')}</span>
@@ -84,7 +95,7 @@ export function BrowserActivityRow({
             ? t('Step {{step}} is missing the text to wait for. No steps were executed.', {
                 step: view.invalidWaitStep,
               })
-            : view.error || t('Browser action did not finish.')}
+            : t(view.error || 'Browser action did not finish.')}
         </div>
       )}
       {view.warning && (
@@ -109,6 +120,7 @@ export function BrowserActivityHead({
 }) {
   const { t } = useI18n();
   const browser = item.browser!;
+  const target = targetText(browser.target, t);
   return (
     <div data-browser-group="">
       <ToolSummaryRow
@@ -124,6 +136,13 @@ export function BrowserActivityHead({
           ) : undefined
         }
         separator
+        trailing={
+          target ? (
+            <span className="shrink-0 text-xs opacity-70" data-browser-target={browser.target}>
+              {target}
+            </span>
+          ) : undefined
+        }
         status={
           browser.failed > 0 || browser.warnings > 0 ? (
             <>
