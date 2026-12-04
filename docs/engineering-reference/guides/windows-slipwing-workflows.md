@@ -65,6 +65,8 @@ await desktop.sequence(window, [{ click: '字段' }, { type: ['字段', '文字'
 
 watch/record 使用官方 natural 节奏，不启用随机错字；record 给原生驱动设置 `AGENT_DESKTOP_POINTER=off`，保留原光标。CodeKiln 的接管横幅和 Esc/用户接管保护不撤掉。
 
+Windows 的物理活动现在由排除 agent 标记的 hooks 判断，不再由包含注入事件的 `GetLastInputInfo` 取消整轮。鼠标活动暂停并等待 3 秒空闲；若切换窗口，不自动抢回前台。键入中断只在双重独立回读能证明缺失后缀、且最后投递时没有用户键盘编辑的条件下续写；无法证明就停手核对，不覆盖/重发。Esc 是整轮取消。根因、测试及实际验收限制见 [Windows 误报接管](../big-question/windows-slipwing-false-takeover.md)。
+
 `log`、`expect`、`sleep`、原来的 `assert` / `wait` 均可用。高级动作的步骤与未确认告警出现在工具返回文本中。`ok`、变化像素或函数正常返回均不能代替实际效果核验；未确认输入不得自动重发。
 
 ## 所属层与安全契约

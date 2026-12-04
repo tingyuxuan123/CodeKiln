@@ -11,6 +11,8 @@ export interface WorkflowNativeOptions {
   input?: string;
   timeout?: number;
   signal?: AbortSignal;
+  /** Trusted bridge-only marker, never taken from model arguments. */
+  resumeTyping?: boolean;
 }
 export interface SlipwingWorkflowOptions {
   mode: ComputerMode;
@@ -72,6 +74,7 @@ export function createSlipwingWorkflow(
       const steps: string[] = [],
         warnings: string[] = [];
       let notes: string[] = [];
+      let resumingTyping = false;
       const owner = ['apps', 'launch'].includes(method) ? undefined : String(args[0]);
       const refs = new Map<string, { window: string; name: string }>();
       const pictures = new Map<string, unknown[]>();
@@ -159,7 +162,12 @@ export function createSlipwingWorkflow(
             for (const hit of at) refuseFinal(record(hit).text);
           }
         }
-        const result = await options.call(argv, nativeOptions);
+        const result = await options.call(
+          argv,
+          resumingTyping && command === 'type'
+            ? { ...nativeOptions, resumeTyping: true }
+            : nativeOptions
+        );
         if (command === 'snapshot') {
           const data = record(result),
             id = flag(argv, '--window-id');
@@ -283,6 +291,7 @@ export function createSlipwingWorkflow(
                 );
               if (remaining === '') return { value: true, steps, warnings };
               before = after;
+              resumingTyping = true;
               current = [args[0], args[1], remaining, { ...record(current[3]), at: 'end' }];
             } else {
               // Only a native not-delivered/safe receipt permits retry, after a fresh observation.

@@ -98,7 +98,12 @@ export interface SlipwingInput {
   wait(signal: AbortSignal): Promise<void>;
   hasActivity(): boolean;
   hasKeyboardActivity(): boolean;
-  run<T>(args: string[], signal: AbortSignal, use: (signal: AbortSignal) => Promise<T>): Promise<T>;
+  run<T>(
+    args: string[],
+    signal: AbortSignal,
+    use: (signal: AbortSignal) => Promise<T>,
+    options?: { rejectKeyboardActivity?: boolean }
+  ): Promise<T>;
   close(): Promise<void>;
 }
 
@@ -160,9 +165,15 @@ export class SlipwingInputSession implements SlipwingInput {
   async run<T>(
     args: string[],
     signal: AbortSignal,
-    use: (signal: AbortSignal) => Promise<T>
+    use: (signal: AbortSignal) => Promise<T>,
+    options: { rejectKeyboardActivity?: boolean } = {}
   ): Promise<T> {
     await this.wait(signal);
+    if (options.rejectKeyboardActivity && this.keyboardActivity)
+      throw new ComputerError(
+        'input-uncertain',
+        'Keyboard activity changed the input context; no automatic suffix was sent.'
+      );
     const started = this.version,
       action = new AbortController();
     const typing =

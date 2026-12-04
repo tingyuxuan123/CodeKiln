@@ -29,6 +29,7 @@
 | [device-drag-missing-release.md](device-drag-missing-release.md) | 移动设备面板滑到一半停住，松手后不按鼠标键也能拖动画面 |
 | [android-emulator-adb-unauthorized.md](android-emulator-adb-unauthorized.md) | Android 模拟器打开一直等；同一 AVD 同时显示为「关机」和 ADB 未授权 |
 | [windows-detached-powershell.md](windows-detached-powershell.md) | Windows 后台 PowerShell 返回 exit 0、无输出且命令未执行 |
+| [windows-slipwing-false-takeover.md](windows-slipwing-false-takeover.md) | Windows 真人模式把注入事件误报为人手接管、鼠标活动导致整轮退出 |
 | [windows-test-fixtures.md](windows-test-fixtures.md) | Windows 全量测试因链接权限、路径、换行及占用文件失败；O_NOFOLLOW 缺失漏读链接 |
 | [optimistic-echo-blocks-snapshot.md](optimistic-echo-blocks-snapshot.md) | 冷会话回来先发一句后，聊天区只剩这一句、计时器在走、工具卡不出现；worker 其实在正常干活 |
 | [enso-compact-token-limit-fallback.md](enso-compact-token-limit-fallback.md) | Smart Compact 开着仍报 Auto-compaction failed: Summarization failed: Input token limit exceeded |

@@ -7,6 +7,22 @@ import {
 } from './slipwingInput';
 
 describe('Slipwing 物理输入让路', () => {
+  it('自动续写在最后空闲等待后再次核验键盘活动，绝不恢复用户刚删除的字', async () => {
+    vi.useFakeTimers();
+    const s = new SlipwingInputSession({ quietMs: 10 });
+    s.physicalInput('mouse');
+    const use = vi.fn(async () => true);
+    const run = s
+      .run(['--headed', 'type'], new AbortController().signal, use, {
+        rejectKeyboardActivity: true,
+      })
+      .catch((error) => error);
+    await vi.advanceTimersByTimeAsync(5);
+    s.physicalInput('key');
+    await vi.advanceTimersByTimeAsync(10);
+    expect(await run).toMatchObject({ code: 'input-uncertain' });
+    expect(use).not.toHaveBeenCalled();
+  });
   it('保留人手键盘活动分类，不能把用户删字伪装成零投递', () => {
     const s = new SlipwingInputSession();
     s.physicalInput('mouse');

@@ -26,9 +26,24 @@ async function run(code: string, opts: { readOnly?: boolean; backend?: FakeDeskt
 
 describe('runComputerGuest', () => {
   it('物理监控可能在第一次前台投递前创建，提前取消也必须关闭它', async () => {
-    const endRun=vi.fn(async()=>{});
-    const backend=Object.assign(new FakeDesktopBackend(),{handlesPhysicalInput:true,endRun,desktopWorkflow:async()=>{throw new Error('cancelled before first input');}});
-    await expect(runComputerGuest({code:`await desktop.type('w1','Draft','text',{at:'end'})`,backend,session:createComputerGuestSession(),readOnly:false,timeoutMs:5000,mode:'record'})).rejects.toThrow(/cancelled/);
+    const endRun = vi.fn(async () => {});
+    const backend = Object.assign(new FakeDesktopBackend(), {
+      handlesPhysicalInput: true,
+      endRun,
+      desktopWorkflow: async () => {
+        throw new Error('cancelled before first input');
+      },
+    });
+    await expect(
+      runComputerGuest({
+        code: `await desktop.type('w1','Draft','text',{at:'end'})`,
+        backend,
+        session: createComputerGuestSession(),
+        readOnly: false,
+        timeoutMs: 5000,
+        mode: 'record',
+      })
+    ).rejects.toThrow(/cancelled/);
     expect(endRun).toHaveBeenCalledTimes(1);
   });
   it('Windows 官方风格的窗口字符串过滤不会返回其它窗口', async () => {

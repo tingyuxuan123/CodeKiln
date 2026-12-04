@@ -33,6 +33,59 @@ function fixture(mode: 'background' | 'record' = 'background', allowFinal = fals
   return { workflow, write, release, options: () => engineOptions };
 }
 describe('官方桌面引擎桥接', () => {
+  it('续写约束随原生type投递，不能只在异步回读之前检查', async () => {
+    const sent: unknown[] = [];
+    let value = '';
+    let first = true;
+    const workflow = createSlipwingWorkflow(
+      {
+        createDesktop: (o) => ({
+          release: async () => {},
+          desktop: {
+            value: async () => value,
+            type: async (_w, _t, text) => {
+              await o.call(['snapshot', '--window-id', 'w-1']);
+              const result = await o.call(['--headed', 'type', '@s1:e1', '--stdin'], {
+                input: String(text),
+              });
+              value = String(text);
+              return result;
+            },
+          },
+        }),
+        createPicture: vi.fn(),
+        finalWord: () => undefined,
+        words: [],
+        dir: 'owned',
+      },
+      {
+        mode: 'record',
+        allowFinal: false,
+        waitForInput: async () => {},
+        typingResumeSafe: async () => true,
+        call: async (args, options) => {
+          if (args[0] === 'snapshot')
+            return {
+              snapshot_id: 's1',
+              window: { id: 'w-1' },
+              tree: { ref_id: '@s1:e1', name: 'Draft' },
+            };
+          sent.push(options?.resumeTyping);
+          if (first) {
+            first = false;
+            value = 'wat';
+            throw Object.assign(new Error('pause'), {
+              code: 'INPUT_PAUSED',
+              disposition: { delivery: 'delivered_unverified', retry: 'unsafe' },
+            });
+          }
+          return true;
+        },
+      }
+    );
+    await workflow.invoke('type', ['w-1', 'Draft', 'watch-A', { at: 'end' }]);
+    expect(sent).toEqual([undefined, true]);
+  });
   it.each(['partial', 'complete', 'user-edit', 'escape', 'erased', 'keyboard'])(
     '物理活动暂停键入后独立回读再续写：%s',
     async (kind) => {

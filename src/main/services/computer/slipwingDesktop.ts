@@ -31,6 +31,7 @@ type CommandContext = {
   input?: string;
   timeoutMs?: number;
   mode?: ComputerMode;
+  resumeTyping?: boolean;
 };
 
 export interface SlipwingDriver {
@@ -227,6 +228,7 @@ export class SlipwingDesktopBackend implements DesktopBackend {
   private blocked?: ComputerError;
   private physical?: Promise<SlipwingInput>;
   private readonly fallbackSignal = new AbortController().signal;
+  private foregroundTarget?: Window;
 
   constructor(
     private readonly load: () => SlipwingDriver | undefined,
@@ -256,17 +258,38 @@ export class SlipwingDesktopBackend implements DesktopBackend {
       const signal = signals.length ? AbortSignal.any(signals) : this.fallbackSignal;
       // --headed is also the CLI permission gate for clipboard-set, which sends no HID input.
       const headed = args.includes('--headed') && !args.includes('clipboard-set');
+      const windowIndex = args.indexOf('--window-id');
+      const targetId = windowIndex >= 0 ? args[windowIndex + 1] : undefined;
+      const expected =
+        headed && targetId && WINDOW_ID.test(targetId)
+          ? await this.findWindow(targetId)
+          : this.foregroundTarget;
+      if (headed) await this.waitForInput(expected);
       const nativeArgs =
         headed && !args.some((a) => a === '--when-idle' || a.startsWith('--when-idle='))
           ? ['--when-idle', '600', ...args]
           : args;
-      const use = (actionSignal: AbortSignal) =>
-        this.driver().execute(nativeArgs, {
+      const use = async (actionSignal: AbortSignal) => {
+        if (headed) await this.waitForInput(expected);
+        actionSignal.throwIfAborted();
+        if (options.resumeTyping && (await this.inputSession()).hasKeyboardActivity())
+          throw new ComputerError(
+            'input-uncertain',
+            'Keyboard activity changed the input context; no automatic suffix was sent.'
+          );
+        const result = await this.driver().execute(nativeArgs, {
           ...options,
           mode: this.context?.mode,
           signal: actionSignal,
         });
-      return headed ? await (await this.inputSession()).run(args, signal, use) : await use(signal);
+        if (headed && expected && args.includes('focus-window')) this.foregroundTarget = expected;
+        return result;
+      };
+      return headed
+        ? await (await this.inputSession()).run(args, signal, use, {
+            rejectKeyboardActivity: options.resumeTyping,
+          })
+        : await use(signal);
     } catch (error) {
       if (error instanceof ComputerError && error.code === 'foreground-taken') this.blocked = error;
       throw error;
@@ -399,6 +422,7 @@ export class SlipwingDesktopBackend implements DesktopBackend {
               input: options?.input,
               timeoutMs: options?.timeout,
               signal: options?.signal,
+              resumeTyping: options?.resumeTyping,
             });
           };
           try {
