@@ -1,78 +1,40 @@
-version: 0.3.8
+version: 0.3.9
 files:
-  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.8/CodeKiln-0.3.8-arm64-mac.zip
-    sha512: TIUpjUjPrFyH8fcaUBX6nbVRiJCQZdkpgD8WlAjOHB9zokYNHoelVH38QF5VqMKQpqIb82pEclPis2udk7G58A==
-    size: 190014716
-  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.8/CodeKiln-0.3.8-arm64.dmg
-    sha512: eiCmzC5s9GVMD2+UQqSyn5MMeJghoa/6fcRrnDnF+rO+fFl6rAvQZyT3Lk9wb9NwnSFlVdokVaD/U1b9KIb8Sw==
-    size: 184299242
-path: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.8/CodeKiln-0.3.8-arm64-mac.zip
-sha512: TIUpjUjPrFyH8fcaUBX6nbVRiJCQZdkpgD8WlAjOHB9zokYNHoelVH38QF5VqMKQpqIb82pEclPis2udk7G58A==
-releaseDate: 2026-12-04T05:36:15.504Z
-releaseName: CodeKiln 0.3.8 — 个人测试
+  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.9/CodeKiln-0.3.9-arm64-mac.zip
+    sha512: 5mkkmpuwbhg2hOPsKtEOJ0klya5ljm6XAGivY3tiuUsDs3bhShJLjafV8F8T7f1NSVq0oYbiOu3QhXsNpXL56Q==
+    size: 191239744
+  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.9/CodeKiln-0.3.9-arm64.dmg
+    sha512: 7yhGhVVYmCxCFEtGN39vfGfeJ0VHspXWGdBBrIW29CqiZ7h+mrVevvx9PxdKXIdS+TUO/5qQBkl9j6XBriBsaQ==
+    size: 185525207
+path: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.9/CodeKiln-0.3.9-arm64-mac.zip
+sha512: 5mkkmpuwbhg2hOPsKtEOJ0klya5ljm6XAGivY3tiuUsDs3bhShJLjafV8F8T7f1NSVq0oYbiOu3QhXsNpXL56Q==
+releaseDate: 2026-12-04T06:53:39.235Z
+releaseName: CodeKiln 0.3.9 — 个人测试
 releaseNotes: >
-  # CodeKiln 0.3.8
+  # CodeKiln 0.3.9
 
 
-  ## 让 CodeKiln 用你自己的浏览器
+  ## 你的浏览器不再需要手动配对
 
 
-  - 会话输入框上方的工具行新增浏览器目标开关：默认仍是「内置浏览器」，可以切到「你自己的浏览器」，
-    用已经登录的 Chrome 打开内网站点，不再因为内置浏览器没有登录态而卡在登录页。
-  - 外置模式只操作 CodeKiln 标签组里的页面；组外标签、收藏夹和其它窗口不碰。切到外置属于提高权限，
-    只有你能在界面上拨，模型不能自己切过去。
-  - 首次使用需要装一次随包提供的扩展：应用资源里的 `browser-extension` 目录用「加载已解压的扩展程序」
-    装进浏览器，再把界面上的配对令牌粘到扩展选项页。
-  - 扩展没连上、令牌不对，或目标页面不在 CodeKiln 标签组里时，工具直接报错，不会静默退回内置浏览器
-    把操作发到别处。
-  - 扩展改编自 BaoCode 的 GPLv3 实现，随包附来源与许可说明。
+  - Chrome 扩展换用原生连接。加载一次随包扩展后，打开 CodeKiln 就会自动连接；不需要复制、粘贴或保存配对令牌。
+
+  - 已经装过旧扩展的用户，更新并打开 CodeKiln 后，从输入框的「你的浏览器」菜单点「显示扩展程序目录」，在 Chrome 的扩展程序页面移除旧
+  CodeKiln 扩展，再加载该目录里的新版扩展。
+
+  - 浏览器打开时，CodeKiln 重启后可自动接回。正在执行的旧动作会结束，不会在重连后重放。外置断开时也不会悄悄切回内置浏览器。
 
 
-  ## 电脑操控
+  ## 看清操作用了哪个浏览器
 
 
-  - 后台打开本地文档改为专用动作 `desktop.openFile`：只接受 .docx/.xlsx/.pptx/.pdf/.txt 的绝对路径
-    与精确 bundle ID，打开后观察真实前台，只在确认仍是同一份文稿时才把焦点还回去；确认不了就如实报
-    「已让出 / 未确认」，不假装成功。
-  - 该动作与前台输入互斥，取消即释放；命令工具和应用指引改为引导走它，不再回落 `open` 或前台点击。
+  - 审批提示不再把浏览器写死成「内置浏览器」。工具时间线按实际执行的浏览器标注；输入框显示的是当前会话选择。
 
-
-  ## 会话界面
-
-
-  - 分栏布局把更新入口移到标题栏，折叠侧栏后不再丢失更新提示；底部会话计数只保留在经典布局的图标轨上。
-
-  - 阅读位置不再被误判：折叠、动态测高引起的向上修正不会被当成用户上滑，键盘 PageUp / Home /
-    Shift+空格 也会把滚动权交还给你。
-
-  ## 语音输入入口移除
-
-
-  - 去掉输入框的麦克风按钮、按住说话浮层、录音状态机与设置里的「语音输入」整页，手机端同步移除入口。
-
-  - 随之移除 voice-hold 全局热键；底层的语音 IPC 与主进程服务暂时保留，留给后续单独清理。
-
-
-  ## 应用图标
-
-
-  - macOS 小尺寸图标改用系统能正确解码的 ARGB 帧（16/32 pt），Dock、访达与其它系统位置里的最小尺寸
-    图标不再出现错色或糊点。
-  - 按系统惯例补齐 Retina 帧（32/64/256/512），大尺寸仍是原生栅格化，不放大位图。
-
-
-  ## 说明
-
-
-  - 本版还包含仅 Windows 生效的桌面编排（Slipwing）改动，Mac 包不启用该后端；Windows 版按
-    `windows-v` 单独发布。
-  - 本次只改应用功能与图形资源，数据目录、签名证书、本地存储与 API key 不受影响，已存 API key
-    不需要重新输入。
-  - 个人通道仍需你在软件内手动下载、安装并重启；不会热替换正在运行的应用。
+  - 补齐浏览器目标开关、安装说明和扩展帮助页的中文。扩展仍只操作 CodeKiln 标签组内共享的页面。
 
 
   ---
 
 
-  个人测试通道 0.3.8：仅供信任 EnsoCode Local Signing 证书的 Mac arm64
+  个人测试通道 0.3.9：仅供信任 EnsoCode Local Signing 证书的 Mac arm64
   使用。不是正式发布（latest），未公证。安装与重启由用户操作。
