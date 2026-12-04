@@ -18,7 +18,9 @@ const textOf = (result: unknown): string => {
 
 describe('createBrowserTargetTool', () => {
   it('switching to the user browser waits for the user to allow it', async () => {
-    const invoker = { invoke: vi.fn(async () => ({ target: 'external', browser: 'Google Chrome' })) };
+    const invoker = {
+      invoke: vi.fn(async () => ({ target: 'external', browser: 'Google Chrome' })),
+    };
     const ask = vi.fn(async (_summary: string) => 'allow' as const);
     const tool = createBrowserTargetTool(invoker, ask);
     const result = await invoke(tool, { target: 'external' });
