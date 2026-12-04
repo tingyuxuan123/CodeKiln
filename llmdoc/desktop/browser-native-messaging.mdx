@@ -1,0 +1,33 @@
+---
+description: "用户浏览器的 Chromium Native Messaging：扩展身份与用户级注册、握手重连、不重放与不回退、Main 实际路由及时间线回执。"
+kind: architecture
+code:
+  paths:
+    - src/main/services/browserNativeRegistration.ts
+    - src/main/services/externalBrowser.ts
+    - src/main/services/externalBrowserBridge.ts
+    - src/main/services/externalBrowserHost.ts
+    - packages/browser-native-host/main.go
+    - packages/browser-native-host/origin.go
+    - packages/browser-native-host/origin_prod.go
+    - packages/browser-native-host/internal/host/host.go
+    - packages/browser-native-host/internal/endpoint/endpoint.go
+    - packages/browser-native-host/internal/endpoint/file_unix.go
+    - packages/browser-native-host/internal/endpoint/file_windows.go
+    - packages/browser-native-host/internal/transport/unix.go
+    - packages/browser-native-host/internal/transport/peer_linux.go
+    - resources/browser-extension/background.js
+    - resources/browser-extension/manifest.json
+    - src/main/ipc/agent.ts
+    - src/shared/browser/targetReceipt.ts
+    - src/renderer/stores/sessions/browserPresentation.ts
+---
+
+# 用户浏览器：原生连接与执行回执
+
+- **免手填令牌不等于免认证。** 打包版为固定扩展 ID 注册随包 native host，开发实例不覆盖注册。注册只作用于当前用户；扩展 ID 是浏览器与宿主的身份契约，改扩展公钥时不能只改 manifest。macOS/Linux 走当前用户私有的 Unix socket，Windows 走仅本机端口及双向挑战验证，凭据不进扩展、renderer 或 worker。旧 WebSocket 扩展须换成原生连接版本；不保留旧入口作兼容回退。
+- **Chrome 端口与桌面连接是两段生命周期。** Native host 持有扩展端口，CodeKiln 不在线时继续等桌面桥；仅有端口或传输连通不算可用，Main 验过扩展协议握手才就绪。断连时待处理请求失败，旧标签绑定和元素引用不可跨连接复用；重连不重放输入。已经选了外置却不可用时明确失败，不把操作悄悄发到内置浏览器。
+- **会话选择不证明动作落点。** Composer 表示当前会话的选择；Main 在分派时捕获实际目标，并用同一值填入结构化回执，包括可返回的批量中断进度。时间线只投影回执，不从当前选择、模型描述或默认值补标审批中或缺回执的动作。回执的目标字段说明路由，不证明动作成功。
+- **验收要跨越真实的生命周期。** 用独立 Chrome 配置验证空闲后仍可用及桌面桥重启后可重新握手；短暂连通或仅测试宿主不能替代这项验证。Windows 交叉编译或协议测试不能替代安装版的注册与真实浏览器验收。
+
+就绪与断连见 `src/main/services/externalBrowserBridge.ts`（`ExternalBrowserBridge`）；路由事实见 `src/shared/browser/targetReceipt.ts`（`withBrowserTarget`）。
