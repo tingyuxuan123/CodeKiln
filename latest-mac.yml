@@ -1,68 +1,67 @@
-version: 0.3.10
+version: 0.3.11
 files:
-  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.10/CodeKiln-0.3.10-arm64-mac.zip
-    sha512: 21vBAWGAdXi/7bB5SYGZLaV2/M09rg9eyJxEkWpSskDFxnzzZadEqcaT3uhRFslqVkGmXuXrs10zDe9MmgG4OQ==
-    size: 193688138
-  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.10/CodeKiln-0.3.10-arm64.dmg
-    sha512: ScGaxnrhX3LgbRSBd0e9zceTrfIEmaM1sUqC2JfnX0m//hURPbJcplYLqtFU40L+a4MARmn4PljvW74YaQWBbA==
-    size: 187970347
-path: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.10/CodeKiln-0.3.10-arm64-mac.zip
-sha512: 21vBAWGAdXi/7bB5SYGZLaV2/M09rg9eyJxEkWpSskDFxnzzZadEqcaT3uhRFslqVkGmXuXrs10zDe9MmgG4OQ==
-releaseDate: 2026-12-04T12:59:00.145Z
-releaseName: CodeKiln 0.3.10 — 个人测试
+  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.11/CodeKiln-0.3.11-arm64-mac.zip
+    sha512: FXd0AauGrdrlgrLZLbKHlzImbUaBWvsGu5n3vOuYKQrDj8CHGxPh4CGKoS+BQ+SJKjH14hDXzb4vaZ362Al8iw==
+    size: 193691374
+  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.11/CodeKiln-0.3.11-arm64.dmg
+    sha512: E8lqgPCzcTdMvCKmyM0KnYhbLcTZBfyrRseDS8aeNy6dhZKID397EhKKlgKq/PBugE7G6FRGc8p6lCGn9qMQvg==
+    size: 187980617
+path: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.11/CodeKiln-0.3.11-arm64-mac.zip
+sha512: FXd0AauGrdrlgrLZLbKHlzImbUaBWvsGu5n3vOuYKQrDj8CHGxPh4CGKoS+BQ+SJKjH14hDXzb4vaZ362Al8iw==
+releaseDate: 2026-12-04T15:39:39.920Z
+releaseName: CodeKiln 0.3.11 — 个人测试
 releaseNotes: >
-  # CodeKiln 0.3.10
+  # CodeKiln 0.3.11
 
 
-  ## 公式直接排版，不再是源码
+  ## 快速步骤收进同一过程组
 
 
-  - 回复里的 `$...$`、`$$...$$`、`\(...\)`、`\[...\]` 都会渲染成公式；独占一段的公式居中显示，块级公式可一键复制
-  LaTeX。
+  - 精简模式下，思考与读取、搜索、列目录、运行命令、抓取网页这些快速步骤收在同一个过程组里，不再一行一步刷满时间线。
 
-  - KaTeX 在遇到第一个公式时才加载，没有公式的会话不为它付出任何启动成本。
+  - 改动产物、子代理、提问这类里程碑仍单独出现，分组在哪里被打断一眼可辨。
 
-  - 写在围栏代码或行内代码里的公式保持原文；`$5 到 $10` 这类价格写法不会被误认成公式。
+  - 组头按类型累计「读取 N 个文件」「搜索 N 次」「列出 N 个目录」「抓取 N 个网页」「运行 N 条命令」，并显示组内思考的累计时长。
 
-  - 流式输出期间没闭合的公式先显示源码，闭合后再排版；渲染失败同样回退源码，不会出现空白或报错块。
+  - 运行中的折叠态把已完成步骤并进组头，正在执行的那一步单独露在下方，行不会在组内外来回跳。
 
-
-  ## 长回复边写边读不卡
+  - 回合工作日志在生成过程中不再强行展开；收拢动画对单行日志同样生效。
 
 
-  - 长回复按顶层块切分渲染，已经写完的部分不再重复解析，只有尾部还在增长的一块需要更新。
-
-  - 尾部新词逐个浮现（中文按字），代码、表格、图表等新块整体柔化落地；系统开启「减弱动态效果」时全部降级为直接显示。
-
-  - 贴底跟随改为按帧平滑推进，并在绘制前同步写入位置，长回复滚动不再先跳下再拉回。
-
-  - 折叠面板统一为收拢动效，回合工作日志和连续工具行收起更干脆。
+  ## bash 行先说人话
 
 
-  ## 提到本地图片就能看图
+  - 模型为命令给出 description 时，时间线优先显示这句摘要，原始命令仍保留在详情和 tooltip 里。
+
+  - 没有 description 的命令会剥掉多余的 `cd <项目目录> &&` 前缀，摘要只留下真正的动作。
+
+  - `task_output` / `task_stop` 优先显示关联命令或 taskId，不再把整段 JSON 摊在时间线上。
+
+  - 工具组统一使用 Layers 图标，失败与未找到改为独立胶囊徽标。
 
 
-  - 正文里用行内代码、链接或图片语法指向工作区的图片文件（含文件夹引用），会直接在回复里显示出来。
-
-  - 不在工作区、文件不存在或体积过大的引用静默不显示，也不报错；远程图片仍然只渲染成链接。
-
-  - 同一张图在同段落里只挂一次；没有工作区授权时不读取任何本地文件。
+  ## 只读判定感知引号
 
 
-  ## 设置页重新分区
+  - 只读命令识别改为引号感知的分词与切段：引号里的 `|`、`;`、`>` 不再被当成写文件或命令分隔而误判。
+
+  - 未闭合引号、引号外的重定向和后台 `&` 一律判为不可读，宁可保守也不放过写操作。
+
+  - 新增单管道判定，`rg foo | head` 这类管道仍算只读，复合 shell 命令不再被误认为只读。
 
 
-  - 设置项改为分区卡片排列，标题与字号层级统一，同类项集中在一屏，长页不再需要一路滚到底。
+  ## 流式过程不再抖动
 
-  - 「对话」分类把时间线与显示、上下文压缩、运行容错与自动归档收到一处，减少在多页之间来回找。
 
-  - 提供商与外观改为页内 Tab；从深链或设置内搜索进入时，会先切到对应子 Tab 再定位并高亮目标项。
+  - 流式生成中的命令参数暂不参与分组，半截命令不会再让整屏反复重排。
 
-  - 内置工具里的重型子表单默认折叠，并新增「去模型分配配置」的直达入口。
+  - 折叠时把段首段尾的思考留在组外，终端组遇到思考即打断分组，段落边界保持稳定。
+
+  - 思考自动收起期间维持紧凑高度，不会因为高度上限突变把时间线顶得跳一下。
 
 
   ---
 
 
-  个人测试通道 0.3.10：仅供信任 EnsoCode Local Signing 证书的 Mac arm64
+  个人测试通道 0.3.11：仅供信任 EnsoCode Local Signing 证书的 Mac arm64
   使用。不是正式发布（latest），未公证。安装与重启由用户操作。
