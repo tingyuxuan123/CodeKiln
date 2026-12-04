@@ -6402,7 +6402,7 @@ export class SessionSupervisor {
 /** 投影 idle 但 pi 仍 streaming 时，等它真正空闲的上限；超时视为僵尸轮 */
 const ZOMBIE_TURN_WAIT_MS = 5_000;
 /** 流式增量下发间隔：约 20 帧/秒，肉眼连贯，长回复的 IPC 与 markdown 重算降一个量级 */
-const STREAM_UPSERT_WINDOW_MS = 50;
+const STREAM_UPSERT_WINDOW_MS = 32;
 
 /** 限时等 pi 空闲；true = 已空闲，false = 超时仍在跑 */
 export function waitIdleBounded(

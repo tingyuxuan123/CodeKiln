@@ -82,4 +82,66 @@ describe('diffFoldMotion', () => {
       diffFoldMotion(EMPTY_FOLD_MOTION, foldTimeline(paired, true, STEPS), measure).expands
     ).toEqual([]);
   });
+
+  it('回合结束工作日志自动收起时记录平滑收拢高度（且封顶避免超长拖曳）', () => {
+    const { spans, measure } = measurer(640);
+    const items: TimelineItem[] = [
+      user,
+      tool('t-1', 'bash'),
+      tool('t-2', 'bash'),
+      { kind: 'text', key: 'a-1', text: '最终回复', streaming: false, turnEnd: true },
+    ];
+    const runningFolded = foldTimeline(items, true, new Set(), {
+      compact: true,
+      collapseCompletedActivity: true,
+    });
+    const first = diffFoldMotion(EMPTY_FOLD_MOTION, runningFolded, measure);
+    expect(first.collapses).toEqual([]);
+
+    const doneFolded = foldTimeline(items, false, new Set(), {
+      compact: true,
+      collapseCompletedActivity: true,
+    });
+    const second = diffFoldMotion(first.next, doneFolded, measure);
+    expect(second.collapses).toEqual([{ key: 'worklog-u', height: 360, pair: false }]);
+    expect(spans).toHaveLength(1);
+    expect(spans[0]).toMatch(/^worklog-u->/);
+  });
+
+  it('连续工具就地合并成工具组时记录平滑收拢', () => {
+    const { spans, measure } = measurer(84);
+    const liveTwo = foldTimeline(
+      [user, tool('t-1', 'bash'), tool('t-2', 'bash')],
+      true,
+      new Set(),
+      {
+        compact: false,
+      }
+    );
+    const first = diffFoldMotion(EMPTY_FOLD_MOTION, liveTwo, measure);
+    const grouped = foldTimeline(
+      [user, tool('t-1', 'bash'), tool('t-2', 'bash')],
+      false,
+      new Set(),
+      { compact: true }
+    );
+    const second = diffFoldMotion(first.next, grouped, measure);
+    expect(second.collapses).toEqual([{ key: 'group-t-1', height: 84, pair: false }]);
+    expect(spans).toEqual(['t-1->t-2']);
+  });
+
+  it('普通工具组展开时子行错峰揭示、再次收起时平滑收拢', () => {
+    const { measure } = measurer(120);
+    const items: TimelineItem[] = [user, tool('t-1', 'bash'), tool('t-2', 'bash')];
+    const closed = foldTimeline(items, false, new Set(), { compact: true });
+    const first = diffFoldMotion(EMPTY_FOLD_MOTION, closed, measure);
+    const opened = foldTimeline(items, false, new Set(['group-t-1']), { compact: true });
+    const second = diffFoldMotion(first.next, opened, measure);
+    expect(second.expands).toEqual(['group-t-1']);
+    expect(second.children.get('t-1')).toEqual({ group: 'group-t-1', index: 0 });
+    expect(second.children.get('t-2')).toEqual({ group: 'group-t-1', index: 1 });
+    const reclosed = foldTimeline(items, false, new Set(), { compact: true });
+    const third = diffFoldMotion(second.next, reclosed, measure);
+    expect(third.collapses).toEqual([{ key: 'group-t-1', height: 120, pair: false }]);
+  });
 });

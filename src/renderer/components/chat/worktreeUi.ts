@@ -80,6 +80,36 @@ export function existingProjectWorktrees(
   return result;
 }
 
+const projectWorktreesCache = new Map<
+  string,
+  {
+    print: string;
+    value: { conversationId: string; worktree: SessionWorktree }[];
+  }
+>();
+
+/** 稳定引用的项目 worktree 列表选择器：流式消息更新时不触发 WorktreePicker 重渲染 */
+export function selectProjectWorktrees(
+  conversations: Record<string, WorktreeConversation>,
+  projectId: string,
+  statuses: Record<string, WorktreeStatus>
+): { conversationId: string; worktree: SessionWorktree }[] {
+  if (!projectId) return EMPTY_WORKTREES;
+  const next = existingProjectWorktrees(conversations, projectId, statuses);
+  const print = next
+    .map(
+      (entry) =>
+        `${entry.conversationId}\0${entry.worktree.path}\0${entry.worktree.branch}\0${entry.worktree.name ?? ''}`
+    )
+    .join('\n');
+  const cached = projectWorktreesCache.get(projectId);
+  if (cached && cached.print === print) return cached.value;
+  projectWorktreesCache.set(projectId, { print, value: next });
+  return next;
+}
+
+const EMPTY_WORKTREES: { conversationId: string; worktree: SessionWorktree }[] = [];
+
 export function canAttachWorktree(conversation: {
   worktree?: SessionWorktree;
   parentId?: string;

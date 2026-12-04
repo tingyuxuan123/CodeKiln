@@ -21,7 +21,6 @@ const PHASE_SR_LABEL: Record<BusyPhase, string> = {
 };
 
 const DOT_KEYS = ['d0', 'd1', 'd2'] as const;
-const FRAME_INTERVAL_MS = 33;
 
 const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
@@ -225,43 +224,39 @@ function MusingText({
     }
 
     const startMs = performance.now();
-    let lastTickMs = startMs;
     let rafId = 0;
     let cancelled = false;
 
     const step = (now: number) => {
       if (cancelled) return;
-      if (now - lastTickMs >= FRAME_INTERVAL_MS) {
-        lastTickMs = now;
-        const elapsed = now - startMs;
-        if (elapsed >= timings.cycleMs) {
-          const latest = latestPoolRef.current;
-          setTurn((prev) => {
-            if (latest.rolls) {
-              const nextPhrase = pickNextPhrase({
-                general: latest.general,
-                cued: latest.cued,
-                avoid: prev.phrase,
-                random: latest.rng,
-              });
-              return {
-                modeKey: latest.modeKey,
-                phrase: nextPhrase,
-                typedAt: buildTypeSchedule(Array.from(nextPhrase), latest.rng),
-                cycle: prev.cycle + 1,
-              };
-            }
+      const elapsed = now - startMs;
+      if (elapsed >= timings.cycleMs) {
+        const latest = latestPoolRef.current;
+        setTurn((prev) => {
+          if (latest.rolls) {
+            const nextPhrase = pickNextPhrase({
+              general: latest.general,
+              cued: latest.cued,
+              avoid: prev.phrase,
+              random: latest.rng,
+            });
             return {
               modeKey: latest.modeKey,
-              phrase: prev.phrase,
-              typedAt: [],
+              phrase: nextPhrase,
+              typedAt: buildTypeSchedule(Array.from(nextPhrase), latest.rng),
               cycle: prev.cycle + 1,
             };
-          });
-          return;
-        }
-        paint(elapsed);
+          }
+          return {
+            modeKey: latest.modeKey,
+            phrase: prev.phrase,
+            typedAt: [],
+            cycle: prev.cycle + 1,
+          };
+        });
+        return;
       }
+      paint(elapsed);
       rafId = window.requestAnimationFrame(step);
     };
 

@@ -8,7 +8,7 @@
 import remarkParse from 'remark-parse';
 import { unified } from 'unified';
 
-export const CHUNK_SIZE = 3000;
+export const CHUNK_SIZE = 800;
 
 const LIVE_BLOCKS = 2;
 const FOOTNOTE = /\[\^[\w-]{1,200}\]/;

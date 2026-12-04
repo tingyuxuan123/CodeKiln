@@ -9,6 +9,7 @@ import { useSessionsStore } from '@/stores/sessions';
 import { chatTimelineActivity } from '@/stores/sessions/messageCache';
 import {
   buildTimeline,
+  completedEditWriteFingerprint,
   patchStreamingTimeline,
   type TimelineItem,
   terminalErrorText,
@@ -133,9 +134,21 @@ export function ChatSessionTimeline({
       .map((item) => item.value as PluginCardRendererContribution);
     return applyPendingDesignCards(timeline, renderers);
   }, [running, canvasContributions, timeline]);
+  // 流式吐字期间已完成工具指纹与轮末状态不变：跳过重算，避免所有历史 TurnFilesFooter 跟着重渲染
+  const editWriteSignature = useMemo(() => {
+    const turnEnds = timeline.reduce(
+      (acc, item) =>
+        item.kind === 'text' && item.turnEnd && !item.streaming ? `${acc},${item.key}` : acc,
+      ''
+    );
+    return `${completedEditWriteFingerprint(messages)}|${turnEnds}`;
+  }, [messages, timeline]);
+  const timelineRefForFiles = useRef(timeline);
+  timelineRefForFiles.current = timeline;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 仅在已完成写盘指纹或轮末集合变化时重算文件汇总
   const turnFiles = useMemo(
-    () => ({ conversationId, summaries: turnFileChanges(timeline, cwd) }),
-    [conversationId, cwd, timeline]
+    () => ({ conversationId, summaries: turnFileChanges(timelineRefForFiles.current, cwd) }),
+    [conversationId, cwd, editWriteSignature]
   );
 
   const timelineActivity = chatTimelineActivity({

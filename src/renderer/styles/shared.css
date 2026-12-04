@@ -508,7 +508,7 @@
   to   { min-height: 0; }
 }
 [data-fold-collapse] {
-  animation: t-fold-collapse var(--duration-slow) var(--ease-smooth-out);
+  animation: t-fold-collapse 260ms var(--ease-smooth-out, cubic-bezier(0.22, 1, 0.36, 1));
 }
 [data-fold-collapse='pair'] [data-explore-head] {
   animation: t-acc-reveal var(--acc-expand) var(--acc-ease);
@@ -521,21 +521,29 @@
 @media (prefers-reduced-motion: reduce) {
   [data-fold-collapse],
   [data-fold-collapse] [data-explore-head],
-  .t-fold-reveal { animation: none !important; }
+  .t-fold-reveal,
+  .codekiln-collapse {
+    animation: none !important;
+    transition: none !important;
+  }
 }
 
-/* ── Streaming text (30) — 流式尾块：文本逐词揭示，其余新块柔化落地 ────────── */
-@keyframes t-stream-in {
-  from { opacity: 0; filter: blur(var(--stream-blur)); }
-  to   { opacity: 1; filter: blur(0); }
+/* ── Streaming text (30) — 流式尾块：纯合成层逐词淡入（无 blur 光栅化开销），其余新块轻滑落地 ── */
+@keyframes t-stream-word-in {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+@keyframes t-stream-block-in {
+  from { opacity: 0; transform: translate3d(0, 3px, 0); }
+  to   { opacity: 1; transform: translate3d(0, 0, 0); }
 }
 /* 文本块（p/列表/标题/引用）由 .t-word-in 逐词揭示；代码、表格、图表等新块整体落地 */
 .t-stream-live [data-stream-tail] > *:not(p):not(ul):not(ol):not(h1):not(h2):not(h3):not(h4):not(h5):not(h6):not(blockquote) {
-  animation: t-stream-in var(--stream-fade) var(--stream-ease);
+  animation: t-stream-block-in var(--stream-fade, 160ms) var(--stream-ease, cubic-bezier(0.22, 1, 0.36, 1));
 }
 /* 词级揭示：延迟由 streamWords 按出生错峰写入；both 让延迟期内保持隐藏 */
 .t-word-in {
-  animation: t-stream-in var(--stream-fade) var(--stream-ease) both;
+  animation: t-stream-word-in var(--stream-fade, 160ms) var(--stream-ease, cubic-bezier(0.22, 1, 0.36, 1)) both;
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -38,7 +38,7 @@ describe('nextSmoothScrollTop', () => {
     expect(done).toBe(true);
     expect(pos).toBe(target);
     expect(steps).toBeGreaterThan(3);
-    expect(steps).toBeLessThan(35);
+    expect(steps).toBeLessThan(20);
   });
 
   it('produces identical physical travel at 120Hz (2x8ms) and 60Hz (1x16ms)', () => {

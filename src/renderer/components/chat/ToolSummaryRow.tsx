@@ -59,7 +59,7 @@ export function ToolSummaryRow({
           data-step-icon=""
           data-state={running ? 'running' : failed ? 'failed' : 'idle'}
           className={cn(
-            'inline-flex size-[calc(22rem/14)] shrink-0 items-center justify-center rounded-[calc(7rem/14)] border transition-colors duration-150',
+            'inline-flex size-[calc(22rem/14)] shrink-0 items-center justify-center rounded-[calc(7rem/14)] border transition-[background-color,border-color,color,box-shadow] duration-200 ease-out',
             running
               ? 'codekiln-step-icon-live'
               : failed

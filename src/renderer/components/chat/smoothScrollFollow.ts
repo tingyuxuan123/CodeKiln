@@ -1,7 +1,7 @@
 import type { TimelineItem } from '@/stores/sessions/timeline';
 
 /** Exponential damping time constant (ms) for smooth upward streaming follow. */
-export const SMOOTH_FOLLOW_TAU_MS = 72;
+export const SMOOTH_FOLLOW_TAU_MS = 44;
 /** Snap directly to target once remaining gap is sub-pixel. */
 export const SMOOTH_FOLLOW_SNAP_PX = 0.75;
 /** Pre-advance oversized gaps so huge output bursts stay responsive before smoothly landing. */

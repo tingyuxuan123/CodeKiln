@@ -15,7 +15,8 @@ import {
   MessageSquarePlus,
   Pencil,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { ConfirmDialog } from '@/components/chat/ConfirmDialog';
 import { Popover, PopoverPopup, PopoverTrigger } from '@/components/ui/popover';
 import { addToast } from '@/components/ui/toast';
@@ -31,7 +32,7 @@ import { WorktreeRenameDialog } from './WorktreeRenameDialog';
 import { workspaceBranchFeedback } from './workspaceBranchFeedback';
 import {
   canAttachWorktree,
-  existingProjectWorktrees,
+  selectProjectWorktrees,
   workspaceTriggerLabel,
   worktreeDisplayName,
 } from './worktreeUi';
@@ -53,11 +54,34 @@ export function WorktreePicker({
   compact?: boolean;
 }) {
   const { t } = useI18n();
-  const conversation = useSessionsStore((state) => state.conversations[conversationId]);
+  // 只订阅与工作区选择相关的字段，流式正文高频更新时不触发整个选择器重渲染
+  const conversation = useSessionsStore(
+    useShallow((state) => {
+      const c = state.conversations[conversationId];
+      if (!c) return null;
+      return {
+        projectId: c.projectId,
+        parentId: c.parentId,
+        child: c.child,
+        worktree: c.worktree,
+        worktreeMissing: c.worktreeMissing,
+        started: c.started,
+        sessionFile: c.sessionFile,
+        hasMessages: c.messages.length > 0,
+        spawning: c.spawning,
+        status: c.status,
+        workspaceMigrating: c.workspaceMigrating,
+        reloading: c.reloading,
+        ended: c.ended,
+        historyOnly: c.historyOnly,
+        archived: c.archived,
+        forkedFromConversationId: c.forkedFromConversationId,
+      };
+    })
+  );
   const moveConversationToWorktree = useSessionsStore((state) => state.moveConversationToWorktree);
   const cleanupWorktree = useSessionsStore((state) => state.cleanupWorktree);
   const refreshWorktreeStatuses = useSessionsStore((state) => state.refreshWorktreeStatuses);
-  const conversations = useSessionsStore((state) => state.conversations);
   const statuses = useSessionsStore((state) => state.worktreeStatuses);
   const attachConversationToWorktree = useSessionsStore(
     (state) => state.attachConversationToWorktree
@@ -67,14 +91,14 @@ export function WorktreePicker({
   const workspaceRevision = useSessionsStore(
     (state) => state.workspaceRevisionByConversation[conversationId] ?? 0
   );
+  const projectId = conversation?.projectId ?? '';
+  const candidates = useSessionsStore((state) =>
+    selectProjectWorktrees(state.conversations, projectId, state.worktreeStatuses)
+  );
   const [renameEntity, setRenameEntity] = useState<{
     conversationId: string;
     worktree: SessionWorktree;
   } | null>(null);
-  const candidates = useMemo(
-    () => existingProjectWorktrees(conversations, conversation?.projectId ?? '', statuses),
-    [conversations, conversation?.projectId, statuses]
-  );
   const [open, setOpen] = useState(false);
   const [branchView, setBranchView] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -178,7 +202,10 @@ export function WorktreePicker({
     conversation.status === 'running' ||
     Boolean(conversation.workspaceMigrating || conversation.reloading);
   const missing = conversation.worktreeMissing || statuses[conversationId]?.exists === false;
-  const canAttach = canAttachWorktree(conversation);
+  const canAttach = canAttachWorktree({
+    ...conversation,
+    messages: conversation.hasMessages ? [null] : [],
+  });
 
   const currentBranch = branchData ? branchData.currentBranch : conversation.worktree?.branch;
   const trigger = workspaceTriggerLabel(

@@ -104,6 +104,7 @@ import {
 import { sameTurnWaterfall } from '@/stores/sessions/turnWaterfall';
 import { useSettingsStore } from '@/stores/settings';
 import { useSubagentRunsStore } from '@/stores/subagentRuns';
+import { AnimatedCollapse } from './AnimatedCollapse';
 import { ApprovalReviewBar } from './ApprovalReviewBar';
 import { AskUserResult } from './AskUserResult';
 import { parseAgentNotification, type SubagentNotice } from './agentNotification';
@@ -133,6 +134,7 @@ import { SlashChip, slashChipClass, splitSlashCommand } from './SlashChip';
 import { ScriptOrchestrationIcon, type StepIconComponent, ThinkingSparkIcon } from './StepIcons';
 import { SubagentResult } from './SubagentResult';
 import { slashChain } from './slashChain';
+import { usePacedStreamingText } from './streamPacer';
 import { parseSubagentReceipt } from './subagentReceipt';
 import { TerminalOutput } from './TerminalOutput';
 import { TodoList } from './TodoBar';
@@ -211,7 +213,7 @@ function itemEqual(prev: TimelineRowProps, next: TimelineRowProps): boolean {
         a.nested === b.nested &&
         a.summary === b.summary &&
         a.output === b.output &&
-        JSON.stringify(a.browser) === JSON.stringify(b.browser) &&
+        (a.browser === b.browser || JSON.stringify(a.browser) === JSON.stringify(b.browser)) &&
         a.edits === b.edits &&
         a.writeContent === b.writeContent &&
         a.fileChanges === b.fileChanges &&
@@ -221,10 +223,11 @@ function itemEqual(prev: TimelineRowProps, next: TimelineRowProps): boolean {
         a.startedAt === b.startedAt &&
         a.agentMeta === b.agentMeta &&
         a.designArgs === b.designArgs &&
-        JSON.stringify(a.designCards) === JSON.stringify(b.designCards) &&
+        (a.designCards === b.designCards ||
+          JSON.stringify(a.designCards) === JSON.stringify(b.designCards)) &&
         a.source === b.source &&
         a.nestedPending === b.nestedPending &&
-        JSON.stringify(a.sandbox) === JSON.stringify(b.sandbox) &&
+        (a.sandbox === b.sandbox || JSON.stringify(a.sandbox) === JSON.stringify(b.sandbox)) &&
         a.rtk === b.rtk &&
         a.shellFailure?.kind === b.shellFailure?.kind &&
         a.shellFailure?.exitCode === b.shellFailure?.exitCode &&
@@ -238,7 +241,8 @@ function itemEqual(prev: TimelineRowProps, next: TimelineRowProps): boolean {
         a.ask?.autoSelected === b.ask?.autoSelected &&
         a.subagentOp === b.subagentOp &&
         a.subagentAgentIds?.join('\0') === b.subagentAgentIds?.join('\0') &&
-        JSON.stringify(a.subagentTitles) === JSON.stringify(b.subagentTitles) &&
+        (a.subagentTitles === b.subagentTitles ||
+          JSON.stringify(a.subagentTitles) === JSON.stringify(b.subagentTitles)) &&
         a.waiting === b.waiting
       );
     case 'tool-group':
@@ -1454,6 +1458,7 @@ function TextRow({
 }) {
   const host = useChatHost();
   const localSessionId = useSessionsStore((state) => displayedConversation(state)?.id ?? null);
+  const displayedText = usePacedStreamingText(item.text, item.streaming);
   const pluginProps = {
     text: item.text,
     messageIndex: Number(item.key.split('-')[0]),
@@ -1463,7 +1468,7 @@ function TextRow({
     <div className="text-[calc(15rem/14)] leading-[calc(27rem/14)] [&_h1]:text-[calc(18rem/14)] [&_h2]:text-[calc(18rem/14)] [&_h3]:text-[calc(16rem/14)]">
       <div data-reply-body="" className="group/reply relative pr-[calc(56rem/14)]">
         <Markdown
-          text={item.text}
+          text={displayedText}
           streaming={item.streaming}
           searchQuery={searchQuery}
           activeNth={activeNth}
@@ -1548,7 +1553,9 @@ function ThinkingRow({
         expanded={expanded}
         onToggle={() => setUserToggled(!expanded)}
       />
-      {expanded && <ReasoningBody text={text} streaming={streaming} itemKey={itemKey} />}
+      <AnimatedCollapse open={expanded}>
+        <ReasoningBody text={text} streaming={streaming} itemKey={itemKey} />
+      </AnimatedCollapse>
     </div>
   );
 }
@@ -1590,7 +1597,7 @@ function ReasoningBody({
       className={cn(
         // 流式时只开一个小窗口（约 4 行），像活动指示而不是正文；
         // 思考结束后用户主动展开才给完整高度。左侧竖线对齐 22px 图标中线。
-        't-acc-reveal scroll-stable scroll-pill mt-1.5 ml-[calc(10rem/14)] overflow-y-auto rounded-r-[calc(8rem/14)] border-l-2 border-border/80 bg-secondary/30 px-3.5 py-2.5 text-[calc(13rem/14)] leading-relaxed text-muted-foreground/85 whitespace-pre-wrap',
+        'scroll-stable scroll-pill mt-1.5 ml-[calc(10rem/14)] overflow-y-auto rounded-r-[calc(8rem/14)] border-l-2 border-border/80 bg-secondary/30 px-3.5 py-2.5 text-[calc(13rem/14)] leading-relaxed text-muted-foreground/85 whitespace-pre-wrap',
         streaming ? 'max-h-28' : 'max-h-[min(16rem,38vh)]'
       )}
     >
@@ -1637,7 +1644,7 @@ function TaskNoteRow({ item }: { item: Extract<TimelineItem, { kind: 'task-note'
         </span>
         <span className="h-px flex-1 bg-border" />
       </button>
-      {expanded && (
+      <AnimatedCollapse open={expanded}>
         <div className="mt-1.5 rounded-lg border border-border/60 bg-muted/20">
           <pre className="border-b border-border/60 px-3 py-2 font-mono text-[calc(11rem/14)] leading-relaxed whitespace-pre-wrap text-muted-foreground">
             {display.detail}
@@ -1650,7 +1657,7 @@ function TaskNoteRow({ item }: { item: Extract<TimelineItem, { kind: 'task-note'
               : t('(no log available)')}
           </pre>
         </div>
-      )}
+      </AnimatedCollapse>
     </div>
   );
 }
@@ -1722,11 +1729,11 @@ function CompactionRow({
         </span>
         {divider && <span className="h-px flex-1 bg-border" />}
       </button>
-      {expanded && (
+      <AnimatedCollapse open={expanded}>
         <pre className="scroll-stable scroll-pill mt-1.5 max-h-80 overflow-auto rounded-lg border border-border/60 bg-muted/20 px-3 py-2 font-mono text-[calc(11rem/14)] leading-relaxed whitespace-pre-wrap text-muted-foreground">
           {item.summary || t('(summary unavailable)')}
         </pre>
-      )}
+      </AnimatedCollapse>
     </div>
   );
 }
@@ -1944,47 +1951,49 @@ function ToolGroupRow({
       />
     </div>
   );
-  if (!explore || !item.expanded) return head;
+  if (!explore) return head;
   // 探索组首层展开只给目标与结果，过程另开一层才平铺原始行
   return (
     <>
       {head}
-      <div
-        data-slot="tool-details"
-        className="t-acc-reveal relative z-[1] mt-1.5 mb-2 overflow-hidden rounded-[calc(11rem/14)] border border-border/75 bg-card/95 text-sm shadow-[0_1px_2px_rgb(0_0_0/0.04)] dark:shadow-[0_1px_3px_rgb(0_0_0/0.35)]"
-      >
-        {explore.goal && (
-          <div className="border-b border-border/55 bg-secondary/25 px-3.5 py-2.5">
-            <div className="mb-1 text-[calc(11rem/14)] font-medium text-muted-foreground">
-              {t('Goal')}
-            </div>
-            <p className="whitespace-pre-wrap text-[calc(13rem/14)] leading-relaxed">
-              {explore.goal}
-            </p>
-          </div>
-        )}
-        {explore.report && (
-          <div className="border-b border-border/55 px-3.5 py-2.5">
-            <div className="mb-1 text-[calc(11rem/14)] font-medium text-muted-foreground">
-              {t('Result')}
-            </div>
-            <Markdown text={explore.report} />
-          </div>
-        )}
-        <button
-          type="button"
-          onClick={() => onToggle?.(exploreStepsKey(item.key))}
-          className="flex w-full items-center gap-1.5 bg-secondary/30 px-3.5 py-2 text-left text-[calc(11.5rem/14)] text-muted-foreground transition-colors hover:bg-secondary/65 hover:text-foreground"
+      <AnimatedCollapse open={item.expanded}>
+        <div
+          data-slot="tool-details"
+          className="relative z-[1] mt-1.5 mb-2 overflow-hidden rounded-[calc(11rem/14)] border border-border/75 bg-card/95 text-sm shadow-[0_1px_2px_rgb(0_0_0/0.04)] dark:shadow-[0_1px_3px_rgb(0_0_0/0.35)]"
         >
-          <ChevronRight
-            className={cn('h-3 w-3 shrink-0 transition-transform', explore.steps && 'rotate-90')}
-          />
-          <span className="font-medium">
-            {explore.steps ? t('Hide process') : t('Show process')}
-          </span>
-          <span className="opacity-75">· {t('{{count}} tool calls', { count: item.count })}</span>
-        </button>
-      </div>
+          {explore.goal && (
+            <div className="border-b border-border/55 bg-secondary/25 px-3.5 py-2.5">
+              <div className="mb-1 text-[calc(11rem/14)] font-medium text-muted-foreground">
+                {t('Goal')}
+              </div>
+              <p className="whitespace-pre-wrap text-[calc(13rem/14)] leading-relaxed">
+                {explore.goal}
+              </p>
+            </div>
+          )}
+          {explore.report && (
+            <div className="border-b border-border/55 px-3.5 py-2.5">
+              <div className="mb-1 text-[calc(11rem/14)] font-medium text-muted-foreground">
+                {t('Result')}
+              </div>
+              <Markdown text={explore.report} />
+            </div>
+          )}
+          <button
+            type="button"
+            onClick={() => onToggle?.(exploreStepsKey(item.key))}
+            className="flex w-full items-center gap-1.5 bg-secondary/30 px-3.5 py-2 text-left text-[calc(11.5rem/14)] text-muted-foreground transition-colors hover:bg-secondary/65 hover:text-foreground"
+          >
+            <ChevronRight
+              className={cn('h-3 w-3 shrink-0 transition-transform', explore.steps && 'rotate-90')}
+            />
+            <span className="font-medium">
+              {explore.steps ? t('Hide process') : t('Show process')}
+            </span>
+            <span className="opacity-75">· {t('{{count}} tool calls', { count: item.count })}</span>
+          </button>
+        </div>
+      </AnimatedCollapse>
     </>
   );
 }
@@ -2547,10 +2556,10 @@ function ToolRow({ item }: { item: Extract<TimelineItem, { kind: 'tool' }> }) {
             sessionId={parentId ?? undefined}
           />
         )}
-      {expanded && expandable && (
+      <AnimatedCollapse open={expanded && expandable}>
         <div
           data-slot="tool-details"
-          className="t-acc-reveal relative z-[1] mt-1.5 mb-2 overflow-hidden rounded-[calc(11rem/14)] border border-border/75 bg-card/95 shadow-[0_1px_2px_rgb(0_0_0/0.04)] dark:shadow-[0_1px_3px_rgb(0_0_0/0.35)]"
+          className="relative z-[1] mt-1.5 mb-2 overflow-hidden rounded-[calc(11rem/14)] border border-border/75 bg-card/95 shadow-[0_1px_2px_rgb(0_0_0/0.04)] dark:shadow-[0_1px_3px_rgb(0_0_0/0.35)]"
         >
           {mcp && (
             <div className="truncate border-b border-border/60 px-3 py-1 font-mono text-[calc(11rem/14)] text-muted-foreground">
@@ -2669,7 +2678,7 @@ function ToolRow({ item }: { item: Extract<TimelineItem, { kind: 'tool' }> }) {
           )}
           <ToolNotices notices={notices} />
         </div>
-      )}
+      </AnimatedCollapse>
     </div>
   );
 }
@@ -2734,11 +2743,11 @@ function PlanRow({ plan }: { plan: { title: string; text: string } }) {
           )}
         />
       </button>
-      {expanded && (
+      <AnimatedCollapse open={expanded}>
         <div className="mt-2 border-border/60 border-t pt-2 text-sm">
           <Markdown text={plan.text} />
         </div>
-      )}
+      </AnimatedCollapse>
     </div>
   );
 }

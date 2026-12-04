@@ -59,8 +59,8 @@ const REPLY_ROW_KINDS: ReadonlySet<TimelineItem['kind']> = new Set([
   'tool-group',
 ]);
 
-/** 探后折叠组动效窗口：超过后行重挂（虚拟化滚回）不再重播 */
-const FOLD_MOTION_MS = 1000;
+/** 折叠组动效窗口（与 260ms 收拢动画对齐，避免虚拟化重挂时误重播） */
+const FOLD_MOTION_MS = 350;
 
 /** 空状态容器：挂载后播放错峰入场（texts-reveal，rAF 后加 is-shown 触发过渡） */
 function EmptyReveal({ className, children }: { className?: string; children: ReactNode }) {
@@ -286,16 +286,36 @@ export function MessageTimeline({
   }, []);
   useEffect(() => () => cancelAnimationFrame(navFrameRef.current), []);
 
+  // 只在交互回调 / layout effect 中读布局，render 始终只读缓存。
+  const rowRectsRef = useRef<Map<string, { top: number; bottom: number }>>(new Map());
+  const measureRowRects = useCallback(() => {
+    const scroller = scrollerRef.current;
+    if (!scroller) return;
+    const nextRects = new Map<string, { top: number; bottom: number }>();
+    for (const el of scroller.querySelectorAll<HTMLElement>('[data-nav-key]')) {
+      const key = el.dataset.navKey;
+      if (!key) continue;
+      const rect = el.getBoundingClientRect();
+      nextRects.set(key, { top: rect.top, bottom: rect.bottom });
+    }
+    rowRectsRef.current = nextRects;
+  }, []);
+
   // 工具组展开态：会话内记忆（组件随会话 key 重挂自动清零）
   const [expandedGroups, setExpandedGroups] = useState<ReadonlySet<string>>(new Set());
-  const toggleGroup = useCallback((key: string) => {
-    setExpandedGroups((prev) => {
-      const next = new Set(prev);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
-      return next;
-    });
-  }, []);
+  const toggleGroup = useCallback(
+    (key: string) => {
+      // 图片、字体或窗口变化可能已改变行高，必须在旧子行卸载前刷新跨度。
+      measureRowRects();
+      setExpandedGroups((prev) => {
+        const next = new Set(prev);
+        if (next.has(key)) next.delete(key);
+        else next.add(key);
+        return next;
+      });
+    },
+    [measureRowRects]
+  );
   // 轮次折叠态：用户显式展开/收起过的轮次（会话内记忆），未记录的轮次按 autoCollapseTurns 默认值
   const [turnOverrides, setTurnOverrides] = useState<ReadonlyMap<string, boolean>>(new Map());
   const autoCollapseTurns = useSettingsStore((s) => s.autoCollapseTurns);
@@ -319,7 +339,7 @@ export function MessageTimeline({
       turnOverrides,
     ]
   );
-  // 探后折叠组动效：渲染期读上一帧 DOM 量折前跨度（提交后旧行已卸载）
+  // 折叠动效：从交互前或上一次 commit 后缓存的行位置读取跨度，不在 render 期触发布局回流
   const foldMotionRef = useRef({
     state: EMPTY_FOLD_MOTION,
     collapse: new Map<string, { at: number; height: number; pair: boolean }>(),
@@ -327,11 +347,10 @@ export function MessageTimeline({
   });
   const foldChildren = useMemo(() => {
     const motion = foldMotionRef.current;
-    const row = (key: string) =>
-      scrollerRef.current?.querySelector(`[data-nav-key="${CSS.escape(key)}"]`);
+    const rects = rowRectsRef.current;
     const diff = diffFoldMotion(motion.state, folded, (from, to) => {
-      const top = row(from)?.getBoundingClientRect().top;
-      const bottom = row(to)?.getBoundingClientRect().bottom;
+      const top = rects.get(from)?.top;
+      const bottom = rects.get(to)?.bottom;
       return top === undefined || bottom === undefined ? 0 : bottom - top;
     });
     const now = Date.now();
@@ -340,6 +359,8 @@ export function MessageTimeline({
     for (const key of diff.expands) motion.reveal.set(key, now);
     return diff.children;
   }, [folded]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: folded 变化后同步可见行位置供下次折叠测量
+  useLayoutEffect(measureRowRects, [folded, measureRowRects]);
   // 原点必须用折叠后的行。未折叠的 key 还在，但 Virtuoso 的 data 已经把它们收进组里。
   const rowAnchor = useRef<TimelineRowAnchor | null>(null);
   const rowEpoch = useRef(0);
@@ -391,11 +412,15 @@ export function MessageTimeline({
     );
   }, [folded, running, loading, olderCursor, currentEpoch]);
   // 引用必须稳定：TimelineRow 的 memo 比较不含回调
-  const setTurnCollapsed = useCallback((key: string, collapsed: boolean) => {
-    setTurnOverrides((prev) =>
-      prev.get(key) === collapsed ? prev : new Map(prev).set(key, collapsed)
-    );
-  }, []);
+  const setTurnCollapsed = useCallback(
+    (key: string, collapsed: boolean) => {
+      measureRowRects();
+      setTurnOverrides((prev) =>
+        prev.get(key) === collapsed ? prev : new Map(prev).set(key, collapsed)
+      );
+    },
+    [measureRowRects]
+  );
 
   // 导航条数据：每条 user 轮次 + 其后首个回答摘要
   const navItems = useMemo(() => {
@@ -422,13 +447,15 @@ export function MessageTimeline({
     glidingWriteRef.current = false;
   }, []);
 
-  /** 单次贴底：只在确实没贴底时写，贴住后不再碰 scrollTop（反复写会与 Virtuoso 自身的滚动纠正打架） */
+  /** 单次贴底：只在确实没贴底时同步写 scrollTop（paint 前落地，消除「先下掉一帧再拉回」的锯齿抖动） */
   const pinToBottom = useCallback(() => {
     const scroller = scrollerRef.current;
     if (!scroller) return;
-    if (scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight > 2) {
-      pinningRef.current = true;
-      scroller.scrollTop = scroller.scrollHeight;
+    const target = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+    if (target - scroller.scrollTop > 0.5) {
+      const before = scroller.scrollTop;
+      scroller.scrollTop = target;
+      if (scroller.scrollTop !== before) pinningRef.current = true;
       lastScrollTopRef.current = scroller.scrollTop;
     }
   }, []);
@@ -624,6 +651,7 @@ export function MessageTimeline({
       };
       const syncObserved = () => {
         observeIfNew(next);
+        observeIfNew(next.querySelector('[data-testid="virtuoso-viewport"]'));
         observeIfNew(next.querySelector('[data-testid="virtuoso-item-list"]'));
         observeIfNew(next.querySelector('[data-timeline-footer]'));
       };
@@ -631,9 +659,9 @@ export function MessageTimeline({
         resizeObserver = new ResizeObserver(() => {
           syncObserved();
           if (!followingRef.current) return;
-          if (next.scrollHeight - next.scrollTop - next.clientHeight <= 1) return;
-          if (runningRef.current) kickGlide();
-          else pinToBottom();
+          if (next.scrollHeight - next.scrollTop - next.clientHeight <= 0.5) return;
+          // 在 paint 前同步贴底，避免 rAF 延迟导致底部行与状态栏每换一行就「先掉下再拉回」上下抖动
+          pinToBottom();
         });
         syncObserved();
       }
@@ -649,17 +677,17 @@ export function MessageTimeline({
         resizeObserver?.disconnect();
       };
     },
-    [kickGlide, pinToBottom, stopGlide]
+    [pinToBottom, stopGlide]
   );
 
-  // 新步骤 / 流式增量落地后立刻起平滑跟滚，不依赖 Virtuoso 的瞬跳 followOutput。
+  // 新步骤 / 流式增量落地后在 paint 前同步贴底，保持底部阅读点零锯齿抖动。
   // biome-ignore lint/correctness/useExhaustiveDependencies: folded / items / busy 变化是贴底跟滚的触发信号
   useLayoutEffect(() => {
     if (!virtualize) return;
     virtuosoSyncObservedRef.current?.();
     if (!followingRef.current || !runningRef.current) return;
-    kickGlide();
-  }, [virtualize, folded, items, busy, kickGlide]);
+    pinToBottom();
+  }, [virtualize, folded, items, busy, pinToBottom]);
 
   useEffect(
     () => () => {
@@ -922,19 +950,49 @@ export function MessageTimeline({
         )
     );
   }, [virtualize, hasOlder, historyLoading, firstItemIndex, folded.length, items.length]);
-  const chromeValue: TimelineChromeValue = {
-    pageChrome,
-    onLoadMore: pageChrome === 'more' ? requestOlder : undefined,
-    busy,
-    loading,
-    phase: busyPhaseFor(folded.at(-1)),
-    cue: busy && !loading ? musingCueFor(items) : null,
-    compacting: busy && !loading && isCompactingTurn(items),
-    waitingForApproval: busy && !loading && isReviewingTurn(items),
-    since: !loading ? (lastOutputAt ?? runStartedAt) : undefined,
-    error,
-    onRetryResume,
-  };
+  const phase = busyPhaseFor(folded.at(-1));
+  const rawCue = busy && !loading ? musingCueFor(items) : null;
+  const cueTopic = rawCue?.topic;
+  const cueName = rawCue?.name;
+  const cue = useMemo<MusingCue | null>(
+    () => (cueTopic ? { topic: cueTopic, name: cueName ?? '' } : null),
+    [cueTopic, cueName]
+  );
+  const compacting = busy && !loading && isCompactingTurn(items);
+  const waitingForApproval = busy && !loading && isReviewingTurn(items);
+  const since = !loading ? (lastOutputAt ?? runStartedAt) : undefined;
+  const requestOlderRef = useRef(requestOlder);
+  requestOlderRef.current = requestOlder;
+  const stableLoadMore = useCallback(() => requestOlderRef.current(), []);
+  const loadMoreHandler = pageChrome === 'more' ? stableLoadMore : undefined;
+  const chromeValue = useMemo<TimelineChromeValue>(
+    () => ({
+      pageChrome,
+      onLoadMore: loadMoreHandler,
+      busy,
+      loading,
+      phase,
+      cue,
+      compacting,
+      waitingForApproval,
+      since,
+      error,
+      onRetryResume,
+    }),
+    [
+      pageChrome,
+      loadMoreHandler,
+      busy,
+      loading,
+      phase,
+      cue,
+      compacting,
+      waitingForApproval,
+      since,
+      error,
+      onRetryResume,
+    ]
+  );
 
   return (
     <ChatSearchHighlightContext.Provider value={searchHighlight}>
@@ -1104,7 +1162,7 @@ export function MessageTimeline({
               ref={virtuosoRef}
               data={folded}
               // 不用首条长消息探测整段高度，否则初始定位反复校正，正文隐藏只剩脚点。
-              defaultItemHeight={80}
+              defaultItemHeight={56}
               computeItemKey={(_, item) => item.key}
               firstItemIndex={firstItemIndex}
               startReached={requestOlder}
@@ -1134,7 +1192,7 @@ export function MessageTimeline({
                 });
               }}
               scrollerRef={attachVirtuosoScroller}
-              className="scroll-stable h-full select-text"
+              className="scroll-stable h-full select-text [overflow-anchor:none]"
               components={VIRTUOSO_COMPONENTS}
               // Virtuoso 传入的是含 firstItemIndex 的绝对下标，换算回 folded 下标
               itemContent={(index, item) => renderRow(item, index - firstItemIndex)}

@@ -58,4 +58,13 @@ describe('splitMarkdownChunks', () => {
   it('短文本的 retryAt 在 CHUNK_SIZE 之后', () => {
     expect(splitMarkdownChunks('你好').retryAt).toBeGreaterThan(CHUNK_SIZE);
   });
+
+  it('中等长度回复即可切出 settled 前缀块，降低流式尾块重解析成本', () => {
+    expect(CHUNK_SIZE).toBeLessThanOrEqual(1000);
+    const medium = longText(16);
+    expect(medium.length).toBeGreaterThan(CHUNK_SIZE);
+    const { chunks } = splitMarkdownChunks(medium);
+    expect(chunks.length).toBeGreaterThan(1);
+    expect(chunks.join('')).toBe(medium);
+  });
 });

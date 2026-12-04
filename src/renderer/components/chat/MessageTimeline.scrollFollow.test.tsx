@@ -43,9 +43,11 @@ vi.mock('react-virtuoso', async () => {
     Virtuoso: ({
       scrollerRef,
       atBottomStateChange,
+      className,
     }: {
       scrollerRef: (node: HTMLElement | null) => void;
       atBottomStateChange: (value: boolean) => void;
+      className?: string;
     }) => {
       harness.atBottomStateChange = atBottomStateChange;
       const bind = useCallback(
@@ -70,7 +72,7 @@ vi.mock('react-virtuoso', async () => {
       );
       return createElement(
         'div',
-        { ref: bind },
+        { ref: bind, className },
         createElement('div', { 'data-testid': 'virtuoso-item-list' })
       );
     },
@@ -184,6 +186,16 @@ describe('MessageTimeline scroll following', () => {
     await growOutput();
     await flushFrames();
     expect(harness.top).toBe(850);
+    expect(bottomButton()).toBeUndefined();
+  });
+
+  it('pins synchronously on streaming growth and disables browser scroll-anchoring on Virtuoso', async () => {
+    expect(harness.scroller?.className).toContain('[overflow-anchor:none]');
+    await growOutput();
+    // Must pin before next paint (without waiting for rAF frames) to prevent downward-then-upward sawtooth jitter.
+    expect(harness.top).toBe(850);
+    expect(harness.frames.size).toBe(0);
+    expect(handle.current?.isAtBottom()).toBe(true);
     expect(bottomButton()).toBeUndefined();
   });
 

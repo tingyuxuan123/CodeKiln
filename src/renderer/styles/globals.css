@@ -823,8 +823,8 @@ html.bg-image-enabled [data-slot='tool-details'] {
   --reason-ease: cubic-bezier(0.22, 1, 0.36, 1);
   /* Streaming text */
   --stream-gap: 60ms;
-  --stream-fade: 350ms;
-  --stream-blur: 1px;
+  --stream-fade: 160ms;
+  --stream-blur: 0px;
   --stream-ease: cubic-bezier(0.22, 1, 0.36, 1);
   /* Matrix dot loader */
   --matrix-cycle: 1200ms;
