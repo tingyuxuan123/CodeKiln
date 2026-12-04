@@ -1,40 +1,68 @@
-version: 0.3.9
+version: 0.3.10
 files:
-  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.9/CodeKiln-0.3.9-arm64-mac.zip
-    sha512: 5mkkmpuwbhg2hOPsKtEOJ0klya5ljm6XAGivY3tiuUsDs3bhShJLjafV8F8T7f1NSVq0oYbiOu3QhXsNpXL56Q==
-    size: 191239744
-  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.9/CodeKiln-0.3.9-arm64.dmg
-    sha512: 7yhGhVVYmCxCFEtGN39vfGfeJ0VHspXWGdBBrIW29CqiZ7h+mrVevvx9PxdKXIdS+TUO/5qQBkl9j6XBriBsaQ==
-    size: 185525207
-path: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.9/CodeKiln-0.3.9-arm64-mac.zip
-sha512: 5mkkmpuwbhg2hOPsKtEOJ0klya5ljm6XAGivY3tiuUsDs3bhShJLjafV8F8T7f1NSVq0oYbiOu3QhXsNpXL56Q==
-releaseDate: 2026-12-04T06:53:39.235Z
-releaseName: CodeKiln 0.3.9 — 个人测试
+  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.10/CodeKiln-0.3.10-arm64-mac.zip
+    sha512: 21vBAWGAdXi/7bB5SYGZLaV2/M09rg9eyJxEkWpSskDFxnzzZadEqcaT3uhRFslqVkGmXuXrs10zDe9MmgG4OQ==
+    size: 193688138
+  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.10/CodeKiln-0.3.10-arm64.dmg
+    sha512: ScGaxnrhX3LgbRSBd0e9zceTrfIEmaM1sUqC2JfnX0m//hURPbJcplYLqtFU40L+a4MARmn4PljvW74YaQWBbA==
+    size: 187970347
+path: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.10/CodeKiln-0.3.10-arm64-mac.zip
+sha512: 21vBAWGAdXi/7bB5SYGZLaV2/M09rg9eyJxEkWpSskDFxnzzZadEqcaT3uhRFslqVkGmXuXrs10zDe9MmgG4OQ==
+releaseDate: 2026-12-04T12:59:00.145Z
+releaseName: CodeKiln 0.3.10 — 个人测试
 releaseNotes: >
-  # CodeKiln 0.3.9
+  # CodeKiln 0.3.10
 
 
-  ## 你的浏览器不再需要手动配对
+  ## 公式直接排版，不再是源码
 
 
-  - Chrome 扩展换用原生连接。加载一次随包扩展后，打开 CodeKiln 就会自动连接；不需要复制、粘贴或保存配对令牌。
+  - 回复里的 `$...$`、`$$...$$`、`\(...\)`、`\[...\]` 都会渲染成公式；独占一段的公式居中显示，块级公式可一键复制
+  LaTeX。
 
-  - 已经装过旧扩展的用户，更新并打开 CodeKiln 后，从输入框的「你的浏览器」菜单点「显示扩展程序目录」，在 Chrome 的扩展程序页面移除旧
-  CodeKiln 扩展，再加载该目录里的新版扩展。
+  - KaTeX 在遇到第一个公式时才加载，没有公式的会话不为它付出任何启动成本。
 
-  - 浏览器打开时，CodeKiln 重启后可自动接回。正在执行的旧动作会结束，不会在重连后重放。外置断开时也不会悄悄切回内置浏览器。
+  - 写在围栏代码或行内代码里的公式保持原文；`$5 到 $10` 这类价格写法不会被误认成公式。
 
-
-  ## 看清操作用了哪个浏览器
+  - 流式输出期间没闭合的公式先显示源码，闭合后再排版；渲染失败同样回退源码，不会出现空白或报错块。
 
 
-  - 审批提示不再把浏览器写死成「内置浏览器」。工具时间线按实际执行的浏览器标注；输入框显示的是当前会话选择。
+  ## 长回复边写边读不卡
 
-  - 补齐浏览器目标开关、安装说明和扩展帮助页的中文。扩展仍只操作 CodeKiln 标签组内共享的页面。
+
+  - 长回复按顶层块切分渲染，已经写完的部分不再重复解析，只有尾部还在增长的一块需要更新。
+
+  - 尾部新词逐个浮现（中文按字），代码、表格、图表等新块整体柔化落地；系统开启「减弱动态效果」时全部降级为直接显示。
+
+  - 贴底跟随改为按帧平滑推进，并在绘制前同步写入位置，长回复滚动不再先跳下再拉回。
+
+  - 折叠面板统一为收拢动效，回合工作日志和连续工具行收起更干脆。
+
+
+  ## 提到本地图片就能看图
+
+
+  - 正文里用行内代码、链接或图片语法指向工作区的图片文件（含文件夹引用），会直接在回复里显示出来。
+
+  - 不在工作区、文件不存在或体积过大的引用静默不显示，也不报错；远程图片仍然只渲染成链接。
+
+  - 同一张图在同段落里只挂一次；没有工作区授权时不读取任何本地文件。
+
+
+  ## 设置页重新分区
+
+
+  - 设置项改为分区卡片排列，标题与字号层级统一，同类项集中在一屏，长页不再需要一路滚到底。
+
+  - 「对话」分类把时间线与显示、上下文压缩、运行容错与自动归档收到一处，减少在多页之间来回找。
+
+  - 提供商与外观改为页内 Tab；从深链或设置内搜索进入时，会先切到对应子 Tab 再定位并高亮目标项。
+
+  - 内置工具里的重型子表单默认折叠，并新增「去模型分配配置」的直达入口。
 
 
   ---
 
 
-  个人测试通道 0.3.9：仅供信任 EnsoCode Local Signing 证书的 Mac arm64
+  个人测试通道 0.3.10：仅供信任 EnsoCode Local Signing 证书的 Mac arm64
   使用。不是正式发布（latest），未公证。安装与重启由用户操作。
