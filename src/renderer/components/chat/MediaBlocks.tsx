@@ -6,7 +6,7 @@
  * 图片经 workspaceFiles.readImage（Main 校验工作区边界）取回 data URL；
  * 越界、不存在、过大一律静默不展示，不扩大权限也不报错打断正文。
  */
-import { classifyFileReference, toWorkspaceRelativePath } from '@shared/markdownLinks';
+import { classifyFileReference } from '@shared/markdownLinks';
 import {
   useContext,
   useEffect,
@@ -17,21 +17,20 @@ import {
   useSyncExternalStore,
 } from 'react';
 import { MarkdownLinkContext } from './markdownContext';
-import { MediaClaimsContext, namedMedia } from './markdownMedia';
+import { MediaClaimsContext, namedMedia, workspaceMediaReference } from './markdownMedia';
 import { ZoomableImage } from './ZoomableImage';
 
 const noSubscribe = (): (() => void) => () => {};
 const noVersion = (): number => 0;
 
-/** 一张工作区图片：readImage 取回 data URL 后展示，失败静默 */
-export function InlineMedia({ path }: { path: string }) {
+/** 一张工作区图片：只接收已归一的 rel，不再按原始 Markdown 路径解码或判定。 */
+export function InlineMedia({ rel }: { rel: string }) {
   const linkContext = useContext(MarkdownLinkContext);
   const [src, setSrc] = useState<string | null>(null);
-  const rel = linkContext ? toWorkspaceRelativePath(path, linkContext.cwd) : null;
   const conversationId = linkContext?.conversationId;
   const projectId = linkContext?.projectId;
   useEffect(() => {
-    if (!conversationId || !projectId || rel === null) {
+    if (!conversationId || !projectId || !rel) {
       setSrc(null);
       return;
     }
@@ -57,7 +56,14 @@ export function InlineMedia({ path }: { path: string }) {
 export function MediaUnder({ node }: { node?: unknown }) {
   const claims = useContext(MediaClaimsContext);
   const linkContext = useContext(MarkdownLinkContext);
-  const paths = useMemo(() => namedMedia(node as Parameters<typeof namedMedia>[0]), [node]);
+  const paths = useMemo(() => {
+    if (!linkContext) return [];
+    const references = namedMedia(node as Parameters<typeof namedMedia>[0]);
+    const relative = references
+      .map((path) => workspaceMediaReference(path, linkContext.cwd))
+      .filter((path): path is string => path !== null);
+    return [...new Set(relative)];
+  }, [node, linkContext]);
   const key = paths.join('\0');
   const [id] = useState<object>(() => ({}));
   useSyncExternalStore(claims?.subscribe ?? noSubscribe, claims?.getVersion ?? noVersion);
@@ -73,13 +79,13 @@ export function MediaUnder({ node }: { node?: unknown }) {
   return (
     <div className="mt-1.5 flex flex-col items-start gap-2">
       {shown.map((path) => (
-        <InlineMedia key={path} path={path} />
+        <InlineMedia key={path} rel={path} />
       ))}
     </div>
   );
 }
 
-/** Markdown 图片语法：本地工作区图片就地展示；data:/blob: 原样；远程渲染为链接（CSP 不加载远程） */
+/** Markdown 图片：本地按工作区标识展示；远程仅在 Electron CSP 下降级为链接。 */
 export function MarkdownImage({ src, alt }: { src?: string; alt?: string }) {
   const raw = typeof src === 'string' ? src : '';
   const claims = useContext(MediaClaimsContext);
@@ -88,17 +94,22 @@ export function MarkdownImage({ src, alt }: { src?: string; alt?: string }) {
     if (!linkContext || !raw || /^(?:data|blob|https?):/i.test(raw)) return null;
     // 本地路径分类与链接一致：file://、绝对/相对路径
     const { classification } = classifyFileReference(raw);
-    return classification.kind === 'local' ? classification.path : null;
+    return classification.kind === 'local'
+      ? workspaceMediaReference(classification.path, linkContext.cwd)
+      : null;
   }, [linkContext, raw]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!claims || path === null) return;
     return claims.image(path);
   }, [claims, path]);
   if (/^(?:data|blob):/i.test(raw)) {
     return <img src={raw} alt={alt ?? ''} className="max-h-72 max-w-full rounded-lg" />;
   }
-  if (path !== null) return <InlineMedia path={path} />;
+  if (path !== null) return <InlineMedia rel={path} />;
   if (/^https?:/i.test(raw)) {
+    if (!window.electronAPI?.env?.platform) {
+      return <img src={raw} alt={alt ?? ''} className="max-h-72 max-w-full rounded-lg" />;
+    }
     return (
       <a href={raw} target="_blank" rel="noreferrer" className="text-brand underline">
         {alt || raw}

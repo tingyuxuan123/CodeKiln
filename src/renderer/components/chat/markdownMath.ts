@@ -1,225 +1,208 @@
 /**
- * 聊天 Markdown 的数学公式支持（渲染层契约与 Kettu 对齐）：
- * - normalizeMathDelimiters：把 \(...\) / \[...\] 定界符归一为 $ / $$（跳过围栏与行内代码）
- * - remarkMath：mdast 变换，独占段落的 $$...$$ → lang=math 代码块（MathBlock 渲染），
- *   行内 $...$ / $$...$$ → language-math / language-math-display 行内代码（MathInline 渲染）
- *
- * 公式内容一律取原文切片，保留 LaTeX 反斜杠（markdown 会把 \\、\{ 解码掉）。
- * 单 $ 按 Pandoc 规则：开 $ 后非空格，闭 $ 前非空格、后非数字，价格 "$5 到 $10" 保持文本。
- * 未闭合的定界符不转换，流式期间公式先显示源码、闭合后才渲染。
+ * 数学在 micromark 的 text 语法阶段识别，先于 Markdown emphasis / escape 解码。
+ * 保持渲染契约：独占段落的 $$ → lang=math code，其余 → 带数学 class 的 inlineCode。
+ * 未闭合公式保持源码；单 $ 遵循 Pandoc 的空白和价格边界。
  */
-import type { InlineCode, Node, Root, RootContent, Text } from 'mdast';
-import { SKIP, visit } from 'unist-util-visit';
+import type { InlineCode, Nodes, Root } from 'mdast';
+import type { Extension as FromMarkdownExtension } from 'mdast-util-from-markdown';
+import type { Extension, State, Tokenizer } from 'micromark-util-types';
+import remarkParse from 'remark-parse';
+import { type Processor, unified } from 'unified';
+import { visit } from 'unist-util-visit';
 
-/** ASCII 标点：markdown 反斜杠转义只作用于这些字符 */
-const PUNCT = /[!-/:-@[-`{-~]/;
-/** HTML 实体（需要分号）：含实体的文本节点无法逐字符对齐原文，保守跳过 */
-const ENTITY = /&(?:#\d+|#[xX][0-9a-fA-F]+|[a-zA-Z][a-zA-Z0-9]*);/;
-
-const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})/;
-const FENCE_CLOSE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
-const BLOCK_OPEN = /^([ \t]*)\\\[[ \t]*$/;
-const BLOCK_CLOSE = /^[ \t]*\\\][ \t]*$/;
-const INDENTED_CODE = /^(?: {4,}|\t)/;
-const INLINE_CODE_SPAN = /(`+)([\s\S]*?)\1/g;
-
-/** 非代码片段里的行内定界符归一；(?<!\\) 排除转义反斜杠后的括号 */
-function normalizeSegment(segment: string): string {
-  return segment
-    .replace(/(?<!\\)\\\(([\s\S]*?)\\\)/g, (_m, inner: string) => `$${inner}$`)
-    .replace(/(?<!\\)\\\[([\s\S]*?)\\\]/g, (_m, inner: string) => `$$${inner}$$`);
+declare module 'micromark-util-types' {
+  interface TokenTypeMap {
+    chatMath: 'chatMath';
+    chatMathData: 'chatMathData';
+  }
 }
 
-/** 跳过行内代码 span，只归一其余片段 */
-function normalizeLine(line: string): string {
-  let out = '';
-  let last = 0;
-  INLINE_CODE_SPAN.lastIndex = 0;
-  let m = INLINE_CODE_SPAN.exec(line);
-  while (m !== null) {
-    out += normalizeSegment(line.slice(last, m.index));
-    out += m[0];
-    last = m.index + m[0].length;
-    m = INLINE_CODE_SPAN.exec(line);
+const ENTITY = /&(?:#\d+|#[xX][0-9a-fA-F]+|[a-zA-Z][a-zA-Z0-9]*);/;
+const markdownParser = unified().use(remarkParse);
+
+/** 只允许正文范围，链接语法/地址/title、图片、HTML、代码及容器代码均由 parser 屏蔽。 */
+function textMask(markdown: string): Uint8Array {
+  const mask = new Uint8Array(markdown.length);
+  function walk(node: Nodes): void {
+    const start = node.position?.start.offset;
+    const end = node.position?.end.offset;
+    if (start !== undefined && end !== undefined) {
+      if (['paragraph', 'heading', 'emphasis', 'strong', 'text'].includes(node.type)) {
+        mask.fill(1, start, end);
+      } else if (
+        ['link', 'linkReference', 'image', 'imageReference', 'inlineCode', 'code', 'html'].includes(
+          node.type
+        )
+      ) {
+        mask.fill(0, start, end);
+      }
+    }
+    if ('children' in node) for (const child of node.children) walk(child);
   }
-  return out + normalizeSegment(line.slice(last));
+  walk(markdownParser.parse(markdown));
+  return mask;
+}
+
+function escaped(source: string, offset: number): boolean {
+  let count = 0;
+  while (offset > 0 && source[--offset] === '\\') count += 1;
+  return count % 2 === 1;
 }
 
 export function normalizeMathDelimiters(markdown: string): string {
   if (!markdown.includes('\\(') && !markdown.includes('\\[')) return markdown;
-  const lines = markdown.split(/(?<=\n)/);
+  const mask = textMask(markdown);
   let out = '';
-  let fence: string | null = null;
-  let block: { indent: string; content: string[]; raw: string[] } | null = null;
-  for (const line of lines) {
-    const eol = line.endsWith('\r\n') ? '\r\n' : line.endsWith('\n') ? '\n' : '';
-    const body = line.slice(0, line.length - eol.length);
-    if (block) {
-      block.raw.push(line);
-      if (BLOCK_CLOSE.test(body)) {
-        // 块能闭合说明开启行必有换行
-        out += `${block.indent}$$\n`;
-        out += block.content.join('');
-        out += `${block.indent}$$${eol}`;
-        block = null;
-      } else {
-        block.content.push(line);
-      }
+  let last = 0;
+  for (let i = 0; i < markdown.length - 1; i += 1) {
+    const open = markdown[i + 1];
+    if (markdown[i] !== '\\' || (open !== '(' && open !== '[') || escaped(markdown, i) || !mask[i])
       continue;
-    }
-    if (fence !== null) {
-      out += line;
-      const close = FENCE_CLOSE.exec(body);
-      if (close?.[1]?.[0] === fence[0] && close[1].length >= fence.length) fence = null;
-      continue;
-    }
-    const open = FENCE_OPEN.exec(body);
-    if (open?.[1]) {
-      fence = open[1];
-      out += line;
-      continue;
-    }
-    if (INDENTED_CODE.test(body)) {
-      out += line;
-      continue;
-    }
-    const blockOpen = BLOCK_OPEN.exec(body);
-    if (blockOpen?.[1] !== undefined) {
-      block = { indent: blockOpen[1], content: [], raw: [line] };
-      continue;
-    }
-    out += normalizeLine(line);
-  }
-  // 未闭合的 \[ 块：原样保留（流式期间显示源码）
-  if (block) out += block.raw.join('');
-  return out;
-}
-
-interface FileLike {
-  value?: unknown;
-}
-
-function rawOf(source: string, node: Node): string | null {
-  const start = node.position?.start.offset;
-  const end = node.position?.end.offset;
-  if (start === undefined || end === undefined || source === '') return null;
-  return source.slice(start, end);
-}
-
-/** 反斜杠转义的逐字符对齐表：decoded[i] 来自 raw[starts[i]]（转义对占 2 个原文字符） */
-function escapeMap(raw: string): { value: string; starts: number[] } {
-  let value = '';
-  const starts: number[] = [];
-  for (let i = 0; i < raw.length; ) {
-    starts.push(i);
-    if (raw[i] === '\\' && i + 1 < raw.length && PUNCT.test(raw[i + 1]!)) {
-      value += raw[i + 1];
-      i += 2;
-    } else {
-      value += raw[i];
-      i += 1;
-    }
-  }
-  return { value, starts };
-}
-
-type MathPart = Text | InlineCode;
-
-/** 在解码文本上定位定界符，公式内容取原文切片；无公式返回 null */
-function splitInlineMath(raw: string, map: { value: string; starts: number[] }): MathPart[] | null {
-  const { value, starts } = map;
-  const rawEnd = (decodedEnd: number): number =>
-    decodedEnd < starts.length ? starts[decodedEnd]! : raw.length;
-  const parts: MathPart[] = [];
-  let lastEnd = 0;
-  let found = false;
-  const pushText = (from: number, to: number): void => {
-    if (to > from) parts.push({ type: 'text', value: value.slice(from, to) });
-  };
-  const pushMath = (from: number, to: number, delim: number, display: boolean): void => {
-    pushText(lastEnd, from);
-    const tex = raw.slice(rawEnd(from) + delim, rawEnd(to) - delim);
-    parts.push({
-      type: 'inlineCode',
-      value: tex,
-      data: {
-        hProperties: { className: [display ? 'language-math-display' : 'language-math'] },
-      },
-    });
-    lastEnd = to;
-    found = true;
-  };
-  let i = 0;
-  while (i < value.length) {
-    if (value[i] !== '$') {
-      i += 1;
-      continue;
-    }
-    if (value[i + 1] === '$') {
-      const contentStart = i + 2;
-      const close = value.indexOf('$$', contentStart);
-      if (close > contentStart) {
-        pushMath(i, close + 2, 2, true);
-        i = close + 2;
-      } else {
-        i += 2;
-      }
-      continue;
-    }
-    // 单 $：Pandoc 规则
-    const first = value[i + 1];
-    if (first === undefined || /[\s$`]/.test(first)) {
-      i += 1;
-      continue;
-    }
-    let afterSpace = false;
-    let closed = -1;
-    for (let j = i + 1; j < value.length; j += 1) {
-      const ch = value[j]!;
-      if (ch === '`') break;
-      if (ch === '$') {
-        if (!afterSpace) closed = j;
+    const close = open === '(' ? ')' : ']';
+    let j = i + 2;
+    for (; j < markdown.length - 1 && mask[j]; j += 1) {
+      if (markdown[j] === '\\' && markdown[j + 1] === close && mask[j + 1] && !escaped(markdown, j))
         break;
-      }
-      afterSpace = /\s/.test(ch);
     }
-    if (closed === -1 || /\d/.test(value[closed + 1] ?? '')) {
-      i += 1;
-      continue;
-    }
-    pushMath(i, closed + 1, 1, false);
-    i = closed + 1;
+    if (markdown[j] !== '\\' || markdown[j + 1] !== close || !mask[j + 1]) continue;
+    const delimiter = open === '(' ? '$' : '$$';
+    out += markdown.slice(last, i) + delimiter + markdown.slice(i + 2, j) + delimiter;
+    last = j + 2;
+    i = j + 1;
   }
-  if (!found) return null;
-  pushText(lastEnd, value.length);
-  return parts;
+  return out + markdown.slice(last);
 }
 
-export function remarkMath() {
-  return (tree: Root, file: FileLike): void => {
-    const source = typeof file?.value === 'string' ? file.value : '';
-    // 独占段落的 $$...$$ → 块级公式（取原文，保留 \\ 等 LaTeX 命令）
+/** 在原始输入上找一个闭合公式；返回的内容从不经过 Markdown 解码。 */
+function mathEnd(source: string, start: number): { end: number; size: number } | null {
+  const size = source[start + 1] === '$' ? 2 : 1;
+  const content = start + size;
+  if (size === 1 && (!source[content] || /[\s$`]/.test(source[content]!))) return null;
+  for (let i = content; i < source.length; i += 1) {
+    if (size === 1 && source[i] === '`') return null;
+    if (source[i] !== '$' || escaped(source, i)) continue;
+    if (size === 2 && source[i + 1] !== '$') continue;
+    if (
+      i === content ||
+      (size === 1 && (/\s/.test(source[i - 1]!) || /\d/.test(source[i + 1] ?? '')))
+    )
+      return null;
+    return { end: i + size, size };
+  }
+  return null;
+}
+
+export function remarkMath(this: Processor) {
+  const data = this.data();
+  let source = '';
+  let enabled = true;
+  let entityRanges: [number, number][] = [];
+  let needsMask = false;
+  let safeMask: Uint8Array | undefined;
+  const parser = this.parser;
+  if (!parser) throw new Error('remarkMath requires remark-parse');
+
+  // 保留旧契约：含实体的原始 text 节点保守跳过。只在含实体的输入上预解析，
+  // 预解析期间关闭数学语法，确保定位的是原来的 text 节点而非新 token。
+  this.parser = (document, file) => {
+    source = document;
+    entityRanges = [];
+    needsMask = /[[`<]/.test(document);
+    safeMask = undefined;
+    if (ENTITY.test(document)) {
+      enabled = false;
+      try {
+        visit(parser(document, file) as Root, 'text', (node) => {
+          const start = node.position?.start.offset;
+          const end = node.position?.end.offset;
+          if (start !== undefined && end !== undefined && ENTITY.test(document.slice(start, end))) {
+            entityRanges.push([start, end]);
+          }
+        });
+      } finally {
+        enabled = true;
+      }
+    }
+    return parser(document, file);
+  };
+
+  const tokenize: Tokenizer = function (effects, ok, nok) {
+    const start = this.now().offset;
+    const previousMath = this.events.at(-1)?.[1].type === 'chatMath';
+    let match =
+      enabled &&
+      (source[start - 1] !== '$' || previousMath) &&
+      !entityRanges.some(([from, to]) => start >= from && start < to)
+        ? mathEnd(source, start)
+        : null;
+    // text token 可以跨 emphasis，但不能从 label 越过链接语法进入 URL/title，
+    // 也不能跨既有 inline code/HTML。每个输入惰性解析一次，普通公式无额外解析。
+    if (match && needsMask) {
+      safeMask ??= textMask(source);
+      if (!safeMask.subarray(start, match.end).every((allowed) => allowed === 1)) match = null;
+    }
+    let dataOpen = false;
+    const consume: State = (code) => {
+      if (!match || code === null) return nok(code);
+      const lineEnding = code === -5 || code === -4 || code === -3;
+      if (lineEnding && dataOpen) {
+        effects.exit('chatMathData');
+        dataOpen = false;
+      }
+      if (lineEnding) effects.enter('lineEnding');
+      else if (!dataOpen) {
+        effects.enter('chatMathData');
+        dataOpen = true;
+      }
+      effects.consume(code);
+      if (lineEnding) effects.exit('lineEnding');
+      if (this.now().offset - start < match.end - start) return consume;
+      if (dataOpen) effects.exit('chatMathData');
+      effects.exit('chatMath');
+      return ok;
+    };
+    return (code) => {
+      if (!match) return nok(code);
+      effects.enter('chatMath');
+      return consume(code);
+    };
+  };
+  const syntax: Extension = { text: { 36: { tokenize } } };
+  const mdast: FromMarkdownExtension = {
+    enter: {
+      chatMath(token) {
+        const raw = this.sliceSerialize(token);
+        const size = raw.startsWith('$$') ? 2 : 1;
+        this.enter(
+          {
+            type: 'inlineCode',
+            value: raw.slice(size, -size),
+            data: {
+              hProperties: { className: [size === 2 ? 'language-math-display' : 'language-math'] },
+            },
+          },
+          token
+        );
+      },
+    },
+    exit: {
+      chatMath(token) {
+        this.exit(token);
+      },
+    },
+  };
+  data.micromarkExtensions ??= [];
+  data.fromMarkdownExtensions ??= [];
+  data.micromarkExtensions.push(syntax);
+  data.fromMarkdownExtensions.push(mdast);
+
+  return (tree: Root): void => {
     visit(tree, 'paragraph', (node, index, parent) => {
-      if (index === undefined || !parent) return;
-      const raw = rawOf(source, node);
-      if (raw === null) return;
-      const m = /^[ \t]*\$\$([\s\S]+?)\$\$[ \t]*$/.exec(raw);
-      if (!m?.[1]?.trim()) return;
-      const code: RootContent = { type: 'code', lang: 'math', meta: null, value: m[1].trim() };
-      parent.children[index] = code;
-      return SKIP;
-    });
-    visit(tree, 'text', (node, index, parent) => {
-      if (index === undefined || !parent) return;
-      if (!node.value.includes('$')) return;
-      const raw = rawOf(source, node);
-      if (raw === null || raw.includes('\\$') || ENTITY.test(raw)) return;
-      const map = escapeMap(raw);
-      if (map.value !== node.value) return;
-      const parts = splitInlineMath(raw, map);
-      if (!parts) return;
-      (parent.children as RootContent[]).splice(index, 1, ...parts);
-      return index + parts.length;
+      if (index === undefined || !parent || node.children.length !== 1) return;
+      const only = node.children[0] as InlineCode;
+      if (only.type !== 'inlineCode' || !only.value.trim()) return;
+      if (only.data?.hProperties?.className?.toString() !== 'language-math-display') return;
+      parent.children[index] = { type: 'code', lang: 'math', meta: null, value: only.value.trim() };
     });
   };
 }

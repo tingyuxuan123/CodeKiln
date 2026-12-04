@@ -855,11 +855,13 @@ export const markdownComponents: Components = {
  */
 function MarkdownStream({
   text,
+  streaming,
   searchQuery,
   activeNth,
   urlTransform,
 }: {
   text: string;
+  streaming: boolean;
   searchQuery: string;
   activeNth: number;
   urlTransform: (value: string, key: string) => string;
@@ -877,7 +879,7 @@ function MarkdownStream({
           // biome-ignore lint/suspicious/noArrayIndexKey: 按位置是刻意的——尾块 settle 时留在原索引，其已渲染的块不重建
           key={i}
           text={chunk}
-          live={i === current.chunks.length - 1}
+          live={streaming && i === current.chunks.length - 1}
           searchQuery={searchQuery}
           activeNth={activeNth}
           urlTransform={urlTransform}
@@ -910,10 +912,16 @@ const MarkdownChunk = memo(function MarkdownChunk({
     [text, live, searchQuery, activeNth]
   );
   const wordState = useRef(initialWordRevealState());
+  const searching = searchQuery.trim() !== '';
   // rehype 插件是「返回 transformer 的工厂」；transformer 闭包持有该 chunk 的揭示状态
-  const rehypePlugins = useMemo(() => [() => createWordReveal(wordState.current)], []);
+  // 搜索需要原始连续文本才能匹配跨词短语；只暂停词包装，不更换 chunk/代码/图片组件树。
+  const rehypePlugins = useMemo(
+    () => (searching ? [] : [() => createWordReveal(wordState.current)]),
+    [searching]
+  );
   useLayoutEffect(() => {
-    wordState.current.shown = wordState.current.count;
+    if (searching) wordState.current = initialWordRevealState();
+    else wordState.current.shown = wordState.current.count;
   });
   return (
     <MarkdownCtx.Provider value={ctx}>
@@ -959,6 +967,10 @@ function MarkdownView({
   );
   // 每条消息一份图片挂载权登记：同路径只在首个提到的块下展示一次
   const [claims] = useState(() => new MediaClaims());
+  // 一旦进入流式路径，完成后仍保留相同的 chunk 树，避免丢失图片/图表的交互状态。
+  // 直接打开历史消息则继续走不包词的普通渲染路径。
+  const [hasStreamed, setHasStreamed] = useState(streaming);
+  if (streaming && !hasStreamed) setHasStreamed(true);
   return (
     <MediaClaimsContext.Provider value={claims}>
       <MarkdownCtx.Provider value={ctx}>
@@ -967,9 +979,10 @@ function MarkdownView({
           style={chatBodyTypographyStyle}
           className={streaming ? 't-stream-live' : undefined}
         >
-          {streaming && !leafSlot ? (
+          {(streaming || hasStreamed) && !leafSlot ? (
             <MarkdownStream
               text={normalized}
+              streaming={streaming}
               searchQuery={searchQuery}
               activeNth={activeNth}
               urlTransform={urlTransform}

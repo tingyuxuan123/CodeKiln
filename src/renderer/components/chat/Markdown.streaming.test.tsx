@@ -30,9 +30,9 @@ vi.mock('@/stores/sessions', () => ({
 let container: HTMLElement;
 let root: Root;
 
-async function render(text: string, streaming: boolean) {
+async function render(text: string, streaming: boolean, searchQuery = '') {
   await act(async () => {
-    root.render(<Markdown text={text} streaming={streaming} />);
+    root.render(<Markdown text={text} streaming={streaming} searchQuery={searchQuery} />);
   });
 }
 
@@ -83,5 +83,45 @@ describe('流式词级揭示', () => {
     expect(grown[0]).toBe(first);
     expect(grown[0]?.querySelector('p')).toBe(firstParagraph);
     expect(container.textContent).toContain('追加段落');
+  });
+
+  it('流结束后保留 settled 和尾块的 DOM，只结束 live 状态', async () => {
+    const text = Array.from({ length: 60 }, (_, i) => `段落 ${i}：${'内容'.repeat(40)}`).join(
+      '\n\n'
+    );
+    await render(text, true);
+    const chunks = [...container.querySelectorAll('.markdown-chunk')];
+    const paragraphs = [...container.querySelectorAll('p')];
+    expect(chunks.length).toBeGreaterThan(1);
+    await render(text, false);
+    expect(container.querySelectorAll('.markdown-chunk')).toHaveLength(chunks.length);
+    for (const [index, chunk] of chunks.entries()) {
+      expect(container.querySelectorAll('.markdown-chunk')[index]).toBe(chunk);
+    }
+    for (const [index, paragraph] of paragraphs.entries()) {
+      expect(container.querySelectorAll('p')[index]).toBe(paragraph);
+    }
+    expect(container.querySelector('[data-stream-tail]')).toBeNull();
+  });
+
+  it.each(['hello', 'hello world', '你好 world'])('流式搜索支持完整查询 %s', async (query) => {
+    await render('你好 world hello world', true, query);
+    expect(container.querySelector('mark')?.textContent).toBe(query);
+    await render('你好 world hello world 新词', true, query);
+    expect(container.querySelector('mark')?.textContent).toBe(query);
+    await render('你好 world hello world 新词', false, query);
+    expect(container.querySelector('mark')?.textContent).toBe(query);
+  });
+
+  it('退出搜索时不补播搜索期间到达的旧词，只揭示其后新增的词', async () => {
+    await render('初始文本', true);
+    await render('初始文本 搜索期间新增', true, '搜索');
+    await render('初始文本 搜索期间新增', true);
+    expect(container.querySelectorAll('.t-word-in')).toHaveLength(0);
+    await render('初始文本 搜索期间新增 后到', true);
+    expect([...container.querySelectorAll('.t-word-in')].map((node) => node.textContent)).toEqual([
+      '后',
+      '到',
+    ]);
   });
 });

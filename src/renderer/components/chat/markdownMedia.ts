@@ -2,8 +2,8 @@
  * 正文提及的本地图片：收集（namedMedia）与每消息一次的挂载权分配（MediaClaims）。
  * 只认行内代码与链接里的图片路径；工作区边界校验在渲染组件里经 readImage IPC 完成。
  */
-import { IMAGE_EXTENSIONS, mediaExtension } from '@shared/localImage';
-import { classifyFileReference } from '@shared/markdownLinks';
+import { IMAGE_EXTENSIONS } from '@shared/localImage';
+import { classifyFileReference, toWorkspaceRelativePath } from '@shared/markdownLinks';
 import { createContext } from 'react';
 
 const SCHEME = /^[a-z][a-z\d+.-]*:/i;
@@ -19,11 +19,29 @@ function localPath(value: string): boolean {
   return !/\s/.test(value) || PATH_START.test(value);
 }
 
+/** 已确定是本地路径时只校验图片后缀，不再套用原始代码文本的空格启发式。 */
+function imagePath(value: string): string | null {
+  const extension = /\.([^.\\/]+)$/.exec(value)?.[1]?.toLowerCase() ?? '';
+  return (IMAGE_EXTENSIONS as readonly string[]).includes(extension) ? value : null;
+}
+
 /** 文本是图片文件路径时返回它，否则 null */
 export function mediaReference(text: string): string | null {
-  const value = text.trim();
+  let value = text.trim();
   if (!localPath(value)) return null;
-  return (IMAGE_EXTENSIONS as readonly string[]).includes(mediaExtension(value)) ? value : null;
+  // 行内代码是文件路径，不按 URL 再次解码其中的 %/#；只有 file URI 需要解码一次。
+  if (FILE_URI.test(value)) {
+    const { classification } = classifyFileReference(value);
+    if (classification.kind !== 'local') return null;
+    value = classification.path;
+  }
+  return imagePath(value);
+}
+
+/** 已解码的本地路径转为登记/读取共用标识；最终授权及 realpath 边界仍由 Main 校验。 */
+export function workspaceMediaReference(path: string, cwd?: string): string | null {
+  const rel = toWorkspaceRelativePath(path, cwd);
+  return rel || null;
 }
 
 /** 以分隔符结尾的文件夹引用 */
@@ -77,7 +95,7 @@ export function namedMedia(block: HastNode | undefined): string[] {
       const href = node.properties?.href;
       if (typeof href === 'string') {
         const { classification } = classifyFileReference(href);
-        if (classification.kind === 'local') add(mediaReference(classification.path));
+        if (classification.kind === 'local') add(imagePath(classification.path));
       }
     }
     for (const child of node.children ?? []) visit(child, false);
@@ -122,6 +140,8 @@ export class MediaClaims {
   }
 
   shown(id: object, paths: string[]): string[] {
+    // 未登记的块不能先挂载图片，否则后续 ![] 的 layout 登记前会产生重复读取。
+    if (!this.claims.has(id)) return [];
     return paths.filter((path) => {
       const file = sameMediaFile(path);
       if (this.images.has(file)) return false;

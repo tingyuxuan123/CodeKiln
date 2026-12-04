@@ -38,11 +38,11 @@ const context = { conversationId: 'child', projectId: 'project', cwd: '/workspac
 let container: HTMLElement;
 let root: Root;
 
-async function render(text: string, authorized = true) {
+async function render(text: string, authorized = true, streaming = false) {
   await act(async () => {
     root.render(
       <MarkdownLinkContext.Provider value={authorized ? context : null}>
-        <Markdown text={text} />
+        <Markdown text={text} streaming={streaming} />
       </MarkdownLinkContext.Provider>
     );
   });
@@ -92,6 +92,53 @@ describe('正文本地图片自动内联', () => {
     expect(container.querySelectorAll('img[data-zoomable]')).toHaveLength(1);
   });
 
+  it('绝对、相对和 file URI 写法按同一工作区标识去重', async () => {
+    await render(
+      '![图](assets/a.png)\n\n文件在 `/workspace/assets/a.png`\n\n也在 `file:///workspace/assets/a.png`'
+    );
+    expect(container.querySelectorAll('img[data-zoomable]')).toHaveLength(1);
+    expect(harness.readImage).toHaveBeenCalledTimes(1);
+    expect(harness.readImage).toHaveBeenCalledWith({
+      conversationId: 'child',
+      projectId: 'project',
+      rel: 'assets/a.png',
+    });
+  });
+
+  it('同一块内规范化后相同的路径只展示一次', async () => {
+    await render('看 `assets/a.png` 与 `/workspace/assets/./a.png`');
+    expect(container.querySelectorAll('img[data-zoomable]')).toHaveLength(1);
+    expect(harness.readImage).toHaveBeenCalledTimes(1);
+  });
+
+  it('行内 file URI 解码后按工作区相对路径读取', async () => {
+    await render('看 `file:///workspace/assets/my%20shot.png`');
+    expect(harness.readImage).toHaveBeenCalledWith({
+      conversationId: 'child',
+      projectId: 'project',
+      rel: 'assets/my shot.png',
+    });
+  });
+
+  it('Markdown 图片中的 URL 编码只解码一次，允许规范化路径包含空格', async () => {
+    await render('![图](assets/my%20shot.png)\n\n![字面百分号](assets/a%2520b.png)');
+    expect(harness.readImage.mock.calls.map(([request]) => request.rel)).toEqual([
+      'assets/my shot.png',
+      'assets/a%20b.png',
+    ]);
+    expect(container.querySelectorAll('img[data-zoomable]')).toHaveLength(2);
+  });
+
+  it('流式完成时保留图片节点，不重新读取相同图片', async () => {
+    await render('看 `assets/a.png`', true, true);
+    const image = container.querySelector('img[data-zoomable]');
+    expect(image).not.toBeNull();
+    harness.readImage.mockClear();
+    await render('看 `assets/a.png`', true, false);
+    expect(container.querySelector('img[data-zoomable]')).toBe(image);
+    expect(harness.readImage).not.toHaveBeenCalled();
+  });
+
   it('读取失败（越界/不存在）静默不展示', async () => {
     harness.readImage.mockResolvedValue({ ok: false, error: 'invalid-path' });
     await render('看 `../outside/a.png`');
@@ -105,9 +152,24 @@ describe('正文本地图片自动内联', () => {
     expect(harness.readImage).not.toHaveBeenCalled();
   });
 
+  it('越界的 file URI 在读取前被拒绝', async () => {
+    await render('看 `file:///outside/secret.png`');
+    expect(harness.readImage).not.toHaveBeenCalled();
+    expect(container.querySelector('img')).toBeNull();
+  });
+
   it('远程图片渲染为链接而非 img', async () => {
     await render('![图](https://example.com/a.png)');
     expect(container.querySelector('img[data-zoomable]')).toBeNull();
     expect(container.querySelector('a[href="https://example.com/a.png"]')).not.toBeNull();
+  });
+
+  it('手机宿主继续内联显示远程 Markdown 图片，不调用桌面文件接口', async () => {
+    Object.assign(window.electronAPI.env, { platform: undefined });
+    await render('![远程图](https://example.com/a.png)', false);
+    const image = container.querySelector('img');
+    expect(image?.getAttribute('src')).toBe('https://example.com/a.png');
+    expect(image?.getAttribute('alt')).toBe('远程图');
+    expect(harness.readImage).not.toHaveBeenCalled();
   });
 });

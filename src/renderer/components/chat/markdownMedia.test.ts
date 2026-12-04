@@ -31,6 +31,17 @@ describe('mediaReference', () => {
     expect(mediaReference('C:\\shots\\a.JPG')).toBe('C:\\shots\\a.JPG');
   });
 
+  it('file URI 只解码一次成为本地路径，普通路径保留字面字符', () => {
+    expect(mediaReference('file:///workspace/my%20shot.png')).toBe('/workspace/my shot.png');
+    expect(mediaReference('file:///workspace/a%2520b.png')).toBe('/workspace/a%20b.png');
+    expect(mediaReference('assets/a%20b.png')).toBe('assets/a%20b.png');
+    expect(mediaReference('assets/a#1.png')).toBe('assets/a#1.png');
+  });
+
+  it('坏的 file URI 不当成图片路径', () => {
+    expect(mediaReference('file:///workspace/%ZZ.png')).toBeNull();
+  });
+
   it('远程 URL 不是本地图片引用', () => {
     expect(mediaReference('https://example.com/a.png')).toBeNull();
   });
@@ -70,6 +81,11 @@ describe('namedMedia', () => {
   it('本地链接里的图片路径也被收集', () => {
     const p = el('p', [el('a', [text('图')], { href: 'assets/a.png' })]);
     expect(namedMedia(p)).toEqual(['assets/a.png']);
+  });
+
+  it('明确的链接目标允许解码空格，不套用行内代码的命令文本启发式', () => {
+    const p = el('p', [el('a', [text('图')], { href: 'assets/my%20shot.png' })]);
+    expect(namedMedia(p)).toEqual(['assets/my shot.png']);
   });
 
   it('远程链接不收集', () => {
