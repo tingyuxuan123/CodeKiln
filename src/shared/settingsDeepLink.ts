@@ -1,6 +1,7 @@
 import { parsePluginInstallUrl } from './extensionPlugins/installUrl';
 export const SETTINGS_CATEGORIES = [
   'general',
+  'chat',
   'shortcuts',
   'appearance',
   'providers',

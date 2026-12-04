@@ -7,6 +7,7 @@ const components = [
   'chat/TimelineRow',
   'chat/Sidebar',
   'settings/SettingsContent',
+  'settings/SettingsLayout',
   'settings/GeneralSettings',
   'ui/button',
   'ui/input',

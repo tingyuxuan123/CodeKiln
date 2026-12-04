@@ -1,22 +1,8 @@
+import type { SettingsCategory } from '@shared/settingsDeepLink';
 import type { ModelApiKind } from '@shared/types';
 import type { FontWeight } from '@/stores/settings';
 
-export type SettingsCategory =
-  | 'general'
-  | 'shortcuts'
-  | 'appearance'
-  | 'providers'
-  | 'skills'
-  | 'plugins'
-  | 'mcp'
-  | 'instructions'
-  | 'agents'
-  | 'workflows'
-  | 'tools'
-  | 'phone'
-  | 'ssh'
-  | 'usage'
-  | 'resources';
+export type { SettingsCategory };
 
 /** API 协议取值 → 设置页展示名；列表徽章与编辑弹窗共用。 */
 export const API_KIND_LABELS: Record<ModelApiKind, string> = {

@@ -91,10 +91,7 @@ export function ConfigSyncSettings() {
   };
 
   return (
-    <section
-      className="space-y-[12px] border-t border-line pt-[20px]"
-      data-settings-row="general.configSync"
-    >
+    <section className="space-y-[12px]" data-settings-row="general.configSync">
       <div>
         <h4 className="text-[calc(14rem/14)] font-medium">{t('Configuration transfer')}</h4>
         <p className="text-[calc(12rem/14)] text-muted-foreground">
@@ -104,7 +101,7 @@ export function ConfigSyncSettings() {
         </p>
       </div>
 
-      <div className="rounded-[6px] border px-3 py-3">
+      <div className="rounded-[12px] border border-line/85 bg-card px-[16px] py-[14px] shadow-xs">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex min-w-0 items-center gap-2.5">
             <FileArchive className="h-4 w-4 shrink-0 text-muted-foreground" />

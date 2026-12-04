@@ -41,16 +41,21 @@ describe('parseSettingsDeepLink', () => {
   it('接受所有合法分类', () => {
     const categories = [
       'general',
+      'chat',
       'shortcuts',
       'appearance',
       'providers',
       'skills',
+      'plugins',
       'mcp',
       'instructions',
       'agents',
+      'workflows',
       'tools',
       'phone',
       'ssh',
+      'usage',
+      'resources',
     ];
     for (const category of categories) {
       expect(parseSettingsDeepLink({ category, rowId: `${category}.row` })).toEqual({

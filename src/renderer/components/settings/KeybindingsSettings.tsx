@@ -22,7 +22,7 @@ export function KeybindingsSettings() {
   return (
     <div className="space-y-[24px]" data-slot="settings-page">
       <div data-settings-row="shortcuts.root">
-        <h3 className="text-[calc(18rem/14)] font-semibold leading-[calc(26rem/14)]">
+        <h3 className="text-[calc(20rem/14)] font-semibold leading-[calc(28rem/14)] tracking-[-0.015em]">
           {t('Shortcuts')}
         </h3>
         <p className="text-[calc(13rem/14)] text-muted-foreground">
@@ -66,10 +66,13 @@ function PluginKeybindingsSection() {
   if (!rows.length) return null;
   return (
     <section className="space-y-3">
-      <h4 className="font-medium text-sm">{t('Plugin shortcuts')}</h4>
-      <div className="divide-y rounded-lg border">
+      <h4 className="font-medium text-[calc(14rem/14)]">{t('Plugin shortcuts')}</h4>
+      <div className="divide-y divide-line/80 overflow-hidden rounded-[12px] border border-line/85 bg-card shadow-xs">
         {rows.map((row) => (
-          <div key={row.action} className="flex items-center gap-2 p-3 text-xs">
+          <div
+            key={row.action}
+            className="flex items-center gap-2 px-[14px] py-[10px] text-[calc(12rem/14)]"
+          >
             <span className="mr-auto">
               {row.command.title} · {row.command.pluginName}
             </span>

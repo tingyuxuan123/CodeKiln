@@ -32,6 +32,7 @@ import {
 } from '@/components/ui/select';
 import { Slider } from '@/components/ui/slider';
 import { Switch } from '@/components/ui/switch';
+import { Tabs, TabsList, TabsPanel, TabsTab } from '@/components/ui/tabs';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { useI18n } from '@/i18n';
 import {
@@ -188,7 +189,7 @@ function BackgroundImageSettings() {
         : t('Image URL');
 
   return (
-    <section className="space-y-[12px] border-t border-line pt-[20px]">
+    <section className="space-y-[12px]" data-settings-row="appearance.background">
       <div className="flex items-center justify-between gap-[16px]">
         <div>
           <h4 className="text-[calc(14rem/14)] font-medium">{t('Background image')}</h4>
@@ -639,7 +640,17 @@ const ACCENT_LABELS = {
   graphite: 'Graphite',
 } as const satisfies Record<AccentColor, string>;
 
-export function AppearanceSettings() {
+export type AppearanceSettingsTab = 'theme' | 'typography' | 'background';
+
+export function AppearanceSettings({
+  requestedTab,
+}: {
+  requestedTab?: { tab: AppearanceSettingsTab; seq: number };
+} = {}) {
+  const [tab, setTab] = React.useState<AppearanceSettingsTab>(requestedTab?.tab ?? 'theme');
+  React.useEffect(() => {
+    if (requestedTab) setTab(requestedTab.tab);
+  }, [requestedTab]);
   const workspaceLayout = useSettingsStore((state) => state.workspaceLayout);
   const setWorkspaceLayout = useSettingsStore((state) => state.setWorkspaceLayout);
   const pluginTheme = useSettingsStore((state) => state.pluginTheme);
@@ -771,300 +782,322 @@ export function AppearanceSettings() {
 
   return (
     <div className="space-y-[24px]" data-slot="settings-page">
-      <h3 className="text-[calc(18rem/14)] font-semibold leading-[calc(26rem/14)]">
+      <h3 className="text-[calc(20rem/14)] font-semibold leading-[calc(28rem/14)] tracking-[-0.015em]">
         {t('Appearance')}
       </h3>
-      <section className="space-y-[12px]" data-settings-row="appearance.workspaceLayout">
-        <h4 id="workspace-layout-label" className="text-[calc(14rem/14)] font-medium">
-          {t('Workspace layout')}
-        </h4>
-        <div
-          className="grid grid-cols-2 gap-[12px]"
-          role="group"
-          aria-labelledby="workspace-layout-label"
-        >
-          {(['classic', 'panes'] as const).map((layout) => (
-            <button
-              key={layout}
-              type="button"
-              aria-pressed={workspaceLayout === layout}
-              onClick={() => setWorkspaceLayout(layout)}
-              className={cn(
-                'flex flex-col items-start gap-2 rounded-lg border p-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring',
-                workspaceLayout === layout
-                  ? 'border-selection-border bg-selection text-selection-foreground'
-                  : 'border-border hover:bg-accent'
-              )}
+
+      <Tabs value={tab} onValueChange={(value) => setTab(value as AppearanceSettingsTab)}>
+        <TabsList>
+          <TabsTab value="theme">{t('Interface & theme')}</TabsTab>
+          <TabsTab value="typography">{t('Typography & terminal')}</TabsTab>
+          <TabsTab value="background">{t('Background')}</TabsTab>
+        </TabsList>
+
+        <TabsPanel value="theme" className="space-y-[24px] pt-[16px]">
+          <section className="space-y-[12px]" data-settings-row="appearance.workspaceLayout">
+            <h4 id="workspace-layout-label" className="text-[calc(14rem/14)] font-medium">
+              {t('Workspace layout')}
+            </h4>
+            <div
+              className="grid grid-cols-2 gap-[12px]"
+              role="group"
+              aria-labelledby="workspace-layout-label"
             >
-              <span
-                aria-hidden
-                className="flex h-14 w-full max-w-56 flex-col gap-1.5 rounded-md border border-border bg-shell p-1.5"
+              {(['classic', 'panes'] as const).map((layout) => (
+                <button
+                  key={layout}
+                  type="button"
+                  aria-pressed={workspaceLayout === layout}
+                  onClick={() => setWorkspaceLayout(layout)}
+                  className={cn(
+                    'flex flex-col items-start gap-2 rounded-lg border p-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                    workspaceLayout === layout
+                      ? 'border-selection-border bg-selection text-selection-foreground'
+                      : 'border-border hover:bg-accent'
+                  )}
+                >
+                  <span
+                    aria-hidden
+                    className="flex h-14 w-full max-w-56 flex-col gap-1.5 rounded-md border border-border bg-shell p-1.5"
+                  >
+                    {layout === 'classic' && (
+                      <span className="h-1.5 shrink-0 rounded-sm bg-muted" />
+                    )}
+                    <span className="flex min-h-0 flex-1 gap-1">
+                      {layout === 'classic' && <span className="w-[7%] rounded-sm bg-muted" />}
+                      <span className="w-[25%] rounded-sm bg-nav" />
+                      <span className="flex-1 rounded-sm border border-border bg-background" />
+                      <span className="w-[29%] rounded-sm border border-border bg-panel" />
+                    </span>
+                  </span>
+                  <span className="text-[calc(13rem/14)] font-medium">
+                    {layout === 'classic' ? t('Classic layout') : t('Split layout')}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </section>
+          <section className="space-y-[12px]" data-settings-row="appearance.themes">
+            <div>
+              <h4 className="text-[calc(14rem/14)] font-medium">{t('Themes')}</h4>
+              <p className="mt-[2px] text-[calc(12rem/14)] leading-[calc(20rem/14)] text-muted-foreground">
+                {t(
+                  'Built-in light themes apply in light mode. A plugin theme overrides light and dark until you pick a built-in theme again.'
+                )}
+              </p>
+            </div>
+
+            <AppearanceThemeCards
+              entries={themeEntries}
+              selectedId={selectedThemeId}
+              onSelect={handleThemeEntrySelect}
+            />
+
+            <div>
+              <Button
+                variant="link"
+                size="sm"
+                data-slot="appearance-more-themes"
+                className="gap-[4px] px-0 text-[calc(12rem/14)]"
+                onClick={() =>
+                  void window.electronAPI.window.openSettings({
+                    category: 'plugins',
+                    rowId: 'plugins.enso',
+                  })
+                }
               >
-                {layout === 'classic' && <span className="h-1.5 shrink-0 rounded-sm bg-muted" />}
-                <span className="flex min-h-0 flex-1 gap-1">
-                  {layout === 'classic' && <span className="w-[7%] rounded-sm bg-muted" />}
-                  <span className="w-[25%] rounded-sm bg-nav" />
-                  <span className="flex-1 rounded-sm border border-border bg-background" />
-                  <span className="w-[29%] rounded-sm border border-border bg-panel" />
-                </span>
-              </span>
-              <span className="text-[calc(13rem/14)] font-medium">
-                {layout === 'classic' ? t('Classic layout') : t('Split layout')}
-              </span>
-            </button>
-          ))}
-        </div>
-      </section>
-      <section className="space-y-[12px]" data-settings-row="appearance.themes">
-        <div>
-          <h4 className="text-[calc(14rem/14)] font-medium">{t('Themes')}</h4>
-          <p className="mt-[2px] text-[calc(12rem/14)] leading-[calc(20rem/14)] text-muted-foreground">
-            {t(
-              'Built-in light themes apply in light mode. A plugin theme overrides light and dark until you pick a built-in theme again.'
-            )}
-          </p>
-        </div>
+                {t('Get more themes')}
+                <ArrowUpRight className="size-[calc(12rem/14)]" />
+              </Button>
+            </div>
+          </section>
 
-        <AppearanceThemeCards
-          entries={themeEntries}
-          selectedId={selectedThemeId}
-          onSelect={handleThemeEntrySelect}
-        />
+          <div className="border-t border-line pt-[20px]">
+            <h4 className="text-[calc(14rem/14)] font-medium">{t('Personalization')}</h4>
+            <p className="mt-[2px] text-[calc(12rem/14)] leading-[calc(20rem/14)] text-muted-foreground">
+              {t('Mode, accent, typography and surfaces for the selected theme.')}
+            </p>
+          </div>
 
-        <div>
-          <Button
-            variant="link"
-            size="sm"
-            data-slot="appearance-more-themes"
-            className="gap-[4px] px-0 text-[calc(12rem/14)]"
-            onClick={() =>
-              void window.electronAPI.window.openSettings({
-                category: 'plugins',
-                rowId: 'plugins.enso',
-              })
-            }
+          {/* Theme Mode Section */}
+          <section className="space-y-[12px]">
+            <div data-settings-row="appearance.theme">
+              <h4 className="text-[calc(14rem/14)] font-medium">{t('Theme mode')}</h4>
+              <p className="mt-[2px] text-[calc(12rem/14)] leading-[calc(20rem/14)] text-muted-foreground">
+                {t('Choose interface theme')}
+              </p>
+            </div>
+
+            <div
+              className="grid grid-cols-4 gap-[12px] max-sm:grid-cols-2"
+              role="group"
+              aria-label={t('Theme mode')}
+            >
+              {themeModeOptions.map((option) => (
+                <button
+                  type="button"
+                  key={option.value}
+                  onClick={() => setTheme(option.value)}
+                  aria-pressed={theme === option.value}
+                  className={cn(
+                    'flex flex-col items-center gap-[8px] rounded-[6px] border-2 px-[12px] py-[12px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
+                    theme === option.value
+                      ? 'border-selection-border bg-selection text-selection-foreground'
+                      : 'border-transparent bg-muted/50 hover:bg-muted'
+                  )}
+                >
+                  <option.icon className="size-[calc(20rem/14)]" />
+                  <span className="text-[calc(13rem/14)] font-medium">{option.label}</span>
+                </button>
+              ))}
+            </div>
+          </section>
+
+          <section className="space-y-[12px] border-t border-line pt-[20px]">
+            <div data-settings-row="appearance.accent">
+              <h4 className="text-[calc(14rem/14)] font-medium">{t('Accent color')}</h4>
+              <p className="mt-[2px] text-[calc(12rem/14)] leading-[calc(20rem/14)] text-muted-foreground">
+                {t('Highlight color used across the interface')}
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-[16px]">
+              {accentOptions.map((option) => (
+                <button
+                  type="button"
+                  key={option.value}
+                  data-accent-option={option.value}
+                  onClick={() => setAccentColor(option.value)}
+                  title={option.label}
+                  aria-label={option.label}
+                  aria-pressed={accentColor === option.value}
+                  className="flex flex-col items-center gap-[6px] rounded-[6px] outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+                >
+                  <span
+                    style={{ backgroundColor: option.swatch }}
+                    className={cn(
+                      'size-[calc(24rem/14)] rounded-full',
+                      accentColor === option.value &&
+                        'ring-2 ring-offset-2 ring-offset-background ring-foreground/60'
+                    )}
+                  />
+                  <span
+                    className={cn(
+                      'text-[calc(11rem/14)]',
+                      accentColor !== option.value && 'text-muted-foreground'
+                    )}
+                  >
+                    {option.label}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </section>
+        </TabsPanel>
+
+        <TabsPanel value="typography" className="space-y-[20px] pt-[16px]">
+          <div className="rounded-[12px] border border-line/85 bg-card p-[16px] shadow-xs">
+            <ChatTypographySettings />
+          </div>
+          <section
+            className="space-y-[12px] rounded-[12px] border border-line/85 bg-card p-[16px] shadow-xs"
+            data-settings-row="appearance.terminal"
           >
-            {t('Get more themes')}
-            <ArrowUpRight className="size-[calc(12rem/14)]" />
-          </Button>
-        </div>
-      </section>
+            <div>
+              <h4 className="text-[calc(14rem/14)] font-medium">{t('Terminal')}</h4>
+              <p className="mt-[2px] text-[calc(12rem/14)] leading-[calc(20rem/14)] text-muted-foreground">
+                {t('Terminal appearance')}
+              </p>
+            </div>
 
-      <div className="border-t border-line pt-[20px]">
-        <h4 className="text-[calc(14rem/14)] font-medium">{t('Personalization')}</h4>
-        <p className="mt-[2px] text-[calc(12rem/14)] leading-[calc(20rem/14)] text-muted-foreground">
-          {t('Mode, accent, typography and surfaces for the selected theme.')}
-        </p>
-      </div>
-
-      {/* Theme Mode Section */}
-      <section className="space-y-[12px]">
-        <div data-settings-row="appearance.theme">
-          <h4 className="text-[calc(14rem/14)] font-medium">{t('Theme mode')}</h4>
-          <p className="mt-[2px] text-[calc(12rem/14)] leading-[calc(20rem/14)] text-muted-foreground">
-            {t('Choose interface theme')}
-          </p>
-        </div>
-
-        <div
-          className="grid grid-cols-4 gap-[12px] max-sm:grid-cols-2"
-          role="group"
-          aria-label={t('Theme mode')}
-        >
-          {themeModeOptions.map((option) => (
-            <button
-              type="button"
-              key={option.value}
-              onClick={() => setTheme(option.value)}
-              aria-pressed={theme === option.value}
-              className={cn(
-                'flex flex-col items-center gap-[8px] rounded-[6px] border-2 px-[12px] py-[12px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
-                theme === option.value
-                  ? 'border-selection-border bg-selection text-selection-foreground'
-                  : 'border-transparent bg-muted/50 hover:bg-muted'
-              )}
-            >
-              <option.icon className="size-[calc(20rem/14)]" />
-              <span className="text-[calc(13rem/14)] font-medium">{option.label}</span>
-            </button>
-          ))}
-        </div>
-      </section>
-
-      <section className="space-y-[12px] border-t border-line pt-[20px]">
-        <div data-settings-row="appearance.accent">
-          <h4 className="text-[calc(14rem/14)] font-medium">{t('Accent color')}</h4>
-          <p className="mt-[2px] text-[calc(12rem/14)] leading-[calc(20rem/14)] text-muted-foreground">
-            {t('Highlight color used across the interface')}
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-[16px]">
-          {accentOptions.map((option) => (
-            <button
-              type="button"
-              key={option.value}
-              data-accent-option={option.value}
-              onClick={() => setAccentColor(option.value)}
-              title={option.label}
-              aria-label={option.label}
-              aria-pressed={accentColor === option.value}
-              className="flex flex-col items-center gap-[6px] rounded-[6px] outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
-            >
-              <span
-                style={{ backgroundColor: option.swatch }}
-                className={cn(
-                  'size-[calc(24rem/14)] rounded-full',
-                  accentColor === option.value &&
-                    'ring-2 ring-offset-2 ring-offset-background ring-foreground/60'
-                )}
-              />
-              <span
-                className={cn(
-                  'text-[calc(11rem/14)]',
-                  accentColor !== option.value && 'text-muted-foreground'
-                )}
-              >
-                {option.label}
-              </span>
-            </button>
-          ))}
-        </div>
-      </section>
-
-      {/* Terminal Section */}
-      <ChatTypographySettings />
-      <section className="space-y-[12px] border-t border-line pt-[20px]">
-        <div>
-          <h4 className="text-[calc(14rem/14)] font-medium">{t('Terminal')}</h4>
-          <p className="mt-[2px] text-[calc(12rem/14)] leading-[calc(20rem/14)] text-muted-foreground">
-            {t('Terminal appearance')}
-          </p>
-        </div>
-
-        {/* Preview */}
-        <div className="space-y-2">
-          <p className="text-[calc(13rem/14)] font-medium">{t('Preview')}</p>
-          <TerminalPreview
-            theme={previewTheme}
-            fontSize={localFontSize}
-            fontFamily={localFontFamily}
-            fontWeight={terminalFontWeight}
-          />
-        </div>
-
-        {/* Theme Selector */}
-        <div className="grid grid-cols-[100px_1fr] items-center gap-4">
-          <span className="text-[calc(13rem/14)] font-medium">{t('Color scheme')}</span>
-          <div className="flex items-center gap-2">
-            <Button variant="outline" size="icon" onClick={handlePrevTheme}>
-              <ChevronLeft className="h-4 w-4" />
-            </Button>
-            <div className="flex-1">
-              <ThemeCombobox
-                value={terminalTheme}
-                onValueChange={handleThemeChange}
-                themes={displayThemes}
-                favoriteThemes={favoriteTerminalThemes}
-                onToggleFavorite={toggleFavoriteTerminalTheme}
-                onThemeHover={setTerminalTheme}
-                showFavoritesOnly={showFavoritesOnly}
-                onShowFavoritesOnlyChange={setShowFavoritesOnly}
-                showEmptyFavoritesHint={showEmptyFavoritesHint}
+            {/* Preview */}
+            <div className="space-y-2">
+              <p className="text-[calc(13rem/14)] font-medium">{t('Preview')}</p>
+              <TerminalPreview
+                theme={previewTheme}
+                fontSize={localFontSize}
+                fontFamily={localFontFamily}
+                fontWeight={terminalFontWeight}
               />
             </div>
-            <Button variant="outline" size="icon" onClick={handleNextTheme}>
-              <ChevronRight className="h-4 w-4" />
-            </Button>
+
+            {/* Theme Selector */}
+            <div className="grid grid-cols-[100px_1fr] items-center gap-4">
+              <span className="text-[calc(13rem/14)] font-medium">{t('Color scheme')}</span>
+              <div className="flex items-center gap-2">
+                <Button variant="outline" size="icon" onClick={handlePrevTheme}>
+                  <ChevronLeft className="h-4 w-4" />
+                </Button>
+                <div className="flex-1">
+                  <ThemeCombobox
+                    value={terminalTheme}
+                    onValueChange={handleThemeChange}
+                    themes={displayThemes}
+                    favoriteThemes={favoriteTerminalThemes}
+                    onToggleFavorite={toggleFavoriteTerminalTheme}
+                    onThemeHover={setTerminalTheme}
+                    showFavoritesOnly={showFavoritesOnly}
+                    onShowFavoritesOnlyChange={setShowFavoritesOnly}
+                    showEmptyFavoritesHint={showEmptyFavoritesHint}
+                  />
+                </div>
+                <Button variant="outline" size="icon" onClick={handleNextTheme}>
+                  <ChevronRight className="h-4 w-4" />
+                </Button>
+              </div>
+            </div>
+
+            {/* Font Family */}
+            <div className="grid grid-cols-[100px_1fr] items-center gap-4">
+              <span className="text-[calc(13rem/14)] font-medium">{t('Font')}</span>
+              <Input
+                value={localFontFamily}
+                onChange={(e) => setLocalFontFamily(e.target.value)}
+                onBlur={applyFontFamilyChange}
+                onKeyDown={(e) => {
+                  if (e.nativeEvent.isComposing) return;
+                  if (e.key === 'Enter') {
+                    applyFontFamilyChange();
+                    e.currentTarget.blur();
+                  }
+                }}
+                placeholder="JetBrains Mono, monospace"
+              />
+            </div>
+
+            {/* Font Size */}
+            <div className="grid grid-cols-[100px_1fr] items-center gap-4">
+              <span className="text-[calc(13rem/14)] font-medium">{t('Font size')}</span>
+              <div className="flex items-center gap-2">
+                <Input
+                  type="number"
+                  value={localFontSize}
+                  onChange={(e) => setLocalFontSize(Number(e.target.value))}
+                  onBlur={applyFontSizeChange}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      applyFontSizeChange();
+                      e.currentTarget.blur();
+                    }
+                  }}
+                  min={8}
+                  max={32}
+                  className="w-20"
+                />
+                <span className="text-[calc(13rem/14)] text-muted-foreground">px</span>
+              </div>
+            </div>
+
+            {/* Font Weight */}
+            <div className="grid grid-cols-[100px_1fr] items-center gap-4">
+              <span className="text-[calc(13rem/14)] font-medium">{t('Font weight')}</span>
+              <Select
+                items={fontWeightOptions}
+                value={terminalFontWeight}
+                onValueChange={(v) => setTerminalFontWeight(v as FontWeight)}
+              >
+                <SelectTrigger className="w-48">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectPopup>
+                  {fontWeightOptions.map((opt) => (
+                    <SelectItem key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </SelectItem>
+                  ))}
+                </SelectPopup>
+              </Select>
+            </div>
+
+            {/* Font Weight Bold */}
+            <div className="grid grid-cols-[100px_1fr] items-center gap-4">
+              <span className="text-[calc(13rem/14)] font-medium">{t('Bold font weight')}</span>
+              <Select
+                items={fontWeightOptions}
+                value={terminalFontWeightBold}
+                onValueChange={(v) => setTerminalFontWeightBold(v as FontWeight)}
+              >
+                <SelectTrigger className="w-48">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectPopup>
+                  {fontWeightOptions.map((opt) => (
+                    <SelectItem key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </SelectItem>
+                  ))}
+                </SelectPopup>
+              </Select>
+            </div>
+          </section>
+        </TabsPanel>
+
+        <TabsPanel value="background" className="space-y-[24px] pt-[16px]">
+          <div className="rounded-[12px] border border-line/85 bg-card p-[16px] shadow-xs">
+            <BackgroundImageSettings />
           </div>
-        </div>
-
-        {/* Font Family */}
-        <div className="grid grid-cols-[100px_1fr] items-center gap-4">
-          <span className="text-[calc(13rem/14)] font-medium">{t('Font')}</span>
-          <Input
-            value={localFontFamily}
-            onChange={(e) => setLocalFontFamily(e.target.value)}
-            onBlur={applyFontFamilyChange}
-            onKeyDown={(e) => {
-              if (e.nativeEvent.isComposing) return;
-              if (e.key === 'Enter') {
-                applyFontFamilyChange();
-                e.currentTarget.blur();
-              }
-            }}
-            placeholder="JetBrains Mono, monospace"
-          />
-        </div>
-
-        {/* Font Size */}
-        <div className="grid grid-cols-[100px_1fr] items-center gap-4">
-          <span className="text-[calc(13rem/14)] font-medium">{t('Font size')}</span>
-          <div className="flex items-center gap-2">
-            <Input
-              type="number"
-              value={localFontSize}
-              onChange={(e) => setLocalFontSize(Number(e.target.value))}
-              onBlur={applyFontSizeChange}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  applyFontSizeChange();
-                  e.currentTarget.blur();
-                }
-              }}
-              min={8}
-              max={32}
-              className="w-20"
-            />
-            <span className="text-[calc(13rem/14)] text-muted-foreground">px</span>
-          </div>
-        </div>
-
-        {/* Font Weight */}
-        <div className="grid grid-cols-[100px_1fr] items-center gap-4">
-          <span className="text-[calc(13rem/14)] font-medium">{t('Font weight')}</span>
-          <Select
-            items={fontWeightOptions}
-            value={terminalFontWeight}
-            onValueChange={(v) => setTerminalFontWeight(v as FontWeight)}
-          >
-            <SelectTrigger className="w-48">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectPopup>
-              {fontWeightOptions.map((opt) => (
-                <SelectItem key={opt.value} value={opt.value}>
-                  {opt.label}
-                </SelectItem>
-              ))}
-            </SelectPopup>
-          </Select>
-        </div>
-
-        {/* Font Weight Bold */}
-        <div className="grid grid-cols-[100px_1fr] items-center gap-4">
-          <span className="text-[calc(13rem/14)] font-medium">{t('Bold font weight')}</span>
-          <Select
-            items={fontWeightOptions}
-            value={terminalFontWeightBold}
-            onValueChange={(v) => setTerminalFontWeightBold(v as FontWeight)}
-          >
-            <SelectTrigger className="w-48">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectPopup>
-              {fontWeightOptions.map((opt) => (
-                <SelectItem key={opt.value} value={opt.value}>
-                  {opt.label}
-                </SelectItem>
-              ))}
-            </SelectPopup>
-          </Select>
-        </div>
-      </section>
-
-      {/* Background Image */}
-      <BackgroundImageSettings />
+        </TabsPanel>
+      </Tabs>
     </div>
   );
 }

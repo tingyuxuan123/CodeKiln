@@ -268,6 +268,26 @@ describe('buildSettingsCatalog', () => {
     expect(entry?.category).toBe('shortcuts');
   });
 
+  it('对话显示、上下文压缩与容错项归入 chat 分类', () => {
+    const catalog = buildSettingsCatalog();
+    const byId = new Map(catalog.map((entry) => [entry.id, entry]));
+    for (const id of [
+      'chat.root',
+      'general.openChangesOnFileEdit',
+      'general.smartCompactEnabled',
+      'general.compactReserveTokens',
+      'general.generationStallTimeout',
+      'general.autoRetryLimit',
+      'tools.rtkEnabled',
+    ]) {
+      expect(byId.get(id)?.category, id).toBe('chat');
+    }
+    expect(byId.get('general.language')?.category).toBe('general');
+    expect(byId.get('general.proxy')?.category).toBe('general');
+    expect(byId.get('general.updates')?.category).toBe('general');
+    expect(byId.get('tools.editMode')?.category).toBe('tools');
+  });
+
   it('phone.root 标题或描述包含 pairing 或 Devices', () => {
     const catalog = buildSettingsCatalog();
     const entry = catalog.find((e) => e.id === 'phone.root');

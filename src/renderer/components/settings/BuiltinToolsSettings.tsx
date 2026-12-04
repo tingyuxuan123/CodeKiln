@@ -10,9 +10,9 @@ import {
 } from '@shared/webSearchChain';
 import {
   Box,
+  ChevronDown,
   ClipboardList,
   FilePenLine,
-  FoldVertical,
   Globe,
   GripVertical,
   ImagePlus,
@@ -22,7 +22,7 @@ import {
   Monitor,
   Search,
   ShieldAlert,
-  Shrink,
+  Smartphone,
   SquareTerminal,
   Trash2,
   TriangleAlert,
@@ -51,6 +51,7 @@ import {
 } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { useI18n } from '@/i18n';
+import { cn } from '@/lib/utils';
 import { useMaterializedProviders } from '@/stores/modelDirectory/useProviders';
 import { useSettingsStore } from '@/stores/settings';
 import { CodeSearchSettings } from './CodeSearchSettings';
@@ -63,6 +64,21 @@ import {
   OccupancyMark,
   useOccupancyRows,
 } from './OccupancyMark';
+import { SettingsPageHeader, SettingsSection } from './SettingsLayout';
+
+const CORE_TOOL_IDS = new Set([
+  'subagent',
+  'workflow',
+  'todo',
+  'plan',
+  'ask_user',
+  'background_tasks',
+  'isolated_sandbox',
+]);
+const CAPABILITY_TOOL_IDS = new Set(['web', 'code_search', 'browser', 'image_generation']);
+const DEVICE_TOOL_IDS = new Set(['computer', 'mobile_devices']);
+/** 重型子表单工具默认折叠，点击「配置」再展开，避免页面冗长；深链命中时自动展开。 */
+const COLLAPSIBLE_DETAIL_TOOLS = new Set(['web', 'code_search', 'image_generation']);
 
 const EDIT_MODE_LABEL: Record<EditMode, string> = {
   replace: 'Text replacement',
@@ -82,6 +98,7 @@ const TOOL_ICON: Record<string, LucideIcon> = {
   background_tasks: SquareTerminal,
   isolated_sandbox: Box,
   computer: Monitor,
+  mobile_devices: Smartphone,
 };
 
 function ToolRow({
@@ -102,7 +119,7 @@ function ToolRow({
   newSession?: boolean | string;
 }) {
   return (
-    <div className="px-[12px] py-[10px]" data-settings-row={rowId}>
+    <div className="px-[16px] py-[12px]" data-settings-row={rowId}>
       <div className="flex items-center gap-3">
         <Icon className="h-4 w-4 shrink-0 text-muted-foreground" />
         <div className="min-w-0 flex-1">
@@ -229,7 +246,7 @@ function WebSearchChainEditor({ disabled }: { disabled: boolean }) {
   );
 }
 
-export function BuiltinToolsSettings() {
+export function BuiltinToolsSettings({ focusRowId }: { focusRowId?: string | null } = {}) {
   const { t } = useI18n();
   const disabled = useSettingsStore((state) => state.disabledBuiltinTools);
   const toggle = useSettingsStore((state) => state.toggleBuiltinTool);
@@ -239,16 +256,23 @@ export function BuiltinToolsSettings() {
   );
   const subagentAllowedModes = useSettingsStore((state) => state.subagentAllowedModes);
   const setSubagentAllowedModes = useSettingsStore((state) => state.setSubagentAllowedModes);
-  const exploreFoldEnabled = useSettingsStore((state) => state.exploreFoldEnabled);
-  const setExploreFoldEnabled = useSettingsStore((state) => state.setExploreFoldEnabled);
-  const rtkEnabled = useSettingsStore((state) => state.rtkEnabled);
-  const setRtkEnabled = useSettingsStore((state) => state.setRtkEnabled);
   const designEnabled = useSettingsStore((state) => state.designEnabled);
   const setDesignEnabled = useSettingsStore((state) => state.setDesignEnabled);
   const protectedActionsInCode = useSettingsStore((state) => state.protectedActionsInCode);
   const setProtectedActionsInCode = useSettingsStore((state) => state.setProtectedActionsInCode);
   const editMode = useSettingsStore((state) => state.editMode);
   const setEditMode = useSettingsStore((state) => state.setEditMode);
+  const [expandedTools, setExpandedTools] = useState<Record<string, boolean>>({});
+  const toggleExpanded = (toolId: string) =>
+    setExpandedTools((prev) => ({ ...prev, [toolId]: !prev[toolId] }));
+
+  useEffect(() => {
+    if (focusRowId === 'tools.webSearchChain') {
+      setExpandedTools((prev) => ({ ...prev, web: true }));
+    } else if (focusRowId === 'tools.imageGeneration') {
+      setExpandedTools((prev) => ({ ...prev, image_generation: true }));
+    }
+  }, [focusRowId]);
   const occupancy = useOccupancyRows(
     BUILTIN_TOOLS.map((tool) => tool.id),
     () => window.electronAPI.assets.builtinToolOccupancy()
@@ -303,53 +327,67 @@ export function BuiltinToolsSettings() {
     };
   }, [guideOpen]);
 
-  return (
-    <div className="space-y-[24px]" data-slot="settings-page">
-      <div data-settings-row="tools.root">
-        <h3 className="font-semibold text-[calc(18rem/14)] leading-[calc(26rem/14)]">
-          {t('Built-in tools')}
-          <OccupancyEnabledTotal tokens={enabledTokens} />
-        </h3>
-        <p className="text-muted-foreground text-[calc(13rem/14)]">
-          {t('Toggle the built-in tools available to agents.')}
-        </p>
-        <p className="text-muted-foreground text-[calc(12rem/14)]">
-          {t(
-            'Open sessions apply tool changes when the current turn finishes. Running tools and agents are not stopped.'
-          )}
-        </p>
-        <p className="text-muted-foreground text-[calc(12rem/14)]">
-          {t(
-            'Script orchestration, workspace write access and goal tools keep their spawn-time configuration.'
-          )}
-        </p>
-      </div>
+  const listedTools = BUILTIN_TOOLS.filter((tool) => tool.id !== 'design');
+  const coreTools = listedTools.filter(
+    (tool) =>
+      CORE_TOOL_IDS.has(tool.id) ||
+      (!CAPABILITY_TOOL_IDS.has(tool.id) && !DEVICE_TOOL_IDS.has(tool.id))
+  );
+  const capabilityTools = listedTools.filter((tool) => CAPABILITY_TOOL_IDS.has(tool.id));
+  const deviceTools = listedTools.filter((tool) => DEVICE_TOOL_IDS.has(tool.id));
 
-      <div className="divide-y divide-line overflow-hidden rounded-[6px] border border-line">
-        {BUILTIN_TOOLS.filter((tool) => tool.id !== 'design').map((tool) => (
-          <ToolRow
-            key={tool.id}
-            icon={TOOL_ICON[tool.id] ?? Wrench}
-            title={t(tool.name)}
-            description={t(tool.description)}
-            newSession={tool.id === 'isolated_sandbox'}
-            control={
-              <>
-                <OccupancyMark
-                  row={occupancy.rows[tool.id]}
-                  pending={occupancy.pending && !occupancy.rows[tool.id]}
+  const renderTool = (tool: (typeof BUILTIN_TOOLS)[number]) => {
+    const isCollapsible = COLLAPSIBLE_DETAIL_TOOLS.has(tool.id);
+    const isExpanded = !isCollapsible || Boolean(expandedTools[tool.id]);
+    const hasDetail =
+      tool.id === 'web' ||
+      tool.id === 'code_search' ||
+      tool.id === 'subagent' ||
+      tool.id === 'image_generation' ||
+      (tool.id === 'computer' && computerEnabled) ||
+      tool.id === 'browser';
+
+    return (
+      <ToolRow
+        key={tool.id}
+        icon={TOOL_ICON[tool.id] ?? Wrench}
+        title={t(tool.name)}
+        description={t(tool.description)}
+        newSession={tool.id === 'isolated_sandbox'}
+        control={
+          <div className="flex shrink-0 items-center gap-2">
+            {isCollapsible && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="h-7 gap-1 px-2 text-[calc(12rem/14)] text-muted-foreground"
+                aria-expanded={isExpanded}
+                onClick={() => toggleExpanded(tool.id)}
+              >
+                {t('Configure')}
+                <ChevronDown
+                  className={cn('h-3.5 w-3.5 transition-transform', isExpanded && 'rotate-180')}
                 />
-                <Switch
-                  aria-label={t(tool.name)}
-                  checked={!disabled.includes(tool.id)}
-                  onCheckedChange={(checked) => {
-                    toggle(tool.id, checked);
-                    if (tool.id === 'computer' && checked) setGuideOpen(true);
-                  }}
-                />
-              </>
-            }
-          >
+              </Button>
+            )}
+            <OccupancyMark
+              row={occupancy.rows[tool.id]}
+              pending={occupancy.pending && !occupancy.rows[tool.id]}
+            />
+            <Switch
+              aria-label={t(tool.name)}
+              checked={!disabled.includes(tool.id)}
+              onCheckedChange={(checked) => {
+                toggle(tool.id, checked);
+                if (tool.id === 'computer' && checked) setGuideOpen(true);
+              }}
+            />
+          </div>
+        }
+      >
+        {hasDetail && isExpanded ? (
+          <>
             {tool.id === 'web' ? (
               <WebSearchChainEditor disabled={disabled.includes('web')} />
             ) : null}
@@ -489,36 +527,45 @@ export function BuiltinToolsSettings() {
                 </div>
               </div>
             ) : null}
-          </ToolRow>
-        ))}
+          </>
+        ) : null}
+      </ToolRow>
+    );
+  };
 
-        <ComputerPermissionGuideDialog
-          open={guideOpen}
-          capabilities={capabilities}
-          onOpenChange={setGuideOpen}
-        />
+  return (
+    <div className="space-y-[28px]" data-slot="settings-page">
+      <SettingsPageHeader
+        rowId="tools.root"
+        title={
+          <>
+            {t('Built-in tools')}
+            <OccupancyEnabledTotal tokens={enabledTokens} />
+          </>
+        }
+        description={
+          <div className="space-y-[2px]">
+            <p>{t('Toggle the built-in tools available to agents.')}</p>
+            <p className="text-[calc(12rem/14)]">
+              {t(
+                'Open sessions apply tool changes when the current turn finishes. Running tools and agents are not stopped.'
+              )}
+            </p>
+            <p className="text-[calc(12rem/14)]">
+              {t(
+                'Script orchestration, workspace write access and goal tools keep their spawn-time configuration.'
+              )}
+            </p>
+          </div>
+        }
+      />
 
-        <ToolRow
-          icon={FoldVertical}
-          newSession
-          title={t('Explore fold')}
-          description={t(
-            'Let the agent mark exploratory reads and keep only a short report in later model context. Timeline stays intact.'
-          )}
-          control={<Switch checked={exploreFoldEnabled} onCheckedChange={setExploreFoldEnabled} />}
-        />
+      <SettingsSection title={t('Core & orchestration')} card>
+        {coreTools.map(renderTool)}
+      </SettingsSection>
 
-        <ToolRow
-          rowId="tools.rtkEnabled"
-          newSession
-          icon={Shrink}
-          title={t('RTK command compression')}
-          description={t(
-            'Compress supported command output before it enters the model context. Takes effect on new conversations.'
-          )}
-          control={<Switch checked={rtkEnabled} onCheckedChange={setRtkEnabled} />}
-        />
-
+      <SettingsSection title={t('Search, web & media')} card>
+        {capabilityTools.map(renderTool)}
         <ToolRow
           rowId="tools.designEnabled"
           newSession
@@ -535,7 +582,13 @@ export function BuiltinToolsSettings() {
             />
           }
         />
+      </SettingsSection>
 
+      <SettingsSection title={t('Host & devices')} card>
+        {deviceTools.map(renderTool)}
+      </SettingsSection>
+
+      <SettingsSection title={t('Execution & safety policy')} card>
         <ToolRow
           icon={ShieldAlert}
           newSession
@@ -577,7 +630,13 @@ export function BuiltinToolsSettings() {
             </Select>
           }
         />
-      </div>
+      </SettingsSection>
+
+      <ComputerPermissionGuideDialog
+        open={guideOpen}
+        capabilities={capabilities}
+        onOpenChange={setGuideOpen}
+      />
     </div>
   );
 }

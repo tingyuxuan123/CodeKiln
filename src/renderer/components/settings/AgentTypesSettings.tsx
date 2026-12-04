@@ -49,7 +49,7 @@ export function AgentTypesSettings() {
   return (
     <div className="space-y-[24px]" data-slot="settings-page">
       <div data-settings-row="agents.root">
-        <h3 className="font-semibold text-[calc(18rem/14)] leading-[calc(26rem/14)]">
+        <h3 className="font-semibold text-[calc(20rem/14)] leading-[calc(28rem/14)] tracking-[-0.015em]">
           {t('Agent types')}
           <NewSessionBadge />
         </h3>
@@ -67,21 +67,37 @@ export function AgentTypesSettings() {
             {t('Subagent models not configured warning')}
           </AlertDescription>
           <AlertAction>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="h-7 shrink-0 gap-1 px-2.5 text-[calc(12rem/14)] bg-background/80 hover:bg-background"
-              onClick={() => {
-                void window.electronAPI.window.summonAgent({
-                  typeKey: ENSO_AGENT_TYPE_KEY,
-                  prompt: t(SUBAGENT_MODELS_CONFIGURE_PROMPT),
-                });
-              }}
-            >
-              <AskCodeKilnIcon className="size-3.5 text-primary" />
-              {t('Auto configure with AI')}
-            </Button>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-7 shrink-0 px-2.5 text-[calc(12rem/14)] bg-background/80 hover:bg-background"
+                onClick={() => {
+                  void window.electronAPI.window.openSettings({
+                    category: 'providers',
+                    rowId: 'providers.subagentModels',
+                  });
+                }}
+              >
+                {t('Go to model assignments')}
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-7 shrink-0 gap-1 px-2.5 text-[calc(12rem/14)] bg-background/80 hover:bg-background"
+                onClick={() => {
+                  void window.electronAPI.window.summonAgent({
+                    typeKey: ENSO_AGENT_TYPE_KEY,
+                    prompt: t(SUBAGENT_MODELS_CONFIGURE_PROMPT),
+                  });
+                }}
+              >
+                <AskCodeKilnIcon className="size-3.5 text-primary" />
+                {t('Auto configure with AI')}
+              </Button>
+            </div>
           </AlertAction>
         </Alert>
       )}
@@ -101,7 +117,7 @@ function MaxActiveCoworkersRow() {
   const setMaxActiveCoworkers = useSettingsStore((state) => state.setMaxActiveCoworkers);
   return (
     <div
-      className="flex items-center justify-between gap-[16px] py-[10px]"
+      className="flex min-h-[calc(56rem/14)] items-center justify-between gap-[16px] rounded-[12px] border border-line/85 bg-card px-[16px] py-[11px] shadow-xs"
       data-settings-row="agents.maxActiveCoworkers"
     >
       <div className="min-w-0">
@@ -153,7 +169,7 @@ export function AgentTypeList({ hasSubagentModels = true }: { hasSubagentModels?
   );
 
   return (
-    <div className="divide-y divide-line overflow-hidden rounded-[6px] border border-line">
+    <div className="divide-y divide-line/80 overflow-hidden rounded-[12px] border border-line/85 bg-card shadow-xs">
       <div className="flex min-h-[calc(48rem/14)] items-center gap-[12px] px-[12px] py-[10px]">
         <Bot className="h-4 w-4 shrink-0 text-primary" />
         <div className="min-w-0 flex-1">

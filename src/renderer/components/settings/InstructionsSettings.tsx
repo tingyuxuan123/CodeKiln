@@ -43,7 +43,7 @@ export function InstructionsSettings() {
         data-settings-row="instructions.root"
       >
         <div>
-          <h3 className="font-semibold text-[calc(18rem/14)] leading-[calc(26rem/14)]">
+          <h3 className="font-semibold text-[calc(20rem/14)] leading-[calc(28rem/14)] tracking-[-0.015em]">
             {t('Instruction Files')}
             <OccupancyEnabledTotal tokens={enabledTokens} />
             <NewSessionBadge />
@@ -76,7 +76,7 @@ export function InstructionsSettings() {
           </p>
         </div>
       ) : (
-        <div className="divide-y divide-line overflow-hidden rounded-[6px] border border-line">
+        <div className="divide-y divide-line/80 overflow-hidden rounded-[12px] border border-line/85 bg-card shadow-xs">
           {instructions.map((instruction) => (
             <div
               key={instruction.id}

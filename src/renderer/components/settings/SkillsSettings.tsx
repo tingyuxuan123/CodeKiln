@@ -16,6 +16,7 @@ import {
   OccupancyMark,
   useOccupancyRows,
 } from './OccupancyMark';
+import { SettingsRow, SettingsSection } from './SettingsLayout';
 
 export function SkillsSettings() {
   const { t } = useI18n();
@@ -51,7 +52,7 @@ export function SkillsSettings() {
         data-settings-row="skills.root"
       >
         <div>
-          <h3 className="font-semibold text-[calc(18rem/14)] leading-[calc(26rem/14)]">
+          <h3 className="font-semibold text-[calc(20rem/14)] leading-[calc(28rem/14)] tracking-[-0.015em]">
             {t('Skills')}
             <NewSessionBadge
               note={t(
@@ -78,27 +79,20 @@ export function SkillsSettings() {
         </Button>
       </div>
 
-      <div className="flex items-center justify-between gap-[16px] py-[10px]">
-        <div>
-          <p className="font-medium text-[calc(13rem/14)]">{t('Load local skills')}</p>
-          <p className="text-muted-foreground text-[calc(12rem/14)]">
-            {t('Let the agent auto-discover skills under .agents/skills and .pi/skills')}
-          </p>
-        </div>
-        <Switch checked={loadLocalSkills} onCheckedChange={setLoadLocalSkills} />
-      </div>
-
-      <div className="flex items-center justify-between gap-[16px] py-[10px]">
-        <div>
-          <p className="font-medium text-[calc(13rem/14)]">{t('Load project harness assets')}</p>
-          <p className="text-muted-foreground text-[calc(12rem/14)]">
-            {t(
-              'Also load skills from .claude/.codex/.cursor and rule files (.cursorrules, .cursor/rules, .claude/rules) in the project'
-            )}
-          </p>
-        </div>
-        <Switch checked={loadHarnessAssets} onCheckedChange={setLoadHarnessAssets} />
-      </div>
+      <SettingsSection title={t('Local discovery')} card>
+        <SettingsRow
+          title={t('Load local skills')}
+          description={t('Let the agent auto-discover skills under .agents/skills and .pi/skills')}
+          control={<Switch checked={loadLocalSkills} onCheckedChange={setLoadLocalSkills} />}
+        />
+        <SettingsRow
+          title={t('Load project harness assets')}
+          description={t(
+            'Also load skills from .claude/.codex/.cursor and rule files (.cursorrules, .cursor/rules, .claude/rules) in the project'
+          )}
+          control={<Switch checked={loadHarnessAssets} onCheckedChange={setLoadHarnessAssets} />}
+        />
+      </SettingsSection>
 
       {skills.length === 0 ? (
         <div className="rounded-[6px] border border-dashed px-3 py-8 text-center">

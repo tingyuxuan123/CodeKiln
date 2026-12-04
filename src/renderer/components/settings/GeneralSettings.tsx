@@ -1,4 +1,3 @@
-import { AUTO_RETRY_LIMIT_OPTIONS, UNLIMITED_AUTO_RETRY } from '@shared/autoRetry';
 import { isValidProxyUrl, type ProxyMode } from '@shared/proxy';
 import { type TerminalShell, terminalShellsForPlatform } from '@shared/terminalShell';
 import type { WindowsLocalShell } from '@shared/windowsLocalShell';
@@ -17,17 +16,11 @@ import {
 } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { useI18n } from '@/i18n';
-import { GENERATION_STALL_TIMEOUT_MINUTES } from '@/stores/sessions/stallTimeout';
 import { useSettingsStore } from '@/stores/settings';
-import {
-  AUTO_ARCHIVE_IDLE_DAYS,
-  AUTO_DELETE_ARCHIVED_DAYS,
-} from '@/stores/settings/autoArchiveIdleDays';
-import { CompactReserveTokensSection } from './CompactReserveTokensSection';
 import { ConfigSyncSettings } from './ConfigSyncSettings';
 import { FileOpeningSettings } from './FileOpeningSettings';
 import { NewSessionBadge } from './NewSessionBadge';
-import { SmartCompactPicker } from './SmartCompactPicker';
+import { SettingsPageHeader, SettingsRow, SettingsSection } from './SettingsLayout';
 
 const TERMINAL_SHELL_LABELS: Record<Exclude<TerminalShell, 'auto'>, string> = {
   cmd: 'Command Prompt',
@@ -41,48 +34,56 @@ const TERMINAL_SHELL_LABELS: Record<Exclude<TerminalShell, 'auto'>, string> = {
 
 export function GeneralSettings() {
   const { language, setLanguage } = useSettingsStore();
+  const notifyMainAgentOnly = useSettingsStore((s) => s.notifyMainAgentOnly);
+  const setNotifyMainAgentOnly = useSettingsStore((s) => s.setNotifyMainAgentOnly);
   const { t } = useI18n();
 
   return (
-    <div className="space-y-[24px]" data-slot="settings-page">
-      <div>
-        <h3 className="text-[calc(18rem/14)] font-semibold leading-[calc(26rem/14)]">
-          {t('General')}
-        </h3>
-        <p className="text-[calc(13rem/14)] text-muted-foreground">
-          {t('General application settings')}
-        </p>
-      </div>
+    <div className="space-y-[28px]" data-slot="settings-page">
+      <SettingsPageHeader title={t('General')} description={t('General application settings')} />
 
-      <div
-        className="flex items-center justify-between gap-[16px] py-[10px]"
-        data-settings-row="general.language"
-      >
-        <span className="text-[calc(13rem/14)] font-medium">{t('Language')}</span>
-        <Select
-          items={{ en: 'English', zh: '简体中文', 'zh-CN': '简体中文', 'en-US': 'English' }}
-          value={language}
-          onValueChange={(v) => setLanguage(v as 'en' | 'zh')}
-        >
-          <SelectTrigger className="w-48">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectPopup>
-            <SelectItem value="en">English</SelectItem>
-            <SelectItem value="zh">简体中文</SelectItem>
-          </SelectPopup>
-        </Select>
-      </div>
+      <SettingsSection title={t('Language & notifications')} card>
+        <SettingsRow
+          rowId="general.language"
+          title={t('Language')}
+          control={
+            <Select
+              items={{ en: 'English', zh: '简体中文', 'zh-CN': '简体中文', 'en-US': 'English' }}
+              value={language}
+              onValueChange={(v) => setLanguage(v as 'en' | 'zh')}
+            >
+              <SelectTrigger className="w-48">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectPopup>
+                <SelectItem value="en">English</SelectItem>
+                <SelectItem value="zh">简体中文</SelectItem>
+              </SelectPopup>
+            </Select>
+          }
+        />
+        <SettingsRow
+          rowId="general.notifyMainAgentOnly"
+          title={t('Notify only for the main agent')}
+          description={t(
+            'Skip coworker completion and failure notifications on this computer and the paired phone. Questions and approvals still notify.'
+          )}
+          control={
+            <Switch
+              checked={notifyMainAgentOnly}
+              onCheckedChange={(value) => setNotifyMainAgentOnly(value === true)}
+            />
+          }
+        />
+      </SettingsSection>
 
-      <NotificationSection />
-      <AutoArchiveSection />
-      <SidePanelSection />
+      <SettingsSection title={t('Workspace & environment')} card>
+        <TerminalShellRow />
+        <WindowsLocalShellRow />
+        <WorktreeRootRow />
+      </SettingsSection>
+
       <FileOpeningSettings />
-      <SmartCompactPicker />
-      <CompactReserveTokensSection />
-      <WindowsLocalShellSection />
-      <TerminalShellSection />
-      <WorktreeRootSection />
       <ProxySection />
       <ConfigSyncSettings />
       <UpdateSection />
@@ -90,283 +91,7 @@ export function GeneralSettings() {
   );
 }
 
-function NotificationSection() {
-  const { t } = useI18n();
-  const notifyMainAgentOnly = useSettingsStore((s) => s.notifyMainAgentOnly);
-  const setNotifyMainAgentOnly = useSettingsStore((s) => s.setNotifyMainAgentOnly);
-  return (
-    <SwitchRow
-      rowId="general.notifyMainAgentOnly"
-      title={t('Notify only for the main agent')}
-      description={t(
-        'Skip coworker completion and failure notifications on this computer and the paired phone. Questions and approvals still notify.'
-      )}
-      checked={notifyMainAgentOnly}
-      onChange={setNotifyMainAgentOnly}
-    />
-  );
-}
-
-function SidePanelSection() {
-  const { t } = useI18n();
-  const openChangesOnFileEdit = useSettingsStore((s) => s.openChangesOnFileEdit);
-  const setOpenChangesOnFileEdit = useSettingsStore((s) => s.setOpenChangesOnFileEdit);
-  const compactReadOnlyTools = useSettingsStore((s) => s.compactReadOnlyTools);
-  const setCompactReadOnlyTools = useSettingsStore((s) => s.setCompactReadOnlyTools);
-  const expandLiveEdits = useSettingsStore((s) => s.expandLiveEdits);
-  const setExpandLiveEdits = useSettingsStore((s) => s.setExpandLiveEdits);
-  const expandLiveReasoning = useSettingsStore((s) => s.expandLiveReasoning);
-  const setExpandLiveReasoning = useSettingsStore((s) => s.setExpandLiveReasoning);
-  const autoCollapseTurns = useSettingsStore((s) => s.autoCollapseTurns);
-  const setAutoCollapseTurns = useSettingsStore((s) => s.setAutoCollapseTurns);
-  const collapseCompletedActivity = useSettingsStore((s) => s.collapseCompletedActivity);
-  const setCollapseCompletedActivity = useSettingsStore((s) => s.setCollapseCompletedActivity);
-  const pinUnfinishedTodos = useSettingsStore((s) => s.pinUnfinishedTodos);
-  const setPinUnfinishedTodos = useSettingsStore((s) => s.setPinUnfinishedTodos);
-  const generationStallTimeoutMin = useSettingsStore((s) => s.generationStallTimeoutMin);
-  const setGenerationStallTimeoutMin = useSettingsStore((s) => s.setGenerationStallTimeoutMin);
-  const autoRetryLimit = useSettingsStore((s) => s.autoRetryLimit);
-  const setAutoRetryLimit = useSettingsStore((s) => s.setAutoRetryLimit);
-  const autoRetryOptions = AUTO_RETRY_LIMIT_OPTIONS.some((value) => value === autoRetryLimit)
-    ? [...AUTO_RETRY_LIMIT_OPTIONS]
-    : [...AUTO_RETRY_LIMIT_OPTIONS, autoRetryLimit].sort((a, b) =>
-        a === UNLIMITED_AUTO_RETRY ? 1 : b === UNLIMITED_AUTO_RETRY ? -1 : a - b
-      );
-  const autoRetryLabel = (value: number) =>
-    value === 0
-      ? t('Off')
-      : value === UNLIMITED_AUTO_RETRY
-        ? t('Unlimited')
-        : t('{{count}} times', { count: value });
-  return (
-    <div className="space-y-0 border-t border-line pt-[20px]">
-      <SwitchRow
-        rowId="general.openChangesOnFileEdit"
-        title={t('Open Changes when files are edited')}
-        description={t(
-          'Automatically show the side panel Changes tab after the agent edits a file'
-        )}
-        checked={openChangesOnFileEdit}
-        onChange={setOpenChangesOnFileEdit}
-      />
-      <SwitchRow
-        rowId="general.compactReadOnlyTools"
-        title={t('Compact read-only tool calls')}
-        description={t(
-          'Show read/grep/find/ls as one-line rows and fold consecutive tool calls while the agent is still running'
-        )}
-        checked={compactReadOnlyTools}
-        onChange={setCompactReadOnlyTools}
-      />
-      <SwitchRow
-        rowId="general.expandLiveEdits"
-        title={t('Expand file edits while running')}
-        description={t(
-          'Automatically unfold diffs or written content from file modification tools while the agent is still running'
-        )}
-        checked={expandLiveEdits}
-        onChange={setExpandLiveEdits}
-      />
-      <SwitchRow
-        rowId="general.expandLiveReasoning"
-        title={t('Expand reasoning while streaming')}
-        description={t(
-          'Automatically unfold the thinking block while the model is still reasoning. It collapses again when reasoning ends.'
-        )}
-        checked={expandLiveReasoning}
-        onChange={setExpandLiveReasoning}
-      />
-      <SwitchRow
-        rowId="general.autoCollapseTurns"
-        title={t('Auto-collapse previous turns')}
-        description={t(
-          'After you send a new message, fold earlier turns down to the question, timestamp and duration; the latest turn stays expanded'
-        )}
-        checked={autoCollapseTurns}
-        onChange={setAutoCollapseTurns}
-      />
-      <SwitchRow
-        rowId="general.collapseCompletedActivity"
-        title={t('Collapse activity after reply')}
-        description={t(
-          'Fold everything before the final answer (thinking, tool calls and interim notes) under one "Worked for" header; running, stopped and failed turns stay expanded'
-        )}
-        checked={collapseCompletedActivity}
-        onChange={setCollapseCompletedActivity}
-      />
-      <SwitchRow
-        rowId="general.pinUnfinishedTodos"
-        title={t('Pin unfinished todos')}
-        description={t(
-          'Keep the latest todo list above the input while it has unfinished items, so it does not scroll away with the timeline'
-        )}
-        checked={pinUnfinishedTodos}
-        onChange={setPinUnfinishedTodos}
-      />
-      <div
-        className="flex items-center justify-between gap-[16px] py-[10px]"
-        data-settings-row="general.generationStallTimeout"
-      >
-        <div className="min-w-0">
-          <p className="text-[calc(13rem/14)]">{t('Stop if no output')}</p>
-          <p className="text-[calc(12rem/14)] text-muted-foreground">
-            {t(
-              'Abort and retry the run when no tokens or tool results arrive for this long. Thinking counts as output.'
-            )}
-          </p>
-        </div>
-        <Select
-          items={Object.fromEntries(
-            GENERATION_STALL_TIMEOUT_MINUTES.map((value) => [
-              String(value),
-              value === 0 ? t('Never') : t('{{count}} min', { count: value }),
-            ])
-          )}
-          value={String(generationStallTimeoutMin)}
-          onValueChange={(value) => setGenerationStallTimeoutMin(Number(value))}
-        >
-          <SelectTrigger className="w-28">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectPopup>
-            {GENERATION_STALL_TIMEOUT_MINUTES.map((value) => (
-              <SelectItem key={value} value={String(value)}>
-                {value === 0 ? t('Never') : t('{{count}} min', { count: value })}
-              </SelectItem>
-            ))}
-          </SelectPopup>
-        </Select>
-      </div>
-      <div
-        className="flex items-center justify-between gap-[16px] py-[10px]"
-        data-settings-row="general.autoRetryLimit"
-      >
-        <div className="min-w-0">
-          <p className="text-[calc(13rem/14)]">{t('Auto-retry on transient errors')}</p>
-          <p className="text-[calc(12rem/14)] text-muted-foreground">
-            {t(
-              'Retry with backoff (up to 60s apart) after 429, 5xx or network errors. Quota and billing errors are never retried. Unlimited keeps retrying until you cancel.'
-            )}
-          </p>
-        </div>
-        <Select
-          items={Object.fromEntries(
-            autoRetryOptions.map((value) => [String(value), autoRetryLabel(value)])
-          )}
-          value={String(autoRetryLimit)}
-          onValueChange={(value) => setAutoRetryLimit(Number(value))}
-        >
-          <SelectTrigger className="w-28">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectPopup>
-            {autoRetryOptions.map((value) => (
-              <SelectItem key={value} value={String(value)}>
-                {autoRetryLabel(value)}
-              </SelectItem>
-            ))}
-          </SelectPopup>
-        </Select>
-      </div>
-    </div>
-  );
-}
-
-function dayLabel(
-  t: (key: string, params?: Record<string, string | number>) => string,
-  value: number
-): string {
-  if (value === 0) return t('Never');
-  if (value === 1) return t('{{count}} day', { count: value });
-  return t('{{count}} days', { count: value });
-}
-
-function AutoArchiveSection() {
-  const { t } = useI18n();
-  const autoArchiveIdleDays = useSettingsStore((s) => s.autoArchiveIdleDays);
-  const setAutoArchiveIdleDays = useSettingsStore((s) => s.setAutoArchiveIdleDays);
-  const autoArchiveMergedWorktrees = useSettingsStore((s) => s.autoArchiveMergedWorktrees);
-  const setAutoArchiveMergedWorktrees = useSettingsStore((s) => s.setAutoArchiveMergedWorktrees);
-  const autoDeleteArchivedDays = useSettingsStore((s) => s.autoDeleteArchivedDays);
-  const setAutoDeleteArchivedDays = useSettingsStore((s) => s.setAutoDeleteArchivedDays);
-  return (
-    <div className="space-y-0 border-t border-line pt-[20px]">
-      <div
-        className="flex items-center justify-between gap-[16px] py-[10px]"
-        data-settings-row="general.autoArchiveIdleDays"
-      >
-        <div className="min-w-0">
-          <p className="text-[calc(13rem/14)]">{t('Archive idle conversations')}</p>
-          <p className="text-[calc(12rem/14)] text-muted-foreground">
-            {t(
-              'Move conversations that have been idle this long into Archived. Does not delete them.'
-            )}
-          </p>
-        </div>
-        <Select
-          items={Object.fromEntries(
-            AUTO_ARCHIVE_IDLE_DAYS.map((value) => [String(value), dayLabel(t, value)])
-          )}
-          value={String(autoArchiveIdleDays)}
-          onValueChange={(value) => setAutoArchiveIdleDays(Number(value))}
-        >
-          <SelectTrigger className="w-28">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectPopup>
-            {AUTO_ARCHIVE_IDLE_DAYS.map((value) => (
-              <SelectItem key={value} value={String(value)}>
-                {dayLabel(t, value)}
-              </SelectItem>
-            ))}
-          </SelectPopup>
-        </Select>
-      </div>
-      <SwitchRow
-        rowId="general.autoArchiveMergedWorktrees"
-        title={t('Clean up merged worktrees')}
-        description={t(
-          'When archiving idle conversations, also remove isolated worktrees that are merged and clean.'
-        )}
-        checked={autoArchiveMergedWorktrees}
-        onChange={setAutoArchiveMergedWorktrees}
-      />
-      <div
-        className="flex items-center justify-between gap-[16px] py-[10px]"
-        data-settings-row="general.autoDeleteArchivedDays"
-      >
-        <div className="min-w-0">
-          <p className="text-[calc(13rem/14)]">{t('Delete archived conversations after')}</p>
-          <p className="text-[calc(12rem/14)] text-muted-foreground">
-            {t(
-              'Permanently delete conversations that have been archived longer than this. This cannot be undone. Choosing a positive value deletes already-overdue archived conversations immediately.'
-            )}
-          </p>
-        </div>
-        <Select
-          items={Object.fromEntries(
-            AUTO_DELETE_ARCHIVED_DAYS.map((value) => [String(value), dayLabel(t, value)])
-          )}
-          value={String(autoDeleteArchivedDays)}
-          onValueChange={(value) => setAutoDeleteArchivedDays(Number(value))}
-        >
-          <SelectTrigger className="w-28">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectPopup>
-            {AUTO_DELETE_ARCHIVED_DAYS.map((value) => (
-              <SelectItem key={value} value={String(value)}>
-                {dayLabel(t, value)}
-              </SelectItem>
-            ))}
-          </SelectPopup>
-        </Select>
-      </div>
-    </div>
-  );
-}
-
-function TerminalShellSection() {
+function TerminalShellRow() {
   const { t } = useI18n();
   const terminalShell = useSettingsStore((s) => s.terminalShell);
   const setTerminalShell = useSettingsStore((s) => s.setTerminalShell);
@@ -378,37 +103,35 @@ function TerminalShellSection() {
     ])
   ) as Record<TerminalShell, string>;
   return (
-    <div
-      className="flex items-center justify-between gap-[16px] py-[10px]"
-      data-settings-row="general.terminalShell"
-    >
-      <div className="min-w-0">
-        <p className="text-[calc(13rem/14)]">{t('Terminal shell')}</p>
-        <p className="text-[calc(12rem/14)] text-muted-foreground">
-          {t('Applies to new side panel terminals. SSH projects keep the remote login shell.')}
-        </p>
-      </div>
-      <Select
-        items={labels}
-        value={terminalShell}
-        onValueChange={(value) => setTerminalShell(value as TerminalShell)}
-      >
-        <SelectTrigger className="w-56">
-          <SelectValue />
-        </SelectTrigger>
-        <SelectPopup>
-          {options.map((value) => (
-            <SelectItem key={value} value={value}>
-              {labels[value]}
-            </SelectItem>
-          ))}
-        </SelectPopup>
-      </Select>
-    </div>
+    <SettingsRow
+      rowId="general.terminalShell"
+      title={t('Terminal shell')}
+      description={t(
+        'Applies to new side panel terminals. SSH projects keep the remote login shell.'
+      )}
+      control={
+        <Select
+          items={labels}
+          value={terminalShell}
+          onValueChange={(value) => setTerminalShell(value as TerminalShell)}
+        >
+          <SelectTrigger className="w-56">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectPopup>
+            {options.map((value) => (
+              <SelectItem key={value} value={value}>
+                {labels[value]}
+              </SelectItem>
+            ))}
+          </SelectPopup>
+        </Select>
+      }
+    />
   );
 }
 
-function WorktreeRootSection() {
+function WorktreeRootRow() {
   const { t } = useI18n();
   const worktreeRoot = useSettingsStore((s) => s.worktreeRoot);
   const setWorktreeRoot = useSettingsStore((s) => s.setWorktreeRoot);
@@ -438,40 +161,36 @@ function WorktreeRootSection() {
   };
 
   return (
-    <div
-      className="flex items-center justify-between gap-[16px] py-[10px]"
-      data-settings-row="general.worktreeRoot"
-    >
-      <div className="min-w-0">
-        <p className="text-[calc(13rem/14)]">{t('Worktree root directory')}</p>
-        <p className="text-[calc(12rem/14)] text-muted-foreground">
-          {t(
-            'Where isolated session worktrees are created. Leave empty to use the app data directory. Existing worktrees stay where they are.'
-          )}
-        </p>
-      </div>
-      <div className="w-72 shrink-0 space-y-1">
-        <div className="flex items-center gap-2">
-          <Input
-            value={draft}
-            placeholder={t('Default location')}
-            onChange={(event) => setDraft(event.target.value)}
-            onBlur={() => commit(draft)}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter') commit(draft);
-            }}
-          />
-          <Button variant="outline" size="sm" className="shrink-0" onClick={() => void browse()}>
-            {t('Browse')}
-          </Button>
+    <SettingsRow
+      rowId="general.worktreeRoot"
+      title={t('Worktree root directory')}
+      description={t(
+        'Where isolated session worktrees are created. Leave empty to use the app data directory. Existing worktrees stay where they are.'
+      )}
+      control={
+        <div className="w-72 space-y-1">
+          <div className="flex items-center gap-2">
+            <Input
+              value={draft}
+              placeholder={t('Default location')}
+              onChange={(event) => setDraft(event.target.value)}
+              onBlur={() => commit(draft)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') commit(draft);
+              }}
+            />
+            <Button variant="outline" size="sm" className="shrink-0" onClick={() => void browse()}>
+              {t('Browse')}
+            </Button>
+          </div>
+          {error && <p className="text-[calc(12rem/14)] text-destructive">{error}</p>}
         </div>
-        {error && <p className="text-[calc(12rem/14)] text-destructive">{error}</p>}
-      </div>
-    </div>
+      }
+    />
   );
 }
 
-function WindowsLocalShellSection() {
+function WindowsLocalShellRow() {
   const { t } = useI18n();
   const windowsLocalShell = useSettingsStore((s) => s.windowsLocalShell);
   const setWindowsLocalShell = useSettingsStore((s) => s.setWindowsLocalShell);
@@ -481,38 +200,36 @@ function WindowsLocalShellSection() {
     bash: t('Git Bash'),
   };
   return (
-    <div
-      className="flex items-center justify-between gap-[16px] py-[10px]"
-      data-settings-row="general.windowsLocalShell"
-    >
-      <div className="min-w-0">
-        <p className="text-[calc(13rem/14)]">
+    <SettingsRow
+      rowId="general.windowsLocalShell"
+      title={
+        <>
           {t('Windows local command shell')}
           <NewSessionBadge />
-        </p>
-        <p className="text-[calc(12rem/14)] text-muted-foreground">
-          {t(
-            'Only the Windows local agent command tool. SSH and other platforms stay on bash. Takes effect on the next session.'
-          )}
-        </p>
-      </div>
-      <Select
-        items={labels}
-        value={windowsLocalShell}
-        onValueChange={(value) => setWindowsLocalShell(value as WindowsLocalShell)}
-      >
-        <SelectTrigger className="w-56">
-          <SelectValue />
-        </SelectTrigger>
-        <SelectPopup>
-          {(Object.keys(labels) as WindowsLocalShell[]).map((value) => (
-            <SelectItem key={value} value={value}>
-              {labels[value]}
-            </SelectItem>
-          ))}
-        </SelectPopup>
-      </Select>
-    </div>
+        </>
+      }
+      description={t(
+        'Only the Windows local agent command tool. SSH and other platforms stay on bash. Takes effect on the next session.'
+      )}
+      control={
+        <Select
+          items={labels}
+          value={windowsLocalShell}
+          onValueChange={(value) => setWindowsLocalShell(value as WindowsLocalShell)}
+        >
+          <SelectTrigger className="w-56">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectPopup>
+            {(Object.keys(labels) as WindowsLocalShell[]).map((value) => (
+              <SelectItem key={value} value={value}>
+                {labels[value]}
+              </SelectItem>
+            ))}
+          </SelectPopup>
+        </Select>
+      }
+    />
   );
 }
 
@@ -577,55 +294,55 @@ function ProxySection() {
   };
 
   return (
-    <div
-      className="space-y-[12px] border-t border-line pt-[20px]"
-      data-settings-row="general.proxy"
+    <SettingsSection
+      rowId="general.proxy"
+      title={t('Network proxy')}
+      description={t('Used by model requests, the built-in browser, and agent tools')}
+      card
     >
-      <div>
-        <h4 className="text-[calc(14rem/14)] font-medium">{t('Network proxy')}</h4>
-        <p className="text-[calc(12rem/14)] text-muted-foreground">
-          {t('Used by model requests, the built-in browser, and agent tools')}
-        </p>
-      </div>
-      <div className="flex items-center gap-3">
-        <span className="text-[calc(13rem/14)] font-medium">{t('Proxy mode')}</span>
-        <Select
-          items={{
-            system: t('Follow system proxy'),
-            none: t('No proxy'),
-            custom: t('Custom proxy'),
-          }}
-          value={proxyMode}
-          onValueChange={(value) => changeMode(value as ProxyMode)}
-        >
-          <SelectTrigger className="w-56">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectPopup>
-            <SelectItem value="system">{t('Follow system proxy')}</SelectItem>
-            <SelectItem value="none">{t('No proxy')}</SelectItem>
-            <SelectItem value="custom">{t('Custom proxy')}</SelectItem>
-          </SelectPopup>
-        </Select>
-      </div>
+      <SettingsRow
+        title={t('Proxy mode')}
+        control={
+          <Select
+            items={{
+              system: t('Follow system proxy'),
+              none: t('No proxy'),
+              custom: t('Custom proxy'),
+            }}
+            value={proxyMode}
+            onValueChange={(value) => changeMode(value as ProxyMode)}
+          >
+            <SelectTrigger className="w-56">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectPopup>
+              <SelectItem value="system">{t('Follow system proxy')}</SelectItem>
+              <SelectItem value="none">{t('No proxy')}</SelectItem>
+              <SelectItem value="custom">{t('Custom proxy')}</SelectItem>
+            </SelectPopup>
+          </Select>
+        }
+      />
       {proxyMode === 'custom' && (
-        <div className="flex items-start gap-3">
-          <span className="pt-1.5 text-[calc(13rem/14)] font-medium">{t('Proxy URL')}</span>
-          <div className="min-w-0 space-y-1">
-            <Input
-              value={draft}
-              placeholder="http://127.0.0.1:7890"
-              onChange={(event) => setDraft(event.target.value)}
-              onBlur={commitUrl}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter') commitUrl();
-              }}
-            />
-            {error && <p className="text-[calc(12rem/14)] text-destructive">{error}</p>}
-          </div>
-        </div>
+        <SettingsRow
+          title={t('Proxy URL')}
+          control={
+            <div className="w-64 space-y-1">
+              <Input
+                value={draft}
+                placeholder="http://127.0.0.1:7890"
+                onChange={(event) => setDraft(event.target.value)}
+                onBlur={commitUrl}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter') commitUrl();
+                }}
+              />
+              {error && <p className="text-[calc(12rem/14)] text-destructive">{error}</p>}
+            </div>
+          }
+        />
       )}
-    </div>
+    </SettingsSection>
   );
 }
 
@@ -666,88 +383,75 @@ export function UpdateSection() {
   const busy = status?.status === 'checking' || status?.status === 'downloading';
 
   return (
-    <div
-      className="space-y-[12px] border-t border-line pt-[20px]"
-      data-settings-row="general.updates"
+    <SettingsSection
+      rowId="general.updates"
+      title={t('Updates')}
+      description={t('Application update settings')}
+      card
     >
-      <div>
-        <h4 className="text-[calc(14rem/14)] font-medium">{t('Updates')}</h4>
-        <p className="text-[calc(12rem/14)] text-muted-foreground">
-          {t('Application update settings')}
-        </p>
-      </div>
-      <div className="flex items-center justify-between gap-[16px] py-[10px]">
-        <div className="min-w-0">
-          <p className="text-[calc(13rem/14)]">
-            {t('Current version')} · {APP_VERSION}
-          </p>
-          {text && (
-            <p className="mt-0.5 break-words text-[calc(12rem/14)] text-muted-foreground">{text}</p>
-          )}
-        </div>
-        <div className="flex shrink-0 flex-wrap justify-end gap-2">
-          {canShowNotes && (
-            <Button variant="outline" size="sm" onClick={showNotes}>
-              {t('Release notes')}
-            </Button>
-          )}
-          {status?.status === 'downloaded' ? (
-            <Button size="sm" onClick={() => void window.electronAPI.updater.quitAndInstall()}>
-              {t('Restart to update')}
-            </Button>
-          ) : status?.status === 'available' && !autoUpdate ? (
-            <Button size="sm" disabled={downloadPending} onClick={() => void download()}>
-              {t('Download')}
-            </Button>
-          ) : (
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={busy}
-              onClick={() => void window.electronAPI.updater.checkForUpdates()}
-            >
-              {t('Check for updates')}
-            </Button>
-          )}
-        </div>
-      </div>
-      <div className="flex items-center justify-between gap-[16px] py-[10px]">
-        <div className="min-w-0">
-          <p className="text-[calc(13rem/14)]">{t('Automatic updates')}</p>
-          <p className="text-[calc(12rem/14)] text-muted-foreground">
-            {t('Download and install updates automatically')}
-          </p>
-        </div>
-        <Switch
-          checked={autoUpdate}
-          onCheckedChange={(checked) => {
-            setAutoUpdate(checked);
-            void window.electronAPI.updater.setAutoUpdateEnabled(checked);
-          }}
-        />
-      </div>
-      <div
-        className={`flex items-center justify-between gap-[16px] py-[10px] ${autoUpdate ? '' : 'opacity-60'}`}
-      >
-        <div className="min-w-0">
-          <p className="text-[calc(13rem/14)]">{t('Restart and apply when idle')}</p>
-          <p className="text-[calc(12rem/14)] text-muted-foreground">
-            {t(
-              'After the update is downloaded, restart automatically if no agent is running, nothing is queued, and there are no pending questions or approvals. The idle state must last 5 minutes, and a focused window also blocks it.'
+      <SettingsRow
+        title={`${t('Current version')} · ${APP_VERSION}`}
+        description={text ?? undefined}
+        control={
+          <div className="flex flex-wrap justify-end gap-2">
+            {canShowNotes && (
+              <Button variant="outline" size="sm" onClick={showNotes}>
+                {t('Release notes')}
+              </Button>
             )}
-          </p>
-        </div>
-        <Switch
-          checked={autoUpdate && autoRestartWhenIdle}
-          disabled={!autoUpdate}
-          onCheckedChange={(checked) => {
-            setAutoRestartWhenIdle(checked);
-            void window.electronAPI.updater.setAutoRestartWhenIdle(checked);
-          }}
-        />
-      </div>
+            {status?.status === 'downloaded' ? (
+              <Button size="sm" onClick={() => void window.electronAPI.updater.quitAndInstall()}>
+                {t('Restart to update')}
+              </Button>
+            ) : status?.status === 'available' && !autoUpdate ? (
+              <Button size="sm" disabled={downloadPending} onClick={() => void download()}>
+                {t('Download')}
+              </Button>
+            ) : (
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={busy}
+                onClick={() => void window.electronAPI.updater.checkForUpdates()}
+              >
+                {t('Check for updates')}
+              </Button>
+            )}
+          </div>
+        }
+      />
+      <SettingsRow
+        title={t('Automatic updates')}
+        description={t('Download and install updates automatically')}
+        control={
+          <Switch
+            checked={autoUpdate}
+            onCheckedChange={(checked) => {
+              setAutoUpdate(checked);
+              void window.electronAPI.updater.setAutoUpdateEnabled(checked);
+            }}
+          />
+        }
+      />
+      <SettingsRow
+        className={autoUpdate ? '' : 'opacity-60'}
+        title={t('Restart and apply when idle')}
+        description={t(
+          'After the update is downloaded, restart automatically if no agent is running, nothing is queued, and there are no pending questions or approvals. The idle state must last 5 minutes, and a focused window also blocks it.'
+        )}
+        control={
+          <Switch
+            checked={autoUpdate && autoRestartWhenIdle}
+            disabled={!autoUpdate}
+            onCheckedChange={(checked) => {
+              setAutoRestartWhenIdle(checked);
+              void window.electronAPI.updater.setAutoRestartWhenIdle(checked);
+            }}
+          />
+        }
+      />
       <ReleaseNotesDialog info={status?.status === 'error' ? null : notes} onClose={closeNotes} />
-    </div>
+    </SettingsSection>
   );
 }
 

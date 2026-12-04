@@ -104,12 +104,9 @@ export function ChatTypographySettings() {
   const typography = useSettingsStore((state) => state.chatTypography);
   const setTypography = useSettingsStore((state) => state.setChatTypography);
   return (
-    <section
-      className="space-y-3 border-t border-line pt-5"
-      data-settings-row="appearance.chatTypography"
-    >
+    <section className="space-y-3" data-settings-row="appearance.chatTypography">
       <div className="flex items-center justify-between gap-3">
-        <h4 className="text-sm font-medium">{t('Chat typography')}</h4>
+        <h4 className="font-medium text-[calc(14rem/14)]">{t('Chat typography')}</h4>
         <Button
           variant="outline"
           size="sm"
@@ -118,7 +115,7 @@ export function ChatTypographySettings() {
           {t('Restore default typography')}
         </Button>
       </div>
-      <p className="text-xs leading-relaxed text-muted-foreground">
+      <p className="text-[calc(12rem/14)] leading-relaxed text-muted-foreground">
         {t(
           'Adjust chat text proportionally in chats. File previews and the interface are unchanged.'
         )}

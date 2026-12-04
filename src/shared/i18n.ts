@@ -3606,6 +3606,38 @@ export const zhTranslations: Record<string, string> = {
   // 浏览器目标回执：时间线按回执标出实际执行的那个浏览器。
   'Your browser': '你的浏览器',
   'Choose browser': '选择浏览器',
+  // 设置页分类与排版重组
+  Preferences: '常规',
+  'Models & Agents': '模型与代理',
+  'Remote & Devices': '设备与远程',
+  Insights: '统计与系统',
+  'Search settings…': '搜索设置…',
+  'No matching settings': '没有匹配的设置项',
+  'Timeline display, context compaction, execution resilience and auto-archiving':
+    '时间线显示、上下文压缩、运行容错与会话自动归档',
+  'Language & notifications': '语言与通知',
+  'Workspace & environment': '工作区与环境',
+  'Timeline & display': '时间线与显示',
+  'Context & compaction': '上下文与压缩',
+  'Execution & resilience': '运行与容错',
+  'Conversation archiving': '会话自动归档',
+  'Providers & accounts': '提供商与账号',
+  'Model assignments': '模型分配',
+  'Configured providers': '已配置提供商',
+  'Interface & theme': '界面与主题',
+  'Typography & terminal': '排版与终端',
+  'Core & orchestration': '核心与协同',
+  'Search, web & media': '搜索、浏览与创意',
+  'Host & devices': '本机与设备控制',
+  'Execution & safety policy': '执行与安全策略',
+  'Local discovery': '本地发现',
+  'Go to model assignments': '去模型分配配置',
+  'Subagent models': '子代理可选模型',
+  'Search results': '搜索结果',
+  '{{count}} results for "{{query}}"': '找到 {{count}} 项与“{{query}}”相关的设置',
+  'No settings match "{{query}}"': '没有找到与“{{query}}”匹配的设置',
+  'Try a different keyword or browse the sections on the left.':
+    '换个关键词试试，或直接从左侧分类浏览。',
 };
 
 export function normalizeLocale(input?: string): Locale {

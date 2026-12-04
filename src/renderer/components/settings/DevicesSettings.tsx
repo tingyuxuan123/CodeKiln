@@ -31,7 +31,7 @@ export function DevicesSettings() {
   const { t } = useI18n();
   return (
     <div className="space-y-[28px]" data-slot="settings-page">
-      <h3 className="text-[calc(18rem/14)] font-semibold leading-[calc(26rem/14)]">
+      <h3 className="text-[calc(20rem/14)] font-semibold leading-[calc(28rem/14)] tracking-[-0.015em]">
         {t('Devices')}
       </h3>
       <AllowConnectionsSection />

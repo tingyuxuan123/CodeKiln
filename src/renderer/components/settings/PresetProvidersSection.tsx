@@ -227,7 +227,7 @@ export function PresetProvidersSection() {
           'Preset providers are local services this app already knows how to reach. Enabling one fetches its model list and adds it as a normal provider.'
         )}
       </p>
-      <div className="rounded-[6px] border">
+      <div className="divide-y divide-line/80 overflow-hidden rounded-[12px] border border-line/85 bg-card shadow-xs">
         {rows.map((row) => (
           <PresetProviderRow
             key={row.preset.id}

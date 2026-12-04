@@ -120,7 +120,7 @@ export function McpSettings() {
         data-settings-row="mcp.root"
       >
         <div>
-          <h3 className="font-semibold text-[calc(18rem/14)] leading-[calc(26rem/14)]">
+          <h3 className="font-semibold text-[calc(20rem/14)] leading-[calc(28rem/14)] tracking-[-0.015em]">
             {t('MCP Servers')}
             <NewSessionBadge />
             {mcpServers.length > 0 && (

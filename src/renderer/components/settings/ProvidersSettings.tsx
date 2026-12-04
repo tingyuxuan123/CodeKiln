@@ -18,6 +18,7 @@ import { refreshOauthCredentialState } from '@/components/oauth/OauthCredentialB
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
+import { Tabs, TabsList, TabsPanel, TabsTab } from '@/components/ui/tabs';
 import { useCachedAccountUsage } from '@/hooks/useAccountUsage';
 import { useI18n } from '@/i18n';
 import { cn } from '@/lib/utils';
@@ -39,9 +40,12 @@ import {
   type ProviderFetchStatus,
   type ProviderFetchSummary,
 } from './providerFetch';
+import { SETTINGS_PANEL_CARD_CLASS, SettingsPageHeader, SettingsSection } from './SettingsLayout';
 import { SubagentModelsSettings } from './SubagentModelsSettings';
 import { TitleSummaryPicker } from './TitleSummaryPicker';
 import { VirtualModelsSettings } from './VirtualModelsSettings';
+
+export type ProvidersSettingsTab = 'providers' | 'routing';
 
 /** 订阅行额度：按账号拉取（60s 共享缓存），复用向导里的展示块；拉取失败静默隐藏 */
 function SubscriptionUsage({ accountKey }: { accountKey: string }) {
@@ -50,8 +54,16 @@ function SubscriptionUsage({ accountKey }: { accountKey: string }) {
   return <AccountUsageBlock info={info} />;
 }
 
-export function ProvidersSettings() {
+export function ProvidersSettings({
+  requestedTab,
+}: {
+  requestedTab?: { tab: ProvidersSettingsTab; seq: number };
+} = {}) {
   const { t } = useI18n();
+  const [tab, setTab] = React.useState<ProvidersSettingsTab>(requestedTab?.tab ?? 'providers');
+  React.useEffect(() => {
+    if (requestedTab) setTab(requestedTab.tab);
+  }, [requestedTab]);
   const providers = useSettingsStore((state) => state.providers);
   const materializedProviders = useMaterializedProviders();
   const updateProvider = useSettingsStore((state) => state.updateProvider);
@@ -178,43 +190,41 @@ export function ProvidersSettings() {
 
   return (
     <div className="space-y-[24px]" data-slot="settings-page">
-      <div
-        className="flex flex-wrap items-start justify-between gap-[16px] [&>[data-slot=button]]:h-[calc(32rem/14)] [&>div>[data-slot=button]]:h-[calc(32rem/14)]"
-        data-settings-row="providers.root"
-      >
-        <div>
-          <h3 className="text-[calc(18rem/14)] font-semibold leading-[calc(26rem/14)]">
+      <SettingsPageHeader
+        rowId="providers.root"
+        title={
+          <>
             {t('Model Providers')}
             <NewSessionBadge
               note={t(
                 'Newly enabled models can be picked right away. After changing a key or address, an open session uses it once you switch its model or start a new session.'
               )}
             />
-          </h3>
-          <p className="text-[calc(13rem/14)] text-muted-foreground">
-            {t('Manage model API providers for this app')}
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={providers.length === 0 || refreshingModels}
-            onClick={() => void refreshAllModels()}
-          >
-            <RefreshCw className={cn('h-4 w-4 mr-1.5', refreshingModels && 'animate-spin')} />
-            {t('Refresh all models')}
-          </Button>
-          <Button variant="outline" size="sm" onClick={() => setImportOpen(true)}>
-            <HardDriveDownload className="h-4 w-4 mr-1.5" />
-            {t('Import from local apps')}
-          </Button>
-          <Button size="sm" onClick={() => setSetupOpen(true)}>
-            <Plus className="h-4 w-4 mr-1.5" />
-            {t('Add model or provider')}
-          </Button>
-        </div>
-      </div>
+          </>
+        }
+        description={t('Manage model API providers for this app')}
+        actions={
+          <>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={providers.length === 0 || refreshingModels}
+              onClick={() => void refreshAllModels()}
+            >
+              <RefreshCw className={cn('mr-1.5 h-4 w-4', refreshingModels && 'animate-spin')} />
+              {t('Refresh all models')}
+            </Button>
+            <Button variant="outline" size="sm" onClick={() => setImportOpen(true)}>
+              <HardDriveDownload className="mr-1.5 h-4 w-4" />
+              {t('Import from local apps')}
+            </Button>
+            <Button size="sm" onClick={() => setSetupOpen(true)}>
+              <Plus className="mr-1.5 h-4 w-4" />
+              {t('Add model or provider')}
+            </Button>
+          </>
+        }
+      />
       {(refreshingModels || fetchSummary) && (
         <p
           role="status"
@@ -233,216 +243,268 @@ export function ProvidersSettings() {
               })}
         </p>
       )}
-      <PresetProvidersSection />
-      <DefaultModelPicker />
-      <VirtualModelsSettings />
-      <TitleSummaryPicker />
-      <ApprovalReviewerPicker />
-      <SubagentModelsSettings />
-      {chatgptPoolSources(providers).length > 0 && !providers.some((p) => p.oauthAccountPool) && (
-        <div className="space-y-1.5 rounded-[6px] border p-3">
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => {
-              const pool = createChatgptPoolProvider(providers, crypto.randomUUID());
-              if (pool && addProviders([pool]) > 0) setEditing(pool);
-            }}
-          >
-            <Plus className="mr-1.5 h-3.5 w-3.5" />
-            {t('Create ChatGPT account pool')}
-          </Button>
-          <p className="text-[calc(12rem/14)] text-muted-foreground">
-            {t(
-              'Pool entries do not show a single account quota. Fixed-account entries remain unchanged.'
-            )}
-          </p>
-        </div>
-      )}
 
-      {providers.length === 0 ? (
-        <div className="rounded-[6px] border border-dashed px-3 py-8 text-center">
-          <Server className="mx-auto h-5 w-5 text-muted-foreground" />
-          <p className="mt-3 text-[calc(13rem/14)] font-medium">{t('No providers yet')}</p>
-          <p className="mt-1 text-[calc(12rem/14)] text-muted-foreground">
-            {t('Import providers from local apps or use the unified setup to get started')}
-          </p>
-        </div>
-      ) : (
-        <div className="space-y-1">
-          {groups.map((group) => {
-            const oauthInfo = oauthInfos.find((info) => info.id === group.vendorId);
-            const label = group.vendorId === CUSTOM_VENDOR_ID ? t('Custom') : group.label;
-            return (
-              <div key={group.vendorId} className="rounded-[6px] px-3 py-2">
-                <div className="flex items-baseline gap-1.5">
-                  <span className="text-[calc(11rem/14)] font-semibold tracking-wide text-muted-foreground">
-                    {label}
-                  </span>
-                  <span className="text-[calc(11rem/14)] text-muted-foreground/60">
-                    {group.providers.length}
-                  </span>
+      <Tabs value={tab} onValueChange={(value) => setTab(value as ProvidersSettingsTab)}>
+        <TabsList>
+          <TabsTab value="providers">{t('Providers & accounts')}</TabsTab>
+          <TabsTab value="routing">{t('Model assignments')}</TabsTab>
+        </TabsList>
+
+        <TabsPanel value="providers" className="space-y-[24px] pt-[16px]">
+          <SettingsSection title={t('Configured providers')}>
+            {chatgptPoolSources(providers).length > 0 &&
+              !providers.some((p) => p.oauthAccountPool) && (
+                <div className="space-y-1.5 rounded-[6px] border p-3">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      const pool = createChatgptPoolProvider(providers, crypto.randomUUID());
+                      if (pool && addProviders([pool]) > 0) setEditing(pool);
+                    }}
+                  >
+                    <Plus className="mr-1.5 h-3.5 w-3.5" />
+                    {t('Create ChatGPT account pool')}
+                  </Button>
+                  <p className="text-[calc(12rem/14)] text-muted-foreground">
+                    {t(
+                      'Pool entries do not show a single account quota. Fixed-account entries remain unchanged.'
+                    )}
+                  </p>
                 </div>
-                <div className="mt-1.5 space-y-1 border-l pl-3">
-                  {group.providers.map((provider) => {
-                    const fetchStatus = fetchStatuses[provider.id];
-                    const isSubscription = Boolean(provider.oauthAccountKey);
-                    const modelCount = modelCountById.get(provider.id) ?? provider.models.length;
-                    const account =
-                      provider.oauthAccountKey && !provider.oauthAccountPool
-                        ? oauthInfo?.accounts.find((a) => a.key === provider.oauthAccountKey)
-                        : undefined;
-                    // 订阅行主位放账号身份（邮箱/账号 key），不是厂商名——厂商名已经是分组标题
-                    const primaryLabel = provider.oauthAccountPool
-                      ? providerDisplayName(provider, t)
-                      : isSubscription
-                        ? (account?.email ?? provider.oauthAccountKey ?? provider.name)
-                        : provider.name;
-                    return (
-                      <React.Fragment key={provider.id}>
-                        <div
-                          className="group flex items-start justify-between gap-[12px] px-[12px] py-[10px] transition-colors hover:bg-accent/50"
-                          data-settings-row={`providers.${provider.id}`}
-                        >
-                          <div className="min-w-0 flex-1 overflow-hidden">
-                            <div className="flex min-w-0 items-center gap-2">
-                              {isSubscription ? (
-                                <BadgeCheck className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                              ) : (
-                                <KeyRound className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                              )}
-                              <span
-                                className={cn(
-                                  'truncate text-[calc(13rem/14)] font-medium',
-                                  !provider.enabled && 'text-muted-foreground line-through'
-                                )}
-                              >
-                                {primaryLabel}
-                              </span>
-                              {isSubscription ? (
-                                account?.plan && (
-                                  <Badge
-                                    variant="outline"
-                                    className="shrink-0 text-[calc(11rem/14)] uppercase"
-                                  >
-                                    {account.plan}
-                                  </Badge>
-                                )
-                              ) : (
-                                <Badge variant="outline" className="shrink-0 text-[calc(11rem/14)]">
-                                  {API_KIND_LABELS[provider.api] ?? provider.api}
-                                </Badge>
-                              )}
-                              {provider.importedFrom && (
-                                <Badge
-                                  variant="secondary"
-                                  className="shrink-0 text-[calc(11rem/14)]"
-                                >
-                                  {provider.importedFrom}
-                                </Badge>
-                              )}
-                              <span className="min-w-0 truncate text-[calc(12rem/14)] text-muted-foreground">
-                                {[
-                                  isSubscription ? undefined : provider.baseUrl,
-                                  provider.oauthAccountPool
-                                    ? t('{{count}} accounts', {
-                                        count: provider.oauthAccountPool.accountKeys.length,
-                                      })
-                                    : undefined,
-                                  modelCount > 0
-                                    ? t('{{count}} models', { count: modelCount })
-                                    : undefined,
-                                ]
-                                  .filter(Boolean)
-                                  .join(' · ')}
-                              </span>
-                            </div>
-                            {isClassifierOnlyProvider(provider) && (
-                              <p className="mt-1 text-[calc(12rem/14)] text-muted-foreground">
-                                {t('Classification only, not for chat')}
-                              </p>
-                            )}
-                            {fetchStatus && (
-                              <p
-                                className={cn(
-                                  'mt-1 break-words text-[calc(12rem/14)] text-muted-foreground',
-                                  fetchStatus.state === 'error' && 'text-destructive'
-                                )}
-                              >
-                                {fetchStatusText(fetchStatus)}
-                              </p>
-                            )}
-                            {provider.oauthAccountKey && !provider.oauthAccountPool && (
-                              <SubscriptionUsage accountKey={provider.oauthAccountKey} />
-                            )}
-                          </div>
-                          <div className="flex shrink-0 items-center gap-1 pt-0.5">
-                            <Switch
-                              checked={provider.enabled}
-                              onCheckedChange={(enabled) =>
-                                updateProvider(provider.id, { enabled })
-                              }
-                            />
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              className="h-7 w-7 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100"
-                              onClick={() => setEditing(provider)}
-                            >
-                              <Pencil className="h-3.5 w-3.5" />
-                            </Button>
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              disabled={removingId === provider.id}
-                              className={cn(
-                                'h-7 w-7 text-muted-foreground opacity-0 transition-opacity hover:text-destructive group-hover:opacity-100 group-focus-within:opacity-100',
-                                removingId === provider.id && 'opacity-100'
-                              )}
-                              onClick={() => setPendingRemove(provider)}
-                            >
-                              {removingId === provider.id ? (
-                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                              ) : (
-                                <Trash2 className="h-3.5 w-3.5" />
-                              )}
-                            </Button>
-                          </div>
-                        </div>
-                        {removeError?.providerId === provider.id && (
-                          <div className="flex items-center justify-between gap-2 rounded-[6px] border border-destructive/30 bg-destructive/5 px-3 py-1.5 text-[calc(12rem/14)] text-destructive">
-                            <span className="min-w-0 truncate">
-                              {t('Sign-out failed: {{message}}', { message: removeError.message })}
-                            </span>
-                            <div className="flex shrink-0 items-center gap-1">
-                              <Button
-                                variant="outline"
-                                size="sm"
-                                className="h-6 px-2 text-[calc(11rem/14)]"
-                                onClick={() => void performRemove(provider)}
-                              >
-                                {t('Retry')}
-                              </Button>
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                className="h-6 px-2 text-[calc(11rem/14)] text-destructive hover:text-destructive"
-                                onClick={() => void performRemove(provider, { skipLogout: true })}
-                              >
-                                {t('Delete anyway')}
-                              </Button>
-                            </div>
-                          </div>
-                        )}
-                      </React.Fragment>
-                    );
-                  })}
-                </div>
+              )}
+
+            {providers.length === 0 ? (
+              <div
+                className={cn(SETTINGS_PANEL_CARD_CLASS, 'border-dashed px-4 py-10 text-center')}
+              >
+                <Server className="mx-auto h-5 w-5 text-muted-foreground" />
+                <p className="mt-3 text-[calc(13rem/14)] font-medium">{t('No providers yet')}</p>
+                <p className="mt-1 text-[calc(12rem/14)] text-muted-foreground">
+                  {t('Import providers from local apps or use the unified setup to get started')}
+                </p>
               </div>
-            );
-          })}
-        </div>
-      )}
+            ) : (
+              <div className={cn(SETTINGS_PANEL_CARD_CLASS, 'divide-y divide-line/80')}>
+                {groups.map((group) => {
+                  const oauthInfo = oauthInfos.find((info) => info.id === group.vendorId);
+                  const label = group.vendorId === CUSTOM_VENDOR_ID ? t('Custom') : group.label;
+                  return (
+                    <div key={group.vendorId} className="px-[16px] py-[12px]">
+                      <div className="flex items-baseline gap-1.5">
+                        <span className="text-[calc(11rem/14)] font-semibold tracking-wide text-muted-foreground">
+                          {label}
+                        </span>
+                        <span className="text-[calc(11rem/14)] text-muted-foreground/60">
+                          {group.providers.length}
+                        </span>
+                      </div>
+                      <div className="mt-1.5 space-y-1 border-l pl-3">
+                        {group.providers.map((provider) => {
+                          const fetchStatus = fetchStatuses[provider.id];
+                          const isSubscription = Boolean(provider.oauthAccountKey);
+                          const modelCount =
+                            modelCountById.get(provider.id) ?? provider.models.length;
+                          const account =
+                            provider.oauthAccountKey && !provider.oauthAccountPool
+                              ? oauthInfo?.accounts.find((a) => a.key === provider.oauthAccountKey)
+                              : undefined;
+                          // 订阅行主位放账号身份（邮箱/账号 key），不是厂商名——厂商名已经是分组标题
+                          const primaryLabel = provider.oauthAccountPool
+                            ? providerDisplayName(provider, t)
+                            : isSubscription
+                              ? (account?.email ?? provider.oauthAccountKey ?? provider.name)
+                              : provider.name;
+                          return (
+                            <React.Fragment key={provider.id}>
+                              <div
+                                className="group flex items-start justify-between gap-[12px] px-[12px] py-[10px] transition-colors hover:bg-accent/50"
+                                data-settings-row={`providers.${provider.id}`}
+                              >
+                                <div className="min-w-0 flex-1 overflow-hidden">
+                                  <div className="flex min-w-0 items-center gap-2">
+                                    {isSubscription ? (
+                                      <BadgeCheck className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                                    ) : (
+                                      <KeyRound className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                                    )}
+                                    <span
+                                      className={cn(
+                                        'truncate text-[calc(13rem/14)] font-medium',
+                                        !provider.enabled && 'text-muted-foreground line-through'
+                                      )}
+                                    >
+                                      {primaryLabel}
+                                    </span>
+                                    {isSubscription ? (
+                                      account?.plan && (
+                                        <Badge
+                                          variant="outline"
+                                          className="shrink-0 text-[calc(11rem/14)] uppercase"
+                                        >
+                                          {account.plan}
+                                        </Badge>
+                                      )
+                                    ) : (
+                                      <Badge
+                                        variant="outline"
+                                        className="shrink-0 text-[calc(11rem/14)]"
+                                      >
+                                        {API_KIND_LABELS[provider.api] ?? provider.api}
+                                      </Badge>
+                                    )}
+                                    {provider.importedFrom && (
+                                      <Badge
+                                        variant="secondary"
+                                        className="shrink-0 text-[calc(11rem/14)]"
+                                      >
+                                        {provider.importedFrom}
+                                      </Badge>
+                                    )}
+                                    <span className="min-w-0 truncate text-[calc(12rem/14)] text-muted-foreground">
+                                      {[
+                                        isSubscription ? undefined : provider.baseUrl,
+                                        provider.oauthAccountPool
+                                          ? t('{{count}} accounts', {
+                                              count: provider.oauthAccountPool.accountKeys.length,
+                                            })
+                                          : undefined,
+                                        modelCount > 0
+                                          ? t('{{count}} models', { count: modelCount })
+                                          : undefined,
+                                      ]
+                                        .filter(Boolean)
+                                        .join(' · ')}
+                                    </span>
+                                  </div>
+                                  {isClassifierOnlyProvider(provider) && (
+                                    <p className="mt-1 text-[calc(12rem/14)] text-muted-foreground">
+                                      {t('Classification only, not for chat')}
+                                    </p>
+                                  )}
+                                  {fetchStatus && (
+                                    <p
+                                      className={cn(
+                                        'mt-1 break-words text-[calc(12rem/14)] text-muted-foreground',
+                                        fetchStatus.state === 'error' && 'text-destructive'
+                                      )}
+                                    >
+                                      {fetchStatusText(fetchStatus)}
+                                    </p>
+                                  )}
+                                  {provider.oauthAccountKey && !provider.oauthAccountPool && (
+                                    <SubscriptionUsage accountKey={provider.oauthAccountKey} />
+                                  )}
+                                </div>
+                                <div className="flex shrink-0 items-center gap-1 pt-0.5">
+                                  <Switch
+                                    checked={provider.enabled}
+                                    onCheckedChange={(enabled) =>
+                                      updateProvider(provider.id, { enabled })
+                                    }
+                                  />
+                                  <Button
+                                    variant="ghost"
+                                    size="icon"
+                                    className="h-7 w-7 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100"
+                                    onClick={() => setEditing(provider)}
+                                  >
+                                    <Pencil className="h-3.5 w-3.5" />
+                                  </Button>
+                                  <Button
+                                    variant="ghost"
+                                    size="icon"
+                                    disabled={removingId === provider.id}
+                                    className={cn(
+                                      'h-7 w-7 text-muted-foreground opacity-0 transition-opacity hover:text-destructive group-hover:opacity-100 group-focus-within:opacity-100',
+                                      removingId === provider.id && 'opacity-100'
+                                    )}
+                                    onClick={() => setPendingRemove(provider)}
+                                  >
+                                    {removingId === provider.id ? (
+                                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                    ) : (
+                                      <Trash2 className="h-3.5 w-3.5" />
+                                    )}
+                                  </Button>
+                                </div>
+                              </div>
+                              {removeError?.providerId === provider.id && (
+                                <div className="flex items-center justify-between gap-2 rounded-[6px] border border-destructive/30 bg-destructive/5 px-3 py-1.5 text-[calc(12rem/14)] text-destructive">
+                                  <span className="min-w-0 truncate">
+                                    {t('Sign-out failed: {{message}}', {
+                                      message: removeError.message,
+                                    })}
+                                  </span>
+                                  <div className="flex shrink-0 items-center gap-1">
+                                    <Button
+                                      variant="outline"
+                                      size="sm"
+                                      className="h-6 px-2 text-[calc(11rem/14)]"
+                                      onClick={() => void performRemove(provider)}
+                                    >
+                                      {t('Retry')}
+                                    </Button>
+                                    <Button
+                                      variant="ghost"
+                                      size="sm"
+                                      className="h-6 px-2 text-[calc(11rem/14)] text-destructive hover:text-destructive"
+                                      onClick={() =>
+                                        void performRemove(provider, { skipLogout: true })
+                                      }
+                                    >
+                                      {t('Delete anyway')}
+                                    </Button>
+                                  </div>
+                                </div>
+                              )}
+                            </React.Fragment>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </SettingsSection>
+
+          <PresetProvidersSection />
+        </TabsPanel>
+
+        <TabsPanel value="routing" className="space-y-[16px] pt-[16px]">
+          <div
+            className={cn(SETTINGS_PANEL_CARD_CLASS, 'p-[16px]')}
+            data-settings-row="providers.defaultModel"
+          >
+            <DefaultModelPicker />
+          </div>
+          <div
+            className={cn(SETTINGS_PANEL_CARD_CLASS, 'p-[16px]')}
+            data-settings-row="providers.virtualModels"
+          >
+            <VirtualModelsSettings />
+          </div>
+          <div
+            className={cn(SETTINGS_PANEL_CARD_CLASS, 'p-[16px]')}
+            data-settings-row="providers.titleSummary"
+          >
+            <TitleSummaryPicker />
+          </div>
+          <div
+            className={cn(SETTINGS_PANEL_CARD_CLASS, 'p-[16px]')}
+            data-settings-row="providers.approvalReviewer"
+          >
+            <ApprovalReviewerPicker />
+          </div>
+          <div
+            className={cn(SETTINGS_PANEL_CARD_CLASS, 'p-[16px]')}
+            data-settings-row="providers.subagentModels"
+          >
+            <SubagentModelsSettings />
+          </div>
+        </TabsPanel>
+      </Tabs>
 
       <LocalImportDialog open={importOpen} onOpenChange={setImportOpen} />
       <ProviderSetupWizard open={setupOpen} onOpenChange={setSetupOpen} />

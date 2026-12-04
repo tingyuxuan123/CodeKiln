@@ -178,10 +178,7 @@ export function FileOpeningSettings() {
   };
 
   return (
-    <section
-      className="space-y-[12px] border-t border-line pt-[20px]"
-      data-settings-row="general.fileOpening"
-    >
+    <section className="space-y-[12px]" data-settings-row="general.fileOpening">
       <div>
         <h4 className="text-[calc(14rem/14)] font-medium">{t('File opening')}</h4>
         <p className="text-[calc(12rem/14)] text-muted-foreground">

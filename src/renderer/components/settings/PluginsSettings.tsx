@@ -163,7 +163,7 @@ export function PluginsSettings() {
         data-settings-row="plugins.root"
       >
         <div>
-          <h3 className="font-semibold text-[calc(18rem/14)] leading-[calc(26rem/14)]">
+          <h3 className="font-semibold text-[calc(20rem/14)] leading-[calc(28rem/14)] tracking-[-0.015em]">
             {t('Claude Code plugins')}
             <NewSessionBadge />
             {enabledCount > 0 && (
@@ -199,7 +199,7 @@ export function PluginsSettings() {
           </p>
         </div>
       ) : (
-        <div className="divide-y divide-line overflow-hidden rounded-[6px] border border-line">
+        <div className="divide-y divide-line/80 overflow-hidden rounded-[12px] border border-line/85 bg-card shadow-xs">
           {installed.map((plugin) => (
             <PluginRow
               key={plugin.key}

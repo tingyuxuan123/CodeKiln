@@ -70,6 +70,7 @@ const SCOPE_LABELS: Record<WorkspaceSearchScope, string> = {
 
 const SETTINGS_CATEGORY_LABELS: Record<SettingsCategory, string> = {
   general: 'General',
+  chat: 'Conversations',
   shortcuts: 'Shortcuts',
   appearance: 'Appearance',
   providers: 'Model Providers',

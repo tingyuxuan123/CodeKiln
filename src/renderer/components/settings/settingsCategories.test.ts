@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import type { SettingsCategory } from './constants';
-import { isCategoryVisible, resolveActiveCategory, visibleCategories } from './settingsCategories';
+import {
+  isCategoryVisible,
+  resolveActiveCategory,
+  resolveSettingsSubTab,
+  visibleCategories,
+  visibleCategoryGroups,
+} from './settingsCategories';
 
 const cats = [
   { id: 'general' as SettingsCategory },
@@ -53,5 +59,54 @@ describe('已退役分页', () => {
 describe('isCategoryVisible', () => {
   it('treats an unrelated disabled tool as irrelevant', () => {
     expect(isCategoryVisible('workflows', ['browser'])).toBe(true);
+  });
+});
+
+describe('visibleCategoryGroups', () => {
+  it('filters gated items inside groups and omits groups that become empty', () => {
+    const groups = [
+      {
+        id: 'core',
+        items: [{ id: 'general' as SettingsCategory }, { id: 'chat' as SettingsCategory }],
+      },
+      { id: 'only-workflows', items: [{ id: 'workflows' as SettingsCategory }] },
+      {
+        id: 'agents',
+        items: [{ id: 'agents' as SettingsCategory }, { id: 'workflows' as SettingsCategory }],
+      },
+    ];
+    expect(visibleCategoryGroups(groups, ['workflow'])).toEqual([
+      { id: 'core', items: [{ id: 'general' }, { id: 'chat' }] },
+      { id: 'agents', items: [{ id: 'agents' }] },
+    ]);
+    expect(visibleCategoryGroups(groups, [])).toEqual(groups);
+  });
+});
+
+describe('resolveSettingsSubTab', () => {
+  it('maps providers deep links to the matching tab', () => {
+    expect(resolveSettingsSubTab('providers', 'providers.root')).toBe('providers');
+    expect(resolveSettingsSubTab('providers', 'providers.presets')).toBe('providers');
+    expect(resolveSettingsSubTab('providers', 'providers.openai-1')).toBe('providers');
+    expect(resolveSettingsSubTab('providers', 'providers.defaultModel')).toBe('routing');
+    expect(resolveSettingsSubTab('providers', 'providers.virtualModels')).toBe('routing');
+    expect(resolveSettingsSubTab('providers', 'providers.titleSummary')).toBe('routing');
+    expect(resolveSettingsSubTab('providers', 'providers.approvalReviewer')).toBe('routing');
+    expect(resolveSettingsSubTab('providers', 'providers.subagentModels')).toBe('routing');
+  });
+
+  it('maps appearance deep links to the matching tab', () => {
+    expect(resolveSettingsSubTab('appearance', 'appearance.workspaceLayout')).toBe('theme');
+    expect(resolveSettingsSubTab('appearance', 'appearance.themes')).toBe('theme');
+    expect(resolveSettingsSubTab('appearance', 'appearance.theme')).toBe('theme');
+    expect(resolveSettingsSubTab('appearance', 'appearance.accent')).toBe('theme');
+    expect(resolveSettingsSubTab('appearance', 'appearance.chatTypography')).toBe('typography');
+    expect(resolveSettingsSubTab('appearance', 'appearance.terminal')).toBe('typography');
+    expect(resolveSettingsSubTab('appearance', 'appearance.background')).toBe('background');
+  });
+
+  it('returns null for categories without sub-tabs', () => {
+    expect(resolveSettingsSubTab('general', 'general.language')).toBeNull();
+    expect(resolveSettingsSubTab('chat', 'general.smartCompactEnabled')).toBeNull();
   });
 });

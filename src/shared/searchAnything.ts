@@ -125,6 +125,19 @@ export function searchSettingsEntries(
 const STATIC_CATALOG: SettingsSearchEntry[] = [
   { id: 'general.language', category: 'general', title: 'Language' },
   {
+    id: 'general.notifyMainAgentOnly',
+    category: 'general',
+    title: 'Notify only for the main agent',
+    description:
+      'Skip coworker completion and failure notifications on this computer and the paired phone. Questions and approvals still notify.',
+  },
+  {
+    id: 'general.fileOpening',
+    category: 'general',
+    title: 'File opening',
+    description: 'Configure how local workspace file links open by extension.',
+  },
+  {
     id: 'general.windowsLocalShell',
     category: 'general',
     title: 'Windows local command shell',
@@ -138,71 +151,11 @@ const STATIC_CATALOG: SettingsSearchEntry[] = [
     description: 'Applies to new side panel terminals. SSH projects keep the remote login shell.',
   },
   {
-    id: 'general.openChangesOnFileEdit',
+    id: 'general.worktreeRoot',
     category: 'general',
-    title: 'Open Changes when files are edited',
-  },
-  {
-    id: 'general.compactReadOnlyTools',
-    category: 'general',
-    title: 'Compact read-only tool calls',
-  },
-  {
-    id: 'general.expandLiveEdits',
-    category: 'general',
-    title: 'Expand file edits while running',
-  },
-  {
-    id: 'general.expandLiveReasoning',
-    category: 'general',
-    title: 'Expand reasoning while streaming',
-  },
-  {
-    id: 'general.autoCollapseTurns',
-    category: 'general',
-    title: 'Auto-collapse previous turns',
-  },
-  {
-    id: 'general.collapseCompletedActivity',
-    category: 'general',
-    title: 'Collapse activity after reply',
-  },
-  {
-    id: 'general.pinUnfinishedTodos',
-    category: 'general',
-    title: 'Pin unfinished todos',
-  },
-  {
-    id: 'general.notifyMainAgentOnly',
-    category: 'general',
-    title: 'Notify only for the main agent',
+    title: 'Worktree root directory',
     description:
-      'Skip coworker completion and failure notifications on this computer and the paired phone. Questions and approvals still notify.',
-  },
-  {
-    id: 'general.smartCompactEnabled',
-    category: 'general',
-    title: 'Context compaction strategy',
-    description:
-      'Standard uses default compact. Smart compaction uses CodeKiln verified summary at compact time. Codex native compaction additionally stores an official Codex checkpoint on Codex models and uses smart compaction otherwise. Continuous memory records observations in the background so compact keeps more context; all fall back to default compact on failure. Switching strategy takes effect on the next session. The summary model and compaction mode apply to open conversations on the next compaction.',
-  },
-  {
-    id: 'general.compactReserveTokens',
-    category: 'general',
-    title: 'Compaction reserve tokens',
-    description:
-      'Context window compaction threshold; larger values compact earlier; new sessions only.',
-  },
-  {
-    id: 'general.generationStallTimeout',
-    category: 'general',
-    title: 'Stop if no output',
-  },
-  {
-    id: 'general.autoRetryLimit',
-    category: 'general',
-    title: 'Auto-retry on transient errors',
-    description: 'Retry count after 429, 5xx or network errors; off, fixed count or unlimited',
+      'Where isolated session worktrees are created. Leave empty to use the app data directory. Existing worktrees stay where they are.',
   },
   {
     id: 'general.proxy',
@@ -210,7 +163,101 @@ const STATIC_CATALOG: SettingsSearchEntry[] = [
     title: 'Network proxy',
     description: 'Used by model requests, the built-in browser, and agent tools',
   },
+  {
+    id: 'general.configSync',
+    category: 'general',
+    title: 'Configuration transfer',
+    description:
+      'Move models, presets, agent types, skills, MCP servers and instruction files between devices.',
+  },
   { id: 'general.updates', category: 'general', title: 'Updates' },
+  {
+    id: 'chat.root',
+    category: 'chat',
+    title: 'Conversations',
+    description: 'Timeline display, context compaction, execution resilience and auto-archiving',
+  },
+  {
+    id: 'general.openChangesOnFileEdit',
+    category: 'chat',
+    title: 'Open Changes when files are edited',
+  },
+  {
+    id: 'general.compactReadOnlyTools',
+    category: 'chat',
+    title: 'Compact read-only tool calls',
+  },
+  {
+    id: 'general.expandLiveEdits',
+    category: 'chat',
+    title: 'Expand file edits while running',
+  },
+  {
+    id: 'general.expandLiveReasoning',
+    category: 'chat',
+    title: 'Expand reasoning while streaming',
+  },
+  {
+    id: 'general.autoCollapseTurns',
+    category: 'chat',
+    title: 'Auto-collapse previous turns',
+  },
+  {
+    id: 'general.collapseCompletedActivity',
+    category: 'chat',
+    title: 'Collapse activity after reply',
+  },
+  {
+    id: 'general.pinUnfinishedTodos',
+    category: 'chat',
+    title: 'Pin unfinished todos',
+  },
+  {
+    id: 'general.smartCompactEnabled',
+    category: 'chat',
+    title: 'Context compaction strategy',
+    description:
+      'Standard uses default compact. Smart compaction uses CodeKiln verified summary at compact time. Codex native compaction additionally stores an official Codex checkpoint on Codex models and uses smart compaction otherwise. Continuous memory records observations in the background so compact keeps more context; all fall back to default compact on failure. Switching strategy takes effect on the next session. The summary model and compaction mode apply to open conversations on the next compaction.',
+  },
+  {
+    id: 'general.compactReserveTokens',
+    category: 'chat',
+    title: 'Compaction reserve tokens',
+    description:
+      'Context window compaction threshold; larger values compact earlier; new sessions only.',
+  },
+  {
+    id: 'tools.exploreFold',
+    category: 'chat',
+    title: 'Explore fold',
+    description:
+      'Let the agent mark exploratory reads and keep only a short report in later model context. Timeline stays intact.',
+  },
+  {
+    id: 'tools.rtkEnabled',
+    category: 'chat',
+    title: 'RTK command compression',
+    description:
+      'Compress supported command output before it enters the model context. Takes effect on new conversations.',
+  },
+  {
+    id: 'general.generationStallTimeout',
+    category: 'chat',
+    title: 'Stop if no output',
+  },
+  {
+    id: 'general.autoRetryLimit',
+    category: 'chat',
+    title: 'Auto-retry on transient errors',
+    description: 'Retry count after 429, 5xx or network errors; off, fixed count or unlimited',
+  },
+  {
+    id: 'general.autoArchiveIdleDays',
+    category: 'chat',
+    title: 'Archive idle conversations',
+    description:
+      'Move conversations that have been idle this long into Archived. Does not delete them.',
+  },
   { id: 'shortcuts.root', category: 'shortcuts', title: 'Shortcuts' },
   { id: 'appearance.theme', category: 'appearance', title: 'Theme mode' },
   { id: 'appearance.workspaceLayout', category: 'appearance', title: 'Workspace layout' },
@@ -220,7 +267,24 @@ const STATIC_CATALOG: SettingsSearchEntry[] = [
     title: 'Chat typography',
     description: 'Chat body, headings, tables, code blocks and inline code font size and weight',
   },
+  {
+    id: 'appearance.terminal',
+    category: 'appearance',
+    title: 'Terminal',
+    description: 'Terminal appearance',
+  },
+  {
+    id: 'appearance.background',
+    category: 'appearance',
+    title: 'Background image',
+    description: 'Show a custom image behind the interface',
+  },
   { id: 'providers.root', category: 'providers', title: 'Model Providers' },
+  { id: 'providers.defaultModel', category: 'providers', title: 'Default model' },
+  { id: 'providers.virtualModels', category: 'providers', title: 'Virtual models' },
+  { id: 'providers.titleSummary', category: 'providers', title: 'Conversation title summary' },
+  { id: 'providers.approvalReviewer', category: 'providers', title: 'Assistant approval model' },
+  { id: 'providers.subagentModels', category: 'providers', title: 'Subagent models' },
   { id: 'agents.root', category: 'agents', title: 'Agent types' },
   {
     id: 'agents.maxActiveCoworkers',
@@ -230,13 +294,6 @@ const STATIC_CATALOG: SettingsSearchEntry[] = [
       'How many coworkers one conversation can keep at once. Existing ones stay if you lower the limit; hire more only after dismissing. Subagents are not counted.',
   },
   { id: 'tools.root', category: 'tools', title: 'Built-in tools' },
-  {
-    id: 'tools.rtkEnabled',
-    category: 'tools',
-    title: 'RTK command compression',
-    description:
-      'Compress supported command output before it enters the model context. Takes effect on new conversations.',
-  },
   {
     id: 'tools.editMode',
     category: 'tools',

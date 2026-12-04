@@ -150,14 +150,14 @@ export function SshSettings() {
         data-settings-row="ssh.root"
       >
         <div>
-          <h2 className="text-[calc(18rem/14)] font-semibold leading-[calc(26rem/14)]">
+          <h3 className="text-[calc(20rem/14)] font-semibold leading-[calc(28rem/14)] tracking-[-0.015em]">
             {t('SSH')}
             <NewSessionBadge
               note={t(
                 'The file panel and terminal use the change right away. Agents in open sessions keep the previous connection settings.'
               )}
             />
-          </h2>
+          </h3>
           <p className="mt-1 text-[calc(13rem/14)] text-muted-foreground">
             {t('Saved hosts for remote projects. Passwords stay in the system keychain.')}
           </p>
