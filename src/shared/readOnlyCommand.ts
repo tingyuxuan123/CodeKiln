@@ -126,11 +126,135 @@ const VERSION_ONLY_PROGRAMS = new Set([
 const SED_PRINT_SCRIPT = /^['"]?((\d+|\$)(,(\d+|\$))?|\/[^/]*\/)p['"]?$/;
 const SED_SAFE_FLAGS = new Set(['-n', '-E', '-r', '--quiet', '--silent']);
 
+function tokenizeShellSegment(segment: string): string[] {
+  const tokens: string[] = [];
+  let current = '';
+  let quote: "'" | '"' | null = null;
+  for (let i = 0; i < segment.length; i++) {
+    const ch = segment[i];
+    if (quote === "'") {
+      current += ch;
+      if (ch === "'") quote = null;
+      continue;
+    }
+    if (quote === '"') {
+      if (ch === '\\' && i + 1 < segment.length) {
+        current += segment.slice(i, i + 2);
+        i += 1;
+        continue;
+      }
+      current += ch;
+      if (ch === '"') quote = null;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      current += ch;
+    } else if (ch === '\\' && i + 1 < segment.length) {
+      current += segment.slice(i, i + 2);
+      i += 1;
+    } else if (/\s/.test(ch)) {
+      if (current) {
+        tokens.push(current);
+        current = '';
+      }
+    } else {
+      current += ch;
+    }
+  }
+  if (current) tokens.push(current);
+  return tokens;
+}
+
 function splitEnvPrefix(segment: string): { env: string[]; tokens: string[] } {
-  const tokens = segment.trim().split(/\s+/);
+  const tokens = tokenizeShellSegment(segment);
   let i = 0;
   while (i < tokens.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(tokens[i])) i += 1;
   return { env: tokens.slice(0, i), tokens: tokens.slice(i) };
+}
+
+const HARMLESS_DEV_NULL = /^[12]?>\s*\/dev\/null(?=$|[\s|&;\n])/;
+
+function isShellBoundary(ch: string | undefined): boolean {
+  return ch === undefined || /[\s|&;\n]/.test(ch);
+}
+
+/**
+ * 引号感知地拆分 shell 命令段：
+ * - 单/双引号内的 | & ; > 视为字面量（如 grep -E "a|b" 的正则），不触发切段或写重定向；
+ * - 未闭合引号、引号外写重定向（除 2>&1 和 [12]?>/dev/null）、引号外单 &（后台执行）一律返回 null。
+ */
+function splitShellSegments(command: string): string[] | null {
+  const segments: string[] = [];
+  let current = '';
+  let quote: "'" | '"' | null = null;
+  let i = 0;
+  while (i < command.length) {
+    const ch = command[i];
+    if (quote === "'") {
+      current += ch;
+      i += 1;
+      if (ch === "'") quote = null;
+      continue;
+    }
+    if (quote === '"') {
+      if (ch === '\\') {
+        if (i + 1 >= command.length) return null;
+        current += command.slice(i, i + 2);
+        i += 2;
+        continue;
+      }
+      current += ch;
+      i += 1;
+      if (ch === '"') quote = null;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      current += ch;
+      i += 1;
+      continue;
+    }
+    if (ch === '\\') {
+      if (i + 1 >= command.length) return null;
+      current += command.slice(i, i + 2);
+      i += 2;
+      continue;
+    }
+    const atTokenStart = current.length === 0 || /\s$/.test(current);
+    if (atTokenStart && command.startsWith('2>&1', i) && isShellBoundary(command[i + 4])) {
+      i += 4;
+      continue;
+    }
+    if (ch === '>' || ((ch === '1' || ch === '2') && command[i + 1] === '>' && atTokenStart)) {
+      const devNull = HARMLESS_DEV_NULL.exec(command.slice(i));
+      if (devNull) {
+        i += devNull[0].length;
+        continue;
+      }
+      if (ch === '>') return null;
+    }
+    if (ch === '|' || ch === ';' || ch === '\n') {
+      segments.push(current);
+      current = '';
+      i += ch === '|' && command[i + 1] === '|' ? 2 : 1;
+      continue;
+    }
+    if (ch === '&') {
+      if (command[i + 1] === '&') {
+        segments.push(current);
+        current = '';
+        i += 2;
+        continue;
+      }
+      return null;
+    }
+    current += ch;
+    i += 1;
+  }
+  if (quote !== null) return null;
+  segments.push(current);
+  return segments;
 }
 
 export function firstProgram(segment: string): string {
@@ -192,11 +316,8 @@ export function isReadOnlyCommand(command: string): boolean {
   if (!trimmed) return false;
   // 命令替换 / 进程替换 / 反引号可藏任意命令；控制字符（\r 等）可拼接隐藏命令
   if (/\$\(|<\(|`/.test(trimmed) || hasC0Control(trimmed)) return false;
-  // 去掉无害的 stderr 重定向后，剩余任何 > 都视为写文件
-  const withoutStderr = trimmed.replace(/2>&1|[12]?>\s*\/dev\/null/g, '');
-  if (withoutStderr.includes('>')) return false;
-  // 段分隔：| || && ; & 换行（单个 & 是后台执行，同样开新命令）
-  const segments = withoutStderr.split(/\|\|?|&&?|;|\n/);
+  const segments = splitShellSegments(trimmed);
+  if (!segments) return false;
   for (const raw of segments) {
     const segment = raw.trim();
     if (!segment) continue;

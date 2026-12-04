@@ -32,6 +32,12 @@ describe('isReadOnlyCommand', () => {
     'node --version && git -C /repo log --oneline -3 2>/dev/null | head -5',
     'python3 --version',
     'pnpm -v',
+    // 引号内的正则管道、分号、箭头不触发写/切段误判
+    'cd /repo && grep -A6 "^on:" .github/workflows/*.yml | grep -E "^\\S+[:-]|push|tag"',
+    'cd /repo && echo "=== supervisor.ts ===" && grep -nE "^(export |class |function )" src/a.ts',
+    "rg 'foo|bar;baz' src",
+    'echo "a -> b" && git -C "/my repo" status --short',
+    'grep -rn "foo > bar" src 2>/dev/null | head -20',
   ])('只读：%s', (cmd) => {
     expect(isReadOnlyCommand(cmd)).toBe(true);
   });
@@ -52,9 +58,16 @@ describe('isReadOnlyCommand', () => {
     '',
     // 绕过向量
     'ls & rm -rf x',
+    'ls & ls',
     'cat <(rm -rf x)',
     'env rm -rf x',
     'awk \'BEGIN{system("rm -rf x")}\' a.txt',
+    'awk \'BEGIN { system ("rm -rf x") }\' a.txt',
+    'grep "foo | rm -rf /',
+    "grep 'unclosed",
+    'rg foo 2>/dev/null2',
+    'echo "foo" > out.txt',
+    'echo "foo"; rm -rf /',
     "sed 's/a/b/e' a.txt",
     'sed --in-place=.bak s/a/b/ x',
     'yq -i .a=1 f.yml',

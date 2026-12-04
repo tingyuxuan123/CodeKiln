@@ -82,6 +82,8 @@ export type TimelineItem =
       key: string;
       name: string;
       summary: string;
+      /** 剥离 cd <cwd> 前缀前的完整 shell 命令，用于展开详情与 tooltip；未剥离时缺省 */
+      command?: string;
       output: string | null;
       state: 'running' | 'reviewing' | 'ok' | 'error';
       browser?: BrowserToolView;
@@ -119,6 +121,8 @@ export type TimelineItem =
       approvalReview?: ApprovalReviewRecord;
       /** 运行中的 bash/powershell 调用 id（转后台用），或阻塞等待的调用 id（不等了）；其它缺省 */
       callId?: string;
+      /** 模型仍在流式生成此 toolCall 参数（stopReason=pending 且尚未开跑）：bash 暂不参与折叠归组 */
+      streamingArgs?: boolean;
       /** 运行中的阻塞等待（子代理 wait / wait:true、task_output 带时限）：可「不等了」；其它缺省 */
       waiting?: 'subagent' | 'task';
       /** 前台命令被移交为后台任务时的任务 id；其它缺省 */
@@ -268,6 +272,7 @@ const SUMMARY_KEYS = [
   'command',
   'pattern',
   'query',
+  'taskId',
   'note',
   'title',
   'url',
@@ -299,6 +304,38 @@ export function toProjectRelativePath(value: string, cwd?: string): string {
   const prefix = root.endsWith('/') ? root : `${root}/`;
   if (posixValue.startsWith(prefix)) return posixValue.slice(prefix.length);
   return posixValue === value ? value : posixValue;
+}
+
+const LEADING_CD = /^\s*cd\s+(?:--\s+)?(?:"([^"]+)"|'([^']+)'|(\S+))\s*(?:&&|;|\n)\s*/;
+
+function normalizeDirPath(value: string): string {
+  const posix = posixifyPath(value);
+  return posix === '/' ? '/' : posix.replace(/\/+$/, '');
+}
+
+/** 剥离 shell 命令开头冗余的 `cd <当前项目 cwd> && ` 前缀，仅用于单行摘要展示 */
+export function stripProjectCdPrefix(command: string, cwd?: string): string {
+  if (!cwd) return command;
+  const match = LEADING_CD.exec(command);
+  if (!match) return command;
+  const target = match[1] ?? match[2] ?? match[3] ?? '';
+  if (!target || normalizeDirPath(target) !== normalizeDirPath(cwd)) return command;
+  const rest = command.slice(match[0].length);
+  return rest.trim() ? rest : command;
+}
+
+function extractTaskSummary(
+  name: string,
+  args: unknown,
+  backgroundTasks: ReadonlyMap<string, string>
+): string | null {
+  if ((name !== 'task_output' && name !== 'task_stop') || !args || typeof args !== 'object') {
+    return null;
+  }
+  const taskId = (args as Record<string, unknown>).taskId;
+  if (typeof taskId !== 'string' || !taskId.trim()) return null;
+  const id = taskId.trim();
+  return backgroundTasks.get(id) ?? id;
 }
 
 const IMAGE_EXTENSION_SET = new Set<string>(IMAGE_EXTENSIONS);
@@ -995,6 +1032,7 @@ function buildMessageTimeline(
   let currentBrowserTab = '';
   const spawnedAgents = new Map<string, string>();
   const subagentRuns = new Map<string, string>();
+  const backgroundTaskCommands = new Map<string, string>();
   // 每条消息之后的首个非 toolResult 角色（反向一次扫完）：用于判定「本轮末 step」
   const nextTurnRole: (string | undefined)[] = new Array(messages.length);
   for (let i = messages.length - 1, seen: string | undefined; i >= 0; i--) {
@@ -1285,7 +1323,14 @@ function buildMessageTimeline(
                 ? result.fileChanges.map((change) => change.path)
                 : patchPathsFromArgs(part.arguments);
           const live = !result && running && messageIndex === lastTurnIndex;
-          const liveCommand = live && (part.name === 'bash' || part.name === 'powershell');
+          const streamingArgs =
+            live &&
+            isLastMessage &&
+            message.stopReason === 'pending' &&
+            !toolStartedAt?.[part.id] &&
+            partIndex === lastActiveIndex;
+          const liveCommand =
+            live && !streamingArgs && (part.name === 'bash' || part.name === 'powershell');
           const waiting = live ? blockingWaitKind(part.name, part.arguments) : null;
           const generatedImage =
             isImageToolName(part.name) && result && !result.isError
@@ -1328,6 +1373,19 @@ function buildMessageTimeline(
               refs.clear();
             recordBrowserRefs(refs, output);
           }
+          const rawShellCommand =
+            (call.name === 'bash' || call.name === 'powershell') &&
+            call.args &&
+            typeof call.args === 'object' &&
+            typeof (call.args as Record<string, unknown>).command === 'string'
+              ? ((call.args as Record<string, unknown>).command as string)
+              : null;
+          const strippedShellCommand =
+            rawShellCommand !== null ? stripProjectCdPrefix(rawShellCommand, cwd) : null;
+          if (result?.backgroundTaskId && strippedShellCommand) {
+            backgroundTaskCommands.set(result.backgroundTaskId, strippedShellCommand);
+          }
+          const taskSummary = extractTaskSummary(call.name, call.args, backgroundTaskCommands);
           items.push({
             kind: 'tool',
             key,
@@ -1353,11 +1411,16 @@ function buildMessageTimeline(
                     ? patchPaths.length > 1
                       ? `${patchPaths.length} files`
                       : toProjectRelativePath(patchPaths[0] ?? '', cwd)
-                    : (sent?.summary ??
+                    : (strippedShellCommand ??
+                      taskSummary ??
+                      sent?.summary ??
                       asked?.ask.question ??
                       subagent?.title ??
                       call.summary ??
                       summarizeArgs(call.args, cwd)),
+            ...(rawShellCommand !== null && strippedShellCommand !== rawShellCommand
+              ? { command: rawShellCommand }
+              : {}),
             source: execSource,
             output: hidePatchReceipt
               ? null
@@ -1385,6 +1448,7 @@ function buildMessageTimeline(
             ...(result?.rtk ? { rtk: result.rtk } : {}),
             ...(result?.approvalReview ? { approvalReview: result.approvalReview } : {}),
             ...(liveCommand || waiting ? { callId: part.id } : {}),
+            ...(streamingArgs ? { streamingArgs: true } : {}),
             ...(waiting ? { waiting } : {}),
             ...(result?.backgroundTaskId ? { backgroundTaskId: result.backgroundTaskId } : {}),
             ...(result?.shellFailure ? { shellFailure: result.shellFailure } : {}),
@@ -1796,7 +1860,7 @@ export function isReadOnlyTool(item: { name: string; summary: string }): boolean
 }
 
 /** 仅展示层合并同一消息的相邻思考；保留原始 part 行供流式补丁定位。 */
-function mergeAdjacentThinking(items: TimelineItem[]): TimelineItem[] {
+function mergeAdjacentThinking(items: readonly TimelineItem[]): TimelineItem[] {
   const result: TimelineItem[] = [];
   for (const item of items) {
     const previous = result.at(-1);
@@ -2051,8 +2115,9 @@ export function foldTimeline(
 /**
  * 连续的 tool/thinking 行折成工具组。live：进行中的轮（非 compact 时不折）；
  * running：本段末尾就是会话末尾且仍在生成（组头显示进行中）。
- * compact（对齐 ZCode）：只读工具连续 ≥2 条收成探索组，写命令连续 ≥2 条收成终端组，
- * 两类互相打断；思考夹在其间不打断。
+ * compact（对齐 ZCode）：只读工具连续 ≥2 条收成探索组（允许夹在中间的思考不打断），
+ * 写命令连续 ≥2 条收成终端组（思考直接打断，避免把推理藏进命令列表）；
+ * 两类互相打断，段首与段尾的思考一律留在组外。
  */
 function foldSegments(
   rows: readonly TimelineItem[],
@@ -2060,40 +2125,47 @@ function foldSegments(
   compact: boolean,
   flags: { live: boolean; running: boolean }
 ): TimelineItem[] {
+  const normalized = mergeAdjacentThinking(rows);
   type Family = 'explore' | 'terminal' | 'any';
   const familyOf = (s: TimelineItem): Family | null => {
     if (s.kind !== 'tool') return null;
     if (!compact) return 'any';
+    // 流式生成中的 bash 命令尚不完整（半截引号/管道/子命令），等参数落定后再判只读或写，
+    // 避免每个 token 在「查阅 / 终端 / 组外」之间反复横跳造成整屏剧烈抖动。
+    if (s.name === 'bash' && s.streamingArgs) return null;
     if (isReadOnlyTool(s)) return 'explore';
     if (s.name === 'bash' && !isCoreToolRow(s) && canRenderNestedRow(s)) return 'terminal';
     return null;
   };
   const result: TimelineItem[] = [];
   let i = 0;
-  while (i < rows.length) {
-    const item = rows[i];
+  while (i < normalized.length) {
+    const item = normalized[i];
     const family = familyOf(item);
-    if (family === null && item.kind !== 'thinking') {
+    // 非可分组工具（含段首 thinking）原样输出，不吞进后面的工具组
+    if (family === null) {
       result.push(...withExploreChildren(item));
       i += 1;
       continue;
     }
-    // 段 = 同一类工具 + 夹在其间的思考；思考打头时跟随后面第一条工具的类别
-    let end = i;
-    let segmentFamily: Family | null = family;
-    while (end < rows.length) {
-      const row = rows[end];
+    // 段 = 同一类工具；explore / any 允许夹在两条同类工具之间的思考不打断，
+    // terminal 遇到思考即打断；段尾多余的思考剥回组外。
+    const bridgeThinking = family !== 'terminal';
+    let end = i + 1;
+    let lastToolEnd = i + 1;
+    while (end < normalized.length) {
+      const row = normalized[end];
       if (row.kind === 'thinking') {
+        if (!bridgeThinking) break;
         end += 1;
         continue;
       }
-      const next = familyOf(row);
-      if (next === null) break;
-      if (segmentFamily === null) segmentFamily = next;
-      else if (next !== segmentFamily) break;
+      if (familyOf(row) !== family) break;
       end += 1;
+      lastToolEnd = end;
     }
-    const segment = mergeAdjacentThinking(rows.slice(i, end));
+    end = lastToolEnd;
+    const segment = normalized.slice(i, end);
     const liveSegment = !compact && flags.live;
     // 钉住的行不进组：edit 的 diff、write 的内容、图片预览、todo 清单是核心产物。
     // compact 下 running 行进组（避免完成后从平铺跳进组头抽动）；
@@ -2116,6 +2188,10 @@ function foldSegments(
       }
       const key = `group-${segment[0].key}`;
       const expanded = expandedKeys.has(key);
+      const atRunningTail =
+        flags.running &&
+        (end === normalized.length ||
+          (bridgeThinking && normalized.slice(end).every((row) => row.kind === 'thinking')));
       result.push({
         kind: 'tool-group',
         key,
@@ -2125,11 +2201,11 @@ function foldSegments(
         // 运行中的尾段在两次调用之间也算进行中，避免组头在「已完成 / 进行中」间来回跳
         exploring:
           compact &&
-          ((flags.running && end === rows.length) ||
+          (atRunningTail ||
             groupRows.some(
               (s) => s.kind === 'tool' && (s.state === 'running' || s.state === 'reviewing')
             )),
-        ...(segmentFamily === 'terminal' ? { terminal: true } : {}),
+        ...(family === 'terminal' ? { terminal: true } : {}),
         children: groupRows,
       });
       // 展开：组内行与钉住的产物行按原始顺序平铺；收拢：仅产物行（diff 等）跟在组头后

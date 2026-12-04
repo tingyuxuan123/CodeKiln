@@ -5,9 +5,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TimelineItem } from '@/stores/sessions/timeline';
 import { TimelineRow } from './TimelineRow';
 
+const settingsState = vi.hoisted(() => ({ expandLiveReasoning: false }));
 vi.mock('@/i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }));
 vi.mock('@/stores/settings', () => ({
-  useSettingsStore: (select: (state: object) => unknown) => select({}),
+  useSettingsStore: (select: (state: typeof settingsState) => unknown) => select(settingsState),
 }));
 vi.mock('@/stores/sessions', () => ({ useSessionsStore: () => null }));
 vi.mock('@/lib/sidePanelDock', () => ({ openSidePanelFile: vi.fn() }));
@@ -66,5 +67,58 @@ describe('background notification UI projection', () => {
       user('<goal-continuation>\nDo not repeat: goal instruction\n</goal-continuation>')
     );
     expect(container.textContent).toContain('Do not repeat: goal instruction');
+  });
+
+  it('shows stripped bash summary on the row header while keeping the full command in title and expanded output', async () => {
+    const fullCommand = 'cd /Users/demo/repo && grep -rn "foo" src';
+    await render({
+      kind: 'tool',
+      key: 'b1',
+      name: 'bash',
+      summary: 'grep -rn "foo" src',
+      command: fullCommand,
+      output: 'src/a.ts:1:foo',
+      state: 'ok',
+      edits: null,
+      writeContent: null,
+      todos: null,
+      durationMs: 12,
+      agentMeta: null,
+    });
+    const toggle = container.querySelector('button')!;
+    expect(toggle.textContent).toContain('grep -rn "foo" src');
+    expect(toggle.textContent).not.toContain('cd /Users/demo/repo');
+    expect(toggle.getAttribute('title')).toBe(fullCommand);
+    await act(async () => toggle.click());
+    expect(container.textContent).toContain(fullCommand);
+  });
+
+  it('keeps compact max-h-28 on ReasoningBody while auto-closing after live streaming ends', async () => {
+    settingsState.expandLiveReasoning = true;
+    try {
+      const thinking = (streaming: boolean): TimelineItem => ({
+        kind: 'thinking',
+        key: 'th-1',
+        text: 'line 1\nline 2\nline 3\nline 4\nline 5\nline 6',
+        streaming,
+        durationMs: streaming ? null : 3200,
+      });
+      await render(thinking(true));
+      const bodyWhileStreaming = container.querySelector('[data-reasoning-body]')!;
+      expect(bodyWhileStreaming.className).toContain('max-h-28');
+
+      // 流式结束、AnimatedCollapse 进入 closing：必须维持 max-h-28，不能先暴涨到 38vh
+      await render(thinking(false));
+      const bodyWhileClosing = container.querySelector('[data-reasoning-body]')!;
+      expect(bodyWhileClosing.className).toContain('max-h-28');
+      expect(bodyWhileClosing.className).not.toContain('max-h-[min(16rem,38vh)]');
+
+      // 用户手动点开已结束的思考，才给完整阅读高度
+      await act(async () => container.querySelector('button')!.click());
+      const bodyManualOpen = container.querySelector('[data-reasoning-body]')!;
+      expect(bodyManualOpen.className).toContain('max-h-[min(16rem,38vh)]');
+    } finally {
+      settingsState.expandLiveReasoning = false;
+    }
   });
 });

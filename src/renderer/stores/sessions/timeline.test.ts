@@ -2529,27 +2529,116 @@ describe('foldTimeline', () => {
     expect(exploring(items, false)).toBe(false);
   });
 
-  it('compact：连续 ≥2 条写命令收成终端组，与探索组互相打断', () => {
+  it('compact：连续 ≥2 条无思考打断的写命令收成终端组，思考打断终端组，与探索组互相打断', () => {
     const cmd = (key: string, summary: string) =>
       ({ ...toolItem(key, 'bash'), summary }) as TimelineItem;
     const items = [
       userItem('u'),
       cmd('c1', 'pnpm build'),
-      thinkingItem('t'),
       cmd('c2', 'pnpm test'),
       toolItem('r1', 'read'),
+      thinkingItem('rt'),
       toolItem('r2', 'grep'),
       cmd('c3', 'git commit -m x'),
+      thinkingItem('ct'),
+      cmd('c4', 'git push'),
     ];
     const folded = foldTimeline(items, false, new Set(), { compact: true });
     const groups = folded.filter(
       (i): i is Extract<TimelineItem, { kind: 'tool-group' }> => i.kind === 'tool-group'
     );
-    expect(folded.map((i) => i.key)).toEqual(['u', 'group-c1', 'group-r1', 'c3']);
+    expect(folded.map((i) => i.key)).toEqual(['u', 'group-c1', 'group-r1', 'c3', 'ct', 'c4']);
     expect(groups.map((g) => [g.terminal === true, g.count])).toEqual([
       [true, 2],
       [false, 2],
     ]);
+  });
+
+  it('段首与段尾的思考不吞进工具组，只保留夹在同类工具之间的思考', () => {
+    const items = [
+      userItem('u'),
+      thinkingItem('lead'),
+      toolItem('r1', 'read'),
+      thinkingItem('mid'),
+      toolItem('r2', 'grep'),
+      thinkingItem('tail'),
+      { ...toolItem('c1', 'bash'), summary: 'pnpm test' } as TimelineItem,
+    ];
+    const folded = foldTimeline(items, false, new Set(), { compact: true });
+    expect(folded.map((i) => i.key)).toEqual(['u', 'lead', 'group-r1', 'tail', 'c1']);
+    const group = folded[2] as Extract<TimelineItem, { kind: 'tool-group' }>;
+    expect(group.children.map((c) => c.key)).toEqual(['r1', 'mid', 'r2']);
+  });
+
+  it('compact：含正则管道符的只读 grep 命令与相邻只读 bash 归入同一探索组', () => {
+    const cmd = (key: string, summary: string) =>
+      ({ ...toolItem(key, 'bash'), summary }) as TimelineItem;
+    const items = [
+      userItem('u'),
+      cmd('b1', 'grep -A6 "^on:" .github/workflows/*.yml | grep -E "^\\S+[:-]|push|tag"'),
+      cmd('b2', 'cat llmdoc/meta.json 2>/dev/null | head -40'),
+    ];
+    const folded = foldTimeline(items, false, new Set(), { compact: true });
+    expect(folded.map((i) => i.key)).toEqual(['u', 'group-b1']);
+    const group = folded[1] as Extract<TimelineItem, { kind: 'tool-group' }>;
+    expect(group.terminal).toBeUndefined();
+    expect(group.count).toBe(2);
+    expect(group.stats).toEqual({ commands: 0, reads: 1, searches: 1, others: 0 });
+  });
+
+  it('compact：流式生成中的 bash 参数在 stopReason=pending 期间不参与分组，避免引号/半截命令引发反复抖动', () => {
+    const buildWithPartialBash = (partialCommand: string, stopReason: 'pending' | 'toolUse') => {
+      const messages: ProjectedMessage[] = [
+        user('分析项目'),
+        {
+          role: 'assistant',
+          stopReason: 'toolUse',
+          content: [
+            { type: 'toolCall', id: 'r1', name: 'read', arguments: { path: 'a.ts' } },
+            { type: 'toolCall', id: 'r2', name: 'grep', arguments: { pattern: 'foo' } },
+          ],
+        },
+        {
+          role: 'toolResult',
+          toolCallId: 'r1',
+          toolName: 'read',
+          content: [{ type: 'text', text: 'ok' }],
+        },
+        {
+          role: 'toolResult',
+          toolCallId: 'r2',
+          toolName: 'grep',
+          content: [{ type: 'text', text: 'ok' }],
+        },
+        {
+          role: 'assistant',
+          stopReason,
+          content: [
+            { type: 'thinking', text: '再查一下定义' },
+            { type: 'toolCall', id: 'b1', name: 'bash', arguments: { command: partialCommand } },
+          ],
+        },
+      ];
+      return foldTimeline(buildTimeline(messages, true), true, new Set(), { compact: true });
+    };
+
+    // 整个参数流式过程中（空串 → 合法只读 → 未闭合引号 → 闭合引号），结构必须稳定，不反复吸进/弹出上方查阅组
+    for (const partial of ['', 'grep -c', 'grep -c "id: ', 'grep -c "id: \'" src/a.ts']) {
+      const folded = buildWithPartialBash(partial, 'pending');
+      expect(folded.map((i) => i.key)).toEqual(['0', 'group-1-0', '4-0', '4-1']);
+      const bashRow = folded[3] as Extract<TimelineItem, { kind: 'tool' }>;
+      expect(bashRow.streamingArgs).toBe(true);
+      expect(bashRow.callId).toBeUndefined();
+    }
+
+    // 参数吐完（stopReason=toolUse）后再一次性归入探索组并挂上 callId
+    const settled = buildWithPartialBash('grep -c "id: \'" src/a.ts', 'toolUse');
+    expect(settled.map((i) => i.key)).toEqual(['0', 'group-1-0']);
+    const group = settled[1] as Extract<TimelineItem, { kind: 'tool-group' }>;
+    expect(group.count).toBe(3);
+    const bashInGroup = group.children.at(-1) as Extract<TimelineItem, { kind: 'tool' }>;
+    expect(bashInGroup.streamingArgs).toBeUndefined();
+    expect(bashInGroup.callId).toBe('b1');
   });
 
   it('compact：单条工具不成组', () => {
@@ -2659,6 +2748,104 @@ describe('工具路径摘要相对化', () => {
       summary: 'README.md',
     });
     expect(tool({ path: 'D:\\root\\semble' }, '/root/semble')).toMatchObject({ summary: '.' });
+  });
+
+  it('bash 摘要剥离冗余的 cd <cwd> && 前缀并保留原命令在 command 字段', () => {
+    const bash = (command: string, root?: string) =>
+      buildTimeline(
+        [
+          {
+            role: 'assistant',
+            content: [{ type: 'toolCall', id: 'b1', name: 'bash', arguments: { command } }],
+          },
+        ],
+        false,
+        [],
+        root
+      )[0];
+
+    expect(bash(`cd ${cwd} && grep -rn "foo" src`, cwd)).toMatchObject({
+      summary: 'grep -rn "foo" src',
+      command: `cd ${cwd} && grep -rn "foo" src`,
+    });
+    expect(bash(`cd "${cwd}/" && cat package.json`, cwd)).toMatchObject({
+      summary: 'cat package.json',
+      command: `cd "${cwd}/" && cat package.json`,
+    });
+    expect(bash(`cd '${cwd}'; ls -la`, cwd)).toMatchObject({
+      summary: 'ls -la',
+      command: `cd '${cwd}'; ls -la`,
+    });
+    // 子目录、前缀相似目录、无后续命令或使用 || 不剥离
+    expect(bash(`cd ${cwd}/src && ls`, cwd)).toMatchObject({
+      summary: `cd ${cwd}/src && ls`,
+    });
+    expect(bash(`cd ${cwd}-bak && ls`, cwd)).toMatchObject({
+      summary: `cd ${cwd}-bak && ls`,
+    });
+    expect(bash(`cd ${cwd}`, cwd)).toMatchObject({
+      summary: `cd ${cwd}`,
+    });
+    expect(bash(`cd ${cwd} || echo fail`, cwd)).toMatchObject({
+      summary: `cd ${cwd} || echo fail`,
+    });
+    expect(bash(`cd ${cwd} && ls`)).toMatchObject({
+      summary: `cd ${cwd} && ls`,
+    });
+  });
+
+  it('task_output / task_stop 摘要不裸露 JSON：优先展示关联命令，否则展示 taskId', () => {
+    const items = buildTimeline(
+      [
+        {
+          role: 'assistant',
+          content: [
+            {
+              type: 'toolCall',
+              id: 'b1',
+              name: 'bash',
+              arguments: { command: `cd ${cwd} && pnpm test` },
+            },
+          ],
+        },
+        {
+          role: 'toolResult',
+          toolCallId: 'b1',
+          toolName: 'bash',
+          backgroundTaskId: 'task-1-abc',
+          content: [{ type: 'text', text: 'moved to background' }],
+        },
+        {
+          role: 'assistant',
+          content: [
+            {
+              type: 'toolCall',
+              id: 'o1',
+              name: 'task_output',
+              arguments: { taskId: 'task-1-abc', timeout_ms: 5000 },
+            },
+            {
+              type: 'toolCall',
+              id: 'o2',
+              name: 'task_output',
+              arguments: { taskId: 'task-2-unknown' },
+            },
+            {
+              type: 'toolCall',
+              id: 's1',
+              name: 'task_stop',
+              arguments: { taskId: 'task-1-abc' },
+            },
+          ],
+        },
+      ],
+      false,
+      [],
+      cwd
+    );
+    expect(items[1]).toMatchObject({ name: 'task_output', summary: 'pnpm test' });
+    expect(items[2]).toMatchObject({ name: 'task_output', summary: 'task-2-unknown' });
+    expect(items[3]).toMatchObject({ name: 'task_stop', summary: 'pnpm test' });
   });
 
   it('command 不受影响', () => {

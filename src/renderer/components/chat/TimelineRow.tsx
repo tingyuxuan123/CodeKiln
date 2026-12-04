@@ -212,6 +212,7 @@ function itemEqual(prev: TimelineRowProps, next: TimelineRowProps): boolean {
         a.name === b.name &&
         a.nested === b.nested &&
         a.summary === b.summary &&
+        a.command === b.command &&
         a.output === b.output &&
         (a.browser === b.browser || JSON.stringify(a.browser) === JSON.stringify(b.browser)) &&
         a.edits === b.edits &&
@@ -232,6 +233,7 @@ function itemEqual(prev: TimelineRowProps, next: TimelineRowProps): boolean {
         a.shellFailure?.kind === b.shellFailure?.kind &&
         a.shellFailure?.exitCode === b.shellFailure?.exitCode &&
         a.backgroundTaskId === b.backgroundTaskId &&
+        a.callId === b.callId &&
         a.plan?.title === b.plan?.title &&
         a.plan?.text === b.plan?.text &&
         a.sentMessage === b.sentMessage &&
@@ -1529,6 +1531,10 @@ function ThinkingRow({
   const [userToggled, setUserToggled] = useState<boolean | null>(null);
   const expanded = thinkingRowExpanded(userToggled, streaming, expandLiveReasoning);
   const lastLine = streaming && !expanded ? lastNonEmptyLine(text) : null;
+  // 关闭过渡期间沿用打开时的高度档位，避免流式结束自动收起首帧 max-h 从 112px 暴涨到 38vh 把时间线顶跳
+  const compactWhileOpen = useRef(streaming);
+  if (expanded) compactWhileOpen.current = streaming;
+  const compactBody = expanded ? streaming : compactWhileOpen.current;
   return (
     <div data-enso="thinking" data-live={streaming ? '' : undefined}>
       <ToolSummaryRow
@@ -1554,7 +1560,7 @@ function ThinkingRow({
         onToggle={() => setUserToggled(!expanded)}
       />
       <AnimatedCollapse open={expanded}>
-        <ReasoningBody text={text} streaming={streaming} itemKey={itemKey} />
+        <ReasoningBody text={text} streaming={streaming} compact={compactBody} itemKey={itemKey} />
       </AnimatedCollapse>
     </div>
   );
@@ -1568,10 +1574,12 @@ function ThinkingRow({
 function ReasoningBody({
   text,
   streaming,
+  compact,
   itemKey,
 }: {
   text: string;
   streaming: boolean;
+  compact: boolean;
   itemKey: string;
 }) {
   const bodyRef = useRef<HTMLDivElement>(null);
@@ -1598,7 +1606,7 @@ function ReasoningBody({
         // 流式时只开一个小窗口（约 4 行），像活动指示而不是正文；
         // 思考结束后用户主动展开才给完整高度。左侧竖线对齐 22px 图标中线。
         'scroll-stable scroll-pill mt-1.5 ml-[calc(10rem/14)] overflow-y-auto rounded-r-[calc(8rem/14)] border-l-2 border-border/80 bg-secondary/30 px-3.5 py-2.5 text-[calc(13rem/14)] leading-relaxed text-muted-foreground/85 whitespace-pre-wrap',
-        streaming ? 'max-h-28' : 'max-h-[min(16rem,38vh)]'
+        compact ? 'max-h-28' : 'max-h-[min(16rem,38vh)]'
       )}
     >
       <PluginThinkingBody text={text} streaming={streaming} itemKey={itemKey} />
@@ -2497,7 +2505,7 @@ function ToolRow({ item }: { item: Extract<TimelineItem, { kind: 'tool' }> }) {
         failed={failed}
         expanded={expanded && expandable}
         canToggle={expandable}
-        title={item.summary}
+        title={item.command ?? item.summary}
         onToggle={() => setExpanded((v) => !v)}
         onActivate={activateAgent}
         actionLabel={t('View subagent process')}
@@ -2620,7 +2628,7 @@ function ToolRow({ item }: { item: Extract<TimelineItem, { kind: 'tool' }> }) {
                 <SandboxOutput source={item.source} output={item.output} view={sandbox} />
               ) : item.name === 'bash' ? (
                 <TerminalOutput
-                  command={item.summary}
+                  command={item.command ?? item.summary}
                   output={item.output ?? ''}
                   failure={item.shellFailure}
                 />
