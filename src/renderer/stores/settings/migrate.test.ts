@@ -328,7 +328,11 @@ describe('设置持久化迁移', () => {
       })),
     };
     const migrated = migrateSettings(state, 15) as typeof state;
-    expect(migrated.providers[0].models).toEqual(ids.map((id) => ({ id })));
+    // v24 起语音设置已随功能移除，voiceCorrectionRemoteModel 不再算被引用，
+    // 因此 'voice' 的覆盖行随之丢弃。
+    expect(migrated.providers[0].models).toEqual(
+      ids.filter((id) => id !== 'voice').map((id) => ({ id }))
+    );
     expect(migrated.providers[1].models).toEqual([]);
     expect(migrateSettings(migrated, 15)).toEqual(migrated);
   });
