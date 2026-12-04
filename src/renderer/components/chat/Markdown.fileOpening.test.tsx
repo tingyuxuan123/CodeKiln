@@ -455,28 +455,29 @@ describe('聊天文件链接的打开方式', () => {
   });
 
   it('ICO 和 SVG 遵循真实 readImage MIME，SVG 只作为 img 显示', async () => {
+    // svg 链接正文也会自动内联并读取图片，readImage 按 rel 返回真实 MIME，避免 once 队列被内联读取消费
+    harness.readImage.mockImplementation(async (req: { rel: string }) => ({
+      ok: true,
+      dataUrl: req.rel.endsWith('.ico')
+        ? 'data:image/x-icon;base64,AAAA'
+        : 'data:image/svg+xml;base64,AAAA',
+    }));
     harness.open.mockResolvedValueOnce({
       ok: true,
       target: 'internal',
       viewer: 'image',
       rel: 'icon.ico',
     });
-    harness.readImage.mockResolvedValueOnce({ ok: true, dataUrl: 'data:image/x-icon;base64,AAAA' });
     await render('[icon](icon.ico)');
     await click('a');
     expect(container.querySelector('[role="dialog"] img')?.getAttribute('src')).toBe(
       'data:image/x-icon;base64,AAAA'
     );
-    harness.readImage.mockClear();
     harness.open.mockResolvedValueOnce({
       ok: true,
       target: 'internal',
       viewer: 'image',
       rel: 'vector.svg',
-    });
-    harness.readImage.mockResolvedValueOnce({
-      ok: true,
-      dataUrl: 'data:image/svg+xml;base64,AAAA',
     });
     await render('[svg](vector.svg)');
     await click('a');

@@ -53,9 +53,12 @@ import { useSettingsStore } from '@/stores/settings';
 import { CodeBlock } from './CodeBlock';
 import { CopyButton } from './CopyButton';
 import { highlightNode } from './highlightQuery';
+import { MarkdownImage, MediaUnder } from './MediaBlocks';
 import { MermaidRenderer } from './MermaidRenderer';
 import { splitMarkdownChunks } from './markdownChunks';
+import { MarkdownLinkContext, type MarkdownLinkContextValue } from './markdownContext';
 import { normalizeMathDelimiters, remarkMath } from './markdownMath';
+import { MediaClaims, MediaClaimsContext } from './markdownMedia';
 import { createWordReveal, initialWordRevealState } from './streamWords';
 
 // KaTeX、其样式与字体随首个公式懒加载，不进每条回复的渲染路径
@@ -132,23 +135,8 @@ export const MarkdownCtx = createContext<{
   leafSlot?: { messageIndex: number; sessionId: string | null; entry: PluginSlotEntry } | null;
 }>({ text: '', streaming: false, searchQuery: '', activeNth: -1 });
 
-export interface MarkdownLinkContextValue {
-  conversationId: string;
-  projectId: string;
-  /**
-   * 当前会话实际 worktree；缺失时仍由 Main 校验相对路径。
-   *
-   * The current worktree for this conversation; Main still validates relative paths when absent.
-   */
-  cwd?: string;
-}
-
-/**
- * 本地聊天链接的权限上下文；Files 预览不提供它，保持原有外链行为。
- *
- * Authorization context for local chat links; Files preview omits it to preserve its existing external-link behavior.
- */
-export const MarkdownLinkContext = createContext<MarkdownLinkContextValue | null>(null);
+// 上下文定义在 markdownContext.ts（断开与 MarkdownMedia 的循环导入）；此处保持原有导出面
+export { MarkdownLinkContext, type MarkdownLinkContextValue } from './markdownContext';
 
 function revealErrorDescription(error: string, t: (key: string) => string): string {
   switch (error) {
@@ -619,7 +607,7 @@ function MarkdownAnchor({
  */
 export function markdownUrlTransform(value: string, key?: string, allowLocal = true): string {
   const transformed = defaultUrlTransform(value);
-  if (transformed || key !== 'href') return transformed;
+  if (transformed || (key !== 'href' && key !== 'src')) return transformed;
   return allowLocal && classifyFileReference(value).classification.kind === 'local' ? value : '';
 }
 
@@ -629,15 +617,27 @@ const smallHeadingSizeStyle = {
   fontSize: 'calc(1em * var(--chat-small-heading-relative-scale, 1))',
 };
 export const markdownComponents: Components = {
-  p: ({ children }) => {
+  p: ({ children, node }) => {
     const { searchQuery, activeNth } = useContext(MarkdownCtx);
     return (
-      <p className="my-2 leading-[1.7] first:mt-0 last:mb-0">
-        {searchQuery.trim() ? highlightNode(children, searchQuery, activeNth, { n: 0 }) : children}
-      </p>
+      <>
+        <p className="my-2 leading-[1.7] first:mt-0 last:mb-0">
+          {searchQuery.trim()
+            ? highlightNode(children, searchQuery, activeNth, { n: 0 })
+            : children}
+        </p>
+        <MediaUnder node={node} />
+      </>
     );
   },
   a: MarkdownAnchor,
+  img: MarkdownImage,
+  li: ({ children, node }) => (
+    <li>
+      {children}
+      <MediaUnder node={node} />
+    </li>
+  ),
   ul: ({ children }) => (
     <ul className="my-2.5 list-disc pl-5 space-y-1.5 leading-[1.7] marker:text-muted-foreground">
       {children}
@@ -811,23 +811,26 @@ export const markdownComponents: Components = {
     const end = node?.position?.end?.offset;
     const raw = start !== undefined && end !== undefined ? text.slice(start, end) : null;
     return (
-      <div className="group/table relative my-2 min-w-0 max-w-full overflow-x-auto overscroll-x-contain [-webkit-overflow-scrolling:touch]">
-        <table
-          style={{
-            fontSize: 'calc(1em * var(--chat-table-relative-scale, 1))',
-            fontWeight: 'var(--chat-table-weight, 400)',
-          }}
-          className="w-max min-w-full border-collapse leading-[1.6]"
-        >
-          {children}
-        </table>
-        {raw && !streaming && (
-          <CopyButton
-            text={raw}
-            className="absolute top-0.5 right-0.5 rounded-md border bg-background/80 p-1.5 text-muted-foreground opacity-0 backdrop-blur transition-opacity group-hover/table:opacity-100"
-          />
-        )}
-      </div>
+      <>
+        <div className="group/table relative my-2 min-w-0 max-w-full overflow-x-auto overscroll-x-contain [-webkit-overflow-scrolling:touch]">
+          <table
+            style={{
+              fontSize: 'calc(1em * var(--chat-table-relative-scale, 1))',
+              fontWeight: 'var(--chat-table-weight, 400)',
+            }}
+            className="w-max min-w-full border-collapse leading-[1.6]"
+          >
+            {children}
+          </table>
+          {raw && !streaming && (
+            <CopyButton
+              text={raw}
+              className="absolute top-0.5 right-0.5 rounded-md border bg-background/80 p-1.5 text-muted-foreground opacity-0 backdrop-blur transition-opacity group-hover/table:opacity-100"
+            />
+          )}
+        </div>
+        <MediaUnder node={node} />
+      </>
     );
   },
   th: ({ children }) => (
@@ -954,31 +957,35 @@ function MarkdownView({
     () => (value: string, key: string) => markdownUrlTransform(value, key, allowLocalMarkdownLinks),
     [allowLocalMarkdownLinks]
   );
+  // 每条消息一份图片挂载权登记：同路径只在首个提到的块下展示一次
+  const [claims] = useState(() => new MediaClaims());
   return (
-    <MarkdownCtx.Provider value={ctx}>
-      <div
-        data-chat-typography=""
-        style={chatBodyTypographyStyle}
-        className={streaming ? 't-stream-live' : undefined}
-      >
-        {streaming && !leafSlot ? (
-          <MarkdownStream
-            text={normalized}
-            searchQuery={searchQuery}
-            activeNth={activeNth}
-            urlTransform={urlTransform}
-          />
-        ) : (
-          <ReactMarkdown
-            remarkPlugins={REMARK_PLUGINS}
-            components={leafSlot ? leafMarkdownComponents : markdownComponents}
-            urlTransform={urlTransform}
-          >
-            {normalized}
-          </ReactMarkdown>
-        )}
-      </div>
-    </MarkdownCtx.Provider>
+    <MediaClaimsContext.Provider value={claims}>
+      <MarkdownCtx.Provider value={ctx}>
+        <div
+          data-chat-typography=""
+          style={chatBodyTypographyStyle}
+          className={streaming ? 't-stream-live' : undefined}
+        >
+          {streaming && !leafSlot ? (
+            <MarkdownStream
+              text={normalized}
+              searchQuery={searchQuery}
+              activeNth={activeNth}
+              urlTransform={urlTransform}
+            />
+          ) : (
+            <ReactMarkdown
+              remarkPlugins={REMARK_PLUGINS}
+              components={leafSlot ? leafMarkdownComponents : markdownComponents}
+              urlTransform={urlTransform}
+            >
+              {normalized}
+            </ReactMarkdown>
+          )}
+        </div>
+      </MarkdownCtx.Provider>
+    </MediaClaimsContext.Provider>
   );
 }
 function LeafAddon({ node }: { node?: Element }) {
