@@ -104,8 +104,7 @@ describe('diffFoldMotion', () => {
     });
     const second = diffFoldMotion(first.next, doneFolded, measure);
     expect(second.collapses).toEqual([{ key: 'worklog-u', height: 360, pair: false }]);
-    expect(spans).toHaveLength(1);
-    expect(spans[0]).toMatch(/^worklog-u->/);
+    expect(spans).toEqual(['group-t-1->group-t-1']);
   });
 
   it('连续工具就地合并成工具组时记录平滑收拢', () => {

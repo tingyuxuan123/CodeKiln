@@ -262,6 +262,38 @@ export function firstProgram(segment: string): string {
   return head.slice(head.lastIndexOf('/') + 1);
 }
 
+/** 引号外是否不含复合连接符（&& / || / ; / 换行）：用于区分单条读/搜管道与复合 shell 命令 */
+export function isSingleShellPipeline(command: string): boolean {
+  let quote: "'" | '"' | null = null;
+  for (let i = 0; i < command.length; i++) {
+    const ch = command[i];
+    if (quote === "'") {
+      if (ch === "'") quote = null;
+      continue;
+    }
+    if (quote === '"') {
+      if (ch === '\\') {
+        i += 1;
+        continue;
+      }
+      if (ch === '"') quote = null;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+    } else if (ch === '\\') {
+      i += 1;
+    } else if (ch === ';' || ch === '\n') {
+      return false;
+    } else if (ch === '&' && command[i + 1] === '&') {
+      return false;
+    } else if (ch === '|' && command[i + 1] === '|') {
+      return false;
+    }
+  }
+  return quote === null;
+}
+
 function hasC0Control(text: string): boolean {
   for (let i = 0; i < text.length; i++) {
     const code = text.charCodeAt(i);

@@ -89,6 +89,10 @@ describe('background notification UI projection', () => {
     expect(toggle.textContent).toContain('grep -rn "foo" src');
     expect(toggle.textContent).not.toContain('cd /Users/demo/repo');
     expect(toggle.getAttribute('title')).toBe(fullCommand);
+    // 触发按钮允许在 flex 行内收缩，不设 max-w-full 挤出右侧「转为后台」操作按钮
+    expect(toggle.className).toContain('flex-initial');
+    expect(toggle.className).toContain('overflow-hidden');
+    expect(toggle.className).not.toContain('max-w-full');
     await act(async () => toggle.click());
     expect(container.textContent).toContain(fullCommand);
   });

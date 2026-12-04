@@ -46,18 +46,79 @@ const worklog = (
 const render = (item: TimelineItem) => renderToStaticMarkup(createElement(TimelineRow, { item }));
 
 describe('回合工作日志头', () => {
-  it('已完成：可点击的「已工作」文字头，收起时附思考与工具计数', () => {
-    const html = render(worklog());
+  it('已完成：可点击的「已工作」文字头，收起时附动作与思考时长汇总', () => {
+    const html = render(
+      worklog({}, { stats: { commands: 1, reads: 2, searches: 1, others: 0, thinkingMs: 5000 } })
+    );
     expect(html).toContain('Worked for 12.3s');
-    expect(html).toContain('2 thinking steps · 4 tool calls');
+    expect(html).toContain('Read');
+    expect(html).toContain('Searched');
+    expect(html).toContain('Ran');
+    expect(html).toContain('Thinking 5s');
     expect(html).toContain('aria-expanded="false"');
     expect(html).toContain('lucide-chevron-right');
   });
 
   it('展开后不再重复计数', () => {
     const html = render(worklog({}, { expanded: true }));
+    expect(html).not.toContain('Ran');
     expect(html).not.toContain('4 tool calls');
     expect(html).toContain('aria-expanded="true"');
+  });
+
+  it('精简过程组头统一使用 Layers 图标区分单条终端，清晰展示动作汇总、思考时长与独立失败胶囊', () => {
+    const html = render({
+      kind: 'tool-group',
+      key: 'group-1',
+      expanded: false,
+      count: 14,
+      stats: {
+        reads: 5,
+        searches: 4,
+        lists: 1,
+        commands: 4,
+        others: 0,
+        thinkingMs: 24_000,
+      },
+      exploring: false,
+      children: [
+        {
+          kind: 'tool',
+          key: 'err-1',
+          name: 'bash',
+          summary: 'pnpm test',
+          output: 'boom',
+          state: 'error',
+          edits: null,
+          writeContent: null,
+          todos: null,
+          durationMs: 100,
+          agentMeta: null,
+        },
+      ],
+    });
+    expect(html).toContain('lucide-layers');
+    expect(html).toContain('Read');
+    expect(html).toContain('>5<');
+    expect(html).toContain('Searched');
+    expect(html).toContain('Listed');
+    expect(html).toContain('Ran');
+    expect(html).toContain('Thinking 24s');
+    expect(html).toContain('1 failed');
+    expect(html).toContain('bg-destructive/10');
+
+    // 纯命令过程组同样使用 Layers 图标，避免与单条终端的 Terminal 图标混淆
+    const commandsOnlyHtml = render({
+      kind: 'tool-group',
+      key: 'group-cmd',
+      expanded: false,
+      count: 3,
+      stats: { reads: 0, searches: 0, commands: 3, others: 0, thinkingMs: 3600 },
+      exploring: false,
+      children: [],
+    });
+    expect(commandsOnlyHtml).toContain('lucide-layers');
+    expect(commandsOnlyHtml).not.toContain('lucide-terminal');
   });
 
   it('时长未知时不编造 0 秒', () => {

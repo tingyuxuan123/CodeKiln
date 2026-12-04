@@ -3,7 +3,7 @@ import type { BrowserTarget } from '@shared/browser/target';
 import type { PluginArtifactInfo } from '@shared/extensionPlugins/protocol';
 import { generatedImageFromOutput, isImageToolName } from '@shared/imageGeneration';
 import { IMAGE_EXTENSIONS, mediaExtension } from '@shared/localImage';
-import { firstProgram, isReadOnlyCommand } from '@shared/readOnlyCommand';
+import { firstProgram, isReadOnlyCommand, isSingleShellPipeline } from '@shared/readOnlyCommand';
 import type { RtkToolStats } from '@shared/rtk';
 import { nestedToolCallParent } from '@shared/toolCallId';
 import type {
@@ -261,6 +261,12 @@ export interface ToolGroupStats {
   reads: number;
   searches: number;
   others: number;
+  /** 目录列表次数（ls / tree 等） */
+  lists?: number;
+  /** 网页搜索 / 抓取次数 */
+  fetches?: number;
+  /** 组内已完成思考的累计耗时（毫秒） */
+  thinkingMs?: number;
 }
 
 export type WorklogStatus = 'running' | 'completed' | 'aborted' | 'failed';
@@ -1380,10 +1386,20 @@ function buildMessageTimeline(
             typeof (call.args as Record<string, unknown>).command === 'string'
               ? ((call.args as Record<string, unknown>).command as string)
               : null;
+          const shellDescription =
+            rawShellCommand !== null &&
+            call.args &&
+            typeof call.args === 'object' &&
+            typeof (call.args as Record<string, unknown>).description === 'string'
+              ? ((call.args as Record<string, unknown>).description as string)
+                  .replace(/\s+/g, ' ')
+                  .trim() || null
+              : null;
           const strippedShellCommand =
             rawShellCommand !== null ? stripProjectCdPrefix(rawShellCommand, cwd) : null;
-          if (result?.backgroundTaskId && strippedShellCommand) {
-            backgroundTaskCommands.set(result.backgroundTaskId, strippedShellCommand);
+          const shellSummary = shellDescription ?? strippedShellCommand;
+          if (result?.backgroundTaskId && shellSummary) {
+            backgroundTaskCommands.set(result.backgroundTaskId, shellSummary);
           }
           const taskSummary = extractTaskSummary(call.name, call.args, backgroundTaskCommands);
           items.push({
@@ -1411,14 +1427,14 @@ function buildMessageTimeline(
                     ? patchPaths.length > 1
                       ? `${patchPaths.length} files`
                       : toProjectRelativePath(patchPaths[0] ?? '', cwd)
-                    : (strippedShellCommand ??
+                    : (shellSummary ??
                       taskSummary ??
                       sent?.summary ??
                       asked?.ask.question ??
                       subagent?.title ??
                       call.summary ??
                       summarizeArgs(call.args, cwd)),
-            ...(rawShellCommand !== null && strippedShellCommand !== rawShellCommand
+            ...(rawShellCommand !== null && shellSummary !== rawShellCommand
               ? { command: rawShellCommand }
               : {}),
             source: execSource,
@@ -1790,26 +1806,99 @@ function isTurnSwallowable(item: TimelineItem): boolean {
   }
 }
 
-const SEARCH_TOOLS = new Set(['grep', 'find', 'glob', 'ls', 'code_search']);
+const LIST_TOOLS = new Set(['ls']);
+const SEARCH_TOOLS = new Set(['grep', 'find', 'glob', 'code_search', 'tool_search']);
+const READ_FILE_PROGRAMS = new Set(['cat', 'bat', 'head', 'tail', 'less', 'more', 'nl', 'tac']);
+const LIST_PROGRAMS = new Set(['ls', 'tree']);
+const SEARCH_PROGRAMS = new Set(['rg', 'grep', 'egrep', 'fgrep', 'ag', 'find', 'fd', 'fdfind']);
+const READ_ONLY_TOOLS = new Set(['read', ...LIST_TOOLS, ...SEARCH_TOOLS]);
+
+function stripAnyLeadingCd(command: string): string {
+  const match = LEADING_CD.exec(command);
+  if (!match) return command;
+  const rest = command.slice(match[0].length);
+  return rest.trim() ? rest : command;
+}
 
 function classifyTool(
   name: string,
   summary: string,
   stats: ToolGroupStats,
-  compact: boolean
+  compact: boolean,
+  command?: string
 ): void {
   if (name === 'read') stats.reads += 1;
-  else if (SEARCH_TOOLS.has(name)) stats.searches += 1;
-  else if (name === 'bash') {
-    if (!compact || !isReadOnlyCommand(summary)) stats.commands += 1;
-    else if (READ_FILE_PROGRAMS.has(firstProgram(summary))) stats.reads += 1;
+  else if (LIST_TOOLS.has(name)) {
+    if (compact) stats.lists = (stats.lists ?? 0) + 1;
     else stats.searches += 1;
+  } else if (SEARCH_TOOLS.has(name)) stats.searches += 1;
+  else if (name.includes('web') || name.includes('fetch')) {
+    stats.fetches = (stats.fetches ?? 0) + 1;
+  } else if (name === 'task_output' || name === 'task_stop') {
+    stats.commands += 1;
+  } else if (name === 'bash' || name === 'powershell') {
+    const raw = command ?? summary;
+    if (compact && isReadOnlyCommand(raw)) {
+      const stripped = stripAnyLeadingCd(raw);
+      if (isSingleShellPipeline(stripped)) {
+        const program = firstProgram(stripped);
+        if (READ_FILE_PROGRAMS.has(program) || program === 'sed') stats.reads += 1;
+        else if (LIST_PROGRAMS.has(program)) stats.lists = (stats.lists ?? 0) + 1;
+        else if (SEARCH_PROGRAMS.has(program)) stats.searches += 1;
+        else stats.commands += 1;
+      } else stats.commands += 1;
+    } else stats.commands += 1;
   } else stats.others += 1;
 }
 
-const READ_ONLY_TOOLS = new Set(['read', ...SEARCH_TOOLS]);
+function addGroupStats(
+  rows: readonly TimelineItem[],
+  stats: ToolGroupStats,
+  compact: boolean
+): void {
+  for (const row of rows) {
+    if (row.kind === 'tool' && !EXPLORE_TOOLS.has(row.name)) {
+      classifyTool(row.name, row.summary, stats, compact, row.command);
+    } else if (
+      row.kind === 'thinking' &&
+      !row.streaming &&
+      typeof row.durationMs === 'number' &&
+      row.durationMs > 0
+    ) {
+      stats.thinkingMs = (stats.thinkingMs ?? 0) + row.durationMs;
+    }
+  }
+}
 
-const READ_FILE_PROGRAMS = new Set(['cat', 'bat', 'head', 'tail', 'less', 'more', 'nl', 'tac']);
+/** 精简模式下打断过程组的里程碑/交互工具：改动、子代理、提问、计划、清单与消息 */
+const BREAK_QUICK_STEP_TOOLS = new Set([
+  'edit',
+  'write',
+  'apply_patch',
+  'subagent',
+  'ask_user',
+  'submit_plan',
+  'todo',
+  'message_main_agent',
+  'message_coworker',
+]);
+
+/** 精简模式下可归入同一过程组的快速步骤：思考、读/搜/列/终端/抓取等 */
+function isQuickStepRow(item: TimelineItem): boolean {
+  if (item.kind === 'thinking') return true;
+  if (item.kind !== 'tool') return false;
+  if (item.state === 'reviewing') return false;
+  if (BREAK_QUICK_STEP_TOOLS.has(item.name)) return false;
+  if (item.name.startsWith('browser_') || item.name.startsWith('goal_')) return false;
+  return canRenderNestedRow(item);
+}
+
+/** 正在进行中的单步（流式思考或执行中的工具）：运行中折叠态单独露在汇总行下方 */
+function isActiveStep(item: TimelineItem): boolean {
+  if (item.kind === 'thinking') return item.streaming;
+  if (item.kind === 'tool') return item.state === 'running' || item.state === 'reviewing';
+  return false;
+}
 
 /**
  * 核心产物行：diff / 写入内容 / 图片预览 / 清单。折叠时钉在组外，展开时也保持完整行——
@@ -1845,7 +1934,6 @@ export function canRenderNestedRow(item: Extract<TimelineItem, { kind: 'tool' }>
     !item.agentMeta &&
     !item.subagentOp &&
     !item.sentMessage &&
-    !item.backgroundTaskId &&
     !item.waiting &&
     !item.nestedPending &&
     !item.name.startsWith('goal_')
@@ -1853,9 +1941,10 @@ export function canRenderNestedRow(item: Extract<TimelineItem, { kind: 'tool' }>
 }
 
 /** 精简模式下按「探索」处理的工具行：只读工具，或只读的 bash 命令 */
-export function isReadOnlyTool(item: { name: string; summary: string }): boolean {
+export function isReadOnlyTool(item: { name: string; summary: string; command?: string }): boolean {
   return (
-    READ_ONLY_TOOLS.has(item.name) || (item.name === 'bash' && isReadOnlyCommand(item.summary))
+    READ_ONLY_TOOLS.has(item.name) ||
+    (item.name === 'bash' && isReadOnlyCommand(item.command ?? item.summary))
   );
 }
 
@@ -1909,7 +1998,7 @@ function pairExploreFolds(
         let count = 0;
         for (const row of children) {
           if (row.kind !== 'tool' || EXPLORE_TOOLS.has(row.name)) continue;
-          classifyTool(row.name, row.summary, stats, compact);
+          classifyTool(row.name, row.summary, stats, compact, row.command);
           count += 1;
         }
         const key = `explore-${mark.key}`;
@@ -2114,10 +2203,11 @@ export function foldTimeline(
 
 /**
  * 连续的 tool/thinking 行折成工具组。live：进行中的轮（非 compact 时不折）；
- * running：本段末尾就是会话末尾且仍在生成（组头显示进行中）。
- * compact（对齐 ZCode）：只读工具连续 ≥2 条收成探索组（允许夹在中间的思考不打断），
- * 写命令连续 ≥2 条收成终端组（思考直接打断，避免把推理藏进命令列表）；
- * 两类互相打断，段首与段尾的思考一律留在组外。
+ * running：本段末尾就是会话末尾且仍在生成。
+ * - compact：所有快速过程步骤（思考 + 读/搜/列/终端/抓取）收进同一段统一过程组，
+ *   改动产物、子代理、提问、正文等打断分组；运行中折叠态将已完成步骤累加进组头，
+ *   正在进行中的最后一步单独露在组头下方，避免行在组内外反复跳动。
+ * - 非 compact：沿用旧规则（≥3 条非 edit 工具收组，running 轮次平铺）。
  */
 function foldSegments(
   rows: readonly TimelineItem[],
@@ -2126,89 +2216,95 @@ function foldSegments(
   flags: { live: boolean; running: boolean }
 ): TimelineItem[] {
   const normalized = mergeAdjacentThinking(rows);
-  type Family = 'explore' | 'terminal' | 'any';
-  const familyOf = (s: TimelineItem): Family | null => {
-    if (s.kind !== 'tool') return null;
-    if (!compact) return 'any';
-    // 流式生成中的 bash 命令尚不完整（半截引号/管道/子命令），等参数落定后再判只读或写，
-    // 避免每个 token 在「查阅 / 终端 / 组外」之间反复横跳造成整屏剧烈抖动。
-    if (s.name === 'bash' && s.streamingArgs) return null;
-    if (isReadOnlyTool(s)) return 'explore';
-    if (s.name === 'bash' && !isCoreToolRow(s) && canRenderNestedRow(s)) return 'terminal';
-    return null;
-  };
+  if (compact) {
+    const result: TimelineItem[] = [];
+    let i = 0;
+    while (i < normalized.length) {
+      const item = normalized[i];
+      if (!isQuickStepRow(item)) {
+        result.push(...withExploreChildren(item));
+        i += 1;
+        continue;
+      }
+      let end = i + 1;
+      while (end < normalized.length && isQuickStepRow(normalized[end])) end += 1;
+      const segment = normalized.slice(i, end);
+      const key = `group-${segment[0].key}`;
+      const expanded = expandedKeys.has(key);
+      const liveRows = !expanded && flags.running ? segment.filter(isActiveStep) : [];
+      const groupRows = liveRows.length > 0 ? segment.filter((s) => !isActiveStep(s)) : segment;
+      const toolCount = groupRows.filter((s) => s.kind === 'tool').length;
+      if (toolCount < COMPACT_FOLD_MIN_TOOLS) {
+        result.push(...segment);
+      } else {
+        const stats: ToolGroupStats = { commands: 0, reads: 0, searches: 0, others: 0 };
+        addGroupStats(groupRows, stats, true);
+        result.push({
+          kind: 'tool-group',
+          key,
+          expanded,
+          count: toolCount,
+          stats,
+          // 汇总行始终保持安静：只汇总已完成步骤，真正进行中的行在下方单独亮起，避免步骤间隙闪烁
+          exploring: false,
+          children: groupRows,
+        });
+        if (expanded) result.push(...nestedChildren(segment));
+        else if (liveRows.length > 0) result.push(...liveRows);
+      }
+      i = end;
+    }
+    return result;
+  }
+
   const result: TimelineItem[] = [];
   let i = 0;
   while (i < normalized.length) {
     const item = normalized[i];
-    const family = familyOf(item);
-    // 非可分组工具（含段首 thinking）原样输出，不吞进后面的工具组
-    if (family === null) {
+    if (item.kind !== 'tool') {
       result.push(...withExploreChildren(item));
       i += 1;
       continue;
     }
-    // 段 = 同一类工具；explore / any 允许夹在两条同类工具之间的思考不打断，
-    // terminal 遇到思考即打断；段尾多余的思考剥回组外。
-    const bridgeThinking = family !== 'terminal';
     let end = i + 1;
     let lastToolEnd = i + 1;
     while (end < normalized.length) {
       const row = normalized[end];
       if (row.kind === 'thinking') {
-        if (!bridgeThinking) break;
         end += 1;
         continue;
       }
-      if (familyOf(row) !== family) break;
+      if (row.kind !== 'tool') break;
       end += 1;
       lastToolEnd = end;
     }
     end = lastToolEnd;
     const segment = normalized.slice(i, end);
-    const liveSegment = !compact && flags.live;
-    // 钉住的行不进组：edit 的 diff、write 的内容、图片预览、todo 清单是核心产物。
-    // compact 下 running 行进组（避免完成后从平铺跳进组头抽动）；
-    // 非 compact 仍把 running 钉在组外，方便看此刻在跑什么。
+    const liveSegment = flags.live;
     const pinned = (s: TimelineItem): boolean => {
       if (s.kind !== 'tool') return false;
       if (isCoreToolRow(s)) return true;
-      if (s.state !== 'running' && s.state !== 'reviewing') return false;
-      return !compact;
+      return s.state === 'running' || s.state === 'reviewing';
     };
     const editRows = segment.filter(pinned);
     const groupRows = segment.filter((s) => !pinned(s));
     const toolCount = groupRows.filter((s) => s.kind === 'tool').length;
-    if (liveSegment || toolCount < (compact ? COMPACT_FOLD_MIN_TOOLS : FOLD_MIN_TOOLS)) {
+    if (liveSegment || toolCount < FOLD_MIN_TOOLS) {
       result.push(...segment);
     } else {
       const stats: ToolGroupStats = { commands: 0, reads: 0, searches: 0, others: 0 };
-      for (const row of groupRows) {
-        if (row.kind === 'tool') classifyTool(row.name, row.summary, stats, compact);
-      }
+      addGroupStats(groupRows, stats, false);
       const key = `group-${segment[0].key}`;
       const expanded = expandedKeys.has(key);
-      const atRunningTail =
-        flags.running &&
-        (end === normalized.length ||
-          (bridgeThinking && normalized.slice(end).every((row) => row.kind === 'thinking')));
       result.push({
         kind: 'tool-group',
         key,
         expanded,
         count: toolCount,
         stats,
-        // 运行中的尾段在两次调用之间也算进行中，避免组头在「已完成 / 进行中」间来回跳
-        exploring:
-          compact &&
-          (atRunningTail ||
-            groupRows.some(
-              (s) => s.kind === 'tool' && (s.state === 'running' || s.state === 'reviewing')
-            )),
-        ...(family === 'terminal' ? { terminal: true } : {}),
+        exploring: false,
         children: groupRows,
       });
-      // 展开：组内行与钉住的产物行按原始顺序平铺；收拢：仅产物行（diff 等）跟在组头后
       if (expanded) result.push(...nestedChildren(segment));
       else result.push(...editRows);
     }
@@ -2270,7 +2366,7 @@ function foldTurnRows(
     live: turnRunning && !user.key.startsWith('partial-'),
     running: turnRunning,
   };
-  if (history.length === 0) {
+  if (turnRunning || history.length === 0) {
     return [...foldSegments(flow, expandedKeys, compact, segmentFlags), ...tail];
   }
 
@@ -2278,11 +2374,13 @@ function foldTurnRows(
   let count = 0;
   let failed = 0;
   let thinking = 0;
-  const flat = history.flatMap((row) => (row.kind === 'tool-group' ? row.children : [row]));
-  for (const row of mergeAdjacentThinking(flat)) {
+  const flat = mergeAdjacentThinking(
+    history.flatMap((row) => (row.kind === 'tool-group' ? row.children : [row]))
+  );
+  addGroupStats(flat, stats, compact);
+  for (const row of flat) {
     if (row.kind === 'thinking') thinking += 1;
     if (row.kind !== 'tool' || EXPLORE_TOOLS.has(row.name)) continue;
-    classifyTool(row.name, row.summary, stats, false);
     count += 1;
     if (row.state === 'error' && !isMissingFileRead(row)) failed += 1;
   }

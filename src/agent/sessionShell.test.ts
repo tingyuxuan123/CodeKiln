@@ -90,6 +90,22 @@ describe('createSessionCommandTool', () => {
     expect(tool.name).toBe(process.platform === 'win32' ? 'powershell' : 'bash');
   });
 
+  it('bash 与 powershell 工具 schema 均声明可选的 string 类型 description 参数', () => {
+    for (const tool of [
+      createSessionCommandTool({ cwd: '/tmp', platform: 'darwin' }),
+      createSessionCommandTool({ cwd: '/tmp', platform: 'win32' }),
+    ]) {
+      const schema = tool.parameters as {
+        properties?: Record<string, { type?: string }>;
+        required?: string[];
+      };
+      expect(schema.properties?.command?.type).toBe('string');
+      expect(schema.properties?.description?.type).toBe('string');
+      expect(schema.properties?.timeout?.type).toBe('number');
+      expect(schema.required).toEqual(['command']);
+    }
+  });
+
   describe('PowerShell 版本提示', () => {
     const resolved = (shell: string) => () => ({ shell, args: ['-NoProfile', '-Command'] });
 

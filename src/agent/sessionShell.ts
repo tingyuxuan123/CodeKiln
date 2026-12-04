@@ -10,8 +10,22 @@ import {
 } from '@earendil-works/pi-coding-agent';
 import { childProfileShell } from '@shared/childProfileTools';
 import type { WindowsLocalShell } from '@shared/windowsLocalShell';
+import { Type } from 'typebox';
 import { withDetachableExec } from './foregroundCommand';
 import { hardenedEnv } from './shell/hardenedEnv';
+
+const SESSION_COMMAND_PARAMETERS = Type.Object({
+  command: Type.String({ description: 'Shell command to execute' }),
+  description: Type.Optional(
+    Type.String({
+      description:
+        'Short human-readable summary of what this command does (3-10 words, in the conversation language) for timeline display',
+    })
+  ),
+  timeout: Type.Optional(
+    Type.Number({ description: 'Timeout in seconds (optional, no default timeout)' })
+  ),
+});
 
 export type SessionShellKind = 'bash' | 'powershell';
 
@@ -69,11 +83,19 @@ export function createSessionCommandTool(input: {
   }
   if (kind === 'bash') {
     const definition = createBashToolDefinition(input.cwd, options);
+    const withParams = {
+      ...definition,
+      parameters: SESSION_COMMAND_PARAMETERS as unknown as typeof definition.parameters,
+    };
     return platform === 'darwin' && !input.remote
-      ? { ...definition, description: `${definition.description} ${MAC_DOCUMENT_OPEN_NOTE}` }
-      : definition;
+      ? { ...withParams, description: `${withParams.description} ${MAC_DOCUMENT_OPEN_NOTE}` }
+      : withParams;
   }
   const definition = createPowerShellToolDefinition(input.cwd, options);
+  const withParams = {
+    ...definition,
+    parameters: SESSION_COMMAND_PARAMETERS as unknown as typeof definition.parameters,
+  };
   const note = powerShellNote(input.resolvePowerShell ?? getPowerShellConfig);
-  return note ? { ...definition, description: `${definition.description} ${note}` } : definition;
+  return note ? { ...withParams, description: `${withParams.description} ${note}` } : withParams;
 }

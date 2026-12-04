@@ -60,7 +60,7 @@ export function diffFoldMotion(
     const last = item.children.at(-1)?.key ?? '';
     const wasExpanded = prev.expanded.has(item.key);
     const prevChildren = item.children.filter((child) => prev.rows.has(child.key));
-    const pair = !shown && !item.worklog && prevChildren.length >= 2;
+    const pair = !shown && (item.worklog ? prevChildren.length >= 1 : prevChildren.length >= 2);
     if (!wasExpanded && !pair) continue;
 
     const fromKey = pair ? (prevChildren[0]?.key ?? first) : item.key;

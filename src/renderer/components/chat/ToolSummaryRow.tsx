@@ -30,7 +30,7 @@ export function ToolSummaryRow({
   actions,
 }: {
   icon?: StepIconComponent;
-  kind: string;
+  kind?: string;
   summary?: ReactNode;
   trailing?: ReactNode;
   status?: ReactNode;
@@ -66,28 +66,39 @@ export function ToolSummaryRow({
                 ? 'border-destructive/30 bg-destructive/10 text-destructive'
                 : expanded
                   ? 'border-border/90 bg-secondary/90 text-foreground/85'
-                  : 'border-border/55 bg-secondary/50 text-muted-foreground/80 group-hover/tool-summary:border-border/90 group-hover/tool-summary:bg-secondary/90 group-hover/tool-summary:text-foreground/85'
+                  : !kind
+                    ? 'border-border/65 bg-secondary/65 text-foreground/65 group-hover/tool-summary:border-border/90 group-hover/tool-summary:bg-secondary/95 group-hover/tool-summary:text-foreground/90'
+                    : 'border-border/55 bg-secondary/50 text-muted-foreground/80 group-hover/tool-summary:border-border/90 group-hover/tool-summary:bg-secondary/90 group-hover/tool-summary:text-foreground/85'
           )}
         >
           <Icon aria-hidden className="size-[calc(13rem/14)] shrink-0" />
         </span>
       )}
-      <span
-        className={cn(
-          'shrink-0 whitespace-nowrap font-medium text-[calc(13rem/14)] transition-colors',
-          running
-            ? 't-shimmer'
-            : failed
-              ? 'text-destructive/90'
-              : 'text-foreground/78 group-hover/tool-summary:text-foreground'
-        )}
-        data-text={running ? kind : undefined}
-      >
-        {kind}
-      </span>
+      {kind && (
+        <span
+          className={cn(
+            'shrink-0 whitespace-nowrap font-medium text-[calc(13rem/14)] transition-colors',
+            running
+              ? 't-shimmer'
+              : failed
+                ? 'text-destructive/90'
+                : 'text-foreground/78 group-hover/tool-summary:text-foreground'
+          )}
+          data-text={running ? kind : undefined}
+        >
+          {kind}
+        </span>
+      )}
       {hasContent && (
-        <span className="flex min-w-0 max-w-full items-center gap-1.5 text-[calc(12.5rem/14)] text-muted-foreground/80 transition-colors group-hover/tool-summary:text-muted-foreground">
-          {separator && <span className="shrink-0 text-muted-foreground/45">·</span>}
+        <span
+          className={cn(
+            'flex min-w-0 max-w-full items-center transition-colors',
+            kind
+              ? 'gap-1.5 text-[calc(12.5rem/14)] text-muted-foreground/80 group-hover/tool-summary:text-muted-foreground'
+              : 'gap-2 text-[calc(13rem/14)] text-foreground/78 group-hover/tool-summary:text-foreground'
+          )}
+        >
+          {separator && kind && <span className="shrink-0 text-muted-foreground/45">·</span>}
           <QueuedSummaryContent
             contentKey={contentKey ?? `${kind}:${String(title ?? '')}`}
             refreshVersion={refreshVersion}
@@ -112,13 +123,13 @@ export function ToolSummaryRow({
     </>
   );
   const className = cn(
-    'codekiln-step-trigger group/tool-summary inline-flex min-h-[calc(30rem/14)] max-w-full min-w-0 items-center gap-2 rounded-[calc(8rem/14)] py-1 text-left text-[calc(13rem/14)] transition-[background-color,color] duration-150',
+    'codekiln-step-trigger group/tool-summary inline-flex min-h-[calc(30rem/14)] min-w-0 flex-initial items-center gap-2 overflow-hidden rounded-[calc(8rem/14)] py-1 text-left text-[calc(13rem/14)] transition-[background-color,color] duration-150',
     interactive
       ? 'cursor-pointer hover:bg-secondary/55 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
       : 'cursor-default'
   );
   return (
-    <div className="flex min-w-0 items-center gap-1">
+    <div className="flex w-full min-w-0 items-center gap-1.5">
       {interactive ? (
         <button
           type="button"

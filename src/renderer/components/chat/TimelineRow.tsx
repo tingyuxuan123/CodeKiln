@@ -30,6 +30,7 @@ import {
   GitCompare,
   Globe,
   History,
+  Layers,
   ListTodo,
   LoaderCircle,
   MessageCircleQuestion,
@@ -256,6 +257,9 @@ function itemEqual(prev: TimelineRowProps, next: TimelineRowProps): boolean {
         a.stats.reads === b.stats.reads &&
         a.stats.searches === b.stats.searches &&
         a.stats.others === b.stats.others &&
+        a.stats.lists === b.stats.lists &&
+        a.stats.fetches === b.stats.fetches &&
+        a.stats.thinkingMs === b.stats.thinkingMs &&
         a.exploring === b.exploring &&
         a.browser?.count === b.browser?.count &&
         a.browser?.thinkingMs === b.browser?.thinkingMs &&
@@ -1606,7 +1610,10 @@ function ReasoningBody({
         // 流式时只开一个小窗口（约 4 行），像活动指示而不是正文；
         // 思考结束后用户主动展开才给完整高度。左侧竖线对齐 22px 图标中线。
         'scroll-stable scroll-pill mt-1.5 ml-[calc(10rem/14)] overflow-y-auto rounded-r-[calc(8rem/14)] border-l-2 border-border/80 bg-secondary/30 px-3.5 py-2.5 text-[calc(13rem/14)] leading-relaxed text-muted-foreground/85 whitespace-pre-wrap',
-        compact ? 'max-h-28' : 'max-h-[min(16rem,38vh)]'
+        compact ? 'max-h-28' : 'max-h-[min(16rem,38vh)]',
+        streaming &&
+          compact &&
+          '[mask-image:linear-gradient(to_bottom,transparent_0%,currentColor_24%,currentColor_100%)]'
       )}
     >
       <PluginThinkingBody text={text} streaming={streaming} itemKey={itemKey} />
@@ -1782,9 +1789,113 @@ const LiveWorklogLabel = memo(function LiveWorklogLabel({ since }: { since?: num
   );
 });
 
+/** 把译文里的数量数字单独加粗提亮（如「读取 12 个文件」里的 12） */
+function renderHighlightedCount(phrase: string, count: number): ReactNode {
+  const digits = String(count);
+  const at = phrase.indexOf(digits);
+  if (at < 0) return phrase;
+  return (
+    <>
+      {phrase.slice(0, at)}
+      <span className="font-semibold text-foreground tabular-nums">{digits}</span>
+      {phrase.slice(at + digits.length)}
+    </>
+  );
+}
+
+/** 统一过程汇总片段：读取 N 个文件，搜索 N 次，列出 N 个目录，运行 N 条命令 · 思考 Xs */
+function StepTallyInline({
+  stats,
+  t,
+  subtle = false,
+}: {
+  stats: Extract<TimelineItem, { kind: 'tool-group' }>['stats'];
+  t: TFunction;
+  /** 用在已工作头等弱化元数据行时降低整体字重与对比 */
+  subtle?: boolean;
+}) {
+  const actions: Array<{ key: string; phrase: string; count: number }> = [];
+  if (stats.reads > 0) {
+    actions.push({
+      key: 'reads',
+      phrase: t('Read {{count}} files', { count: stats.reads }),
+      count: stats.reads,
+    });
+  }
+  if (stats.searches > 0) {
+    actions.push({
+      key: 'searches',
+      phrase: t('Searched {{count}} times', { count: stats.searches }),
+      count: stats.searches,
+    });
+  }
+  if (stats.lists && stats.lists > 0) {
+    actions.push({
+      key: 'lists',
+      phrase: t('Listed {{count}} dirs', { count: stats.lists }),
+      count: stats.lists,
+    });
+  }
+  if (stats.fetches && stats.fetches > 0) {
+    actions.push({
+      key: 'fetches',
+      phrase: t('Fetched {{count}} pages', { count: stats.fetches }),
+      count: stats.fetches,
+    });
+  }
+  if (stats.commands > 0) {
+    actions.push({
+      key: 'commands',
+      phrase: t('Ran {{count}} commands', { count: stats.commands }),
+      count: stats.commands,
+    });
+  }
+  if (stats.others > 0) {
+    actions.push({
+      key: 'others',
+      phrase: t('{{count}} other calls', { count: stats.others }),
+      count: stats.others,
+    });
+  }
+  const thinkingText =
+    stats.thinkingMs && stats.thinkingMs > 0
+      ? t('Thinking {{duration}}', { duration: formatDuration(stats.thinkingMs) })
+      : null;
+  if (actions.length === 0 && !thinkingText) return null;
+  const separator = t(', ');
+  return (
+    <span className={cn('min-w-0 truncate tracking-[-0.005em]', !subtle && 'text-foreground/78')}>
+      {actions.map((action, index) => (
+        <span key={action.key}>
+          {index > 0 ? <span className="text-muted-foreground/55">{separator}</span> : null}
+          {renderHighlightedCount(action.phrase, action.count)}
+        </span>
+      ))}
+      {thinkingText && (
+        <span className="text-[calc(12rem/14)] text-muted-foreground/65 tabular-nums">
+          {actions.length > 0 && <span className="mx-1.5 text-muted-foreground/40">·</span>}
+          {thinkingText}
+        </span>
+      )}
+    </span>
+  );
+}
+
+function hasStepTally(stats: Extract<TimelineItem, { kind: 'tool-group' }>['stats']): boolean {
+  return (
+    stats.reads > 0 ||
+    stats.searches > 0 ||
+    (stats.lists ?? 0) > 0 ||
+    (stats.fetches ?? 0) > 0 ||
+    stats.commands > 0 ||
+    stats.others > 0 ||
+    (stats.thinkingMs ?? 0) > 0
+  );
+}
+
 /**
  * 回合工作日志头（对齐 ZCode「已工作 N 秒 ›」）：一行弱化文字 + 底部细线，不占时间线节点列。
- * 强制展开（运行中 / 中断 / 失败 / 无最终答案）时不可收起，也不显示 chevron。
+ * 强制展开（中断 / 失败 / 无最终答案）时不可收起，也不显示 chevron。
  */
 function WorklogHead({
   item,
@@ -1796,9 +1907,13 @@ function WorklogHead({
   onToggle?: (key: string) => void;
 }) {
   const { t } = useI18n();
-  const detail: string[] = [];
-  if (worklog.thinking > 0) detail.push(t('{{count}} thinking steps', { count: worklog.thinking }));
-  if (item.count > 0) detail.push(t('{{count}} tool calls', { count: item.count }));
+  const hasTally = hasStepTally(item.stats);
+  const fallbackDetail: string[] = [];
+  if (!hasTally) {
+    if (worklog.thinking > 0)
+      fallbackDetail.push(t('{{count}} thinking steps', { count: worklog.thinking }));
+    if (item.count > 0) fallbackDetail.push(t('{{count}} tool calls', { count: item.count }));
+  }
   const label = (
     <>
       {worklog.status === 'running' ? (
@@ -1859,9 +1974,26 @@ function WorklogHead({
           {label}
         </button>
       )}
-      {!item.expanded && detail.length > 0 && (
-        <span className="min-w-0 truncate text-muted-foreground/75">{detail.join(' · ')}</span>
-      )}
+      {!item.expanded &&
+        (hasTally ? (
+          <>
+            <span aria-hidden="true" className="shrink-0 text-muted-foreground/40">
+              ·
+            </span>
+            <span className="min-w-0 truncate text-muted-foreground/80">
+              <StepTallyInline stats={item.stats} t={t} subtle />
+            </span>
+          </>
+        ) : fallbackDetail.length > 0 ? (
+          <>
+            <span aria-hidden="true" className="shrink-0 text-muted-foreground/40">
+              ·
+            </span>
+            <span className="min-w-0 truncate text-muted-foreground/75">
+              {fallbackDetail.join(' · ')}
+            </span>
+          </>
+        ) : null)}
       <span aria-hidden="true" className="hidden h-px flex-1 bg-border/50 @min-[28rem]:block" />
       {worklog.failed > 0 && (
         <span className="ml-auto shrink-0 rounded-full bg-destructive/12 px-2 py-0.5 text-[calc(11rem/14)] font-medium text-destructive">
@@ -1872,7 +2004,7 @@ function WorklogHead({
   );
 }
 
-/** 收拢的工具组头：摘要统计 + chevron；点击展开为组内原始行。compact 下对齐 Cursor：Explored / Exploring */
+/** 收拢的工具组头：精简模式下展示统一动作汇总 + 思考时长，点击展开为平铺时间序列表 */
 function ToolGroupRow({
   item,
   onToggle,
@@ -1890,13 +2022,11 @@ function ToolGroupRow({
   if (item.stats.reads > 0) parts.push(t('read {{count}} files', { count: item.stats.reads }));
   if (item.stats.searches > 0)
     parts.push(t('searched {{count}} times', { count: item.stats.searches }));
+  if (item.stats.lists && item.stats.lists > 0)
+    parts.push(t('Listed {{count}} dirs', { count: item.stats.lists }));
+  if (item.stats.fetches && item.stats.fetches > 0)
+    parts.push(t('Fetched {{count}} pages', { count: item.stats.fetches }));
   if (item.stats.others > 0) parts.push(t('{{count}} other calls', { count: item.stats.others }));
-  const explored: string[] = [];
-  if (compact) {
-    if (item.stats.reads > 0) explored.push(t('{{count}} files', { count: item.stats.reads }));
-    if (item.stats.searches > 0)
-      explored.push(t('{{count}} searches', { count: item.stats.searches }));
-  }
   // 组内失败数：折叠时也要能看见，否则失败被埋在展开体里；read 未找到是探路常态，单独弱化计数
   const notFoundCount = item.children.filter(
     (child) => child.kind === 'tool' && isMissingFileRead(child)
@@ -1906,47 +2036,48 @@ function ToolGroupRow({
     notFoundCount;
   const explore = item.explore;
   const running = item.exploring;
+  const unifiedCompact = compact && !explore && !item.terminal;
+  // 精简过程组统一使用 Layers 图标，与单条终端/搜索行形成清晰视觉区分
+  const groupIcon = explore ? Compass : item.terminal ? Terminal : unifiedCompact ? Layers : Search;
   const kind = explore
     ? toolLabel('explore_fold', t)
     : item.terminal
       ? t(running ? 'Executing' : 'Terminal')
-      : compact
-        ? t(running ? 'Looking up' : 'Looked up')
+      : unifiedCompact
+        ? undefined
         : t('{{count}} tool calls', { count: item.count });
   const detail = explore
     ? [explore.goal, t('{{count}} tool calls', { count: item.count })].filter(Boolean)
     : item.terminal
       ? [t('{{count}} command(s)', { count: item.count })]
-      : compact
-        ? explored
-        : parts;
-  // 运行中摘要滚动显示最新一条子工具（对齐 ZCode「正在执行 · <命令>」）
-  const latest = running ? item.children.findLast((child) => child.kind === 'tool') : undefined;
-  const latestTool = latest?.kind === 'tool' ? latest : undefined;
-  const summaryText = latestTool ? latestTool.summary : detail.join(' · ');
+      : parts;
+  const summaryNode = unifiedCompact ? (
+    <StepTallyInline stats={item.stats} t={t} />
+  ) : detail.length > 0 ? (
+    <span className="min-w-0 truncate">{detail.join(' · ')}</span>
+  ) : undefined;
   const head = (
     <div data-explore-head={explore ? '' : undefined}>
       <ToolSummaryRow
-        icon={explore ? Compass : item.terminal ? Terminal : Search}
+        icon={groupIcon}
         kind={kind}
-        separator
-        summary={summaryText ? <span className="min-w-0 truncate">{summaryText}</span> : undefined}
-        animate={running}
-        contentKey={latestTool ? `child:${latestTool.key}` : `${item.key}:done:${summaryText}`}
+        separator={!unifiedCompact}
+        summary={summaryNode}
+        animate={false}
         status={
           failedCount > 0 || notFoundCount > 0 ? (
-            <>
+            <span className="inline-flex shrink-0 items-center gap-1.5">
               {failedCount > 0 && (
-                <span className="shrink-0 whitespace-nowrap text-destructive">
+                <span className="shrink-0 whitespace-nowrap rounded-full bg-destructive/10 px-1.5 py-px text-[calc(11rem/14)] font-medium text-destructive tabular-nums">
                   {t('{{count}} failed', { count: failedCount })}
                 </span>
               )}
               {notFoundCount > 0 && (
-                <span className="shrink-0 whitespace-nowrap">
+                <span className="shrink-0 whitespace-nowrap rounded-full bg-secondary/80 px-1.5 py-px text-[calc(11rem/14)] text-muted-foreground tabular-nums">
                   {t('{{count}} not found', { count: notFoundCount })}
                 </span>
               )}
-            </>
+            </span>
           ) : undefined
         }
         running={running}
@@ -2477,7 +2608,7 @@ function ToolRow({ item }: { item: Extract<TimelineItem, { kind: 'tool' }> }) {
   );
   return (
     <div
-      className="group/tool"
+      className="group/tool min-w-0"
       data-tool-style={compact ? 'compact' : 'full'}
       data-tool-nested={item.nested ? '' : undefined}
     >
@@ -2801,7 +2932,7 @@ function MoveToBackgroundButton({ callId, waiting }: { callId: string; waiting: 
       type="button"
       disabled={pending}
       title={label}
-      className="flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-[calc(11rem/14)] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-60"
+      className="flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-1.5 text-[calc(11rem/14)] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-60"
       onClick={() => {
         setPending(true);
         void window.electronAPI.agent.backgroundTool(sessionId, callId).then(
