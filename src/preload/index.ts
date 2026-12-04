@@ -1,3 +1,4 @@
+import type { BrowserTarget, ExternalBrowserUiState } from '@shared/browser/target';
 import type {
   BtwAbortRequest,
   BtwDisposeRequest,
@@ -1376,6 +1377,19 @@ const electronAPI = {
       ipcRenderer.invoke(IPC_CHANNELS.BROWSER_SET_DEVTOOLS, tabId, open),
     setDesignMode: (tabId: string, enabled: boolean): Promise<BrowserTabState> =>
       ipcRenderer.invoke(IPC_CHANNELS.BROWSER_SET_DESIGN_MODE, tabId, enabled),
+    /** 用户自己浏览器里的扩展：状态、切换、连接变化。 */
+    externalState: (conversationId: string): Promise<ExternalBrowserUiState | null> =>
+      ipcRenderer.invoke(IPC_CHANNELS.BROWSER_EXTERNAL_STATE, conversationId),
+    setExternalTarget: (
+      conversationId: string,
+      target: BrowserTarget
+    ): Promise<ExternalBrowserUiState | null> =>
+      ipcRenderer.invoke(IPC_CHANNELS.BROWSER_EXTERNAL_SET_TARGET, conversationId, target),
+    onExternalChanged: (callback: (event: { connected: boolean }) => void): (() => void) => {
+      const listener = (_: unknown, event: { connected: boolean }) => callback(event);
+      ipcRenderer.on(IPC_CHANNELS.BROWSER_EXTERNAL_CHANGED, listener);
+      return () => ipcRenderer.removeListener(IPC_CHANNELS.BROWSER_EXTERNAL_CHANGED, listener);
+    },
     setDevToolsViewport: (
       tabId: string,
       conversationId: string,

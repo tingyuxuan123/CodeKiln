@@ -22,6 +22,7 @@ import {
 import { browserHost } from './services/browserHost';
 import { computerHost } from './services/computerHost';
 import { deviceHost } from './services/deviceHost';
+import { startExternalBrowserBridge, stopExternalBrowserBridge } from './services/externalBrowser';
 import { releaseLocalChatSlot, syncLocalChatFromSettings } from './services/llama/chat';
 import { disposeLlamaRuntime, llamaRuntimeActive } from './services/llama/runtime';
 import {
@@ -115,6 +116,8 @@ if (!gotTheLock) {
     });
 
     registerIpcHandlers();
+    // 用户自己浏览器的扩展通道：只绑 loopback，配对后才会被使用。
+    startExternalBrowserBridge();
     if (app.isPackaged) app.setAsDefaultProtocolClient('codekiln');
     pluginInstallInbox.start((url) => {
       void import('./ipc/window').then(({ openSettingsDeepLink }) =>
@@ -179,6 +182,7 @@ if (!gotTheLock) {
     stopPairGuest();
     browserQuitDrain ??= browserHost.dispose();
     computerHost.closeAll();
+    void stopExternalBrowserBridge();
   });
   // node-pty TSFN / llama AsyncWorker 在 FreeEnvironment 期间回调会 SIGABRT；
   // 两步必须共用一次 preventDefault，谁先 app.quit 都会拆掉另一边的环境。

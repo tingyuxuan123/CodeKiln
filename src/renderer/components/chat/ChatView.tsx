@@ -36,6 +36,7 @@ import { useSettingsStore } from '@/stores/settings';
 import { ApprovalBar } from './ApprovalBar';
 import { ApprovalModePicker } from './ApprovalModePicker';
 import { AskBar } from './AskBar';
+import { BrowserTargetToggle } from './BrowserTargetToggle';
 import { ChatSessionTimeline } from './ChatSessionTimeline';
 import { ChatWidthToggle } from './ChatWidthToggle';
 import { CollapsingToolbar } from './CollapsingToolbar';
@@ -626,6 +627,13 @@ export function ChatView({
                                 useSessionsStore.getState().setApprovalMode(chrome.id, mode)
                               }
                             />
+                          ),
+                        },
+                        {
+                          id: 'browser-target',
+                          rank: 4,
+                          render: (compact) => (
+                            <BrowserTargetToggle compact={compact} conversationId={chrome.id} />
                           ),
                         },
                       ]}

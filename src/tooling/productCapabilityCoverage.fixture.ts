@@ -738,6 +738,13 @@ export const IPC_PRODUCT_COVERAGE = {
   BROWSER_LIST_SEARCHABLE_TABS: excluded('Search Anything tab list; renderer UI only.'),
   BROWSER_CLOSE_TAB: excluded('Side panel browser tab close; renderer UI only.'),
   BROWSER_CLOSE_SESSION: excluded('Close all browser tabs when a conversation is deleted.'),
+  BROWSER_EXTERNAL_STATE: excluded(
+    'Per-session choice of built-in vs the user browser; renderer settings surface only.'
+  ),
+  BROWSER_EXTERNAL_SET_TARGET: excluded(
+    'Switching the browser target; only the user picks it, never a capability call.'
+  ),
+  BROWSER_EXTERNAL_CHANGED: excluded('User browser connection state push; renderer UI only.'),
   BROWSER_SET_DEVTOOLS: excluded('Side panel browser native DevTools toggle; renderer UI only.'),
   BROWSER_SET_DEVTOOLS_VIEWPORT: excluded(
     'Side panel browser DevTools overlay geometry; renderer UI only.'

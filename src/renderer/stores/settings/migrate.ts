@@ -313,7 +313,8 @@ function stripLegacyMemorySettings(state: Record<string, unknown>): Record<strin
     'voiceCorrectionRemoteModel',
     'voiceVocabulary',
     'voiceGeminiApiKey',
-  ]) delete migrated[key];
+  ])
+    delete migrated[key];
   const stripTool = (entry: Record<string, unknown>): Record<string, unknown> => {
     const disabled = entry.disabledBuiltinTools;
     return Array.isArray(disabled) && disabled.includes('memory')

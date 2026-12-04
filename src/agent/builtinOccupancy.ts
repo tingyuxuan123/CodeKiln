@@ -12,6 +12,7 @@ import { createSubmitPlanTool } from './planMode';
 import { createUnifiedSubagentTool } from './subagent';
 import { createTodoTool } from './todo';
 import { BrowserInvoker, createBrowserTools } from './tools/browser';
+import { createBrowserTargetTool } from './tools/browserTarget';
 import { createCodeSearchTool } from './tools/codeSearch';
 import { ComputerInvoker, createComputerTool } from './tools/computer';
 import { createWebTools } from './tools/web';
@@ -62,7 +63,11 @@ export function snapshotBuiltinOccupancyTools(input?: {
       fields(createSubmitPlanTool({ state: () => EMPTY_PLAN_STATE, submit: () => {} }, () => '')),
     ],
     ask_user: [fields(createAskTool(ask))],
-    browser: createBrowserTools(browser).map(fields),
+    browser: [
+      ...createBrowserTools(browser).map(fields),
+      // 占位：只取工具字段，执行路径由 supervisor 装配。
+      fields(createBrowserTargetTool(browser, async () => 'deny')),
+    ],
     web: createWebTools().map(fields),
     code_search: [
       fields(

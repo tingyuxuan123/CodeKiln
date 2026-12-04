@@ -18,6 +18,11 @@ extraResources:
     to: icon.ico
   - from: build/icon-win.png
     to: icon-win.png
+  # 装进用户浏览器的扩展：用户在自己浏览器里「加载已解压的扩展程序」指向它。
+  - from: resources/browser-extension
+    to: browser-extension
+    filter:
+      - '**/*'
   # 独立于 files matcher：Vite/原生 optional deps 必须完整放在 asar 外。
   - from: resources/design
     to: design

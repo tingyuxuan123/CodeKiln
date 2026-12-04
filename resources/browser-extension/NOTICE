@@ -1,0 +1,15 @@
+CodeKiln's browser extension (background.js) is derived from the browser
+extension of BaoCode (https://github.com/baocode-dev/baocode), which is
+licensed under the GNU General Public License, version 3.
+
+BaoCode's extension talks to its desktop app over a native messaging host.
+CodeKiln's copy replaces only that transport: it connects to a loopback
+WebSocket served by the CodeKiln desktop app and authenticates with a
+pairing token. The tab-group gate, the DevTools protocol pass-through and
+the browser API bridge are BaoCode's, unchanged apart from the group name
+and the strings naming the app.
+
+GPLv3 section 13 permits combining this work with a work licensed under
+AGPLv3; CodeKiln is AGPL-3.0-only, so the combined work is conveyed under
+AGPL-3.0-only. The GPLv3 text is in the repository root LICENSE of
+https://github.com/baocode-dev/baocode.
