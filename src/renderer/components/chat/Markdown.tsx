@@ -14,9 +14,11 @@ import { FolderOpen } from 'lucide-react';
 import type { Root } from 'mdast';
 import {
   createContext,
+  lazy,
   type MouseEvent,
   type ReactElement,
   type ReactNode,
+  Suspense,
   useContext,
   useMemo,
   useState,
@@ -49,6 +51,11 @@ import { CodeBlock } from './CodeBlock';
 import { CopyButton } from './CopyButton';
 import { highlightNode } from './highlightQuery';
 import { MermaidRenderer } from './MermaidRenderer';
+import { normalizeMathDelimiters, remarkMath } from './markdownMath';
+
+// KaTeX、其样式与字体随首个公式懒加载，不进每条回复的渲染路径
+const MathInlineLazy = lazy(() => import('./MathView').then((m) => ({ default: m.MathInline })));
+const MathBlockLazy = lazy(() => import('./MathView').then((m) => ({ default: m.MathBlock })));
 
 /**
  * 解析代码围栏的 info 串。除了纯语言名（```ts），agent 常输出
@@ -109,7 +116,7 @@ function remarkGithubAlerts() {
 const FILE_PATH_RE =
   /^(?:[\w.@-]+\/)+[\w.@-]+\.\w{1,8}(?::\d+(?:-\d+)?)?$|^[\w.-]+\.\w{1,8}:\d+(?:-\d+)?$/;
 
-const REMARK_PLUGINS = [remarkGfm, remarkGithubAlerts];
+const REMARK_PLUGINS = [remarkGfm, remarkGithubAlerts, remarkMath];
 
 /** 导出给 Files 面板 Markdown 预览复用（`filePreviewMarkdown.tsx`），聊天渲染路径不受影响 */
 export const MarkdownCtx = createContext<{
@@ -697,10 +704,19 @@ export const markdownComponents: Components = {
       </blockquote>
     );
   },
-  code: ({ children }) => {
+  code: ({ children, className }) => {
     const { t } = useI18n();
     const linkContext = useContext(MarkdownLinkContext);
     const value = typeof children === 'string' ? children : '';
+    // 行内公式（remarkMath 标记）：懒加载 KaTeX，加载期先显示源码
+    if (className?.includes('language-math')) {
+      const display = className.includes('language-math-display');
+      return (
+        <Suspense fallback={<code style={chatInlineCodeTypographyStyle}>{value}</code>}>
+          <MathInlineLazy tex={value} display={display} />
+        </Suspense>
+      );
+    }
     if (value && FILE_PATH_RE.test(value)) {
       const { path, line } = splitFileLineRef(value);
       const onClick = () => {
@@ -759,6 +775,13 @@ export const markdownComponents: Components = {
     const raw = textNode && 'value' in textNode ? String(textNode.value) : '';
     const source = raw.replace(/\n$/, '');
     const language = parseFenceLang(info);
+    if (language === 'math') {
+      return (
+        <Suspense fallback={<CodeBlock code={source} language={undefined} streaming={streaming} />}>
+          <MathBlockLazy tex={source} />
+        </Suspense>
+      );
+    }
     if (language?.toLowerCase() === 'mermaid') {
       return <MermaidRenderer code={source} streaming={streaming} />;
     }
@@ -834,9 +857,11 @@ function MarkdownView({
 }) {
   const linkContext = useContext(MarkdownLinkContext);
   const allowLocalMarkdownLinks = linkContext !== null;
+  // \(...\) / \[...\] 定界符归一；表格复制等按 offset 取原文的路径都用归一后的文本
+  const normalized = useMemo(() => normalizeMathDelimiters(text), [text]);
   const ctx = useMemo(
-    () => ({ text, streaming, searchQuery, activeNth, leafSlot }),
-    [text, streaming, searchQuery, activeNth, leafSlot]
+    () => ({ text: normalized, streaming, searchQuery, activeNth, leafSlot }),
+    [normalized, streaming, searchQuery, activeNth, leafSlot]
   );
   const urlTransform = useMemo(
     () => (value: string, key: string) => markdownUrlTransform(value, key, allowLocalMarkdownLinks),
@@ -854,7 +879,7 @@ function MarkdownView({
           components={leafSlot ? leafMarkdownComponents : markdownComponents}
           urlTransform={urlTransform}
         >
-          {text}
+          {normalized}
         </ReactMarkdown>
       </div>
     </MarkdownCtx.Provider>
