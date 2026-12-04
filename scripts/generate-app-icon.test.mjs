@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { promisify } from 'node:util';
 import {
   fitMark,
   generateIcons,
@@ -18,6 +20,44 @@ import {
 const rgb = (hex) => [1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16));
 const INK = rgb(PLATE_BG);
 const MARK = rgb(MARK_FG);
+
+function* icnsFrames(icns) {
+  assert.equal(icns.toString('ascii', 0, 4), 'icns');
+  assert.equal(icns.readUInt32BE(4), icns.length);
+  let offset = 8;
+  while (offset < icns.length) {
+    const type = icns.toString('ascii', offset, offset + 4);
+    const length = icns.readUInt32BE(offset + 4);
+    assert.ok(length > 8 && offset + length <= icns.length, type);
+    yield { type, payload: icns.subarray(offset + 8, offset + length) };
+    offset += length;
+  }
+  assert.equal(offset, icns.length);
+}
+
+// Independently decode four Apple ICNS PackBits planes, including repeated runs.
+function rgbaFromArgb(payload, size) {
+  assert.equal(payload.toString('ascii', 0, 4), 'ARGB');
+  const rgba = Buffer.alloc(size * size * 4);
+  let input = 4;
+  for (const channel of [3, 0, 1, 2]) {
+    let pixel = 0;
+    while (pixel < size * size) {
+      assert.ok(input < payload.length, 'short ARGB packet');
+      const header = payload[input++];
+      const repeated = header >= 128;
+      const count = repeated ? header - 125 : header + 1;
+      assert.ok(pixel + count <= size * size, 'packet overruns its ARGB plane');
+      assert.ok(input + (repeated ? 1 : count) <= payload.length, 'short ARGB payload');
+      for (let n = 0; n < count; n++) {
+        rgba[pixel++ * 4 + channel] = payload[input + (repeated ? 0 : n)];
+      }
+      input += repeated ? 1 : count;
+    }
+  }
+  assert.equal(input, payload.length);
+  return rgba;
+}
 
 // 墨迹包围盒 x y w h：C 加右侧那颗点的外接矩形。点的直径等于环厚 110，
 // 所以它比 C 的外轮廓向右多探出 56，盒子宽度由点决定。
@@ -232,19 +272,22 @@ test('generates the CodeKiln artwork for desktop, phone, Android and monochrome 
         );
       }
     }
-    const icns = await readFile(path.join(root, 'build/icon.icns'));
-    assert.equal(icns.toString('ascii', 0, 4), 'icns');
-    assert.equal(icns.readUInt32BE(4), icns.length);
-    let offset = 8;
-    const types = [];
-    while (offset < icns.length) {
-      types.push(icns.toString('ascii', offset, offset + 4));
-      const length = icns.readUInt32BE(offset + 4);
-      assert.ok((await sharp(icns.subarray(offset + 8, offset + length)).metadata()).width);
-      offset += length;
+    const frames = [...icnsFrames(await readFile(path.join(root, 'build/icon.icns')))];
+    assert.deepEqual(
+      frames.map(({ type }) => type),
+      ['ic04', 'ic05', 'ic07', 'ic08', 'ic09', 'ic10', 'ic11', 'ic12', 'ic13', 'ic14']
+    );
+    for (const [i, size] of [16, 32, 128, 256, 512, 1024, 32, 64, 256, 512].entries()) {
+      const { type, payload } = frames[i];
+      const actual =
+        i < 2 ? rgbaFromArgb(payload, size) : await sharp(payload).ensureAlpha().raw().toBuffer();
+      const reference = size === 1024 ? 'icon.png' : `icons/${size}x${size}.png`;
+      const expected = await sharp(path.join(root, 'build', reference))
+        .ensureAlpha()
+        .raw()
+        .toBuffer();
+      assert.ok(actual.equals(expected), `${type}: frame matches the ${size}px CodeKiln artwork`);
     }
-    assert.deepEqual(types, ['icp4', 'icp5', 'icp6', 'ic07', 'ic08', 'ic09', 'ic10']);
-    assert.equal(offset, icns.length);
     // 矢量源必须直接出矢量壳，不能再把 PNG 塞进 base64 冒充 SVG。
     for (const name of ['icon.svg', 'codekiln-mark.svg', 'trayTemplate.svg']) {
       const svg = await readFile(path.join(root, 'build', name), 'utf8');
@@ -254,6 +297,46 @@ test('generates the CodeKiln artwork for desktop, phone, Android and monochrome 
     const plateSvg = await readFile(path.join(root, 'build/icon.svg'), 'utf8');
     assert.ok(plateSvg.includes(PLATE_BG), 'plate keeps the brand navy');
     assert.ok(plateSvg.includes(MARK_FG), 'mark keeps the snow colour');
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('macOS decodes the CodeKiln plate and mark at native 1x and Retina icon sizes', {
+  skip: process.platform !== 'darwin',
+}, async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'codekiln-icon-native-'));
+  try {
+    await generateIcons(root);
+    const iconset = path.join(root, 'decoded.iconset');
+    await promisify(execFile)('/usr/bin/iconutil', [
+      '-c',
+      'iconset',
+      '-o',
+      iconset,
+      path.join(root, 'build/icon.icns'),
+    ]);
+    const sharp = loadSharp();
+    for (const [name, size] of [
+      ['icon_16x16.png', 16],
+      ['icon_32x32.png', 32],
+      ['icon_16x16@2x.png', 32],
+      ['icon_32x32@2x.png', 64],
+      ['icon_128x128.png', 128],
+    ]) {
+      const { data, info } = await sharp(path.join(iconset, name))
+        .ensureAlpha()
+        .raw()
+        .toBuffer({ resolveWithObject: true });
+      assert.equal(info.width, size, name);
+      assert.equal(info.height, size, name);
+      assert.ok(data[3] < 32, `${name}: rounded plate keeps a transparent corner`);
+      let snow = 0;
+      for (let i = 0; i < data.length; i += 4) {
+        if (data[i] > 200 && data[i + 1] > 200 && data[i + 2] > 200 && data[i + 3] > 230) snow++;
+      }
+      assert.ok(snow > (size * size) / 20, `${name}: native pixels contain the light C mark`);
+    }
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -306,13 +389,8 @@ test('desktop and installer icons keep the plate outline while UI and tray marks
     const icoOffset = ico.readUInt32LE(18);
     await assertPlate(ico.subarray(icoOffset), 'ICO 256px');
     const icns = await readFile(path.join(root, 'build/icon.icns'));
-    for (let offset = 8; offset < icns.length; ) {
-      const length = icns.readUInt32BE(offset + 4);
-      await assertPlate(
-        icns.subarray(offset + 8, offset + length),
-        icns.toString('ascii', offset, offset + 4)
-      );
-      offset += length;
+    for (const { type, payload } of icnsFrames(icns)) {
+      if (type !== 'ic04' && type !== 'ic05') await assertPlate(payload, type);
     }
     for (const file of ['build/brand-mark.png', 'build/trayTemplate.png']) {
       const { data, info } = await sharp(path.join(root, file))

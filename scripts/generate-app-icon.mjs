@@ -4,7 +4,7 @@
  * rendered straight from that path by sharp's SVG rasterizer, so no shipped asset is an
  * upscaled bitmap and the monochrome layers are the same path re-tinted. Uses the existing
  * sharp installation (including pnpm's unhoisted store); installs nothing.
- * ICNS uses native PNG chunks, so neither Pillow nor macOS iconutil is required.
+ * ICNS uses native ARGB and PNG chunks, so neither Pillow nor macOS iconutil is required.
  */
 import assert from 'node:assert/strict';
 import { readdirSync } from 'node:fs';
@@ -182,26 +182,48 @@ async function ico(sharp, pngs) {
   return Buffer.concat([directory, ...frames]);
 }
 
-function icns(pngs) {
-  // Apple ICNS PNG element types (macOS 10.7+); lengths include each 8-byte header.
-  const types = {
-    16: 'icp4',
-    32: 'icp5',
-    64: 'icp6',
-    128: 'ic07',
-    256: 'ic08',
-    512: 'ic09',
-    1024: 'ic10',
-  };
-  const chunks = Object.entries(types).map(([size, type]) => {
-    const png = pngs.get(Number(size));
-    assert.ok(png, `missing ${size}px frame for ${type}`);
-    const header = Buffer.alloc(8);
-    header.write(type, 0, 'ascii');
-    header.writeUInt32BE(png.length + 8, 4);
-    return Buffer.concat([header, png]);
-  });
-  const body = Buffer.concat(chunks);
+/** Desktop macOS reads ic04/ic05 as four PackBits planes in A,R,G,B order. */
+async function icnsArgb(sharp, png) {
+  const rgba = await sharp(png).ensureAlpha().raw().toBuffer();
+  const pixels = rgba.length / 4;
+  const chunks = [Buffer.from('ARGB')];
+  // Literal packets are valid PackBits; these small frames don't need a second RLE encoder.
+  for (const channel of [3, 0, 1, 2]) {
+    for (let first = 0; first < pixels; first += 128) {
+      const count = Math.min(128, pixels - first);
+      const packet = Buffer.alloc(count + 1);
+      packet[0] = count - 1;
+      for (let i = 0; i < count; i++) packet[i + 1] = rgba[(first + i) * 4 + channel];
+      chunks.push(packet);
+    }
+  }
+  return Buffer.concat(chunks);
+}
+
+function icnsChunk(type, payload) {
+  const header = Buffer.alloc(8);
+  header.write(type, 0, 'ascii');
+  header.writeUInt32BE(payload.length + header.length, 4);
+  return Buffer.concat([header, payload]);
+}
+
+async function icns(sharp, pngs) {
+  // Match iconutil: some native macOS readers misdecode PNG in icp4–icp6.
+  // Separate Retina entries preserve the logical size even when pixel sizes coincide.
+  const body = Buffer.concat([
+    icnsChunk('ic04', await icnsArgb(sharp, pngs.get(16))),
+    icnsChunk('ic05', await icnsArgb(sharp, pngs.get(32))),
+    ...[
+      ['ic07', 128],
+      ['ic08', 256],
+      ['ic09', 512],
+      ['ic10', 1024],
+      ['ic11', 32],
+      ['ic12', 64],
+      ['ic13', 256],
+      ['ic14', 512],
+    ].map(([type, size]) => icnsChunk(type, pngs.get(size))),
+  ]);
   const header = Buffer.alloc(8);
   header.write('icns', 0, 'ascii');
   header.writeUInt32BE(body.length + 8, 4);
@@ -265,7 +287,7 @@ export async function generateIcons(root = ROOT) {
   }
 
   await write('build/icon.ico', await ico(sharp, pngs));
-  await write('build/icon.icns', icns(pngs));
+  await write('build/icon.icns', await icns(sharp, pngs));
 
   // In-app phone UI keeps transparency; installed PWA icons below stay opaque.
   await write('packages/phone/public/icons/logo-192.png', await render(plateSvg(192, mark), 192));
@@ -350,6 +372,6 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const files = await generateIcons();
   for (const file of files) console.log(`wrote ${file}`);
   console.log(
-    `Verified ${files.length} CodeKiln assets from one vector path; ICNS generated with PNG chunks (no iconutil needed).`
+    `Verified ${files.length} CodeKiln assets from one vector path; ICNS generated with ARGB and PNG chunks (no iconutil needed).`
   );
 }

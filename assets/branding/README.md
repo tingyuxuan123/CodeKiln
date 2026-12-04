@@ -35,7 +35,8 @@ Two attributes drive the generator:
 |---|---|
 | `build/icon.png`, `build/icons/{16..512}x*.png` | plate + mark, each size rasterized natively at that size |
 | `build/icon.svg`, `build/codekiln-mark.svg` | the plate SVG itself — real vector, no embedded base64 bitmap |
-| `build/icon.icns`, `build/icon.ico` | ICNS/ZIP payloads assembled from the 16–1024 PNG frames |
+| `build/icon.icns` | native ARGB at 16/32 pt, PNG at larger and Retina sizes; macOS can misdecode PNG in `icp4`–`icp6` even when the embedded PNGs are valid |
+| `build/icon.ico` | PNG at 256 px and DIB + AND masks for smaller Windows Shell sizes |
 | `build/brand-mark.png` | the same plate at 128px, transparent corners kept for the in-app header |
 | `build/trayTemplate.png/.svg/@2x`, Android `codekiln_notification` | **all shapes flat black**, launchers and themes tint them |
 | `packages/phone/public/icons/logo-192.png` | transparent plate, for the in-app phone UI |
