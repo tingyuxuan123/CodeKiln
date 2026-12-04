@@ -524,17 +524,23 @@
   .t-fold-reveal { animation: none !important; }
 }
 
-/* ── Streaming text (30) — 流式新增的块级元素柔化落地 ────────── */
+/* ── Streaming text (30) — 流式尾块：文本逐词揭示，其余新块柔化落地 ────────── */
 @keyframes t-stream-in {
   from { opacity: 0; filter: blur(var(--stream-blur)); }
   to   { opacity: 1; filter: blur(0); }
 }
-.t-stream-live > * {
+/* 文本块（p/列表/标题/引用）由 .t-word-in 逐词揭示；代码、表格、图表等新块整体落地 */
+.t-stream-live [data-stream-tail] > *:not(p):not(ul):not(ol):not(h1):not(h2):not(h3):not(h4):not(h5):not(h6):not(blockquote) {
   animation: t-stream-in var(--stream-fade) var(--stream-ease);
+}
+/* 词级揭示：延迟由 streamWords 按出生错峰写入；both 让延迟期内保持隐藏 */
+.t-word-in {
+  animation: t-stream-in var(--stream-fade) var(--stream-ease) both;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .t-stream-live > * { animation: none !important; }
+  .t-stream-live [data-stream-tail] > *,
+  .t-word-in { animation: none !important; }
 }
 
 /* Adapted from Open Vetta image-gen/src/style.css (Apache-2.0).

@@ -16,11 +16,14 @@ import {
   createContext,
   lazy,
   type MouseEvent,
+  memo,
   type ReactElement,
   type ReactNode,
   Suspense,
   useContext,
+  useLayoutEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
 import ReactMarkdown, { type Components, defaultUrlTransform } from 'react-markdown';
@@ -51,7 +54,9 @@ import { CodeBlock } from './CodeBlock';
 import { CopyButton } from './CopyButton';
 import { highlightNode } from './highlightQuery';
 import { MermaidRenderer } from './MermaidRenderer';
+import { splitMarkdownChunks } from './markdownChunks';
 import { normalizeMathDelimiters, remarkMath } from './markdownMath';
+import { createWordReveal, initialWordRevealState } from './streamWords';
 
 // KaTeX、其样式与字体随首个公式懒加载，不进每条回复的渲染路径
 const MathInlineLazy = lazy(() => import('./MathView').then((m) => ({ default: m.MathInline })));
@@ -841,6 +846,88 @@ export const markdownComponents: Components = {
   hr: () => <hr className="my-3 border-border" />,
 };
 
+/**
+ * 流式增量渲染：长回复切成 settled 前缀块 + live 尾块，每次 token 到达只重解析尾块。
+ * 文本只增长时 settled 块原样复用（memo 挡住重渲染），DOM 与滚动高度保持稳定。
+ */
+function MarkdownStream({
+  text,
+  searchQuery,
+  activeNth,
+  urlTransform,
+}: {
+  text: string;
+  searchQuery: string;
+  activeNth: number;
+  urlTransform: (value: string, key: string) => string;
+}) {
+  const [split, setSplit] = useState(() => ({ input: text, ...splitMarkdownChunks(text) }));
+  let current = split;
+  if (split.input !== text) {
+    current = { input: text, ...splitMarkdownChunks(text, split) };
+    setSplit(current);
+  }
+  return (
+    <>
+      {current.chunks.map((chunk, i) => (
+        <MarkdownChunk
+          // biome-ignore lint/suspicious/noArrayIndexKey: 按位置是刻意的——尾块 settle 时留在原索引，其已渲染的块不重建
+          key={i}
+          text={chunk}
+          live={i === current.chunks.length - 1}
+          searchQuery={searchQuery}
+          activeNth={activeNth}
+          urlTransform={urlTransform}
+        />
+      ))}
+    </>
+  );
+}
+
+/**
+ * 一个 chunk。词级揭示插件常驻（settle 后也不摘除，避免整块 DOM 重建）：
+ * 新挂载的 chunk 以 shown=MAX 起步——已在场的文本不动画，只有其后到达的词逐词浮现；
+ * 提交后把 shown 同步为本轮词数，下一批新词从 0 重新错峰。
+ */
+const MarkdownChunk = memo(function MarkdownChunk({
+  text,
+  live,
+  searchQuery,
+  activeNth,
+  urlTransform,
+}: {
+  text: string;
+  live: boolean;
+  searchQuery: string;
+  activeNth: number;
+  urlTransform: (value: string, key: string) => string;
+}) {
+  const ctx = useMemo(
+    () => ({ text, streaming: live, searchQuery, activeNth, leafSlot: null }),
+    [text, live, searchQuery, activeNth]
+  );
+  const wordState = useRef(initialWordRevealState());
+  // rehype 插件是「返回 transformer 的工厂」；transformer 闭包持有该 chunk 的揭示状态
+  const rehypePlugins = useMemo(() => [() => createWordReveal(wordState.current)], []);
+  useLayoutEffect(() => {
+    wordState.current.shown = wordState.current.count;
+  });
+  return (
+    <MarkdownCtx.Provider value={ctx}>
+      <div className="markdown-chunk" data-stream-tail={live ? '' : undefined}>
+        <ReactMarkdown
+          remarkPlugins={REMARK_PLUGINS}
+          rehypePlugins={rehypePlugins}
+          components={markdownComponents}
+          urlTransform={urlTransform}
+        >
+          {text}
+        </ReactMarkdown>
+      </div>
+    </MarkdownCtx.Provider>
+  );
+});
+
 /** assistant 正文的 markdown 渲染，样式内联为 Tailwind（项目未引入 typography 插件） */
 function MarkdownView({
   text,
@@ -874,13 +961,22 @@ function MarkdownView({
         style={chatBodyTypographyStyle}
         className={streaming ? 't-stream-live' : undefined}
       >
-        <ReactMarkdown
-          remarkPlugins={REMARK_PLUGINS}
-          components={leafSlot ? leafMarkdownComponents : markdownComponents}
-          urlTransform={urlTransform}
-        >
-          {normalized}
-        </ReactMarkdown>
+        {streaming && !leafSlot ? (
+          <MarkdownStream
+            text={normalized}
+            searchQuery={searchQuery}
+            activeNth={activeNth}
+            urlTransform={urlTransform}
+          />
+        ) : (
+          <ReactMarkdown
+            remarkPlugins={REMARK_PLUGINS}
+            components={leafSlot ? leafMarkdownComponents : markdownComponents}
+            urlTransform={urlTransform}
+          >
+            {normalized}
+          </ReactMarkdown>
+        )}
       </div>
     </MarkdownCtx.Provider>
   );
