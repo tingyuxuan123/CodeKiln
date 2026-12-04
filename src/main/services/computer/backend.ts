@@ -8,8 +8,10 @@ import type {
   ComputerAppIdentity,
   ComputerCapabilities,
   ComputerDisplayInfo,
+  ComputerFileOpenReceipt,
   ComputerWindowInfo,
 } from '@shared/computer/types';
+import type { FileOpenRequest, FileOpenTarget } from './appLaunch';
 
 export interface PointerOptions {
   button?: string;
@@ -25,6 +27,12 @@ export interface PointerOptions {
 export interface InputGuard {
   /** current is a Main-only identity snapshot, allowing nested guards to share one lookup. */
   check(cleanup?: boolean, current?: TargetApp | null): Promise<void>;
+}
+
+export interface FileOpenContext {
+  signal: AbortSignal;
+  /** Revalidate both the prepared snapshot and app permission just before submitting. */
+  recheck(): Promise<void>;
 }
 
 /** Main-only: reuse the checked node; verify any fresh node used for coordinate fallback. */
@@ -124,6 +132,8 @@ export interface DesktopBackend {
   keyChord(target: string, keys: string[], opts?: PointerOptions): Promise<InputOutcome | void>;
   raise(windowId: string, guard?: InputGuard): Promise<void>;
   launchApp(name: string, opts?: { pane?: string }): Promise<void>;
+  prepareFileOpen?(request: FileOpenRequest): Promise<FileOpenTarget>;
+  openFile?(target: FileOpenTarget, context: FileOpenContext): Promise<ComputerFileOpenReceipt>;
   axSnapshot(target: string, opts?: { maxDepth?: number; all?: boolean }): Promise<AxTreeNode[]>;
   axQuery(
     target: string,

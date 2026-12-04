@@ -5,6 +5,7 @@ import { ComputerError } from '@shared/computer/errors';
 import { normalizeComputerParams } from '@shared/computer/params';
 import type {
   ComputerAllowedApp,
+  ComputerAppIdentity,
   ComputerCapabilities,
   ComputerRunResult,
 } from '@shared/computer/types';
@@ -325,6 +326,45 @@ export class ComputerHost {
         }
         return guard;
       };
+      const accessFileOpen = async (target: ComputerAppIdentity, requestSignal: AbortSignal) => {
+        const authorizer = this.authorizer;
+        if (!authorizer) {
+          throw new ComputerError(
+            'app-denied',
+            'App authorization is unavailable; file was not opened.'
+          );
+        }
+        const key = `app:${appIdentityKey(target)}`;
+        // The approval sheet and the restore can both change real focus. Do not show
+        // the sheet while another run holds the foreground for input.
+        const release = await this.leases.acquireScoped(
+          owner,
+          [key, FOREGROUND_LEASE],
+          requestSignal,
+          {
+            [key]: target.name,
+            [FOREGROUND_LEASE]: 'desktop focus',
+          }
+        );
+        try {
+          await authorizer.authorize(sessionId, target, requestSignal);
+        } catch (error) {
+          release();
+          throw error;
+        }
+        return {
+          check: () => {
+            if (requestSignal.aborted) throw abortedError(requestSignal);
+            if (!authorizer.isAuthorized(sessionId, target)) {
+              throw new ComputerError(
+                'app-denied',
+                'App authorization expired or was revoked; file was not opened.'
+              );
+            }
+          },
+          release,
+        };
+      };
       const feedback = this.feedback;
       try {
         return await runComputerGuest({
@@ -336,6 +376,7 @@ export class ComputerHost {
           session: guest,
           occupancy: lazyOccupancy,
           access,
+          accessFileOpen,
           ...(feedback
             ? {
                 feedback: {

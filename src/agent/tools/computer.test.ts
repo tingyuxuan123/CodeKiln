@@ -68,6 +68,14 @@ describe('ComputerInvoker', () => {
 });
 
 describe('createComputerTool', () => {
+  it.skipIf(process.platform !== 'darwin')('提示后台打开文档并区分提交与实际打开', () => {
+    const tool = createComputerTool(new ComputerInvoker(identity, vi.fn()));
+    const guidelines = tool.promptGuidelines?.join('\n') ?? '';
+    expect(guidelines).toContain('desktop.openFile');
+    expect(guidelines).toMatch(/verify.*document/i);
+    expect(guidelines).not.toContain("opens apps and Settings panes behind the user's front app");
+  });
+
   it('指引要求身份改变后重新观察，而不是宣称新快照作废全部旧 ref', () => {
     const tool = createComputerTool(new ComputerInvoker(identity, vi.fn()));
     const guidelines = tool.promptGuidelines?.join('\n') ?? '';

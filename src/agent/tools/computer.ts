@@ -144,7 +144,9 @@ const DARWIN_GUIDELINES = [
   'Background input targets a window: use win.click/type/press/scroll/drag, not desktop.click/type/press (those need { delivery: "foreground" }).',
   'If background input fails because the user is using the target app, wait() and retry later or ask; do not switch to foreground to force it.',
   'Clicking a button/checkbox/menu item at (x,y) presses it through accessibility when possible; the result reports via:"axPress" or "synthetic".',
-  "desktop.app() opens apps and Settings panes behind the user's front app. Once a window is open, reacquire it with desktop.window()/app() without pane instead of reopening; never raise() just to look — screenshots and AX work on covered windows.",
+  'To open a local document in a desktop app, use return await desktop.openFile(absolutePath, {bundleId}). It takes one .docx/.xlsx/.pptx/.pdf/.txt and the exact installed bundle ID (look up the app metadata rather than guessing). It requires a writable run and app approval. The app may briefly activate; no keyboard or pointer takeover is used.',
+  'openFile status:"submitted" only confirms the open request was submitted; verify the specific document from fresh window or AX state before reporting success. Respect focus:"yielded" and do not change focus. If unavailable, denied, cancelled or unconfirmed, report the limitation; do not retry blindly or fall back to shell open, open -g, or foreground input.',
+  'desktop.app() asks macOS not to activate the app or Settings pane, but the target can still take focus. Once a window is open, reacquire it with desktop.window()/app() without pane instead of reopening; never raise() just to look — screenshots and AX work on covered windows.',
 ];
 
 const WINDOWS_GUIDELINES = [

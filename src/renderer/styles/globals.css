@@ -267,7 +267,12 @@
     --workbench-corner-width: calc(var(--workbench-corner-inset) + 16px + 56rem / 14);
   }
 
-  /* 左侧导航收起时，预留 macOS 窗口按钮和两枚标题栏图标的位置。 */
+  /* 更新入口可见时，在 macOS 收起态为它和动作间距多留一格。 */
+  [data-workspace-layout='panes']:has([data-slot='title-bar'] [data-slot='update-rail']) {
+    --workbench-corner-width: calc(var(--workbench-corner-inset) + 24px + 84rem / 14);
+  }
+
+  /* 左侧导航收起时，为 macOS 窗口按钮和标题栏操作留位。 */
   [data-workbench-inline-title] {
     --workbench-header-start: var(--workbench-corner-width);
   }

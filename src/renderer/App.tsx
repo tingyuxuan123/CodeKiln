@@ -13,6 +13,7 @@ import { AppRail } from '@/components/app/AppRail';
 import { BackgroundLayer } from '@/components/app/BackgroundLayer';
 import { SidebarToggleIcon } from '@/components/app/NavIcons';
 import { TitleBar } from '@/components/app/TitleBar';
+import { UpdateRailItem } from '@/components/app/UpdateRailItem';
 import { requestOpenChatFind } from '@/components/chat/ChatFindBar';
 import { ChatView } from '@/components/chat/ChatView';
 import { composerDrafts } from '@/components/chat/composerDraft';
@@ -745,7 +746,7 @@ export default function App() {
             <span className="truncate font-medium text-sm">{t('Extensions')}</span>
           ) : undefined
         }
-        actions={splitWorkspace ? undefined : viewActions}
+        actions={splitWorkspace ? <UpdateRailItem placement="title-bar" /> : viewActions}
       />
       {/* 外壳：图标轨 + 侧栏铺在外壳底色上，工作区是浮在外壳里的一块圆角卡片
           （留缝、圆角与裁切见 globals.css 的 workbench-card 规则）。 */}

@@ -58,7 +58,7 @@ vi.mock('./computer/macPrivacySettings', () => ({
   openMacPrivacySettings: vi.fn(async () => {}),
 }));
 
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { appIdentityKey } from '@shared/computer/appIdentity';
@@ -661,5 +661,142 @@ describe('ComputerHost', () => {
     await expect(first).rejects.toThrow(/abort/);
     await expect(queued).rejects.toThrow(/abort|closed/);
     expect(backend.clicks).toHaveLength(0);
+  });
+});
+
+describe('ComputerHost 后台打开文件', () => {
+  const code = `return await desktop.openFile('/tmp/技术 汇总.docx',{bundleId:'test.viewer'});`;
+  const app = { bundleId: 'test.viewer', name: 'Viewer', path: '/Applications/Viewer.app' };
+  const receipt = { status: 'submitted', focus: 'unchanged' } as const;
+
+  function fixture(prompt: ConstructorParameters<typeof AppAuthorizer>[0]['prompt']) {
+    const dir = mkdtempSync(path.join(tmpdir(), 'enso-host-open-file-'));
+    const authorizer = new AppAuthorizer({ file: path.join(dir, 'apps.json'), prompt });
+    let target = { file: '/tmp/技术 汇总.docx', app, revision: 'document-app-v1' };
+    const backend = Object.assign(new FakeDesktopBackend(), {
+      prepareFileOpen: vi.fn(async () => target),
+      openFile: vi.fn(
+        async (_file: unknown, context: { recheck(): Promise<void>; signal: AbortSignal }) => {
+          await context.recheck();
+          delivered();
+          return receipt;
+        }
+      ),
+    });
+    const delivered = vi.fn();
+    const capabilities = backend.capabilities.bind(backend);
+    backend.capabilities = async () => ({ ...(await capabilities()), platform: 'darwin' });
+    const show = vi.fn();
+    const occupancy = new ComputerOccupancy({
+      show,
+      hide: () => {},
+      registerEsc: () => () => {},
+      hidSeconds: () => 5,
+      pollMs: 0,
+    });
+    const host = new ComputerHost(() => backend, occupancy, { authorizer });
+    return {
+      host,
+      backend,
+      delivered,
+      show,
+      change: (next: Partial<typeof target>) => {
+        target = { ...target, ...next };
+      },
+      close: () => {
+        host.closeAll();
+        rmSync(dir, { recursive: true, force: true });
+      },
+    };
+  }
+
+  it('在任何启动前为已经解析的应用请求授权；拒绝不会投递', async () => {
+    const prompt = vi.fn(async () => 'deny' as const);
+    const f = fixture(prompt);
+    try {
+      await expect(f.host.invoke('doc', 'run', { code })).rejects.toThrow(/not allowed/i);
+      expect(prompt).toHaveBeenCalledWith(app, expect.anything(), 'doc');
+      expect(f.backend.openFile).not.toHaveBeenCalled();
+      expect(f.show).not.toHaveBeenCalled();
+    } finally {
+      f.close();
+    }
+  });
+
+  it.each(['file', 'app'] as const)('批准期间 %s 换了身份，不投递', async (change) => {
+    const f = fixture(async () => {
+      f.change(
+        change === 'file'
+          ? { revision: 'replaced' }
+          : { app: { ...app, path: '/Other/Viewer.app' } }
+      );
+      return 'once';
+    });
+    try {
+      await expect(f.host.invoke('doc', 'run', { code })).rejects.toThrow(/changed/i);
+      expect(f.delivered).not.toHaveBeenCalled();
+    } finally {
+      f.close();
+    }
+  });
+
+  it('与前台输入互斥，前台结束后才弹审批及打开，且不创建接管横幅', async () => {
+    const prompt = vi.fn(async () => 'once' as const);
+    const f = fixture(prompt);
+    const writing = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    f.backend.typeText = async () => {
+      writing.resolve();
+      await release.promise;
+    };
+    try {
+      const foreground = f.host.invoke('foreground', 'run', {
+        code: `const w=await desktop.window('w1'); await w.type('test',{delivery:'foreground'});`,
+      });
+      await Promise.race([writing.promise, foreground]);
+      const opening = f.host.invoke('doc', 'run', { code });
+      void opening.catch(() => {});
+      await vi.waitFor(() => expect(f.backend.prepareFileOpen).toHaveBeenCalled());
+      expect(prompt).not.toHaveBeenCalledWith(app, expect.anything(), 'doc');
+      expect(f.delivered).not.toHaveBeenCalled();
+      release.resolve();
+      await foreground;
+      await expect(opening).resolves.toMatchObject({ returnValue: receipt });
+      expect(prompt).toHaveBeenCalledWith(app, expect.anything(), 'doc');
+      expect(f.delivered).toHaveBeenCalledTimes(1);
+      expect(f.show).toHaveBeenCalledTimes(1);
+    } finally {
+      release.resolve();
+      f.close();
+    }
+  });
+
+  it('取消后释放焦点短租约，其他会话仍能打开文档', async () => {
+    const f = fixture(async () => 'once');
+    const started = Promise.withResolvers<void>();
+    f.backend.openFile.mockImplementationOnce(async (_file, { recheck, signal }) => {
+      await recheck();
+      started.resolve();
+      if (!signal.aborted)
+        await new Promise<void>((resolve) =>
+          signal.addEventListener('abort', () => resolve(), { once: true })
+        );
+      signal.throwIfAborted();
+      return receipt;
+    });
+    const controller = new AbortController();
+    try {
+      const opening = f.host.invoke('doc', 'run', { code }, controller.signal);
+      await Promise.race([started.promise, opening]);
+      controller.abort();
+      await expect(opening).rejects.toThrow(/abort/i);
+      await expect(f.host.invoke('another', 'run', { code })).resolves.toMatchObject({
+        returnValue: receipt,
+      });
+      expect(f.show).not.toHaveBeenCalled();
+    } finally {
+      controller.abort();
+      f.close();
+    }
   });
 });

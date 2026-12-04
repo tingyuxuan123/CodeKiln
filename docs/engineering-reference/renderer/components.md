@@ -204,10 +204,11 @@ Code 侧栏底部固定一行：`NodeSwitcher` 占可伸缩区域，归档入口
 点击仍打开现有上下文检查器。设置 v19 仅将同序的旧默认升级为三项，其它自定义及全关保留。
 回归：`StatsLine.test.tsx`、`ContextMeter.test.tsx`、`statusLine.test.ts`、`migrate.test.ts`。
 
-`StatusBar` 改由图标轨承载，只在有本机运行 / 待处理会话或当前远程节点不可用时显示。
-沿用 `summarizeWorkbench` 的去重口径，远程模式下计数也明确标记属于本机；不能因侧栏
-折叠或切到画廊而丢失后台摘要。远程健康状态仍由节点入口展示。
-回归：`StatusBar.test.tsx`、`NodeSwitcher.test.tsx`、`App.gallery-layout.test.tsx`。
+`StatusBar` 仅由经典布局的图标轨承载，在有本机运行 / 待处理会话或当前远程节点不可用时显示。
+沿用 `summarizeWorkbench` 的去重口径，远程模式下计数也明确标记属于本机；经典布局下不能因侧栏
+折叠或切到画廊而丢失后台摘要。分栏布局不显示底部会话计数，远程健康状态仍由节点入口展示。
+分栏布局的 `UpdateRailItem` 挂在顶栏，不随侧栏折叠卸载；经典布局仍由图标轨承载。
+回归：`StatusBar.test.tsx`、`NodeSwitcher.test.tsx`、`UpdateRailItem.test.tsx`、`App.gallery-layout.test.tsx`。
 
 ## 插件管理入口分工
 

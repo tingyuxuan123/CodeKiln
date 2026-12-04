@@ -1,5 +1,7 @@
 import { execFile } from 'node:child_process';
+import { realpathSync } from 'node:fs';
 import type { AxTreeNode } from '@shared/computer/axTree';
+import { ComputerError } from '@shared/computer/errors';
 import type { ComputerAppIdentity, ComputerWindowInfo } from '@shared/computer/types';
 import { canonicalAppPath } from './appPath';
 import { AX_WORKER_TIMEOUT_MS } from './axWalkBudget';
@@ -19,6 +21,7 @@ import {
   splitMacChord,
 } from './macKey';
 import { withMacWindowFocus } from './macWindowFocus';
+import type { ForegroundProcess } from './openFocusGuard';
 import {
   SKY_CLICK_UNAVAILABLE,
   type SkyClickEventStep,
@@ -45,13 +48,17 @@ export interface MacosNative {
   skyAvailable(): boolean;
   /** 系统真前台进程 */
   frontPid(): number | undefined;
+  frontProcess(): ForegroundProcess | undefined;
+  /** Process serial number, not just a PID that may be reused. */
+  processInstance(pid: number): string | undefined;
   /** 合成激活：目标相信自己激活、该窗口为 key；不改变系统真前台 */
   activateWindow(pid: number, windowId: number): void;
   deactivateWindow(pid: number, windowId: number): void;
   /** 把系统真前台交给 pid，只带它的最前窗口 */
-  setFrontProcess(pid: number): boolean;
+  setFrontProcess(pid: number, expectedInstance?: string): boolean;
   /** pid 所属 app 的规范身份（realpath 后的 .app 与 bundle id） */
   appIdentity(pid: number): ComputerAppIdentity | null;
+  registeredDocumentApps(file: string): ComputerAppIdentity[];
   /** 当前输入源是否为输入法（拼音等会截获合成按键），而非纯键盘布局 */
   inputMethodActive(): boolean;
   /** 按配方投递一串带窗口身份的鼠标事件到 pid；中途失败会补发抬起 */
@@ -255,6 +262,22 @@ async function load(): Promise<MacosNative | null> {
     'void *',
     ['void *', 'void *', 'long', 'bool']
   );
+  const copyDocumentApps = (() => {
+    // Optional on this bridge: an unavailable Launch Services lookup must not break AX or clicks.
+    try {
+      const ls = koffi.load('/System/Library/Frameworks/CoreServices.framework/CoreServices');
+      const copy = ls.func('LSCopyApplicationURLsForURL', 'void *', ['void *', 'uint32']);
+      const urlPath = cf.func('CFURLGetFileSystemRepresentation', 'bool', [
+        'void *',
+        'bool',
+        'void *',
+        'long',
+      ]);
+      return { copy, urlPath };
+    } catch {
+      return undefined;
+    }
+  })();
   const CFBundleCreate = cf.func('CFBundleCreate', 'void *', ['void *', 'void *']);
   const CFBundleGetIdentifier = cf.func('CFBundleGetIdentifier', 'void *', ['void *']);
   const AXUIElementCreateApplication = ax.func('AXUIElementCreateApplication', 'void *', ['int']);
@@ -555,13 +578,14 @@ async function load(): Promise<MacosNative | null> {
     if (status !== 0) throw new Error(`${SKY_CLICK_UNAVAILABLE}: PSN ${status}`);
     return psn;
   };
-  const frontPid = (): number | undefined => {
+  const frontProcess = (): ForegroundProcess | undefined => {
     const psn = Buffer.alloc(8);
     const pidBuffer = Buffer.alloc(4);
     if (Number(GetFrontProcess(psn)) !== 0 || Number(GetProcessPID(psn, pidBuffer)) !== 0) return;
     const pid = pidBuffer.readInt32LE();
-    return pid > 0 ? pid : undefined;
+    return pid > 0 ? { pid, instance: psn.toString('hex') } : undefined;
   };
+  const frontPid = () => frontProcess()?.pid;
   const postRecord = (psn: Buffer, record: Uint8Array) => {
     if (!sky) throw new Error(SKY_CLICK_UNAVAILABLE);
     const status = Number(sky.postEventRecord(psn, Buffer.from(record)));
@@ -588,13 +612,7 @@ async function load(): Promise<MacosNative | null> {
     sky.setWindowLocation(event, input.windowX, input.windowY);
   };
   const readCfString = (ref: unknown): string => readString(ref);
-  const appIdentity = (pid: number): ComputerAppIdentity | null => {
-    const buf = Buffer.alloc(4096);
-    const length = Number(procPidPath(pid, buf, buf.length));
-    if (length <= 0) return null;
-    const executable = buf.toString('utf8', 0, length).split('\0')[0] ?? '';
-    const canonical = canonicalAppPath(executable);
-    if (!canonical) return null;
+  const identityForPath = (canonical: string): ComputerAppIdentity => {
     if (!/\.app$/iu.test(canonical)) {
       return { bundleId: '', name: canonical.split('/').pop() ?? canonical, path: canonical };
     }
@@ -621,6 +639,14 @@ async function load(): Promise<MacosNative | null> {
         .pop()
         ?.replace(/\.app$/iu, '') ?? canonical;
     return { bundleId, name, path: canonical };
+  };
+  const appIdentity = (pid: number): ComputerAppIdentity | null => {
+    const buf = Buffer.alloc(4096);
+    const length = Number(procPidPath(pid, buf, buf.length));
+    if (length <= 0) return null;
+    const executable = buf.toString('utf8', 0, length).split('\0')[0] ?? '';
+    const canonical = canonicalAppPath(executable);
+    return canonical ? identityForPath(canonical) : null;
   };
   const inputMethodActive = (): boolean => {
     const now = TISCopyCurrentKeyboardInputSource();
@@ -774,22 +800,66 @@ async function load(): Promise<MacosNative | null> {
     },
     skyAvailable: () => sky !== null,
     frontPid,
+    frontProcess,
+    processInstance(pid) {
+      try {
+        return psnFor(pid).toString('hex');
+      } catch {
+        return undefined;
+      }
+    },
     activateWindow(pid, windowId) {
       postActivation(pid, windowId, true);
     },
     deactivateWindow(pid, windowId) {
       postActivation(pid, windowId, false);
     },
-    setFrontProcess(pid) {
+    setFrontProcess(pid, expectedInstance) {
       try {
-        return (
-          Number(SetFrontProcessWithOptions(psnFor(pid), kSetFrontProcessFrontWindowOnly)) === 0
-        );
+        const process = psnFor(pid);
+        if (expectedInstance !== undefined && process.toString('hex') !== expectedInstance)
+          return false;
+        return Number(SetFrontProcessWithOptions(process, kSetFrontProcessFrontWindowOnly)) === 0;
       } catch {
         return false;
       }
     },
     appIdentity,
+    registeredDocumentApps(file) {
+      if (!copyDocumentApps) {
+        throw new ComputerError('unsupported', 'macOS document handler lookup is unavailable.');
+      }
+      const bytes = Buffer.from(file, 'utf8');
+      const url = CFURLCreateFromFileSystemRepresentation(null, bytes, bytes.length, false);
+      if (!url) return [];
+      try {
+        const kLSRolesViewerOrEditor = 6;
+        const apps = copyDocumentApps.copy(url, kLSRolesViewerOrEditor);
+        if (!apps) return [];
+        try {
+          const result: ComputerAppIdentity[] = [];
+          const buffer = Buffer.alloc(4096);
+          const count = Number(CFArrayGetCount(apps));
+          for (let index = 0; index < count; index++) {
+            const appUrl = CFArrayGetValueAtIndex(apps, index);
+            if (!appUrl || !copyDocumentApps.urlPath(appUrl, true, buffer, buffer.length)) continue;
+            const end = buffer.indexOf(0);
+            if (end <= 0) continue;
+            try {
+              const canonical = realpathSync(buffer.toString('utf8', 0, end));
+              if (/\.app$/iu.test(canonical)) result.push(identityForPath(canonical));
+            } catch {
+              // The registry may include a stale bundle URL.
+            }
+          }
+          return result;
+        } finally {
+          CFRelease(apps);
+        }
+      } finally {
+        CFRelease(url);
+      }
+    },
     inputMethodActive,
     async skyPointer(input) {
       if (!sky) throw new Error(SKY_CLICK_UNAVAILABLE);

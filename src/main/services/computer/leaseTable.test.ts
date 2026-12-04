@@ -76,4 +76,18 @@ describe('LeaseTable', () => {
     expect(table.holder('fg')).toBeUndefined();
     expect(table.holder('app:1')).toBeUndefined();
   });
+
+  it('短租约结束只释放新取得的 key，不释放同一 run 已持有的 key', async () => {
+    const table = new LeaseTable({ waitMs: 50 });
+    await table.acquire('a', ['app:1'], never);
+    const release = await table.acquireScoped('a', ['app:1', 'fg'], never);
+    expect(table.holder('fg')).toBe('a');
+    release();
+    expect(table.holder('fg')).toBeUndefined();
+    expect(table.holder('app:1')).toBe('a');
+    const second = await table.acquireScoped('a', ['fg'], never);
+    release();
+    expect(table.holder('fg')).toBe('a');
+    second();
+  });
 });

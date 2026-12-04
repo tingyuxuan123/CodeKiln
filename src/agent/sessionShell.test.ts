@@ -74,6 +74,17 @@ describe('createSessionCommandTool', () => {
     expect(tool.name).toBe('bash');
   });
 
+  it('仅本地 macOS 的命令工具提示后台文档打开不走 Bash', () => {
+    const darwin = { cwd: '/tmp', platform: 'darwin' as const };
+    expect(createSessionCommandTool(darwin).description).toContain('desktop.openFile');
+    expect(createSessionCommandTool({ ...darwin, remote: true }).description).not.toContain(
+      'desktop.openFile'
+    );
+    expect(createSessionCommandTool({ ...darwin, platform: 'linux' }).description).not.toContain(
+      'desktop.openFile'
+    );
+  });
+
   it('不传 platform 时按 process.platform 判断', () => {
     const tool = createSessionCommandTool({ cwd: '/tmp' });
     expect(tool.name).toBe(process.platform === 'win32' ? 'powershell' : 'bash');

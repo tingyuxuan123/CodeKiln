@@ -1,0 +1,281 @@
+// @vitest-environment happy-dom
+import { act, createElement, createRef } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { MessageTimeline, type MessageTimelineHandle } from './MessageTimeline';
+
+// Exercise the real component's follow lock, observers and animation loop. Only Virtuoso's
+// geometry is emulated: happy-dom does not lay out content or clamp native scroll positions.
+const harness = vi.hoisted(() => ({
+  height: 1000,
+  viewport: 400,
+  top: 600,
+  scroller: null as HTMLElement | null,
+  atBottomStateChange: null as ((value: boolean) => void) | null,
+  resizeCallbacks: new Set<() => void>(),
+  frames: new Map<number, FrameRequestCallback>(),
+  nextFrame: 1,
+  time: 0,
+}));
+
+vi.mock('@/i18n', () => ({
+  useI18n: () => ({ t: (key: string) => key, locale: 'en' as const }),
+}));
+vi.mock('@/stores/settings', () => ({
+  useSettingsStore: (select: (state: object) => unknown) =>
+    select({
+      autoCollapseTurns: false,
+      collapseCompletedActivity: false,
+      compactReadOnlyTools: false,
+    }),
+}));
+vi.mock('./NavRail', () => ({ NavRail: () => null }));
+vi.mock('./WelcomeSuggestions', () => ({ WelcomeSuggestions: () => null }));
+vi.mock('./TimelineRow', () => ({
+  isNestedRow: () => false,
+  ReplyHeader: () => null,
+  RetryTurnButton: () => null,
+  TimelineRow: () => null,
+}));
+vi.mock('react-virtuoso', async () => {
+  const { createElement, useCallback } = await import('react');
+  return {
+    Virtuoso: ({
+      scrollerRef,
+      atBottomStateChange,
+    }: {
+      scrollerRef: (node: HTMLElement | null) => void;
+      atBottomStateChange: (value: boolean) => void;
+    }) => {
+      harness.atBottomStateChange = atBottomStateChange;
+      const bind = useCallback(
+        (node: HTMLDivElement | null) => {
+          harness.scroller = node;
+          if (node) {
+            Object.defineProperties(node, {
+              scrollHeight: { configurable: true, get: () => harness.height },
+              clientHeight: { configurable: true, get: () => harness.viewport },
+              scrollTop: {
+                configurable: true,
+                get: () => harness.top,
+                set: (value: number) => {
+                  harness.top = Math.max(0, Math.min(value, harness.height - harness.viewport));
+                },
+              },
+            });
+          }
+          scrollerRef(node);
+        },
+        [scrollerRef]
+      );
+      return createElement(
+        'div',
+        { ref: bind },
+        createElement('div', { 'data-testid': 'virtuoso-item-list' })
+      );
+    },
+  };
+});
+
+let container: HTMLDivElement;
+let root: Root;
+let handle = createRef<MessageTimelineHandle>();
+
+function timeline(text = 'initial') {
+  return createElement(MessageTimeline, {
+    ref: handle,
+    items: [{ kind: 'user', key: 'u-1', text, images: [] }],
+    busy: true,
+    running: true,
+    emptyTitle: 'CodeKiln',
+  });
+}
+
+function bottomButton() {
+  return [...container.querySelectorAll('button')].find(
+    (button) => button.textContent === 'Scroll to bottom'
+  );
+}
+
+function scrollTo(top: number) {
+  harness.top = top;
+  harness.scroller?.dispatchEvent(new Event('scroll'));
+}
+
+async function growOutput() {
+  await act(async () => {
+    harness.height += 250;
+    for (const callback of harness.resizeCallbacks) callback();
+    harness.atBottomStateChange?.(false);
+    root.render(timeline('new streaming output'));
+  });
+}
+
+async function flushFrames() {
+  await act(async () => {
+    for (let frame = 0; harness.frames.size && frame < 100; frame += 1) {
+      const callbacks = [...harness.frames.values()];
+      harness.frames.clear();
+      harness.time += 16;
+      for (const callback of callbacks) callback(harness.time);
+    }
+  });
+  expect(harness.frames.size).toBe(0);
+}
+
+beforeEach(async () => {
+  Object.assign(harness, { height: 1000, viewport: 400, top: 600, nextFrame: 1, time: 0 });
+  harness.resizeCallbacks.clear();
+  harness.frames.clear();
+  handle = createRef<MessageTimelineHandle>();
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+    const id = harness.nextFrame++;
+    harness.frames.set(id, callback);
+    return id;
+  });
+  vi.stubGlobal('cancelAnimationFrame', (id: number) => harness.frames.delete(id));
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(private callback: () => void) {
+        harness.resizeCallbacks.add(callback);
+      }
+      observe() {}
+      disconnect() {
+        harness.resizeCallbacks.delete(this.callback);
+      }
+    }
+  );
+  container = document.createElement('div');
+  document.body.appendChild(container);
+  root = createRoot(container);
+  await act(async () => root.render(timeline()));
+  expect(handle.current?.isAtBottom()).toBe(true);
+  expect(bottomButton()).toBeUndefined();
+});
+
+afterEach(async () => {
+  await act(async () => root.unmount());
+  container.remove();
+  vi.unstubAllGlobals();
+});
+
+describe('MessageTimeline scroll following', () => {
+  it('keeps following when a layout shrink clamps scrollTop upward without user input', async () => {
+    await act(async () => {
+      // A folded tool/thinking block makes the browser clamp the old bottom from 600 to 300.
+      // Virtuoso was and still is physically at bottom, so it need not emit another true.
+      harness.height = 700;
+      scrollTo(300);
+    });
+    expect(handle.current?.isAtBottom()).toBe(true);
+    expect(bottomButton()).toBeUndefined();
+
+    await growOutput();
+    await flushFrames();
+    expect(harness.top).toBe(550);
+    expect(handle.current?.isAtBottom()).toBe(true);
+    expect(bottomButton()).toBeUndefined();
+  });
+
+  it('keeps following after a virtualizer position correction away from bottom', async () => {
+    await act(async () => scrollTo(500));
+    await growOutput();
+    await flushFrames();
+    expect(harness.top).toBe(850);
+    expect(bottomButton()).toBeUndefined();
+  });
+
+  it('follows ordinary growth and ignores transient not-at-bottom measurements', async () => {
+    await growOutput();
+    expect(handle.current?.isAtBottom()).toBe(true);
+    await flushFrames();
+    expect(harness.top).toBe(850);
+    expect(bottomButton()).toBeUndefined();
+  });
+
+  it.each([
+    ['upward wheel', () => new WheelEvent('wheel', { deltaY: -100 })],
+    ['touch', () => new Event('touchstart')],
+    ['scrollbar drag', () => new PointerEvent('pointerdown', { clientX: 995 })],
+    ['ArrowUp', () => new KeyboardEvent('keydown', { key: 'ArrowUp' })],
+    ['PageUp', () => new KeyboardEvent('keydown', { key: 'PageUp' })],
+    ['Home', () => new KeyboardEvent('keydown', { key: 'Home' })],
+    ['Shift+Space', () => new KeyboardEvent('keydown', { key: ' ', shiftKey: true })],
+  ])('yields to %s and resumes when the bottom button is clicked', async (_name, input) => {
+    vi.spyOn(harness.scroller!, 'getBoundingClientRect').mockReturnValue(
+      new DOMRect(0, 0, 1000, 400)
+    );
+    await act(async () => {
+      harness.scroller?.dispatchEvent(input());
+      scrollTo(500);
+    });
+    await growOutput();
+    await flushFrames();
+    expect(harness.top).toBe(500);
+    expect(handle.current?.isAtBottom()).toBe(false);
+    expect(bottomButton()).toBeDefined();
+
+    await act(async () => bottomButton()?.click());
+    await flushFrames();
+    expect(harness.top).toBe(850);
+    expect(handle.current?.isAtBottom()).toBe(true);
+    expect(bottomButton()).toBeUndefined();
+  });
+
+  it.each(['input', 'textarea', 'select', 'div'])('ignores editing keys inside %s', async (tag) => {
+    const editor = document.createElement(tag);
+    if (tag === 'div') editor.setAttribute('contenteditable', 'true');
+    harness.scroller?.appendChild(editor);
+    await act(async () => {
+      editor.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }));
+      scrollTo(500);
+    });
+    await growOutput();
+    await flushFrames();
+    expect(harness.top).toBe(850);
+    expect(bottomButton()).toBeUndefined();
+  });
+
+  it('yields to Shift+Space when a link inside the scroller has focus', async () => {
+    const link = document.createElement('a');
+    link.href = '#';
+    harness.scroller?.appendChild(link);
+    await act(async () => {
+      link.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', shiftKey: true, bubbles: true }));
+      scrollTo(500);
+    });
+    await growOutput();
+    await flushFrames();
+    expect(harness.top).toBe(500);
+    expect(bottomButton()).toBeDefined();
+  });
+
+  it('does not treat Shift+Space activating a button as a scroll request', async () => {
+    const button = document.createElement('button');
+    harness.scroller?.appendChild(button);
+    await act(async () => {
+      button.dispatchEvent(
+        new KeyboardEvent('keydown', { key: ' ', shiftKey: true, bubbles: true })
+      );
+      scrollTo(500);
+    });
+    await growOutput();
+    await flushFrames();
+    expect(harness.top).toBe(850);
+    expect(bottomButton()).toBeUndefined();
+  });
+
+  it('does not mistake a layout correction after a downward wheel for scrolling up', async () => {
+    await act(async () => {
+      harness.scroller?.dispatchEvent(new WheelEvent('wheel', { deltaY: 100 }));
+      harness.height = 700;
+      scrollTo(300);
+    });
+    await growOutput();
+    await flushFrames();
+    expect(harness.top).toBe(550);
+    expect(bottomButton()).toBeUndefined();
+  });
+});

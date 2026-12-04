@@ -15,7 +15,13 @@ import type {
   ComputerWindowInfo,
 } from '@shared/computer/types';
 import { clipboard, desktopCapturer, type NativeImage, screen, systemPreferences } from 'electron';
-import { backgroundOpenArgs } from './appLaunch';
+import {
+  backgroundFileOpenArgs,
+  backgroundOpenArgs,
+  type FileOpenRequest,
+  type FileOpenTarget,
+  resolveFileOpenTarget,
+} from './appLaunch';
 import { AxEnablementRegistry } from './axEnablement';
 import { withAxErrors } from './axErrors';
 import { axPressFallbackMessage, isAxPressUnsupported } from './axJob';
@@ -25,6 +31,7 @@ import type {
   CaptureBytes,
   ClickOutcome,
   DesktopBackend,
+  FileOpenContext,
   InputGuard,
   InputOutcome,
   PointerOptions,
@@ -40,6 +47,7 @@ import { FocusRegistry } from './focusSession';
 import { macClickCount, macModifierFlags } from './macKey';
 import { loadMacosNative, type MacosNative, type SkyPoint } from './macosNative';
 import { hidSecondsSinceLastEvent } from './occupancyHid';
+import { runFileOpenWithFocus } from './openFocusGuard';
 import { preflightScreenCaptureAccess } from './screenCaptureAccess';
 import {
   isSkyClickUnavailable,
@@ -921,5 +929,35 @@ export class MacosDesktopBackend implements DesktopBackend {
     await execFileAsync('/usr/bin/open', backgroundOpenArgs(name, opts), {
       timeout: 15_000,
     });
+  }
+
+  async prepareFileOpen(request: FileOpenRequest): Promise<FileOpenTarget> {
+    const native = await this.requireNative('input');
+    return resolveFileOpenTarget(request, (file) => native.registeredDocumentApps(file));
+  }
+
+  async openFile(target: FileOpenTarget, { recheck, signal }: FileOpenContext) {
+    const native = await this.requireNative('input');
+    const key = appIdentityKey(target.app);
+    const args = backgroundFileOpenArgs(target);
+    return runFileOpenWithFocus(
+      {
+        frontProcess: () => native.frontProcess(),
+        processInstance: (pid) => native.processInstance(pid),
+        isReceiver: (pid) => {
+          const app = native.appIdentity(pid);
+          return app !== null && appIdentityKey(app) === key;
+        },
+        setFront: (pid, instance) => native.setFrontProcess(pid, instance),
+        hidIdleSeconds: hidSecondsSinceLastEvent,
+      },
+      {
+        recheck,
+        signal,
+        dispatch: async (signal) => {
+          await execFileAsync('/usr/bin/open', args, { signal });
+        },
+      }
+    );
   }
 }

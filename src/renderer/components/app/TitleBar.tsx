@@ -115,7 +115,7 @@ export function TitleBar({
       {actions && (
         <div
           data-slot="title-bar-actions"
-          className="no-drag ml-auto flex items-center gap-1 pl-[8px]"
+          className="no-drag ml-auto flex items-center gap-1 pl-[8px] empty:pl-0"
         >
           {actions}
         </div>

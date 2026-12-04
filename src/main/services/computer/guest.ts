@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
+import { appIdentityKey } from '@shared/computer/appIdentity';
 import {
   type AxFingerprint,
   type AxTreeNode,
@@ -14,12 +15,17 @@ import {
   isDesktopWorkflowRead,
   normalizeDesktopWorkflow,
 } from '@shared/computer/desktopWorkflow';
-import { ReadOnlyError, StaleRefError } from '@shared/computer/errors';
+import { ComputerError, ReadOnlyError, StaleRefError } from '@shared/computer/errors';
 import { type CaptureFrame, mapScreenshotPoint, pixelFingerprint } from '@shared/computer/frame';
 import { COORDINATE_SAFE_MAX_HEIGHT, COORDINATE_SAFE_MAX_WIDTH } from '@shared/computer/params';
 import { isReadOnlyAllowed } from '@shared/computer/readOnly';
-import type { ComputerRunResult, ComputerScreenshot } from '@shared/computer/types';
+import type {
+  ComputerAppIdentity,
+  ComputerRunResult,
+  ComputerScreenshot,
+} from '@shared/computer/types';
 import { JSException, type JSValueHandle, QuickJS } from 'quickjs-wasi';
+import { parseFileOpenRequest } from './appLaunch';
 import { describeAxOutcome, describeAxWorkerExited } from './axStatus';
 import { AX_WORKER_EXITED } from './axWorkerClient';
 import type {
@@ -365,6 +371,7 @@ globalThis.desktop = {
   windows(filter) { return host('windows', typeof filter === 'string' ? {} : (filter || {})).then((xs) => (Array.isArray(xs) ? xs : []).filter(w => typeof filter !== 'string' || [w.id,w.app,w.title].some(v => String(v || '').toLowerCase().includes(filter.toLowerCase()))).map(win)); },
   async window(idOrFilter) { return win(await host('window', idOrFilter)); },
   async app(idOrFilter, opts) { return win(await host('app', { ...(typeof idOrFilter === 'string' ? { app: idOrFilter } : (idOrFilter || {})), ...(opts || {}) })); },
+  openFile(path, options) { return host('openFile', { path, options }); },
   async focusedWindow() { return win(await host('focusedWindow', {})); },
   async focused(window) { return window === undefined ? win(await host('focusedWindow', {})) : host('desktop.workflow', {method:'focused', args:[window]}); },
   displays() { return host('displays', {}); },
@@ -460,6 +467,10 @@ export async function runComputerGuest(input: {
     signal: AbortSignal;
     // biome-ignore lint/suspicious/noConfusingVoidType: tests may only observe access
   }) => Promise<InputGuard | void>;
+  accessFileOpen?: (
+    app: ComputerAppIdentity,
+    signal: AbortSignal
+  ) => Promise<{ check(): void; release(): void }>;
   /** 等授权/等锁可不计入预算的累计上限；须小于 worker 侧超出预算的余量 */
   accessGraceMs?: number;
   /** 后台指针动作的可视反馈（虚拟指针），不影响投递 */
@@ -884,6 +895,54 @@ export async function runComputerGuest(input: {
             await abortableDelay(200, signal, sleep);
           }
           throw new Error(`app '${name}' did not open a window`);
+        }
+        case 'openFile': {
+          const { prepareFileOpen, openFile } = backend;
+          const { accessFileOpen } = input;
+          if (capabilities.platform !== 'darwin' || !prepareFileOpen || !openFile) {
+            throw new ComputerError('unsupported', 'desktop.openFile is macOS only.');
+          }
+          if (!accessFileOpen) {
+            throw new ComputerError(
+              'app-denied',
+              'App authorization is unavailable; file was not opened.'
+            );
+          }
+          const request = parseFileOpenRequest(raw);
+          const prepare = () => prepareFileOpen.call(backend, request);
+          const target = await prepare();
+          const access = await (async () => {
+            pauseBudget();
+            try {
+              return await accessFileOpen(target.app, signal);
+            } finally {
+              resumeBudget();
+            }
+          })();
+          try {
+            access.check();
+            return await openFile.call(backend, target, {
+              signal,
+              recheck: async () => {
+                access.check();
+                const current = await prepare().catch(() => null);
+                access.check();
+                if (
+                  !current ||
+                  current.file !== target.file ||
+                  current.revision !== target.revision ||
+                  appIdentityKey(current.app) !== appIdentityKey(target.app)
+                ) {
+                  throw new ComputerError(
+                    'target-changed',
+                    'The document or receiving app changed; no open request was sent.'
+                  );
+                }
+              },
+            });
+          } finally {
+            access.release();
+          }
         }
         case 'screenshot': {
           const target = typeof args.target === 'string' ? args.target : 'desktop';

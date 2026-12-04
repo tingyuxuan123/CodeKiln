@@ -25,6 +25,32 @@ async function run(code: string, opts: { readOnly?: boolean; backend?: FakeDeskt
 }
 
 describe('runComputerGuest', () => {
+  it.each([
+    { platform: 'darwin', readOnly: true, error: /read-only/ },
+    { platform: 'win32', readOnly: false, error: /macOS only|unsupported/i },
+  ])(
+    'openFile 在 $platform / readOnly=$readOnly 不查询接收方或投递',
+    async ({ platform, readOnly, error }) => {
+      const backend = new FakeDesktopBackend();
+      const caps = await backend.capabilities();
+      const prepareFileOpen = vi.fn();
+      const openFile = vi.fn();
+      Object.assign(backend, {
+        capabilities: async () => ({ ...caps, platform }),
+        prepareFileOpen,
+        openFile,
+      });
+      await expect(
+        run(`await desktop.openFile('/tmp/技术 汇总.docx', {bundleId:'test.viewer'})`, {
+          backend,
+          readOnly,
+        })
+      ).rejects.toThrow(error);
+      expect(prepareFileOpen).not.toHaveBeenCalled();
+      expect(openFile).not.toHaveBeenCalled();
+    }
+  );
+
   it('物理监控可能在第一次前台投递前创建，提前取消也必须关闭它', async () => {
     const endRun = vi.fn(async () => {});
     const backend = Object.assign(new FakeDesktopBackend(), {

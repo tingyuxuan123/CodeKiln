@@ -96,17 +96,20 @@ vi.mock('@/components/app/TitleBar', () => ({
   TitleBar: ({
     alignTrafficLights,
     leading,
+    actions,
   }: {
     alignTrafficLights?: boolean;
     leading?: React.ReactNode;
+    actions?: React.ReactNode;
   }) => (
     <div data-slot="title-bar" data-align-traffic-lights={alignTrafficLights ? '' : undefined}>
       {leading}
+      {actions}
     </div>
   ),
 }));
 vi.mock('@/components/app/BackgroundLayer', () => ({ BackgroundLayer: () => null }));
-vi.mock('@/components/app/UpdateRailItem', () => ({ UpdateRailItem: () => null }));
+vi.mock('@/components/app/UpdateRailItem', () => ({ UpdateRailItem: shell.mark('update-rail') }));
 vi.mock('@/components/extensions/ExtensionsPage', () => ({
   ExtensionsPage: shell.mark('extensions-page'),
 }));
@@ -293,7 +296,24 @@ it('分栏模式收起导航时不显示图标轨，可从左上角重新展开'
   expect(sidebar?.querySelector('[data-slot="workspace-links"]')).not.toBeNull();
 });
 
+it('分栏布局把更新入口放在标题栏，折叠侧栏时保留同一个入口', async () => {
+  useSettingsStore.setState({ workspaceLayout: 'panes' });
+  await mountApp();
+  const titleBar = container.querySelector('[data-slot="title-bar"]');
+  const update = titleBar?.querySelector('[data-slot="update-rail"]');
+  expect(update).not.toBeNull();
+  expect(container.querySelectorAll('[data-slot="update-rail"]')).toHaveLength(1);
+  expect(container.querySelector('[data-slot="status-bar"]')).toBeNull();
+
+  await act(() => titleBar?.querySelector<HTMLButtonElement>('button[aria-pressed]')?.click());
+  expect(titleBar?.querySelector('[data-slot="update-rail"]')).toBe(update);
+});
+
 it('经典布局保留独立标题栏，不把会话页签条当作窗口标题栏', async () => {
   await mountApp();
   expect(container.querySelector('[data-slot="chat-view"][data-window-drag-region]')).toBeNull();
+  expect(
+    container.querySelector('[data-slot="app-rail"] [data-slot="update-rail"]')
+  ).not.toBeNull();
+  expect(container.querySelectorAll('[data-slot="update-rail"]')).toHaveLength(1);
 });

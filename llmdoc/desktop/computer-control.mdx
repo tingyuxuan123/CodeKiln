@@ -1,0 +1,33 @@
+---
+description: macOS Computer 的 desktop.openFile：Launch Services 文档接收应用授权与投递复核、审批前台租约、PID 复用防护，以及 open -g 后的焦点与回执语义。
+kind: architecture
+code:
+  paths:
+    - src/agent/sessionShell.ts
+    - src/agent/tools/computer.ts
+    - src/main/ipc/agent.ts
+    - src/main/services/computerHost.ts
+    - src/main/services/computer/appApprovalPrompt.ts
+    - src/main/services/computer/appAuthorization.ts
+    - src/main/services/computer/appLaunch.ts
+    - src/main/services/computer/backend.ts
+    - src/main/services/computer/guest.ts
+    - src/main/services/computer/leaseTable.ts
+    - src/main/services/computer/macos.ts
+    - src/main/services/computer/macosNative.ts
+    - src/main/services/computer/occupancyHid.ts
+    - src/main/services/computer/openFocusGuard.ts
+    - src/shared/computer/appIdentity.ts
+    - src/shared/computer/readOnly.ts
+    - src/shared/computer/types.ts
+---
+
+# macOS Computer：后台打开本地文档
+
+- **沿用本地根会话的可写 Computer run。** 显式调用一次 `desktop.openFile(absolutePath, { bundleId })`，把一个文档交给一个指定应用，不接管真实键鼠。`open -g` 只请求不激活；应用仍可自行切到前台。`desktop.app()` 保留原有应用／设置面板启动路径，不套用文档保护。Bash 只提示改走 Computer，不做命令拦截；不可用、拒绝、取消或结果不明时，不盲重试，也不改用 shell、AppleScript 或前台输入，说明限制或请用户手动打开。
+- **Main 授权的是实际接收应用。** 只接收允许类型的现有本地非可执行文档。Main 规范化文件路径，由 Launch Services 在该文档的注册处理器中按精确 bundle ID 找到唯一安装；不让系统选默认应用，也不接受调用方指定应用路径。应用授权绑定 bundle ID 与规范 `.app` 路径；投递前复核文档、接收应用和授权，发现变化就不发送。
+- **审批也属于前台事务。** 应用授权弹窗可能将 CodeKiln 主窗口带到前台，因此先取得接收应用与前台短租约，再弹窗。短租约与真实前台输入互斥，覆盖审批、投递和有限的焦点观察，退出时只释放本动作新取的锁。审批之后、投递之前，在用户空闲时才取得原前台快照；不要恢复到审批之前的前台。无法可靠观察前台或物理输入时不投递。
+- **PID 不是进程实例。** 在同一次原生前台观察中，用进程序列号（PSN）解析其 PID，不把独立的查询拼成快照。只有在有限窗口内观察到获准的接收应用切到前台，且复核两边的进程实例后，才至多尝试一次恢复；读回原实例才能报已恢复。出现物理输入、无关应用切换、取消或身份不确定时不恢复。
+- **投递、文档可见性和焦点是三回事。** `status: "submitted"` 不证明文档已打开，`"unknown"` 也不证明请求没送达。用新鲜的窗口或 AX 状态确认是该文档再报告成功。焦点回执仅描述有限观察窗口；`focus: "yielded"` 后不要再切焦点。
+
+事务与恢复边界见 `src/main/services/computerHost.ts`（`accessFileOpen`）与 `src/main/services/computer/openFocusGuard.ts`（`runFileOpenWithFocus`）。

@@ -14,8 +14,8 @@ function abortError(signal: AbortSignal): Error {
 }
 
 /**
- * 桌面租约：key 为 `app:<pid>`（后台目标）或 `fg`（真实键鼠只有一套）。
- * 同 key 串行、不同 key 并行；owner 是一次 run，run 结束统一释放。
+ * 桌面租约：同 app 身份串行；`fg` 保护真实前台输入及可能恢复系统焦点的动作。
+ * owner 是一次 run；短租约只释放这次新增的 key，其余由 run 结束统一释放。
  */
 export class LeaseTable {
   private readonly held = new Map<string, Held>();
@@ -37,8 +37,21 @@ export class LeaseTable {
     signal: AbortSignal,
     labels: Record<string, string> = {}
   ): Promise<void> {
+    await this.acquireScoped(owner, keys, signal, labels);
+  }
+
+  async acquireScoped(
+    owner: string,
+    keys: readonly string[],
+    signal: AbortSignal,
+    labels: Record<string, string> = {}
+  ): Promise<() => void> {
     const fresh: string[] = [];
+    const release = () => {
+      for (const key of fresh.splice(0)) this.releaseKey(key, owner);
+    };
     try {
+      if (signal.aborted) throw abortError(signal);
       // 固定顺序申请，减少两个多 key 申请互相卡住
       for (const key of [...new Set(keys)].sort()) {
         if (this.held.get(key)?.owner === owner) continue;
@@ -46,9 +59,10 @@ export class LeaseTable {
         fresh.push(key);
       }
     } catch (error) {
-      for (const key of fresh) this.releaseKey(key, owner);
+      release();
       throw error;
     }
+    return release;
   }
 
   private deadlocked(owner: string, key: string): boolean {

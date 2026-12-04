@@ -46,11 +46,11 @@ function ProgressRing({ percent }: { percent: number }) {
 }
 
 /**
- * 图标轨上的更新入口（主窗口）：下载中在按钮上画一圈进度，不再用顶部整条横幅撑开工作区。
+ * 主窗口的更新入口：下载中在按钮上画一圈进度，不再用横幅撑开工作区。
  * 点开是同一套动作——更新日志、手动下载、重启以更新、关闭——日志仅来自当前订阅；
  * 关闭自动更新后仍可手动下载。状态见 `useUpdateStatus`。
  */
-export function UpdateRailItem() {
+export function UpdateRailItem({ placement = 'rail' }: { placement?: 'rail' | 'title-bar' }) {
   const { t } = useI18n();
   const autoUpdate = useSettingsStore((state) => state.autoUpdate);
   const { status, notes, download, downloadPending, canShowNotes, showNotes, closeNotes } =
@@ -92,6 +92,7 @@ export function UpdateRailItem() {
           title={label}
           className={cn(
             RAIL_BUTTON,
+            placement === 'title-bar' && 'size-[calc(28rem/14)]',
             isError ? 'text-destructive' : isDownloading ? 'text-foreground' : 'text-brand'
           )}
         >
@@ -105,7 +106,7 @@ export function UpdateRailItem() {
           {isDownloading && <ProgressRing percent={percent} />}
         </PopoverTrigger>
         <PopoverPopup
-          side="right"
+          side={placement === 'title-bar' ? 'bottom' : 'right'}
           align="end"
           className="w-[300px] shadow-float [&_[data-slot=popover-viewport]]:p-3"
         >

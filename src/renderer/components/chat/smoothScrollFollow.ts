@@ -36,7 +36,7 @@ export function nextSmoothScrollTop(
   return { next, done: false };
 }
 
-/** True only when scrollTop genuinely moved upward (user scrolled away), never on scrollHeight growth. */
+/** Detects an upward position delta, not user intent: layout corrections can also move scrollTop up. */
 export function isUserScrollUp(prevScrollTop: number, nextScrollTop: number): boolean {
   return nextScrollTop < prevScrollTop - USER_SCROLL_UP_TOLERANCE_PX;
 }

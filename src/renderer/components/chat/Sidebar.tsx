@@ -53,8 +53,6 @@ import type * as React from 'react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ExtensionsIcon } from '@/components/app/NavIcons';
-import { StatusBar } from '@/components/app/StatusBar';
-import { UpdateRailItem } from '@/components/app/UpdateRailItem';
 import { AddProjectDialog, type AddProjectResult } from '@/components/chat/AddProjectDialog';
 import { ConfirmDialog } from '@/components/chat/ConfirmDialog';
 import { ConversationStatusIndicator } from '@/components/chat/ConversationStatusIndicator';
@@ -1534,12 +1532,6 @@ export function Sidebar({
         </div>
 
         {/* 底部：当前节点（本机 / 远程）+ 归档入口 */}
-        {navigationFooter && (
-          <div className="flex shrink-0 items-center justify-end gap-1 px-3 pb-1 empty:hidden">
-            <UpdateRailItem />
-            <StatusBar className="flex-row" />
-          </div>
-        )}
         <div
           data-slot="sidebar-footer"
           className={cn(

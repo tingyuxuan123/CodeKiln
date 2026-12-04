@@ -53,6 +53,13 @@ export interface ComputerRunResult {
   capabilities: ComputerCapabilities;
 }
 
+export interface ComputerFileOpenReceipt {
+  /** Launch Services accepting the request is not proof that the document opened. */
+  status: 'submitted' | 'unknown';
+  /** Only describes observations made during the bounded open action. */
+  focus: 'unchanged' | 'restored' | 'yielded' | 'unconfirmed';
+}
+
 /** 被控 app 的规范身份：Main 从 pid 推导，不接受 guest/renderer 传入的路径 */
 export interface ComputerAppIdentity {
   bundleId: string;

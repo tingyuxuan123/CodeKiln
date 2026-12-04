@@ -559,6 +559,27 @@ export function MessageTimeline({
         const rect = next.getBoundingClientRect();
         if (event.clientX >= rect.right - 18) yieldToUser();
       };
+      const onKeyDown = (event: KeyboardEvent) => {
+        if (
+          event.defaultPrevented ||
+          !(event.target instanceof HTMLElement) ||
+          event.target.closest(
+            'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"]'
+          )
+        ) {
+          return;
+        }
+        if (
+          event.key === 'ArrowUp' ||
+          event.key === 'PageUp' ||
+          event.key === 'Home' ||
+          (event.key === ' ' &&
+            event.shiftKey &&
+            !event.target.closest('button, [role="button"], summary'))
+        ) {
+          yieldToUser();
+        }
+      };
       const onScroll = () => {
         if (glidingWriteRef.current) {
           glidingWriteRef.current = false;
@@ -571,9 +592,9 @@ export function MessageTimeline({
           return;
         }
         const current = next.scrollTop;
-        if (isUserScrollUp(lastScrollTopRef.current, current)) {
-          stopGlide();
-          followingRef.current = false;
+        // 折叠、动态测高也会让浏览器向上修正 scrollTop（甚至触发 trusted scroll）。
+        // 位置回退本身不代表用户上滑；只有输入监听已让权时才落「离底」状态。
+        if (!followingRef.current && isUserScrollUp(lastScrollTopRef.current, current)) {
           if (atBottomRef.current) {
             atBottomRef.current = false;
             setAtBottom(false);
@@ -591,6 +612,7 @@ export function MessageTimeline({
       next.addEventListener('wheel', onWheel, { passive: true });
       next.addEventListener('touchstart', onTouchStart, { passive: true });
       next.addEventListener('pointerdown', onPointerDown, { passive: true });
+      next.addEventListener('keydown', onKeyDown);
       next.addEventListener('scroll', onScroll, { passive: true });
 
       let resizeObserver: ResizeObserver | null = null;
@@ -622,6 +644,7 @@ export function MessageTimeline({
         next.removeEventListener('wheel', onWheel);
         next.removeEventListener('touchstart', onTouchStart);
         next.removeEventListener('pointerdown', onPointerDown);
+        next.removeEventListener('keydown', onKeyDown);
         next.removeEventListener('scroll', onScroll);
         resizeObserver?.disconnect();
       };
