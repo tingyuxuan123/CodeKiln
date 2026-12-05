@@ -1,0 +1,185 @@
+{
+	"version": 1,
+	"type": "vetta-design",
+	"canvas": {
+		"zoom": 0.49890343775696716,
+		"x": -986.2336255565733,
+		"y": 172.64793252690106
+	},
+	"frames": [
+		{
+			"id": "computers-dark",
+			"file": "frames/computers-dark.tsx",
+			"x": 0,
+			"y": 0,
+			"width": 390,
+			"height": 844,
+			"title": "我的电脑 · 黑色",
+			"meta": {
+				"width": 390,
+				"height": 844,
+				"title": "我的电脑 · 黑色"
+			}
+		},
+		{
+			"id": "computers",
+			"file": "frames/computers.tsx",
+			"x": 470,
+			"y": 0,
+			"width": 390,
+			"height": 844,
+			"title": "我的电脑",
+			"meta": {
+				"width": 390,
+				"height": 844,
+				"title": "我的电脑"
+			}
+		},
+		{
+			"id": "conversation-dark",
+			"file": "frames/conversation-dark.tsx",
+			"x": 940,
+			"y": 0,
+			"width": 390,
+			"height": 844,
+			"title": "会话详情 · 黑色",
+			"meta": {
+				"width": 390,
+				"height": 844,
+				"title": "会话详情 · 黑色"
+			}
+		},
+		{
+			"id": "conversation",
+			"file": "frames/conversation.tsx",
+			"x": 1410,
+			"y": 0,
+			"width": 390,
+			"height": 844,
+			"title": "会话详情",
+			"meta": {
+				"width": 390,
+				"height": 844,
+				"title": "会话详情"
+			}
+		},
+		{
+			"id": "index-dark",
+			"file": "frames/index-dark.tsx",
+			"x": 1880,
+			"y": 0,
+			"width": 390,
+			"height": 844,
+			"title": "收件箱 · 黑色",
+			"meta": {
+				"width": 390,
+				"height": 844,
+				"title": "收件箱 · 黑色"
+			}
+		},
+		{
+			"id": "index",
+			"file": "frames/index.tsx",
+			"x": 2350,
+			"y": 0,
+			"width": 390,
+			"height": 844,
+			"title": "收件箱",
+			"meta": {
+				"width": 390,
+				"height": 844,
+				"title": "收件箱"
+			}
+		},
+		{
+			"id": "new-dark",
+			"file": "frames/new-dark.tsx",
+			"x": 2820,
+			"y": 0,
+			"width": 390,
+			"height": 844,
+			"title": "新建任务 · 黑色",
+			"meta": {
+				"width": 390,
+				"height": 844,
+				"title": "新建任务 · 黑色"
+			}
+		},
+		{
+			"id": "new",
+			"file": "frames/new.tsx",
+			"x": 3290,
+			"y": 0,
+			"width": 390,
+			"height": 844,
+			"title": "新建任务",
+			"meta": {
+				"width": 390,
+				"height": 844,
+				"title": "新建任务"
+			}
+		},
+		{
+			"id": "pairing-dark",
+			"file": "frames/pairing-dark.tsx",
+			"x": 3760,
+			"y": 0,
+			"width": 390,
+			"height": 844,
+			"title": "配对 · 黑色",
+			"meta": {
+				"width": 390,
+				"height": 844,
+				"title": "配对 · 黑色"
+			}
+		},
+		{
+			"id": "pairing",
+			"file": "frames/pairing.tsx",
+			"x": 4230,
+			"y": 0,
+			"width": 390,
+			"height": 844,
+			"title": "配对",
+			"meta": {
+				"width": 390,
+				"height": 844,
+				"title": "配对"
+			}
+		},
+		{
+			"id": "settings-dark",
+			"file": "frames/settings-dark.tsx",
+			"x": 4700,
+			"y": 0,
+			"width": 390,
+			"height": 844,
+			"title": "设置 · 黑色",
+			"meta": {
+				"width": 390,
+				"height": 844,
+				"title": "设置 · 黑色"
+			}
+		},
+		{
+			"id": "settings",
+			"file": "frames/settings.tsx",
+			"x": 5170,
+			"y": 0,
+			"width": 390,
+			"height": 844,
+			"title": "设置",
+			"meta": {
+				"width": 390,
+				"height": 844,
+				"title": "设置"
+			}
+		}
+	],
+	"defaultFrameSize": {
+		"width": 390,
+		"height": 844
+	},
+	"statusBar": "island",
+	"interactionMode": "mobile"
+}

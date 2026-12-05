@@ -1,0 +1,111 @@
+{
+	"version": 1,
+	"mode": "app",
+	"input": {
+		"brief": "CodeKiln 手机客户端：聚合多台电脑上的 AI 编码会话，离线时审批工具、回答提问、发消息、建任务",
+		"screens": [
+			"收件箱（多电脑聚合会话，按需要关注/运行中/空闲分组）",
+			"配对（扫码/粘贴/6位核验码）",
+			"电脑列表（连接状态、移除凭据）",
+			"会话详情（流式消息、审批、提问、发送/插话）",
+			"新建任务"
+		],
+		"keep": [
+			"palette",
+			"type"
+		],
+		"avoid": [],
+		"product": "mobile"
+	},
+	"seed": 1932453935,
+	"at": "2026-12-05T09:58:56.083Z",
+	"options": [
+		"triage",
+		"consoles",
+		"foxlight"
+	],
+	"choice": {
+		"proposalId": "triage"
+	},
+	"allow": [
+		"tell-gradient",
+		"tell-gradient-text",
+		"tell-shadow",
+		"tell-glass",
+		"tell-font-count",
+		"tell-mono"
+	],
+	"intent": {
+		"stated": {
+			"mood": "dark, technical, calm — a remote control for desktop sessions, not a chat app",
+			"brand": "CodeKiln desktop (Kettu fox-orange dark palette, Inter Tight + Inter) already exists in codekiln-main-window.vetd"
+		},
+		"questions": [],
+		"answers": null
+	},
+	"obvious": "深色聊天 App：底部三枚图标标签（收件箱/电脑/设置），会话按电脑分组排成圆角卡片列表，狐狸橙只用在主按钮和选中态，配对页一张大二维码。会话页是标准聊天布局：气泡 + 底部输入条。",
+	"proposals": [
+		{
+			"id": "triage",
+			"name": "分诊台",
+			"idea": "On these screens, 多台电脑的「待处理」聚成一张注意力队列，成为界面本身——不是会话列表，是分诊台。",
+			"departs": "没有底部标签栏：收件箱→会话是一整条纯栈式导航，电脑列表藏进顶栏。狐狸橙只在「有待你处理」的会话上出现，一眼看出什么要你。",
+			"theme": "dark",
+			"colours": null,
+			"type": null,
+			"layout": "首屏即分诊队列：需要审批/提问的会话是顶部带狐狸橙环的大卡片，运行中/空闲折叠成安静的小行列表；点进会话整屏推入，无底部导航，返回即回队列。",
+			"radius": null,
+			"shell": "full-bleed",
+			"breaks": "",
+			"devices": [
+				{
+					"device": "mono",
+					"reason": "传输标签「直连 TCP · 24ms」和会话序号用等宽字读起来像设备遥测"
+				},
+				{
+					"device": "texture",
+					"reason": "待审批卡片带轻微颗粒与边缘，像一张实体工单而不是屏幕上的框"
+				}
+			]
+		},
+		{
+			"id": "consoles",
+			"name": "控制台",
+			"idea": "On these screens, 每台配对电脑变成手机底部一块常驻「控制台」，连接状态（直连/中继/热备）成为导航本身。",
+			"departs": "底部导航栏不再是图标，而是每台电脑的实时状态条：电脑名 + 直连/中继 + RTT，选中哪台哪台亮起。导航即内容。",
+			"theme": "dark",
+			"colours": null,
+			"type": null,
+			"layout": "底部是电脑状态条（文字导航，无图标）：「mbp · 直连 24ms」「台式机 · 中继」。收件箱按所选电脑过滤；会话页保留标准输入条与审批卡。",
+			"radius": null,
+			"shell": "bottom-tabs",
+			"breaks": "",
+			"devices": [
+				{
+					"device": "mono",
+					"reason": "RTT 毫秒数、等宽状态字符让状态条像设备遥测条"
+				}
+			]
+		},
+		{
+			"id": "foxlight",
+			"name": "橙底镜像",
+			"idea": "On these screens, 狐狸橙从点缀变成整屏底色——手机是桌面那盏橙色灯的镜像，户外也一眼可读。",
+			"departs": "整屏狐狸橙为底、深墨字：手机在户外强光下也读得清，把「远程控制桌面」变成口袋里的橙色信号灯，与桌面深色版互为镜像。",
+			"theme": "light",
+			"colours": null,
+			"type": null,
+			"layout": "橙色底 + 深墨字的大字号收件箱：会话标题加大、行距放宽，需要关注的会话以墨色描边卡片浮在橙底上；底部两枚文字标签「会话 / 设备」。",
+			"radius": null,
+			"shell": "bottom-tabs",
+			"breaks": "",
+			"devices": [
+				{
+					"device": "mono",
+					"reason": "会话时间戳与传输标签用等宽字，呼应终端遥测"
+				}
+			]
+		}
+	],
+	"redraws": []
+}

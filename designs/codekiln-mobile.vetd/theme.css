@@ -1,0 +1,94 @@
+/*
+ * CodeKiln 手机端 — EnsoTheme 令牌（与 android/app/ui/EnsoTheme.kt 一一对应）
+ * 白天与黑色两套；.dark 覆盖同名令牌，工具类引用 var(--color-*)，所以切换模式不需要 dark: 前缀。
+ */
+@import "@fontsource-variable/inter";
+@import "@fontsource-variable/inter-tight";
+@import "@fontsource-variable/jetbrains-mono";
+
+@theme {
+	/* 地面与层次：page 底 / card 卡片 / card2 卡片里的次级面 / line 1px 描边 */
+	--color-page: #f4f5f7;
+	--color-card: #ffffff;
+	--color-card2: #f0f1f3;
+	--color-line: #e3e5e8;
+
+	/* 文字：ink 正文 / ink2 次要 / dim 说明 / faint 占位与禁用 */
+	--color-ink: #0b0c0e;
+	--color-ink2: #3f444b;
+	--color-dim: #6b7077;
+	--color-faint: #9aa0a6;
+
+	/* 主操作：近黑药丸（白天）/ 近白药丸（黑色），全屏只填一枚 */
+	--color-pill: #0b0c0e;
+	--color-pill-ink: #ffffff;
+
+	/* 状态色：blue 运行·直连 / yellow 警告·暂停·思考 / red 审批·报错·停止 / green 在线·完成 */
+	--color-blue: #2563eb;
+	--color-yellow: #e0a100;
+	--color-red: #dc2626;
+	--color-green: #16a34a;
+
+	/* 晨昏与问候（EnsoTheme 保留令牌，本组屏未用） */
+	--color-dawn: #d6e2fb;
+	--color-dawn-side: #e6defa;
+
+	--font-display: "Inter Tight Variable", "Inter Variable", "PingFang SC",
+		"Microsoft YaHei", ui-sans-serif, system-ui, sans-serif;
+	--font-sans: "Inter Variable", "PingFang SC", "Microsoft YaHei", ui-sans-serif,
+		system-ui, sans-serif;
+	--font-mono: "JetBrains Mono Variable", ui-monospace, "SF Mono", Menlo, monospace;
+
+	--radius-card: 16px;
+	--radius-control: 12px;
+	--radius-composer: 24px;
+	--radius-sheet: 26px;
+	--radius-full: 999px;
+}
+
+.dark {
+	--color-page: #0a0b0d;
+	--color-card: #15171a;
+	--color-card2: #1c1f23;
+	--color-line: #24272c;
+	--color-ink: #f4f5f6;
+	--color-ink2: #b3b8be;
+	--color-dim: #8b9096;
+	--color-faint: #5b6067;
+	--color-pill: #f4f5f6;
+	--color-pill-ink: #0a0b0d;
+	--color-blue: #3b82f6;
+	--color-yellow: #facc15;
+	--color-red: #f0524f;
+	--color-green: #22c55e;
+	--color-dawn: #13235e;
+	--color-dawn-side: #1c1a52;
+}
+
+/* 颗粒：静态图片平铺成一层低透明度罩，只叠在「待你处理」工单上，让它像一张实体单据 */
+:root {
+	--grain-image: url("./assets/grain.png");
+	--grain-size: 128px;
+	--grain-opacity: 0.06;
+}
+
+.grain {
+	position: relative;
+}
+
+.grain::before {
+	content: "";
+	position: absolute;
+	inset: 0;
+	border-radius: inherit;
+	background-image: var(--grain-image);
+	background-size: var(--grain-size);
+	background-repeat: repeat;
+	opacity: var(--grain-opacity);
+	pointer-events: none;
+}
+
+/* 颗粒层在文字下面：内容保持清晰 */
+.grain > * {
+	position: relative;
+}
