@@ -1,67 +1,52 @@
-version: 0.3.11
+version: 0.3.12
 files:
-  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.11/CodeKiln-0.3.11-arm64-mac.zip
-    sha512: FXd0AauGrdrlgrLZLbKHlzImbUaBWvsGu5n3vOuYKQrDj8CHGxPh4CGKoS+BQ+SJKjH14hDXzb4vaZ362Al8iw==
-    size: 193691374
-  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.11/CodeKiln-0.3.11-arm64.dmg
-    sha512: E8lqgPCzcTdMvCKmyM0KnYhbLcTZBfyrRseDS8aeNy6dhZKID397EhKKlgKq/PBugE7G6FRGc8p6lCGn9qMQvg==
-    size: 187980617
-path: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.11/CodeKiln-0.3.11-arm64-mac.zip
-sha512: FXd0AauGrdrlgrLZLbKHlzImbUaBWvsGu5n3vOuYKQrDj8CHGxPh4CGKoS+BQ+SJKjH14hDXzb4vaZ362Al8iw==
-releaseDate: 2026-12-04T15:39:39.920Z
-releaseName: CodeKiln 0.3.11 — 个人测试
+  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.12/CodeKiln-0.3.12-arm64-mac.zip
+    sha512: cOhZbZhqAnVeTtgfENNMoQ/X0z32DEW7G8r4l8199UuneNWu4sqpZB1EG8Z/UTGHqshX67vA0gtErDXpI7o3+A==
+    size: 193488340
+  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.12/CodeKiln-0.3.12-arm64.dmg
+    sha512: 3+puXwXbzNL+V5jaBvlGpQTETVs94JkPClPfeodybeQK8VccVGO3vT6zQaJXNEu8YeYZI/Y0ywBtnP63e7ynUw==
+    size: 187768253
+path: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.12/CodeKiln-0.3.12-arm64-mac.zip
+sha512: cOhZbZhqAnVeTtgfENNMoQ/X0z32DEW7G8r4l8199UuneNWu4sqpZB1EG8Z/UTGHqshX67vA0gtErDXpI7o3+A==
+releaseDate: 2026-12-05T03:46:53.211Z
+releaseName: CodeKiln 0.3.12 — 个人测试
 releaseNotes: >
-  # CodeKiln 0.3.11
+  # CodeKiln 0.3.12
 
 
-  ## 快速步骤收进同一过程组
+  ## Workflow 工具整体下线
 
 
-  - 精简模式下，思考与读取、搜索、列目录、运行命令、抓取网页这些快速步骤收在同一个过程组里，不再一行一步刷满时间线。
+  - 移除模型侧的 `workflow` 工具、内置预设与 QuickJS 预设沙箱执行，工作编排改由 `subagent` 与主代理直接完成。
 
-  - 改动产物、子代理、提问这类里程碑仍单独出现，分组在哪里被打断一眼可辨。
+  - 设置页不再有「工作流」分页，预设编辑器、运行记录与相关开关一并删除；本地已存的预设文件不再被读取。
 
-  - 组头按类型累计「读取 N 个文件」「搜索 N 次」「列出 N 个目录」「抓取 N 个网页」「运行 N 条命令」，并显示组内思考的累计时长。
+  - 侧边栏「新建标签」菜单去掉了 Workflow 入口与对应运行视图，旧会话里的工作流卡片不再渲染。
 
-  - 运行中的折叠态把已完成步骤并进组头，正在执行的那一步单独露在下方，行不会在组内外来回跳。
-
-  - 回合工作日志在生成过程中不再强行展开；收拢动画对单行日志同样生效。
-
-
-  ## bash 行先说人话
+  - 插件不再支持 `contributes.workflows` 与预设的 `workflows`
+  字段，其余贡献项（skills、MCP、agentTypes 等）语义不变。
 
 
-  - 模型为命令给出 description 时，时间线优先显示这句摘要，原始命令仍保留在详情和 tooltip 里。
-
-  - 没有 description 的命令会剥掉多余的 `cd <项目目录> &&` 前缀，摘要只留下真正的动作。
-
-  - `task_output` / `task_stop` 优先显示关联命令或 taskId，不再把整段 JSON 摊在时间线上。
-
-  - 工具组统一使用 Layers 图标，失败与未找到改为独立胶囊徽标。
+  ## 子代理入口收敛
 
 
-  ## 只读判定感知引号
+  - 侧边栏移除独立的 Agents 目录页，子代理会话仍在会话内和任务栏查看。
+
+  - 任务栏子代理列表去掉「打开目录」跳转按钮，子代理面板只从具体子代理会话进入。
+
+  - 工具图标判定不再把 `workflow` 归入沙箱脚本类，`exec`、`codemode` 保持原样。
 
 
-  - 只读命令识别改为引号感知的分词与切段：引号里的 `|`、`;`、`>` 不再被当成写文件或命令分隔而误判。
-
-  - 未闭合引号、引号外的重定向和后台 `&` 一律判为不可读，宁可保守也不放过写操作。
-
-  - 新增单管道判定，`rg foo | head` 这类管道仍算只读，复合 shell 命令不再被误认为只读。
+  ## 清理
 
 
-  ## 流式过程不再抖动
+  - 删除 workflow 相关的 IPC 通道、preload 出口、Main handler、store 与类型，未留下半可用入口。
 
-
-  - 流式生成中的命令参数暂不参与分组，半截命令不会再让整屏反复重排。
-
-  - 折叠时把段首段尾的思考留在组外，终端组遇到思考即打断分组，段落边界保持稳定。
-
-  - 思考自动收起期间维持紧凑高度，不会因为高度上限突变把时间线顶得跳一下。
+  - 相应用例与文档同步更新，无行为变更的功能保持不变。
 
 
   ---
 
 
-  个人测试通道 0.3.11：仅供信任 EnsoCode Local Signing 证书的 Mac arm64
+  个人测试通道 0.3.12：仅供信任 EnsoCode Local Signing 证书的 Mac arm64
   使用。不是正式发布（latest），未公证。安装与重启由用户操作。
