@@ -15,6 +15,7 @@ import { Loader2 } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { AgentChildOauthHost } from '@/components/agent/AgentChildOauthHost';
+import { SidePanelRail } from '@/components/sidepanel/SidePanelRail';
 import { addToast } from '@/components/ui/toast';
 import {
   consumeDesignAttachment,
@@ -404,265 +405,231 @@ export function ChatView({
         displayedId={chrome.id}
         windowDragRegion={windowDragRegion}
         trailing={
-          <div className="flex min-w-0 shrink-0 items-center gap-1.5">
-            {headerActions}
-          </div>
+          headerActions ? (
+            <div className="flex min-w-0 shrink-0 items-center gap-1.5">{headerActions}</div>
+          ) : undefined
         }
       />
-      <ChatSessionTimeline
-        conversationId={chrome.id}
-        cwd={toolCwd}
-        emptyTitle={
-          project?.kind === 'scratch'
-            ? t('Temporary chats')
-            : project
-              ? projectDisplayName(project)
-              : 'CodeKiln'
-        }
-        onSuggestion={project ? pickSuggestion : undefined}
-        timelineRef={timelineRef}
-      />
+      <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+        <SidePanelRail />
+        <ChatSessionTimeline
+          conversationId={chrome.id}
+          cwd={toolCwd}
+          emptyTitle={
+            project?.kind === 'scratch'
+              ? t('Temporary chats')
+              : project
+                ? projectDisplayName(project)
+                : 'CodeKiln'
+          }
+          onSuggestion={project ? pickSuggestion : undefined}
+          timelineRef={timelineRef}
+        />
 
-      <div className="@container shrink-0 pt-[4px] pb-[12px]">
-        <div className={CHAT_COL}>
-          {project &&
-            project.kind !== 'ssh' &&
-            project.kind !== 'scratch' &&
-            !chrome.displayedParentId && (
-              <ProjectCodeTrustBar projectId={project.id} conversationId={chrome.id} />
+        <div className="@container shrink-0 pt-[4px] pb-[12px]">
+          <div className={CHAT_COL}>
+            {project &&
+              project.kind !== 'ssh' &&
+              project.kind !== 'scratch' &&
+              !chrome.displayedParentId && (
+                <ProjectCodeTrustBar projectId={project.id} conversationId={chrome.id} />
+              )}
+            {chrome.retry && (
+              <RetryBar
+                retry={chrome.retry}
+                onCancel={() => void window.electronAPI.agent.abortRetry(chrome.id)}
+              />
             )}
-          {chrome.retry && (
-            <RetryBar
-              retry={chrome.retry}
-              onCancel={() => void window.electronAPI.agent.abortRetry(chrome.id)}
-            />
-          )}
-          {(chrome.rewinding || chrome.restoringFiles) && (
-            <div
-              role="status"
-              className="mb-[6px] flex items-center gap-2 rounded-[6px] border border-border/70 px-[12px] py-[6px] text-[calc(12rem/14)] text-muted-foreground"
+            {(chrome.rewinding || chrome.restoringFiles) && (
+              <div
+                role="status"
+                className="mb-[6px] flex items-center gap-2 rounded-[6px] border border-border/70 px-[12px] py-[6px] text-[calc(12rem/14)] text-muted-foreground"
+              >
+                <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
+                <span>
+                  {chrome.restoringFiles && !chrome.rewinding
+                    ? t('Restoring files…')
+                    : chrome.restoringFiles
+                      ? t('Rewinding conversation and files…')
+                      : t('Rewinding…')}
+                </span>
+              </div>
+            )}
+            <MarkdownLinkContext.Provider
+              value={{
+                conversationId: chrome.id,
+                projectId: chrome.projectId,
+                ...(toolCwd ? { cwd: toolCwd } : {}),
+              }}
             >
-              <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
-              <span>
-                {chrome.restoringFiles && !chrome.rewinding
-                  ? t('Restoring files…')
-                  : chrome.restoringFiles
-                    ? t('Rewinding conversation and files…')
-                    : t('Rewinding…')}
-              </span>
-            </div>
-          )}
-          <MarkdownLinkContext.Provider
-            value={{
-              conversationId: chrome.id,
-              projectId: chrome.projectId,
-              ...(toolCwd ? { cwd: toolCwd } : {}),
-            }}
-          >
-            <TaskBar
-              key={chrome.id}
-              sessionId={chrome.id}
-              tasks={chrome.backgroundTasks ?? []}
-              subagents={chrome.subagents ?? []}
-              todos={pinnedTodos}
+              <TaskBar
+                key={chrome.id}
+                sessionId={chrome.id}
+                tasks={chrome.backgroundTasks ?? []}
+                subagents={chrome.subagents ?? []}
+                todos={pinnedTodos}
+              />
+            </MarkdownLinkContext.Provider>
+            <DeviceRequest sessionId={chrome.id} surface="chat" />
+            <ApprovalBar
+              key={capabilityApprovals[0]?.requestId ?? 'no-capability-approval'}
+              approvals={capabilityApprovals}
+              allowSession={false}
+              onRespond={(requestId, decision) => {
+                if (decision === 'allowSession') return;
+                void useSessionsStore
+                  .getState()
+                  .respondCapabilityAsk(chrome.id, requestId, decision);
+              }}
             />
-          </MarkdownLinkContext.Provider>
-          <DeviceRequest sessionId={chrome.id} surface="chat" />
-          <ApprovalBar
-            key={capabilityApprovals[0]?.requestId ?? 'no-capability-approval'}
-            approvals={capabilityApprovals}
-            allowSession={false}
-            onRespond={(requestId, decision) => {
-              if (decision === 'allowSession') return;
-              void useSessionsStore.getState().respondCapabilityAsk(chrome.id, requestId, decision);
-            }}
-          />
-          <ApprovalBar
-            approvals={chrome.pendingApprovals ?? []}
-            allowSession={chrome.childLockedProfileId === undefined}
-            onRespond={(requestId, decision) =>
-              void window.electronAPI.agent.respondApproval(chrome.id, requestId, decision)
-            }
-          />
-          <AskBar
-            asks={chrome.pendingAsks ?? []}
-            onAnswer={(requestId, answer) =>
-              void window.electronAPI.agent.respondAsk(chrome.id, requestId, answer)
-            }
-          />
-          {chrome.activeOauthAsk && (
-            <AgentChildOauthHost
-              key={chrome.activeOauthAsk.requestId}
-              request={chrome.activeOauthAsk}
-              conversationId={chrome.id}
+            <ApprovalBar
+              approvals={chrome.pendingApprovals ?? []}
+              allowSession={chrome.childLockedProfileId === undefined}
+              onRespond={(requestId, decision) =>
+                void window.electronAPI.agent.respondApproval(chrome.id, requestId, decision)
+              }
             />
-          )}
-          {!chrome.displayedParentId && (
-            <PlanBar
-              conversationId={chrome.id}
-              planState={chrome.planState}
-              approvalMode={chrome.approvalMode ?? 'full'}
+            <AskBar
+              asks={chrome.pendingAsks ?? []}
+              onAnswer={(requestId, answer) =>
+                void window.electronAPI.agent.respondAsk(chrome.id, requestId, answer)
+              }
             />
-          )}
-          <MessageQueue conversationId={chrome.id} queued={chrome.queuedMessages ?? []} />
-          {chrome.goal && <GoalBar conversationId={chrome.id} goal={chrome.goal} />}
-          {!chrome.displayedParentId && modelBlockMessage && (
-            <div
-              role="status"
-              className="rounded-md border border-dashed px-3 py-2 text-muted-foreground text-[calc(11rem/14)]"
-            >
-              {modelBlockMessage}
-            </div>
-          )}
-          <Composer
-            attachment={
-              designAttachment
-                ? {
-                    label: designAttachment.label,
-                    text: serializeDesignAttachment(designAttachment),
-                    onRemove: () => {
-                      try {
-                        setDesignPromptAttachment(chrome.id, null);
-                      } catch (error) {
-                        addToast({ type: 'warning', description: String(error) });
-                      }
-                    },
-                    onConsumed: () => consumeDesignAttachment(chrome.id),
-                  }
-                : undefined
-            }
-            cwd={toolCwd}
-            chatCandidates={chatCandidates}
-            chatMeta={chatMeta}
-            commands={slashCommands}
-            commandPrompts={commandPrompts}
-            running={running}
-            busy={busy}
-            deviceAccessSessionId={chrome.id}
-            locked={
-              (chrome.pendingApprovals ?? []).length > 0 ||
-              capabilityApprovals.length > 0 ||
-              Boolean(chrome.rewinding || chrome.restoringFiles) ||
-              chrome.coworkerModelControl === 'pending'
-            }
-            focusKey={chrome.id}
-            presetId={chrome.presetId ?? 'default'}
-            planMode={planning}
-            savePastedText={
-              project?.kind === 'ssh'
-                ? undefined
-                : (text) =>
-                    window.electronAPI.files.savePastedText({ conversationId: chrome.id, text })
-            }
-            placeholder={planning ? t('Describe the task — a plan comes first') : undefined}
-            injectedDraft={chrome.draftText}
-            injectedImages={chrome.draftImages}
-            injectedDraftAppend={chrome.draftAppend}
-            onDraftConsumed={() => useSessionsStore.getState().clearDraft(chrome.id)}
-            queuedCount={chrome.queuedMessages?.length ?? 0}
-            onSteerQueued={() => {
-              if (!hasPendingDeviceAccess(chrome.id))
-                useSessionsStore.getState().steerQueued(chrome.id);
-            }}
-            initialRecipient={
-              chrome.prefillAgentTypeKey === ENSO_AGENT_TYPE_KEY
-                ? ENSO_PREFILL_CANDIDATE
-                : undefined
-            }
-            onInitialRecipientConsumed={() =>
-              useSessionsStore.getState().clearAgentPrefill(chrome.id)
-            }
-            toolbar={
-              <>
-                {!chrome.displayedParentId && (
-                  <>
-                    {/* 放不下时按 rank 逐个收成图标，再逐个收进「…」：审批 → 工作区 → 计划 */}
-                    <CollapsingToolbar
-                      items={[
-                        {
-                          id: 'worktree',
-                          rank: 2,
-                          render: (compact) => (
-                            <WorktreePicker compact={compact} conversationId={chrome.id} />
-                          ),
-                        },
-                        ...(planAvailable || chrome.planState?.active
-                          ? [
-                              {
-                                id: 'plan',
-                                rank: 3,
-                                render: (compact: boolean) => (
-                                  <PlanModeToggle
-                                    compact={compact}
-                                    active={chrome.planState?.active ?? false}
-                                    onToggle={(active) =>
-                                      useSessionsStore.getState().setPlanMode(chrome.id, active)
-                                    }
-                                  />
-                                ),
-                              },
-                            ]
-                          : []),
-                        {
-                          id: 'approval',
-                          rank: 1,
-                          render: (compact) => (
-                            <ApprovalModePicker
-                              compact={compact}
-                              mode={chrome.approvalMode ?? 'full'}
-                              onSelect={(mode) =>
-                                useSessionsStore.getState().setApprovalMode(chrome.id, mode)
-                              }
-                            />
-                          ),
-                        },
-                        {
-                          id: 'browser-target',
-                          rank: 4,
-                          render: (compact) => (
-                            <BrowserTargetToggle compact={compact} conversationId={chrome.id} />
-                          ),
-                        },
-                      ]}
-                    />
-                    <div
-                      className="ml-auto min-w-0 max-w-full shrink-0 [&_[data-model-picker=trigger]]:max-w-full"
-                      data-slot="composer-model"
-                    >
-                      <ModelPicker
-                        listenHotkey
-                        providers={enabledProviders}
-                        virtualModels={virtualModels}
-                        routedModelLabel={routedModelLabel}
-                        activeAccount={activeAccount}
-                        providerId={selectedProviderId}
-                        modelId={effectiveModelId}
-                        reasoningEnabled={chrome.reasoningEnabled ?? false}
-                        thinkingLevel={chrome.thinkingLevel ?? 'medium'}
-                        onSelect={(pid, mid) =>
-                          useSessionsStore.getState().setModel(chrome.id, pid, mid)
+            {chrome.activeOauthAsk && (
+              <AgentChildOauthHost
+                key={chrome.activeOauthAsk.requestId}
+                request={chrome.activeOauthAsk}
+                conversationId={chrome.id}
+              />
+            )}
+            {!chrome.displayedParentId && (
+              <PlanBar
+                conversationId={chrome.id}
+                planState={chrome.planState}
+                approvalMode={chrome.approvalMode ?? 'full'}
+              />
+            )}
+            <MessageQueue conversationId={chrome.id} queued={chrome.queuedMessages ?? []} />
+            {chrome.goal && <GoalBar conversationId={chrome.id} goal={chrome.goal} />}
+            {!chrome.displayedParentId && modelBlockMessage && (
+              <div
+                role="status"
+                className="rounded-md border border-dashed px-3 py-2 text-muted-foreground text-[calc(11rem/14)]"
+              >
+                {modelBlockMessage}
+              </div>
+            )}
+            <Composer
+              attachment={
+                designAttachment
+                  ? {
+                      label: designAttachment.label,
+                      text: serializeDesignAttachment(designAttachment),
+                      onRemove: () => {
+                        try {
+                          setDesignPromptAttachment(chrome.id, null);
+                        } catch (error) {
+                          addToast({ type: 'warning', description: String(error) });
                         }
-                        onReasoningChange={(enabled) =>
-                          useSessionsStore.getState().setReasoning(chrome.id, enabled)
-                        }
-                        onThinkingChange={(level) =>
-                          useSessionsStore.getState().setThinking(chrome.id, level)
-                        }
+                      },
+                      onConsumed: () => consumeDesignAttachment(chrome.id),
+                    }
+                  : undefined
+              }
+              cwd={toolCwd}
+              chatCandidates={chatCandidates}
+              chatMeta={chatMeta}
+              commands={slashCommands}
+              commandPrompts={commandPrompts}
+              running={running}
+              busy={busy}
+              deviceAccessSessionId={chrome.id}
+              locked={
+                (chrome.pendingApprovals ?? []).length > 0 ||
+                capabilityApprovals.length > 0 ||
+                Boolean(chrome.rewinding || chrome.restoringFiles) ||
+                chrome.coworkerModelControl === 'pending'
+              }
+              focusKey={chrome.id}
+              presetId={chrome.presetId ?? 'default'}
+              planMode={planning}
+              savePastedText={
+                project?.kind === 'ssh'
+                  ? undefined
+                  : (text) =>
+                      window.electronAPI.files.savePastedText({ conversationId: chrome.id, text })
+              }
+              placeholder={planning ? t('Describe the task — a plan comes first') : undefined}
+              injectedDraft={chrome.draftText}
+              injectedImages={chrome.draftImages}
+              injectedDraftAppend={chrome.draftAppend}
+              onDraftConsumed={() => useSessionsStore.getState().clearDraft(chrome.id)}
+              queuedCount={chrome.queuedMessages?.length ?? 0}
+              onSteerQueued={() => {
+                if (!hasPendingDeviceAccess(chrome.id))
+                  useSessionsStore.getState().steerQueued(chrome.id);
+              }}
+              initialRecipient={
+                chrome.prefillAgentTypeKey === ENSO_AGENT_TYPE_KEY
+                  ? ENSO_PREFILL_CANDIDATE
+                  : undefined
+              }
+              onInitialRecipientConsumed={() =>
+                useSessionsStore.getState().clearAgentPrefill(chrome.id)
+              }
+              toolbar={
+                <>
+                  {!chrome.displayedParentId && (
+                    <>
+                      {/* 放不下时按 rank 逐个收成图标，再逐个收进「…」：审批 → 工作区 → 计划 */}
+                      <CollapsingToolbar
+                        items={[
+                          {
+                            id: 'worktree',
+                            rank: 2,
+                            render: (compact) => (
+                              <WorktreePicker compact={compact} conversationId={chrome.id} />
+                            ),
+                          },
+                          ...(planAvailable || chrome.planState?.active
+                            ? [
+                                {
+                                  id: 'plan',
+                                  rank: 3,
+                                  render: (compact: boolean) => (
+                                    <PlanModeToggle
+                                      compact={compact}
+                                      active={chrome.planState?.active ?? false}
+                                      onToggle={(active) =>
+                                        useSessionsStore.getState().setPlanMode(chrome.id, active)
+                                      }
+                                    />
+                                  ),
+                                },
+                              ]
+                            : []),
+                          {
+                            id: 'approval',
+                            rank: 1,
+                            render: (compact) => (
+                              <ApprovalModePicker
+                                compact={compact}
+                                mode={chrome.approvalMode ?? 'full'}
+                                onSelect={(mode) =>
+                                  useSessionsStore.getState().setApprovalMode(chrome.id, mode)
+                                }
+                              />
+                            ),
+                          },
+                          {
+                            id: 'browser-target',
+                            rank: 4,
+                            render: (compact) => (
+                              <BrowserTargetToggle compact={compact} conversationId={chrome.id} />
+                            ),
+                          },
+                        ]}
                       />
-                    </div>
-                  </>
-                )}
-                {chrome.displayedParentId && (
-                  <>
-                    <span className="text-[calc(11rem/14)] text-muted-foreground">
-                      {chrome.agentType
-                        ? agentTypeDisplayName(chrome.agentType, customAgentTypes)
-                        : 'coworker'}
-                      {chrome.coworkerModelControl !== 'ready' && chrome.lastModelId
-                        ? ` · ${modelDisplayName(virtualModels, chrome.lastModelId)}`
-                        : ''}
-                    </span>
-                    {chrome.coworkerModelControl === 'ready' && (
                       <div
                         className="ml-auto min-w-0 max-w-full shrink-0 [&_[data-model-picker=trigger]]:max-w-full"
                         data-slot="composer-model"
@@ -671,78 +638,117 @@ export function ChatView({
                           listenHotkey
                           providers={enabledProviders}
                           virtualModels={virtualModels}
-                          providerId={chrome.lastProviderId ?? ''}
-                          modelId={chrome.lastModelId ?? ''}
-                          reasoningEnabled={false}
-                          thinkingLevel="medium"
-                          showReasoningControls={false}
+                          routedModelLabel={routedModelLabel}
+                          activeAccount={activeAccount}
+                          providerId={selectedProviderId}
+                          modelId={effectiveModelId}
+                          reasoningEnabled={chrome.reasoningEnabled ?? false}
+                          thinkingLevel={chrome.thinkingLevel ?? 'medium'}
                           onSelect={(pid, mid) =>
-                            void useSessionsStore.getState().setCoworkerModel(chrome.id, pid, mid)
+                            useSessionsStore.getState().setModel(chrome.id, pid, mid)
                           }
-                          onReasoningChange={ignoreCoworkerReasoningChange}
-                          onThinkingChange={ignoreCoworkerReasoningChange}
+                          onReasoningChange={(enabled) =>
+                            useSessionsStore.getState().setReasoning(chrome.id, enabled)
+                          }
+                          onThinkingChange={(level) =>
+                            useSessionsStore.getState().setThinking(chrome.id, level)
+                          }
                         />
                       </div>
-                    )}
-                    {chrome.coworkerModelControl !== 'hidden' &&
-                      chrome.coworkerModelControl !== 'ready' && (
-                        <span
-                          className="ml-auto text-[calc(11rem/14)] text-muted-foreground"
-                          role="status"
+                    </>
+                  )}
+                  {chrome.displayedParentId && (
+                    <>
+                      <span className="text-[calc(11rem/14)] text-muted-foreground">
+                        {chrome.agentType
+                          ? agentTypeDisplayName(chrome.agentType, customAgentTypes)
+                          : 'coworker'}
+                        {chrome.coworkerModelControl !== 'ready' && chrome.lastModelId
+                          ? ` · ${modelDisplayName(virtualModels, chrome.lastModelId)}`
+                          : ''}
+                      </span>
+                      {chrome.coworkerModelControl === 'ready' && (
+                        <div
+                          className="ml-auto min-w-0 max-w-full shrink-0 [&_[data-model-picker=trigger]]:max-w-full"
+                          data-slot="composer-model"
                         >
-                          {chrome.coworkerModelControl === 'pending'
-                            ? t('Switching model…')
-                            : chrome.coworkerModelControl === 'busy'
-                              ? t('Model can be changed when the coworker is idle.')
-                              : t('Model selection is unavailable.')}
-                        </span>
+                          <ModelPicker
+                            listenHotkey
+                            providers={enabledProviders}
+                            virtualModels={virtualModels}
+                            providerId={chrome.lastProviderId ?? ''}
+                            modelId={chrome.lastModelId ?? ''}
+                            reasoningEnabled={false}
+                            thinkingLevel="medium"
+                            showReasoningControls={false}
+                            onSelect={(pid, mid) =>
+                              void useSessionsStore.getState().setCoworkerModel(chrome.id, pid, mid)
+                            }
+                            onReasoningChange={ignoreCoworkerReasoningChange}
+                            onThinkingChange={ignoreCoworkerReasoningChange}
+                          />
+                        </div>
                       )}
-                  </>
-                )}
-              </>
-            }
-            onActivate={activateParent}
-            onSend={(payload) => {
-              if (hasPendingDeviceAccess(chrome.id)) return false;
-              if (!payload.recipient && !project) return false;
-              if (
-                !payload.recipient &&
-                !chrome.displayedParentId &&
-                (!selectedProviderId || !effectiveModelId)
-              ) {
-                return false;
+                      {chrome.coworkerModelControl !== 'hidden' &&
+                        chrome.coworkerModelControl !== 'ready' && (
+                          <span
+                            className="ml-auto text-[calc(11rem/14)] text-muted-foreground"
+                            role="status"
+                          >
+                            {chrome.coworkerModelControl === 'pending'
+                              ? t('Switching model…')
+                              : chrome.coworkerModelControl === 'busy'
+                                ? t('Model can be changed when the coworker is idle.')
+                                : t('Model selection is unavailable.')}
+                          </span>
+                        )}
+                    </>
+                  )}
+                </>
               }
-              let accepted = Promise.resolve(false);
-              routeComposerPayload(payload, {
-                dispatchAgent: (typeKey, task) => {
-                  accepted = useSessionsStore
-                    .getState()
-                    .dispatchAgent(typeKey, task, parentSelectedModel)
-                    .then((result) => result.accepted);
-                },
-                sendCoding: (text, images) => {
-                  if (!project) return;
-                  // 发送后强制回到跟随（ref-chat-b 的 post-submit scroll）
-                  timelineRef.current?.scrollToBottom();
-                  accepted = useSessionsStore
-                    .getState()
-                    .send(
-                      text,
-                      {
-                        providerId: selectedProviderId,
-                        modelId: effectiveModelId,
-                        cwd: project.path,
-                      },
-                      images
-                    )
-                    .then((error) => !error);
-                },
-              });
-              return accepted;
-            }}
-            onAbort={() => void useSessionsStore.getState().abort()}
-          />
-          <StatsLine conversationId={chrome.id} />
+              onActivate={activateParent}
+              onSend={(payload) => {
+                if (hasPendingDeviceAccess(chrome.id)) return false;
+                if (!payload.recipient && !project) return false;
+                if (
+                  !payload.recipient &&
+                  !chrome.displayedParentId &&
+                  (!selectedProviderId || !effectiveModelId)
+                ) {
+                  return false;
+                }
+                let accepted = Promise.resolve(false);
+                routeComposerPayload(payload, {
+                  dispatchAgent: (typeKey, task) => {
+                    accepted = useSessionsStore
+                      .getState()
+                      .dispatchAgent(typeKey, task, parentSelectedModel)
+                      .then((result) => result.accepted);
+                  },
+                  sendCoding: (text, images) => {
+                    if (!project) return;
+                    // 发送后强制回到跟随（ref-chat-b 的 post-submit scroll）
+                    timelineRef.current?.scrollToBottom();
+                    accepted = useSessionsStore
+                      .getState()
+                      .send(
+                        text,
+                        {
+                          providerId: selectedProviderId,
+                          modelId: effectiveModelId,
+                          cwd: project.path,
+                        },
+                        images
+                      )
+                      .then((error) => !error);
+                  },
+                });
+                return accepted;
+              }}
+              onAbort={() => void useSessionsStore.getState().abort()}
+            />
+            <StatsLine conversationId={chrome.id} />
+          </div>
         </div>
       </div>
     </div>
@@ -762,4 +768,3 @@ const ENSO_PREFILL_CANDIDATE: AgentTypeMentionCandidate = {
   canDisable: false,
   canEdit: false,
 };
-

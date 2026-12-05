@@ -18,6 +18,7 @@ import {
   Maximize2,
   MessageCircle,
   Minimize2,
+  PanelRightClose,
   PanelsTopLeft,
   Plus,
   Puzzle,
@@ -706,6 +707,19 @@ function SidePanelHeaderActions({
           addBtwPanel(containerApi, conversationId, projectId, t('Btw'));
         }}
       />
+      <button
+        type="button"
+        className="flex size-[calc(26rem/14)] items-center justify-center rounded-[calc(6rem/14)] text-muted-foreground transition-colors hover:bg-secondary/60 hover:text-foreground"
+        onClick={() => {
+          const store = useSidePanelStore.getState();
+          if (store.fullscreen) store.setFullscreen(false);
+          store.toggleOpen();
+        }}
+        aria-label={t('Collapse side panel')}
+        title={t('Collapse side panel')}
+      >
+        <PanelRightClose className="h-3.5 w-3.5" />
+      </button>
     </div>
   );
 }

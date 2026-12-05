@@ -1179,6 +1179,8 @@ export const zhTranslations: Record<string, string> = {
     '焦点在右侧边栏时新建终端，否则新建会话',
   'Close terminal tab': '关闭终端标签',
   'Collapse side panel': '折叠右侧面板',
+  'More panels': '更多面板',
+  'Quick panel shortcuts': '快捷面板入口',
   'Select a conversation to use the side panel.': '选择一个会话后使用右侧面板。',
   'No tabs yet. Create one to get started.': '还没有标签页，新建一个开始使用。',
   'Open Changes when files are edited': '有文件改动时打开 Changes',

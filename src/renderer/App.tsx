@@ -7,7 +7,7 @@ import {
   useSensor,
   useSensors,
 } from '@dnd-kit/core';
-import { Folder, PanelRight, Search } from 'lucide-react';
+import { PanelRight, Search } from 'lucide-react';
 import { type CSSProperties, useCallback, useEffect, useRef, useState } from 'react';
 import { AppRail } from '@/components/app/AppRail';
 import { BackgroundLayer } from '@/components/app/BackgroundLayer';
@@ -49,7 +49,6 @@ import {
   isDesignSessionSelection,
   openDesignGallery,
 } from '@/features/design/host/workspace-view';
-import { DesignCanvasHeaderAction } from '@/features/design/mounts/DesignCanvasHeaderAction';
 import { DesignGallery, DesignGalleryHeader } from '@/features/design/mounts/DesignGallery';
 import { DesignGlobalSlots } from '@/features/design/mounts/DesignGlobalSlots';
 import { GALLERY_VIEW_ID } from '@/features/design/vetta/src/tab-ids';
@@ -64,7 +63,6 @@ import { useI18n } from '@/i18n';
 import { effectiveKeybindings, eventToBinding, isEventInSidePanel } from '@/lib/keybindings';
 import {
   addSidePanelBtw,
-  addSidePanelFiles,
   addSidePanelMobileDevices,
   addSidePanelTerminal,
   closeActiveSidePanelTab,
@@ -611,34 +609,19 @@ export default function App() {
   ) : galleryActive ? (
     <DesignGalleryHeader side="right" />
   ) : extensionsActive || remoteNodeActive || pluginActive ? undefined : (
-    <>
-      <DesignCanvasHeaderAction />
-      {splitWorkspace && (
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          aria-label={t('Files')}
-          title={t('Files')}
-          onClick={() => addSidePanelFiles({ title: t('Files') })}
-        >
-          <Folder />
-        </Button>
+    <button
+      type="button"
+      className={cn(
+        'flex h-7 w-7 items-center justify-center rounded-md transition-colors hover:bg-accent/50',
+        sideOpen ? 'text-foreground' : 'text-muted-foreground'
       )}
-      <button
-        type="button"
-        className={cn(
-          'flex h-7 w-7 items-center justify-center rounded-md transition-colors hover:bg-accent/50',
-          sideOpen ? 'text-foreground' : 'text-muted-foreground'
-        )}
-        onClick={toggleSidePanel}
-        aria-label={t('Toggle side panel')}
-        title={t('Toggle side panel')}
-        aria-pressed={sideOpen}
-      >
-        <PanelRight className="h-4 w-4" />
-      </button>
-    </>
+      onClick={toggleSidePanel}
+      aria-label={t('Toggle side panel')}
+      title={t('Toggle side panel')}
+      aria-pressed={sideOpen}
+    >
+      <PanelRight className="h-4 w-4" />
+    </button>
   );
 
   const appRail = (

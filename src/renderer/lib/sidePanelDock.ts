@@ -72,6 +72,25 @@ type SubagentReveal = {
   title?: string;
 };
 const pendingSubagentReveal = new Map<string, Map<string, SubagentReveal>>();
+type PendingPanelOpen = {
+  kind: 'changes' | 'files' | 'terminal' | 'browser' | 'btw';
+  title?: string;
+};
+const pendingPanelOpens = new Map<string, PendingPanelOpen[]>();
+
+function queuePanelOpen(conversationId: string, item: PendingPanelOpen): void {
+  const list = pendingPanelOpens.get(conversationId) ?? [];
+  if (
+    item.kind === 'changes' ||
+    item.kind === 'files' ||
+    item.kind === 'terminal' ||
+    item.kind === 'browser'
+  ) {
+    if (list.some((existing) => existing.kind === item.kind)) return;
+  }
+  list.push(item);
+  pendingPanelOpens.set(conversationId, list);
+}
 
 export function registerFilesTabCloser(conversationId: string, close: () => boolean): () => void {
   filesTabClosers.set(conversationId, close);
@@ -140,6 +159,24 @@ export function bindSidePanelDock(conversationId: string, api: DockviewApi): voi
         background: item.background,
       });
     }
+    const panelOpens = pendingPanelOpens.get(conversationId);
+    pendingPanelOpens.delete(conversationId);
+    const projectId = useSessionsStore.getState().conversations[conversationId]?.projectId;
+    if (projectId && panelOpens) {
+      for (const item of panelOpens) {
+        if (item.kind === 'changes') {
+          revealChangesPanel(api, conversationId, projectId, item.title);
+        } else if (item.kind === 'files') {
+          revealFilesPanel(api, conversationId, projectId, item.title);
+        } else if (item.kind === 'terminal') {
+          revealTerminalPanel(api, conversationId, projectId, item.title, true);
+        } else if (item.kind === 'browser') {
+          revealBrowserPanel(api, conversationId, projectId, item.title);
+        } else if (item.kind === 'btw') {
+          revealBtwPanel(api, conversationId, projectId, item.title);
+        }
+      }
+    }
   });
   if (pendingFilesReveal.delete(conversationId)) {
     // 等 onReady 里的布局恢复完再建，免得被 fromJSON 覆盖
@@ -152,51 +189,179 @@ export function bindSidePanelDock(conversationId: string, api: DockviewApi): voi
   }
 }
 
-function activeDock(): { api: DockviewApi; conversationId: string; projectId: string } | null {
+function activeConversation(): { conversationId: string; projectId: string } | null {
   const sessions = useSessionsStore.getState();
   const conversationId = sessions.activeId;
   if (!conversationId) return null;
   const conversation = sessions.conversations[conversationId];
-  const api = docks.get(conversationId);
-  if (!conversation || !api) return null;
-  return { api, conversationId, projectId: conversation.projectId };
+  if (!conversation) return null;
+  return { conversationId, projectId: conversation.projectId };
 }
 
-export function addSidePanelTerminal(): void {
-  const active = activeDock();
-  if (!active) return;
-  useSidePanelStore.getState().ensureOpen();
-  const count = active.api.panels.length;
-  active.api.addPanel({
+function activeDock(): { api: DockviewApi; conversationId: string; projectId: string } | null {
+  const active = activeConversation();
+  if (!active) return null;
+  const api = docks.get(active.conversationId);
+  if (!api) return null;
+  return { ...active, api };
+}
+
+function isTerminalPanel(panel: { id: string }): boolean {
+  return (
+    !isSubagentPanel(panel.id) &&
+    !isFileCitationPanel(panel.id) &&
+    panel.id !== PLUGIN_AUTHORING_PANEL &&
+    panel.id !== 'changes' &&
+    panel.id !== 'files' &&
+    panel.id !== 'design' &&
+    panel.id !== 'mobile-devices' &&
+    panel.id !== 'browser' &&
+    !panel.id.startsWith('browser:') &&
+    !panel.id.startsWith('btw:') &&
+    !panel.id.startsWith('plugin:')
+  );
+}
+
+function revealTerminalPanel(
+  api: DockviewApi,
+  conversationId: string,
+  projectId: string,
+  title: string | undefined,
+  reuseExisting: boolean
+): void {
+  if (reuseExisting) {
+    const existing = api.panels.find((panel) => isTerminalPanel(panel));
+    if (existing) {
+      existing.focus();
+      return;
+    }
+  }
+  const label = title ?? 'Terminal';
+  const count = api.panels.length;
+  api.addPanel({
     id: crypto.randomUUID(),
     component: 'terminal',
-    title: count === 0 ? 'Terminal' : `Terminal ${count + 1}`,
-    params: { conversationId: active.conversationId, projectId: active.projectId },
+    title: count === 0 ? label : `${label} ${count + 1}`,
+    params: { conversationId, projectId },
   });
 }
 
-export function addSidePanelChanges(opts?: { title?: string }): void {
-  const active = activeDock();
-  if (!active) return;
-  useSidePanelStore.getState().ensureOpen();
-  const existing = active.api.getPanel('changes');
+function revealChangesPanel(
+  api: DockviewApi,
+  conversationId: string,
+  projectId: string,
+  title?: string
+): void {
+  const existing = api.getPanel('changes');
   if (existing) {
     existing.focus();
     return;
   }
-  active.api.addPanel({
+  api.addPanel({
     id: 'changes',
     component: 'changes',
-    title: opts?.title ?? 'Changes',
-    params: { conversationId: active.conversationId, projectId: active.projectId },
+    title: title ?? 'Changes',
+    params: { conversationId, projectId },
   });
 }
 
-export function addSidePanelFiles(opts?: { title?: string }): void {
-  const active = activeDock();
+function revealBrowserPanel(
+  api: DockviewApi,
+  conversationId: string,
+  projectId: string,
+  title?: string
+): void {
+  const existing = api.panels.find(
+    (panel) => panel.id === 'browser' || panel.id.startsWith('browser:')
+  );
+  if (existing) {
+    existing.focus();
+    return;
+  }
+  api.addPanel({
+    id: `browser:${crypto.randomUUID()}`,
+    component: 'browser',
+    title: title ?? 'Browser',
+    params: { conversationId, projectId },
+  });
+}
+
+function revealBtwPanel(
+  api: DockviewApi,
+  conversationId: string,
+  projectId: string,
+  title?: string
+): void {
+  const label = title ?? 'Btw';
+  const count = api.panels.filter((panel) => panel.id.startsWith('btw:')).length;
+  api.addPanel({
+    id: `btw:${crypto.randomUUID()}`,
+    component: 'btw',
+    title: count === 0 ? label : `${label} ${count + 1}`,
+    params: { conversationId, projectId },
+  });
+}
+
+export function addSidePanelTerminal(opts?: { title?: string }): void {
+  const active = activeConversation();
   if (!active) return;
-  useSidePanelStore.getState().ensureOpen();
-  revealFilesPanel(active.api, active.conversationId, active.projectId, opts?.title);
+  useSidePanelStore.getState().ensureOpen(active.conversationId);
+  const api = docks.get(active.conversationId);
+  if (!api) {
+    queuePanelOpen(active.conversationId, { kind: 'terminal', title: opts?.title });
+    return;
+  }
+  revealTerminalPanel(api, active.conversationId, active.projectId, opts?.title, false);
+}
+
+/** Rail shortcut: focus an existing terminal tab if open, otherwise create one. */
+export function focusOrAddSidePanelTerminal(opts?: { title?: string }): void {
+  const active = activeConversation();
+  if (!active) return;
+  useSidePanelStore.getState().ensureOpen(active.conversationId);
+  const api = docks.get(active.conversationId);
+  if (!api) {
+    queuePanelOpen(active.conversationId, { kind: 'terminal', title: opts?.title });
+    return;
+  }
+  revealTerminalPanel(api, active.conversationId, active.projectId, opts?.title, true);
+}
+
+/** Rail shortcut: focus an existing browser tab if open, otherwise create one. */
+export function focusOrAddSidePanelBrowser(opts?: { title?: string }): void {
+  const active = activeConversation();
+  if (!active) return;
+  useSidePanelStore.getState().ensureOpen(active.conversationId);
+  const api = docks.get(active.conversationId);
+  if (!api) {
+    queuePanelOpen(active.conversationId, { kind: 'browser', title: opts?.title });
+    return;
+  }
+  revealBrowserPanel(api, active.conversationId, active.projectId, opts?.title);
+}
+
+export function addSidePanelChanges(opts?: { title?: string }): void {
+  const active = activeConversation();
+  if (!active) return;
+  useSidePanelStore.getState().ensureOpen(active.conversationId);
+  const api = docks.get(active.conversationId);
+  if (!api) {
+    queuePanelOpen(active.conversationId, { kind: 'changes', title: opts?.title });
+    return;
+  }
+  revealChangesPanel(api, active.conversationId, active.projectId, opts?.title);
+}
+
+export function addSidePanelFiles(opts?: { title?: string }): void {
+  const active = activeConversation();
+  if (!active) return;
+  useSidePanelStore.getState().ensureOpen(active.conversationId);
+  const api = docks.get(active.conversationId);
+  if (!api) {
+    queuePanelOpen(active.conversationId, { kind: 'files', title: opts?.title });
+    return;
+  }
+  revealFilesPanel(api, active.conversationId, active.projectId, opts?.title);
 }
 
 function revealFilesPanel(
@@ -504,16 +669,15 @@ export function closeSidePanelPluginView(opts: {
 }
 
 export function addSidePanelBtw(opts?: { title?: string }): void {
-  const active = activeDock();
+  const active = activeConversation();
   if (!active) return;
-  useSidePanelStore.getState().ensureOpen();
-  const count = active.api.panels.filter((panel) => panel.id.startsWith('btw:')).length;
-  active.api.addPanel({
-    id: `btw:${crypto.randomUUID()}`,
-    component: 'btw',
-    title: opts?.title ?? (count === 0 ? 'Btw' : `Btw ${count + 1}`),
-    params: { conversationId: active.conversationId, projectId: active.projectId },
-  });
+  useSidePanelStore.getState().ensureOpen(active.conversationId);
+  const api = docks.get(active.conversationId);
+  if (!api) {
+    queuePanelOpen(active.conversationId, { kind: 'btw', title: opts?.title });
+    return;
+  }
+  revealBtwPanel(api, active.conversationId, active.projectId, opts?.title);
 }
 
 /** Explicit, read-only reveal in the parent's owner dock. Never switches the main chat selection. */
@@ -588,6 +752,7 @@ export function disposeConversationResources(conversationId: string): void {
   filesOpeners.delete(conversationId);
   pendingFileOpens.delete(conversationId);
   pendingFilesReveal.delete(conversationId);
+  pendingPanelOpens.delete(conversationId);
   pendingFileCitations.delete(conversationId);
   pendingDesignReveal.delete(conversationId);
   pendingSubagentReveal.delete(conversationId);
