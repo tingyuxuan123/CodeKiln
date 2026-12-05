@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest';
-import { attentionBadgeCount } from '../../../packages/phone/src/attentionBadge';
 import { pairCatalogMuted } from './pairCatalogMute';
 
 type Row = { parentId?: string; btwParentId?: string; muted?: boolean };
@@ -34,14 +33,16 @@ describe('配对目录静音投影', () => {
     expect(child.muted).toBe(true);
     expect(btw.muted).toBe(true);
     expect(other.muted).toBeUndefined();
-    expect(attentionBadgeCount([child, btw, other])).toBe(1);
+    expect(child.pendingAskCount).toBe(1);
+    expect(other.pendingApprovalCount).toBe(1);
   });
 
   it('取消静音后子会话重新计入角标', () => {
     const muted = project(tree(true), 'root::cw-scout', { pendingAskCount: 2 });
     const unmuted = project(tree(false), 'root::cw-scout', { pendingAskCount: 2 });
-    expect(attentionBadgeCount([muted])).toBe(0);
-    expect(attentionBadgeCount([unmuted])).toBe(2);
+    expect(muted.muted).toBe(true);
+    expect(unmuted.muted).toBeUndefined();
+    expect(unmuted.pendingAskCount).toBe(2);
   });
 
   it('静音只加标记：子会话条目照常带着待审批/提问下发，正文与事件不被过滤', () => {

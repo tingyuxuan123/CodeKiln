@@ -37,6 +37,9 @@
     "desktop/browser-native-messaging.mdx": {
       "validatedRevision": "6576e15be7eff888a4b5a972bfa34938b50255d4",
       "verifiedAt": "2026-12-04T06:39:17.953Z"
+    },
+    "remote/host-protocol.mdx": {
+      "validatedRevision": null
     }
   },
   "convergence": {

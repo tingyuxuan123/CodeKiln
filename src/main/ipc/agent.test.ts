@@ -283,11 +283,12 @@ vi.mock('../services/notifications', () => ({
 vi.mock('../services/sessionMuteGate', () => ({
   setSessionMuteOverride: mocks.setSessionMuteOverride,
 }));
-vi.mock('../services/pairHost', () => ({
+vi.mock('../services/remoteHost', () => ({
   forwardAgentEvent: vi.fn(),
-  setPairAgentBridge: mocks.setPairAgentBridge,
   refreshPowerKeepAlive: vi.fn(),
 }));
+vi.mock('../services/remoteHost/rpc', () => ({ setRemoteAgentBridge: mocks.setPairAgentBridge }));
+vi.mock('./remoteRenderer', () => ({ requestRemoteRendererAction: vi.fn(async () => {}) }));
 vi.mock('../services/pairSessionHost', () => ({
   configurePairSessionHost: mocks.configurePairSessionHost,
   handlePairHeadlessAgentEvent: vi.fn(),
@@ -1096,8 +1097,18 @@ describe('agent IPC Main identity boundary', () => {
     const headless = () =>
       mocks.configurePairSessionHost.mock.calls.at(-1)?.[0] as {
         prompt(sessionId: string, text: string): void;
-        setModel(sessionId: string, providerId: string, modelId: string): void;
+        setModel(sessionId: string, providerId: string, modelId: string): Promise<void>;
       };
+
+    beforeEach(() => {
+      for (const command of [
+        mocks.promptSession,
+        mocks.abortSession,
+        mocks.respondApproval,
+        mocks.respondAsk,
+      ])
+        command.mockReturnValue({ ok: true });
+    });
 
     it('裸 sessionId 被解析成 exact identity 后才下发', () => {
       mocks.currentIdentity.mockReturnValue(parent);
@@ -1105,11 +1116,11 @@ describe('agent IPC Main identity boundary', () => {
       expect(mocks.promptSession).toHaveBeenCalledWith(parent, 'hello', undefined);
     });
 
-    it('解析不出身份时丢弃命令，不降级成按 sessionId 盲发', () => {
+    it('解析不出身份时明确拒绝命令，不降级成按 sessionId 盲发', () => {
       // 手机只持有裸 sessionId；会话已结束/generation 已轮替时必须 fail-closed。
       mocks.currentIdentity.mockReturnValue(undefined);
-      bridge().prompt('conv-gone', 'hello');
-      bridge().abort('conv-gone');
+      expect(() => bridge().prompt('conv-gone', 'hello')).toThrow('Session is not live');
+      expect(() => bridge().abort('conv-gone')).toThrow('Session is not live');
       expect(mocks.promptSession).not.toHaveBeenCalled();
       expect(mocks.abortSession).not.toHaveBeenCalled();
     });
@@ -1133,8 +1144,7 @@ describe('agent IPC Main identity boundary', () => {
       mocks.credentials.mockRejectedValue(new Error('stop here'));
       await bridge().spawn({ sessionId: 'conv-1::cw-1' });
       expect(mocks.prepareParent).not.toHaveBeenCalledWith(child);
-      headless().setModel('conv-1::cw-1', 'pv', 'm');
-      await Promise.resolve();
+      await expect(headless().setModel('conv-1::cw-1', 'pv', 'm')).rejects.toThrow();
       expect(mocks.setSessionModel).not.toHaveBeenCalled();
     });
   });

@@ -97,6 +97,8 @@ export interface PairCatalogPayload {
     pendingApprovalCount?: number;
     /** 静音：手机/PWA 不再为这个会话发推送，主屏幕角标也不计入 */
     muted?: boolean;
+    pinned?: boolean;
+    archived?: boolean;
     /** 最后活动时间（末条消息或创建时间） */
     updatedAt?: number;
     /** 会话当前选用的 provider/model 与推理档位，手机切换器回显用 */
@@ -128,6 +130,7 @@ export interface PairCatalogPayload {
     kind?: 'local' | 'ssh';
     sshConnectionName?: string;
     sshHost?: string;
+    archived?: boolean;
     groupId?: string;
   }[];
   /** 扁平项目组；缺省（旧桌面）手机不显示选择器 */

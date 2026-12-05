@@ -4,10 +4,8 @@ on:
   pull_request:
     paths:
       - 'android/**'
-      - 'packages/pair/**'
+      - 'packages/remote/**'
       - 'packages/relay-go/**'
-      - 'scripts/pair-*.mjs'
-      - 'scripts/android-pair-smoke.mjs'
       - 'package.json'
       - 'pnpm-lock.yaml'
       - '.github/workflows/build-android.yml'
@@ -15,10 +13,8 @@ on:
     branches: [main]
     paths:
       - 'android/**'
-      - 'packages/pair/**'
+      - 'packages/remote/**'
       - 'packages/relay-go/**'
-      - 'scripts/pair-*.mjs'
-      - 'scripts/android-pair-smoke.mjs'
       - 'package.json'
       - 'pnpm-lock.yaml'
       - '.github/workflows/build-android.yml'
@@ -44,26 +40,27 @@ jobs:
       - uses: pnpm/action-setup@v5
       - uses: actions/setup-go@v6
         with:
-          go-version: '1.24.13'
+          go-version-file: packages/relay-go/go.mod
           cache-dependency-path: packages/relay-go/go.sum
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
       - uses: gradle/actions/setup-gradle@v4
       - run: pnpm install --frozen-lockfile --ignore-scripts
-      - run: node scripts/pair-vectors.mjs --check
-      - run: node --test scripts/pair-fake-host.test.mjs
-        env:
-          PAIR_FAKE_HOST_GO: '1'
-      - name: Kotlin guest against real relay and fake host
-        run: ./gradlew --no-daemon :pair:interopTest
+      - name: TypeScript protocol and golden vectors
+        run: pnpm exec vitest run packages/remote
+      - name: Native relay protocol tests
+        run: go test -race -count=1 ./...
+        working-directory: packages/relay-go
+      - name: Kotlin protocol and cross-language vectors
+        run: ./gradlew --no-daemon :kit:test
         working-directory: android
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: kotlin-pair-interop-reports
-          path: android/pair/build/reports/tests/interopTest/
+          name: kotlin-remote-reports
+          path: android/kit/build/reports/tests/
           if-no-files-found: ignore
           retention-days: 7
   check:
@@ -77,7 +74,7 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
       - uses: android-actions/setup-android@v3
         with:
           # The retired `tools` package is no longer available; install pinned SDKs below.
@@ -93,8 +90,7 @@ jobs:
           name: android-check-reports
           path: |
             android/app/build/reports/
-            android/pair/build/reports/
-            android/mirror/build/reports/
+            android/kit/build/reports/
           if-no-files-found: ignore
           retention-days: 7
       - uses: actions/upload-artifact@v4

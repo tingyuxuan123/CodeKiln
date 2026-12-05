@@ -114,13 +114,13 @@ import type {
   OpenFileCitationResult,
   OpenInApp,
   PairCatalogPayload,
-  PairCreatedSession,
-  PairQueueAction,
-  PairSessionConfig,
-  PairStatus,
   ProjectSkillPreview,
   ProviderApiConfig,
   RecentProject,
+  RemoteActionResult,
+  RemoteRendererAction,
+  RemoteRendererRequest,
+  RemoteStatus,
   SaveFileCitationRequest,
   SaveFileCitationResult,
   SshConnection,
@@ -232,12 +232,6 @@ const deviceClient = new PortClient<DeviceEvent>({
   lazy: true,
 });
 
-import type {
-  NodeActionResult,
-  NodeMessage,
-  NodePairResult,
-  NodesStatus,
-} from '@shared/types/nodes';
 import type { ExternalSessionSource, SimpleMessage } from '@shared/types/sessionImport';
 import type {
   TerminalCreateRequest,
@@ -1133,78 +1127,46 @@ const electronAPI = {
     },
   },
 
-  pair: {
-    start: (): Promise<{ ok: boolean; inviteUri?: string; error?: string }> =>
-      ipcRenderer.invoke(IPC_CHANNELS.PAIR_START),
-    cancel: (): Promise<void> => ipcRenderer.invoke(IPC_CHANNELS.PAIR_CANCEL),
-    revoke: (pairId: string): Promise<void> => ipcRenderer.invoke(IPC_CHANNELS.PAIR_REVOKE, pairId),
-    rename: (pairId: string, deviceName: string): Promise<{ ok: boolean; error?: string }> =>
-      ipcRenderer.invoke(IPC_CHANNELS.PAIR_RENAME, pairId, deviceName),
-    setScope: (
-      pairId: string,
-      scope: 'read' | 'operate'
-    ): Promise<{ ok: boolean; error?: string }> =>
-      ipcRenderer.invoke(IPC_CHANNELS.PAIR_SET_SCOPE, pairId, scope),
-    status: (): Promise<PairStatus> => ipcRenderer.invoke(IPC_CHANNELS.PAIR_STATUS),
-    setRelayUrl: (url: string): Promise<PairStatus> =>
-      ipcRenderer.invoke(IPC_CHANNELS.PAIR_SET_RELAY, url),
-    /** renderer → main 推会话目录 / 项目 / provider（provider 须已剥密） */
+  remote: {
+    start: (): Promise<RemoteActionResult> => ipcRenderer.invoke(IPC_CHANNELS.REMOTE_START),
+    cancel: (): Promise<RemoteActionResult> => ipcRenderer.invoke(IPC_CHANNELS.REMOTE_CANCEL),
+    confirm: (id: string, allow: boolean): Promise<RemoteActionResult> =>
+      ipcRenderer.invoke(IPC_CHANNELS.REMOTE_CONFIRM, id, allow),
+    revoke: (id: string): Promise<RemoteActionResult> =>
+      ipcRenderer.invoke(IPC_CHANNELS.REMOTE_REVOKE, id),
+    rename: (id: string, name: string): Promise<RemoteActionResult> =>
+      ipcRenderer.invoke(IPC_CHANNELS.REMOTE_RENAME, id, name),
+    setScope: (id: string, scope: 'read' | 'operate'): Promise<RemoteActionResult> =>
+      ipcRenderer.invoke(IPC_CHANNELS.REMOTE_SET_SCOPE, id, scope),
+    status: (): Promise<RemoteStatus> => ipcRenderer.invoke(IPC_CHANNELS.REMOTE_STATUS),
+    setRelay: (link: string): Promise<RemoteActionResult> =>
+      ipcRenderer.invoke(IPC_CHANNELS.REMOTE_SET_RELAY, link),
+    setDirect: (enabled: boolean, port: number): Promise<RemoteActionResult> =>
+      ipcRenderer.invoke(IPC_CHANNELS.REMOTE_SET_DIRECT, enabled, port),
+    renameHost: (name: string): Promise<RemoteActionResult> =>
+      ipcRenderer.invoke(IPC_CHANNELS.REMOTE_HOST_RENAME, name),
     pushCatalog: (payload: PairCatalogPayload): void =>
-      ipcRenderer.send(IPC_CHANNELS.PAIR_CATALOG, payload),
-    onStatusChanged: (callback: (status: PairStatus) => void): (() => void) => {
-      const listener = (_: unknown, status: PairStatus) => callback(status);
-      ipcRenderer.on(IPC_CHANNELS.PAIR_STATUS_CHANGED, listener);
-      return () => ipcRenderer.removeListener(IPC_CHANNELS.PAIR_STATUS_CHANGED, listener);
+      ipcRenderer.send(IPC_CHANNELS.REMOTE_CATALOG, payload),
+    onStatusChanged: (callback: (status: RemoteStatus) => void): (() => void) => {
+      const listener = (_: unknown, status: RemoteStatus) => callback(status);
+      ipcRenderer.on(IPC_CHANNELS.REMOTE_STATUS_CHANGED, listener);
+      return () => ipcRenderer.removeListener(IPC_CHANNELS.REMOTE_STATUS_CHANGED, listener);
     },
-    /** main 请求恢复某会话（手机订阅了历史会话） */
-    onResumeSession: (callback: (sessionId: string) => void): (() => void) => {
-      const listener = (_: unknown, sessionId: string) => callback(sessionId);
-      ipcRenderer.on(IPC_CHANNELS.PAIR_RESUME_SESSION, listener);
-      return () => ipcRenderer.removeListener(IPC_CHANNELS.PAIR_RESUME_SESSION, listener);
-    },
-    /** main 通知：手机新建了会话，请求登记到桌面列表 */
-    onSessionCreated: (callback: (session: PairCreatedSession) => void): (() => void) => {
-      const listener = (_: unknown, session: PairCreatedSession) => callback(session);
-      ipcRenderer.on(IPC_CHANNELS.PAIR_SESSION_CREATED, listener);
-      return () => ipcRenderer.removeListener(IPC_CHANNELS.PAIR_SESSION_CREATED, listener);
-    },
-    /** main 通知：手机改了会话模型/推理档位，应用到会话 store */
-    onSessionConfig: (callback: (config: PairSessionConfig) => void): (() => void) => {
-      const listener = (_: unknown, config: PairSessionConfig) => callback(config);
-      ipcRenderer.on(IPC_CHANNELS.PAIR_SESSION_CONFIG, listener);
-      return () => ipcRenderer.removeListener(IPC_CHANNELS.PAIR_SESSION_CONFIG, listener);
-    },
-    /** main 通知：手机操作了排队消息 / 会话目标，应用到会话 store */
-    onQueueAction: (callback: (action: PairQueueAction) => void): (() => void) => {
-      const listener = (_: unknown, action: PairQueueAction) => callback(action);
-      ipcRenderer.on(IPC_CHANNELS.PAIR_QUEUE_ACTION, listener);
-      return () => ipcRenderer.removeListener(IPC_CHANNELS.PAIR_QUEUE_ACTION, listener);
-    },
-  },
-
-  /** 连接到节点：本机作为 guest 连别的 EnsoCode 桌面（密钥与连接在 main） */
-  nodes: {
-    list: (): Promise<NodesStatus> => ipcRenderer.invoke(IPC_CHANNELS.NODES_LIST),
-    /** 粘贴对方的配对链接（https 或 codekiln://） */
-    pair: (inviteUri: string): Promise<NodePairResult> =>
-      ipcRenderer.invoke(IPC_CHANNELS.NODES_PAIR, inviteUri),
-    remove: (nodeId: string): Promise<NodeActionResult> =>
-      ipcRenderer.invoke(IPC_CHANNELS.NODES_REMOVE, nodeId),
-    rename: (nodeId: string, label: string): Promise<NodeActionResult> =>
-      ipcRenderer.invoke(IPC_CHANNELS.NODES_RENAME, nodeId, label),
-    /** 发 @enso/pair 的 PhoneToHost 命令（main 按白名单校验后加密上行） */
-    send: (nodeId: string, command: unknown): Promise<NodeActionResult> =>
-      ipcRenderer.invoke(IPC_CHANNELS.NODES_SEND, nodeId, command),
-    onStatusChanged: (callback: (status: NodesStatus) => void): (() => void) => {
-      const listener = (_: unknown, status: NodesStatus) => callback(status);
-      ipcRenderer.on(IPC_CHANNELS.NODES_STATUS_CHANGED, listener);
-      return () => ipcRenderer.removeListener(IPC_CHANNELS.NODES_STATUS_CHANGED, listener);
-    },
-    /** 解密后的 host 下行帧（catalog/projects/providers/agent-event/history） */
-    onMessage: (callback: (message: NodeMessage) => void): (() => void) => {
-      const listener = (_: unknown, message: NodeMessage) => callback(message);
-      ipcRenderer.on(IPC_CHANNELS.NODES_MESSAGE, listener);
-      return () => ipcRenderer.removeListener(IPC_CHANNELS.NODES_MESSAGE, listener);
+    onRendererAction: (callback: (action: RemoteRendererAction) => Promise<void>): (() => void) => {
+      const listener = async (_: unknown, request: RemoteRendererRequest) => {
+        try {
+          await callback(request.action);
+          ipcRenderer.send(IPC_CHANNELS.REMOTE_RENDERER_ACK, { id: request.id, ok: true });
+        } catch (error) {
+          ipcRenderer.send(IPC_CHANNELS.REMOTE_RENDERER_ACK, {
+            id: request.id,
+            ok: false,
+            error: (error instanceof Error ? error.message : 'Action rejected').slice(0, 1024),
+          });
+        }
+      };
+      ipcRenderer.on(IPC_CHANNELS.REMOTE_RENDERER_REQUEST, listener);
+      return () => ipcRenderer.removeListener(IPC_CHANNELS.REMOTE_RENDERER_REQUEST, listener);
     },
   },
 

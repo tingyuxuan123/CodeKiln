@@ -54,14 +54,11 @@ const MAIN_RUNTIME_PACKAGES = [
   'electron-updater',
   'koffi',
   'level',
-  'node-datachannel',
   'node-pty',
   'quickjs-wasi',
   'smol-toml',
-  'tweetnacl',
   'typebox',
   'undici',
-  'web-push',
   'yaml',
 ] as const;
 
@@ -134,7 +131,7 @@ describe('installer packaging', () => {
 
   it('pins pnpm store paths to versions present in the lockfile', () => {
     const pinned = [...yml.matchAll(/from: node_modules\/\.pnpm\/([^/@\s]+)@([^/\s]+)\//g)];
-    expect(pinned.map((m) => m[1])).toEqual(expect.arrayContaining(['koffi', 'node-datachannel']));
+    expect(pinned.map((m) => m[1])).toEqual(expect.arrayContaining(['koffi']));
     for (const [, name, version] of pinned) {
       expect(lock, `${name}@${version} must match pnpm-lock.yaml`).toMatch(
         new RegExp(`^  ${name}@${version.replace(/\./g, '\\.')}:`, 'm')
@@ -150,5 +147,12 @@ describe('installer packaging', () => {
     expect(unpack).toContain('- node_modules/@koromix/**/*.node');
     expect(unpack).not.toContain('node_modules/koffi/**/*.node');
     expect(yml).toContain("'!node_modules/koffi/{vendor,lib,doc}/**'");
+  });
+
+  it('does not ship the removed WebRTC and PWA runtime stack', () => {
+    expect(yml).not.toContain('node-datachannel');
+    for (const name of ['node-datachannel', 'tweetnacl', 'web-push']) {
+      expect(listed(pkg.dependencies, name)).toBeUndefined();
+    }
   });
 });

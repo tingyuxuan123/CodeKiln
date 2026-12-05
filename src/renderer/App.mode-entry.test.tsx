@@ -9,7 +9,6 @@ import { GALLERY_VIEW_ID } from '@/features/design/vetta/src/tab-ids';
 import { useImageStudioStore } from '@/features/imageStudio/store';
 import { setPluginViews } from '@/plugins/viewBridge';
 import { closePluginWorkspace, getPluginWorkspace } from '@/plugins/workspaceViews';
-import { useRemoteNodesStore } from '@/stores/remoteNodes';
 import { useSessionsStore } from '@/stores/sessions';
 import { useSettingsStore } from '@/stores/settings';
 import { useSidebarStore } from '@/stores/sidebar';
@@ -47,7 +46,6 @@ const shell = vi.hoisted(() => {
       read: async () => ({ projects: [], conversations: [] }),
       onChanged: () => () => {},
     },
-    nodes: { list: async () => ({ nodes: shell.remoteNodes, secureStorage: true }) },
     window: {
       onExtensionsDeepLink: (callback: () => void) => {
         shell.extensionsListener = callback;
@@ -64,8 +62,6 @@ const shell = vi.hoisted(() => {
   });
   (window as unknown as { electronAPI: unknown }).electronAPI = api;
   return {
-    /** 远程节点用例按需填入；空数组时刷新会保持本机。 */
-    remoteNodes: [] as { nodeId: string; hostOnline: boolean }[],
     sidebar: { width: undefined as number | undefined, collapsed: false, mounts: 0 },
     extensionsListener: null as (() => void) | null,
     extensionsPending: null as SettingsDeepLink | null,
@@ -132,9 +128,6 @@ vi.mock('@/components/extensions/ExtensionsPage', () => ({
     shell.extensionRequest = request;
     return <div data-slot="extensions-page" />;
   },
-}));
-vi.mock('@/components/nodes/RemoteNodeView', () => ({
-  RemoteNodeView: shell.mark('remote-node'),
 }));
 vi.mock('@/components/oauth/OauthCredentialBootstrap', () => ({
   OauthCredentialBootstrap: () => null,
@@ -204,13 +197,11 @@ beforeEach(() => {
     }
   );
   shell.sidebar = { width: undefined, collapsed: false, mounts: 0 };
-  shell.remoteNodes = [];
   shell.extensionsListener = null;
   shell.extensionsPending = null;
   shell.extensionRequest = undefined;
   localStorage.setItem('enso-sidebar-width', '264');
   useSidebarStore.setState({ collapsed: false, auto: false });
-  useRemoteNodesStore.setState({ activeNodeId: 'local' });
   useSessionsStore.setState({ activeId: null });
   setPluginViews([]);
   closePluginWorkspace();
@@ -327,12 +318,9 @@ describe('本机工作区导航', () => {
     expect(actions?.querySelector('button[aria-label="Mobile devices"]')).toBeNull();
   });
 
-  it('远程节点让位给对方的目录时标题栏不重复品牌字', async () => {
-    shell.remoteNodes = [{ nodeId: 'node-remote', hostOnline: true }];
-    act(() => useRemoteNodesStore.setState({ activeNodeId: 'node-remote' }));
+  it('本机工作区标题栏不重复品牌字', async () => {
     await mountApp();
-    await act(async () => {});
-    expect(present('remote-node')).not.toBeNull();
+    expect(present('chat-view')).not.toBeNull();
     expect(titleBar()?.querySelector('[data-slot="mode-switch"]')).toBeNull();
     // 顶栏左侧不再显示品牌字与「工作台」标签
     expect(titleBar()?.querySelector('[data-slot="title-bar-heading"]')).toBeNull();
@@ -389,15 +377,14 @@ describe('本机工作区导航', () => {
     expect(present('conversation-tabs')).not.toBeNull();
   });
 
-  it('远程节点接管时不提供本机工作区入口', async () => {
-    shell.remoteNodes = [{ nodeId: 'node-remote', hostOnline: true }];
-    act(() => useRemoteNodesStore.setState({ activeNodeId: 'node-remote' }));
+  it('停用设计时仍保留本机 Code 和图片工作台入口', async () => {
+    useSettingsStore.setState({ designEnabled: false });
     await mountApp();
-    // 目录刷新完成后仍停在该节点，不会被误切回本机
-    await act(async () => {});
-    expect(present('remote-node')).not.toBeNull();
+    expect(present('chat-view')).not.toBeNull();
     expect(titleBar()?.querySelector('[data-slot="mode-switch"]')).toBeNull();
-    expect(railEntry('code')).toBeNull();
+    expect(railEntry('code')).not.toBeNull();
+    expect(railEntry('images')).not.toBeNull();
+    expect(railEntry('design')).toBeNull();
     expect(railEntry('bot')).toBeNull();
   });
 });

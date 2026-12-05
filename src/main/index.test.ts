@@ -67,14 +67,10 @@ vi.mock('./services/llama/runtime', () => ({
   llamaRuntimeActive: () => false,
 }));
 vi.mock('./services/speech/service', () => ({ syncSpeechFromSettings: vi.fn() }));
-vi.mock('./services/pairHost', () => ({
-  startPairHost: vi.fn(() => mocks.order.push('pair')),
-  stopPairHost: vi.fn(),
+vi.mock('./services/remoteHost', () => ({
+  startRemoteHost: vi.fn(() => mocks.order.push('remote')),
+  stopRemoteHost: vi.fn(),
   refreshPowerKeepAlive: vi.fn(),
-}));
-vi.mock('./services/pairGuest', () => ({
-  startPairGuest: vi.fn(),
-  stopPairGuest: vi.fn(),
 }));
 vi.mock('./services/agentHost', () => ({
   startAgentWorker: mocks.startAgentWorker,
@@ -140,9 +136,9 @@ describe('Main startup order', () => {
     expect(mocks.startAgentWorker).not.toHaveBeenCalled();
 
     await new Promise<void>((resolve) => setImmediate(resolve));
-    // pair 不依赖代理；worker 等 whenReady 后再 fork，所以排在 pair 之后。
+    // remote 不依赖代理；worker 等 whenReady 后再 fork，所以排在 remote 之后。
     await Promise.resolve();
-    expect(mocks.order).toEqual(['ipc', 'window', 'tray', 'pair', 'worker']);
+    expect(mocks.order).toEqual(['ipc', 'window', 'tray', 'remote', 'worker']);
     expect(mocks.createMainWindow).toHaveBeenCalledOnce();
     expect(mocks.startAgentWorker).toHaveBeenCalledOnce();
     expect(mocks.scheduleReenter).not.toHaveBeenCalled();

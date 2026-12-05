@@ -1,4 +1,4 @@
-import { pairProjectListLabel, toPairProjectEntry } from '@enso/pair';
+import { pairProjectListLabel, toPairProjectEntry } from '@shared/remoteData';
 import { describe, expect, it } from 'vitest';
 import {
   catalogSyncFingerprint,

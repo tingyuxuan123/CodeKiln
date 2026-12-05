@@ -6,10 +6,6 @@ import { applyTerminalThemeToApp } from '@/lib/ghosttyTheme';
 
 const shared = readFileSync(new URL('./shared.css', import.meta.url), 'utf8');
 const desktop = readFileSync(new URL('./globals.css', import.meta.url), 'utf8');
-const phone = readFileSync(
-  new URL('../../../packages/phone/src/styles.css', import.meta.url),
-  'utf8'
-);
 const composer = readFileSync(new URL('../components/chat/Composer.tsx', import.meta.url), 'utf8');
 const timeline = readFileSync(
   new URL('../components/chat/TimelineRow.tsx', import.meta.url),
@@ -142,8 +138,6 @@ describe('opaque inverse control foreground', () => {
           desktop,
           { ...variables(desktop, ':root'), ...variables(desktop, '.dark') },
         ],
-        ['phone light', phone, variables(phone, ':root')],
-        ['phone dark', phone, { ...variables(phone, ':root'), ...variables(phone, '.dark') }],
         ['sync-terminal dark', desktop, terminalVariables('Dracula')],
         ['sync-terminal light', desktop, terminalVariables('GitHub Light Default')],
       ] as const) {

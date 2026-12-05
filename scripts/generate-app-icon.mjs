@@ -289,38 +289,6 @@ export async function generateIcons(root = ROOT) {
   await write('build/icon.ico', await ico(sharp, pngs));
   await write('build/icon.icns', await icns(sharp, pngs));
 
-  // In-app phone UI keeps transparency; installed PWA icons below stay opaque.
-  await write('packages/phone/public/icons/logo-192.png', await render(plateSvg(192, mark), 192));
-  pngSizes.set('packages/phone/public/icons/logo-192.png', 192);
-  for (const [name, size] of [
-    ['apple-touch-icon', 180],
-    ['icon-192', 192],
-    ['icon-512', 512],
-    ['icon-maskable-512', 512],
-  ]) {
-    // PWA home-screen icons must be opaque. Extra inset protects maskable icons.
-    // sharp 固定按 resize → extend 的顺序处理，两步必须分成两趟 buffer，
-    // 否则 maskable 会先缩到 512 再各边补 102，出来是 716。
-    const plate = await render(
-      plateSvg(name.includes('maskable') ? 820 : size, mark),
-      name.includes('maskable') ? 820 : size
-    );
-    let image = sharp(plate);
-    if (name.includes('maskable')) {
-      image = image.extend({
-        top: 102,
-        bottom: 102,
-        left: 102,
-        right: 102,
-        background: PHONE_BG,
-      });
-    }
-    const padded = await image.flatten({ background: PHONE_BG }).png().toBuffer();
-    const png = await sharp(padded).resize(size, size).removeAlpha().png().toBuffer();
-    await write(`packages/phone/public/icons/${name}.png`, png);
-    pngSizes.set(`packages/phone/public/icons/${name}.png`, size);
-  }
-
   // Adaptive launcher: 前景只放标记本身，底色用板色。把整块板塞进前景会让标记
   // 只剩 31% 边长，还会在启动器遮罩边缘留一圈白；板在这里是多余的。
   const drawable = 'android/app/src/main/res/drawable-nodpi';

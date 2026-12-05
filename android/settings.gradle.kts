@@ -15,4 +15,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "CodeKiln"
-include(":app", ":pair", ":mirror")
+include(":app", ":kit")

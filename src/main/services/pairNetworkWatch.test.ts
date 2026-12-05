@@ -1,11 +1,17 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { startPairNetworkWatch } from './pairNetworkWatch';
+import { networkFingerprint, startPairNetworkWatch } from './pairNetworkWatch';
 
 afterEach(() => {
   vi.useRealTimers();
 });
 
 describe('startPairNetworkWatch', () => {
+  it('地址枚举顺序不影响指纹，地址或接口变化可被识别', () => {
+    const a = { address: '192.168.1.8', family: 'IPv4', internal: false };
+    const b = { address: '100.64.0.2', family: 'IPv4', internal: false };
+    expect(networkFingerprint({ en0: [a, b] })).toBe(networkFingerprint({ en0: [b, a] }));
+    expect(networkFingerprint({ en0: [a] })).not.toBe(networkFingerprint({ utun0: [a] }));
+  });
   it('网卡指纹变化时立刻通知，相同指纹不重复触发', () => {
     vi.useFakeTimers();
     const snapshots = [

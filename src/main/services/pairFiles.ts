@@ -5,11 +5,11 @@ import path from 'node:path';
 import {
   PAIR_FILE_CHUNK_BYTES,
   PAIR_FILE_MAX_BYTES,
+  type PairFileCommand,
   type PairFileEntry,
   type PairFileTarget,
-  type PhoneToHost,
-} from '@enso/pair';
-import type { PairReply } from './pairHost';
+  type PairReply,
+} from '@shared/remoteData';
 import { parsePairFileCommand } from './pairPolicy';
 import { resolveArtifactFile } from './workspaceArtifacts';
 
@@ -17,7 +17,7 @@ export interface PairFileSource {
   root: string;
   artifacts: readonly { rel: string }[];
 }
-export type PairFileCommand = Extract<PhoneToHost, { type: 'file-list' | 'file-read' }>;
+export type { PairFileCommand } from '@shared/remoteData';
 export interface PairFilePort {
   handle(command: PairFileCommand, reply: PairReply): Promise<void>;
   /** Main authorization checked again by the transport immediately before sending. */

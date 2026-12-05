@@ -9,9 +9,8 @@ import { designStyleScopePlugin } from './src/renderer/features/design/host/styl
 // 本分支已改用 `?modulePath` 独立构建 agent worker、main 保持官方单入口，
 // 默认 external 自然生效，nodeExternal 随之成为死代码，故一并移除。
 
-// @enso/pair 是 workspace 内的 TS 源码包，需被打进产物（不可 external），
-// 三段统一用 alias 指到源码入口。
-const pairAlias = path.resolve(__dirname, 'packages/pair/src/index.ts');
+// remote 只在 Main 使用；共享协议源码必须打进产物而非 external。
+const remoteAlias = path.resolve(__dirname, 'packages/remote/src/index.ts');
 
 export default defineConfig({
   main: {
@@ -28,7 +27,7 @@ export default defineConfig({
     resolve: {
       alias: {
         '@shared': path.resolve(__dirname, 'src/shared'),
-        '@enso/pair': pairAlias,
+        '@enso/remote': remoteAlias,
       },
     },
   },
@@ -51,7 +50,6 @@ export default defineConfig({
       alias: {
         '@': path.resolve(__dirname, 'src/renderer'),
         '@shared': path.resolve(__dirname, 'src/shared'),
-        '@enso/pair': pairAlias,
         '@vetta-org/plugin-sdk': path.resolve(
           __dirname,
           'src/renderer/features/design/host/sdk.ts'

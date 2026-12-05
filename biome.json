@@ -73,7 +73,7 @@
       "!native/**/target",
       "!*.vetd",
       "!docs/project-history/**/*.html",
-      "!packages/relay-go/frontend/assets",
+      "!packages/relay-go",
       "!src/agent/continuousMemory/vendor",
       "!src/shared/providers/devin/vendor",
       "!src/renderer/features/design/vetta",
@@ -85,7 +85,7 @@
   },
   "overrides": [
     {
-      "includes": ["packages/pair/vectors/*.json"],
+      "includes": ["packages/remote/vectors/*.json"],
       "json": { "formatter": { "enabled": false } }
     },
     {

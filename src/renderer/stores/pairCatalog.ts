@@ -1,6 +1,6 @@
-import { toPairProjectEntry } from '@enso/pair';
 import { catalogSyncFingerprint, pairJsonFingerprint } from '@shared/pair/metaSync';
 import { projectDisplayName } from '@shared/projectName';
+import { toPairProjectEntry } from '@shared/remoteData';
 import type { PairCatalogPayload } from '@shared/types';
 import { resolveContextUsage } from '@/components/chat/usageSegments';
 import { getXtermTheme } from '@/lib/ghosttyTheme';
@@ -196,7 +196,7 @@ function schedulePush(): void {
     const fingerprint = catalogPushFingerprint(payload);
     if (fingerprint === lastPushFingerprint) return;
     lastPushFingerprint = fingerprint;
-    window.electronAPI.pair.pushCatalog(payload);
+    window.electronAPI.remote.pushCatalog(payload);
   }, DEBOUNCE_MS);
 }
 
@@ -238,32 +238,26 @@ export function bindPairCatalogSync(): void {
   });
   // 侧栏拖拽重排（项目/置顶）落盘后同步给手机
   subscribeSidebarOrder(schedulePush);
-  // 手机订阅历史会话时恢复它，worker 才有投影可发（resume 对已启动会话自动忽略）
-  window.electronAPI.pair.onResumeSession((sessionId) => {
-    setPairViewedSession(sessionId);
-    useSessionsStore.getState().markConversationRead(sessionId);
-    void useSessionsStore.getState().resumeConversation(sessionId);
-  });
-  // 手机新建的会话登记进桌面列表；不登记的话它的 agent 事件会因「未知会话」被丢弃
-  window.electronAPI.pair.onSessionCreated((session) => {
-    setPairViewedSession(session.sessionId);
-    useSessionsStore.getState().adoptPairSession(session);
-  });
-  // 手机改会话模型/推理档位：走桌面选择器同一 store 方法
-  // （setModel 只记忆待用模型；reasoning/thinking 对已启动会话即时下发）
-  window.electronAPI.pair.onSessionConfig((config) => {
+  // Main correlates this acknowledgement with the original RPC. No success before dispatch.
+  window.electronAPI.remote.onRendererAction(async (request) => {
     const store = useSessionsStore.getState();
-    if (config.type === 'set-model') {
-      store.setModel(config.sessionId, config.providerId, config.modelId);
-    } else if (config.type === 'set-reasoning') {
-      store.setReasoning(config.sessionId, config.enabled);
-    } else {
-      store.setThinking(config.sessionId, config.level);
+    if (request.kind === 'created') {
+      setPairViewedSession(request.session.sessionId);
+      store.adoptPairSession(request.session);
+      return;
     }
-  });
-  // 手机操作排队消息：与桌面队列区同一批 store 方法
-  window.electronAPI.pair.onQueueAction((action) => {
-    const store = useSessionsStore.getState();
+    if (request.kind === 'config') {
+      const config = request.config;
+      if (!store.conversations[config.sessionId]) throw new Error('Session not found');
+      if (config.type === 'set-model')
+        store.setModel(config.sessionId, config.providerId, config.modelId);
+      else if (config.type === 'set-reasoning')
+        store.setReasoning(config.sessionId, config.enabled);
+      else store.setThinking(config.sessionId, config.level);
+      return;
+    }
+    const action = request.action;
+    if (!store.conversations[action.sessionId]) throw new Error('Session not found');
     switch (action.type) {
       case 'enqueue':
         store.enqueueMessage(action.sessionId, action.text, action.images);
@@ -278,7 +272,7 @@ export function bindPairCatalogSync(): void {
         store.sendQueuedNow(action.sessionId, action.messageId);
         break;
       case 'queue-interrupt-send':
-        void store.interruptAndSendQueued(action.sessionId, action.messageId);
+        await store.interruptAndSendQueued(action.sessionId, action.messageId);
         break;
       case 'goal-pause':
         store.pauseGoal(action.sessionId);
@@ -302,10 +296,12 @@ export function bindPairCatalogSync(): void {
         store.retry(action.sessionId);
         break;
       case 'task-stop':
-        void window.electronAPI.agent.stopTask(action.sessionId, action.taskId);
+        if (!(await window.electronAPI.agent.stopTask(action.sessionId, action.taskId)).ok)
+          throw new Error('Task stop rejected');
         break;
       case 'subagent-stop':
-        void window.electronAPI.agent.stopSubagent(action.sessionId, action.agentId);
+        if (!(await window.electronAPI.agent.stopSubagent(action.sessionId, action.agentId)).ok)
+          throw new Error('Subagent stop rejected');
         break;
     }
   });

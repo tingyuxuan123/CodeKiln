@@ -11,10 +11,13 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.ExperimentalGetImage
 import androidx.camera.view.LifecycleCameraController
 import androidx.camera.view.PreviewView
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -54,13 +57,13 @@ internal fun PairingScanner(onCode: (String) -> Unit) {
         CameraPreview(onCode)
     } else {
         val permanentlyDenied = asked && (context as? Activity)?.shouldShowRequestPermissionRationale(Manifest.permission.CAMERA) == false
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Label(if (permanentlyDenied) "在设置中允许相机" else "开启相机扫码", 15, 22,
-                Modifier.clickable {
+        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
+            Text(if (permanentlyDenied) "在设置中允许相机" else "开启相机扫码",
+                modifier = Modifier.clickable {
                     if (permanentlyDenied) context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                         Uri.fromParts("package", context.packageName, null)))
                     else { asked = true; permission.launch(Manifest.permission.CAMERA) }
-                }.padding(16.dp), color = Color.White)
+                }.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
@@ -89,7 +92,7 @@ private fun CameraPreview(onCode: (String) -> Unit) {
                     scanner.process(InputImage.fromMediaImage(media, proxy.imageInfo.rotationDegrees))
                         .addOnSuccessListener(ContextCompat.getMainExecutor(context)) { codes ->
                             val code = codes.firstNotNullOfOrNull { it.rawValue?.takeIf { value ->
-                                value.length <= 8192 && (value.startsWith("codekiln://pair?") || value.startsWith("https://") || value.startsWith("http://127.0.0.1"))
+                                value.length <= 8192 && value.startsWith("codekiln://pair#")
                             } }
                             if (active.get() && code != null && delivered.compareAndSet(false, true)) {
                                 decoded = true
@@ -116,7 +119,13 @@ private fun CameraPreview(onCode: (String) -> Unit) {
         scaleType = PreviewView.ScaleType.FILL_CENTER
         controller = camera
     } }, modifier = Modifier.fillMaxSize())
-    if (unavailable || decoded) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Label(if (decoded) "已识别，请点配对" else "相机不可用，请粘贴配对链接", 14, 20, color = Color.White)
+    if (unavailable || decoded) Box(
+        Modifier.fillMaxSize().background(if (decoded) Color.Black.copy(alpha = 0.65f) else MaterialTheme.colorScheme.surfaceVariant),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            if (decoded) "已识别，正在连接" else "相机不可用，请粘贴配对链接",
+            color = if (decoded) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }

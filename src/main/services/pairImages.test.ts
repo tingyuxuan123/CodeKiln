@@ -9,7 +9,7 @@ import {
 } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import type { HostToPhone } from '@enso/pair';
+import type { PairAdapterResult as HostToPhone } from '@shared/remoteData';
 import type { ProjectedMessage } from '@shared/types/agent';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {

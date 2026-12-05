@@ -116,12 +116,12 @@ test('monochrome layers fit the ink box, never the square canvas', () => {
   assert.ok(near(wide.dx, 0));
 });
 
-test('generates the CodeKiln artwork for desktop, phone, Android and monochrome system icons', async () => {
+test('generates the CodeKiln artwork for desktop, Android and monochrome system icons', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'codekiln-icons-'));
   try {
     const sharp = loadSharp();
     const files = await generateIcons(root);
-    assert.equal(files.length, 27);
+    assert.equal(files.length, 22);
     const { box } = parseArtwork(await readFile(MARK_SOURCE, 'utf8'));
     const pixelsOf = async (file) =>
       sharp(file).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
@@ -143,6 +143,7 @@ test('generates the CodeKiln artwork for desktop, phone, Android and monochrome 
       false,
       'the previous flame artwork is gone'
     );
+    assert.ok(files.every((file) => !file.startsWith('packages/phone/')));
     for (const file of files) assert.ok((await stat(path.join(root, file))).size > 0, file);
     for (const file of files.filter((file) => file.endsWith('.png'))) {
       const image = sharp(path.join(root, file));
@@ -210,14 +211,6 @@ test('generates the CodeKiln artwork for desktop, phone, Android and monochrome 
           ),
           `${file}: snow mark present`
         );
-      } else if (file.endsWith('/logo-192.png')) {
-        assert.equal(data[3], 0, file);
-        assert.ok(
-          data.some((value, i) => i % 4 === 3 && value > 0),
-          file
-        );
-      } else if (file.startsWith('packages/phone/')) {
-        for (let i = 3; i < data.length; i += 4) assert.equal(data[i], 255, file);
       }
       if (file.includes('codekiln_launcher_monochrome')) {
         // 单色图层由系统着色，剪影必须留在自适应图标可见区域内。

@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto';
-import type { CatalogEntry } from '@enso/pair';
 import {
   catalogEntryFromPairSession,
   catalogQueued,
@@ -14,26 +13,27 @@ import {
   onHeadlessIdle,
 } from '@shared/pair/headlessQueue';
 import { type PersistedPairConversation, planPairResume } from '@shared/pair/headlessResume';
+import type { CatalogEntry } from '@shared/remoteData';
 import type { AgentSpawnRequest, AttachedImage, RendererAgentEvent } from '@shared/types/agent';
 import type { PairCreatedSession, PairQueueAction, PairSessionConfig } from '@shared/types/pair';
 import { patchConversationsState, readPersistedConversation } from '../ipc/settings';
-import { getPairCatalog, getPairProjects, mutatePairCatalog } from './pairHost';
+import { getPairCatalog, getPairProjects, mutatePairCatalog } from './remoteHost/catalog';
 
 export interface PairSessionHostAgent {
   isAlive(sessionId: string): boolean;
   requestSnapshot(sessionId: string): void;
   spawn(request: AgentSpawnRequest): Promise<{ ok: boolean; error?: string }>;
-  prompt(sessionId: string, text: string, images?: AttachedImage[]): void;
-  steer(sessionId: string, text: string, images?: AttachedImage[]): void;
-  abort(sessionId: string): void;
-  setModel(sessionId: string, providerId: string, modelId: string): void;
-  setReasoning(sessionId: string, enabled: boolean, level?: string): void;
-  setThinking(sessionId: string, level: string): void;
-  compact(sessionId: string, instructions?: string): void;
-  rewind(sessionId: string, userIndexFromEnd: number, restoreFiles?: boolean): void;
-  retry(sessionId: string): void;
-  stopTask(sessionId: string, taskId: string): void;
-  stopSubagent(sessionId: string, agentId: string): void;
+  prompt(sessionId: string, text: string, images?: AttachedImage[]): void | Promise<void>;
+  steer(sessionId: string, text: string, images?: AttachedImage[]): void | Promise<void>;
+  abort(sessionId: string): void | Promise<void>;
+  setModel(sessionId: string, providerId: string, modelId: string): void | Promise<void>;
+  setReasoning(sessionId: string, enabled: boolean, level?: string): void | Promise<void>;
+  setThinking(sessionId: string, level: string): void | Promise<void>;
+  compact(sessionId: string, instructions?: string): void | Promise<void>;
+  rewind(sessionId: string, userIndexFromEnd: number, restoreFiles?: boolean): void | Promise<void>;
+  retry(sessionId: string): void | Promise<void>;
+  stopTask(sessionId: string, taskId: string): void | Promise<void>;
+  stopSubagent(sessionId: string, agentId: string): void | Promise<void>;
   createAuthority(sessionId: string, projectId: string): void;
   worktreePath(sessionId: string): string | undefined;
   worktreeMissing(sessionId: string): boolean;
@@ -45,6 +45,22 @@ let agent: PairSessionHostAgent | null = null;
 let headless = false;
 const runtimes = new Map<string, HeadlessSessionRuntime>();
 const pendingInterrupt = new Map<string, string>();
+const mutations = new Map<string, Promise<void>>();
+
+/** Admission may await credentials; concurrent requests must not compute from the same old queue. */
+function serializeMutation(sessionId: string, action: () => Promise<void>): Promise<void> {
+  const previous = mutations.get(sessionId);
+  const current = previous ? previous.then(action, action) : action();
+  const tail = current.then(
+    () => {},
+    () => {}
+  );
+  mutations.set(sessionId, tail);
+  void tail.then(() => {
+    if (mutations.get(sessionId) === tail) mutations.delete(sessionId);
+  });
+  return current;
+}
 
 export function configurePairSessionHost(next: PairSessionHostAgent): void {
   agent = next;
@@ -125,9 +141,10 @@ function pushCatalog(sessionId: string, runtime: HeadlessSessionRuntime, extra?:
   );
 }
 
-function deliver(sessionId: string, delivery: HeadlessDelivery): void {
-  if (delivery.kind === 'steer') agent?.steer(sessionId, delivery.text, delivery.images);
-  else agent?.prompt(sessionId, delivery.text, delivery.images);
+async function deliver(sessionId: string, delivery: HeadlessDelivery): Promise<void> {
+  if (!agent) throw new Error('headless session host unavailable');
+  if (delivery.kind === 'steer') await agent.steer(sessionId, delivery.text, delivery.images);
+  else await agent.prompt(sessionId, delivery.text, delivery.images);
 }
 
 function seedRuntimes(): void {
@@ -255,10 +272,16 @@ export function adoptPairSessionHeadless(session: PairCreatedSession): void {
   });
 }
 
-export function applyPairSessionConfigHeadless(config: PairSessionConfig): void {
+export function applyPairSessionConfigHeadless(config: PairSessionConfig): Promise<void> {
+  return serializeMutation(config.sessionId, () => applyConfig(config));
+}
+
+async function applyConfig(config: PairSessionConfig): Promise<void> {
+  if (!headless || !agent) throw new Error('headless session host unavailable');
   const sessionId = config.sessionId;
   const runtime = runtimeOf(sessionId);
   if (config.type === 'set-model') {
+    if (runtime.started) await agent.setModel(sessionId, config.providerId, config.modelId);
     patchConversationsState((state) => {
       const current = state.conversations[sessionId];
       if (!current) return;
@@ -269,63 +292,72 @@ export function applyPairSessionConfigHeadless(config: PairSessionConfig): void 
       };
     });
     pushCatalog(sessionId, runtime, { providerId: config.providerId, modelId: config.modelId });
-    if (runtime.started) agent?.setModel(sessionId, config.providerId, config.modelId);
     return;
   }
   if (config.type === 'set-reasoning') {
+    if (runtime.started) {
+      const level = readPersistedConversation(sessionId)?.thinkingLevel;
+      await agent.setReasoning(
+        sessionId,
+        config.enabled,
+        typeof level === 'string' ? level : undefined
+      );
+    }
     patchConversationsState((state) => {
       const current = state.conversations[sessionId];
       if (!current) return;
       state.conversations[sessionId] = { ...current, reasoningEnabled: config.enabled };
     });
     pushCatalog(sessionId, runtime, { reasoningEnabled: config.enabled });
-    if (runtime.started) {
-      const level = readPersistedConversation(sessionId)?.thinkingLevel;
-      agent?.setReasoning(sessionId, config.enabled, typeof level === 'string' ? level : undefined);
-    }
     return;
   }
+  if (runtime.started) await agent.setThinking(sessionId, config.level);
   patchConversationsState((state) => {
     const current = state.conversations[sessionId];
     if (!current) return;
     state.conversations[sessionId] = { ...current, thinkingLevel: config.level };
   });
   pushCatalog(sessionId, runtime, { thinkingLevel: config.level });
-  if (runtime.started) agent?.setThinking(sessionId, config.level);
 }
 
-export function applyPairQueueActionHeadless(action: PairQueueAction): void {
+export function applyPairQueueActionHeadless(action: PairQueueAction): Promise<void> {
+  return serializeMutation(action.sessionId, () => applyQueueAction(action));
+}
+
+async function applyQueueAction(action: PairQueueAction): Promise<void> {
+  if (!headless || !agent) throw new Error('headless session host unavailable');
   const sessionId = action.sessionId;
   if (action.type === 'compact') {
-    agent?.compact(sessionId, action.instructions);
+    await agent.compact(sessionId, action.instructions);
     return;
   }
   if (action.type === 'rewind') {
-    agent?.rewind(sessionId, action.userIndexFromEnd, action.restoreFiles);
+    await agent.rewind(sessionId, action.userIndexFromEnd, action.restoreFiles);
     return;
   }
   if (action.type === 'retry') {
-    agent?.retry(sessionId);
+    await agent.retry(sessionId);
     return;
   }
   if (action.type === 'task-stop') {
-    agent?.stopTask(sessionId, action.taskId);
+    await agent.stopTask(sessionId, action.taskId);
     return;
   }
   if (action.type === 'subagent-stop') {
-    agent?.stopSubagent(sessionId, action.agentId);
+    await agent.stopSubagent(sessionId, action.agentId);
     return;
   }
   const applied = applyHeadlessQueueAction(runtimeOf(sessionId), action, randomUUID);
+  // Worker admission must happen before optimistic queue/catalog publication.
+  if (applied.abort) await agent.abort(sessionId);
+  else if (applied.deliver) await deliver(sessionId, applied.deliver);
   setRuntime(sessionId, applied.runtime);
   persistRuntime(sessionId, applied.runtime);
   pushCatalog(sessionId, applied.runtime);
   if (applied.abort) {
     pendingInterrupt.set(sessionId, action.type === 'queue-interrupt-send' ? action.messageId : '');
-    agent?.abort(sessionId);
     return;
   }
-  if (applied.deliver) deliver(sessionId, applied.deliver);
 }
 
 export function handlePairHeadlessAgentEvent(event: RendererAgentEvent): void {
@@ -382,5 +414,8 @@ function finishTurn(sessionId: string, runtime: HeadlessSessionRuntime): void {
   setRuntime(sessionId, next);
   persistRuntime(sessionId, next);
   pushCatalog(sessionId, next);
-  if (delivery) deliver(sessionId, delivery);
+  if (delivery)
+    void deliver(sessionId, delivery).catch((error) =>
+      console.warn('headless queue delivery rejected', error)
+    );
 }

@@ -26,13 +26,11 @@ android {
         buildConfig = true
     }
 
-    sourceSets.getByName("androidTest").assets.directories.add(rootProject.file("../packages/pair/vectors").path)
-    sourceSets.getByName("debug").assets.directories.add(rootProject.file("../ensocode-android.vetd/assets").path)
 }
 
 dependencies {
-    implementation(project(":pair"))
-    implementation(project(":mirror"))
+    implementation(project(":kit"))
+    implementation(libs.kotlinx.coroutines.android)
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.compose.foundation)

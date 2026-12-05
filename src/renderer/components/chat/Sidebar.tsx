@@ -76,7 +76,6 @@ import { ImportSessionDialog } from '@/components/chat/ImportSessionDialog';
 import { openDirectoryFromMenu, openDirectoryLabel } from '@/components/chat/openDirectoryAction';
 import { ProjectSettingsDialog } from '@/components/chat/ProjectSettingsDialog';
 import { reloadConversationFromMenu } from '@/components/chat/reloadConversationAction';
-import { NodeSwitcher } from '@/components/nodes/NodeSwitcher';
 import {
   ContextMenu,
   ContextMenuItem,
@@ -115,7 +114,6 @@ import { easeOutLayout, heightVariants, springStandard } from '@/lib/motion';
 import { formatRelativeTime } from '@/lib/time';
 import { cn } from '@/lib/utils';
 import { Z_INDEX } from '@/lib/z-index';
-import { useRemoteNodesStore } from '@/stores/remoteNodes';
 import { useSessionsStore } from '@/stores/sessions';
 import {
   activeConversationIds,
@@ -646,7 +644,6 @@ export function Sidebar({
       const switchMode = mod && !e.shiftKey && !e.altKey;
       setModHeld(switchMode);
       if (!switchMode || e.repeat) return;
-      if (useRemoteNodesStore.getState().activeNodeId !== 'local') return;
       const n = Number(e.key);
       if (n < 1 || n > 9) return;
       const id = switchSlotsRef.current[n - 1];
@@ -1539,7 +1536,6 @@ export function Sidebar({
             navigationFooter && 'gap-0.5 ps-3 pe-2'
           )}
         >
-          <NodeSwitcher className="h-[calc(32rem/14)] max-w-none flex-1 px-2 text-[calc(13rem/14)]" />
           <button
             type="button"
             data-slot="archived-button"

@@ -1,11 +1,10 @@
 import { constants } from 'node:fs';
 import { open, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
-import type { HostToPhone, PhoneToHost } from '@enso/pair';
 import { previewImageMime } from '@shared/markdownPreviewImage';
 import { normalizeSessionImageRel } from '@shared/pair/imageRel';
+import type { PairAdapterResult, PairReply, SessionImageCommand } from '@shared/remoteData';
 import type { ProjectedMessage } from '@shared/types/agent';
-import type { PairReply } from './pairHost';
 import { resolveArtifactFile } from './workspaceArtifacts';
 
 /**
@@ -154,8 +153,8 @@ export async function readSessionImage(root: string, rel: unknown): Promise<Sess
 
 export type SessionImageEncoder = (data: Buffer, mime: string) => string | null;
 
-export type SessionImageCommand = Extract<PhoneToHost, { type: 'session-image' }>;
-export type SessionImageFrame = Extract<HostToPhone, { type: 'session-image-result' }>;
+export type { SessionImageCommand } from '@shared/remoteData';
+export type SessionImageFrame = Extract<PairAdapterResult, { type: 'session-image-result' }>;
 
 export interface SessionImageSource {
   root: string;

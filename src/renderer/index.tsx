@@ -3,7 +3,6 @@ import { createRoot } from 'react-dom/client';
 import App from './App';
 import { DiffWorkerPool } from './components/chat/DiffWorkerPool';
 import { syncOverlayGuard } from './lib/overlayGuard';
-import { useRemoteNodesStore } from './stores/remoteNodes';
 import { useSessionsStore } from './stores/sessions';
 import { useSettingsStore } from './stores/settings';
 import { useSidePanelStore } from './stores/sidePanel';
@@ -15,7 +14,6 @@ if (import.meta.env.DEV) {
     sessions: useSessionsStore,
     settings: useSettingsStore,
     sidePanel: useSidePanelStore,
-    remoteNodes: useRemoteNodesStore,
   };
 }
 

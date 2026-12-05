@@ -8,7 +8,7 @@ export default defineConfig({
     alias: {
       '@shared': path.resolve(root, 'src/shared'),
       '@': path.resolve(root, 'src/renderer'),
-      '@enso/pair': path.resolve(root, 'packages/pair/src/index.ts'),
+      '@enso/remote': path.resolve(root, 'packages/remote/src/index.ts'),
       '@vetta-org/plugin-sdk': path.resolve(root, 'src/renderer/features/design/host/sdk.ts'),
       '@design-engine': path.resolve(root, 'resources/design/engine'),
       '@design-agent': path.resolve(root, 'resources/design'),

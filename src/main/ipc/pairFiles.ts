@@ -1,5 +1,5 @@
 import path from 'node:path';
-import type { PairFileTarget } from '@enso/pair';
+import type { PairFileTarget } from '@shared/remoteData';
 import { app } from 'electron';
 import { pickBrowserFileRoot } from '../services/browserFileRoot';
 import {

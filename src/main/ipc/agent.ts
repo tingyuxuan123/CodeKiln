@@ -160,7 +160,6 @@ import { clearMcpStatuses, recordMcpStatus } from '../services/mcpStatusCache';
 import { setNativePluginResources } from '../services/nativePluginResources';
 import { maybeNotify, setViewedSession } from '../services/notifications';
 import { readStoredOauthCredentialKeys } from '../services/oauthProviders';
-import { forwardAgentEvent, setPairAgentBridge } from '../services/pairHost';
 import {
   configurePairSessionHost,
   handlePairHeadlessAgentEvent,
@@ -170,6 +169,8 @@ import {
   type PluginBrowserInspectInput,
   type PluginBrowserRunInput,
 } from '../services/pluginBrowserBridge';
+import { forwardAgentEvent } from '../services/remoteHost';
+import { setRemoteAgentBridge } from '../services/remoteHost/rpc';
 import { remoteCandidates } from '../services/remoteModels';
 import { resolveScratchWorkspace } from '../services/scratchWorkspace';
 import { removeConversationSessionFiles } from '../services/sessionFileCleanup';
@@ -195,6 +196,7 @@ import { sendToAllWindows } from '../windows/createAppWindow';
 import { isMainWebContents } from '../windows/MainWindow';
 import { agentSessionIndex, capabilityGateway, handleCapabilityInvoke } from './capabilities';
 import { isDeviceSender, registerDeviceAccessHandlers } from './deviceHost';
+import { requestRemoteRendererAction } from './remoteRenderer';
 import { readSettings, readSshTimeoutSeconds } from './settings';
 import {
   removeRegisteredWorktree,
@@ -891,26 +893,29 @@ function rootSessionId(identity: SessionIdentity | ChildSessionIdentity): string
 
 /** 手机端只提供 sessionId；本层解析 exact identity 并执行与桌面一致的 spawn 准入。 */
 function wirePairAgentBridge(): void {
-  setPairAgentBridge({
+  const admitted = (result: { ok: boolean; error?: string }): void => {
+    if (!result.ok) throw new Error(result.error ?? 'Worker command was not admitted');
+  };
+  const identityOf = (sessionId: string): SessionIdentity => {
+    const identity = exactIdentity(sessionId);
+    if (!identity) throw new Error('Session is not live');
+    return identity;
+  };
+  setRemoteAgentBridge({
     prompt: (sessionId, text, images) => {
-      const identity = exactIdentity(sessionId);
-      if (identity) promptSession(identity, text, images);
+      admitted(promptSession(identityOf(sessionId), text, images));
     },
     steer: (sessionId, text, images) => {
-      const identity = exactIdentity(sessionId);
-      if (identity) steerSession(identity, text, images);
+      admitted(steerSession(identityOf(sessionId), text, images));
     },
     abort: (sessionId) => {
-      const identity = exactIdentity(sessionId);
-      if (identity) abortSession(identity);
+      admitted(abortSession(identityOf(sessionId)));
     },
     respondApproval: (sessionId, requestId, decision) => {
-      const identity = exactIdentity(sessionId);
-      if (identity) respondApproval(identity, requestId, decision);
+      admitted(respondApproval(identityOf(sessionId), requestId, decision));
     },
     respondAsk: (sessionId, requestId, answer) => {
-      const identity = exactIdentity(sessionId);
-      if (identity) respondAsk(identity, requestId, answer);
+      admitted(respondAsk(identityOf(sessionId), requestId, answer));
     },
     spawn: async (request) => {
       const identity = rootIdentity(request.sessionId) ?? {
@@ -926,10 +931,43 @@ function wirePairAgentBridge(): void {
       }
       return spawnBoundSession(identity, request, credentialKeys);
     },
+    snapshot: (sessionId) => reloadRemoteConversation(sessionId),
+    history: (sessionId, beforeIndex) =>
+      isRemoteChild(sessionId)
+        ? readChildHistory(sessionId, beforeIndex)
+        : readParentHistoryTail(sessionId, beforeIndex),
+    sessionCreated: (session) => requestRemoteRendererAction({ kind: 'created', session }),
+    sessionConfig: (config) => requestRemoteRendererAction({ kind: 'config', config }),
+    queueAction: (action) => requestRemoteRendererAction({ kind: 'queue', action }),
+  });
+}
+
+function isRemoteChild(id: string): boolean {
+  const persisted = agentSessionIndex.persistedConversation(id);
+  return isNonEmptyString(persisted?.parentId) || asRecord(persisted?.child) !== null;
+}
+function reloadRemoteConversation(sessionId: string): Promise<ConversationReloadResult> {
+  return reloadConversation(sessionId, {
+    isLive: (id) => {
+      const identity = agentSessionIndex.currentIdentity(id);
+      return Boolean(identity && agentSessionIndex.isReady(identity));
+    },
+    reloadLive: reloadSession,
+    isChild: isRemoteChild,
+    readHistory: readChildHistory,
+    readParentTail: (id) => readParentHistoryTail(id),
   });
 }
 
 function wirePairSessionHost(): void {
+  const admitted = (result: { ok: boolean; error?: string }): void => {
+    if (!result.ok) throw new Error(result.error ?? 'Worker command was not admitted');
+  };
+  const identityOf = (sessionId: string): SessionIdentity => {
+    const identity = exactIdentity(sessionId);
+    if (!identity) throw new Error('Session is not live');
+    return identity;
+  };
   configurePairSessionHost({
     isAlive: (sessionId) => agentSessionIndex.isAlive(sessionId),
     requestSnapshot: (sessionId) => {
@@ -950,57 +988,48 @@ function wirePairSessionHost(): void {
       return spawnBoundSession(identity, request, credentialKeys);
     },
     prompt: (sessionId, text, images) => {
-      const identity = exactIdentity(sessionId);
-      if (identity) promptSession(identity, text, images);
+      admitted(promptSession(identityOf(sessionId), text, images));
     },
     steer: (sessionId, text, images) => {
-      const identity = exactIdentity(sessionId);
-      if (identity) steerSession(identity, text, images);
+      admitted(steerSession(identityOf(sessionId), text, images));
     },
     abort: (sessionId) => {
-      const identity = exactIdentity(sessionId);
-      if (identity) abortSession(identity);
+      admitted(abortSession(identityOf(sessionId)));
     },
-    setModel: (sessionId, providerId, modelId) => {
+    setModel: async (sessionId, providerId, modelId) => {
       const identity = rootIdentity(sessionId);
-      if (!identity) return;
-      void readStoredOauthCredentialKeys()
-        .then((keys) => setSessionModel(identity, providerId, modelId, keys))
-        .catch(() => {});
+      if (!identity) throw new Error('Session is not live');
+      const keys = await readStoredOauthCredentialKeys();
+      admitted(setSessionModel(identity, providerId, modelId, keys));
     },
     setReasoning: (sessionId, enabled, level) => {
-      const identity = exactIdentity(sessionId);
-      if (!identity) return;
+      const identity = identityOf(sessionId);
       const thinking =
         typeof level === 'string' && (THINKING_LEVELS as readonly string[]).includes(level)
           ? (level as ThinkingLevel)
           : undefined;
-      setSessionReasoning(identity, enabled, thinking);
+      admitted(setSessionReasoning(identity, enabled, thinking));
     },
     setThinking: (sessionId, level) => {
-      const identity = exactIdentity(sessionId);
-      if (!identity || !(THINKING_LEVELS as readonly string[]).includes(level)) return;
-      setSessionThinking(identity, level as ThinkingLevel);
+      const identity = identityOf(sessionId);
+      if (!(THINKING_LEVELS as readonly string[]).includes(level))
+        throw new Error('Invalid thinking level');
+      admitted(setSessionThinking(identity, level as ThinkingLevel));
     },
     compact: (sessionId, instructions) => {
-      const identity = exactIdentity(sessionId);
-      if (identity) compactSession(identity, instructions);
+      admitted(compactSession(identityOf(sessionId), instructions));
     },
     rewind: (sessionId, userIndexFromEnd, restoreFiles) => {
-      const identity = exactIdentity(sessionId);
-      if (identity) rewindSession(identity, userIndexFromEnd, restoreFiles);
+      admitted(rewindSession(identityOf(sessionId), userIndexFromEnd, restoreFiles));
     },
     retry: (sessionId) => {
-      const identity = exactIdentity(sessionId);
-      if (identity) retrySession(identity);
+      admitted(retrySession(identityOf(sessionId)));
     },
     stopTask: (sessionId, taskId) => {
-      const identity = exactIdentity(sessionId);
-      if (identity) stopBackgroundTask(identity, taskId);
+      admitted(stopBackgroundTask(identityOf(sessionId), taskId));
     },
     stopSubagent: (sessionId, agentId) => {
-      const identity = exactIdentity(sessionId);
-      if (identity) stopSubagent(identity, agentId);
+      admitted(stopSubagent(identityOf(sessionId), agentId));
     },
     createAuthority: (sessionId, projectId) => {
       const project = sourceAuthority?.project(projectId);

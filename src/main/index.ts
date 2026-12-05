@@ -29,9 +29,8 @@ import {
   registerLocalImageProtocolHandler,
   registerLocalImageSchemePrivileges,
 } from './services/localImageProtocol';
-import { startPairGuest, stopPairGuest } from './services/pairGuest';
-import { startPairHost, stopPairHost } from './services/pairHost';
 import { getProxyConfig } from './services/proxyConfig';
+import { startRemoteHost, stopRemoteHost } from './services/remoteHost';
 import { hydrateShellPath, seedProcessPath } from './services/shellPath';
 import { syncSpeechFromSettings } from './services/speech/service';
 import { disposeAllTerminals, hasPendingPtys, waitPtyQuitIdle } from './services/terminalService';
@@ -156,9 +155,7 @@ if (!gotTheLock) {
         void ready.finally(() => startAgentWorker());
       }
       // 手机第二屏：恢复已配对设备的中继连接
-      startPairHost();
-      // 连接到节点：恢复到别的桌面的 guest 连接
-      startPairGuest();
+      void startRemoteHost();
     });
     void initAutoUpdater(mainWindow);
     if (consumeTrayReenterAfterUpdate()) scheduleReenterServerMode();
@@ -178,8 +175,7 @@ if (!gotTheLock) {
     stopTrayToggleShortcut();
     disposeDeviceRequests();
     void deviceHost.stop();
-    stopPairHost();
-    stopPairGuest();
+    stopRemoteHost();
     browserQuitDrain ??= browserHost.dispose();
     computerHost.closeAll();
     void stopExternalBrowserBridge();

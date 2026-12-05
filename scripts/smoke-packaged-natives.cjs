@@ -57,12 +57,6 @@ const checks = {
           : reject(new Error(`exit ${exitCode}: ${output}`))
       );
     }),
-  'node-datachannel': async () => {
-    const ndc = await appImport('node-datachannel');
-    const peer = new ndc.PeerConnection('smoke', { iceServers: [] });
-    peer.close();
-    return 'loaded';
-  },
   koffi: () => {
     const koffi = appRequire('koffi');
     const lib =

@@ -5,6 +5,32 @@ export const SUBAGENT_MODELS_CONFIGURE_PROMPT =
   'Configure "Let the agent pick subagent models" for me. How it is used: when the main agent dispatches a subagent or coworker (built-in types: scout for read-only recon, reviewer for code review, tester for writing tests, worker for implementation), it reads each entry\'s description from the tool\'s model parameter to choose a model per subtask — so descriptions are decision rules, not marketing copy. Steps: 1) read the current entries and toggle state; 2) list providers with valid credentials and their enabled models, never invent models; 3) pick 2–4 models that cover: a cheap, fast, long-context model for recon / reading / summarizing; a strong reasoning model for review, architecture and hard debugging; a reliable coding model for implementation; 4) add what is missing, fix duplicates or unusable entries, then enable the toggle; 5) each description is one short sentence in my interface language: when to use it, relative cost / speed, one caveat. Finish by listing the final entries with the reason for each.';
 
 export const zhTranslations: Record<string, string> = {
+  'Self-hosted relay': '自建中继',
+  'Relay link': '中继链接',
+  'Paste the full kettu-relay link': '粘贴 kettu-relay 输出的完整链接',
+  'Certificate pinned': '证书已固定',
+  'Host identity conflict': '主机身份冲突',
+  'Local network direct connection': '局域网直连',
+  'Encrypted TCP on LAN or VPN; relay stays ready as backup.':
+    '通过局域网或 VPN 加密直连，中继作为热备保留。',
+  'No direct addresses available': '暂无可直连地址',
+  'Scan in the Android app, then compare the six-digit code on both devices.':
+    '使用 Android 应用扫码，再核对两端的六位核验码。',
+  'Secure storage is unavailable. Remote access is disabled; no plaintext keys are saved.':
+    '安全存储不可用，远程访问已禁用；不会明文保存密钥。',
+  'Only allow if the code matches. New devices are view-only by default.':
+    '请仅在两端核验码一致时允许连接。新设备默认为只读。',
+  'Verification code': '核验码',
+  'Scan with the CodeKiln Android app': '使用 CodeKiln Android 应用扫码',
+  'The link contains a one-time secret. Share it only with your device.':
+    '链接包含一次性密钥，请仅提供给你自己的设备。',
+  'Copy pairing link': '复制配对链接',
+  'Could not copy pairing link': '无法复制配对链接',
+  'Failed to render pairing code': '无法生成配对二维码',
+  'Action rejected': '操作被拒绝',
+  'Direct TCP': '直连 TCP',
+  'Standby ready': '热备就绪',
+  'View-only devices cannot send, approve or stop.': '只读设备不能发送、审批或停止任务。',
   'Expand authoring panel': '展开制作面板',
   'Trial view is still loading. Refresh and open it again.': '试用页面仍在加载，请刷新后再次打开。',
   'Build your own plugin': '制作插件',

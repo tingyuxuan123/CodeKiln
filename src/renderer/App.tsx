@@ -23,7 +23,6 @@ import { ResizeHandle } from '@/components/chat/ResizeHandle';
 import { Sidebar } from '@/components/chat/Sidebar';
 import { type ExtensionPageRequest, ExtensionsPage } from '@/components/extensions/ExtensionsPage';
 import { isExtensionsSessionNavigation } from '@/components/extensions/extensionNavigation';
-import { RemoteNodeView } from '@/components/nodes/RemoteNodeView';
 import { OauthCredentialBootstrap } from '@/components/oauth/OauthCredentialBootstrap';
 import { Onboarding } from '@/components/onboarding/Onboarding';
 import { WorkspaceSearchDialog } from '@/components/search/WorkspaceSearchDialog';
@@ -82,7 +81,6 @@ import {
 } from '@/plugins/workspaceViews';
 import { initDevices } from '@/stores/devices';
 import { bindPairCatalogSync } from '@/stores/pairCatalog';
-import { useRemoteNodesStore } from '@/stores/remoteNodes';
 import { useSessionsStore } from '@/stores/sessions';
 import {
   newSidebarConversationProjectId,
@@ -143,8 +141,6 @@ export default function App() {
       void api.consumeExtensionsDeepLink().then((link) => {
         // StrictMode 会清理后立即重订阅；首个异步消费结果仍属于这次挂载，不能丢掉。
         if (!link || !extensionNavigationMounted.current) return;
-        const nodes = useRemoteNodesStore.getState();
-        if (nodes.activeNodeId !== 'local') nodes.switchNode('local');
         closeDesignGallery();
         closePluginWorkspace();
         useImageStudioStore.getState().setOpen(false);
@@ -321,20 +317,15 @@ export default function App() {
     bindPairCatalogSync();
   }, []);
 
-  // 连接到节点：订阅 main 推的节点状态与对方下行帧
-  useEffect(() => useRemoteNodesStore.getState().bind(), []);
-  const activeNodeId = useRemoteNodesStore((s) => s.activeNodeId);
-  const remoteNodeActive = activeNodeId !== 'local';
   const activePluginView = pluginWorkspace
     ? activitybarPluginViews(pluginViews).find(
         (view) => view.pluginId === pluginWorkspace.pluginId && view.id === pluginWorkspace.viewId
       )
     : undefined;
-  const pluginActive = !remoteNodeActive && !!activePluginView;
+  const pluginActive = !!activePluginView;
   const designEnabled = useSettingsStore((s) => s.designEnabled);
   const galleryAvailable = isDesignGalleryAvailable({
     designEnabled,
-    remoteNodeActive,
   });
   const workspaceView = useDesignRegistry((s) => s.ui.workspaceView);
   const galleryActive = galleryAvailable && workspaceView === GALLERY_VIEW_ID && !pluginActive;
@@ -343,10 +334,9 @@ export default function App() {
   const studioTitle = useImageStudioStore((s) =>
     s.activeId ? s.sessions[s.activeId]?.title : undefined
   );
-  const studioActive = studioOpen && !remoteNodeActive && !galleryActive && !pluginActive;
-  const extensionsActive =
-    extensionsOpen && !remoteNodeActive && !galleryActive && !studioActive && !pluginActive;
-  const splitWorkspace = workspaceLayout === 'panes' && !remoteNodeActive;
+  const studioActive = studioOpen && !galleryActive && !pluginActive;
+  const extensionsActive = extensionsOpen && !galleryActive && !studioActive && !pluginActive;
+  const splitWorkspace = workspaceLayout === 'panes';
   const activePanelOpen = studioActive ? studioHistoryOpen : sideOpen;
   // 与 Code 共用自动收放：只恢复为当前面板临时收起的侧栏，不覆盖用户手动收起。
   useEffect(() => {
@@ -370,15 +360,15 @@ export default function App() {
     useImageStudioStore.getState().setOpen(false);
   }, [pluginWorkspace]);
   useEffect(() => {
-    if (remoteNodeActive || galleryActive) useImageStudioStore.getState().setOpen(false);
-  }, [remoteNodeActive, galleryActive]);
+    if (galleryActive) useImageStudioStore.getState().setOpen(false);
+  }, [galleryActive]);
   useEffect(() => {
-    if (remoteNodeActive || galleryActive) {
+    if (galleryActive) {
       closePluginWorkspace();
       setExtensionsOpen(false);
       setExtensionRequest(undefined);
     }
-  }, [galleryActive, remoteNodeActive]);
+  }, [galleryActive]);
   const { t: designT } = useDesignTranslation();
   useEffect(() => {
     if (!galleryAvailable) closeDesignGallery();
@@ -389,8 +379,6 @@ export default function App() {
       window.electronAPI.agent.onFocusSession((sessionId) => {
         if (useSessionsStore.getState().conversations[sessionId]) {
           closeWorkspacePage();
-          const nodes = useRemoteNodesStore.getState();
-          if (nodes.activeNodeId !== 'local') nodes.switchNode('local');
         }
       }),
     [closeWorkspacePage]
@@ -430,12 +418,9 @@ export default function App() {
     const onKeyDown = (e: KeyboardEvent) => {
       const pressed = eventToBinding(e);
       if (!pressed) return;
-      // 远程节点不响应本机 Code 会话相关的快捷键。
-      const remote = useRemoteNodesStore.getState().activeNodeId !== 'local';
       // 图片工作台接管自己的新建、输入和右侧栏快捷键，不能落到隐藏的 Code 会话。
       if (
         useImageStudioStore.getState().open &&
-        !remote &&
         [
           'new-conversation',
           'new-side-tab',
@@ -464,23 +449,6 @@ export default function App() {
         ].some((key) => pressed === bindings[key as keyof typeof bindings])
       )
         return;
-      if (
-        remote &&
-        [
-          'new-conversation',
-          'next-tab',
-          'prev-tab',
-          'toggle-side-panel',
-          'toggle-side-panel-fullscreen',
-          'new-side-tab',
-          'new-btw-tab',
-          'close-side-tab',
-          'find-in-chat',
-          'search-workspace',
-        ].some((key) => pressed === bindings[key as keyof typeof bindings])
-      ) {
-        return;
-      }
       if (pressed === bindings['toggle-sidebar']) {
         e.preventDefault();
         useSidebarStore.getState().toggle();
@@ -540,7 +508,6 @@ export default function App() {
       return;
     const onEsc = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
-      if (useRemoteNodesStore.getState().activeNodeId !== 'local') return;
       e.preventDefault();
       useSidePanelStore.getState().setFullscreen(false);
     };
@@ -555,15 +522,14 @@ export default function App() {
   );
 
   // 从其他工作台回到普通会话。
-  const codeRail =
-    remoteNodeActive || splitWorkspace
-      ? undefined
-      : {
-          active: !studioActive && !galleryActive && !extensionsActive && !pluginActive,
-          onToggle: () => {
-            closeWorkspacePage();
-          },
-        };
+  const codeRail = splitWorkspace
+    ? undefined
+    : {
+        active: !studioActive && !galleryActive && !extensionsActive && !pluginActive,
+        onToggle: () => {
+          closeWorkspacePage();
+        },
+      };
   const openWorkspaceSearch = () => {
     closeWorkspacePage();
     setSearchOpen(true);
@@ -608,7 +574,7 @@ export default function App() {
     </button>
   ) : galleryActive ? (
     <DesignGalleryHeader side="right" />
-  ) : extensionsActive || remoteNodeActive || pluginActive ? undefined : (
+  ) : extensionsActive || pluginActive ? undefined : (
     <button
       type="button"
       className={cn(
@@ -627,11 +593,9 @@ export default function App() {
   const appRail = (
     <AppRail
       placement={splitWorkspace ? 'sidebar-links' : 'rail'}
-      sidebarCollapsed={remoteNodeActive || pluginActive || splitWorkspace ? undefined : collapsed}
-      onToggleSidebar={
-        remoteNodeActive || pluginActive || splitWorkspace ? undefined : toggleSidebar
-      }
-      onOpenSearch={remoteNodeActive ? undefined : openWorkspaceSearch}
+      sidebarCollapsed={pluginActive || splitWorkspace ? undefined : collapsed}
+      onToggleSidebar={pluginActive || splitWorkspace ? undefined : toggleSidebar}
+      onOpenSearch={openWorkspaceSearch}
       designGallery={
         galleryAvailable
           ? {
@@ -647,38 +611,30 @@ export default function App() {
             }
           : undefined
       }
-      imageStudio={
-        !remoteNodeActive
-          ? {
-              active: studioActive,
-              onToggle: () => {
-                const next = !studioActive;
-                closeWorkspacePage();
-                useImageStudioStore.getState().setOpen(next);
-              },
-            }
-          : undefined
-      }
+      imageStudio={{
+        active: studioActive,
+        onToggle: () => {
+          const next = !studioActive;
+          closeWorkspacePage();
+          useImageStudioStore.getState().setOpen(next);
+        },
+      }}
       codeWorkspace={codeRail}
-      pluginViews={
-        remoteNodeActive
-          ? undefined
-          : activitybarPluginViews(pluginViews).map((view) => ({
-              ...view,
-              active:
-                pluginActive &&
-                activePluginView?.pluginId === view.pluginId &&
-                activePluginView?.id === view.id,
-              onToggle: () => {
-                const selected =
-                  pluginActive &&
-                  activePluginView?.pluginId === view.pluginId &&
-                  activePluginView?.id === view.id;
-                closeWorkspacePage();
-                if (!selected) openPluginWorkspace(view, activeConversationId);
-              },
-            }))
-      }
+      pluginViews={activitybarPluginViews(pluginViews).map((view) => ({
+        ...view,
+        active:
+          pluginActive &&
+          activePluginView?.pluginId === view.pluginId &&
+          activePluginView?.id === view.id,
+        onToggle: () => {
+          const selected =
+            pluginActive &&
+            activePluginView?.pluginId === view.pluginId &&
+            activePluginView?.id === view.id;
+          closeWorkspacePage();
+          if (!selected) openPluginWorkspace(view, activeConversationId);
+        },
+      }))}
     />
   );
 
@@ -696,7 +652,7 @@ export default function App() {
       }
     >
       <PluginThemeHost />
-      {!remoteNodeActive && <PluginUiHost />}
+      <PluginUiHost />
       <SessionActivityAttributes />
       <PluginNotices />
       <DesignRuntimeHost />
@@ -740,126 +696,121 @@ export default function App() {
         )}
       >
         {!splitWorkspace && appRail}
-        {remoteNodeActive ? (
-          // 远程节点态：整块换成对方的目录与会话；本机 Sidebar/ChatView/SidePanel 卸载
-          <RemoteNodeView nodeId={activeNodeId} sidebarWidth={width} />
-        ) : (
-          <DndContext sensors={dndSensors} collisionDetection={dndCollision}>
-            {/* 分栏工作台共用项目栏；经典布局的工作台仍可接管整块内容区。 */}
-            {(splitWorkspace || (!galleryActive && !pluginActive && !studioActive)) && (
-              <>
-                <div
-                  ref={projectSidebarRef}
-                  className={cn(
-                    'flex min-h-0 shrink-0',
-                    sidebarTitleBar && 'pt-(--workbench-title-bottom)'
-                  )}
-                  onClickCapture={(event) => {
-                    if (isDesignSessionSelection(event.target)) closeWorkspacePage();
-                  }}
-                >
-                  <Sidebar
-                    width={collapsed ? undefined : width}
-                    collapsed={collapsed}
-                    view={sidebarView}
-                    onViewChange={(view) => {
-                      closeWorkspacePage();
-                      setSidebarView(view);
-                    }}
-                    extensionsActive={extensionsActive}
-                    onToggleExtensions={() => {
-                      closeWorkspacePage();
-                      setExtensionRequest(undefined);
-                      setExtensionsOpen(!extensionsActive);
-                    }}
-                    onOpenChat={closeWorkspacePage}
-                    onOpenSearch={splitWorkspace ? undefined : openWorkspaceSearch}
-                    workspaceLinks={integratedNavigation ? appRail : undefined}
-                    navigationFooter={
-                      integratedNavigation ? <AppRail placement="sidebar-footer" /> : undefined
-                    }
-                  />
-                </div>
-                {!collapsed && (
-                  <ResizeHandle onResize={handleResize} className="ml-[3px] -mr-[3px]" />
-                )}
-              </>
-            )}
-            {/* 卡片底色由子面板各自提供，外层保持透明以便浏览器挖孔。 */}
-            {studioActive ? (
-              <ImageStudio
-                collapsed={collapsed}
-                sidebarWidth={width}
-                onResize={handleResize}
-                onHistoryResize={handleSideResize}
-                onHistoryResizingChange={handleSideResizing}
-                workspaceRef={workspaceRef}
-                headerActions={splitWorkspace ? viewActions : undefined}
-              />
-            ) : (
+        <DndContext sensors={dndSensors} collisionDetection={dndCollision}>
+          {/* 分栏工作台共用项目栏；经典布局的工作台仍可接管整块内容区。 */}
+          {(splitWorkspace || (!galleryActive && !pluginActive && !studioActive)) && (
+            <>
               <div
-                ref={workspaceRef}
-                data-slot="workbench-main"
-                data-enso="main"
-                data-workbench-card=""
-                data-workbench-split={galleryActive || pluginActive ? undefined : ''}
+                ref={projectSidebarRef}
                 className={cn(
-                  'relative flex min-h-0 min-w-0 flex-1 overflow-hidden',
-                  galleryActive && splitWorkspace && 'flex-col'
+                  'flex min-h-0 shrink-0',
+                  sidebarTitleBar && 'pt-(--workbench-title-bottom)'
                 )}
+                onClickCapture={(event) => {
+                  if (isDesignSessionSelection(event.target)) closeWorkspacePage();
+                }}
               >
-                {galleryActive ? (
-                  <>
-                    {splitWorkspace && <DesignGalleryHeader side="workspace" />}
-                    <DesignGallery />
-                  </>
-                ) : (
-                  <>
+                <Sidebar
+                  width={collapsed ? undefined : width}
+                  collapsed={collapsed}
+                  view={sidebarView}
+                  onViewChange={(view) => {
+                    closeWorkspacePage();
+                    setSidebarView(view);
+                  }}
+                  extensionsActive={extensionsActive}
+                  onToggleExtensions={() => {
+                    closeWorkspacePage();
+                    setExtensionRequest(undefined);
+                    setExtensionsOpen(!extensionsActive);
+                  }}
+                  onOpenChat={closeWorkspacePage}
+                  onOpenSearch={splitWorkspace ? undefined : openWorkspaceSearch}
+                  workspaceLinks={integratedNavigation ? appRail : undefined}
+                  navigationFooter={
+                    integratedNavigation ? <AppRail placement="sidebar-footer" /> : undefined
+                  }
+                />
+              </div>
+              {!collapsed && (
+                <ResizeHandle onResize={handleResize} className="ml-[3px] -mr-[3px]" />
+              )}
+            </>
+          )}
+          {/* 卡片底色由子面板各自提供，外层保持透明以便浏览器挖孔。 */}
+          {studioActive ? (
+            <ImageStudio
+              collapsed={collapsed}
+              sidebarWidth={width}
+              onResize={handleResize}
+              onHistoryResize={handleSideResize}
+              onHistoryResizingChange={handleSideResizing}
+              workspaceRef={workspaceRef}
+              headerActions={splitWorkspace ? viewActions : undefined}
+            />
+          ) : (
+            <div
+              ref={workspaceRef}
+              data-slot="workbench-main"
+              data-enso="main"
+              data-workbench-card=""
+              data-workbench-split={galleryActive || pluginActive ? undefined : ''}
+              className={cn(
+                'relative flex min-h-0 min-w-0 flex-1 overflow-hidden',
+                galleryActive && splitWorkspace && 'flex-col'
+              )}
+            >
+              {galleryActive ? (
+                <>
+                  {splitWorkspace && <DesignGalleryHeader side="workspace" />}
+                  <DesignGallery />
+                </>
+              ) : (
+                <>
+                  <div
+                    data-workbench-pane=""
+                    className={cn(
+                      'min-h-0 min-w-0 flex-1 flex-col overflow-hidden',
+                      extensionsActive || pluginActive ? 'hidden' : 'flex'
+                    )}
+                  >
+                    <ChatView
+                      headerActions={splitWorkspace ? viewActions : undefined}
+                      windowDragRegion={macSplitWorkspace}
+                    />
+                  </div>
+                  {extensionsActive && (
                     <div
                       data-workbench-pane=""
-                      className={cn(
-                        'min-h-0 min-w-0 flex-1 flex-col overflow-hidden',
-                        extensionsActive || pluginActive ? 'hidden' : 'flex'
-                      )}
+                      className="flex min-h-0 min-w-0 flex-1 overflow-hidden"
                     >
-                      <ChatView
-                        headerActions={splitWorkspace ? viewActions : undefined}
-                        windowDragRegion={macSplitWorkspace}
-                      />
+                      <ExtensionsPage onBack={closeWorkspacePage} request={extensionRequest} />
                     </div>
-                    {extensionsActive && (
-                      <div
-                        data-workbench-pane=""
-                        className="flex min-h-0 min-w-0 flex-1 overflow-hidden"
-                      >
-                        <ExtensionsPage onBack={closeWorkspacePage} request={extensionRequest} />
-                      </div>
-                    )}
-                    {pluginActive && activePluginView && pluginWorkspace && (
-                      <PluginWorkspacePage
-                        view={activePluginView}
-                        sessionId={pluginWorkspace.sessionId}
-                        onBack={closeWorkspacePage}
-                      />
-                    )}
-                    {sideOpen && !sideFullscreen && !extensionsActive && !pluginActive && (
-                      <ResizeHandle
-                        onResize={handleSideResize}
-                        onResizingChange={handleSideResizing}
-                        className="w-[var(--workbench-card-gap)]"
-                      />
-                    )}
-                    <SidePanel
-                      width={sideWidth}
-                      resizing={sideResizing}
-                      workspaceHidden={extensionsActive || pluginActive}
+                  )}
+                  {pluginActive && activePluginView && pluginWorkspace && (
+                    <PluginWorkspacePage
+                      view={activePluginView}
+                      sessionId={pluginWorkspace.sessionId}
+                      onBack={closeWorkspacePage}
                     />
-                  </>
-                )}
-              </div>
-            )}
-          </DndContext>
-        )}
+                  )}
+                  {sideOpen && !sideFullscreen && !extensionsActive && !pluginActive && (
+                    <ResizeHandle
+                      onResize={handleSideResize}
+                      onResizingChange={handleSideResizing}
+                      className="w-[var(--workbench-card-gap)]"
+                    />
+                  )}
+                  <SidePanel
+                    width={sideWidth}
+                    resizing={sideResizing}
+                    workspaceHidden={extensionsActive || pluginActive}
+                  />
+                </>
+              )}
+            </div>
+          )}
+        </DndContext>
       </div>
       {!onboarded && <Onboarding />}
       <WorkspaceSearchDialog open={searchOpen} onOpenChange={setSearchOpen} />

@@ -9,17 +9,13 @@ import {
 
 const availability = vi.hoisted(() => ({
   designEnabled: true,
-  activeNodeId: 'local',
 }));
 vi.mock('@/stores/settings', () => ({
   useSettingsStore: { getState: () => availability },
 }));
-vi.mock('@/stores/remoteNodes', () => ({
-  useRemoteNodesStore: { getState: () => availability },
-}));
 
 beforeEach(() => {
-  Object.assign(availability, { designEnabled: true, activeNodeId: 'local' });
+  Object.assign(availability, { designEnabled: true });
   useDesignRegistry.setState({ ui: {} });
 });
 
@@ -35,14 +31,15 @@ describe('design workspace routing', () => {
     expect(useDesignRegistry.getState().ui).toEqual({ workspaceView: null, panelWidth: 'max' });
   });
 
-  it.each([
-    { designEnabled: false, activeNodeId: 'local' },
-    { designEnabled: true, activeNodeId: 'remote' },
-  ])('cannot open in an unavailable mode: %o', (mode) => {
-    Object.assign(availability, mode);
-    expect(
-      isDesignGalleryAvailable({ ...mode, remoteNodeActive: mode.activeNodeId !== 'local' })
-    ).toBe(false);
+  it('only requires design to be enabled to open the gallery', () => {
+    expect(isDesignGalleryAvailable({ designEnabled: true })).toBe(true);
+    openDesignGallery();
+    expect(useDesignRegistry.getState().ui.workspaceView).toBe('gallery');
+  });
+
+  it('cannot open when design is disabled', () => {
+    availability.designEnabled = false;
+    expect(isDesignGalleryAvailable({ designEnabled: false })).toBe(false);
     openDesignGallery();
     expect(useDesignRegistry.getState().ui.workspaceView).not.toBe('gallery');
   });

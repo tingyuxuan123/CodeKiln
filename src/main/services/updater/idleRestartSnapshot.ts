@@ -8,8 +8,8 @@ import {
 import { BrowserWindow } from 'electron';
 import { agentSessionIndex } from '../../ipc/capabilities';
 import { readSettings } from '../../ipc/settings';
-import { getPairCatalog } from '../pairHost';
 import { headlessIdleBlocks, isPairHeadless } from '../pairSessionHost';
+import { getPairCatalog } from '../remoteHost/catalog';
 import type { IdleRestartObservation } from './idleRestartGate';
 
 export function currentIdleRestartObservation(

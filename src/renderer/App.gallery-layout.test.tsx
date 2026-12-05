@@ -52,7 +52,6 @@ const shell = vi.hoisted(() => {
       read: async () => ({ projects: [], conversations: [] }),
       onChanged: () => () => {},
     },
-    nodes: { list: async () => ({ nodes: [], secureStorage: true }) },
   });
   (window as unknown as { electronAPI: unknown }).electronAPI = api;
   return {
@@ -113,7 +112,6 @@ vi.mock('@/components/app/UpdateRailItem', () => ({ UpdateRailItem: shell.mark('
 vi.mock('@/components/extensions/ExtensionsPage', () => ({
   ExtensionsPage: shell.mark('extensions-page'),
 }));
-vi.mock('@/components/nodes/RemoteNodeView', () => ({ RemoteNodeView: () => null }));
 vi.mock('@/components/oauth/OauthCredentialBootstrap', () => ({
   OauthCredentialBootstrap: () => null,
 }));

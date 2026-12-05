@@ -58,7 +58,7 @@ vi.mock('./browserHost', () => ({
       }),
   },
 }));
-vi.mock('./pairHost', () => ({ refreshPowerKeepAlive: vi.fn() }));
+vi.mock('./remoteHost', () => ({ refreshPowerKeepAlive: vi.fn() }));
 vi.mock('./pairSessionHost', () => ({ setPairHeadless: vi.fn() }));
 
 import { enterServerMode, isServerMode, leaveServerMode } from './appServerMode';

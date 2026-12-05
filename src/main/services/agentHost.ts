@@ -296,7 +296,10 @@ function pushPinnedSessions(force = false): void {
 }
 
 /** 替换某一来源的 pinned 会话集；并集变化才下发 worker。 */
-export function setPinnedSessions(source: 'viewed' | 'pair', sessionIds: readonly string[]): void {
+export function setPinnedSessions(
+  source: 'viewed' | 'remote',
+  sessionIds: readonly string[]
+): void {
   pinnedBySource.set(source, sessionIds);
   pushPinnedSessions();
 }

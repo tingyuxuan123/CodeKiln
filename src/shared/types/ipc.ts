@@ -449,35 +449,21 @@ export const IPC_CHANNELS = {
   COMPACTION_RESERVE_TOKENS_GET: 'compaction:reserve-tokens-get',
   COMPACTION_RESERVE_TOKENS_SET: 'compaction:reserve-tokens-set',
 
-  // Phone second screen (pairing + relay)
-  PAIR_START: 'pair:start',
-  PAIR_CANCEL: 'pair:cancel',
-  PAIR_REVOKE: 'pair:revoke',
-  PAIR_RENAME: 'pair:rename',
-  PAIR_SET_SCOPE: 'pair:set-scope',
-  PAIR_STATUS: 'pair:status',
-  PAIR_SET_RELAY: 'pair:set-relay',
-  PAIR_CATALOG: 'pair:catalog',
-  PAIR_STATUS_CHANGED: 'pair:status-changed',
-  /** main → renderer：手机订阅了某会话，请求恢复（历史会话在 worker 里没有投影） */
-  PAIR_RESUME_SESSION: 'pair:resume-session',
-  /** main → renderer：手机新建了会话，请求登记（否则桌面列表里没有它，其事件也会被丢弃） */
-  PAIR_SESSION_CREATED: 'pair:session-created',
-  /** main → renderer：手机改了会话模型/推理档位，请求应用到会话 store（与桌面同一路径） */
-  PAIR_SESSION_CONFIG: 'pair:session-config',
-  /** main → renderer：手机的排队消息 / 会话目标操作（只存于 renderer store，不走 agent bridge） */
-  PAIR_QUEUE_ACTION: 'pair:queue-action',
-
-  // Remote nodes: this desktop as guest connecting to another EnsoCode desktop
-  NODES_LIST: 'nodes:list',
-  NODES_PAIR: 'nodes:pair',
-  NODES_REMOVE: 'nodes:remove',
-  NODES_RENAME: 'nodes:rename',
-  NODES_SEND: 'nodes:send',
-  /** main → renderer：节点列表/连接状态变化 */
-  NODES_STATUS_CHANGED: 'nodes:status-changed',
-  /** main → renderer：解密后的 host 下行帧 */
-  NODES_MESSAGE: 'nodes:message',
+  // Authenticated remote devices. Secrets never cross these IPC channels.
+  REMOTE_START: 'remote:start',
+  REMOTE_CANCEL: 'remote:cancel',
+  REMOTE_CONFIRM: 'remote:confirm',
+  REMOTE_REVOKE: 'remote:revoke',
+  REMOTE_RENAME: 'remote:rename',
+  REMOTE_SET_SCOPE: 'remote:set-scope',
+  REMOTE_STATUS: 'remote:status',
+  REMOTE_SET_RELAY: 'remote:set-relay',
+  REMOTE_SET_DIRECT: 'remote:set-direct',
+  REMOTE_HOST_RENAME: 'remote:host-rename',
+  REMOTE_CATALOG: 'remote:catalog',
+  REMOTE_STATUS_CHANGED: 'remote:status-changed',
+  REMOTE_RENDERER_REQUEST: 'remote:renderer-request',
+  REMOTE_RENDERER_ACK: 'remote:renderer-ack',
 
   WORKSPACE_SEARCH_QUERY: 'workspace-search:query',
 

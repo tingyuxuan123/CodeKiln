@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import type { HostToPhone, PairFileTarget } from '@enso/pair';
+import type { PairAdapterResult as HostToPhone, PairFileTarget } from '@shared/remoteData';
 import type {
   ConversationAuthority,
   ProjectAuthority,

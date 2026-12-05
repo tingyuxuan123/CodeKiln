@@ -1,5 +1,20 @@
 import os from 'node:os';
-import { type NetworkInterfaceSnapshot, networkFingerprint } from '@enso/pair';
+
+type NetworkInterfaceSnapshot = Record<
+  string,
+  readonly { address: string; family: string; internal: boolean }[] | undefined
+>;
+export function networkFingerprint(snapshot: NetworkInterfaceSnapshot): string {
+  return JSON.stringify(
+    Object.entries(snapshot)
+      .flatMap(([name, entries]) =>
+        (entries ?? [])
+          .filter((entry) => !entry.internal)
+          .map((entry) => [name, entry.family, entry.address].join('|'))
+      )
+      .sort()
+  );
+}
 
 const DEFAULT_POLL_MS = 3_000;
 
@@ -9,7 +24,7 @@ export function startPairNetworkWatch(opts?: {
   onChange: () => void;
 }): () => void {
   const pollMs = opts?.pollMs ?? DEFAULT_POLL_MS;
-  const readNics = opts?.readNics ?? (() => os.networkInterfaces() as NetworkInterfaceSnapshot);
+  const readNics = opts?.readNics ?? (() => os.networkInterfaces());
   let last = networkFingerprint(readNics());
   const timer = setInterval(() => {
     const next = networkFingerprint(readNics());

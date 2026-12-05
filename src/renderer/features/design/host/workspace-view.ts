@@ -1,16 +1,9 @@
-import { useRemoteNodesStore } from '@/stores/remoteNodes';
 import { useSettingsStore } from '@/stores/settings';
 import { GALLERY_VIEW_ID } from '../vetta/src/tab-ids';
 import { updateDesignUi, useDesignRegistry } from './registry';
 
-export function isDesignGalleryAvailable({
-  designEnabled,
-  remoteNodeActive,
-}: {
-  designEnabled: boolean;
-  remoteNodeActive: boolean;
-}): boolean {
-  return designEnabled && !remoteNodeActive;
+export function isDesignGalleryAvailable({ designEnabled }: { designEnabled: boolean }): boolean {
+  return designEnabled;
 }
 
 /** The registry is the only workspace route source; this state is never persisted. */
@@ -18,7 +11,6 @@ export function openDesignGallery(): void {
   if (
     !isDesignGalleryAvailable({
       designEnabled: useSettingsStore.getState().designEnabled,
-      remoteNodeActive: useRemoteNodesStore.getState().activeNodeId !== 'local',
     })
   )
     return;

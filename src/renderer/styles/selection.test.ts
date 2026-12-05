@@ -5,10 +5,6 @@ import { describe, expect, it } from 'vitest';
 
 const shared = readFileSync(new URL('./shared.css', import.meta.url), 'utf8');
 const desktop = readFileSync(new URL('./globals.css', import.meta.url), 'utf8');
-const phone = readFileSync(
-  new URL('../../../packages/phone/src/styles.css', import.meta.url),
-  'utf8'
-);
 
 const decls = (css: string, selector: string) => {
   const result: Record<string, string> = {};
@@ -21,17 +17,17 @@ const decls = (css: string, selector: string) => {
 };
 
 describe('persistent selection colour contract', () => {
-  it.each([
-    ['desktop', desktop],
-    ['phone', phone],
-  ])('%s dark utilities follow the application class, not OS media', async (_, css) => {
-    const generated = (
-      await compile(`${shared}\n${css.replace(/^@import.*$/gm, '')}\n@tailwind utilities;`)
-    ).build(['dark:bg-brand/15']);
-    // Test the compiled selector, not only the presence of a configuration directive.
-    expect(generated).toContain(':where(.dark, .dark *)');
-    expect(generated).not.toContain('prefers-color-scheme');
-  });
+  it.each([['desktop', desktop]])(
+    '%s dark utilities follow the application class, not OS media',
+    async (_, css) => {
+      const generated = (
+        await compile(`${shared}\n${css.replace(/^@import.*$/gm, '')}\n@tailwind utilities;`)
+      ).build(['dark:bg-brand/15']);
+      // Test the compiled selector, not only the presence of a configuration directive.
+      expect(generated).toContain(':where(.dark, .dark *)');
+      expect(generated).not.toContain('prefers-color-scheme');
+    }
+  );
 
   it('keeps persistent selection neutral in both modes, never brand-tinted', async () => {
     const tokens = decls(shared, ':root');

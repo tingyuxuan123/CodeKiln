@@ -28,8 +28,8 @@ import { createMainWindow, getMainWindow, isMainWindowAlive } from '../windows/M
 import { getSettingsWindow } from '../windows/SettingsWindow';
 import { allowAppQuit, bypassNextCloseConfirm } from './appCloseConfirm';
 import { browserHost } from './browserHost';
-import { refreshPowerKeepAlive } from './pairHost';
 import { setPairHeadless } from './pairSessionHost';
+import { refreshPowerKeepAlive } from './remoteHost';
 
 const FLUSH_TIMEOUT_MS = 5_000;
 const REENTER_FALLBACK_MS = 8_000;
@@ -237,11 +237,11 @@ export function scheduleReenterServerMode(): void {
   const enter = () => {
     if (entered || active) return;
     entered = true;
-    ipcMain.removeListener(IPC_CHANNELS.PAIR_CATALOG, onCatalog);
+    ipcMain.removeListener(IPC_CHANNELS.REMOTE_CATALOG, onCatalog);
     clearTimeout(timer);
     void enterServerMode();
   };
   const onCatalog = () => enter();
-  ipcMain.on(IPC_CHANNELS.PAIR_CATALOG, onCatalog);
+  ipcMain.on(IPC_CHANNELS.REMOTE_CATALOG, onCatalog);
   const timer = setTimeout(enter, REENTER_FALLBACK_MS);
 }

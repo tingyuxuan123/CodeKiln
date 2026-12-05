@@ -11,7 +11,7 @@ import {
 import { open } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import type { HostToPhone, PairFileTarget } from '@enso/pair';
+import type { PairAdapterResult as HostToPhone, PairFileTarget } from '@shared/remoteData';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPairFilePort, type PairFileSource } from './pairFiles';
 
