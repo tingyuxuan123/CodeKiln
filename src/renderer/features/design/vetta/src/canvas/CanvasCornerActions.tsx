@@ -15,6 +15,13 @@ interface CanvasCornerActionsProps {
 		progress: MaterialProgress | null;
 		onPick(action: MaterialAction): void;
 	};
+	/** 「应用到项目代码」：把选中或全部画框作为设计依据发回当前会话落地源码。 */
+	implement?: {
+		selectedCount: number;
+		totalCount: number;
+		disabledReason?: string | null;
+		onImplement(): void;
+	};
 	onToggleHistory(): void;
 	/** 画布变窄时的档位（见 responsive.ts）；缺省 full。 */
 	density?: CornerDensity;
@@ -30,33 +37,51 @@ const icons = {
 			<path d="M12 7.5V12l3 2" strokeLinecap="round" strokeLinejoin="round" />
 		</svg>
 	),
+	code: (
+		<svg viewBox="0 0 24 24" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden>
+			<path d="m8 8-4 4 4 4" strokeLinecap="round" strokeLinejoin="round" />
+			<path d="m16 8 4 4-4 4" strokeLinecap="round" strokeLinejoin="round" />
+			<path d="m14 5-4 14" strokeLinecap="round" strokeLinejoin="round" />
+		</svg>
+	),
 };
 
 function Action({
 	label,
+	title,
 	showLabel = false,
 	active,
+	disabled = false,
 	onClick,
 	children,
 }: {
 	label: string;
+	title?: string;
 	/** true 时把 label 写在图标右边（打开面板类的动作，纯 icon 认不出来）。 */
 	showLabel?: boolean;
 	/** 对应面板开着时高亮；一次性动作传 false。 */
 	active: boolean;
+	disabled?: boolean;
 	onClick(): void;
 	children: ReactNode;
 }) {
 	return (
 		<button
 			type="button"
-			title={label}
+			title={title ?? label}
 			aria-label={label}
 			aria-pressed={active}
+			disabled={disabled}
 			onClick={onClick}
 			className={`flex h-8 items-center justify-center rounded-full border border-border transition-colors ${
 				showLabel ? "gap-1.5 px-3 text-xs font-medium" : "w-8"
-			} ${active ? "bg-primary/10 text-primary" : "bg-popover text-foreground hover:bg-accent"}`}
+			} ${
+				disabled
+					? "cursor-not-allowed bg-popover/60 text-muted-foreground opacity-60"
+					: active
+						? "bg-primary/10 text-primary"
+						: "bg-popover text-foreground hover:bg-accent"
+			}`}
 		>
 			{children}
 			{showLabel ? <span className="whitespace-nowrap">{label}</span> : null}
@@ -75,11 +100,24 @@ export function CanvasCornerActions({
 	historyOpen,
 	onExport,
 	materials,
+	implement,
 	onToggleHistory,
 	density = "full",
 	trailing,
 }: CanvasCornerActionsProps) {
 	const { t } = useTranslation();
+	const implementDisabled =
+		implement !== undefined && (implement.totalCount === 0 || Boolean(implement.disabledReason));
+	const implementTitle =
+		implement === undefined
+			? undefined
+			: implement.disabledReason
+				? implement.disabledReason
+				: implement.totalCount === 0
+					? t("canvas.implement.empty")
+					: implement.selectedCount > 0
+						? t("canvas.implement.selectedHint", { count: implement.selectedCount })
+						: t("canvas.implement.allHint", { count: implement.totalCount });
 	return (
 		<div
 			style={{ top: 12 + offsetTop }}
@@ -89,6 +127,18 @@ export function CanvasCornerActions({
 			onPointerMove={(event) => event.stopPropagation()}
 			onPointerUp={(event) => event.stopPropagation()}
 		>
+			{implement ? (
+				<Action
+					label={t("canvas.implement.label")}
+					title={implementTitle}
+					showLabel={density === "full"}
+					active={false}
+					disabled={implementDisabled}
+					onClick={implement.onImplement}
+				>
+					{icons.code}
+				</Action>
+			) : null}
 			<Action label={t("controlbar.history")} showLabel={density === "full"} active={historyOpen} onClick={onToggleHistory}>
 				{icons.history}
 			</Action>

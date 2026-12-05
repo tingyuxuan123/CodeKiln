@@ -69,3 +69,19 @@ describe("vetta-ui-design skill references", () => {
 		expect(bytes).toBeLessThanOrEqual(32_000);
 	});
 });
+
+describe("vetta-ui-craft production UI skill", () => {
+	const CRAFT_DIR = join(__dirname, "../../../../../../resources/design/skills/vetta-ui-craft");
+
+	it("ships a compact production UI skill whose shared Vetta references all resolve", () => {
+		const skill = readFileSync(join(CRAFT_DIR, "SKILL.md"), "utf8");
+		expect(skill).toContain("name: vetta-ui-craft");
+		expect(skill).toContain("Do NOT apply `.vetd`-only rules");
+		const refs = [...new Set([...skill.matchAll(/`(\.\.\/vetta-ui-design\/references\/[\w./-]+\.md)`/g)].map((m) => m[1]))];
+		expect(refs.length).toBeGreaterThanOrEqual(6);
+		for (const rel of refs) {
+			expect(existsSync(join(CRAFT_DIR, rel)), `${rel} is referenced by vetta-ui-craft but missing`).toBe(true);
+		}
+		expect(Buffer.byteLength(skill.replace(/\r\n/g, "\n"))).toBeLessThanOrEqual(12_000);
+	});
+});

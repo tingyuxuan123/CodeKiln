@@ -1,4 +1,5 @@
 import type { InlineExtension, ToolInfo } from '@earendil-works/pi-coding-agent';
+import { designWorkflowRouting } from './designRouting';
 import { imageGenerationRouting } from './imageGenerationRouting';
 import { oneLine } from './mcpNames';
 
@@ -76,6 +77,9 @@ export const promptCatalogExtension = {
       const imageRouting = imageGenerationRouting(active);
       if (imageRouting) options.sections.image_generation_routing = imageRouting;
       else delete options.sections.image_generation_routing;
+      const designRouting = designWorkflowRouting(active);
+      if (designRouting) options.sections.design_routing = designRouting;
+      else delete options.sections.design_routing;
       const extra = pi
         .getAllTools()
         .filter((item) => active.has(item.name) && !Object.hasOwn(options.toolSnippets, item.name));

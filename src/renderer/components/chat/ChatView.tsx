@@ -4,7 +4,6 @@ import {
   SYSTEM_ASSISTANT_DISPLAY_NAME,
 } from '@shared/builtinAgents';
 import { conversationCwd } from '@shared/conversationCwd';
-import { conversationDotTone } from '@shared/conversationDotTone';
 import { resolveChatModel, scopedDefaultModels } from '@shared/defaultModel';
 import { planPhase } from '@shared/planMode';
 import { projectDisplayName } from '@shared/projectName';
@@ -38,10 +37,8 @@ import { ApprovalModePicker } from './ApprovalModePicker';
 import { AskBar } from './AskBar';
 import { BrowserTargetToggle } from './BrowserTargetToggle';
 import { ChatSessionTimeline } from './ChatSessionTimeline';
-import { ChatWidthToggle } from './ChatWidthToggle';
 import { CollapsingToolbar } from './CollapsingToolbar';
 import { Composer } from './Composer';
-import { ConversationStatusIndicator } from './ConversationStatusIndicator';
 import { CoworkerTabs } from './CoworkerTabs';
 import type { ComposerCommandPrompt } from './composerCommands';
 import { insertComposerText, requestFocusComposer } from './composerMentionBridge';
@@ -399,14 +396,6 @@ export function ChatView({
     );
   }
 
-  const statusDot = (
-    <StatusDot
-      status={chrome.spawning ? 'running' : chrome.status}
-      pendingAskCount={(chrome.pendingAsks ?? []).length}
-      hasRunningChild={chrome.id === chrome.parentId && chrome.parentHasRunningChild}
-    />
-  );
-
   return (
     <div data-slot="chat-view" className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
       <WorktreeMissingDialog conversationId={chrome.parentId} />
@@ -416,8 +405,6 @@ export function ChatView({
         windowDragRegion={windowDragRegion}
         trailing={
           <div className="flex min-w-0 shrink-0 items-center gap-1.5">
-            <ChatWidthToggle />
-            <span className="flex items-center px-0.5">{statusDot}</span>
             {headerActions}
           </div>
         }
@@ -776,15 +763,3 @@ const ENSO_PREFILL_CANDIDATE: AgentTypeMentionCandidate = {
   canEdit: false,
 };
 
-function StatusDot({
-  status,
-  pendingAskCount = 0,
-  hasRunningChild = false,
-}: {
-  status: string;
-  pendingAskCount?: number;
-  hasRunningChild?: boolean;
-}) {
-  const tone = conversationDotTone({ status, pendingAskCount, hasRunningChild });
-  return <ConversationStatusIndicator tone={tone} title={status} />;
-}

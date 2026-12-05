@@ -10,11 +10,13 @@ import {
   type ComposerCommand,
   commandGroup,
   isVettaCommand,
+  isVettaCraftCommand,
   SESSION_COMMAND_DETAILS,
 } from './composerCommands';
 
 export function commandLabel(command: ComposerCommand, t: TFunction): string {
   if (isVettaCommand(command)) return t('Vetta Design');
+  if (isVettaCraftCommand(command)) return t('Vetta UI Craft');
   if (command.prompt) return t(COMMAND_PROMPTS[command.prompt].label);
   const session = SESSION_COMMAND_DETAILS[command.name];
   return session ? t(session.label) : command.name.replace(/^\/skill:/, '');
@@ -79,7 +81,9 @@ export function ComposerCommandTray({
     t(
       isVettaCommand(active)
         ? 'Design editable interfaces, slides, and interactive prototypes on the Vetta canvas.'
-        : (prompt?.description ?? session?.description ?? active.description)
+        : isVettaCraftCommand(active)
+          ? 'Apply Vetta UI craft, spacing, typography, and anti-AI-tell standards when editing project pages.'
+          : (prompt?.description ?? session?.description ?? active.description)
     );
   const usage =
     active &&

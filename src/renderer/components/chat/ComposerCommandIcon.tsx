@@ -9,7 +9,7 @@ import {
 } from 'lucide-react';
 import vettaMark from '@/features/design/vetta/icon.png';
 import { cn } from '@/lib/utils';
-import { type ComposerCommand, isVettaCommand } from './composerCommands';
+import { type ComposerCommand, isVettaCommand, isVettaCraftCommand } from './composerCommands';
 
 export function ComposerCommandIcon({ command }: { command: ComposerCommand }) {
   const size = 'size-[calc(16rem/14)] shrink-0';
@@ -39,7 +39,9 @@ export function ComposerCommandIcon({ command }: { command: ComposerCommand }) {
           ? 'text-info'
           : command.prompt === 'plugin'
             ? 'text-warning'
-            : 'text-muted-foreground'
+            : isVettaCraftCommand(command)
+              ? 'text-primary'
+              : 'text-muted-foreground'
       )}
     />
   );

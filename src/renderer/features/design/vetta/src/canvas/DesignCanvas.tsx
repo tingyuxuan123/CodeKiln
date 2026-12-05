@@ -65,6 +65,7 @@ import { displayFrames, isExpandable, useFrameExtents } from "./frame-extent";
 import { offscreenRasterSupported, setOffscreenStorageSeed } from "./offscreen-raster";
 import { type FrameDragEdge, FrameView } from "./FrameView";
 import { GapHandles } from "./GapHandles";
+import { useImplementHandoff } from "./implement-handoff";
 import { HistoryDrawer } from "../history/HistoryDrawer";
 import type { HistoryCommit } from "../history/history-client";
 import { PeekBanner } from "../history/PeekBanner";
@@ -1409,6 +1410,7 @@ export function DesignCanvas({
 	 * 没有活跃会话、会话不在这个 workspace）就落一条备注。
 	 */
 	const { blockedReason } = useNotesHandoff(cwd);
+	const sendImplementToCodebase = useImplementHandoff(cwd);
 
 	/**
 	 * 备注自动派活：只要会话空闲，落下的备注就自己交给 agent。用户不必再去点「让
@@ -1934,6 +1936,24 @@ export function DesignCanvas({
 					totalCount: manifest.frames.length,
 					progress: materialProgress,
 					onPick: runMaterialExport,
+				}}
+				implement={{
+					selectedCount: orderedSelection.length,
+					totalCount: manifest.frames.length,
+					disabledReason: blockedReason,
+					onImplement: () =>
+						sendImplementToCodebase(
+							{
+								dirPath: session.dirPath,
+								frames: [...manifest.frames].sort(byCanvasOrder),
+								selectedIds: orderedSelection.map((frame) => frame.id),
+							},
+							{
+								sent: (count) => t("canvas.implement.sent", { count }),
+								queued: () => t("canvas.implement.queued"),
+								failed: () => t("canvas.implement.failed"),
+							},
+						),
 				}}
 				trailing={modeToggle}
 				onToggleHistory={() => setHistoryOpen((open) => !open)}

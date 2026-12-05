@@ -80,3 +80,47 @@ it("puts the trailing slot (design / interaction toggle) at the far right of the
 	act(() => root.unmount());
 	host.remove();
 });
+
+it("renders the apply-to-code button when provided, dispatches clicks, and respects disabled states", () => {
+	const host = document.createElement("div");
+	document.body.appendChild(host);
+	const root = createRoot(host);
+	const onImplement = vi.fn();
+	act(() => {
+		root.render(
+			<CanvasCornerActions
+				offsetTop={0}
+				historyOpen={false}
+				onExport={() => {}}
+				materials={{ selectedCount: 1, totalCount: 2, progress: null, onPick: () => {} }}
+				implement={{ selectedCount: 1, totalCount: 2, disabledReason: null, onImplement }}
+				onToggleHistory={() => {}}
+			/>,
+		);
+	});
+	const button = host.querySelector("button[aria-label='canvas.implement.label']") as HTMLButtonElement | null;
+	expect(button).not.toBeNull();
+	expect(button?.disabled).toBe(false);
+	act(() => button?.click());
+	expect(onImplement).toHaveBeenCalledOnce();
+
+	act(() => {
+		root.render(
+			<CanvasCornerActions
+				offsetTop={0}
+				historyOpen={false}
+				density="icons"
+				onExport={() => {}}
+				materials={{ selectedCount: 0, totalCount: 2, progress: null, onPick: () => {} }}
+				implement={{ selectedCount: 0, totalCount: 2, disabledReason: "streaming", onImplement }}
+				onToggleHistory={() => {}}
+			/>,
+		);
+	});
+	const disabledBtn = host.querySelector("button[aria-label='canvas.implement.label']") as HTMLButtonElement | null;
+	expect(disabledBtn?.disabled).toBe(true);
+	expect(disabledBtn?.title).toBe("streaming");
+	expect(disabledBtn?.textContent).toBe("");
+	act(() => root.unmount());
+	host.remove();
+});

@@ -1618,6 +1618,9 @@ export const zhTranslations: Record<string, string> = {
   'Session commands': '会话命令',
   'Project skills': '项目技能',
   'Vetta Design': 'Vetta 设计',
+  'Vetta UI Craft': 'Vetta 页面美化',
+  'Apply Vetta UI craft, spacing, typography, and anti-AI-tell standards when editing project pages.':
+    '直接修改项目页面时应用 Vetta 审美、留白排版与去 AI 味规范。',
   'Design editable interfaces, slides, and interactive prototypes on the Vetta canvas.':
     '在 Vetta 画布上制作可编辑的界面、幻灯片和交互原型。',
   Capability: '能力',

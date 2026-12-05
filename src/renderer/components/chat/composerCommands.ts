@@ -26,9 +26,14 @@ export const COMMAND_PROMPTS = {
 } as const;
 
 export const VETTA_SKILL_COMMAND = '/skill:vetta-ui-design';
+export const VETTA_CRAFT_SKILL_COMMAND = '/skill:vetta-ui-craft';
 
 export function isVettaCommand(command: ComposerCommand): boolean {
   return command.bundled === true && command.name === VETTA_SKILL_COMMAND;
+}
+
+export function isVettaCraftCommand(command: ComposerCommand): boolean {
+  return command.bundled === true && command.name === VETTA_CRAFT_SKILL_COMMAND;
 }
 
 export function commandGroup(command: ComposerCommand): 0 | 1 | 2 {
