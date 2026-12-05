@@ -1,0 +1,12 @@
+{
+  "name": "@enso/remote",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "ws": "^8.23.1"
+  }
+}

@@ -1,0 +1,40 @@
+---
+description: "CodeKiln 远程 Host 与 Android 客户端的配对、RPC、流、恢复和安全边界"
+kind: architecture
+code:
+  paths:
+    - src/main/services/remoteHost/server.ts
+    - src/main/services/remoteHost/rpc.ts
+    - src/main/services/remoteHost/store.ts
+    - src/main/services/remoteHost/catalog.ts
+    - src/main/services/remoteHost/index.ts
+    - src/main/ipc/remote.ts
+    - packages/remote/src/channel.ts
+    - packages/remote/src/noise.ts
+    - packages/remote/src/protocol.ts
+    - packages/remote/src/direct.ts
+    - packages/remote/src/relay.ts
+    - packages/remote/src/pairing.ts
+    - android/kit/src/main/kotlin/io/codekiln/kit/SessionConnection.kt
+    - android/kit/src/main/kotlin/io/codekiln/kit/Channel.kt
+    - android/kit/src/main/kotlin/io/codekiln/kit/Protocol.kt
+    - android/kit/src/main/kotlin/io/codekiln/kit/Crypto.kt
+    - android/kit/src/main/kotlin/io/codekiln/kit/RelayDialer.kt
+    - android/kit/src/main/kotlin/io/codekiln/kit/Transport.kt
+    - android/kit/src/main/kotlin/io/codekiln/kit/Pairing.kt
+    - android/kit/src/main/kotlin/io/codekiln/kit/CodeKilnClient.kt
+    - src/renderer/components/settings/DevicesSettings.tsx
+    - src/shared/types/remote.ts
+---
+
+# 远程 Host 与 Android 客户端
+
+- **配对码绑定身份，授权码只是展示。** 二维码/链接同时携带 pairing id、Host Ed25519 公钥和 Noise PSK；设备出示的 6 位核验码由 id + hostKey + PSK 的 SHA-256 前 6 位十六进制派生，不能由 Host 名称或设备名称代替。Host 随机生成的 pending id 与 pairing id 不同，确认授权时必须以 pending id 为键；过期、已用或身份不匹配一律拒绝。
+- **Noise 握手之后才有 RPC。** XX25519 双方静态公钥、PSK 和角色共同进入 handshake hash；channel 每帧 2 字节大端长度，JSON 帧压缩，二进制流走独立 channel。RPC 入参一律按 `unknown` 收窄，不能用类型断言代替校验；回复按方法+规范化参数指纹去重，重复 id 且指纹不同直接拒绝。
+- **写操作必须在每个 await 后重新验权。** 设备表是权威源；RPC 上下文只保存初始 scope，mutation 前调用动态 `assertOperate`，Host 在每次写操作前重新读取 device 行。上传只允许当前 active 连接且 scope 为 operate；read/operate 静态校验与动态校验缺一不可。
+- **请求缓存可重放，但必须有边界。** resume token 绑定 device 与 session，outbox 按 seq 重放；请求缓存 10 分钟过期，最多 4096 条。二进制响应先发送 `response.stream` 元数据，再发送字节；恢复连接时元数据和已缓存字节一起重放，Android 端见到元数据后才等待对应流。
+- **文件和图片不接收任意路径。** 文件 id 必须是 64 位十六进制 SHA-256 引用，Host 从权威记录推导边界；图片上传按 streamId 绑定，单张和总量都有上限，上传完成后从会话上传表删除。Renderer 只传标识符，不传磁盘路径。
+- **Android 与 TS 必须保持字节级兼容。** 共享黄金向量覆盖 Noise、配对码和 RPC 信封；真实互通验收必须让 JVM 客户端连接真实 Node Host，完成配对、hello、RPC、二进制流和断线恢复，不能只跑各自单元测试。直连 TCP 用帧长前缀，中继只信配置的 SPKI pin，不因 TLS 成功就跳过 Host 身份核验。
+
+实现边界见 `src/main/services/remoteHost/server.ts`（Host 会话/恢复/上传）、`rpc.ts`（RPC 校验）、`store.ts`（设备凭据）；协议事实见 `packages/remote/src/channel.ts` 与 `noise.ts`，Android 侧见 `android/kit/src/main/kotlin/io/codekiln/kit/SessionConnection.kt`。
+
