@@ -10,7 +10,6 @@ import type {
   TodoItem,
   TurnPerf,
 } from '@shared/types/agent';
-import { parseWorkflowPresetMessage } from '@shared/workflowPresetMessage';
 import {
   ArrowDownToLine,
   Bot,
@@ -47,7 +46,6 @@ import {
   TerminalSquare,
   Undo2,
   WandSparkles,
-  Workflow,
   Wrench,
 } from 'lucide-react';
 import {
@@ -459,40 +457,6 @@ function SlashInvocation({ text }: { text: string }) {
   );
 }
 
-/** 侧边栏触发的预设工作流：卡片展示名称与参数，块后给模型的说明不显示 */
-function WorkflowPresetInvocation({
-  preset,
-}: {
-  preset: NonNullable<ReturnType<typeof parseWorkflowPresetMessage>>;
-}) {
-  const { t } = useI18n();
-  return (
-    <div className="min-w-64 max-w-[80%] overflow-hidden rounded-lg bg-accent/70 text-sm">
-      <div className="flex items-center gap-2.5 px-3.5 py-2.5">
-        <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-info/15 text-info">
-          <Workflow className="h-4 w-4" />
-        </span>
-        <div className="min-w-0">
-          <p className="text-[calc(11rem/14)] text-muted-foreground">{t('Workflow preset')}</p>
-          <p className="truncate font-medium" title={preset.id}>
-            {preset.name || preset.id}
-          </p>
-        </div>
-      </div>
-      {preset.args.length > 0 && (
-        <dl className="space-y-1 border-t border-border/60 px-3.5 py-2 text-[calc(11rem/14)]">
-          {preset.args.map(([key, value]) => (
-            <div key={key} className="flex gap-2">
-              <dt className="shrink-0 font-mono text-muted-foreground">{key}</dt>
-              <dd className="min-w-0 whitespace-pre-wrap break-words">{value}</dd>
-            </div>
-          ))}
-        </dl>
-      )}
-    </div>
-  );
-}
-
 /** 内联提及卡片：与输入框编辑器的卡片完全同款（图标 + 文件名/标题），
  * 保持在句子里的原位与顺序 */
 function InlineMentionCard({
@@ -757,8 +721,6 @@ function UserText({
       </div>
     );
   }
-  const workflowPreset = parseWorkflowPresetMessage(text);
-  if (workflowPreset) return <WorkflowPresetInvocation preset={workflowPreset} />;
   if (parseSkillInvocation(text)) return <SkillInvocation text={text} />;
   const refs = splitMentionRefs(text);
   const hasRefs = refs.files.length > 0 || refs.chats.length > 0;
@@ -3061,7 +3023,7 @@ function toolIcon(name: string): StepIconComponent {
   if (name === 'bash' || name === 'powershell' || name === 'task_output') return Terminal;
   if (name === 'edit' || name === 'apply_patch') return Pencil;
   if (name === 'write') return FilePlus;
-  if (isSandboxTool(name) || name === 'workflow') return ScriptOrchestrationIcon;
+  if (isSandboxTool(name)) return ScriptOrchestrationIcon;
   if (name === 'subagent') return Bot;
   if (name === 'generate_image' || name === 'edit_image') return WandSparkles;
   if (name === 'ask_user') return MessageCircleQuestion;

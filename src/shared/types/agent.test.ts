@@ -1024,17 +1024,6 @@ describe('parent/child commands', () => {
     expect(parseAgentCommand({ ...command, extra: 1 })).toBeNull();
   });
 
-  it('workflow-stop 必须 exact identity + 合法 runId', () => {
-    const command = { type: 'workflow-stop', identity: parent, runId: 'run-1' };
-    expect(parseAgentCommand(command)).toEqual(command);
-    expect(
-      parseAgentCommand({ ...command, identity: { ...parent, generation: 'old' } })
-    ).toBeNull();
-    expect(parseAgentCommand({ ...command, runId: '' })).toBeNull();
-    expect(parseAgentCommand({ ...command, runId: 'x'.repeat(81) })).toBeNull();
-    expect(parseAgentCommand({ ...command, extra: 1 })).toBeNull();
-  });
-
   it('subagent-stop 必须 exact identity + 非空 agentId', () => {
     const command = { type: 'subagent-stop', identity: parent, agentId: 'agent-1' };
     expect(parseAgentCommand(command)).toEqual(command);
@@ -1069,16 +1058,6 @@ describe('parent/child commands', () => {
     expect(parseAgentCommand({ type: 'set-auto-retry-limit', limit: 101 })).toBeNull();
     expect(parseAgentCommand({ type: 'set-auto-retry-limit', limit: 1.5 })).toBeNull();
     expect(parseAgentCommand({ type: 'set-auto-retry-limit' })).toBeNull();
-  });
-
-  it('set-disabled-workflow-presets 只接受合法 id 数组', () => {
-    expect(
-      parseAgentCommand({ type: 'set-disabled-workflow-presets', ids: ['parallel-review'] })
-    ).toEqual({ type: 'set-disabled-workflow-presets', ids: ['parallel-review'] });
-    expect(parseAgentCommand({ type: 'set-disabled-workflow-presets', ids: [] })).not.toBeNull();
-    expect(parseAgentCommand({ type: 'set-disabled-workflow-presets', ids: ['../x'] })).toBeNull();
-    expect(parseAgentCommand({ type: 'set-disabled-workflow-presets', ids: 'x' })).toBeNull();
-    expect(parseAgentCommand({ type: 'set-disabled-workflow-presets' })).toBeNull();
   });
 
   it('set-model-directory 只校验键，载荷留给 worker 收窄', () => {

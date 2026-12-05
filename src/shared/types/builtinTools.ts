@@ -17,12 +17,6 @@ export const BUILTIN_TOOLS: BuiltinToolInfo[] = [
     description:
       'Unified agents: delegate one-shot tasks or keep persistent coworkers under Main control',
   },
-  {
-    id: 'workflow',
-    name: 'Workflow',
-    description:
-      'Run a JavaScript workflow that fans work out across subagents. Live status appears in the side panel.',
-  },
   { id: 'todo', name: 'Todo', description: 'Task list: track progress on multi-step work' },
   {
     id: 'plan',
@@ -98,7 +92,6 @@ export const DEFAULT_DISABLED_BUILTIN_TOOLS = ['computer', 'code_search'] as con
 /** Only these groups may change in open parent sessions; sandbox/write/goal stay spawn-bound. */
 export const HOT_BUILTIN_TOOL_IDS = [
   'subagent',
-  'workflow',
   'todo',
   'plan',
   'ask_user',
@@ -194,7 +187,9 @@ export function effectiveSubagentAllowedModes(
 /** Main 直读磁盘时把未知形状收成 string[]；缺字段走默认关闭列表（空 = 全开）。 */
 export function effectiveDisabledBuiltinTools(disabled: unknown): string[] {
   return Array.isArray(disabled)
-    ? disabled.filter((id): id is string => typeof id === 'string' && id !== 'memory')
+    ? disabled.filter(
+        (id): id is string => typeof id === 'string' && id !== 'memory' && id !== 'workflow'
+      )
     : [...DEFAULT_DISABLED_BUILTIN_TOOLS];
 }
 
@@ -206,11 +201,6 @@ export function resolveDisabledBuiltinTools(
   return Array.isArray(project?.disabledBuiltinTools)
     ? effectiveDisabledBuiltinTools(project.disabledBuiltinTools)
     : effectiveDisabledBuiltinTools(globalDisabled);
-}
-
-/** workflow 靠 subagent 派发子代理，两者都开才会下发给会话（与 worker 口径一致） */
-export function isWorkflowAvailable(disabledBuiltinTools: readonly string[]): boolean {
-  return !disabledBuiltinTools.includes('workflow') && !disabledBuiltinTools.includes('subagent');
 }
 
 export function isBuiltinToolEnabledForProject(

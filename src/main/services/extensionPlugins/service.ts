@@ -1566,16 +1566,6 @@ export class ExtensionPluginService {
         .map((s) => resolve(root, s));
     });
   }
-  /** workflow 预设文件的绝对路径，与 skill 同口径按插件预设圈定 */
-  workflowPathsForSpawn(activePresetId?: string): string[] {
-    return this.enabled().flatMap(({ id, dir, manifest: m }) => {
-      const root = pluginPackagePath(this.options.root, id, dir);
-      const selection = this.selection(m, id, activePresetId, (p) => p.workflows ?? []);
-      return m.contributes.workflows
-        .filter((rel) => !selection.scoped.has(rel) || selection.selected.has(rel))
-        .map((rel) => resolve(root, rel));
-    });
-  }
   /**
    * 已启用插件声明的子代理类型；正文读不出的跳过并记日志。
    * 传 scope 时按会话生效的插件预设过滤；不传则列出全部（设置页、派发）。

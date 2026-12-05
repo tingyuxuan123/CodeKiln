@@ -50,7 +50,6 @@ describe('parseSettingsDeepLink', () => {
       'mcp',
       'instructions',
       'agents',
-      'workflows',
       'tools',
       'phone',
       'ssh',
@@ -65,8 +64,9 @@ describe('parseSettingsDeepLink', () => {
     }
   });
 
-  it('已退役的预设分类深链被拒绝，设置窗口回落到通用页', () => {
+  it('已退役的预设和工作流分类深链被拒绝，设置窗口回落到通用页', () => {
     expect(parseSettingsDeepLink({ category: 'presets', rowId: 'presets.root' })).toBeNull();
+    expect(parseSettingsDeepLink({ category: 'workflows', rowId: 'workflows.root' })).toBeNull();
   });
 
   it('已移除的语音输入设置深链被拒绝', () => {

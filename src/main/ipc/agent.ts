@@ -112,7 +112,6 @@ import {
   steerSession,
   stopBackgroundTask,
   stopSubagent,
-  stopWorkflow,
   summarizeConversationTitle,
   withdrawSteer,
 } from '../services/agentHost';
@@ -2999,17 +2998,6 @@ export function registerAgentHandlers(): void {
     const identity = exactIdentity(sessionId);
     return identity ? (agentService?.progress(identity.sessionId) ?? []) : [];
   });
-
-  ipcMain.handle(
-    IPC_CHANNELS.AGENT_WORKFLOW_STOP,
-    (_event, sessionId: unknown, runId: unknown): AgentActionResult => {
-      const identity = exactIdentity(sessionId);
-      if (!identity || !isNonEmptyString(runId) || runId.length > 80) {
-        return { ok: false, error: 'invalid workflow stop or stale generation' };
-      }
-      return stopWorkflow(identity, runId);
-    }
-  );
 
   ipcMain.handle(
     IPC_CHANNELS.AGENT_SUBAGENT_STOP,

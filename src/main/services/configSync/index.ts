@@ -185,10 +185,6 @@ export const CONFIG_SYNC_FIELD_POLICY = {
     // 且候选可用性取决于本机凭证，按机器单独配置更不容易误配
     reason: 'references per-installation provider entries',
   },
-  disabledWorkflowPresets: {
-    mode: 'excluded',
-    reason: 'pairs with device-local custom workflow presets in userData',
-  },
   subagentAllowedModes: { mode: 'portable' },
   onboarded: { mode: 'excluded', reason: 'device onboarding state' },
   keybindings: { mode: 'portable' },

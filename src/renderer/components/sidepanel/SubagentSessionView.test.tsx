@@ -3,7 +3,6 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Conversation } from '@/stores/sessions';
 import { emptyProjection } from '@/stores/sessions/reducer';
-import { SubagentDirectoryView } from './SubagentDirectoryView';
 import { SubagentSessionView } from './SubagentSessionView';
 
 const mock = vi.hoisted(() => ({
@@ -125,65 +124,10 @@ const render = () =>
   );
 
 describe('read-only subagent observation surface (SSR)', () => {
-  const renderDirectory = () =>
-    renderToStaticMarkup(createElement(SubagentDirectoryView, { parentConversationId: 'parent' }));
   const makeCollaborator = () => {
     mock.state.conversations.child.child!.mode = 'coworker';
     mock.state.conversations.parent.coworkerIds = ['child'];
   };
-
-  it('目录明确区分一次性任务、持久协作者和准确的来源标签', () => {
-    for (const [origin, label] of [
-      ['manual', 'Created manually'],
-      ['agent-tool', 'Dispatched by agent'],
-      ['typed-mention', 'Dispatched via mention'],
-    ] as const) {
-      mock.state.conversations.child.child!.dispatchOrigin = origin;
-      const html = renderDirectory();
-      expect(html).toContain('Agents');
-      expect(html).toContain('One-off task');
-      expect(html).toContain(label);
-      expect(html).toContain('View process');
-      expect(html).not.toContain('Open conversation');
-    }
-  });
-
-  it('活协作者提供独立会话动作，多个 Run 结束后仍显示待命而非销毁', () => {
-    makeCollaborator();
-    mock.state.conversations.child.lastSubagentRun = {
-      runId: 'run-2',
-      status: 'succeeded',
-      finishedAt: 10,
-    };
-    const html = renderDirectory();
-    expect(html).toContain('Persistent collaborator');
-    expect(html).toContain('Collaborator standing by');
-    expect(html).toContain('Last run: Succeeded');
-    expect(html.match(/>View process</g)).toHaveLength(1);
-    expect(html.match(/>Open conversation</g)).toHaveLength(1);
-    expect(html).not.toMatch(/<button\b[^>]*>(?:(?!<\/button>)[\s\S])*<button\b/);
-    expect(mock.state.conversations.parent.activeTabId).toBe('child');
-  });
-
-  it('历史、已结束、非法 mode 和非直属成员没有会话动作，缺省 mode 兼容旧协作者', () => {
-    makeCollaborator();
-    const c = mock.state.conversations.child;
-    for (const lifecycle of [{ ended: true }, { historyOnly: true }]) {
-      Object.assign(c, { ended: undefined, historyOnly: undefined }, lifecycle);
-      const html = renderDirectory();
-      expect(html).toContain('Ended');
-      expect(html).toContain('View process');
-      expect(html).not.toContain('Open conversation');
-    }
-    Object.assign(c, { ended: undefined, historyOnly: undefined });
-    c.child!.mode = undefined;
-    expect(renderDirectory()).toContain('Open conversation');
-    Object.assign(c.child!, { mode: 'invalid' });
-    expect(renderDirectory()).not.toContain('Open conversation');
-    c.child!.mode = 'coworker';
-    mock.state.conversations.parent.coworkerIds = [];
-    expect(renderDirectory()).not.toContain('Open conversation');
-  });
 
   it('只读详情明确不能发消息且关闭视图不结束代理', () => {
     const html = render();
@@ -260,27 +204,6 @@ describe('read-only subagent observation surface (SSR)', () => {
     expect(html).toContain('Subagent session is unavailable.');
     expect(html).not.toContain('recorded answer');
     expect(html).not.toContain('Reload recorded history');
-  });
-
-  it('renders directory lifecycle groups without presenting a complete run ledger', () => {
-    mock.state.conversations.ended = conversation('ended', {
-      ...mock.state.conversations.child,
-      id: 'ended',
-      ended: true,
-      child: {
-        ...mock.state.conversations.child.child!,
-        agentInstanceId: 'ended-agent',
-        agentInstanceName: 'Finished scout',
-      },
-    });
-    const html = renderToStaticMarkup(
-      createElement(SubagentDirectoryView, { parentConversationId: 'parent' })
-    );
-    expect(html).toContain('In progress');
-    expect(html).toContain('Ended');
-    expect(html).toContain('Finished scout');
-    expect(html).toContain('Recorded child sessions, not a complete run history.');
-    expect(mock.state.activeId).toBe('parent');
   });
 
   it('shows the authoritative latest run failure only until the next run starts', () => {

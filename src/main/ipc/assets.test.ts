@@ -21,7 +21,6 @@ vi.mock('./agent', () => ({ getSourceAuthorityRegistry: () => ({ project: mocks.
 vi.mock('./settings', () => ({ readSettings: vi.fn() }));
 vi.mock('../services/agentHost', () => ({
   agentDataDir: () => path.join(mocks.root, 'agent'),
-  customWorkflowPresetDir: vi.fn(),
   readSettingsState: mocks.settings,
 }));
 

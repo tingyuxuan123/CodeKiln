@@ -32,7 +32,6 @@ export const CODEMODE_FORBIDDEN_TOOLS: ReadonlySet<string> = new Set([
   'submit_plan',
   'wait',
   'subagent',
-  'workflow',
   'coworker',
   'message_coworker',
   'message_main_agent',

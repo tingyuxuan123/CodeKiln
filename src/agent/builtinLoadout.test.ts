@@ -2,9 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { enabledHotBuiltins, HOT_BUILTIN_TOOL_IDS, nextActiveToolNames } from './builtinLoadout';
 
 describe('builtin loadout', () => {
-  it('workflow depends on subagent; code_search is hot, spawn-only capabilities are not', () => {
+  it('code_search is hot, spawn-only capabilities are not', () => {
     const enabled = enabledHotBuiltins(['subagent', 'isolated_sandbox']);
-    expect(enabled.has('workflow')).toBe(false);
     expect(enabled.has('subagent')).toBe(false);
     expect(enabled.has('code_search')).toBe(true);
     for (const id of ['isolated_sandbox', 'workspace_write', 'goal']) {

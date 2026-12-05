@@ -193,7 +193,6 @@ const pluginRuntime = () => {
           : { ok: false, error: 'disabled plugin' },
     skillPathsForSpawn: (active) =>
       active ? ['/plugin/always', '/plugin/scoped'] : ['/plugin/always'],
-    workflowPathsForSpawn: (active) => (active ? ['/plugin/workflow.json'] : []),
     mcpServersForSpawn: () => [],
     toolsForSpawn: () => [descriptor],
     eventPlanForSpawn: () => eventPlan,
@@ -263,7 +262,6 @@ it('native runtime overlays spawn fields, scopes agent types and keeps preset to
     approvalMode: 'auto-edits',
     pluginTools: [runtime.descriptor],
     pluginEvents: runtime.eventPlan,
-    workflowPresetFiles: ['/plugin/workflow.json'],
     systemPrompt: 'plugin persona',
     systemPromptAppend: 'plugin tail',
     systemPromptBoost: 'plugin boost',
@@ -280,7 +278,6 @@ it('native runtime overlays spawn fields, scopes agent types and keeps preset to
   const unscoped = { ...identity, sessionId: 'unscoped' };
   spawnSession(unscoped, { ...request, sessionId: unscoped.sessionId }, new Set());
   const command = worker.posted.findLast((c) => c.type === 'spawn-parent');
-  expect(command).not.toHaveProperty('workflowPresetFiles');
   expect(
     command &&
       command.type === 'spawn-parent' &&
@@ -331,8 +328,7 @@ it('disabled optional overlays fall back while required plugin presets fail; rem
     }).ok
   ).toBe(true);
   const command = worker.posted.findLast((entry) => entry.type === 'spawn-parent');
-  for (const field of ['pluginTools', 'pluginEvents', 'workflowPresetFiles'])
-    expect(command).not.toHaveProperty(field);
+  for (const field of ['pluginTools', 'pluginEvents']) expect(command).not.toHaveProperty(field);
   stopAgentWorker();
 });
 

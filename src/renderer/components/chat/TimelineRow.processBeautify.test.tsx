@@ -260,7 +260,7 @@ describe('conversation process beautification', () => {
         })
       );
 
-    for (const name of ['codemode', 'exec', 'workflow']) {
+    for (const name of ['codemode', 'exec']) {
       const html = renderTool(name);
       expect(html, name).toContain('data-step-glyph="script-orchestration"');
       expect(html, name).not.toContain('lucide-square-dashed');

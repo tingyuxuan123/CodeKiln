@@ -147,7 +147,6 @@ export const SETTINGS_STATE_FIELDS = [
   'webSearchChain',
   'codeSearchAccountKey',
   'imageGeneration',
-  'disabledWorkflowPresets',
   'subagentAllowedModes',
   'memoryModelIdleMinutes',
   'voiceInputEnabled',
@@ -211,7 +210,6 @@ const CONFIG_SYNC_EXCLUDED_STATE_FIELDS = new Set<SettingsStateField>([
   'plugins',
   'projects',
   'projectGroups',
-  'disabledWorkflowPresets',
   // 与 CONFIG_SYNC_FIELD_POLICY 的 excluded 一致：引用本机 provider 条目，跨机悬空
   'webSearchChain',
   // 引用本机 OAuth 账号，跨机必然悬空；账号撤销必须由本机实时核验
@@ -461,7 +459,6 @@ function scheduleWrite(
           pushCompactRoute,
           pushMaxActiveCoworkers,
           pushAutoRetryLimit,
-          pushDisabledWorkflowPresets,
           pushBuiltinTools,
           pushModelDirectory,
           pushWebSearchConfig,
@@ -472,7 +469,6 @@ function scheduleWrite(
           pushCompactRoute(await readStoredOauthCredentialKeys());
           pushMaxActiveCoworkers();
           pushAutoRetryLimit();
-          pushDisabledWorkflowPresets();
           pushBuiltinTools();
           pushModelDirectory();
           pushWebSearchConfig();
@@ -598,7 +594,6 @@ export function commitSettingsTransaction(
         pushCompactRoute,
         pushMaxActiveCoworkers,
         pushAutoRetryLimit,
-        pushDisabledWorkflowPresets,
         pushBuiltinTools,
         pushModelDirectory,
         pushWebSearchConfig,
@@ -609,7 +604,6 @@ export function commitSettingsTransaction(
         pushCompactRoute(await readStoredOauthCredentialKeys());
         pushMaxActiveCoworkers();
         pushAutoRetryLimit();
-        pushDisabledWorkflowPresets();
         pushBuiltinTools();
         pushModelDirectory();
         pushWebSearchConfig();

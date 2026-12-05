@@ -139,7 +139,6 @@ export const SETTINGS_DATA_COVERAGE = {
   codeSearchAccountKey: excluded(
     'Code search cloud account selection is device-local and requires explicit consent.'
   ),
-  disabledWorkflowPresets: excluded('Built-in workflow preset toggles in the settings page.'),
   subagentAllowedModes: surfaces('tools.toggle-builtin'),
   onboarded: surfaces('onboarding.complete'),
   keybindings: surfaces('general.keybindings.list'),
@@ -311,7 +310,6 @@ export const SETTINGS_ACTION_COVERAGE = {
   setCodeSearchAccountKey: excluded(
     'Code search cloud account selection is a desktop-only safety preference.'
   ),
-  toggleWorkflowPreset: excluded('Built-in workflow preset toggles in the settings page.'),
   setSubagentAllowedModes: surfaces('tools.toggle-builtin'),
   setOnboarded: surfaces('onboarding.complete'),
   setKeybinding: surfaces('general.keybindings.set'),
@@ -358,7 +356,6 @@ export const SETTINGS_ACTION_COVERAGE = {
 
 export const BUILTIN_TOOL_COVERAGE: Readonly<Record<string, CoverageDisposition>> = {
   subagent: surfaces('coding-tools.subagent'),
-  workflow: surfaces('coding-tools.workflow'),
   todo: surfaces('coding-tools.todo'),
   ask_user: surfaces('coding-tools.ask-user'),
   background_tasks: surfaces('coding-tools.background-task'),
@@ -490,9 +487,6 @@ export const IPC_PRODUCT_COVERAGE = {
   ),
   ASSETS_COLLECT_IMPORT: excluded('Second phase of the reviewed asset import flow.'),
   ASSETS_LIST_PROJECT_SKILLS: surfaces('skills.list'),
-  ASSETS_LIST_WORKFLOW_PRESETS: excluded(
-    'Side panel workflow preset list; runs go through conversations.send.'
-  ),
   ASSETS_SKILL_OCCUPANCY: excluded('Settings occupancy estimate from local skill files.'),
   ASSETS_INSTRUCTION_OCCUPANCY: excluded('Settings occupancy estimate from instruction files.'),
   ASSETS_MCP_OCCUPANCY: excluded('Settings occupancy estimate from MCP listTools.'),
@@ -501,10 +495,6 @@ export const IPC_PRODUCT_COVERAGE = {
   INSTRUCTIONS_WRITE: surfaces('instructions.edit-local-copy'),
   INSTRUCTIONS_WRITE_SOURCE: surfaces('instructions.overwrite-source'),
   INSTRUCTIONS_DELETE: surfaces('instructions.remove'),
-  WORKFLOW_PRESETS_LIST: excluded('Settings workflow preset editor list.'),
-  WORKFLOW_PRESETS_READ: excluded('Settings workflow preset editor load.'),
-  WORKFLOW_PRESETS_SAVE: excluded('Settings workflow preset editor save.'),
-  WORKFLOW_PRESETS_DELETE: excluded('Settings workflow preset editor delete.'),
   AGENT_SPAWN: excluded('Lazy worker lifecycle command behind conversation send.'),
   AGENT_PROMPT: surfaces('conversations.send'),
   AGENT_STEER: surfaces('conversations.queue.send-now'),
@@ -556,7 +546,6 @@ export const IPC_PRODUCT_COVERAGE = {
   AGENT_SUBAGENT_PROGRESS_CHANGED: excluded(
     'Main-to-renderer push of running subagent progress snapshots for the desktop wait row.'
   ),
-  AGENT_WORKFLOW_STOP: excluded('Side panel control to stop a running workflow run.'),
   AGENT_SUBAGENT_STOP: excluded(
     'Desktop TaskBar control to abort a stuck or running subagent; renderer-only, not an Enso capability.'
   ),

@@ -79,7 +79,7 @@ const URL_IN_TEXT_RE = /https?:\/\/[^\s"'<>]+/i;
 
 const SHELL_TOOLS = new Set(['bash', 'powershell']);
 const SEARCH_TOOLS = new Set(['grep', 'find', 'glob', 'code_search', 'tool_search']);
-const SANDBOX_TOOLS = new Set(['exec', 'codemode', 'workflow']);
+const SANDBOX_TOOLS = new Set(['exec', 'codemode']);
 
 function clamp01(value: number): number {
   if (value <= 0) return 0;

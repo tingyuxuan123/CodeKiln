@@ -2,7 +2,6 @@ import type { DockviewApi } from 'dockview-react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   addSidePanelSubagent,
-  addSidePanelSubagentDirectory,
   bindSidePanelDock,
   disposeConversationResources,
 } from '@/lib/sidePanelDock';
@@ -87,17 +86,13 @@ describe('observer dock routing', () => {
     expect(mocks.sessions.activeId).toBe('unrelated');
   });
 
-  it('keeps pending requests until owner mounts, deduplicating detail and directory', async () => {
+  it('keeps pending requests until owner mounts, deduplicating detail tabs', async () => {
     addSidePanelSubagent({ parentConversationId: 'btw', childConversationId: 'btwChild' });
-    addSidePanelSubagentDirectory('btw');
-    addSidePanelSubagentDirectory('btw');
+    addSidePanelSubagent({ parentConversationId: 'btw', childConversationId: 'btwChild' });
     const owner = dock();
     bindSidePanelDock('owner', owner as unknown as DockviewApi);
     await Promise.resolve();
-    expect(owner.panels.map((p) => p.component)).toEqual([
-      'subagent-session',
-      'subagent-directory',
-    ]);
+    expect(owner.panels.map((p) => p.component)).toEqual(['subagent-session']);
     expect(mocks.ensureOpen).toHaveBeenCalledWith('owner');
   });
 
@@ -115,7 +110,6 @@ describe('observer dock routing', () => {
     const parent = dock();
     bindSidePanelDock('parent', parent as unknown as DockviewApi);
     addSidePanelSubagent({ parentConversationId: 'parent', childConversationId: 'child' });
-    addSidePanelSubagentDirectory('parent');
     disposeConversationResources('parent');
     expect(mocks.releaseTerminal).not.toHaveBeenCalled();
     expect(window.electronAPI.terminal.dispose).not.toHaveBeenCalled();
@@ -125,9 +119,8 @@ describe('observer dock routing', () => {
     const owner = dock();
     bindSidePanelDock('owner', owner as unknown as DockviewApi);
     addSidePanelSubagent({ parentConversationId: 'btw', childConversationId: 'btwChild' });
-    addSidePanelSubagentDirectory('btw');
     disposeConversationResources('btw');
-    expect(owner.close).toHaveBeenCalledTimes(2);
+    expect(owner.close).toHaveBeenCalledTimes(1);
     expect(window.electronAPI.terminal.dispose).not.toHaveBeenCalled();
   });
 });

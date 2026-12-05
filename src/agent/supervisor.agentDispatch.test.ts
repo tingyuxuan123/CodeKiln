@@ -1161,7 +1161,6 @@ describe('SessionSupervisor deterministic child lifecycle', () => {
       ])
     );
     expect(current.getActiveToolNames()).not.toContain('browser_navigate');
-    expect(current.getActiveToolNames()).not.toContain('workflow');
     current.setActiveToolsByName([...current.getActiveToolNames(), 'mcp__kept', 'codemode']);
     supervisor.handleCommand({ type: 'set-builtin-tools', identity: parent, disabledTools: [] });
     expect(current.getActiveToolNames()).toEqual(
@@ -1170,7 +1169,6 @@ describe('SessionSupervisor deterministic child lifecycle', () => {
         'computer',
         'submit_plan',
         'subagent',
-        'workflow',
         'code_search',
         'mcp__kept',
         'codemode',

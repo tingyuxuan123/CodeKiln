@@ -20,7 +20,6 @@ vi.mock('../services/agentHost', () => ({
   pushCompactRoute: vi.fn(),
   pushMaxActiveCoworkers: vi.fn(),
   pushAutoRetryLimit: vi.fn(),
-  pushDisabledWorkflowPresets: vi.fn(),
   pushBuiltinTools,
   pushModelDirectory: vi.fn(),
   pushWebSearchConfig: vi.fn(),

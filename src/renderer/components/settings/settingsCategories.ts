@@ -1,16 +1,14 @@
 import type { SettingsCategory } from './constants';
 
 /**
- * 工作流分页跟随内置工具开关显隐：功能没开就不该占一个入口。
+ * 依赖某个内置工具才显示的分页：功能没开就不该占一个入口。
  *
  * 关掉后仍能重新打开——「内置工具」页会遍历 BUILTIN_TOOLS，开关都在那里，
  * 所以隐藏入口不会造成没法再启用的死锁。
  */
 
 /** 依赖某个内置工具才显示的分页 */
-const TOOL_GATED: Partial<Record<SettingsCategory, string>> = {
-  workflows: 'workflow',
-};
+const TOOL_GATED: Partial<Record<SettingsCategory, string>> = {};
 
 export function isCategoryVisible(
   category: SettingsCategory,

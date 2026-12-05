@@ -317,8 +317,6 @@ import { createPluginTools, PluginToolInvoker } from './tools/pluginTools';
 import { createWebTools } from './tools/web';
 import { createVirtualChooser, resolveClassifierModel } from './virtualClassifier';
 import { registerVirtualModel } from './virtualModels';
-import { createWorkflowTool, WORKFLOW_STOPPED_BY_USER } from './workflow';
-import { listWorkflowPresets, loadWorkflowPreset, workflowPresetRoots } from './workflowPresets';
 import { WorkspaceSwitchGate, workspaceBranchContextExtension } from './workspaceSwitch';
 import { withWritePreflight, withWriteScope } from './writeScope';
 
@@ -470,8 +468,6 @@ interface ManagedSession {
   compaction?: 'queued' | 'running';
   /** 绝对消息 index 口径：压完那刻 messages.length（须在 reconcileMessages 之后取） */
   compactionNoticeAt?: number;
-  /** 在跑的 workflow（同步与后台）；用户停止与会话释放时 abort */
-  workflowRuns?: Map<string, AbortController>;
   factory?: SessionFactory;
   parentId?: string;
   coworkerName?: string;
@@ -553,8 +549,6 @@ export interface SupervisorOptions {
   agentDir: string;
   /** 会话 jsonl 目录 */
   sessionDir: string;
-  /** 设置页新增的工作流预设目录（Main 写入，worker 只读） */
-  workflowDir?: string;
 }
 
 /** 指令走 loader 覆盖：去掉 agentDir 里的共享 AGENTS.md，再按会话前置一份；开关打开时追加项目内其它 harness 的规则文件。 */
@@ -1034,7 +1028,6 @@ export class SessionSupervisor {
   private readonly microcompactOptions: MicrocompactOptions = { enabled: true };
   private maxActiveCoworkers = DEFAULT_MAX_ACTIVE_COWORKERS;
   private autoRetryLimit = DEFAULT_AUTO_RETRY_LIMIT;
-  private disabledWorkflowPresets: string[] = [];
   /** undefined 跟随会话；空数组表示已配置但全部不可用，直接走 Exa。 */
   private webSearchChain: readonly WebSearchChainEntry[] | undefined;
   private readonly codeSearch = new CodeSearchHost();
@@ -1292,7 +1285,6 @@ export class SessionSupervisor {
         managed.gate.snapshot().length > 0 ||
         managed.asks.snapshot().length > 0 ||
         hasPendingCalls(managed) ||
-        (managed.workflowRuns?.size ?? 0) > 0 ||
         this.codeSearch.pendingCount(id) > 0 ||
         managed.pendingTaskReminders.length > 0 ||
         this.bgTasks.snapshot(id).some((task) => task.status === 'running'),
@@ -1349,8 +1341,6 @@ export class SessionSupervisor {
       this.settleRound(child);
     }
     managed.coworkers.clear();
-    for (const controller of managed.workflowRuns?.values() ?? []) controller.abort();
-    managed.workflowRuns?.clear();
     managed.gate.cancelAll();
     managed.asks.cancelAll();
     cancelContinuousMemory(managed.session.sessionManager);
@@ -1570,10 +1560,6 @@ export class SessionSupervisor {
     }
     if (command.type === 'set-auto-retry-limit') {
       this.autoRetryLimit = command.limit;
-      return;
-    }
-    if (command.type === 'set-disabled-workflow-presets') {
-      this.disabledWorkflowPresets = command.ids;
       return;
     }
     if (command.type === 'set-code-search-config') {
@@ -1844,7 +1830,6 @@ export class SessionSupervisor {
           ),
           command.protectedActions,
           command.pluginEvents,
-          command.workflowPresetFiles,
           command.systemPromptAppend
         );
         return;
@@ -2255,11 +2240,6 @@ export class SessionSupervisor {
         });
         return;
       }
-      case 'workflow-stop':
-        this.must(command.identity)
-          .workflowRuns?.get(command.runId)
-          ?.abort(WORKFLOW_STOPPED_BY_USER);
-        return;
       case 'task-stop':
         this.must(command.identity);
         this.bgTasks.stop(command.taskId);
@@ -2507,7 +2487,6 @@ export class SessionSupervisor {
     pluginToolDescriptors: readonly PluginToolDescriptor[] = [],
     protectedActions = false,
     pluginEventPlan?: PluginEventPlan,
-    workflowPresetFiles: readonly string[] = [],
     systemPromptAppend?: string
   ): Promise<void> {
     const sessionId = identity.sessionId;
@@ -3455,11 +3434,6 @@ export class SessionSupervisor {
             }
           )
         : undefined;
-    const workflowRoots = workflowPresetRoots(remote ? undefined : cwd, {
-      customDir: this.options.workflowDir,
-      pluginFiles: remote ? [] : workflowPresetFiles,
-    });
-    const workflowRuns = new Map<string, AbortController>();
     const computer = !remote
       ? new ComputerInvoker(
           identity,
@@ -3608,29 +3582,6 @@ export class SessionSupervisor {
         : []),
       ...builtin('ask_user', [createAskTool(askManager)]),
       ...builtin('subagent', [unifiedSubagentTool]),
-      ...builtin('workflow', [
-        createWorkflowTool({
-          invoke: (request, signal) => agentControl.invoke(request, signal),
-          // 远程会话的 cwd 在远端，本地只读设置、全局与内置预设（与 Main 列表口径一致）
-          loadPreset: (id) => loadWorkflowPreset(id, workflowRoots, this.disabledWorkflowPresets),
-          presets: listWorkflowPresets(workflowRoots, this.disabledWorkflowPresets),
-          models: subagentModels,
-          agentTypes,
-          childToolProfile,
-          activeRuns: workflowRuns,
-          notify: (text, urgent) => this.notifier.notify(sessionId, text, { urgent }),
-          emit: (run) => {
-            const managed = managedRef ?? this.sessions.get(sessionId);
-            if (!managed) return;
-            this.options.emit({
-              type: 'workflow-status',
-              identity: managed.identity,
-              seq: ++managed.seq,
-              run,
-            });
-          },
-        }),
-      ]),
       ...(exploreFold ? createExploreFoldTools(exploreFold) : []),
       ...builtin('background_tasks', createTaskTools(this.bgTasks, sessionId)),
       ...(toolEnabled('goal')
@@ -3757,7 +3708,6 @@ export class SessionSupervisor {
       }
     );
     managedRef.agentControl = agentControl;
-    managedRef.workflowRuns = workflowRuns;
     if (rolePrompt && !resumeFile) managedRef.pendingRole = rolePrompt;
     managedRef.browser = browser;
     managedRef.design = design;

@@ -4,9 +4,7 @@ export { HOT_BUILTIN_TOOL_IDS };
 
 export function enabledHotBuiltins(disabled: readonly string[]): Set<string> {
   const off = new Set(disabled);
-  return new Set(
-    HOT_BUILTIN_TOOL_IDS.filter((id) => !off.has(id) && (id !== 'workflow' || !off.has('subagent')))
-  );
+  return new Set(HOT_BUILTIN_TOOL_IDS.filter((id) => !off.has(id)));
 }
 
 /** Preserve unrelated tools and ordering, including tools adopted from MCP after spawn. */

@@ -26,7 +26,7 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { useSubagentDirectory } from '@/hooks/useSubagentDirectory';
 import { useI18n } from '@/i18n';
 import { parseMcpToolName, unwrapMcpProxyCall } from '@/lib/mcpToolName';
-import { addSidePanelSubagent, addSidePanelSubagentDirectory } from '@/lib/sidePanelDock';
+import { addSidePanelSubagent } from '@/lib/sidePanelDock';
 import { resolveSubagentTarget, type SubagentDirectoryEntry } from '@/lib/subagentTargets';
 import { stripAnsi } from '@/lib/terminalText';
 import { cn } from '@/lib/utils';
@@ -138,9 +138,6 @@ export function TaskBar({ sessionId, tasks, subagents, readOnly, todos }: TaskBa
           title={t('Background Agent')}
           summary={agents}
           onClose={() => setOpen(null)}
-          onOpenDirectory={
-            directory.length > 0 ? () => addSidePanelSubagentDirectory(sessionId) : undefined
-          }
         >
           {(filter) =>
             directory.length > 0 ? (
@@ -307,14 +304,12 @@ function DockPanel({
   title,
   summary,
   onClose,
-  onOpenDirectory,
   children,
 }: {
   icon: typeof Bot;
   title: string;
   summary: DockSummary;
   onClose: () => void;
-  onOpenDirectory?: () => void;
   children: (filter: DockFilter) => ReactNode;
 }) {
   const { t } = useI18n();
@@ -357,19 +352,6 @@ function DockPanel({
             </button>
           ))}
         </div>
-        {onOpenDirectory && (
-          <button
-            type="button"
-            onClick={() => {
-              onOpenDirectory();
-              onClose();
-            }}
-            title={t('Agents')}
-            className="flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
-          >
-            <ChevronRight className="h-3.5 w-3.5" />
-          </button>
-        )}
         <button
           type="button"
           onClick={onClose}

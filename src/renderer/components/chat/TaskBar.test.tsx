@@ -24,7 +24,6 @@ vi.mock('@/hooks/useSubagentDirectory', () => ({
 vi.mock('@/stores/sessions', () => ({ useSessionsStore: { getState: vi.fn() } }));
 vi.mock('@/lib/sidePanelDock', () => ({
   addSidePanelSubagent: vi.fn(),
-  addSidePanelSubagentDirectory: vi.fn(),
 }));
 vi.mock('@/stores/settings', () => ({
   useSettingsStore: (select: (state: { virtualModels: never[] }) => unknown) =>

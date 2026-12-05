@@ -23,7 +23,6 @@ import {
   Puzzle,
   Smartphone,
   SquareTerminal,
-  Workflow,
   X,
 } from 'lucide-react';
 import { createContext, type ReactElement, useContext, useEffect, useRef, useState } from 'react';
@@ -46,15 +45,12 @@ import { useI18n } from '@/i18n';
 import {
   addSidePanelBrowser,
   addSidePanelDesign,
-  addSidePanelSubagentDirectory,
-  addSidePanelWorkflow,
   bindSidePanelDock,
   closeSidePanelBrowser,
   disposeConversationResources,
   type PluginAuthoringPanelParams,
   requestSidePanelTabClose,
   revealMobileDevicesPanel,
-  selectWorkflowAvailable,
 } from '@/lib/sidePanelDock';
 import { toggleSidePanelExpand } from '@/lib/sidePanelExpand';
 import { releaseTerminal } from '@/lib/terminalRegistry';
@@ -78,7 +74,6 @@ import {
   resolveSidePanelWidth,
   SIDE_PANEL_HANDLE_WIDTH,
 } from '@/stores/sidePanel/width';
-import { useWorkflowRunsStore } from '@/stores/workflowRuns';
 import { BrowserView } from './BrowserView';
 import { BtwView } from './BtwView';
 import { ChangesView } from './ChangesView';
@@ -86,12 +81,10 @@ import { FileCitationView } from './FileCitationView';
 import { FilesView } from './FilesView';
 import { FileTypeIcon } from './fileIcons';
 import { pluginViewLabel } from './pluginViewLabel';
-import { SubagentDirectoryView } from './SubagentDirectoryView';
 import { SubagentSessionView } from './SubagentSessionView';
 import { shouldSkipSidePanelWidthAnim, sidePanelWidthTransition } from './sidePanelWidthAnim';
 import { TerminalView } from './TerminalView';
 import { idsToClose, type TabCloseKind } from './tabCloseActions';
-import { WorkflowView } from './WorkflowView';
 import 'dockview-react/dist/styles/dockview.css';
 import './sidepanel-dock.css';
 
@@ -119,12 +112,6 @@ function SubagentPanel(
     };
   }, [props.api]);
   return <SubagentSessionView {...props.params} visible={Boolean(dockVisible && panelVisible)} />;
-}
-
-function SubagentDirectoryPanel(props: IDockviewPanelProps<{ parentConversationId: string }>) {
-  const { t } = useI18n();
-  useEffect(() => props.api.setTitle(t('Agents')), [props.api, t]);
-  return <SubagentDirectoryView parentConversationId={props.params.parentConversationId} />;
 }
 
 function nextTerminalTitle(api: DockviewApi, label: string): string {
@@ -333,37 +320,6 @@ function DesignPopOutButton({ active, sessionId }: { active: boolean; sessionId?
   );
 }
 
-function addWorkflowPanel(
-  api: DockviewApi,
-  conversationId: string | undefined,
-  projectId: string | undefined,
-  label: string
-): void {
-  const existing = api.getPanel('workflow');
-  if (existing) {
-    existing.focus();
-    return;
-  }
-  api.addPanel({
-    id: 'workflow',
-    component: 'workflow',
-    title: label,
-    params: { conversationId, projectId },
-  });
-}
-
-function useWorkflowAvailable(projectId: string | undefined): boolean {
-  return useSettingsStore((state) => selectWorkflowAvailable(state, projectId));
-}
-
-function WorkflowPanel(
-  props: IDockviewPanelProps<{ conversationId?: string; projectId?: string }>
-) {
-  const { conversationId } = props.params;
-  if (!conversationId) return null;
-  return <WorkflowView conversationId={conversationId} />;
-}
-
 function closeGroupTabs(
   api: IDockviewPanelHeaderProps['api'],
   kind: Exclude<TabCloseKind, 'saved'>
@@ -504,8 +460,6 @@ function SidePanelTab(
         <MessageCircle className="h-3 w-3 shrink-0" />
       ) : isSubagentPanel(props.api.id) ? (
         <Bot className="h-3 w-3 shrink-0" />
-      ) : props.api.id === 'workflow' ? (
-        <Workflow className="h-3 w-3 shrink-0" />
       ) : props.api.id === 'design' ? (
         <PanelsTopLeft className="h-3 w-3 shrink-0" />
       ) : props.api.id.startsWith('plugin:') && props.params.pluginId ? (
@@ -591,9 +545,7 @@ function NewTabMenu({
   onNewBrowser,
   onNewMobileDevices,
   onNewBtw,
-  onNewWorkflow,
   onNewDesign,
-  onNewSubagents,
   onNewPluginView,
   compact,
 }: {
@@ -603,10 +555,7 @@ function NewTabMenu({
   onNewBrowser: () => void;
   onNewMobileDevices: () => void;
   onNewBtw: () => void;
-  /** 缺省 = 该项目没开 workflow 工具，不给入口 */
-  onNewWorkflow?: () => void;
   onNewDesign?: () => void;
-  onNewSubagents?: () => void;
   onNewPluginView?: (view: PluginViewRef) => void;
   compact?: boolean;
 }) {
@@ -657,18 +606,6 @@ function NewTabMenu({
           <MessageCircle className="h-4 w-4" />
           {t('Btw')}
         </MenuItem>
-        {onNewSubagents && (
-          <MenuItem onClick={onNewSubagents}>
-            <Bot className="h-4 w-4" />
-            {t('Agents')}
-          </MenuItem>
-        )}
-        {onNewWorkflow ? (
-          <MenuItem onClick={onNewWorkflow}>
-            <Workflow className="h-4 w-4" />
-            {t('Workflow')}
-          </MenuItem>
-        ) : null}
         {onNewPluginView &&
           pluginViews.map((view) => (
             <MenuItem key={`${view.pluginId}:${view.id}`} onClick={() => onNewPluginView(view)}>
@@ -706,7 +643,6 @@ function SidePanelHeaderActions({
     : expanded
       ? t('Restore side panel width')
       : t('Widen side panel');
-  const workflowAvailable = useWorkflowAvailable(projectId);
   const designAvailable = useDesignAvailable(conversationId, designSessionId);
   return (
     <div className="flex h-full items-center gap-0.5 pl-1">
@@ -736,9 +672,6 @@ function SidePanelHeaderActions({
             : undefined
         }
         onNewPluginView={(view) => addPluginViewPanel(containerApi, conversationId, view, group)}
-        onNewSubagents={
-          conversationId ? () => addSidePanelSubagentDirectory(conversationId) : undefined
-        }
         onNewTerminal={() => {
           if (group) {
             containerApi.addPanel({
@@ -772,11 +705,6 @@ function SidePanelHeaderActions({
           }
           addBtwPanel(containerApi, conversationId, projectId, t('Btw'));
         }}
-        onNewWorkflow={
-          workflowAvailable
-            ? () => addWorkflowPanel(containerApi, conversationId, projectId, t('Workflow'))
-            : undefined
-        }
       />
     </div>
   );
@@ -786,7 +714,6 @@ function SidePanelHeaderActions({
 function Watermark(props: IWatermarkPanelProps) {
   const { t } = useI18n();
   const { conversationId, designSessionId, projectId } = useContext(PanelContext);
-  const workflowAvailable = useWorkflowAvailable(projectId);
   const designAvailable = useDesignAvailable(conversationId, designSessionId);
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -809,9 +736,6 @@ function Watermark(props: IWatermarkPanelProps) {
               : undefined
           }
           onNewPluginView={(view) => addPluginViewPanel(props.containerApi, conversationId, view)}
-          onNewSubagents={
-            conversationId ? () => addSidePanelSubagentDirectory(conversationId) : undefined
-          }
           onNewTerminal={() =>
             addTerminalPanel(props.containerApi, conversationId, projectId, t('Terminal'))
           }
@@ -826,11 +750,6 @@ function Watermark(props: IWatermarkPanelProps) {
           }
           onNewMobileDevices={() => revealMobileDevicesPanel(props.containerApi)}
           onNewBtw={() => addBtwPanel(props.containerApi, conversationId, projectId, t('Btw'))}
-          onNewWorkflow={
-            workflowAvailable
-              ? () => addWorkflowPanel(props.containerApi, conversationId, projectId, t('Workflow'))
-              : undefined
-          }
         />
       </div>
     </div>
@@ -852,9 +771,7 @@ const DOCK_COMPONENTS = {
   browser: BrowserPanel,
   design: DesignDockPanel,
   btw: BtwPanel,
-  workflow: WorkflowPanel,
   'subagent-session': SubagentPanel,
-  'subagent-directory': SubagentDirectoryPanel,
   plugin: PluginViewPanel,
 };
 
@@ -902,7 +819,6 @@ function ConversationDock({
   const designSessionId =
     useSessionsStore((state) => viewedDesignSessionId(state.conversations, conversationId)) ??
     conversationId;
-  const workflowAvailable = useWorkflowAvailable(projectId);
   const [dockApi, setDockApi] = useState<DockviewApi | null>(null);
   const pluginViews = usePluginViews();
   // Updating a plugin's location also removes its previously persisted right-hand tabs.
@@ -911,10 +827,6 @@ function ConversationDock({
       dockApi?.getPanel(`plugin:${view.pluginId}:${view.id}`)?.api.close();
     }
   }, [dockApi, pluginViews]);
-  // 关掉工具时收起已开的工作流 tab；恢复布局带回来的也一并收掉
-  useEffect(() => {
-    if (!workflowAvailable) dockApi?.getPanel('workflow')?.api.close();
-  }, [dockApi, workflowAvailable]);
 
   const onReady = (event: DockviewReadyEvent) => {
     bindSidePanelDock(conversationId, event.api);
@@ -991,7 +903,7 @@ export function SidePanel({
 }: {
   width: number;
   resizing?: boolean;
-  /** Workspace pages hide the dock without dropping browser/workflow subscriptions or layout. */
+  /** Workspace pages hide the dock without dropping browser subscriptions or layout. */
   workspaceHidden?: boolean;
 }) {
   const { t } = useI18n();
@@ -1017,22 +929,6 @@ export function SidePanel({
       stopClosed();
     };
   }, []);
-  useEffect(
-    () =>
-      useWorkflowRunsStore.subscribe((state, prev) => {
-        for (const [conversationId, runs] of Object.entries(state.byConversation)) {
-          if (prev.byConversation[conversationId] === runs) continue;
-          const started = runs.find((run) => run.status === 'running');
-          if (!started) continue;
-          addSidePanelWorkflow({
-            conversationId,
-            runId: started.runId,
-            title: t('Workflow'),
-          });
-        }
-      }),
-    [t]
-  );
   useEffect(
     () =>
       useSessionsStore.subscribe((state, prev) => {

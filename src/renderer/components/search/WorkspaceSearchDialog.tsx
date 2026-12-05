@@ -79,7 +79,6 @@ const SETTINGS_CATEGORY_LABELS: Record<SettingsCategory, string> = {
   mcp: 'MCP Servers',
   instructions: 'Instruction Files',
   agents: 'Agent types',
-  workflows: 'Workflows',
   tools: 'Built-in tools',
   phone: 'Devices',
   ssh: 'SSH',

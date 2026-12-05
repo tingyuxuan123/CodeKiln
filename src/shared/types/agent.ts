@@ -119,7 +119,6 @@ import {
   parsePluginCommands,
   parsePluginHooks,
 } from './plugins';
-import { isWorkflowPresetId, parseWorkflowRunSnapshot, type WorkflowRunSnapshot } from './workflow';
 
 export type { ChildSessionIdentity, SessionIdentity } from '../builtinAgents';
 export { parseChildSessionIdentity, parseSessionIdentity } from '../builtinAgents';
@@ -1218,7 +1217,6 @@ export type AgentCommand =
       pluginHooks?: PluginHookSpawn[];
       pluginTools?: PluginToolDescriptor[];
       pluginEvents?: PluginEventPlan;
-      workflowPresetFiles?: string[];
       instruction?: { path: string; content: string };
       approvalMode?: ApprovalMode;
       /** 助手代审模型；仅 approvalMode=assistant 时有意义 */
@@ -1351,8 +1349,6 @@ export type AgentCommand =
   | { type: 'set-max-active-coworkers'; limit: number }
   /** 自动重试次数：0 关闭，-1 无限 */
   | { type: 'set-auto-retry-limit'; limit: number }
-  /** 设置里禁用的内置预设：worker 执行与工具说明都按它过滤 */
-  | { type: 'set-disabled-workflow-presets'; ids: string[] }
   /** Main-owned effective parent loadout; worker applies only when SDK is idle. */
   | { type: 'set-builtin-tools'; identity: SessionIdentity; disabledTools: string[] }
   /** Main-only deletion tombstone, never a model tool or generic renderer IPC. */
@@ -1381,7 +1377,6 @@ export type AgentCommand =
     }
   | { type: 'task-stop'; identity: SessionIdentity; taskId: string }
   | { type: 'tool-background'; identity: SessionIdentity; toolCallId: string }
-  | { type: 'workflow-stop'; identity: SessionIdentity; runId: string }
   | { type: 'subagent-stop'; identity: SessionIdentity; agentId: string }
   | {
       type: 'computer-result';
@@ -2194,12 +2189,6 @@ export type AgentWorkerEvent =
       note: string;
     }
   | { type: 'plan-state'; identity: SessionIdentity; seq: number; state: PlanState }
-  | {
-      type: 'workflow-status';
-      identity: SessionIdentity | ChildSessionIdentity;
-      seq: number;
-      run: WorkflowRunSnapshot;
-    }
   | {
       type: 'computer-invoke';
       identity: SessionIdentity | ChildSessionIdentity;
@@ -3712,7 +3701,6 @@ export function parseAgentCommand(value: unknown): AgentCommand | null {
           'pluginHooks',
           'pluginTools',
           'pluginEvents',
-          'workflowPresetFiles',
           'instruction',
           'approvalMode',
           'approvalReviewer',
@@ -3751,10 +3739,6 @@ export function parseAgentCommand(value: unknown): AgentCommand | null {
         (value.pluginHooks !== undefined && parsePluginHooks(value.pluginHooks) === null) ||
         (value.pluginTools !== undefined && !isPluginToolList(value.pluginTools)) ||
         (value.pluginEvents !== undefined && !isPluginEventPlan(value.pluginEvents)) ||
-        (value.workflowPresetFiles !== undefined &&
-          (!Array.isArray(value.workflowPresetFiles) ||
-            value.workflowPresetFiles.length > 200 ||
-            !value.workflowPresetFiles.every(isNonEmptyString))) ||
         (value.rtkEnabled !== undefined && typeof value.rtkEnabled !== 'boolean') ||
         (value.planMode !== undefined && typeof value.planMode !== 'boolean') ||
         (value.windowsLocalShell !== undefined &&
@@ -4065,13 +4049,6 @@ export function parseAgentCommand(value: unknown): AgentCommand | null {
         value.chain.every(isWebSearchChainEntry)
         ? (value as unknown as AgentCommand)
         : null;
-    case 'set-disabled-workflow-presets':
-      return hasExactKeys(value, ['type', 'ids']) &&
-        Array.isArray(value.ids) &&
-        value.ids.length <= 64 &&
-        value.ids.every((id) => typeof id === 'string' && isWorkflowPresetId(id))
-        ? (value as unknown as AgentCommand)
-        : null;
     case 'set-model-directory':
       return hasExactKeys(value, ['type', 'snapshot', 'customProviders'])
         ? (value as unknown as AgentCommand)
@@ -4128,13 +4105,6 @@ export function parseAgentCommand(value: unknown): AgentCommand | null {
         ? (value as unknown as AgentCommand)
         : null;
     }
-    case 'workflow-stop':
-      return hasExactKeys(value, ['type', 'identity', 'runId']) &&
-        parseAnySessionIdentity(value.identity) &&
-        isNonEmptyString(value.runId) &&
-        value.runId.length <= 80
-        ? (value as unknown as AgentCommand)
-        : null;
     case 'task-stop':
       return hasExactKeys(value, ['type', 'identity', 'taskId']) &&
         parseAnySessionIdentity(value.identity) &&
@@ -4838,12 +4808,6 @@ export function parseAgentWorkerEvent(value: unknown): AgentWorkerEvent | null {
       const state = parsePlanState(value.state);
       return hasExactKeys(value, ['type', 'identity', 'seq', 'state']) && state
         ? ({ ...value, state } as unknown as AgentWorkerEvent)
-        : null;
-    }
-    case 'workflow-status': {
-      const run = parseWorkflowRunSnapshot(value.run);
-      return hasExactKeys(value, ['type', 'identity', 'seq', 'run']) && run
-        ? ({ ...value, run } as unknown as AgentWorkerEvent)
         : null;
     }
     case 'design-tool-activity':

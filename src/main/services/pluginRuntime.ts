@@ -15,7 +15,6 @@ export interface NativePluginRuntimeSource {
     ExtensionPluginService,
     | 'presetForSpawn'
     | 'skillPathsForSpawn'
-    | 'workflowPathsForSpawn'
     | 'mcpServersForSpawn'
     | 'toolsForSpawn'
     | 'eventPlanForSpawn'

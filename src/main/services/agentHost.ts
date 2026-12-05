@@ -98,7 +98,6 @@ import {
   type ModelThinkingLevelOverride,
 } from '@shared/types/llm';
 import type { AgentDispatchTask } from '@shared/types/mentions';
-import { parseDisabledWorkflowPresets } from '@shared/types/workflow';
 import {
   canBeVirtualMember,
   classifierProviderFor,
@@ -365,13 +364,9 @@ export function setAgentEventListener(
   onEvent = listener;
 }
 
-/** worker 数据根（ENSO_AGENT_DATA_DIR）；worker 在其下读 workflows/ 等 Main 写入的内容。 */
+/** worker 数据根（ENSO_AGENT_DATA_DIR）。 */
 export function agentDataDir(): string {
   return path.join(app.getPath('userData'), 'agent');
-}
-
-export function customWorkflowPresetDir(): string {
-  return path.join(agentDataDir(), 'workflows');
 }
 
 export function startAgentWorker(): void {
@@ -421,7 +416,6 @@ export function startAgentWorker(): void {
     pushApprovalReviewer();
     pushMaxActiveCoworkers();
     pushAutoRetryLimit();
-    pushDisabledWorkflowPresets();
     pushBuiltinTools();
     pushModelDirectory();
     pushWebSearchConfig();
@@ -1065,7 +1059,6 @@ export function spawnSession(
     ...(extensionPlugins?.skillPathsForSpawn(activePluginPreset) ?? native?.skillPaths ?? []),
     ...(remote ? [] : bundledDesignSkillPaths(state)),
   ];
-  const workflowPresetFiles = extensionPlugins?.workflowPathsForSpawn(activePluginPreset) ?? [];
   const mcpServers = enabledMcpServers(preset);
   const mcpNames = new Set(mcpServers.map((server) => server.name));
   for (const server of [
@@ -1173,7 +1166,6 @@ export function spawnSession(
     ...(plugins.commands.length > 0 ? { pluginCommands: plugins.commands } : {}),
     ...(pluginHooks.length > 0 ? { pluginHooks } : {}),
     ...(pluginTools.length > 0 ? { pluginTools } : {}),
-    ...(workflowPresetFiles.length > 0 ? { workflowPresetFiles } : {}),
     ...(pluginEvents ? { pluginEvents } : {}),
     ...(presetApplied.approvalMode ? { approvalMode: presetApplied.approvalMode } : {}),
     ...(request.planMode !== undefined ? { planMode: request.planMode } : {}),
@@ -1266,15 +1258,6 @@ export function menuPluginSkillPaths(presetId?: string): string[] {
     claude: enabledPlugins(readSettingsState()).skillPaths,
     extension: getNativePluginRuntime(),
   });
-}
-
-export function menuPluginWorkflowPaths(presetId?: string): string[] {
-  const extension = getNativePluginRuntime();
-  return (
-    extension?.workflowPathsForSpawn(
-      activePluginPresetForMenu(presetId, resolvePreset, extension)
-    ) ?? []
-  );
 }
 
 interface PresetPromptKit {
@@ -2018,13 +2001,6 @@ export function backgroundForegroundTool(
   return sendAgentCommand({ type: 'tool-background', identity, toolCallId });
 }
 
-export function stopWorkflow(
-  identity: SessionIdentity,
-  runId: string
-): { ok: boolean; error?: string } {
-  return sendAgentCommand({ type: 'workflow-stop', identity, runId });
-}
-
 export function stopSubagent(
   identity: SessionIdentity,
   agentId: string
@@ -2399,14 +2375,6 @@ export function pushAutoRetryLimit(): void {
   worker.postMessage({
     type: 'set-auto-retry-limit',
     limit: normalizeAutoRetryLimit(readSettingsState()?.autoRetryLimit),
-  } satisfies AgentCommand);
-}
-
-export function pushDisabledWorkflowPresets(): void {
-  if (!worker || !workerReady) return;
-  worker.postMessage({
-    type: 'set-disabled-workflow-presets',
-    ids: parseDisabledWorkflowPresets(readSettingsState()?.disabledWorkflowPresets),
   } satisfies AgentCommand);
 }
 

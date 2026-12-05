@@ -261,7 +261,6 @@ const initialState = {
   webSearchChain: [] as WebSearchChainEntry[],
   codeSearchAccountKey: null as string | null,
   imageGeneration: parseImageGenerationSettings(null),
-  disabledWorkflowPresets: [] as string[],
   subagentAllowedModes: ['task', 'coworker'] as import('@shared/types/agent').AgentMode[],
   onboarded: false,
   keybindings: {} as Record<string, string>,
@@ -803,13 +802,6 @@ export const useSettingsStore = create<SettingsState>()(
       setCodeSearchAccountKey: (key) =>
         set({ codeSearchAccountKey: parseCodeSearchAccountKey(key) }),
       setImageGeneration: (value) => set({ imageGeneration: parseImageGenerationSettings(value) }),
-
-      toggleWorkflowPreset: (id, enabled) =>
-        set((state) => ({
-          disabledWorkflowPresets: enabled
-            ? state.disabledWorkflowPresets.filter((n) => n !== id)
-            : [...new Set([...state.disabledWorkflowPresets, id])],
-        })),
 
       setSubagentAllowedModes: (modes) =>
         set({ subagentAllowedModes: normalizeSubagentAllowedModes(modes) }),

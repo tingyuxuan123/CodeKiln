@@ -193,7 +193,7 @@ describe('btw IPC', () => {
       'p',
       expect.objectContaining({
         rolePrompt: 'You are aside',
-        extraDisabledTools: ['subagent', 'coworker', 'workflow', 'plan', 'computer'],
+        extraDisabledTools: ['subagent', 'coworker', 'plan', 'computer'],
         omitDispatchTools: true,
       })
     );

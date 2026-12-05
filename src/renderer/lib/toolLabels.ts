@@ -10,7 +10,6 @@ export const TOOL_LABEL_KEYS: Partial<Record<string, string>> = {
   explore_mark: 'Explore mark',
   explore_fold: 'Explore fold',
   subagent: 'Subagent',
-  workflow: 'Workflow',
   ask_user: 'Ask user',
   task_output: 'Task output',
   task_stop: 'Task stop',

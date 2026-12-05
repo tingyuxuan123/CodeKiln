@@ -1,15 +1,8 @@
 import type { PluginAuthoringDraft } from '@shared/extensionPlugins/types';
 import { parseMarkdownHttpUrl } from '@shared/markdownLinks';
-import {
-  isWorkflowAvailable,
-  projectDisabledBuiltinTools,
-  resolveDisabledBuiltinTools,
-} from '@shared/types/builtinTools';
 import type { DockviewApi, DockviewPanelApi } from 'dockview-react';
 import { releaseTerminal } from '@/lib/terminalRegistry';
 import { useSessionsStore } from '@/stores/sessions';
-import { useSettingsStore } from '@/stores/settings';
-import type { SettingsState } from '@/stores/settings/types';
 import { useSidePanelStore } from '@/stores/sidePanel';
 import {
   FILE_CITATION_PANEL,
@@ -73,31 +66,12 @@ const pendingBrowserReveal: {
   ownerId?: string;
   background?: boolean;
 }[] = [];
-const pendingWorkflowReveal: {
-  conversationId: string;
-  ownerId: string;
-  title: string;
-  runId: string;
-}[] = [];
-const revealedWorkflowRuns = new Set<string>();
 type SubagentReveal = {
   parentConversationId: string;
-  childConversationId?: string;
+  childConversationId: string;
   title?: string;
 };
 const pendingSubagentReveal = new Map<string, Map<string, SubagentReveal>>();
-
-/** 工作流 tab 跟随该项目生效的内置工具开关（项目覆盖优先于全局） */
-export function selectWorkflowAvailable(
-  state: Pick<SettingsState, 'disabledBuiltinTools' | 'projects'>,
-  projectId: string | undefined
-): boolean {
-  return isWorkflowAvailable(
-    resolveDisabledBuiltinTools(state.disabledBuiltinTools, {
-      disabledBuiltinTools: projectDisabledBuiltinTools(state.projects, projectId),
-    })
-  );
-}
 
 export function registerFilesTabCloser(conversationId: string, close: () => boolean): () => void {
   filesTabClosers.set(conversationId, close);
@@ -151,9 +125,7 @@ export function bindSidePanelDock(conversationId: string, api: DockviewApi): voi
     const pending = pendingSubagentReveal.get(conversationId);
     pendingSubagentReveal.delete(conversationId);
     for (const item of pending?.values() ?? []) {
-      if (item.childConversationId) {
-        addSidePanelSubagent({ ...item, childConversationId: item.childConversationId });
-      } else addSidePanelSubagentDirectory(item.parentConversationId);
+      addSidePanelSubagent(item);
     }
     const due = pendingBrowserReveal.filter((item) => item.conversationId === conversationId);
     pendingBrowserReveal.splice(
@@ -176,21 +148,6 @@ export function bindSidePanelDock(conversationId: string, api: DockviewApi): voi
       if (projectId && docks.get(conversationId) === api) {
         revealFilesPanel(api, conversationId, projectId);
       }
-    });
-  }
-  const workflowDue = pendingWorkflowReveal.filter(
-    (item) => item.conversationId === conversationId
-  );
-  pendingWorkflowReveal.splice(
-    0,
-    pendingWorkflowReveal.length,
-    ...pendingWorkflowReveal.filter((item) => item.conversationId !== conversationId)
-  );
-  for (const item of workflowDue) {
-    addSidePanelWorkflow({
-      conversationId: item.ownerId,
-      runId: item.runId,
-      title: item.title,
     });
   }
 }
@@ -573,18 +530,11 @@ export function addSidePanelSubagent(opts: {
   revealSubagentPanel({ ...target, title: opts.title ?? target.title });
 }
 
-export function addSidePanelSubagentDirectory(parentConversationId: string): void {
-  if (!useSessionsStore.getState().conversations[parentConversationId]) return;
-  revealSubagentPanel({ parentConversationId });
-}
-
 function revealSubagentPanel(opts: SubagentReveal): void {
   const conversations = useSessionsStore.getState().conversations;
   const dockId = resolveSidePanelDockConversationId(conversations, opts.parentConversationId);
   if (!conversations[dockId]) return;
-  const id = opts.childConversationId
-    ? `subagent:${opts.childConversationId}`
-    : `subagents:${opts.parentConversationId}`;
+  const id = `subagent:${opts.childConversationId}`;
   useSidePanelStore.getState().ensureOpen(dockId);
   const api = docks.get(dockId);
   if (!api) {
@@ -603,42 +553,9 @@ function revealSubagentPanel(opts: SubagentReveal): void {
   }
   api.addPanel({
     id,
-    component: opts.childConversationId ? 'subagent-session' : 'subagent-directory',
+    component: 'subagent-session',
     title: opts.title ?? 'Agents',
     params: opts,
-  });
-}
-
-export function addSidePanelWorkflow(opts: {
-  conversationId: string;
-  runId: string;
-  title?: string;
-}): void {
-  const revealKey = `${opts.conversationId}:${opts.runId}`;
-  if (revealedWorkflowRuns.has(revealKey)) return;
-  const sessions = useSessionsStore.getState();
-  const conversation = sessions.conversations[opts.conversationId];
-  if (!conversation) return;
-  if (!selectWorkflowAvailable(useSettingsStore.getState(), conversation.projectId)) return;
-  const dockId = resolveSidePanelDockConversationId(sessions.conversations, opts.conversationId);
-  const api = docks.get(dockId);
-  useSidePanelStore.getState().ensureOpen(dockId);
-  if (!api) {
-    pendingWorkflowReveal.push({
-      conversationId: dockId,
-      ownerId: opts.conversationId,
-      title: opts.title ?? 'Workflow',
-      runId: opts.runId,
-    });
-    return;
-  }
-  revealedWorkflowRuns.add(revealKey);
-  if (api.getPanel('workflow')) return;
-  api.addPanel({
-    id: 'workflow',
-    component: 'workflow',
-    title: opts.title ?? 'Workflow',
-    params: { conversationId: opts.conversationId, projectId: conversation.projectId },
   });
 }
 
@@ -688,14 +605,6 @@ export function disposeConversationResources(conversationId: string): void {
     pendingBrowserReveal.length,
     ...pendingBrowserReveal.filter((item) => item.conversationId !== conversationId)
   );
-  pendingWorkflowReveal.splice(
-    0,
-    pendingWorkflowReveal.length,
-    ...pendingWorkflowReveal.filter((item) => item.conversationId !== conversationId)
-  );
-  for (const runId of [...revealedWorkflowRuns]) {
-    if (runId.startsWith(`${conversationId}:`)) revealedWorkflowRuns.delete(runId);
-  }
   if (api) {
     for (const panel of [...api.panels]) {
       if (isSubagentPanel(panel.id) || isFileCitationPanel(panel.id)) continue;

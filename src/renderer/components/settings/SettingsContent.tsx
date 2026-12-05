@@ -20,7 +20,6 @@ import {
   Smartphone,
   Sparkles,
   Terminal,
-  Workflow,
   Wrench,
   X,
 } from 'lucide-react';
@@ -52,7 +51,6 @@ import {
   visibleCategoryGroups,
 } from './settingsCategories';
 import { UsageSettings } from './UsageSettings';
-import { WorkflowsSettings } from './WorkflowsSettings';
 
 const WIDE_CATEGORIES = new Set<SettingsCategory>(['usage', 'resources']);
 
@@ -192,7 +190,6 @@ export function SettingsContent() {
           { id: 'providers', icon: Server, label: t('Model Providers') },
           { id: 'tools', icon: Wrench, label: t('Built-in tools') },
           { id: 'agents', icon: Bot, label: t('Agent types') },
-          { id: 'workflows', icon: Workflow, label: t('Workflows') },
         ],
       },
       {
@@ -427,7 +424,6 @@ export function SettingsContent() {
               {activeCategory === 'mcp' && <McpSettings />}
               {activeCategory === 'instructions' && <InstructionsSettings />}
               {activeCategory === 'agents' && <AgentTypesSettings />}
-              {activeCategory === 'workflows' && <WorkflowsSettings />}
               {activeCategory === 'tools' && <BuiltinToolsSettings focusRowId={flashRowId} />}
               {activeCategory === 'phone' && <DevicesSettings />}
               {activeCategory === 'ssh' && <SshSettings />}

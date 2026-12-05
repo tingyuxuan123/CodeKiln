@@ -64,7 +64,7 @@ describe('buildBtwSystemPrompt', () => {
     expect(prompt).toMatch(/background only/i);
     expect(prompt).not.toMatch(/do not call tools/i);
     expect(prompt).not.toMatch(/use workspace, file, and command tools/i);
-    expect(prompt).toMatch(/Do not spawn subagents, coworkers, or workflows/i);
+    expect(prompt).toMatch(/Do not spawn subagents or coworkers/i);
   });
 
   it('tangent 不含主会话快照', () => {
@@ -73,7 +73,7 @@ describe('buildBtwSystemPrompt', () => {
     expect(prompt).not.toContain('User: hi');
     expect(prompt).not.toMatch(/do not call tools/i);
     expect(prompt).not.toMatch(/use workspace, file, and command tools/i);
-    expect(prompt).toMatch(/Do not spawn subagents, coworkers, or workflows/i);
+    expect(prompt).toMatch(/Do not spawn subagents or coworkers/i);
   });
 });
 
@@ -224,17 +224,10 @@ describe('btwDisabledTools', () => {
       'memory',
       'subagent',
       'coworker',
-      'workflow',
       'plan',
       'computer',
     ]);
-    expect(btwDisabledTools(['coworker'])).toEqual([
-      'coworker',
-      'subagent',
-      'workflow',
-      'plan',
-      'computer',
-    ]);
+    expect(btwDisabledTools(['coworker'])).toEqual(['coworker', 'subagent', 'plan', 'computer']);
   });
 });
 

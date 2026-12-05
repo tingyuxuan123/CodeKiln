@@ -27,7 +27,6 @@ import {
   Trash2,
   TriangleAlert,
   Users,
-  Workflow,
   Wrench,
 } from 'lucide-react';
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
@@ -68,7 +67,6 @@ import { SettingsPageHeader, SettingsSection } from './SettingsLayout';
 
 const CORE_TOOL_IDS = new Set([
   'subagent',
-  'workflow',
   'todo',
   'plan',
   'ask_user',
@@ -87,7 +85,6 @@ const EDIT_MODE_LABEL: Record<EditMode, string> = {
 
 const TOOL_ICON: Record<string, LucideIcon> = {
   subagent: Users,
-  workflow: Workflow,
   todo: ListTodo,
   plan: ClipboardList,
   ask_user: MessageCircleQuestion,

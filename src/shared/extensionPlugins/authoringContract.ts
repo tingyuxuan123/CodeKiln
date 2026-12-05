@@ -74,7 +74,6 @@ export function authoringCapabilities(hostVersion: string) {
       'skills',
       'mcpServers',
       'presets',
-      'workflows',
       'agentTypes',
       'themes',
       'dynamic.tools',
@@ -133,7 +132,6 @@ export function preflightAuthoringManifest(
     'skills',
     'mcpServers',
     'presets',
-    'workflows',
     'agentTypes',
     'themes',
   ] as const) {

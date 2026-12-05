@@ -130,7 +130,7 @@ worker 侧的 `SessionSupervisor` 在 `src/agent/`（与 main/renderer/shared �
 
 - scratch 是仅 Main 可创建的隐藏项目载体；每个根会话 cwd 固定为 `userData/scratch/<UUID>`。
   共用无 Node 依赖的 `conversationCwd` 词法规则，Main 再验证 exact realpath 与符号链接边界；
-  文件树、浏览器、子代理和 workflow 不得退回共享 scratch 根或旁边会话目录。
+  文件树、浏览器和子代理不得退回共享 scratch 根或旁边会话目录。
   临时历史保留到显式删除，不参加自动删除；不把 scratch 作为手机普通项目或项目级权限覆盖。
 - 可热切内置工具在启动时注册，由 Main 按 generation 推有效全局/项目/固定禁用列表，
   worker 只在 SDK 真正 idle 时激活；正在跑的回合只缓存最新配置，不中止工具与既有 child。
@@ -365,7 +365,7 @@ pi-schema coercion 之后的值。
 
 ## 委派前展示能力，缺口不靠猜测补齐
 
-`agentTypeCapabilities.ts` 从 `childProfileToolIds` 和父会话工具档生成 subagent/workflow
+`agentTypeCapabilities.ts` 从 `childProfileToolIds` 和父会话工具档生成 subagent
 类型说明：readonly 无 shell，父会话禁写也不能显示 shell/编辑工具；writeScope 只描述
 确实存在的文件编辑能力。它不序列化模型凭证、MCP env 或启动参数，也不授予新权限。
 需要 Git diff/测试等命令时，由有权的主代理采集有界证据后交给只读子代理，不能要求它
@@ -380,7 +380,7 @@ wait 只返回 Run 状态；取正文必须用 `operation=report` + runId，task
 同一工作的审核返工、用户反馈优先 `send` 原 agentId；忘记 id 时先 `list`，不另雇一份重新调查。
 审核中、等待用户反馈或主代理已经回复用户都不是解雇条件；用户验收、放弃或转向无关工作且不再
 需要时才 `dismiss`，闲置提醒也遵守同一边界。明确的一次性查询可显式 `mode=task`，
-仍只跑一轮自动回收；不改变 Main service 缺省 task、workflow 的一次性语义，也不复活已关闭 task。
+仍只跑一轮自动回收；不改变 Main service 缺省 task 的一次性语义，也不复活已关闭 task。
 上下文复用不保证供应商缓存命中，不承诺固定的 token 或费用降幅。
 
 回归：`subagent.control.test.ts`、`agentTypeCapabilities.test.ts`、`subagent.test.ts`、

@@ -188,7 +188,6 @@ const DENIED_TOOLS = new Set([
   'write',
   'apply_patch',
   'todo',
-  'workflow',
   ...DESIGN_TOOL_NAMES.filter((name) => !DESIGN_PLAN_ALLOWED_TOOLS.includes(name)),
 ]);
 const SUBAGENT_PASSIVE_OPS = new Set(['wait', 'report', 'list', 'stop', 'dismiss']);

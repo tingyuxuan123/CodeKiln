@@ -47,9 +47,6 @@ vi.mock('./InstructionsSettings', () => ({
 vi.mock('./AgentTypesSettings', () => ({
   AgentTypesSettings: () => <div data-page="agents" />,
 }));
-vi.mock('./WorkflowsSettings', () => ({
-  WorkflowsSettings: () => <div data-page="workflows" />,
-}));
 vi.mock('./BuiltinToolsSettings', () => ({
   BuiltinToolsSettings: ({ focusRowId }: { focusRowId?: string | null }) => (
     <div data-page="tools" data-focus-row={focusRowId ?? ''} />

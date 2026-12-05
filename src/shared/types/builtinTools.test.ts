@@ -6,22 +6,19 @@ import {
   effectiveDisabledBuiltinTools,
   effectiveSubagentAllowedModes,
   isBuiltinToolEnabledForProject,
-  isWorkflowAvailable,
   persistedSettingsState,
   projectDisabledBuiltinTools,
   resolveDisabledBuiltinTools,
 } from './builtinTools';
 
-describe('isWorkflowAvailable', () => {
+describe('builtinTools defaults', () => {
   it('code_search 注册为内置工具且新安装默认关闭', () => {
     expect(BUILTIN_TOOLS.some((tool) => tool.id === 'code_search')).toBe(true);
     expect(effectiveDisabledBuiltinTools(undefined)).toContain('code_search');
   });
-  it('workflow 靠 subagent 派发子代理，两者任一关闭都不可用', () => {
-    expect(isWorkflowAvailable([])).toBe(true);
-    expect(isWorkflowAvailable(['memory'])).toBe(true);
-    expect(isWorkflowAvailable(['workflow'])).toBe(false);
-    expect(isWorkflowAvailable(['subagent'])).toBe(false);
+
+  it('已下线的 legacy 工具 id（memory / workflow）会在规范化时过滤掉', () => {
+    expect(effectiveDisabledBuiltinTools(['browser', 'memory', 'workflow'])).toEqual(['browser']);
   });
 });
 

@@ -10,7 +10,6 @@ export const SETTINGS_CATEGORIES = [
   'mcp',
   'instructions',
   'agents',
-  'workflows',
   'tools',
   'phone',
   'ssh',

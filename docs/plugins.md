@@ -153,13 +153,12 @@ my-snippets/
 | `contributes.triggers` | `{symbol: "#", name}`；需 `ui.slot`；`@` 与 `/` 属于宿主 |
 | `contributes.skills` | 本插件 skill 目录列表 |
 | `contributes.mcpServers` | `{name, command, args, env}` stdio 服务；需 `mcp.server`；支持 `${ENSO_PLUGIN_ROOT}` 占位符 |
-| `contributes.presets` | `{id, name, skills, mcpServers, workflows?, agentTypes?, instruction?, systemPrompt?, systemPromptTail?, boostPrompt?, refusalRetryPrompt?, refusalRetry?, model?, thinkingLevel?, approvalMode?, disabledTools?}`，仅引用本插件资源；正文为 Markdown 相对路径；审批取更严档位 |
+| `contributes.presets` | `{id, name, skills, mcpServers, agentTypes?, instruction?, systemPrompt?, systemPromptTail?, boostPrompt?, refusalRetryPrompt?, refusalRetry?, model?, thinkingLevel?, approvalMode?, disabledTools?}`，仅引用本插件资源；正文为 Markdown 相对路径；审批取更严档位 |
 | `contributes.methods` | `{name, timeoutMs}`；renderer 方法超时 1000–120000ms，未声明默认 2000ms |
 | `contributes.configuration` | `{key, title, type?, description?, secret?, default?, multiline?, options?, min?, max?, pathKind?}`，支持 string/number/boolean/enum/path/model；缺省 string，secret 仅 string；最多 20 项；model 每插件最多一个，默认只接受 session/title |
 | `contributes.commands` | `{id, title, key?}`，输入框 `/` 菜单与快捷键；用户可改键，内置快捷键优先 |
 | `contributes.statusItems` | `{id, text, tooltip?, command?}`，输入框底栏状态项，最多 8 项，可动态更新 |
 | `contributes.fileViewers` | `{id, title, entry, extensions, default?}`，按扩展名在文件侧栏沙箱查看文本；需 `ui.view` |
-| `contributes.workflows` | `<id>.js` 相对路径；项目/设置/全局目录优先于插件，插件优先于内置 |
 | `contributes.agentTypes` | 插件子代理类型，可由插件预设圈定；`modelMode: "agent_pick"` 时允许主代理选模型 |
 | `contributes.themes` | `{id, name, path, css?}`；JSON 浅/深色调色板，可选 CSS 要单独同意样式能力 |
 | `contributes.events` / `schedules` / `exports` | 事件观察或拦截、定时任务与插件间导出方法，见下文 |
@@ -169,13 +168,11 @@ my-snippets/
 MCP 服务名由宿主增加插件命名空间。同类贡献 id/name 不能重复。
 `mcp.tools` 中 server 是宿主实际 MCP 服务名，插件调用宿主 MCP 时来自用户配置中已启用的服务，并非仅限插件自声明的服务。按最后一个 `/` 分隔 server 与 tool：server 为非空、无控制字符、长度不超过 128 的字符串，保留中文、空格及 `/`；tool 仅允许 1–64 个 ASCII 字母、数字、`_`、`.`、`-`，精确匹配两部分，不做 trim 或大小写转换。插件贡献的服务使用 `plugin-<插件 id 的点换成横线>-<本地服务名>`。
 
-### 预设、工作流和子代理
+### 预设和子代理
 
 插件预设以 `plugin:<插件 id>:<预设 id>` 寻址。可直接选用，也可在自建预设中通过 `pluginPresetId` 叠加：保留用户预设的指令、技能和 MCP，再加载插件贡献；真尾按用户在前、插件在后拼接。停用叠加插件后退回用户预设；直接选用已停用插件预设会明确失败。
 
-技能、MCP、workflow 和子代理类型若被插件某个预设点名，只在该预设（或叠加它的用户预设）生效；未被点名的条目才对所有本机会话生效。模型与 thinking 可由预设指定，权限模式不得比用户当前设置更宽。`disabledTools` 与用户禁用列表合并，不能用热更新解除会话已经固定的禁用项。
-
-`workflows` 文件名就是预设 ID，必须是合法的 `<id>.js`；同 ID 优先级为项目 → 设置目录 → 全局目录 → 插件 → 内置。文件按 Main 校验后的显式允许列表交给 worker，不扫描插件目录里的其他脚本。
+技能、MCP 和子代理类型若被插件某个预设点名，只在该预设（或叠加它的用户预设）生效；未被点名的条目才对所有本机会话生效。模型与 thinking 可由预设指定，权限模式不得比用户当前设置更宽。`disabledTools` 与用户禁用列表合并，不能用热更新解除会话已经固定的禁用项。
 
 本机原生插件不下发到 SSH、Bot/成员、归档或结束的会话。跨会话 API 的目标同样由 Main 权威目录复查，不能仅用 ID 形状或任意路径绕过。
 
