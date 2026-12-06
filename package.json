@@ -1,6 +1,6 @@
 {
   "name": "codekiln",
-  "version": "0.3.13",
+  "version": "0.3.14",
   "description": "CodeKiln - AI 协作工作台",
   "main": "./out/main/index.js",
   "author": {
