@@ -1,62 +1,59 @@
-version: 0.3.13
+version: 0.3.15
 files:
-  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.13/CodeKiln-0.3.13-arm64-mac.zip
-    sha512: 275+PWThDSYxgW0c8Y5DFfC2afntEGUOPgpfaK9xrg0pDguUWyP0qRRYlYmo9+OeVvPOTGTwDL+pu4ng3IZCYQ==
-    size: 193498355
-  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.13/CodeKiln-0.3.13-arm64.dmg
-    sha512: wa47Jl7TItd+nvUwFt2jhAgMzvXwPFHUuByxOrnITPQdb8//Hv3AYFfuHKbEOJlXMk6LKRNKaDK7wmEmy+pt5A==
-    size: 187805695
-path: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.13/CodeKiln-0.3.13-arm64-mac.zip
-sha512: 275+PWThDSYxgW0c8Y5DFfC2afntEGUOPgpfaK9xrg0pDguUWyP0qRRYlYmo9+OeVvPOTGTwDL+pu4ng3IZCYQ==
-releaseDate: 2026-12-05T04:50:18.804Z
-releaseName: CodeKiln 0.3.13 — 个人测试
+  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.15/CodeKiln-0.3.15-arm64-mac.zip
+    sha512: LhOqAeWmfWVQcHQDKkDr+7TbKrG69t4fSkkhrdK6zkRxDxAPQFRP2OJJj++A0qq+UK7rxGOXaKpsX2DGvsG2Lg==
+    size: 189757658
+  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.15/CodeKiln-0.3.15-arm64.dmg
+    sha512: I7ZJHSCidos4pkoHAudob2RUMC0RUK6ss7ps358MJtz5GvW/MzsgF+HNWTfuIJRAyf23/UUGTQNFSmuvhXJyqw==
+    size: 184028893
+path: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.15/CodeKiln-0.3.15-arm64-mac.zip
+sha512: LhOqAeWmfWVQcHQDKkDr+7TbKrG69t4fSkkhrdK6zkRxDxAPQFRP2OJJj++A0qq+UK7rxGOXaKpsX2DGvsG2Lg==
+releaseDate: 2026-12-06T10:22:30.018Z
+releaseName: CodeKiln 0.3.15 — 个人测试
 releaseNotes: >
-  # CodeKiln 0.3.13
+  # CodeKiln 0.3.15
 
 
-  ## 右侧面板快捷条
+  ## Android 远程客户端
 
 
-  - 侧边栏收起时，对话区右上角出现一条竖向快捷条：文件、改动、终端、浏览器、设计、移动设备、Btw 与插件面板一键展开。
+  - 新增 Android 客户端与自托管 Go 中继：按协议 1 完成配对，走 Noise 端到端加密信道，支持 RPC
+  调用与流式断点恢复；中继只转发加密信道，明文流量限回环。
 
-  - 「改动」角标显示 Git 变更文件数，「终端」角标显示运行中的后台任务数，超过 99 归一显示 99+；面板展开后快捷条自动退场。
+  - 手机端可保存多台主机凭据（Keystore 加密），断线后只原样重放原请求，超时或断链视为结果未知而不是拒绝。
 
-  - 改动计数在窗口重新获得焦点和一轮运行结束后刷新，SSH 与临时会话不查询 Git。
+  - 按设计稿重做收件箱、会话、新建、设置与配对页面，统一深色主题和基础组件。
 
-  - 其余面板入口收进「更多面板」菜单，避免快捷条无限增长。
+  - 手机可以上传文件到桌面工作区，会话内回显图片与文件，生成图可预览、保存和分享。
 
-
-  ## 画布「落到项目代码」
-
-
-  - 设计画布右上角新增落地按钮：把选中画框（未选中则全部）作为设计依据发回当前会话，由代理在仓库真实源码里实现。
-
-  - 按钮会带上画框清单、`theme.css` / `DESIGN.md` 与落地要求，明确区分「改 .vetd 画布」和「实现到业务代码」。
-
-  - 没有画框或会话不可用时按钮置灰，并用 tooltip 说明原因；会话正在运行时改为排队并给出提示。
+  - 新建会话改为依赖回执的两阶段创建：拿到同一 worker 代次的接收回执前不清空草稿，发布前失败会真正回滚会话、目录与 scratch，不留下半成品。
 
 
-  ## Vetta 页面美化技能
+  ## Android 会话阅读
 
 
-  - 新增内置 `vetta-ui-craft` 技能与 `/skill:vetta-ui-craft` 命令，直接把 Vetta 的留白、排版、配色与去
-  AI 味规范应用到项目里已有的前端代码。
+  - 打开会话直接落到最新一轮，正文、上下文条与目标区分层，运行中指示器独立成行，聊天被挤掉的情况减少。
 
-  - 技能强调沿用仓库自身的框架、token、组件库与图标，不把 `export const frame`、Iconify 占位等画布专属写法带进业务代码。
+  - 审批卡片不再重复红点，命令原文放进等宽次级面；受保护操作改成醒目标签。
 
-  - 设计能力开启时，提示目录会注入路由说明：小改直接改源码、整页重设计先问用户走画布还是直接落地，避免为小改动画布。
-
-
-  ## 精简
+  - 停止按钮改为描边红图标，与实心的发送按钮拉开层级。
 
 
-  - 聊天头部移除宽度切换与状态点，状态改由快捷条角标与会话内提示承载。
+  ## 设计画布
 
-  - 头部不再重复放文件按钮和设计画布入口，收起侧边栏只保留一个开关。
+
+  - 新增手机端设计稿，包含明暗双套界面，可在画布内切换查看。
+
+
+  ## 文件面板
+
+
+  - 文件过大、无法在编辑器中打开时，预览区直接给出「在访达 / 资源管理器中显示」入口，交给系统文件管理器定位，不会执行该文件；SSH
+  远程项目不显示这个入口。
 
 
   ---
 
 
-  个人测试通道 0.3.13：仅供信任 EnsoCode Local Signing 证书的 Mac arm64
+  个人测试通道 0.3.15：仅供信任 EnsoCode Local Signing 证书的 Mac arm64
   使用。不是正式发布（latest），未公证。安装与重启由用户操作。
