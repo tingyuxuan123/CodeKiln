@@ -76,6 +76,12 @@ internal fun ConversationScreen(
         if (atBottom) listState.animateScrollToItem((info.totalItemsCount - 1).coerceAtLeast(0))
     }
 
+    // 首屏落到底部：会话打开时看到的是最新一轮，而不是浮在顶上的最早几条。
+    LaunchedEffect(selection) {
+        val count = state.session?.messages?.size ?: 0
+        if (count > 0) listState.scrollToItem(count - 1)
+    }
+
     Column(Modifier.fillMaxSize().background(Enso.colors.page).navigationBarsPadding().imePadding()) {
         EnsoTopBar(
             title = session?.title?.ifBlank { "未命名会话" } ?: "会话",
@@ -108,12 +114,12 @@ internal fun ConversationScreen(
             }
         }
 
-        // 单行清爽上下文条：去掉网络遥测后全部可点击且一目了然
+        // 单行上下文条：模型 / 上下文 / 待发 / 任务 / 目标全部收进一行，把纵向空间还给正文。
         Row(
             Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 12.dp, vertical = 2.dp),
+                .padding(start = 12.dp, end = 12.dp, top = 2.dp, bottom = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             session?.let { s ->
@@ -143,14 +149,16 @@ internal fun ConversationScreen(
             }
         }
 
+        // 目标单独一行：它决定这一轮在为什么忙，不能被横向滚动的胶囊挤出去。
         session?.goal?.let { goal ->
             Row(
                 Modifier
-                    .padding(horizontal = 12.dp, vertical = 4.dp)
+                    .padding(horizontal = 12.dp)
+                    .padding(bottom = 6.dp)
                     .fillMaxWidth()
                     .clip(Enso.controlRadius)
                     .background(Enso.colors.card)
-                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(Modifier.size(6.dp).clip(CircleShape).background(goalColor(goal.status)))
@@ -179,8 +187,8 @@ internal fun ConversationScreen(
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.Bottom),
                 ) {
                     if (view.hasMoreHistory) {
                         item(key = "history") {
@@ -188,7 +196,7 @@ internal fun ConversationScreen(
                                 "加载更早消息",
                                 style = ensoText(13, 18),
                                 color = Enso.colors.dim,
-                                modifier = Modifier.fillMaxWidth().clickable(onClick = onHistory).padding(vertical = 6.dp),
+                                modifier = Modifier.fillMaxWidth().clickable(onClick = onHistory).padding(vertical = 4.dp),
                             )
                         }
                     }
@@ -209,6 +217,10 @@ internal fun ConversationScreen(
                         item(key = "error") {
                             Text(error, style = ensoText(13, 19), color = Enso.colors.red)
                         }
+                    }
+                    // 运行中指示器独立成项：最后一条是工具结果时也照样可见。
+                    if (running) {
+                        item(key = "running") { RunningIndicator() }
                     }
                 }
             }
@@ -291,11 +303,14 @@ private fun PillText(
     color: androidx.compose.ui.graphics.Color? = null,
     mono: Boolean = false,
     weight: FontWeight = FontWeight.Normal,
+    modifier: Modifier = Modifier,
 ) {
     Text(
         text,
         style = ensoText(12, 16, weight = weight, font = if (mono) Enso.mono else androidx.compose.ui.text.font.FontFamily.SansSerif),
         color = color ?: Enso.colors.ink2,
         maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = modifier,
     )
 }

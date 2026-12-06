@@ -321,7 +321,16 @@ internal fun ComposerBar(
                     )
                 }
                 if (running && !hasContent) {
-                    ComposerAction(EnsoIcon.Stop, "停止", { if (enabled) onAbort() }, androidx.compose.ui.graphics.Color.White, true, enabled, Enso.colors.red)
+                    // 停止不是主操作：描边 + 红图标，和发送的实心药丸拉开层级。
+                    ComposerAction(
+                        EnsoIcon.Stop,
+                        "停止",
+                        { if (enabled) onAbort() },
+                        Enso.colors.red,
+                        filled = false,
+                        enabled = enabled,
+                        borderColor = Enso.colors.red.copy(alpha = 0.45f),
+                    )
                 } else if (!running) {
                     ComposerAction(EnsoIcon.ArrowUp, "发送", { if (enabled && hasContent) onSend() }, Enso.colors.pillInk, true, enabled && hasContent)
                 }
@@ -402,12 +411,19 @@ private fun ComposerAction(
     filled: Boolean,
     enabled: Boolean = true,
     fill: androidx.compose.ui.graphics.Color? = null,
+    borderColor: androidx.compose.ui.graphics.Color? = null,
 ) {
     Box(
         Modifier
             .size(36.dp)
             .clip(CircleShape)
-            .then(if (filled) Modifier.background(fill ?: if (enabled) Enso.colors.pill else Enso.colors.card2) else Modifier.border(1.dp, Enso.colors.line, CircleShape))
+            .then(
+                when {
+                    filled -> Modifier.background(fill ?: if (enabled) Enso.colors.pill else Enso.colors.card2)
+                    borderColor != null -> Modifier.border(1.5.dp, if (enabled) borderColor else Enso.colors.line, CircleShape)
+                    else -> Modifier.border(1.dp, Enso.colors.line, CircleShape)
+                },
+            )
             .clickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {

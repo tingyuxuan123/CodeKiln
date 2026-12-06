@@ -54,7 +54,7 @@ internal fun ApprovalAskPanel(
                     if (approvals.isNotEmpty() && asks.isNotEmpty()) append(" · ")
                     if (asks.isNotEmpty()) append("提问 ${asks.size}")
                 },
-                style = ensoText(12, 16),
+                style = ensoText(12, 16, FontWeight.Medium),
                 color = Enso.colors.ink2,
                 modifier = Modifier.padding(start = 8.dp),
             )
@@ -96,8 +96,8 @@ private fun ApprovalRequestCard(approval: Approval, enabled: Boolean, onApprove:
         else -> null
     }
     Column(Modifier.fillMaxWidth().ensoCard().padding(14.dp)) {
+        // 面板头已经有一个红点，卡片内不再重复；用图标承接「这是哪类操作」。
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(6.dp).clip(CircleShape).background(Enso.colors.red))
             Text(
                 buildString {
                     append("审批 · ")
@@ -107,34 +107,43 @@ private fun ApprovalRequestCard(approval: Approval, enabled: Boolean, onApprove:
                 style = ensoText(14, 20, FontWeight.SemiBold),
                 color = Enso.colors.ink,
                 maxLines = 1,
-                modifier = Modifier.padding(start = 8.dp),
+                modifier = Modifier.weight(1f),
             )
+            if (approval.protected) {
+                Text(
+                    "受保护操作 · 只能单次放行",
+                    style = ensoText(11, 15, FontWeight.Medium),
+                    color = Enso.colors.red,
+                    modifier = Modifier
+                        .clip(Enso.pillShape)
+                        .background(Enso.colors.red.copy(alpha = 0.12f))
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                )
+            }
         }
-        if (approval.protected) {
-            Text(
-                "受保护操作 · 只能单次放行",
-                style = ensoText(12, 16, FontWeight.Medium),
-                color = Enso.colors.red,
-                modifier = Modifier.padding(top = 6.dp),
-            )
-        }
+        // 命令原文放进次级面，等宽字体，和审批动作拉开层次。
         Text(
             approval.summary,
             style = ensoText(13, 20, font = Enso.mono),
-            color = Enso.colors.ink2,
-            modifier = Modifier.padding(top = 8.dp),
+            color = Enso.colors.ink,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 10.dp)
+                .clip(Enso.controlRadius)
+                .background(Enso.colors.card2)
+                .padding(horizontal = 10.dp, vertical = 8.dp),
         )
         if (approval.reviewing) {
             Text("桌面正在 AI 代审…", style = ensoText(13, 19), color = Enso.colors.yellow, modifier = Modifier.padding(top = 10.dp))
         } else {
             Row(Modifier.padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                PrimaryButton("允许一次", { onApprove(approval.id, ApprovalDecision.ALLOW) }, enabled = enabled)
+                PrimaryButton("允许一次", { onApprove(approval.id, ApprovalDecision.ALLOW) }, Modifier.weight(1f), enabled = enabled)
                 Spacer(Modifier.width(8.dp))
-                SecondaryButton("拒绝", { onApprove(approval.id, ApprovalDecision.DENY) }, Modifier.width(96.dp), enabled)
+                SecondaryButton("拒绝", { onApprove(approval.id, ApprovalDecision.DENY) }, Modifier.weight(1f), enabled)
                 if (!approval.protected) {
                     Text(
                         "本会话允许",
-                        style = ensoText(14, 20),
+                        style = ensoText(13, 18),
                         color = if (enabled) Enso.colors.ink2 else Enso.colors.faint,
                         modifier = Modifier.padding(start = 12.dp).clickable(enabled) { onApprove(approval.id, ApprovalDecision.ALLOW_SESSION) },
                     )
@@ -149,12 +158,17 @@ private fun AskRequestCard(ask: Ask, enabled: Boolean, onAnswer: (String, String
     var answer by remember(ask.id) { mutableStateOf("") }
     Column(Modifier.fillMaxWidth().ensoCard().padding(14.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(6.dp).clip(CircleShape).background(Enso.colors.red))
             Text(
                 "需要你的回答",
                 style = ensoText(14, 20, FontWeight.SemiBold),
                 color = Enso.colors.ink,
-                modifier = Modifier.padding(start = 8.dp),
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                "暂不回答",
+                style = ensoText(12, 16),
+                color = Enso.colors.dim,
+                modifier = Modifier.clickable(enabled) { onAnswer(ask.id, "") },
             )
         }
         Text(ask.question, style = ensoText(15, 22), color = Enso.colors.ink, modifier = Modifier.padding(top = 8.dp))
@@ -198,11 +212,5 @@ private fun AskRequestCard(ask: Ask, enabled: Boolean, onAnswer: (String, String
                 PrimaryButton("提交", { onAnswer(ask.id, answer) }, Modifier.width(88.dp), enabled && answer.isNotBlank())
             }
         }
-        Text(
-            "取消回答",
-            style = ensoText(13, 18),
-            color = Enso.colors.dim,
-            modifier = Modifier.padding(top = 8.dp).clickable(enabled) { onAnswer(ask.id, "") },
-        )
     }
 }

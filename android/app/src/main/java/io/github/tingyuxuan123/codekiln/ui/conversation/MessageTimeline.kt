@@ -3,15 +3,25 @@ package io.github.tingyuxuan123.codekiln.ui.conversation
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -28,6 +38,8 @@ import io.github.tingyuxuan123.codekiln.ui.Glyph
 import io.github.tingyuxuan123.codekiln.ui.common.ensoCard
 import io.github.tingyuxuan123.codekiln.ui.ensoText
 import io.github.tingyuxuan123.codekiln.ui.settings.formatBytes
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
 /** 阅读偏好：控制只读工具是否折叠成一行、流式思考是否默认展开。 */
@@ -44,6 +56,37 @@ internal data class PreviewImagePayload(
 )
 
 private val readOnlyTools = setOf("read", "grep", "glob", "ls", "find")
+
+/** 工具参数里承载「这条操作落在哪」的字段，按优先级取第一个非空的。 */
+private val targetKeys = listOf("path", "file_path", "filePath", "pattern", "command", "query", "url", "description")
+
+private val lenientJson = Json { ignoreUnknownKeys = true; isLenient = true }
+
+/** 工具参数 → 一行可读的目标；解析失败就退回首行原文，不把整坨 JSON 甩给用户。 */
+private fun toolTarget(raw: String): String {
+    val firstLine = raw.lineSequence().firstOrNull { it.isNotBlank() }?.trim().orEmpty()
+    val obj = runCatching { lenientJson.parseToJsonElement(raw) as? JsonObject }.getOrNull()
+        ?: return firstLine
+    targetKeys.firstNotNullOfOrNull { key -> (obj[key] as? JsonPrimitive)?.content?.takeIf { it.isNotBlank() } }
+        ?.let { return it }
+    return obj.entries.firstOrNull { (obj[it.key] as? JsonPrimitive)?.content?.isNotBlank() == true }
+        ?.value?.let { (it as? JsonPrimitive)?.content } ?: firstLine
+}
+
+/** 只读工具给中文动作名，避免用户去猜 `read` / `grep` 是什么。 */
+private fun toolLabel(name: String): String = when (name) {
+    "read" -> "读取"
+    "grep" -> "搜索"
+    "glob", "find" -> "查找"
+    "ls" -> "列目录"
+    "edit", "str_replace" -> "修改"
+    "write" -> "写入"
+    "bash", "shell" -> "执行"
+    else -> name
+}
+
+/** 有执行语义、值得默认展开看输出的工具。 */
+private val expandedByDefault = setOf("bash", "shell", "edit", "write", "str_replace")
 
 /** 一条消息：用户消息靠右弱区分，助手消息全宽铺排；支持拉取 AI 生成图与 Markdown 本地图片。 */
 @Composable
@@ -101,10 +144,10 @@ private fun UserBubble(message: SessionMessage) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
         Column(
             Modifier
-                .widthIn(max = 300.dp)
+                .widthIn(max = 320.dp)
                 .clip(Enso.cardRadius)
                 .background(Enso.colors.card2)
-                .padding(horizontal = 14.dp, vertical = 10.dp),
+                .padding(horizontal = 14.dp, vertical = 9.dp),
         ) {
             if (text.isNotBlank()) SelectionContainer {
                 Text(text, style = ensoText(15, 22), color = Enso.colors.ink)
@@ -168,6 +211,7 @@ private fun AssistantBlock(
                     part,
                     outputs[part.id],
                     compact = options.compactReadOnlyTools && part.name in readOnlyTools,
+                    live = live,
                 )
                 "image" -> ((part.raw["data"] as? JsonPrimitive)?.content)?.let { data ->
                     InlineImage(data) { bytes, mime, name ->
@@ -183,6 +227,21 @@ private fun AssistantBlock(
                 color = Enso.colors.red,
             )
         }
+    }
+}
+
+/** 流式进行中的锚点：唯一一处持续动的东西，AI 在忙时一眼可见。 */
+@Composable
+internal fun RunningIndicator() {
+    val transition = rememberInfiniteTransition()
+    val phase by transition.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Reverse),
+    )
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(6.dp).clip(CircleShape).background(Enso.colors.blue.copy(alpha = phase)))
+        Text("正在工作…", style = ensoText(12, 16), color = Enso.colors.dim, modifier = Modifier.padding(start = 6.dp))
     }
 }
 
@@ -322,54 +381,67 @@ private fun RemoteGeneratedImageCard(
 @Composable
 private fun ThinkingStrip(text: String, defaultOpen: Boolean) {
     var open by remember(text) { mutableStateOf(defaultOpen) }
+    val lineColor = Enso.colors.line
+    // 思考是过程不是结论：用左侧一条随内容延伸的细线收住，不给它一整张卡片的分量。
     Column(
         Modifier
             .fillMaxWidth()
-            .clip(Enso.controlRadius)
-            .background(Enso.colors.card)
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .drawBehind {
+                drawLine(
+                    color = lineColor,
+                    start = Offset(0f, 0f),
+                    end = Offset(0f, size.height),
+                    strokeWidth = 2.dp.toPx(),
+                )
+            }
+            .padding(start = 12.dp),
     ) {
         Row(Modifier.clickable { open = !open }, verticalAlignment = Alignment.CenterVertically) {
-            Glyph(EnsoIcon.Brain, Modifier.size(15.dp), Enso.colors.yellow)
+            Glyph(EnsoIcon.Brain, Modifier.size(14.dp), Enso.colors.yellow)
             Text(
                 "思考 · ${text.length} 字",
-                style = ensoText(13, 18),
+                style = ensoText(12, 18),
                 color = Enso.colors.dim,
-                modifier = Modifier.weight(1f).padding(start = 8.dp),
+                modifier = Modifier.weight(1f).padding(start = 6.dp),
                 maxLines = 1,
             )
-            Glyph(if (open) EnsoIcon.Up else EnsoIcon.Down, Modifier.size(15.dp), Enso.colors.faint)
+            Glyph(if (open) EnsoIcon.Up else EnsoIcon.Down, Modifier.size(14.dp), Enso.colors.faint)
         }
-        if (open) SelectionContainer {
-            Text(
-                text,
-                style = ensoText(13, 20),
-                color = Enso.colors.ink2,
-                modifier = Modifier.padding(top = 8.dp),
-            )
+        if (open) {
+            SelectionContainer {
+                Text(
+                    text,
+                    style = ensoText(13, 20),
+                    color = Enso.colors.dim,
+                    modifier = Modifier.padding(top = 6.dp, bottom = 2.dp),
+                )
+            }
         }
     }
 }
 
 @Composable
-private fun ToolCallCard(part: MessagePart, output: String?, compact: Boolean) {
-    var open by remember { mutableStateOf(false) }
+private fun ToolCallCard(part: MessagePart, output: String?, compact: Boolean, live: Boolean = false) {
     val name = part.name.ifBlank { "tool" }
-    val summary = part.text.lineSequence().firstOrNull { it.isNotBlank() }?.trim().orEmpty()
+    var open by remember(part.id, part.text) {
+        mutableStateOf(live && name in expandedByDefault)
+    }
+    val target = remember(part.text) { toolTarget(part.text) }
     if (compact && !open) {
+        // 只读工具压成一行胶囊：读文件不占正文空间，但保留「读了哪个文件」。
         Row(
             Modifier
                 .fillMaxWidth()
                 .clip(Enso.pillShape)
                 .background(Enso.colors.card2)
                 .clickable { open = true }
-                .padding(horizontal = 12.dp, vertical = 6.dp),
+                .padding(horizontal = 12.dp, vertical = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Glyph(EnsoIcon.Search, Modifier.size(13.dp), Enso.colors.dim)
-            Text(name, style = ensoText(13, 18, FontWeight.Medium), color = Enso.colors.ink2, maxLines = 1, modifier = Modifier.padding(start = 6.dp))
+            Glyph(EnsoIcon.Search, Modifier.size(13.dp), Enso.colors.faint)
+            Text(toolLabel(name), style = ensoText(12, 18, FontWeight.Medium), color = Enso.colors.ink2, maxLines = 1, modifier = Modifier.padding(start = 6.dp))
             Text(
-                summary,
+                target,
                 style = ensoText(12, 18, font = Enso.mono),
                 color = Enso.colors.dim,
                 maxLines = 1,
@@ -379,32 +451,44 @@ private fun ToolCallCard(part: MessagePart, output: String?, compact: Boolean) {
         }
         return
     }
+    // 有副作用的工具：描边卡片，命令原文等宽展示，输出折叠在下面。
     Column(
         Modifier
             .fillMaxWidth()
             .clip(Enso.controlRadius)
             .background(Enso.colors.card)
+            .border(1.dp, Enso.colors.line, Enso.controlRadius)
             .padding(horizontal = 12.dp, vertical = 8.dp),
     ) {
         Row(Modifier.clickable { open = !open }, verticalAlignment = Alignment.CenterVertically) {
-            Text(name, style = ensoText(13, 18, FontWeight.Medium, Enso.mono), color = Enso.colors.ink2, maxLines = 1)
+            Glyph(
+                if (name in expandedByDefault) EnsoIcon.Terminal else EnsoIcon.Wrench,
+                Modifier.size(14.dp),
+                Enso.colors.dim,
+            )
+            Text(toolLabel(name), style = ensoText(12, 18, FontWeight.Medium), color = Enso.colors.ink2, maxLines = 1, modifier = Modifier.padding(start = 6.dp))
             Text(
-                summary,
+                target,
                 style = ensoText(12, 18, font = Enso.mono),
-                color = Enso.colors.dim,
+                color = Enso.colors.ink2,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f).padding(start = 8.dp),
             )
-            Glyph(if (open) EnsoIcon.Up else EnsoIcon.Down, Modifier.size(15.dp), Enso.colors.faint)
+            Glyph(if (open) EnsoIcon.Up else EnsoIcon.Down, Modifier.size(14.dp), Enso.colors.faint)
         }
         if (open) {
             SelectionContainer {
                 Column {
-                    Text(part.text, style = ensoText(12, 18, font = Enso.mono), color = Enso.colors.dim)
                     if (!output.isNullOrBlank()) {
-                        Box(Modifier.padding(top = 8.dp).fillMaxWidth().height(1.dp).background(Enso.colors.line))
-                        Text(output, style = ensoText(12, 18, font = Enso.mono), color = Enso.colors.ink2, modifier = Modifier.padding(top = 8.dp))
+                        Text(
+                            output,
+                            style = ensoText(12, 18, font = Enso.mono),
+                            color = Enso.colors.ink2,
+                            modifier = Modifier.padding(top = 8.dp).heightIn(max = 220.dp),
+                        )
+                    } else {
+                        Text("还没有输出", style = ensoText(12, 18), color = Enso.colors.faint, modifier = Modifier.padding(top = 8.dp))
                     }
                 }
             }
@@ -416,28 +500,49 @@ private fun ToolCallCard(part: MessagePart, output: String?, compact: Boolean) {
 private fun ToolResultCard(message: SessionMessage) {
     val text = message.content.joinToString("\n") { it.text }
     if (text.isBlank()) return
-    var open by remember { mutableStateOf(false) }
+    var open by remember(message) { mutableStateOf(false) }
     val title = message.toolName.ifBlank { "工具结果" }
+    // 摘要给首行内容而不是字数：用户要的是「跑没跑通」，不是「输出多长」。
+    val preview = remember(text) {
+        text.lineSequence().firstOrNull { it.isNotBlank() }?.trim()?.take(80).orEmpty()
+    }
     Column(
         Modifier
             .fillMaxWidth()
             .clip(Enso.controlRadius)
-            .background(Enso.colors.card)
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .background(if (message.error) Enso.colors.red.copy(alpha = 0.08f) else Enso.colors.card2)
+            .padding(horizontal = 12.dp, vertical = 7.dp),
     ) {
         Row(Modifier.clickable { open = !open }, verticalAlignment = Alignment.CenterVertically) {
-            Glyph(EnsoIcon.Terminal, Modifier.size(14.dp), if (message.error) Enso.colors.red else Enso.colors.dim)
-            Text(
-                "$title · ${text.length} 字",
-                style = ensoText(13, 18),
-                color = Enso.colors.ink2,
-                modifier = Modifier.weight(1f).padding(start = 8.dp),
-                maxLines = 1,
+            Glyph(
+                if (message.error) EnsoIcon.Error else EnsoIcon.Terminal,
+                Modifier.size(13.dp),
+                if (message.error) Enso.colors.red else Enso.colors.faint,
             )
-            Glyph(if (open) EnsoIcon.Up else EnsoIcon.Down, Modifier.size(15.dp), Enso.colors.faint)
+            Text(
+                title,
+                style = ensoText(12, 18, FontWeight.Medium),
+                color = if (message.error) Enso.colors.red else Enso.colors.ink2,
+                maxLines = 1,
+                modifier = Modifier.padding(start = 6.dp),
+            )
+            Text(
+                preview,
+                style = ensoText(12, 18, font = Enso.mono),
+                color = Enso.colors.dim,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f).padding(start = 8.dp),
+            )
+            Glyph(if (open) EnsoIcon.Up else EnsoIcon.Down, Modifier.size(14.dp), Enso.colors.faint)
         }
         if (open) SelectionContainer {
-            Text(text, style = ensoText(12, 18, font = Enso.mono), color = Enso.colors.ink2, modifier = Modifier.padding(top = 8.dp))
+            Text(
+                text,
+                style = ensoText(12, 18, font = Enso.mono),
+                color = Enso.colors.ink2,
+                modifier = Modifier.padding(top = 8.dp).heightIn(max = 260.dp),
+            )
         }
     }
 }
