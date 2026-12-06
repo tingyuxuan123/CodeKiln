@@ -187,16 +187,24 @@ function storesHydrated(): boolean {
   return useSessionsStore.persist.hasHydrated() && useSettingsStore.persist.hasHydrated();
 }
 
+function pushCatalogNow(): void {
+  if (timer) {
+    clearTimeout(timer);
+    timer = null;
+  }
+  if (!storesHydrated()) return;
+  const payload = buildPayload();
+  const fingerprint = catalogPushFingerprint(payload);
+  if (fingerprint === lastPushFingerprint) return;
+  lastPushFingerprint = fingerprint;
+  window.electronAPI.remote.pushCatalog(payload);
+}
+
 function schedulePush(): void {
   if (timer) clearTimeout(timer);
   timer = setTimeout(() => {
     timer = null;
-    if (!storesHydrated()) return;
-    const payload = buildPayload();
-    const fingerprint = catalogPushFingerprint(payload);
-    if (fingerprint === lastPushFingerprint) return;
-    lastPushFingerprint = fingerprint;
-    window.electronAPI.remote.pushCatalog(payload);
+    pushCatalogNow();
   }, DEBOUNCE_MS);
 }
 
@@ -244,6 +252,8 @@ export function bindPairCatalogSync(): void {
     if (request.kind === 'created') {
       setPairViewedSession(request.session.sessionId);
       store.adoptPairSession(request.session);
+      // 必须在回 ACK 前同步推送目录，避免手机紧接着发 open/prompt 时命中 300ms 防抖窗口报 Session not found
+      pushCatalogNow();
       return;
     }
     if (request.kind === 'config') {

@@ -1,0 +1,301 @@
+package io.github.tingyuxuan123.codekiln.ui.conversation
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import io.codekiln.kit.ApprovalDecision
+import io.codekiln.kit.CatalogSession
+import io.codekiln.kit.FileUpload
+import io.codekiln.kit.ImageUpload
+import io.codekiln.kit.SlashCommand
+import io.github.tingyuxuan123.codekiln.ComputerUi
+import io.github.tingyuxuan123.codekiln.RemoteImageData
+import io.github.tingyuxuan123.codekiln.RemoteUiState
+import io.github.tingyuxuan123.codekiln.Selection
+import io.github.tingyuxuan123.codekiln.ui.Enso
+import io.github.tingyuxuan123.codekiln.ui.EnsoIcon
+import io.github.tingyuxuan123.codekiln.ui.Glyph
+import io.github.tingyuxuan123.codekiln.ui.common.EnsoTopBar
+import io.github.tingyuxuan123.codekiln.ui.common.GlyphButton
+import io.github.tingyuxuan123.codekiln.ui.ensoText
+import io.github.tingyuxuan123.codekiln.ui.inbox.contextLabel
+
+@Composable
+internal fun ConversationScreen(
+    state: RemoteUiState,
+    selection: Selection,
+    onBack: () -> Unit,
+    onApprove: (String, ApprovalDecision) -> Unit,
+    onAnswer: (String, String) -> Unit,
+    onAbort: () -> Unit,
+    onSend: (String, List<ImageUpload>, Boolean, () -> Unit) -> Unit,
+    onEnqueue: (String, List<ImageUpload>) -> Unit,
+    onHistory: () -> Unit,
+    onModels: () -> Unit,
+    onFatal: (String) -> Unit,
+    options: TimelineOptions = TimelineOptions(),
+    onOpenWorkspace: (WorkspaceSheetTab) -> Unit = {},
+    onFetchImage: (suspend (String) -> RemoteImageData)? = null,
+    onPreviewImage: ((PreviewImagePayload) -> Unit)? = null,
+    onSaveImage: ((PreviewImagePayload) -> Unit)? = null,
+    onShareImage: ((PreviewImagePayload) -> Unit)? = null,
+    onSendWithFiles: ((String, List<ImageUpload>, List<FileUpload>, Boolean, () -> Unit) -> Unit)? = null,
+    onEnqueueWithFiles: ((String, List<ImageUpload>, List<FileUpload>, () -> Unit) -> Unit)? = null,
+) {
+    val host: ComputerUi? = state.computers.find { it.id == selection.hostId }
+    val session: CatalogSession? = host?.catalog?.sessions?.find { it.id == selection.sessionId }
+    val view = state.session
+    var draft by remember(selection) { mutableStateOf("") }
+    var images by remember(selection) { mutableStateOf(emptyList<ImageUpload>()) }
+    var files by remember(selection) { mutableStateOf(emptyList<FileUpload>()) }
+    val listState = rememberLazyListState()
+    val online = host?.connection?.status == "online"
+    val running = view?.status == "running" || view?.status == "starting" || session?.status == "running"
+    val commands: List<SlashCommand> = (view?.commands.orEmpty() + session?.slashCommands.orEmpty()).distinctBy { it.name }
+    val messageCount = view?.messages?.size ?: 0
+
+    // 贴底：只有本来就在底部时才跟随新消息，避免抢走正在回看历史的人。
+    LaunchedEffect(messageCount) {
+        if (messageCount == 0) return@LaunchedEffect
+        val info = listState.layoutInfo
+        val atBottom = info.visibleItemsInfo.lastOrNull()?.index.let { it == null || it >= info.totalItemsCount - 2 }
+        if (atBottom) listState.animateScrollToItem((info.totalItemsCount - 1).coerceAtLeast(0))
+    }
+
+    Column(Modifier.fillMaxSize().background(Enso.colors.page).navigationBarsPadding().imePadding()) {
+        EnsoTopBar(
+            title = session?.title?.ifBlank { "未命名会话" } ?: "会话",
+            subtitle = listOfNotNull(session?.projectName, host?.name).joinToString(" · ").ifBlank { null },
+            onBack = onBack,
+            actions = {
+                GlyphButton(EnsoIcon.Files, "文件与产出", { onOpenWorkspace(WorkspaceSheetTab.FILES) }, enabled = online)
+                GlyphButton(EnsoIcon.More, "会话工作台", { onOpenWorkspace(WorkspaceSheetTab.QUEUE) }, enabled = online)
+            },
+        )
+
+        // 仅在异常/断连时浮现轻警告条；在线时不再常驻占行显示底层网络遥测。
+        if (host != null && !online) {
+            Row(
+                Modifier
+                    .padding(horizontal = 12.dp, vertical = 2.dp)
+                    .fillMaxWidth()
+                    .clip(Enso.controlRadius)
+                    .background(Enso.colors.yellow.copy(alpha = 0.14f))
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Glyph(EnsoIcon.WifiOff, Modifier.size(14.dp), Enso.colors.yellow)
+                Text(
+                    if (host.connection.status == "connecting") "${host.name} 正在重连…" else "${host.name} 当前离线，仅可浏览已加载记录",
+                    style = ensoText(12, 16),
+                    color = Enso.colors.yellow,
+                    modifier = Modifier.padding(start = 6.dp),
+                )
+            }
+        }
+
+        // 单行清爽上下文条：去掉网络遥测后全部可点击且一目了然
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 12.dp, vertical = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            session?.let { s ->
+                PillBox(onClick = if (online) onModels else null) {
+                    PillText(modelLine(host, s), Enso.colors.ink, weight = FontWeight.Medium)
+                    Glyph(EnsoIcon.Down, Modifier.size(12.dp).padding(start = 3.dp), Enso.colors.faint)
+                }
+                contextLabel(s)?.let {
+                    PillBox(onClick = if (online) ({ onOpenWorkspace(WorkspaceSheetTab.FILES) }) else null) {
+                        PillText(it, mono = true)
+                    }
+                }
+                if (s.queued.isNotEmpty()) {
+                    PillBox(onClick = if (online) ({ onOpenWorkspace(WorkspaceSheetTab.QUEUE) }) else null) {
+                        PillText("待发 ${s.queued.size}")
+                    }
+                }
+            }
+            val tasks = (view?.backgroundTasks?.count { it.status == "running" } ?: 0) + (view?.subagents?.count { it.status == "running" } ?: 0)
+            if (tasks > 0) {
+                PillBox(onClick = if (online) ({ onOpenWorkspace(WorkspaceSheetTab.TASKS) }) else null) {
+                    PillText("任务 $tasks", Enso.colors.blue)
+                }
+            }
+            if (view?.compaction != null) {
+                PillBox { PillText("压缩中", Enso.colors.yellow) }
+            }
+        }
+
+        session?.goal?.let { goal ->
+            Row(
+                Modifier
+                    .padding(horizontal = 12.dp, vertical = 4.dp)
+                    .fillMaxWidth()
+                    .clip(Enso.controlRadius)
+                    .background(Enso.colors.card)
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(Modifier.size(6.dp).clip(CircleShape).background(goalColor(goal.status)))
+                Text(
+                    goal.text,
+                    style = ensoText(12, 17),
+                    color = Enso.colors.ink2,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f).padding(start = 8.dp),
+                )
+                Text("第 ${goal.autoTurns} 轮", style = ensoText(11, 15, font = Enso.mono), color = Enso.colors.dim)
+            }
+        }
+
+        Box(Modifier.weight(1f)) {
+            if (view == null) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    if (state.error == null) {
+                        Glyph(EnsoIcon.Loader, Modifier.size(22.dp), Enso.colors.dim, "正在读取会话")
+                    } else {
+                        Text("重新读取会话", style = ensoText(14, 20), color = Enso.colors.ink, modifier = Modifier.clickable(onClick = onBack))
+                    }
+                }
+            } else {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    if (view.hasMoreHistory) {
+                        item(key = "history") {
+                            Text(
+                                "加载更早消息",
+                                style = ensoText(13, 18),
+                                color = Enso.colors.dim,
+                                modifier = Modifier.fillMaxWidth().clickable(onClick = onHistory).padding(vertical = 6.dp),
+                            )
+                        }
+                    }
+                    val entries = view.messages.toSortedMap().entries.toList()
+                    items(entries, key = { it.key }) { (index, message) ->
+                        MessageBlock(
+                            message = message,
+                            outputs = view.toolOutput,
+                            options = options,
+                            live = running && index == entries.lastOrNull()?.key,
+                            onFetchImage = onFetchImage,
+                            onPreviewImage = onPreviewImage,
+                            onSaveImage = onSaveImage,
+                            onShareImage = onShareImage,
+                        )
+                    }
+                    view.error?.let { error ->
+                        item(key = "error") {
+                            Text(error, style = ensoText(13, 19), color = Enso.colors.red)
+                        }
+                    }
+                }
+            }
+        }
+
+        ApprovalAskPanel(
+            approvals = view?.approvals.orEmpty(),
+            asks = view?.asks.orEmpty(),
+            enabled = !state.busy && online,
+            onApprove = onApprove,
+            onAnswer = onAnswer,
+        )
+
+        ComposerBar(
+            running = running,
+            commands = commands,
+            draft = draft,
+            onDraft = { draft = it },
+            images = images,
+            onImages = { images = it },
+            files = files,
+            onFiles = if (onSendWithFiles != null) ({ files = it }) else null,
+            enabled = !state.busy && online,
+            onSend = {
+                val clear = { draft = ""; images = emptyList(); files = emptyList() }
+                onSendWithFiles?.invoke(draft, images, files, false, clear) ?: onSend(draft, images, false, clear)
+            },
+            onSteer = {
+                val clear = { draft = ""; images = emptyList(); files = emptyList() }
+                onSendWithFiles?.invoke(draft, images, files, true, clear) ?: onSend(draft, images, true, clear)
+            },
+            onEnqueue = {
+                val clear = { draft = ""; images = emptyList(); files = emptyList() }
+                if (onEnqueueWithFiles != null) {
+                    onEnqueueWithFiles(draft, images, files, clear)
+                } else {
+                    onEnqueue(draft, images)
+                    clear()
+                }
+            },
+            onAbort = onAbort,
+            onFail = onFatal,
+        )
+    }
+}
+
+private fun modelLine(host: ComputerUi?, session: CatalogSession): String {
+    val provider = host?.catalog?.providers?.firstOrNull { it.id == session.providerId }
+    val label = provider?.models?.firstOrNull { it.id == session.modelId }?.label
+        ?.let { full -> provider.name.takeIf { full.startsWith("$it ") }?.let { full.removePrefix("$it ") } ?: full }
+        ?: session.modelId
+    if (label.isBlank()) return "未设置模型"
+    return if (session.reasoningEnabled) "$label · 思考 ${session.thinkingLevel}" else label
+}
+
+@Composable
+private fun goalColor(status: String) = when (status) {
+    "active", "paused", "waiting" -> Enso.colors.yellow
+    "completed" -> Enso.colors.green
+    "blocked" -> Enso.colors.red
+    else -> Enso.colors.dim
+}
+
+@Composable
+private fun PillBox(onClick: (() -> Unit)? = null, content: @Composable RowScope.() -> Unit) {
+    Row(
+        Modifier
+            .clip(Enso.pillShape)
+            .background(Enso.colors.card)
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        content = content,
+    )
+}
+
+@Composable
+private fun PillText(
+    text: String,
+    color: androidx.compose.ui.graphics.Color? = null,
+    mono: Boolean = false,
+    weight: FontWeight = FontWeight.Normal,
+) {
+    Text(
+        text,
+        style = ensoText(12, 16, weight = weight, font = if (mono) Enso.mono else androidx.compose.ui.text.font.FontFamily.SansSerif),
+        color = color ?: Enso.colors.ink2,
+        maxLines = 1,
+    )
+}

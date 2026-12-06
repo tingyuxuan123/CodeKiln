@@ -1,79 +1,36 @@
----
-system: diffuse-gradient
-name: Diffuse Gradient
-source: https://github.com/VoltAgent/awesome-design-md
-license: MIT
----
+# CodeKiln Mobile — EnsoTheme 设计规范
 
-# Diffuse Gradient — Vetta Edition
+本画布 (`designs/codekiln-mobile.vetd`) 定义 CodeKiln 手机客户端的完整信息架构、交互路径与双色视觉令牌，与 `android/app/src/main/java/io/github/tingyuxuan123/codekiln/ui/EnsoTheme.kt` 保持一一对应。
 
-A complete worked example of this system ships alongside this spec as `demo.html`: every rule below applied to one product, Mira, including its phone frames and a set of deliberately off-style counter-examples. It is the reference for what "on-style" looks like here.
+## 信息架构与导航原则
 
-## Atmosphere
-A pale room with color soaked into the air. Four large pools — blush, lilac, peach, mint — sit out of focus on porcelain. A fine film grain keeps the fades from banding. Cards are milky frost, thick enough to hold ink, thin enough that a pool still tints them. Type is a bold grotesque with a lot of air. Actions are pills.
+- **3 个高频一级 Tab**：`会话`（收件箱分诊台）、`项目`（按项目浏览与一键新建）、`设置`（承接设备状态与手机偏好）。一级 Tab 严禁出现返回箭头。
+- **低频运维降级**：「我的电脑」不再占底部主 Tab，收进收件箱顶栏状态胶囊与「设置」首卡，点开为二级推入页（无 TabBar，有返回箭头）。
+- **零前置配置新建会话**：点首页右下角悬浮 `新会话` 或项目行 `+`，直接进入空白对话页；自动记住上次项目（含电脑归属）与模型，无需每次填写多段表单；需切换时通过顶部/输入区胶囊唤起统一 BottomSheet。
+- **工程遥测按需露出**：会话详情页不在常态下占行显示 `直连 TCP · 热备 · RTT`，仅在断连/重连或展开「连接详情」时展示；列表行优先展示 AI 当前进度与待处理命令/提问摘要。
 
-Night is a second field, not a dark-mode invert. The ground goes near-black. One warm glow, amber falling into mauve, rises from the bottom edge. Frost on that field is a dark veil. The same grain, a little stronger.
+## 画布排布（2 行 × 14 屏）
 
-Fits a breath session, a listening list, a picture chat, a short account form, a light dashboard, and one night ledger. It is a poor fit for dense tables, long articles, and any screen that needs a photograph or a hard edge.
+- **第一行（深色） / 第二行（浅色）**，按真实用户旅程从左到右：
+  1. `01 · 首次引导` — 0 台已配对电脑的首次启动空状态
+  2. `02 · 扫码配对` — 沉浸式全屏取景框 + 次级粘贴配对链接弹层
+  3. `03 · 核验码确认` — 握手后 6 位安全码核对与桌面确认等待态
+  4. `04 · 会话收件箱` — 分诊卡片（透出审批/提问预览）+ 实时摘要列表 + 拇指区悬浮新建
+  5. `05 · 项目列表` — 按分组展示活跃项目、待处理徽标与一键 `+` 新建
+  6. `06 · 新建会话` — 零表单空白对话页，记住上次项目/电脑/模型 + 快捷指令
+  7. `07 · 切换项目与模型` — 按需搜索/切换项目（按电脑分组）与模型/思考深度（含关闭）
+  8. `08 · 会话 · 审批态` — 释放 50%+ 正文空间 + 吸底高风险审批卡与队列切换
+  9. `09 · 会话 · 提问与插话` — AI 提问选项卡 + 运行中输入草稿时显式展开「立即插话 / 加入队列」
+  10. `10 · 会话 · 生图与文件交付` — 手机传文档给 AI → 改完文件一键下载/转发 + AI 生图卡片（存相册/查看大图）+ 挂载待发文件附件
+  11. `11 · 大图预览与保存` — 沉浸式全屏看图器，支持保存相册、分享与「继续微调此图」
+  12. `12 · 会话 · 文件下载与队列` — 会话工作台 BottomSheet（文件与产出下载 / 待发队列 / 后台任务 / 维护动作）
+  13. `13 · 我的电脑` — 二级设备管理页、可折叠连接详情与诊断、离线显式重连、移除确认
+  14. `14 · 设置` — 我的电脑入口、默认新建偏好、3 选 1 主题、分级离桌通知、缓存与关于
 
-The field is the material. Frost, the orb, and the pills sit on it. They do not replace it.
+## 颜色与排版令牌 (`theme.css`)
 
-## Color roles
-All colors come from `theme.css` tokens — never hardcode hex in frames.
-- `surface` is porcelain, the flat ground under the pools. `surface-raised` is the opaque fallback for inputs and for frost when blur is unavailable.
-- `surface-foreground` is ink. It is the only color for type that sits on the raw field. It clears 4.5:1 on every pool; lilac is the darkest pool, and a pool must not go darker than `blob-lilac`.
-- `muted` is for secondary type on frost or on flat `surface` only. On a raw pool it fails. Do not solve that with opacity.
-- `primary` is iris, used as a pill fill with `primary-foreground`. It is not a pool, and it is not small type on a pool — that pair fails.
-- `accent` is a deep green for a positive delta or a saved state, on frost or on flat `surface`. Same rule: not on a raw pool.
-- `danger` is for errors and the rare destructive pill, with white type on the fill and `danger` type on porcelain.
-- The pools are `blob-blush`, `blob-lilac`, `blob-peach`, `blob-mint`. They are background only. Positions are `blob-blush-x` / `blob-blush-y` and the matching pairs. Desktop uses all four, as `mesh`. A phone uses `mesh-compact`: blush and lilac only.
-- `night`, `night-foreground`, and `night-muted` belong to the night field. `glow-amber` and `glow-mauve` are the single bottom glow, blurred by `glow-blur`. `night-positive` is the delta on night frost. `glow-amber` may fill one small control, with `night` as the label — white on amber fails.
-- Measure contrast against the worst point, not the average. For the light field that is frost (`frost-fill`, 70% porcelain) over lilac. For night it is `frost-night` (76%) over the brightest amber stop. Both keep body text above 4.5:1. Large ink headlines on the light field are safe; small muted type is not, unless it sits on frost.
-
-## Typography
-- A geometric grotesque. Inter when it is present, otherwise the system sans in `--font`. No serif, no script, no wide-tracked fashion type.
-- Display is bold, tight tracking, line-height near 0.92. Scale: display 42–76px, screen title 22–28px, section 32–40px, body 16–18px, caption 13px.
-- The display line may sit on the field in ink. Captions, deltas, and legal lines sit on frost.
-- Figures use `tabular-nums` in the same grotesque. One key figure per card.
-- Body measure stays under about 40 characters on a phone and 66 in the spec column. The field is not a place for a paragraph.
-
-## Spacing & layout
-- The signature screen is a session: the name and the action on one side, a frost player on the other. Below 860px they stack, headline first, player full width. Pills become full width. Display steps down with the viewport; it does not grow a shadow to fake contrast.
-- Pool blur is `blob-blur` (72px) on the cover and `blob-blur-mobile` (40px) on a phone and inside a small sample. Peach and mint drop on a phone so the blurred area stays small.
-- Frost pads 16 → 22 → 28. Cards use `radius-xl` or `radius-2xl`. The device bezel is rounder than the cards inside it.
-- Section rhythm 72. Page inset 20 → 40. Pools bleed to the edges; type does not.
-- Frost cards are siblings, with the field visible between them: one sheet, or a short stack. Never nest frost inside frost — the second blur turns both to milk.
-- Night glow is anchored at the bottom (`mesh-night`). Cards occupy the upper part of that screen so the glow remains visible around them.
-
-## Components
-- **Field:** `surface` plus `mesh` (or `mesh-compact` / `mesh-night`) on one layer, blurred once. Content sits above that layer.
-- **Grain:** `--grain-image` tiled at `--grain-size`, opacity `--grain-opacity` (night: `--grain-opacity-night`), `overlay` blend, `pointer-events: none`. It is an image. It is not a live filter on the type.
-- **Frost:** `frost-fill`, a 1px `frost-border`, `backdrop-filter` blur at `frost-blur` (14px on a phone) and saturate at `frost-saturate`, plus `shadow-md`. Quiet pills use `frost-fill-strong`. When `backdrop-filter` is unsupported, or under `prefers-reduced-transparency`, frost becomes `frost-fallback` (night: `frost-night-fallback`) and the blur is dropped.
-- **Pills:** `radius-full`, min-height 48px, iris fill for the one action, frost for the quiet action, `danger` fill for a destructive action. Disabled is a `border` fill with `muted` type, not a faded iris. Focus is a 2px iris outline with 3px offset, including on night (there the outline may be `glow-amber`).
-- **Inputs:** solid `surface-raised`, `radius-lg`, 16px type, a `border` edge. Focus uses the same iris outline. Error swaps the edge and the message to `danger`. Inputs are never frost — typed text has to clear on every keystroke.
-- **Chips:** metadata only, 36px, frost or iris. They are not the primary target.
-- **Breath disc:** one soft radial in blush and lilac, a light stroke across it, a slow scale on `duration-breath`. It is a glow, not a glass object.
-- **Glass orb:** one per product, on the picture screen only. A single sphere: inner ribbon, one specular, a light rim. No cluster, no water, no second orb.
-- **Night ledger:** dark frost card, one amber control with `night` type, a short meter in the glow pair, rows on frost. The glow stays in the background.
-- **States:** resting, hover (shadow steps from `shadow-md` to `shadow-lg` on fine pointers only), focus, active (scale 0.98), disabled, loading (a disabled pill that says what it is waiting on), empty (a quiet line on frost), error (`danger` edge and text).
-
-## Motion
-- Pools may drift on `duration-drift` by a small transform only. The breath disc scales a few percent on `duration-breath`. UI hover and press use `duration-ui` and `ease-soft`.
-- Do not animate `filter` or `backdrop-filter`. Blur is painted once.
-- The static mesh is the design. Drift is optional. Under `prefers-reduced-motion`, and on any low-power or slow-update setting, drop the drift and the breath scale; leave the pools where the tokens place them. Shadow and color changes on hover may stay.
-- A low-power setting also takes the reduced-transparency frost: opaque fallback, no backdrop blur. Grain stays — it is a tiled image, not a filter.
-- No bounce, no elastic, no parallax, no scroll-linked blur.
-
-## Don't
-- No type in `muted`, `primary`, or `accent` on a raw pool. Ink, or frost underneath.
-- No frost fill so thin that the pool shows through harder than `frost-fill`. No nested frost.
-- No fifth pool hue, and no acid or neon blend. The four pool tokens are the whole palette.
-- No gradient text, no text shadow as a contrast crutch, no outlined display type.
-- No colorless 5–12% glass over a night photograph. That is a different material. Night here is black, grain, and one warm glow.
-- No clay extrusion, no hard black offset shadow, no 4px corners, no hairline-only "tool" chrome.
-- No chrome orb, no metal type, no iridescent UI. The glass orb is one still object.
-- No Frutiger Aero or neo-aero: no glossy water, bubble clusters, tropical shine, or skeuomorphic windows.
-- No airbrush clouds, and no cartoon weather — no smiling sun, no faced cloud, no mascot forecast.
-- No photographs, no brand marks, no live `feTurbulence` filter on the element. Grain is the static image token.
-- No animated blur, and no full-screen drift on a phone. Compact mesh, mobile blur, static is enough.
-- No second glow on the night field, and no amber buttons on the light field. Amber belongs to night.
+- 地面与层次：`--color-page` / `--color-card` / `--color-card2` / `--color-line`
+- 文字层级：`--color-ink` / `--color-ink2` / `--color-dim` / `--color-faint`
+- 主操作药丸：`--color-pill` + `--color-pill-ink`（浅色近黑 / 深色近白，单屏克制使用）
+- 状态色：`--color-blue`（运行中/提问）、`--color-yellow`（目标/警告/思考）、`--color-red`（待审批/高风险/报错/停止）、`--color-green`（在线/通过/新增行）
+- 字体：`Inter Tight`（标题）、`Inter`（正文）、`JetBrains Mono`（命令、Diff、验证码与关键数值）

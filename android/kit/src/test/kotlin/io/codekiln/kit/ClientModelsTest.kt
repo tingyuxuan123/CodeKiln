@@ -30,4 +30,79 @@ class ClientModelsTest {
         assertTrue(t.protected)
         assertTrue(o.protected)
     }
+
+    @Test fun catalogParsesAttentionQueueGoalContextAndAppearance() {
+        val c = Catalog.fromJson(Json.parseToJsonElement("""{
+            "catalog":[{"id":"s","projectId":"p","title":"Work","projectName":"Repo","status":"running",
+                "pendingApprovalCount":2,"pendingAskCount":1,"unread":true,"muted":false,"parentId":null,
+                "queued":[{"id":"q1","text":"later","hasImages":true}],
+                "goal":{"text":"ship it","status":"paused","autoTurns":7,"note":"waiting"},
+                "slashCommands":[{"name":"compact","description":"compress"}],
+                "context":{"used":84200,"window":200000},
+                "usageTotals":{"inputTokens":10,"outputTokens":5,"cacheHitPercent":87,"ttftAvgMs":620,"tokensPerSecond":74},
+                "updatedAt":1700000000000}],
+            "projects":[{"id":"p","name":"Repo","kind":"ssh","sshConnectionName":"root@box","groupId":"g1","archived":false}],
+            "projectGroups":[{"id":"g1","name":"Group","order":0}],
+            "pinnedOrder":["s"],
+            "theme":"dark","compactReadOnlyTools":true,"expandLiveReasoning":true,
+            "providers":[{"id":"v","name":"Vendor","models":[{"id":"m","label":"Model"}]}]}"""))
+        val s = c.sessions.single()
+        assertEquals(1, s.pendingAsks)
+        assertTrue(s.unread)
+        assertEquals(null, s.parentId)
+        assertEquals(listOf(QueuedMessage("q1", "later", true)), s.queued)
+        assertEquals(SessionGoal("ship it", "paused", 7, "waiting"), s.goal)
+        assertEquals(listOf(SlashCommand("compact", "compress")), s.slashCommands)
+        assertEquals(ContextUsage(84_200, 200_000), s.context)
+        assertEquals(87, s.usageTotals?.cacheHitPercent)
+        assertEquals(listOf(ProjectGroup("g1", "Group")), c.projectGroups)
+        assertEquals(listOf("s"), c.pinnedOrder)
+        assertEquals("dark", c.appearance.theme)
+        assertTrue(c.appearance.compactReadOnlyTools)
+        assertTrue(c.appearance.expandLiveReasoning)
+        assertEquals("root@box", c.projects.single().sshConnectionName)
+        assertEquals("g1", c.projects.single().groupId)
+    }
+
+    @Test fun catalogToleratesMissingOptionalFields() {
+        val c = Catalog.fromJson(Json.parseToJsonElement("""{"catalog":[{"id":"s","projectId":"p","title":"T","projectName":"R","status":"idle"}],"projects":[],"providers":[]}"""))
+        val s = c.sessions.single()
+        assertTrue(s.queued.isEmpty())
+        assertEquals(null, s.goal)
+        assertEquals(null, s.context)
+        assertTrue(s.slashCommands.isEmpty())
+        assertFalse(s.unread)
+        assertEquals("system", c.appearance.theme)
+        assertTrue(c.projectGroups.isEmpty())
+    }
+
+    @Test fun sessionViewTracksCommandsCompactionTasksAndSubagents() {
+        val view = SessionView.fromOpen(Json.parseToJsonElement("""{"ok":true,"source":"live","seq":1,"snapshot":{"identity":{"sessionId":"s","generation":"g"},"status":"running","baseIndex":4,"messages":[],"commands":[{"name":"compact","description":"compress"}],"compaction":"queued"}}"""))
+        assertEquals(4, view.baseIndex)
+        assertEquals("queued", view.compaction)
+        assertEquals(listOf(SlashCommand("compact", "compress")), view.commands)
+
+        fun event(json: String) = Json.parseToJsonElement(json).jsonObject
+        val started = view
+            .reduce(event("""{"type":"task-started","seq":2,"identity":{"sessionId":"s","generation":"g"},"task":{"taskId":"t1","command":"./gradlew test","status":"running","tail":"","startedAt":1}}"""))
+        assertEquals(1, started.backgroundTasks.size)
+        assertEquals("./gradlew test", started.backgroundTasks.single().command)
+
+        val output = started.reduce(event("""{"type":"task-output","seq":3,"identity":{"sessionId":"s","generation":"g"},"taskId":"t1","tail":"ok","status":"running"}"""))
+        assertEquals("ok", output.backgroundTasks.single().tail)
+
+        val ended = output.reduce(event("""{"type":"task-ended","seq":4,"identity":{"sessionId":"s","generation":"g"},"taskId":"t1","status":"done","exitCode":0}"""))
+        assertEquals("done", ended.backgroundTasks.single().status)
+
+        val replaced = ended.reduce(event("""{"type":"background-tasks-level","seq":5,"identity":{"sessionId":"s","generation":"g"},"tasks":[{"taskId":"t2","command":"ls","status":"running","tail":"","startedAt":2}]}"""))
+        assertEquals(listOf("t2"), replaced.backgroundTasks.map { it.taskId })
+
+        val agent = replaced.reduce(event("""{"type":"subagent-update","seq":6,"identity":{"sessionId":"s","generation":"g"},"agent":{"id":"a1","description":"scout","status":"running","steps":2,"currentActivity":"reading","startedAt":3}}"""))
+        assertEquals("scout", agent.subagents.single().description)
+
+        val compacted = agent
+            .reduce(event("""{"type":"compaction","seq":7,"identity":{"sessionId":"s","generation":"g"},"state":"start"}"""))
+            .reduce(event("""{"type":"compaction","seq":8,"identity":{"sessionId":"s","generation":"g"},"state":"end"}"""))
+        assertEquals(null, compacted.compaction)
+    }
 }

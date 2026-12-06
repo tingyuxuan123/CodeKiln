@@ -1,29 +1,57 @@
 import { useState } from "react";
-import { Link } from "react-router";
+import { useLocation, useNavigate } from "react-router";
 import { IconAction, TopBar } from "../TopBar";
 import { TransportLabel } from "../TransportLabel";
-import { hosts, sessions } from "../data";
+import { hosts, projects, sessions, withThemeRoute } from "../data";
 
+/**
+ * 我的电脑（从「设置」或「收件箱状态胶囊」进入的二级管理页）：
+ * - 不再占一级底部 Tab，因此左上角返回箭头逻辑完全自洽；
+ * - 去掉底部与顶栏 `+` 重复的巨大按钮；
+ * - 去掉面向工程师的默认外露黑话（如「局域网地址 2 / 热备 / 移除凭据」），
+ *   改为点开「连接详情」再展示 RTT/热备/复制诊断，在线电脑不显示无意义的「立即重连」。
+ */
 export function ComputersScreen() {
+	const navigate = useNavigate();
+	const { pathname } = useLocation();
 	const [removing, setRemoving] = useState<string | null>(null);
-	const [copied, setCopied] = useState<string | null>(null);
+	const [expandedDiag, setExpandedDiag] = useState<string | null>("mbp");
+
+	const onlineCount = hosts.filter((h) => h.status === "online").length;
+
 	return (
-		<div className="flex h-full flex-col bg-page">
+		<div className="relative flex h-full flex-col bg-page">
 			<TopBar
 				title="我的电脑"
-				subtitle={`${hosts.length} 台已配对 · ${hosts.filter((h) => h.status === "online").length} 台在线`}
-				backTo="/"
-				actions={<IconAction to="/pairing" icon="icon-[lucide--plus]" label="配对新电脑" />}
+				subtitle={`${hosts.length} 台已配对 · ${onlineCount} 台在线`}
+				backTo="/settings"
+				actions={<IconAction to="/pairing" icon="icon-[lucide--plus]" label="添加电脑" />}
 			/>
-			<div className="min-h-0 flex-1 overflow-auto px-4 pb-4">
-				<div className="flex flex-col gap-2.5">
+
+			<div className="min-h-0 flex-1 overflow-auto px-4 pb-8 pt-1">
+				<div className="flex flex-col gap-3">
 					{hosts.map((host) => {
-						const count = sessions.filter((s) => s.hostId === host.id).length;
+						const hostSessions = sessions.filter((s) => s.hostId === host.id).length;
+						const hostProjects = projects.filter((p) => p.hostId === host.id && !p.archived).length;
+						const isOffline = host.status === "offline";
+						const isOpen = expandedDiag === host.id;
+
 						return (
 							<div key={host.id} className="rounded-card bg-card p-4">
 								<div className="flex items-start gap-3">
+									<div
+										className={`flex size-10 shrink-0 items-center justify-center rounded-control ${
+											isOffline ? "bg-card2 text-faint" : "bg-card2 text-ink"
+										}`}
+									>
+										<span className="icon-[lucide--laptop] size-5" />
+									</div>
 									<div className="min-w-0 flex-1">
-										<div className="truncate text-[16px] font-medium text-ink">{host.name}</div>
+										<div className="flex items-center gap-2">
+											<span className="truncate text-[16px] font-semibold text-ink">
+												{host.name}
+											</span>
+										</div>
 										<div className="mt-1">
 											<TransportLabel
 												status={host.status}
@@ -33,65 +61,93 @@ export function ComputersScreen() {
 											/>
 										</div>
 									</div>
-									<span className="shrink-0 font-mono text-[12px] tabular-nums text-dim">
-										{count} 个会话
-									</span>
+									{!isOffline ? (
+										<button
+											type="button"
+											onClick={() => navigate(withThemeRoute("/projects", pathname))}
+											className="shrink-0 rounded-full bg-card2 px-2.5 py-1 text-[12px] font-medium text-ink2"
+										>
+											{hostProjects} 项目 · {hostSessions} 会话
+										</button>
+									) : null}
 								</div>
-								{host.error ? <p className="mt-2 text-[13px] text-red">{host.error}</p> : null}
-								<div className="mt-3 flex items-center gap-4 text-[12px] text-dim">
-									<span>局域网地址 {host.addresses}</span>
-									<span>热备 {host.standby ? "就绪" : "未建立"}</span>
-								</div>
-								<div className="mt-3 flex items-center gap-4 text-[13px]">
-									<button type="button" className="text-ink">
-										立即重连
-									</button>
+
+								{host.error ? (
+									<div className="mt-3 flex items-center gap-2 rounded-control bg-red/10 px-3 py-2 text-[12px] text-red">
+										<span className="icon-[lucide--wifi-off] size-3.5 shrink-0" />
+										<span className="min-w-0 flex-1">{host.error}</span>
+									</div>
+								) : null}
+
+								<div className="mt-3 flex items-center gap-3 border-t border-line pt-3 text-[13px]">
+									{isOffline ? (
+										<button
+											type="button"
+											className="h-8 rounded-full bg-pill px-3.5 text-[12px] font-medium text-pill-ink"
+										>
+											重新连接
+										</button>
+									) : null}
 									<button
 										type="button"
-										onClick={() => setCopied(copied === host.id ? null : host.id)}
-										className="text-ink2"
+										onClick={() => setExpandedDiag(isOpen ? null : host.id)}
+										className="flex items-center gap-1 text-ink2"
 									>
-										{copied === host.id ? "收起诊断" : "复制诊断"}
+										<span>{isOpen ? "收起详情" : "连接详情"}</span>
+										<span
+											className={`icon-[lucide--chevron-down] size-3.5 transition ${
+												isOpen ? "rotate-180" : ""
+											}`}
+										/>
 									</button>
 									<button
 										type="button"
 										onClick={() => setRemoving(host.id)}
 										className="ml-auto text-red"
 									>
-										移除凭据
+										移除电脑
 									</button>
 								</div>
-								{copied === host.id ? (
-									<pre className="mt-2 overflow-auto rounded-control bg-card2 p-2.5 font-mono text-[11px] leading-[16px] text-dim">
-										{`app 0.4.2 · protocol v1\n${host.name} · ${host.status} · ${host.transport}\nrtt ${host.rtt ?? "-"} ms · lan ${host.addresses}\n${host.error ?? "no error"}`}
-									</pre>
+
+								{isOpen ? (
+									<div className="mt-3 rounded-control bg-page p-3">
+										<div className="grid grid-cols-2 gap-2 text-[12px]">
+											<div>
+												<span className="text-dim">连接通道</span>
+												<div className="mt-0.5 font-mono text-ink">
+													{host.transport === "direct" ? "局域网直连 TCP" : "公网加密中继"}
+												</div>
+											</div>
+											<div>
+												<span className="text-dim">局域网热备</span>
+												<div className="mt-0.5 font-mono text-ink">
+													{host.standby ? `就绪（${host.addresses} 个地址）` : "未建立"}
+												</div>
+											</div>
+										</div>
+										<button
+											type="button"
+											className="mt-2.5 flex items-center gap-1.5 text-[12px] font-medium text-ink2"
+										>
+											<span className="icon-[lucide--copy] size-3.5" />
+											复制诊断信息（不含密钥与 IP）
+										</button>
+									</div>
 								) : null}
 							</div>
 						);
 					})}
 				</div>
-
-				<p className="mt-4 px-1 text-[12px] leading-relaxed text-dim">
-					诊断只含版本、连接状态、传输方式、RTT 和最近错误码，不含密钥或地址。
-				</p>
-			</div>
-			<div className="shrink-0 px-4 pb-6 pt-2">
-				<Link
-					to="/pairing"
-					className="flex h-12 w-full items-center justify-center rounded-full bg-pill text-[15px] font-medium text-pill-ink"
-				>
-					配对新电脑
-				</Link>
 			</div>
 
 			{removing ? (
-				<div className="absolute inset-0 flex items-center justify-center bg-black/50 px-6">
+				<div className="absolute inset-0 flex items-center justify-center bg-black/55 px-6">
 					<div className="w-full rounded-sheet bg-card p-5">
 						<h2 className="text-[17px] font-semibold text-ink">
 							移除 {hosts.find((h) => h.id === removing)?.name}？
 						</h2>
 						<p className="mt-2 text-[14px] leading-relaxed text-ink2">
-							会删除手机保存的该电脑密钥。桌面授权请在电脑的「设置 → 设备」里一并撤销。
+							将删除手机上保存的配对密钥并断开连接。如需彻底撤销权限，请在电脑的「设置 → 手机配对」里移除本设备。
 						</p>
 						<div className="mt-4 flex gap-2">
 							<button
@@ -106,7 +162,7 @@ export function ComputersScreen() {
 								onClick={() => setRemoving(null)}
 								className="h-11 flex-1 rounded-full bg-red text-[15px] font-medium text-white"
 							>
-								移除
+								确认移除
 							</button>
 						</div>
 					</div>

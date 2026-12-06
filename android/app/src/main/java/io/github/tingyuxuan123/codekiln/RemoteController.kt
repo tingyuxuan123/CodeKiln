@@ -5,13 +5,18 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.os.Build
 import io.codekiln.kit.*
+import io.github.tingyuxuan123.codekiln.storage.RemoteFileStore
+import io.github.tingyuxuan123.codekiln.ui.conversation.composePromptWithFiles
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import kotlinx.serialization.json.*
+import java.io.ByteArrayOutputStream
 import java.io.File
 
 data class ComputerUi(val id: String, val name: String, val connection: ConnectionState = ConnectionState(), val catalog: Catalog = Catalog())
 data class Selection(val hostId: String, val sessionId: String)
+data class SessionFileEntry(val id: String, val rel: String, val name: String, val size: Long)
+data class RemoteImageData(val bytes: ByteArray, val mimeType: String)
 data class RemoteUiState(
     val computers: List<ComputerUi> = emptyList(), val selection: Selection? = null, val session: SessionView? = null,
     val pairing: Boolean = false, val verification: String? = null, val busy: Boolean = false,
@@ -24,12 +29,13 @@ class CodeKilnApplication : Application() {
 }
 
 /** Owns credentials/connections; the UI never invents a command receipt or timeline echo. */
-class RemoteController(application: Application) {
+class RemoteController(private val application: Application) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val store = CredentialStore(File(application.filesDir, "remote-hosts.enc"))
     private var credentials = emptyList<HostCredential>()
     private val clients = mutableMapOf<String, CodeKilnClient>()
     private val hostJobs = mutableMapOf<String, Job>()
+    private val imageCache = LinkedHashMap<String, RemoteImageData>(32, 0.75f, true)
     private var pairingJob: Job? = null
     private var openJob: Job? = null
     private var loadingSelection: Selection? = null
@@ -52,7 +58,8 @@ class RemoteController(application: Application) {
         })
     }
     fun clearMessage() { _state.update { it.copy(error = null, notice = null) } }
-    fun fail(message: String) { _state.update { it.copy(error = message) } }
+    fun fail(message: String) { _state.update { it.copy(error = friendlyRemoteError(message)) } }
+    fun notify(message: String) { _state.update { it.copy(notice = message) } }
     fun pair(code: String) {
         if (_state.value.pairing) return
         pairingJob = scope.launch {
@@ -98,6 +105,11 @@ class RemoteController(application: Application) {
     private fun updateComputer(id: String, transform: (ComputerUi) -> ComputerUi) { _state.update { s -> s.copy(computers = s.computers.map { if (it.id == id) transform(it) else it }) } }
     private suspend fun refresh(id: String) { clients[id]?.catalog()?.let { catalog -> updateComputer(id) { it.copy(catalog = catalog) } } }
     fun refreshAll() { scope.launch { clients.keys.toList().forEach { try { refresh(it) } catch (e: Exception) { fail(e.message ?: "刷新失败") } } } }
+    /** 手动重连一台电脑：凭据仍在本地，直接重建连接，不要求重新配对。 */
+    fun reconnectHost(hostId: String) {
+        val credential = credentials.find { it.id == hostId } ?: run { fail("找不到这台电脑的凭据"); return }
+        connect(credential)
+    }
     private suspend fun handleEvent(hostId: String, event: JsonObject) {
         if (event.string("type") == "resync") {
             refresh(hostId); _state.value.selection?.takeIf { it.hostId == hostId }?.let { open(it.hostId, it.sessionId) }; return
@@ -159,22 +171,136 @@ class RemoteController(application: Application) {
         }
     }
     private fun selected(): Pair<CodeKilnClient, Selection> { val selection = requireNotNull(_state.value.selection); return requireNotNull(clients[selection.hostId]) to selection }
-    fun send(text: String, images: List<ImageUpload>, steer: Boolean, onAccepted: () -> Unit) = command("桌面已接收") {
-        val (client, selection) = selected(); val references = client.uploadImages(images)
-        if (steer) client.steer(selection.sessionId, text, references) else client.prompt(selection.sessionId, text, references)
+    fun send(
+        text: String,
+        images: List<ImageUpload>,
+        steer: Boolean,
+        files: List<FileUpload> = emptyList(),
+        onAccepted: () -> Unit,
+    ) = command("桌面已接收") {
+        val (client, selection) = selected()
+        val uploaded = files.map { client.uploadFile(selection.sessionId, it) }
+        val references = client.uploadImages(images)
+        val composed = composePromptWithFiles(text, uploaded)
+        if (steer) client.steer(selection.sessionId, composed, references) else client.prompt(selection.sessionId, composed, references)
         onAccepted()
     }
+    /** 入队：桌面接受后才由调用方清空草稿，时间线仍只认桌面推来的事件。 */
+    fun enqueue(
+        text: String,
+        images: List<ImageUpload>,
+        files: List<FileUpload> = emptyList(),
+        onAccepted: () -> Unit = {},
+    ) = command("已加入待发队列") {
+        val (client, selection) = selected()
+        val uploaded = files.map { client.uploadFile(selection.sessionId, it) }
+        val composed = composePromptWithFiles(text, uploaded)
+        client.enqueue(selection.sessionId, composed, client.uploadImages(images))
+        onAccepted()
+    }
+    fun removeQueue(messageId: String) = command("已移出待发队列") {
+        val (client, selection) = selected(); client.removeQueue(selection.sessionId, messageId); refresh(selection.hostId)
+    }
+    fun interruptSendQueue(messageId: String) = command("已改为插话发送") {
+        val (client, selection) = selected(); client.interruptSend(selection.sessionId, messageId); refresh(selection.hostId)
+    }
+    fun sendQueueNow(messageId: String) = command("已立即发送") {
+        val (client, selection) = selected(); client.sendQueueNow(selection.sessionId, messageId); refresh(selection.hostId)
+    }
     fun abort() = command("已请求停止") { val (client, selection) = selected(); client.abort(selection.sessionId) }
+    fun retry() = command("已请求重试本轮") { val (client, selection) = selected(); client.retry(selection.sessionId) }
+    fun compact(instructions: String? = null) = command("已请求压缩上下文") { val (client, selection) = selected(); client.compact(selection.sessionId, instructions) }
+    fun rewind(userIndexFromEnd: Int = 0, restoreFiles: Boolean = false) = command("已请求回退") { val (client, selection) = selected(); client.rewind(selection.sessionId, userIndexFromEnd, restoreFiles) }
+    fun stopTask(taskId: String) = command("已请求停止任务") { val (client, selection) = selected(); client.stopTask(selection.sessionId, taskId) }
+    fun stopSubagent(agentId: String) = command("已请求停止子代理") { val (client, selection) = selected(); client.stopSubagent(selection.sessionId, agentId) }
     fun approve(requestId: String, decision: ApprovalDecision) = command("审批已提交") { val (client, selection) = selected(); client.respondApproval(selection.sessionId, requestId, decision) }
     fun answer(requestId: String, answer: String) = command("回答已提交") { val (client, selection) = selected(); client.respondAsk(selection.sessionId, requestId, answer) }
     fun config(provider: String?, model: String?, reasoning: Boolean?, thinking: ThinkingLevel?) = command("设置已更新") {
         val (client, selection) = selected(); client.setConfig(selection.sessionId, provider, model, reasoning, thinking); refresh(selection.hostId)
     }
     fun history() = command { val (client, selection) = selected(); val current = requireNotNull(_state.value.session); val data = client.history(selection.sessionId, current.messages.keys.minOrNull()); _state.update { it.copy(session = it.session?.prependHistory(data)) } }
-    fun create(hostId: String, projectId: String, providerId: String, modelId: String, reasoning: Boolean, thinking: ThinkingLevel, onAccepted: () -> Unit) = command {
+    fun create(
+        hostId: String,
+        projectId: String,
+        providerId: String,
+        modelId: String,
+        reasoning: Boolean,
+        thinking: ThinkingLevel,
+        firstMessage: String = "",
+        firstImages: List<ImageUpload> = emptyList(),
+        firstFiles: List<FileUpload> = emptyList(),
+        onAccepted: () -> Unit,
+    ) = command {
         val client = clients[hostId] ?: error("电脑未连接")
         val created = client.createSession(projectId, providerId, modelId, reasoning, thinking)
-        refresh(hostId); open(hostId, created.sessionId); onAccepted()
+        // 兼容旧版桌面 300ms 目录同步防抖：等新会话进入桌面目录后再 open 与发首条消息，避免 Session not found
+        repeat(5) { attempt ->
+            refresh(hostId)
+            val ready = _state.value.computers
+                .find { it.id == hostId }
+                ?.catalog?.sessions?.any { it.id == created.sessionId } == true
+            if (ready || attempt == 4) return@repeat
+            delay(150)
+        }
+        open(hostId, created.sessionId)
+        onAccepted()
+        if (firstMessage.isNotBlank() || firstImages.isNotEmpty() || firstFiles.isNotEmpty()) {
+            val uploaded = firstFiles.map { client.uploadFile(created.sessionId, it) }
+            val refs = if (firstImages.isNotEmpty()) client.uploadImages(firstImages) else emptyList()
+            val composed = composePromptWithFiles(firstMessage, uploaded)
+            client.prompt(created.sessionId, composed, refs)
+        }
+    }
+    /** 通过 images.get 二进制流拉取会话工作区图片（带内存 LRU 缓存）。 */
+    suspend fun fetchSessionImage(hostId: String, sessionId: String, rel: String): RemoteImageData {
+        val cacheKey = "$hostId|$sessionId|$rel"
+        synchronized(imageCache) { imageCache[cacheKey] }?.let { return it }
+        val client = clients[hostId] ?: error("电脑未连接")
+        val result = withContext(Dispatchers.IO) { client.image(sessionId, rel = rel) }
+        val mime = (result.metadata["mimeType"] as? JsonPrimitive)?.contentOrNull ?: "image/png"
+        val loaded = RemoteImageData(result.data, mime)
+        synchronized(imageCache) {
+            imageCache[cacheKey] = loaded
+            while (imageCache.size > 24) {
+                val eldest = imageCache.entries.firstOrNull()?.key ?: break
+                imageCache.remove(eldest)
+            }
+        }
+        return loaded
+    }
+    /** 通过 files.list 获取当前会话涉及的工作区文件与产出清单。 */
+    suspend fun listSessionFiles(hostId: String, sessionId: String): List<SessionFileEntry> {
+        val client = clients[hostId] ?: error("电脑未连接")
+        val arr = withContext(Dispatchers.IO) { client.files(sessionId) }
+        return arr.mapNotNull { item ->
+            val o = item as? JsonObject ?: return@mapNotNull null
+            val id = (o["id"] as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null
+            val rel = (o["rel"] as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null
+            val name = (o["name"] as? JsonPrimitive)?.contentOrNull ?: rel.substringAfterLast('/')
+            val size = (o["size"] as? JsonPrimitive)?.longOrNull ?: 0L
+            SessionFileEntry(id, rel, name, size)
+        }
+    }
+    /** 通过 files.read 按块拉取工作区文件（上限 32 MiB）并落盘到受限缓存目录。 */
+    suspend fun downloadSessionFile(hostId: String, sessionId: String, entry: SessionFileEntry): File {
+        val client = clients[hostId] ?: error("电脑未连接")
+        return withContext(Dispatchers.IO) {
+            val out = ByteArrayOutputStream(entry.size.coerceAtMost(4 * 1024 * 1024).toInt().coerceAtLeast(1024))
+            var offset = 0L
+            var totalSize = entry.size
+            while (true) {
+                val chunk = client.readFile(sessionId, entry.id, offset)
+                val reportedTotal = (chunk.metadata["totalSize"] as? JsonPrimitive)?.longOrNull ?: totalSize
+                totalSize = reportedTotal
+                require(totalSize <= MAX_DOWNLOAD_BYTES) { "文件超过 32 MiB 上限" }
+                if (chunk.data.isEmpty()) break
+                out.write(chunk.data)
+                offset += chunk.data.size
+                require(offset <= MAX_DOWNLOAD_BYTES) { "文件超过 32 MiB 上限" }
+                if (offset >= totalSize) break
+            }
+            RemoteFileStore.writeArtifact(application, entry.id, entry.name, out.toByteArray())
+        }
     }
     fun forget(hostId: String) = command {
         val next = credentials.filterNot { it.id == hostId }
@@ -184,4 +310,8 @@ class RemoteController(application: Application) {
         _state.update { it.copy(computers = it.computers.filterNot { host -> host.id == hostId }) }
     }
     fun setBackground(value: Boolean) { background = value; clients.values.forEach { it.connection.setBackground(value) } }
+
+    companion object {
+        private const val MAX_DOWNLOAD_BYTES = 32L * 1024 * 1024
+    }
 }

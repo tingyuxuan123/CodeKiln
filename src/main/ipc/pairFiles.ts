@@ -7,6 +7,7 @@ import {
   PAIR_FILE_LIST_LIMIT,
   type PairFilePort,
   type PairFileSource,
+  writeSessionUpload,
 } from '../services/pairFiles';
 import { readPairSessionMessages } from '../services/pairSessionHistory';
 import { artifactCandidates, resolveArtifacts } from '../services/workspaceArtifacts';
@@ -48,5 +49,17 @@ export function createPairFilesPort(): PairFilePort {
       ),
     };
   };
-  return { ...createPairFilePort(lookup), canAccess, accessKey };
+  return {
+    ...createPairFilePort(lookup),
+    canAccess,
+    accessKey,
+    async upload(target, name, bytes) {
+      const before = codeFileContext(target.sessionId);
+      if (!before) return { error: 'unavailable' };
+      const result = await writeSessionUpload(before.root, name, bytes);
+      const after = codeFileContext(target.sessionId);
+      if (!after || after.stamp !== before.stamp) return { error: 'changed' };
+      return result;
+    },
+  };
 }

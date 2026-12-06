@@ -10,7 +10,11 @@ import {
   type ThinkingLevel,
 } from '@shared/types/agent';
 import type { PairCreatedSession, PairQueueAction, PairSessionConfig } from '@shared/types/pair';
-import type { PairFilePort } from '../pairFiles';
+import {
+  PAIR_FILE_UPLOAD_MAX_BYTES,
+  type PairFilePort,
+  sanitizeUploadFileName,
+} from '../pairFiles';
 import type { PairImagePort } from '../pairImages';
 import { identifier, onlyKeys, record, safeIndex } from '../pairPolicy';
 import {
@@ -99,6 +103,7 @@ const WRITE = new Set([
   'sessions.setConfig',
   'approvals.respond',
   'asks.respond',
+  'files.upload',
   ...Object.keys(QUEUE_METHODS),
 ]);
 class RpcError extends Error {
@@ -238,6 +243,30 @@ async function files(
   const bytes = Buffer.from(value.data, 'base64');
   // size is the transferred chunk size; totalSize is the complete authorized file size.
   return { ...stream(ctx, bytes), name: value.name, offset: value.offset, totalSize: value.size };
+}
+async function uploadFile(p: Record<string, unknown>, ctx: RemoteRequestContext) {
+  keys(p, ['sessionId', 'name', 'streamId']);
+  const target = { sessionId: session(p).id };
+  const safeName = sanitizeUploadFileName(p.name);
+  if (!safeName || !safeIndex(p.streamId, 0xffffffff) || p.streamId === 0)
+    invalid('Invalid upload reference');
+  const port = available(filePort);
+  if (!port.upload) throw new RpcError('NOT_AVAILABLE', 'File upload unavailable');
+  requireOperate(ctx);
+  if (port.canAccess?.(target) === false)
+    throw new RpcError('FORBIDDEN', 'File access unavailable');
+  const stamp = port.accessKey?.(target);
+  if (stamp === null) throw new RpcError('FORBIDDEN', 'File access unavailable');
+  const bytes = ctx.uploads?.get(p.streamId);
+  if (!bytes?.byteLength || bytes.byteLength > PAIR_FILE_UPLOAD_MAX_BYTES)
+    invalid('File upload unavailable or too large');
+  ctx.uploads?.delete(p.streamId);
+  const result = await port.upload(target, safeName, bytes);
+  session(p);
+  if (port.canAccess?.(target) === false || (port.accessKey && port.accessKey(target) !== stamp))
+    throw new RpcError('FORBIDDEN', 'File authorization changed');
+  if ('error' in result) throw new RpcError('FILE_ERROR', result.error);
+  return result;
 }
 async function image(p: Record<string, unknown>, requestId: string, ctx: RemoteRequestContext) {
   keys(p, ['sessionId', 'rel', 'toolCallId']);
@@ -436,6 +465,7 @@ async function execute(
   }
   if (method === 'sessions.create') return create(p, ctx);
   if (method === 'files.list' || method === 'files.read') return files(method, p, requestId, ctx);
+  if (method === 'files.upload') return uploadFile(p, ctx);
   if (method === 'images.get') return image(p, requestId, ctx);
   if (method === 'sessions.setConfig') return config(p, ctx);
   for (const candidate of Object.keys(QUEUE_METHODS) as (keyof typeof QUEUE_METHODS)[]) {

@@ -1,6 +1,7 @@
 import {
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   symlinkSync,
   truncateSync,
@@ -13,7 +14,12 @@ import os from 'node:os';
 import path from 'node:path';
 import type { PairAdapterResult as HostToPhone, PairFileTarget } from '@shared/remoteData';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createPairFilePort, type PairFileSource } from './pairFiles';
+import {
+  createPairFilePort,
+  type PairFileSource,
+  sanitizeUploadFileName,
+  writeSessionUpload,
+} from './pairFiles';
 
 vi.mock('node:fs/promises', async (original) => {
   const fs = await original<typeof import('node:fs/promises')>();
@@ -165,5 +171,52 @@ describe('device file chunks', () => {
     expect(files.length).toBe(128);
     expect((await read(files[0].id, 0, other)).data).toBe(Buffer.from('0.txt').toString('base64'));
     expect((await read(files[0].id, 0)).error).toBe('not-found');
+  });
+
+  it('sanitizes upload names and writes files safely inside .codekiln/uploads', async () => {
+    expect(sanitizeUploadFileName('季度复盘报告_初稿.docx')).toBe('季度复盘报告_初稿.docx');
+    for (const bad of [
+      '',
+      '   ',
+      '.',
+      '..',
+      '../a.txt',
+      'a/b.txt',
+      'a\\b.txt',
+      'a\0b.txt',
+      'a\nb.txt',
+    ]) {
+      expect(sanitizeUploadFileName(bad)).toBeNull();
+    }
+
+    const payload = Buffer.from('hello revised docx');
+    const written = await writeSessionUpload(root, '季度复盘报告_初稿.docx', payload);
+    expect('error' in written).toBe(false);
+    if (!('error' in written)) {
+      expect(written.rel.startsWith('.codekiln/uploads/')).toBe(true);
+      expect(written.rel.endsWith('-季度复盘报告_初稿.docx')).toBe(true);
+      expect(written.name).toBe('季度复盘报告_初稿.docx');
+      expect(written.size).toBe(payload.length);
+      expect(readFileSync(path.join(root, written.rel)).toString()).toBe('hello revised docx');
+    }
+
+    // 拒绝空文件、超限文件与符号链接逃逸
+    expect(await writeSessionUpload(root, 'empty.txt', new Uint8Array(0))).toEqual({
+      error: 'invalid',
+    });
+    const symlinkRoot = mkdtempSync(path.join(os.tmpdir(), 'codekiln-upload-escape-'));
+    try {
+      const outside = mkdtempSync(path.join(os.tmpdir(), 'codekiln-upload-outside-'));
+      try {
+        symlinkSync(outside, path.join(symlinkRoot, '.codekiln'));
+        expect(await writeSessionUpload(symlinkRoot, 'a.txt', payload)).toEqual({
+          error: 'invalid',
+        });
+      } finally {
+        rmSync(outside, { recursive: true, force: true });
+      }
+    } finally {
+      rmSync(symlinkRoot, { recursive: true, force: true });
+    }
   });
 });

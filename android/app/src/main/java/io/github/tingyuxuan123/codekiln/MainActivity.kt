@@ -6,7 +6,6 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.mutableStateOf
-import io.github.tingyuxuan123.codekiln.ui.EnsoTheme
 import io.github.tingyuxuan123.codekiln.ui.RemoteApp
 
 class MainActivity : ComponentActivity() {
@@ -15,7 +14,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState); enableEdgeToEdge()
         if (savedInstanceState == null) link.value = intent?.dataString?.takeIf { it.startsWith("codekiln://pair#") }
-        setContent { EnsoTheme { RemoteApp(remote, link.value) { link.value = null } } }
+        // RemoteApp 自己按偏好选主题，Activity 不再套一层，避免两套 EnsoTheme 叠在一起。
+        setContent { RemoteApp(remote, link.value) { link.value = null } }
     }
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); setIntent(intent); link.value = intent.dataString?.takeIf { it.startsWith("codekiln://pair#") } }
     override fun onStart() { super.onStart(); remote.setBackground(false) }

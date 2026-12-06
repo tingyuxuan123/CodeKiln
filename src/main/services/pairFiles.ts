@@ -1,5 +1,5 @@
-import { createHash } from 'node:crypto';
-import { constants, realpathSync, type Stats, statSync } from 'node:fs';
+import { createHash, randomBytes } from 'node:crypto';
+import { constants, lstatSync, mkdirSync, realpathSync, type Stats, statSync } from 'node:fs';
 import { open } from 'node:fs/promises';
 import path from 'node:path';
 import {
@@ -18,8 +18,18 @@ export interface PairFileSource {
   artifacts: readonly { rel: string }[];
 }
 export type { PairFileCommand } from '@shared/remoteData';
+export interface PairFileUploadResult {
+  rel: string;
+  name: string;
+  size: number;
+}
 export interface PairFilePort {
   handle(command: PairFileCommand, reply: PairReply): Promise<void>;
+  upload?(
+    target: PairFileTarget,
+    name: string,
+    bytes: Uint8Array
+  ): Promise<PairFileUploadResult | { error: string }>;
   /** Main authorization checked again by the transport immediately before sending. */
   canAccess?(target: PairFileTarget): boolean;
   /** Authority version/root fingerprint, not a wire ID or a disk path from the phone. */
@@ -27,6 +37,80 @@ export interface PairFilePort {
 }
 
 export const PAIR_FILE_LIST_LIMIT = 128;
+export const PAIR_FILE_UPLOAD_MAX_BYTES = 20 * 1024 * 1024;
+const UPLOAD_SUBDIR = '.codekiln/uploads';
+
+/** 校验手机上传的单个文件名：仅允许单段安全文件名，禁止路径分隔符、控制字符与特殊目录名。 */
+export function sanitizeUploadFileName(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > 200) return null;
+  if (trimmed === '.' || trimmed === '..') return null;
+  if (trimmed.includes('/') || trimmed.includes('\\') || trimmed.includes('\0')) return null;
+  if ([...trimmed].some((char) => char.charCodeAt(0) < 0x20 || char.charCodeAt(0) === 0x7f))
+    return null;
+  return trimmed;
+}
+
+function ensureSafeDir(realRoot: string, relDir: string): string | null {
+  let current = realRoot;
+  for (const segment of relDir.split('/')) {
+    const next = path.join(current, segment);
+    try {
+      const info = lstatSync(next);
+      if (info.isSymbolicLink() || !info.isDirectory()) return null;
+    } catch {
+      mkdirSync(next, { mode: 0o700 });
+    }
+    const realNext = realpathSync(next);
+    if (realNext !== realRoot && !realNext.startsWith(`${realRoot}${path.sep}`)) return null;
+    current = realNext;
+  }
+  return current;
+}
+
+/** 将手机上传的二进制文件写入工作区 `.codekiln/uploads/`，绝不覆盖已有文件或跟随符号链接。 */
+export async function writeSessionUpload(
+  root: string,
+  rawName: unknown,
+  bytes: Uint8Array
+): Promise<PairFileUploadResult | { error: string }> {
+  const safeName = sanitizeUploadFileName(rawName);
+  if (!safeName || bytes.byteLength === 0) return { error: 'invalid' };
+  if (bytes.byteLength > PAIR_FILE_UPLOAD_MAX_BYTES) return { error: 'too-large' };
+  let realRoot: string;
+  try {
+    realRoot = realpathSync(root);
+  } catch {
+    return { error: 'unavailable' };
+  }
+  const uploadDir = ensureSafeDir(realRoot, UPLOAD_SUBDIR);
+  if (!uploadDir) return { error: 'invalid' };
+  const uniqueName = `${randomBytes(4).toString('hex')}-${safeName}`;
+  const dest = path.join(uploadDir, uniqueName);
+  const flags = constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY | constants.O_NOFOLLOW;
+  let handle: Awaited<ReturnType<typeof open>> | null = null;
+  try {
+    handle = await open(dest, flags, 0o600);
+    let offset = 0;
+    while (offset < bytes.byteLength) {
+      const written = await handle.write(bytes, offset, bytes.byteLength - offset);
+      if (!written.bytesWritten) return { error: 'write-failed' };
+      offset += written.bytesWritten;
+    }
+    const realDest = realpathSync(dest);
+    if (!realDest.startsWith(`${realRoot}${path.sep}`)) return { error: 'invalid' };
+    return {
+      rel: `${UPLOAD_SUBDIR}/${uniqueName}`,
+      name: safeName,
+      size: bytes.byteLength,
+    };
+  } catch {
+    return { error: 'write-failed' };
+  } finally {
+    await handle?.close().catch(() => {});
+  }
+}
 type Lookup = (target: PairFileTarget) => Promise<PairFileSource | null>;
 interface ResolvedFile {
   entry: PairFileEntry;

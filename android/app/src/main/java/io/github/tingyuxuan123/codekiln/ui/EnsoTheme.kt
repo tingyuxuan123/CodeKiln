@@ -69,11 +69,17 @@ private val LocalEnsoColors = staticCompositionLocalOf { Light }
 
 internal object Enso {
     val colors: EnsoColors @Composable get() = LocalEnsoColors.current
+    val dark: Boolean @Composable get() = LocalEnsoColors.current.dark
     val pillShape = RoundedCornerShape(percent = 50)
     val composerShape = RoundedCornerShape(24.dp)
     val sheetShape = RoundedCornerShape(26.dp)
     val cameraShape = RoundedCornerShape(28.dp)
     val mono = FontFamily(Font(R.font.jetbrains_mono_regular))
+
+    /** 设计稿的间距与圆角节奏，全应用共用一套。 */
+    val cardRadius = RoundedCornerShape(16.dp)
+    val controlRadius = RoundedCornerShape(12.dp)
+    val gutter = 16.dp
 }
 
 internal fun ensoText(

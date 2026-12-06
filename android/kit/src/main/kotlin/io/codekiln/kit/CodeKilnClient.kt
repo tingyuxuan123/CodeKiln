@@ -10,6 +10,8 @@ enum class ApprovalDecision(val wire: String) { ALLOW("allow"), ALLOW_SESSION("a
 enum class ThinkingLevel(val wire: String) { MINIMAL("minimal"), LOW("low"), MEDIUM("medium"), HIGH("high"), XHIGH("xhigh"), MAX("max") }
 data class ImageUpload(val data: ByteArray, val mimeType: String)
 data class ImageReference(val streamId: Int, val mimeType: String)
+data class FileUpload(val data: ByteArray, val name: String)
+data class UploadedFile(val rel: String, val name: String, val size: Long)
 data class Accepted(val accepted: Boolean)
 data class CreatedSession(val sessionId: String, val projectId: String, val providerId: String, val modelId: String)
 data class BinaryResult(val data: ByteArray, val metadata: JsonObject)
@@ -99,6 +101,15 @@ class CodeKilnClient(val connection: SessionConnection) {
     private suspend fun sessionAction(method: String, id: String) = accepted(method) { put("sessionId", id) }
     suspend fun files(id: String): JsonArray = call("files.list") { put("sessionId", id) }.jsonObject.getValue("files").jsonArray
     suspend fun readFile(id: String, fileId: String, offset: Long = 0): BinaryResult = binary(call("files.read") { put("sessionId", id); put("fileId", fileId); put("offset", offset) }.jsonObject)
+    suspend fun uploadFile(id: String, file: FileUpload): UploadedFile {
+        require(file.data.isNotEmpty() && file.data.size <= 20 * 1024 * 1024) { "文件大小需在 1B 到 20 MiB 之间" }
+        val cleanName = file.name.trim()
+        require(cleanName.isNotEmpty() && cleanName.length <= 200 && !cleanName.contains('/') && !cleanName.contains('\\') && cleanName != "." && cleanName != "..") { "非法文件名" }
+        val stream = streamIds.getAndIncrement(); check(stream > 0)
+        connection.sendBytes(stream, file.data)
+        val o = call("files.upload") { put("sessionId", id); put("name", cleanName); put("streamId", stream) }.jsonObject
+        return UploadedFile(o.string("rel"), o.string("name"), o.long("size"))
+    }
     suspend fun image(id: String, rel: String? = null, toolCallId: String? = null): BinaryResult {
         require((rel == null) != (toolCallId == null))
         return binary(call("images.get") { put("sessionId", id); rel?.let { put("rel", it) }; toolCallId?.let { put("toolCallId", it) } }.jsonObject)

@@ -2,9 +2,9 @@
 	"version": 1,
 	"type": "vetta-design",
 	"canvas": {
-		"zoom": 0.49890343775696716,
-		"x": -986.2336255565733,
-		"y": 172.64793252690106
+		"zoom": 0.45764693697633324,
+		"x": -4008.7361583152806,
+		"y": 119.41119428277307
 	},
 	"frames": [
 		{
@@ -14,11 +14,11 @@
 			"y": 0,
 			"width": 390,
 			"height": 844,
-			"title": "我的电脑 · 黑色",
+			"title": "13 · 我的电脑（深色）",
 			"meta": {
 				"width": 390,
 				"height": 844,
-				"title": "我的电脑 · 黑色"
+				"title": "13 · 我的电脑（深色）"
 			}
 		},
 		{
@@ -28,11 +28,39 @@
 			"y": 0,
 			"width": 390,
 			"height": 844,
-			"title": "我的电脑",
+			"title": "13 · 我的电脑",
 			"meta": {
 				"width": 390,
 				"height": 844,
-				"title": "我的电脑"
+				"title": "13 · 我的电脑"
+			}
+		},
+		{
+			"id": "conversation-ask-dark",
+			"file": "frames/conversation-ask-dark.tsx",
+			"x": 8460,
+			"y": 0,
+			"width": 390,
+			"height": 844,
+			"title": "09 · 会话 · 提问与插话（深色）",
+			"meta": {
+				"width": 390,
+				"height": 844,
+				"title": "09 · 会话 · 提问与插话（深色）"
+			}
+		},
+		{
+			"id": "conversation-ask",
+			"file": "frames/conversation-ask.tsx",
+			"x": 8930,
+			"y": 0,
+			"width": 390,
+			"height": 844,
+			"title": "09 · 会话 · 提问与插话",
+			"meta": {
+				"width": 390,
+				"height": 844,
+				"title": "09 · 会话 · 提问与插话"
 			}
 		},
 		{
@@ -42,11 +70,67 @@
 			"y": 0,
 			"width": 390,
 			"height": 844,
-			"title": "会话详情 · 黑色",
+			"title": "08 · 会话 · 审批态（深色）",
 			"meta": {
 				"width": 390,
 				"height": 844,
-				"title": "会话详情 · 黑色"
+				"title": "08 · 会话 · 审批态（深色）"
+			}
+		},
+		{
+			"id": "conversation-media-dark",
+			"file": "frames/conversation-media-dark.tsx",
+			"x": 11280,
+			"y": 0,
+			"width": 390,
+			"height": 844,
+			"title": "10 · 会话 · 生图与文件交付（深色）",
+			"meta": {
+				"width": 390,
+				"height": 844,
+				"title": "10 · 会话 · 生图与文件交付（深色）"
+			}
+		},
+		{
+			"id": "conversation-media",
+			"file": "frames/conversation-media.tsx",
+			"x": 11750,
+			"y": 0,
+			"width": 390,
+			"height": 844,
+			"title": "10 · 会话 · 生图与文件交付",
+			"meta": {
+				"width": 390,
+				"height": 844,
+				"title": "10 · 会话 · 生图与文件交付"
+			}
+		},
+		{
+			"id": "conversation-sheet-dark",
+			"file": "frames/conversation-sheet-dark.tsx",
+			"x": 9400,
+			"y": 0,
+			"width": 390,
+			"height": 844,
+			"title": "12 · 会话 · 文件下载与队列（深色）",
+			"meta": {
+				"width": 390,
+				"height": 844,
+				"title": "12 · 会话 · 文件下载与队列（深色）"
+			}
+		},
+		{
+			"id": "conversation-sheet",
+			"file": "frames/conversation-sheet.tsx",
+			"x": 9870,
+			"y": 0,
+			"width": 390,
+			"height": 844,
+			"title": "12 · 会话 · 文件下载与队列",
+			"meta": {
+				"width": 390,
+				"height": 844,
+				"title": "12 · 会话 · 文件下载与队列"
 			}
 		},
 		{
@@ -56,11 +140,39 @@
 			"y": 0,
 			"width": 390,
 			"height": 844,
-			"title": "会话详情",
+			"title": "08 · 会话 · 审批态",
 			"meta": {
 				"width": 390,
 				"height": 844,
-				"title": "会话详情"
+				"title": "08 · 会话 · 审批态"
+			}
+		},
+		{
+			"id": "image-preview-dark",
+			"file": "frames/image-preview-dark.tsx",
+			"x": 12220,
+			"y": 0,
+			"width": 390,
+			"height": 844,
+			"title": "11 · 大图预览与保存（深色）",
+			"meta": {
+				"width": 390,
+				"height": 844,
+				"title": "11 · 大图预览与保存（深色）"
+			}
+		},
+		{
+			"id": "image-preview",
+			"file": "frames/image-preview.tsx",
+			"x": 12690,
+			"y": 0,
+			"width": 390,
+			"height": 844,
+			"title": "11 · 大图预览与保存",
+			"meta": {
+				"width": 390,
+				"height": 844,
+				"title": "11 · 大图预览与保存"
 			}
 		},
 		{
@@ -70,11 +182,11 @@
 			"y": 0,
 			"width": 390,
 			"height": 844,
-			"title": "收件箱 · 黑色",
+			"title": "04 · 会话收件箱（深色）",
 			"meta": {
 				"width": 390,
 				"height": 844,
-				"title": "收件箱 · 黑色"
+				"title": "04 · 会话收件箱（深色）"
 			}
 		},
 		{
@@ -84,11 +196,11 @@
 			"y": 0,
 			"width": 390,
 			"height": 844,
-			"title": "收件箱",
+			"title": "04 · 会话收件箱",
 			"meta": {
 				"width": 390,
 				"height": 844,
-				"title": "收件箱"
+				"title": "04 · 会话收件箱"
 			}
 		},
 		{
@@ -98,11 +210,39 @@
 			"y": 0,
 			"width": 390,
 			"height": 844,
-			"title": "新建任务 · 黑色",
+			"title": "06 · 新建会话（深色）",
 			"meta": {
 				"width": 390,
 				"height": 844,
-				"title": "新建任务 · 黑色"
+				"title": "06 · 新建会话（深色）"
+			}
+		},
+		{
+			"id": "new-picker-dark",
+			"file": "frames/new-picker-dark.tsx",
+			"x": 10340,
+			"y": 0,
+			"width": 390,
+			"height": 844,
+			"title": "07 · 切换项目与模型（深色）",
+			"meta": {
+				"width": 390,
+				"height": 844,
+				"title": "07 · 切换项目与模型（深色）"
+			}
+		},
+		{
+			"id": "new-picker",
+			"file": "frames/new-picker.tsx",
+			"x": 10810,
+			"y": 0,
+			"width": 390,
+			"height": 844,
+			"title": "07 · 切换项目与模型",
+			"meta": {
+				"width": 390,
+				"height": 844,
+				"title": "07 · 切换项目与模型"
 			}
 		},
 		{
@@ -112,11 +252,39 @@
 			"y": 0,
 			"width": 390,
 			"height": 844,
-			"title": "新建任务",
+			"title": "06 · 新建会话",
 			"meta": {
 				"width": 390,
 				"height": 844,
-				"title": "新建任务"
+				"title": "06 · 新建会话"
+			}
+		},
+		{
+			"id": "onboarding-dark",
+			"file": "frames/onboarding-dark.tsx",
+			"x": 5640,
+			"y": 0,
+			"width": 390,
+			"height": 844,
+			"title": "01 · 首次引导（深色）",
+			"meta": {
+				"width": 390,
+				"height": 844,
+				"title": "01 · 首次引导（深色）"
+			}
+		},
+		{
+			"id": "onboarding",
+			"file": "frames/onboarding.tsx",
+			"x": 6110,
+			"y": 0,
+			"width": 390,
+			"height": 844,
+			"title": "01 · 首次引导",
+			"meta": {
+				"width": 390,
+				"height": 844,
+				"title": "01 · 首次引导"
 			}
 		},
 		{
@@ -126,11 +294,39 @@
 			"y": 0,
 			"width": 390,
 			"height": 844,
-			"title": "配对 · 黑色",
+			"title": "02 · 扫码配对（深色）",
 			"meta": {
 				"width": 390,
 				"height": 844,
-				"title": "配对 · 黑色"
+				"title": "02 · 扫码配对（深色）"
+			}
+		},
+		{
+			"id": "pairing-verify-dark",
+			"file": "frames/pairing-verify-dark.tsx",
+			"x": 6580,
+			"y": 0,
+			"width": 390,
+			"height": 844,
+			"title": "03 · 核验码确认（深色）",
+			"meta": {
+				"width": 390,
+				"height": 844,
+				"title": "03 · 核验码确认（深色）"
+			}
+		},
+		{
+			"id": "pairing-verify",
+			"file": "frames/pairing-verify.tsx",
+			"x": 7050,
+			"y": 0,
+			"width": 390,
+			"height": 844,
+			"title": "03 · 核验码确认",
+			"meta": {
+				"width": 390,
+				"height": 844,
+				"title": "03 · 核验码确认"
 			}
 		},
 		{
@@ -140,11 +336,39 @@
 			"y": 0,
 			"width": 390,
 			"height": 844,
-			"title": "配对",
+			"title": "02 · 扫码配对",
 			"meta": {
 				"width": 390,
 				"height": 844,
-				"title": "配对"
+				"title": "02 · 扫码配对"
+			}
+		},
+		{
+			"id": "projects-dark",
+			"file": "frames/projects-dark.tsx",
+			"x": 7520,
+			"y": 0,
+			"width": 390,
+			"height": 844,
+			"title": "05 · 项目列表（深色）",
+			"meta": {
+				"width": 390,
+				"height": 844,
+				"title": "05 · 项目列表（深色）"
+			}
+		},
+		{
+			"id": "projects",
+			"file": "frames/projects.tsx",
+			"x": 7990,
+			"y": 0,
+			"width": 390,
+			"height": 844,
+			"title": "05 · 项目列表",
+			"meta": {
+				"width": 390,
+				"height": 844,
+				"title": "05 · 项目列表"
 			}
 		},
 		{
@@ -154,11 +378,11 @@
 			"y": 0,
 			"width": 390,
 			"height": 844,
-			"title": "设置 · 黑色",
+			"title": "14 · 设置（深色）",
 			"meta": {
 				"width": 390,
 				"height": 844,
-				"title": "设置 · 黑色"
+				"title": "14 · 设置（深色）"
 			}
 		},
 		{
@@ -168,11 +392,11 @@
 			"y": 0,
 			"width": 390,
 			"height": 844,
-			"title": "设置",
+			"title": "14 · 设置",
 			"meta": {
 				"width": 390,
 				"height": 844,
-				"title": "设置"
+				"title": "14 · 设置"
 			}
 		}
 	],

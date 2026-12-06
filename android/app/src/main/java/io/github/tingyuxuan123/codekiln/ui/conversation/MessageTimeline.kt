@@ -1,0 +1,443 @@
+package io.github.tingyuxuan123.codekiln.ui.conversation
+
+import android.graphics.BitmapFactory
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.mikepenz.markdown.m3.Markdown
+import com.mikepenz.markdown.m3.markdownColor
+import com.mikepenz.markdown.m3.markdownTypography
+import io.codekiln.kit.MessagePart
+import io.codekiln.kit.SessionMessage
+import io.github.tingyuxuan123.codekiln.RemoteImageData
+import io.github.tingyuxuan123.codekiln.ui.Enso
+import io.github.tingyuxuan123.codekiln.ui.EnsoIcon
+import io.github.tingyuxuan123.codekiln.ui.Glyph
+import io.github.tingyuxuan123.codekiln.ui.common.ensoCard
+import io.github.tingyuxuan123.codekiln.ui.ensoText
+import io.github.tingyuxuan123.codekiln.ui.settings.formatBytes
+import kotlinx.serialization.json.JsonPrimitive
+
+/** 阅读偏好：控制只读工具是否折叠成一行、流式思考是否默认展开。 */
+internal data class TimelineOptions(
+    val compactReadOnlyTools: Boolean = true,
+    val expandLiveReasoning: Boolean = true,
+)
+
+internal data class PreviewImagePayload(
+    val bytes: ByteArray,
+    val mimeType: String,
+    val title: String,
+    val relPath: String? = null,
+)
+
+private val readOnlyTools = setOf("read", "grep", "glob", "ls", "find")
+
+/** 一条消息：用户消息靠右弱区分，助手消息全宽铺排；支持拉取 AI 生成图与 Markdown 本地图片。 */
+@Composable
+internal fun MessageBlock(
+    message: SessionMessage,
+    outputs: Map<String, String>,
+    options: TimelineOptions,
+    live: Boolean,
+    onFetchImage: (suspend (String) -> RemoteImageData)? = null,
+    onPreviewImage: ((PreviewImagePayload) -> Unit)? = null,
+    onSaveImage: ((PreviewImagePayload) -> Unit)? = null,
+    onShareImage: ((PreviewImagePayload) -> Unit)? = null,
+) {
+    when (message.role) {
+        "user" -> UserBubble(message)
+        "toolResult" -> {
+            val generated = remember(message) { extractGeneratedImage(message) }
+            if (generated != null && onFetchImage != null) {
+                RemoteGeneratedImageCard(
+                    relPath = generated.relPath,
+                    fallbackMime = generated.mimeType,
+                    onFetchImage = onFetchImage,
+                    onPreviewImage = onPreviewImage,
+                    onSaveImage = onSaveImage,
+                    onShareImage = onShareImage,
+                )
+            } else {
+                ToolResultCard(message)
+            }
+        }
+        "compactionSummary" -> Text(
+            "以上对话已压缩",
+            style = ensoText(11, 15),
+            color = Enso.colors.faint,
+            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        )
+        else -> AssistantBlock(
+            message = message,
+            outputs = outputs,
+            options = options,
+            live = live,
+            onFetchImage = onFetchImage,
+            onPreviewImage = onPreviewImage,
+            onSaveImage = onSaveImage,
+            onShareImage = onShareImage,
+        )
+    }
+}
+
+@Composable
+private fun UserBubble(message: SessionMessage) {
+    val text = message.content.filter { it.type == "text" }.joinToString("\n\n") { it.text }
+    val images = message.content.count { it.type == "image" }
+    if (text.isBlank() && images == 0) return
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+        Column(
+            Modifier
+                .widthIn(max = 300.dp)
+                .clip(Enso.cardRadius)
+                .background(Enso.colors.card2)
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+        ) {
+            if (text.isNotBlank()) SelectionContainer {
+                Text(text, style = ensoText(15, 22), color = Enso.colors.ink)
+            }
+            if (images > 0) {
+                Row(Modifier.padding(top = if (text.isBlank()) 0.dp else 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Glyph(EnsoIcon.Picture, Modifier.size(14.dp), Enso.colors.dim)
+                    Text("$images 张图片", style = ensoText(12, 16), color = Enso.colors.dim, modifier = Modifier.padding(start = 4.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AssistantBlock(
+    message: SessionMessage,
+    outputs: Map<String, String>,
+    options: TimelineOptions,
+    live: Boolean,
+    onFetchImage: (suspend (String) -> RemoteImageData)?,
+    onPreviewImage: ((PreviewImagePayload) -> Unit)?,
+    onSaveImage: ((PreviewImagePayload) -> Unit)?,
+    onShareImage: ((PreviewImagePayload) -> Unit)?,
+) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        message.content.forEach { part ->
+            when (part.type) {
+                "text" -> if (part.text.isNotBlank()) {
+                    SelectionContainer {
+                        Markdown(
+                            part.text,
+                            colors = markdownColor(text = Enso.colors.ink),
+                            typography = markdownTypography(
+                                text = ensoText(15, 22),
+                                paragraph = ensoText(15, 22),
+                                list = ensoText(15, 22),
+                                quote = ensoText(15, 22),
+                                code = ensoText(13, 19, font = Enso.mono),
+                                inlineCode = ensoText(13, 19, font = Enso.mono),
+                            ),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    if (onFetchImage != null) {
+                        val relImages = remember(part.text) { extractMarkdownImageRels(part.text) }
+                        relImages.forEach { rel ->
+                            RemoteGeneratedImageCard(
+                                relPath = rel,
+                                fallbackMime = null,
+                                onFetchImage = onFetchImage,
+                                onPreviewImage = onPreviewImage,
+                                onSaveImage = onSaveImage,
+                                onShareImage = onShareImage,
+                            )
+                        }
+                    }
+                }
+                "thinking" -> ThinkingStrip(part.text, defaultOpen = live && options.expandLiveReasoning)
+                "toolCall" -> ToolCallCard(
+                    part,
+                    outputs[part.id],
+                    compact = options.compactReadOnlyTools && part.name in readOnlyTools,
+                )
+                "image" -> ((part.raw["data"] as? JsonPrimitive)?.content)?.let { data ->
+                    InlineImage(data) { bytes, mime, name ->
+                        onPreviewImage?.invoke(PreviewImagePayload(bytes, mime, name))
+                    }
+                }
+            }
+        }
+        if (message.error) {
+            Text(
+                message.content.firstOrNull { it.type == "text" }?.text ?: "工具执行失败",
+                style = ensoText(13, 19),
+                color = Enso.colors.red,
+            )
+        }
+    }
+}
+
+/** 通过 `images.get` 二进制流拉取并展示 AI 生成图片 / 工作区图片，支持查看大图、存相册与转发。 */
+@Composable
+private fun RemoteGeneratedImageCard(
+    relPath: String,
+    fallbackMime: String?,
+    onFetchImage: suspend (String) -> RemoteImageData,
+    onPreviewImage: ((PreviewImagePayload) -> Unit)?,
+    onSaveImage: ((PreviewImagePayload) -> Unit)?,
+    onShareImage: ((PreviewImagePayload) -> Unit)?,
+) {
+    var data by remember(relPath) { mutableStateOf<RemoteImageData?>(null) }
+    var failed by remember(relPath) { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(relPath) {
+        failed = null
+        try {
+            data = onFetchImage(relPath)
+        } catch (e: Exception) {
+            failed = e.message ?: "加载图片失败"
+        }
+    }
+
+    val decoded = remember(data) {
+        val loaded = data ?: return@remember null
+        runCatching {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(loaded.bytes, 0, loaded.bytes.size, bounds)
+            var sample = 1
+            while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 1280) sample *= 2
+            val bmp = BitmapFactory.decodeByteArray(
+                loaded.bytes,
+                0,
+                loaded.bytes.size,
+                BitmapFactory.Options().apply { inSampleSize = sample },
+            )?.asImageBitmap()
+            if (bmp != null) Triple(bmp, bounds.outWidth, bounds.outHeight) else null
+        }.getOrNull()
+    }
+
+    val fileName = relPath.substringAfterLast('/')
+    val payload = data?.let { PreviewImagePayload(it.bytes, it.mimeType.ifBlank { fallbackMime ?: "image/png" }, fileName, relPath) }
+
+    Column(Modifier.fillMaxWidth().ensoCard()) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 140.dp, max = 260.dp)
+                .background(Enso.colors.card2)
+                .clickable(enabled = payload != null && onPreviewImage != null) {
+                    payload?.let { onPreviewImage?.invoke(it) }
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            when {
+                decoded != null -> {
+                    Image(
+                        bitmap = decoded.first,
+                        contentDescription = fileName,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 160.dp, max = 260.dp),
+                    )
+                    Box(
+                        Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(10.dp)
+                            .size(30.dp)
+                            .clip(Enso.pillShape)
+                            .background(androidx.compose.ui.graphics.Color(0x88000000)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Glyph(EnsoIcon.Maximize, Modifier.size(14.dp), androidx.compose.ui.graphics.Color.White, "查看大图")
+                    }
+                }
+                failed != null -> {
+                    Text(failed ?: "图片暂不可用", style = ensoText(12, 17), color = Enso.colors.dim, modifier = Modifier.padding(16.dp))
+                }
+                else -> {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Glyph(EnsoIcon.Loader, Modifier.size(16.dp), Enso.colors.dim)
+                        Text("正在加载图片…", style = ensoText(12, 16), color = Enso.colors.dim, modifier = Modifier.padding(start = 8.dp))
+                    }
+                }
+            }
+        }
+
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(fileName, style = ensoText(12, 16, FontWeight.Medium, Enso.mono), color = Enso.colors.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val meta = buildString {
+                    decoded?.let { append("${it.second}×${it.third}") }
+                    data?.let {
+                        if (isNotEmpty()) append(" · ")
+                        append(formatBytes(it.bytes.size.toLong()))
+                    }
+                }
+                if (meta.isNotBlank()) {
+                    Text(meta, style = ensoText(11, 15, font = Enso.mono), color = Enso.colors.dim)
+                }
+            }
+            if (payload != null && onSaveImage != null) {
+                Row(
+                    Modifier
+                        .height(32.dp)
+                        .clip(Enso.pillShape)
+                        .background(Enso.colors.pill)
+                        .clickable { onSaveImage(payload) }
+                        .padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Glyph(EnsoIcon.Download, Modifier.size(13.dp), Enso.colors.pillInk)
+                    Text("存相册", style = ensoText(12, 16, FontWeight.Medium), color = Enso.colors.pillInk, modifier = Modifier.padding(start = 4.dp))
+                }
+            }
+            if (payload != null && onShareImage != null) {
+                Spacer(Modifier.width(6.dp))
+                Box(
+                    Modifier
+                        .size(32.dp)
+                        .clip(Enso.pillShape)
+                        .background(Enso.colors.card2)
+                        .clickable { onShareImage(payload) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Glyph(EnsoIcon.Share, Modifier.size(14.dp), Enso.colors.ink, "转发图片")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ThinkingStrip(text: String, defaultOpen: Boolean) {
+    var open by remember(text) { mutableStateOf(defaultOpen) }
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(Enso.controlRadius)
+            .background(Enso.colors.card)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+    ) {
+        Row(Modifier.clickable { open = !open }, verticalAlignment = Alignment.CenterVertically) {
+            Glyph(EnsoIcon.Brain, Modifier.size(15.dp), Enso.colors.yellow)
+            Text(
+                "思考 · ${text.length} 字",
+                style = ensoText(13, 18),
+                color = Enso.colors.dim,
+                modifier = Modifier.weight(1f).padding(start = 8.dp),
+                maxLines = 1,
+            )
+            Glyph(if (open) EnsoIcon.Up else EnsoIcon.Down, Modifier.size(15.dp), Enso.colors.faint)
+        }
+        if (open) SelectionContainer {
+            Text(
+                text,
+                style = ensoText(13, 20),
+                color = Enso.colors.ink2,
+                modifier = Modifier.padding(top = 8.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun ToolCallCard(part: MessagePart, output: String?, compact: Boolean) {
+    var open by remember { mutableStateOf(false) }
+    val name = part.name.ifBlank { "tool" }
+    val summary = part.text.lineSequence().firstOrNull { it.isNotBlank() }?.trim().orEmpty()
+    if (compact && !open) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clip(Enso.pillShape)
+                .background(Enso.colors.card2)
+                .clickable { open = true }
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Glyph(EnsoIcon.Search, Modifier.size(13.dp), Enso.colors.dim)
+            Text(name, style = ensoText(13, 18, FontWeight.Medium), color = Enso.colors.ink2, maxLines = 1, modifier = Modifier.padding(start = 6.dp))
+            Text(
+                summary,
+                style = ensoText(12, 18, font = Enso.mono),
+                color = Enso.colors.dim,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f).padding(start = 8.dp),
+            )
+        }
+        return
+    }
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(Enso.controlRadius)
+            .background(Enso.colors.card)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+    ) {
+        Row(Modifier.clickable { open = !open }, verticalAlignment = Alignment.CenterVertically) {
+            Text(name, style = ensoText(13, 18, FontWeight.Medium, Enso.mono), color = Enso.colors.ink2, maxLines = 1)
+            Text(
+                summary,
+                style = ensoText(12, 18, font = Enso.mono),
+                color = Enso.colors.dim,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f).padding(start = 8.dp),
+            )
+            Glyph(if (open) EnsoIcon.Up else EnsoIcon.Down, Modifier.size(15.dp), Enso.colors.faint)
+        }
+        if (open) {
+            SelectionContainer {
+                Column {
+                    Text(part.text, style = ensoText(12, 18, font = Enso.mono), color = Enso.colors.dim)
+                    if (!output.isNullOrBlank()) {
+                        Box(Modifier.padding(top = 8.dp).fillMaxWidth().height(1.dp).background(Enso.colors.line))
+                        Text(output, style = ensoText(12, 18, font = Enso.mono), color = Enso.colors.ink2, modifier = Modifier.padding(top = 8.dp))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ToolResultCard(message: SessionMessage) {
+    val text = message.content.joinToString("\n") { it.text }
+    if (text.isBlank()) return
+    var open by remember { mutableStateOf(false) }
+    val title = message.toolName.ifBlank { "工具结果" }
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(Enso.controlRadius)
+            .background(Enso.colors.card)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+    ) {
+        Row(Modifier.clickable { open = !open }, verticalAlignment = Alignment.CenterVertically) {
+            Glyph(EnsoIcon.Terminal, Modifier.size(14.dp), if (message.error) Enso.colors.red else Enso.colors.dim)
+            Text(
+                "$title · ${text.length} 字",
+                style = ensoText(13, 18),
+                color = Enso.colors.ink2,
+                modifier = Modifier.weight(1f).padding(start = 8.dp),
+                maxLines = 1,
+            )
+            Glyph(if (open) EnsoIcon.Up else EnsoIcon.Down, Modifier.size(15.dp), Enso.colors.faint)
+        }
+        if (open) SelectionContainer {
+            Text(text, style = ensoText(12, 18, font = Enso.mono), color = Enso.colors.ink2, modifier = Modifier.padding(top = 8.dp))
+        }
+    }
+}

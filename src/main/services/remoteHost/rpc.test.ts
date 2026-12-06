@@ -397,4 +397,64 @@ describe('remote RPC authorization and receipts', () => {
     expect(await dispatchRemoteRequest(request, ctx)).toMatchObject({ ok: false });
     expect(ctx.stream).not.toHaveBeenCalled();
   });
+
+  it('uploads arbitrary files only with operate scope and consumes stream once', async () => {
+    const upload = vi.fn(async (_target, name: string, bytes: Uint8Array) => ({
+      rel: `.codekiln/uploads/deadbeef-${name}`,
+      name,
+      size: bytes.byteLength,
+    }));
+    setRemoteFilePort({
+      canAccess: () => true,
+      accessKey: () => 'root-v1',
+      async handle() {},
+      upload,
+    });
+
+    // read scope 被拒绝且不消费流
+    const readOnly = context('read');
+    readOnly.uploads.set(5, new Uint8Array([1, 2, 3, 4]));
+    expect(
+      await dispatchRemoteRequest(
+        req('files.upload', { sessionId: 's', name: 'report.docx', streamId: 5 }),
+        readOnly
+      )
+    ).toMatchObject({ ok: false, error: { code: 'FORBIDDEN' } });
+    expect(readOnly.uploads.has(5)).toBe(true);
+    expect(upload).not.toHaveBeenCalled();
+
+    // 非法文件名被拒绝
+    const ctx = context();
+    ctx.uploads.set(6, new Uint8Array([1, 2, 3, 4]));
+    expect(
+      await dispatchRemoteRequest(
+        req('files.upload', { sessionId: 's', name: '../escape.docx', streamId: 6 }),
+        ctx
+      )
+    ).toMatchObject({ ok: false, error: { code: 'INVALID_PARAMS' } });
+    expect(upload).not.toHaveBeenCalled();
+
+    // 正常上传：消费流并返回工作区相对路径
+    const ok = await dispatchRemoteRequest(
+      req('files.upload', { sessionId: 's', name: '季度复盘.docx', streamId: 6 }),
+      ctx
+    );
+    expect(ok).toMatchObject({
+      ok: true,
+      result: {
+        rel: '.codekiln/uploads/deadbeef-季度复盘.docx',
+        name: '季度复盘.docx',
+        size: 4,
+      },
+    });
+    expect(ctx.uploads.has(6)).toBe(false);
+
+    // 同一流不能重复消费
+    expect(
+      await dispatchRemoteRequest(
+        req('files.upload', { sessionId: 's', name: '季度复盘.docx', streamId: 6 }),
+        ctx
+      )
+    ).toMatchObject({ ok: false, error: { code: 'INVALID_PARAMS' } });
+  });
 });
