@@ -10,6 +10,7 @@ const harness = vi.hoisted(() => ({
   editors: [] as { focus: ReturnType<typeof vi.fn> }[],
   read: vi.fn(),
   listDir: vi.fn(),
+  reveal: vi.fn(),
   designEnabled: true,
   projectKind: 'local',
   t: (key: string) => key,
@@ -118,6 +119,7 @@ vi.mock('@/components/ui/context-menu', () => {
 vi.mock('./FilesSearchPane', () => ({ FilesSearchPane: () => null }));
 vi.mock('./fileTreeMenu', () => ({
   isMarkdownRel: (rel: string) => /\.(md|markdown|mdx)$/i.test(rel),
+  revealLabel: () => 'Reveal in Finder',
   FileTreeMenu: ({ children }: { children?: ReactNode }) => <>{children}</>,
 }));
 vi.mock('./filePreviewMarkdown', () => ({
@@ -152,6 +154,7 @@ beforeEach(() => {
       workspaceFiles: {
         read: harness.read,
         listDir: harness.listDir,
+        reveal: harness.reveal,
         watchStart: vi.fn(async () => ({ ok: true })),
         watchStop: vi.fn(async () => ({ ok: true })),
         onChange: () => vi.fn(),
@@ -165,6 +168,7 @@ beforeEach(() => {
   harness.projectKind = 'local';
   harness.read.mockReset().mockResolvedValue({ ok: true, content: '# README\ncontent' });
   harness.listDir.mockReset().mockResolvedValue({ ok: true, entries: [] });
+  harness.reveal.mockReset().mockResolvedValue({ ok: true });
   container = dom.document.getElementById('root') as unknown as HTMLElement;
   root = createRoot(container);
 });
@@ -232,5 +236,32 @@ describe('FilesView 文件链接预览', () => {
     expect(container.querySelector('[data-viewer="source"]')).not.toBeNull();
     expect(previous?.focus).not.toHaveBeenCalled();
     expect(harness.editors.at(-1)?.focus).toHaveBeenCalledWith({ lineNumber: 12 });
+  });
+
+  it('过大文件不渲染编辑器，提供外部文件夹定位入口', async () => {
+    harness.read.mockResolvedValue({ ok: false, error: 'too-large' });
+    await mount();
+    await act(async () => harness.opener?.('huge.apk'));
+    expect(container.querySelector('[data-viewer="source"]')).toBeNull();
+    expect(container.textContent).toContain('This file is too large to open in the editor.');
+    const button = [...container.querySelectorAll('button')].find((el) =>
+      el.textContent?.includes('Reveal in Finder')
+    );
+    expect(button).toBeDefined();
+    await act(async () => button?.click());
+    expect(harness.reveal).toHaveBeenCalledWith({
+      conversationId: 'owner',
+      projectId: 'project',
+      rel: 'huge.apk',
+    });
+  });
+
+  it('远程项目的过大文件不提供本地文件夹入口', async () => {
+    harness.projectKind = 'ssh';
+    harness.read.mockResolvedValue({ ok: false, error: 'too-large' });
+    await mount();
+    await act(async () => harness.opener?.('huge.apk'));
+    expect(container.textContent).toContain('This file is too large to open in the editor.');
+    expect(container.textContent).not.toContain('Reveal in Finder');
   });
 });

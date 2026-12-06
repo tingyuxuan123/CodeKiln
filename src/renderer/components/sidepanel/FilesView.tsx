@@ -4,7 +4,7 @@ import { EditProvider, File, Virtualizer } from '@pierre/diffs/react';
 import { projectDisplayName } from '@shared/projectName';
 import type { FilesDirEntry } from '@shared/types';
 import type { ProjectedMessage } from '@shared/types/agent';
-import { ChevronRight, Code2, Eye, RefreshCw, Search } from 'lucide-react';
+import { ChevronRight, Code2, Eye, FolderOpen, RefreshCw, Search } from 'lucide-react';
 import { type ReactElement, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ConfirmDialog } from '@/components/chat/ConfirmDialog';
 import { CODE_THEME, ensureHighlighter } from '@/components/chat/codeHighlighter';
@@ -54,7 +54,7 @@ import {
   wasPathInvalidated,
 } from './filesViewRel';
 import { readWorkspaceDocument, refreshWorkspaceDocument } from './filesWorkspaceRefresh';
-import { FileTreeMenu, isMarkdownRel } from './fileTreeMenu';
+import { FileTreeMenu, isMarkdownRel, revealLabel } from './fileTreeMenu';
 import { idsToClose } from './tabCloseActions';
 
 const FILE_OPTIONS = {
@@ -1155,8 +1155,21 @@ export function FilesView({ conversationId, projectId }: FilesViewProps) {
                 />
               ) : null
             ) : active.tooLarge ? (
-              <div className="flex h-full items-center justify-center px-6 text-center text-sm text-muted-foreground">
-                {t('This file is too large to open in the editor.')}
+              <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center text-sm text-muted-foreground">
+                <span>{t('This file is too large to open in the editor.')}</span>
+                {local && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() =>
+                      void window.electronAPI.workspaceFiles.reveal({ ...req, rel: active.rel })
+                    }
+                  >
+                    <FolderOpen className="h-3.5 w-3.5" />
+                    {t(revealLabel())}
+                  </Button>
+                )}
               </div>
             ) : pluginViewer ? (
               <PluginFrame
