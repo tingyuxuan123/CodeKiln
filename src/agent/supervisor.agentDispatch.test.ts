@@ -2766,6 +2766,11 @@ describe('SessionSupervisor deterministic child lifecycle', () => {
             ? [expect.objectContaining({ identity: parent, deliveryId: 'd1' })]
             : []
         );
+        if (disposition === 'handled') {
+          expect(events.filter((event) => event.type === 'delivery-settled')).toEqual([
+            expect.objectContaining({ identity: parent, deliveryId: 'd1' }),
+          ]);
+        }
         await supervisor.shutdown();
       }
     );
@@ -2884,6 +2889,11 @@ describe('SessionSupervisor deterministic child lifecycle', () => {
       agentDir: '/tmp/agent',
       sessionDir: mkdtempSync(path.join(tmpdir(), 'enso-dispatch-')),
     });
+    supervisor.handleCommand({ type: 'release-parent', identity: parent });
+    await waitFor(events, 'parent-ended');
+    expect(events).toContainEqual(
+      expect.objectContaining({ type: 'parent-ended', identity: parent })
+    );
     supervisor.handleCommand({ type: 'spawn-parent', identity: parent, cwd: '/workspace', model });
     await waitFor(events, 'parent-ready');
     try {

@@ -1,5 +1,6 @@
 package io.github.tingyuxuan123.codekiln.ui.newtask
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -18,6 +19,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -28,15 +31,23 @@ import io.codekiln.kit.ImageUpload
 import io.codekiln.kit.ThinkingLevel
 import io.github.tingyuxuan123.codekiln.ComputerUi
 import io.github.tingyuxuan123.codekiln.RemoteUiState
+import io.github.tingyuxuan123.codekiln.NewConversationDraft
+import io.github.tingyuxuan123.codekiln.NewConversationTarget
+import io.github.tingyuxuan123.codekiln.NewConversationState
+import io.github.tingyuxuan123.codekiln.NewConversationPhase
+import io.github.tingyuxuan123.codekiln.R
+import io.github.tingyuxuan123.codekiln.friendlyRemoteError
 import io.github.tingyuxuan123.codekiln.ui.Enso
 import io.github.tingyuxuan123.codekiln.ui.EnsoIcon
 import io.github.tingyuxuan123.codekiln.ui.Glyph
 import io.github.tingyuxuan123.codekiln.ui.common.EnsoChip
 import io.github.tingyuxuan123.codekiln.ui.common.GlyphButton
 import io.github.tingyuxuan123.codekiln.ui.common.PrimaryButton
+import io.github.tingyuxuan123.codekiln.ui.common.SecondaryButton
 import io.github.tingyuxuan123.codekiln.ui.common.SectionLabel
 import io.github.tingyuxuan123.codekiln.ui.common.ensoCard
 import io.github.tingyuxuan123.codekiln.ui.conversation.ComposerBar
+import io.github.tingyuxuan123.codekiln.ui.computers.ConfirmDialog
 import io.github.tingyuxuan123.codekiln.ui.ensoText
 
 private enum class PickerSheet { NONE, PROJECT, MODEL }
@@ -67,46 +78,62 @@ internal fun NewTaskScreen(
     defaults: NewTaskDefaults,
     preselectHostId: String?,
     preselectProjectId: String?,
-    busy: Boolean,
     onBack: () -> Unit,
     onSaveDefaults: (NewTaskDefaults) -> Unit,
     onFatal: (String) -> Unit,
-    onCreate: (
-        hostId: String,
-        project: CatalogProject,
-        provider: CatalogProvider,
-        modelId: String,
-        reasoning: Boolean,
-        thinking: ThinkingLevel,
-        first: String,
-        images: List<ImageUpload>,
-        files: List<FileUpload>,
-    ) -> Unit,
+    onDraft: (String, NewConversationDraft) -> Unit,
+    onHostChanged: (String) -> Unit,
+    onEditRejected: (String) -> Unit,
+    onStartDifferent: (String) -> Boolean,
+    onRemoveArchive: (String, String) -> Unit,
+    onCopyDraft: (String) -> Unit,
+    onInspect: (String, NewConversationState) -> Unit,
+    onCreate: (String) -> Unit,
 ) {
     val onlineHosts = state.computers.filter { it.connection.status == "online" }
     val resolved = remember(onlineHosts, defaults, preselectHostId, preselectProjectId) {
         resolveNewTaskSelection(state.computers, defaults, preselectHostId, preselectProjectId)
     }
 
-    var hostId by remember(resolved?.hostId) { mutableStateOf(resolved?.hostId.orEmpty()) }
-    var projectId by remember(resolved?.projectId) { mutableStateOf(resolved?.projectId.orEmpty()) }
-    var providerId by remember(resolved?.providerId) { mutableStateOf(resolved?.providerId.orEmpty()) }
-    var modelId by remember(resolved?.modelId) { mutableStateOf(resolved?.modelId.orEmpty()) }
-    var reasoning by remember(resolved?.reasoning) { mutableStateOf(resolved?.reasoning ?: true) }
-    var thinking by remember(resolved?.thinking) { mutableStateOf(resolved?.thinking ?: ThinkingLevel.MEDIUM) }
+    var hostId by remember { mutableStateOf(preselectHostId ?: defaults.hostId.takeIf { state.newConversations.containsKey(it) } ?: resolved?.hostId.orEmpty()) }
+    val operation = state.newConversations[hostId]
+    val saved = operation?.draft
+    var projectId by remember(hostId) { mutableStateOf(saved?.target?.projectId ?: preselectProjectId ?: resolved?.projectId.orEmpty()) }
+    var providerId by remember(hostId) { mutableStateOf(saved?.target?.providerId ?: resolved?.providerId.orEmpty()) }
+    var modelId by remember(hostId) { mutableStateOf(saved?.target?.modelId ?: resolved?.modelId.orEmpty()) }
+    var reasoning by remember(hostId) { mutableStateOf(saved?.target?.reasoning ?: resolved?.reasoning ?: true) }
+    var thinking by remember(hostId) { mutableStateOf(saved?.target?.thinking ?: resolved?.thinking ?: ThinkingLevel.MEDIUM) }
 
-    var draft by remember { mutableStateOf("") }
-    var images by remember { mutableStateOf(emptyList<ImageUpload>()) }
-    var files by remember { mutableStateOf(emptyList<FileUpload>()) }
+    val draft = saved?.text.orEmpty()
+    val images = saved?.images.orEmpty()
+    val files = saved?.files.orEmpty()
+    val locked = operation?.locked == true
     var sheet by remember { mutableStateOf(PickerSheet.NONE) }
     var projectQuery by remember { mutableStateOf("") }
+    var confirmDifferent by remember(hostId) { mutableStateOf(false) }
+    var removeArchiveToken by remember(hostId) { mutableStateOf<String?>(null) }
+    var showArchives by remember(hostId) { mutableStateOf(false) }
+    BackHandler(enabled = confirmDifferent || removeArchiveToken != null) { confirmDifferent = false; removeArchiveToken = null }
 
-    val activeHost: ComputerUi? = onlineHosts.find { it.id == hostId } ?: onlineHosts.firstOrNull()
+    val activeHost: ComputerUi? = state.computers.find { it.id == hostId }
     val selectableProjects = activeHost?.catalog?.projects?.filter { !it.archived && it.kind != "ssh" }.orEmpty()
-    val activeProject: CatalogProject? = selectableProjects.find { it.id == projectId } ?: selectableProjects.firstOrNull()
+    val activeProject: CatalogProject? = selectableProjects.find { it.id == projectId } ?: if (locked) null else selectableProjects.firstOrNull()
     val providers = activeHost?.catalog?.providers.orEmpty()
-    val activeProvider: CatalogProvider? = providers.find { it.id == providerId } ?: providers.firstOrNull()
-    val activeModel = activeProvider?.models?.find { it.id == modelId } ?: activeProvider?.models?.firstOrNull()
+    val activeProvider: CatalogProvider? = providers.find { it.id == providerId } ?: if (locked) null else providers.firstOrNull()
+    val activeModel = activeProvider?.models?.find { it.id == modelId } ?: if (locked) null else activeProvider?.models?.firstOrNull()
+    val displayProject = activeProject?.name ?: saved?.target?.projectId
+    val displayModel = activeModel?.label ?: saved?.target?.modelId
+
+    val target = if (locked) saved?.target else if (activeHost != null && activeProject != null && activeProvider != null && activeModel != null)
+        NewConversationTarget(activeHost.id, activeProject.id, activeProvider.id, activeModel.id, reasoning, thinking) else saved?.target
+    fun edit(text: String = draft, nextImages: List<ImageUpload> = images, nextFiles: List<FileUpload> = files) {
+        if (!locked && target != null) onDraft(hostId, NewConversationDraft(target, text, nextImages, nextFiles))
+    }
+    LaunchedEffect(hostId, resolved) {
+        if (hostId.isEmpty() && resolved != null) hostId = resolved.hostId
+        onHostChanged(hostId)
+    }
+    LaunchedEffect(target) { if (!locked && target != null) onDraft(hostId, NewConversationDraft(target, draft, images, files)) }
 
     fun persistCurrent() {
         if (activeHost != null && activeProject != null && activeProvider != null && activeModel != null) {
@@ -123,7 +150,7 @@ internal fun NewTaskScreen(
         }
     }
 
-    val canCreate = !busy && activeHost != null && activeProject != null && activeProvider != null && activeModel != null
+    val canCreate = !locked && activeHost?.connection?.status == "online" && target != null
 
     Column(Modifier.fillMaxSize().background(Enso.colors.page).navigationBarsPadding().imePadding()) {
         // 顶栏：可点击的项目/电脑切换器
@@ -132,7 +159,7 @@ internal fun NewTaskScreen(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             GlyphButton(EnsoIcon.Back, "返回", onBack)
-            if (activeHost != null && activeProject != null) {
+            if (activeHost != null && displayProject != null) {
                 Column(
                     Modifier
                         .weight(1f)
@@ -142,7 +169,7 @@ internal fun NewTaskScreen(
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            activeProject.name,
+                            displayProject,
                             style = ensoText(17, 22, FontWeight.SemiBold),
                             color = Enso.colors.ink,
                             maxLines = 1,
@@ -181,6 +208,28 @@ internal fun NewTaskScreen(
                 .padding(horizontal = 20.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.Center,
         ) {
+            val archives = state.newConversationArchives[hostId].orEmpty()
+            if (archives.isNotEmpty()) {
+                SecondaryButton(stringResource(R.string.new_conversation_saved_attempts, archives.size), { showArchives = !showArchives }, Modifier.padding(bottom = 12.dp))
+                if (showArchives) archives.asReversed().forEach { archived ->
+                    Column(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
+                        Text(archived.draft.target.projectId + " · " + archived.draft.target.modelId, style = ensoText(12, 18, FontWeight.Medium), color = Enso.colors.ink)
+                        Text(stringResource(when (archived.phase) {
+                            NewConversationPhase.UNKNOWN -> R.string.new_conversation_unknown
+                            NewConversationPhase.ACCEPTED -> R.string.new_conversation_accepted
+                            NewConversationPhase.STOPPED -> R.string.new_conversation_stopped
+                            else -> R.string.new_conversation_rejected
+                        }), style = ensoText(12, 18), color = Enso.colors.dim)
+                        Text(archived.draft.text, style = ensoText(13, 20), color = Enso.colors.ink2, maxLines = 5, overflow = TextOverflow.Ellipsis)
+                        Text(stringResource(R.string.new_conversation_saved_attachments, archived.draft.images.size, archived.draft.files.joinToString { it.name }), style = ensoText(12, 18), color = Enso.colors.dim)
+                        Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SecondaryButton(stringResource(R.string.new_conversation_copy), { onCopyDraft(archived.draft.text) })
+                            SecondaryButton(stringResource(R.string.new_conversation_inspect), { onInspect(hostId, archived) }, enabled = activeHost?.connection?.status == "online")
+                            SecondaryButton(stringResource(R.string.new_conversation_remove), { removeArchiveToken = archived.token })
+                        }
+                    }
+                }
+            }
             if (onlineHosts.isEmpty() || activeProject == null) {
                 Column(Modifier.fillMaxWidth().ensoCard().padding(20.dp)) {
                     Text(
@@ -217,7 +266,7 @@ internal fun NewTaskScreen(
                             .fillMaxWidth()
                             .padding(bottom = 8.dp)
                             .ensoCard()
-                            .clickable { draft = prompt }
+                            .clickable(enabled = !locked) { edit(text = prompt) }
                             .padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -237,7 +286,7 @@ internal fun NewTaskScreen(
         }
 
         // 输入区上方：轻量模型与项目切换胶囊
-        if (activeHost != null && activeProject != null && activeModel != null) {
+        if (activeHost != null && displayProject != null && displayModel != null) {
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -252,13 +301,13 @@ internal fun NewTaskScreen(
                         .clip(Enso.pillShape)
                         .background(Enso.colors.card)
                         .border(1.dp, Enso.colors.line, Enso.pillShape)
-                        .clickable { sheet = PickerSheet.MODEL }
+                        .clickable(enabled = !locked) { sheet = PickerSheet.MODEL }
                         .padding(horizontal = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Glyph(EnsoIcon.Cpu, Modifier.size(14.dp), Enso.colors.dim)
                     Text(
-                        "${activeModel.label} · $thinkText",
+                        "$displayModel · $thinkText",
                         style = ensoText(12, 16, FontWeight.Medium),
                         color = Enso.colors.ink,
                         maxLines = 1,
@@ -289,25 +338,59 @@ internal fun NewTaskScreen(
             }
         }
 
+        if (operation != null && operation.phase != NewConversationPhase.DRAFT) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp)) {
+                Text(
+                    stringResource(when (operation.phase) {
+                        NewConversationPhase.CREATING -> R.string.new_conversation_creating
+                        NewConversationPhase.UPLOADING -> R.string.new_conversation_uploading
+                        NewConversationPhase.SENDING -> R.string.new_conversation_sending
+                        NewConversationPhase.REJECTED -> R.string.new_conversation_rejected
+                        NewConversationPhase.UNKNOWN -> R.string.new_conversation_unknown
+                        else -> R.string.new_conversation_accepted
+                    }),
+                    style = ensoText(14, 21, FontWeight.Medium), color = Enso.colors.ink,
+                )
+                if (operation.phase == NewConversationPhase.UNKNOWN || operation.phase == NewConversationPhase.REJECTED) {
+                    Text(
+                        stringResource(if (operation.phase == NewConversationPhase.UNKNOWN) R.string.new_conversation_unknown_help else R.string.new_conversation_retry_help),
+                        style = ensoText(12, 18), color = Enso.colors.dim, modifier = Modifier.padding(top = 4.dp),
+                    )
+                }
+                if (operation.phase == NewConversationPhase.REJECTED && operation.error != null) {
+                    Text(
+                        if (LocalConfiguration.current.locales[0].language == "zh") friendlyRemoteError(operation.error) else operation.error,
+                        style = ensoText(12, 18), color = Enso.colors.dim, modifier = Modifier.padding(top = 4.dp),
+                    )
+                }
+                if (operation.phase == NewConversationPhase.REJECTED) {
+                    PrimaryButton(stringResource(R.string.new_conversation_retry), { onCreate(hostId) }, Modifier.padding(top = 10.dp), enabled = activeHost?.connection?.status == "online")
+                    if (operation.sessionId == null) SecondaryButton(stringResource(R.string.new_conversation_edit), { onEditRejected(hostId) }, Modifier.padding(top = 8.dp))
+                } else if (operation.phase in setOf(NewConversationPhase.UNKNOWN, NewConversationPhase.ACCEPTED)) {
+                    PrimaryButton(stringResource(R.string.new_conversation_inspect), { onInspect(hostId, operation) }, Modifier.padding(top = 10.dp), enabled = activeHost?.connection?.status == "online")
+                }
+                if (operation.phase in setOf(NewConversationPhase.UNKNOWN, NewConversationPhase.REJECTED)) {
+                    SecondaryButton(stringResource(R.string.new_conversation_different), { confirmDifferent = true }, Modifier.padding(top = 8.dp))
+                }
+            }
+        }
+
         ComposerBar(
             running = false,
             commands = emptyList(),
             draft = draft,
-            onDraft = { draft = it },
+            onDraft = { edit(text = it) },
             images = images,
-            onImages = { images = it },
+            onImages = { edit(nextImages = it) },
             files = files,
-            onFiles = { files = it },
+            onFiles = { edit(nextFiles = it) },
             enabled = canCreate,
             placeholder = activeProject?.let { "给 ${it.name} 下达首条指令…" } ?: "请先连接在线电脑",
             onSend = {
-                val host = activeHost
-                val project = activeProject
-                val provider = activeProvider
-                val model = activeModel
-                if (!busy && host != null && project != null && provider != null && model != null) {
+                if (canCreate) {
                     persistCurrent()
-                    onCreate(host.id, project, provider, model.id, reasoning, thinking, draft, images, files)
+                    edit()
+                    onCreate(hostId)
                 }
             },
             onSteer = {},
@@ -397,6 +480,8 @@ internal fun NewTaskScreen(
                                             Modifier
                                                 .fillMaxWidth()
                                                 .clickable {
+                                                    if (host.id == hostId && locked) { sheet = PickerSheet.NONE; return@clickable }
+                                                    onHostChanged(host.id)
                                                     hostId = host.id
                                                     projectId = p.id
                                                     if (host.catalog.providers.none { it.id == providerId }) {
@@ -502,6 +587,27 @@ internal fun NewTaskScreen(
             }
         }
     }
+
+    if (confirmDifferent) ConfirmDialog(
+        title = stringResource(R.string.new_conversation_different),
+        body = stringResource(R.string.new_conversation_different_warning),
+        confirm = stringResource(R.string.new_conversation_confirm_different),
+        cancel = stringResource(R.string.new_conversation_cancel),
+        onDismiss = { confirmDifferent = false },
+        onConfirm = {
+            onStartDifferent(hostId)
+            confirmDifferent = false
+            showArchives = true
+        },
+    )
+    removeArchiveToken?.let { token -> ConfirmDialog(
+        title = stringResource(R.string.new_conversation_remove),
+        body = stringResource(R.string.new_conversation_remove_warning),
+        confirm = stringResource(R.string.new_conversation_remove),
+        cancel = stringResource(R.string.new_conversation_cancel),
+        onDismiss = { removeArchiveToken = null },
+        onConfirm = { onRemoveArchive(hostId, token); removeArchiveToken = null },
+    ) }
 }
 
 @Composable

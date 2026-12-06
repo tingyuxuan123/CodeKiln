@@ -472,7 +472,8 @@ interface SessionsState {
    */
   reloadConversation(id: string): Promise<string | null>;
   /** 登记一条手机端新建的会话（worker 侧已 spawn，这里只补桌面投影） */
-  adoptPairSession(session: PairCreatedSession): void;
+  adoptPairSession(session: PairCreatedSession, sessionFile: string): void;
+  discardUnpublishedPairSession(id: string): void;
   /** 登记一条从外部应用导入的对话（选中后自动 resume 回放） */
   addImportedConversation(
     projectId: string,
@@ -2703,7 +2704,7 @@ export const useSessionsStore = create<SessionsState>()(
           return id;
         },
 
-        adoptPairSession(session) {
+        adoptPairSession(session, sessionFile) {
           // 幂等：手机重连可能重发，已登记就别覆盖本地状态
           if (get().conversations[session.sessionId]) return;
           const conversation: Conversation = {
@@ -2715,6 +2716,7 @@ export const useSessionsStore = create<SessionsState>()(
             // worker 侧已经起来了，这里直接标记为已启动，否则发消息会重复 spawn
             started: true,
             spawning: false,
+            sessionFile,
             createdAt: Date.now(),
             reasoningEnabled: session.reasoningEnabled,
             thinkingLevel: (session.thinkingLevel as Conversation['thinkingLevel']) ?? 'medium',
@@ -2729,9 +2731,18 @@ export const useSessionsStore = create<SessionsState>()(
             conversations: { ...state.conversations, [session.sessionId]: conversation },
             order: [session.sessionId, ...state.order],
           }));
-          // 手机 spawn 自带 sessionId，桌面 newConversation 才会走 Main 发号。
-          // 不登记的话点开会话会被当成 history-only。
-          void adoptMissingRootAuthority(session.sessionId, session.projectId);
+        },
+
+        discardUnpublishedPairSession(id) {
+          const { conversations, order, activeId } = get();
+          if (!conversations[id]) return;
+          const next = { ...conversations };
+          delete next[id];
+          set({
+            conversations: next,
+            order: order.filter((entry) => entry !== id),
+            ...(activeId === id ? { activeId: null } : {}),
+          });
         },
 
         markConversationRead(id) {

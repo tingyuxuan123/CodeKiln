@@ -44,7 +44,6 @@ describe('headless mutation admission', () => {
       retry: vi.fn(),
       stopTask: vi.fn(),
       stopSubagent: vi.fn(),
-      createAuthority: vi.fn(),
       worktreePath: () => undefined,
       worktreeMissing: () => false,
       projectPath: () => undefined,

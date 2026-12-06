@@ -29,7 +29,8 @@ export interface RemoteActionResult {
   error?: string;
 }
 export type RemoteRendererAction =
-  | { kind: 'created'; session: PairCreatedSession }
+  | { kind: 'created'; session: PairCreatedSession; sessionFile: string }
+  | { kind: 'discard-created'; sessionId: string }
   | { kind: 'config'; config: PairSessionConfig }
   | { kind: 'queue'; action: PairQueueAction };
 export interface RemoteRendererRequest {

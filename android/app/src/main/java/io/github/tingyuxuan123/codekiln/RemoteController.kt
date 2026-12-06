@@ -21,6 +21,8 @@ data class RemoteUiState(
     val computers: List<ComputerUi> = emptyList(), val selection: Selection? = null, val session: SessionView? = null,
     val pairing: Boolean = false, val verification: String? = null, val busy: Boolean = false,
     val error: String? = null, val notice: String? = null, val loaded: Boolean = false,
+    val newConversations: Map<String, NewConversationState> = emptyMap(),
+    val newConversationArchives: Map<String, List<NewConversationState>> = emptyMap(),
 )
 
 class CodeKilnApplication : Application() {
@@ -45,7 +47,22 @@ class RemoteController(private val application: Application) {
     private val model = Build.MODEL.trim().take(128)
     private val _state = MutableStateFlow(RemoteUiState())
     val state = _state.asStateFlow()
+    private val newConversations = NewConversations(scope) { hostId ->
+        val client = clients[hostId] ?: throw RequestNotSentException()
+        object : NewConversationHost {
+            override suspend fun create(target: NewConversationTarget) = client.createSession(target.projectId, target.providerId, target.modelId, target.reasoning, target.thinking)
+            override suspend fun upload(sessionId: String, file: FileUpload) = client.uploadFile(sessionId, file)
+            override suspend fun images(images: List<ImageUpload>) = client.uploadImages(images)
+            override suspend fun prompt(sessionId: String, text: String, images: List<ImageReference>) = client.prompt(sessionId, text, images)
+        }
+    }
     init {
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            newConversations.state.collect { drafts -> _state.update { it.copy(newConversations = drafts) } }
+        }
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            newConversations.archives.collect { archives -> _state.update { it.copy(newConversationArchives = archives) } }
+        }
         scope.launch {
             try { credentials = withContext(Dispatchers.IO) { store.load() }; credentials.forEach { connect(it) } }
             catch (e: Exception) { fail("无法解密电脑凭据：${e.message}。原文件未被覆盖。") }
@@ -107,6 +124,7 @@ class RemoteController(private val application: Application) {
     fun refreshAll() { scope.launch { clients.keys.toList().forEach { try { refresh(it) } catch (e: Exception) { fail(e.message ?: "刷新失败") } } } }
     /** 手动重连一台电脑：凭据仍在本地，直接重建连接，不要求重新配对。 */
     fun reconnectHost(hostId: String) {
+        clients[hostId]?.let { it.connection.reconnectNow(); return }
         val credential = credentials.find { it.id == hostId } ?: run { fail("找不到这台电脑的凭据"); return }
         connect(credential)
     }
@@ -219,38 +237,12 @@ class RemoteController(private val application: Application) {
         val (client, selection) = selected(); client.setConfig(selection.sessionId, provider, model, reasoning, thinking); refresh(selection.hostId)
     }
     fun history() = command { val (client, selection) = selected(); val current = requireNotNull(_state.value.session); val data = client.history(selection.sessionId, current.messages.keys.minOrNull()); _state.update { it.copy(session = it.session?.prependHistory(data)) } }
-    fun create(
-        hostId: String,
-        projectId: String,
-        providerId: String,
-        modelId: String,
-        reasoning: Boolean,
-        thinking: ThinkingLevel,
-        firstMessage: String = "",
-        firstImages: List<ImageUpload> = emptyList(),
-        firstFiles: List<FileUpload> = emptyList(),
-        onAccepted: () -> Unit,
-    ) = command {
-        val client = clients[hostId] ?: error("电脑未连接")
-        val created = client.createSession(projectId, providerId, modelId, reasoning, thinking)
-        // 兼容旧版桌面 300ms 目录同步防抖：等新会话进入桌面目录后再 open 与发首条消息，避免 Session not found
-        repeat(5) { attempt ->
-            refresh(hostId)
-            val ready = _state.value.computers
-                .find { it.id == hostId }
-                ?.catalog?.sessions?.any { it.id == created.sessionId } == true
-            if (ready || attempt == 4) return@repeat
-            delay(150)
-        }
-        open(hostId, created.sessionId)
-        onAccepted()
-        if (firstMessage.isNotBlank() || firstImages.isNotEmpty() || firstFiles.isNotEmpty()) {
-            val uploaded = firstFiles.map { client.uploadFile(created.sessionId, it) }
-            val refs = if (firstImages.isNotEmpty()) client.uploadImages(firstImages) else emptyList()
-            val composed = composePromptWithFiles(firstMessage, uploaded)
-            client.prompt(created.sessionId, composed, refs)
-        }
-    }
+    fun editNewConversation(hostId: String, draft: NewConversationDraft) = newConversations.edit(hostId, draft)
+    fun editRejectedNewConversation(hostId: String) = newConversations.editRejected(hostId)
+    fun startDifferentNewConversation(hostId: String) = newConversations.startDifferent(hostId)
+    fun removeNewConversationArchive(hostId: String, token: String) = newConversations.removeArchive(hostId, token)
+    fun submitNewConversation(hostId: String, onAccepted: (NewConversationState) -> Unit) = newConversations.submit(hostId, onAccepted)
+    fun finishNewConversation(hostId: String, token: String) = newConversations.finishAccepted(hostId, token)
     /** 通过 images.get 二进制流拉取会话工作区图片（带内存 LRU 缓存）。 */
     suspend fun fetchSessionImage(hostId: String, sessionId: String, rel: String): RemoteImageData {
         val cacheKey = "$hostId|$sessionId|$rel"
@@ -303,6 +295,7 @@ class RemoteController(private val application: Application) {
         }
     }
     fun forget(hostId: String) = command {
+        newConversations.forget(hostId)
         val next = credentials.filterNot { it.id == hostId }
         withContext(Dispatchers.IO) { store.save(next) }; credentials = next
         if (_state.value.selection?.hostId == hostId) back()

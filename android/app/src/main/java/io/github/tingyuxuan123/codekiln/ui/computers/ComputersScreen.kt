@@ -221,7 +221,7 @@ internal fun ComputersScreen(
     removing?.let { host ->
         ConfirmDialog(
             title = "移除 ${host.name}？",
-            body = "会删除手机上保存的配对密钥并断开连接。如需彻底撤销权限，请在电脑的「设置 → 手机配对」里一并移除本设备。",
+            body = "会删除手机上保存的配对密钥、此电脑的草稿与恢复记录，并断开连接；已发出的操作无法撤回。如需彻底撤销权限，请在电脑的「设置 → 手机配对」里一并移除本设备。",
             confirm = "确认移除",
             onDismiss = { removing = null },
             onConfirm = {
@@ -240,7 +240,7 @@ private fun diagnostics(host: ComputerUi): String = buildString {
 }
 
 @Composable
-internal fun ConfirmDialog(title: String, body: String, confirm: String, onDismiss: () -> Unit, onConfirm: () -> Unit) {
+internal fun ConfirmDialog(title: String, body: String, confirm: String, onDismiss: () -> Unit, onConfirm: () -> Unit, cancel: String = "取消") {
     Box(
         Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color(0x99000000)).clickable(onClick = onDismiss),
         contentAlignment = Alignment.Center,
@@ -256,7 +256,7 @@ internal fun ConfirmDialog(title: String, body: String, confirm: String, onDismi
             Text(title, style = ensoText(17, 23, FontWeight.SemiBold), color = Enso.colors.ink)
             Text(body, style = ensoText(14, 21), color = Enso.colors.ink2, modifier = Modifier.padding(top = 8.dp))
             Row(Modifier.padding(top = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                SecondaryButton("取消", onDismiss, Modifier.weight(1f))
+                SecondaryButton(cancel, onDismiss, Modifier.weight(1f))
                 Spacer(Modifier.width(10.dp))
                 Box(
                     Modifier

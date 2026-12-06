@@ -9,7 +9,9 @@ import java.util.concurrent.atomic.AtomicInteger
 enum class ApprovalDecision(val wire: String) { ALLOW("allow"), ALLOW_SESSION("allowSession"), DENY("deny") }
 enum class ThinkingLevel(val wire: String) { MINIMAL("minimal"), LOW("low"), MEDIUM("medium"), HIGH("high"), XHIGH("xhigh"), MAX("max") }
 data class ImageUpload(val data: ByteArray, val mimeType: String)
-data class ImageReference(val streamId: Int, val mimeType: String)
+data class ImageReference(val streamId: Int, val mimeType: String) {
+    internal var sessionToken: String? = null // Local-only provenance; never included in JSON or toString.
+}
 data class FileUpload(val data: ByteArray, val name: String)
 data class UploadedFile(val rel: String, val name: String, val size: Long)
 data class Accepted(val accepted: Boolean)
@@ -45,10 +47,19 @@ class CodeKilnClient(val connection: SessionConnection) {
         } } }
     }
     private suspend fun call(method: String, build: JsonObjectBuilder.() -> Unit = {}) = connection.request(method, buildJsonObject(build))
-    private suspend fun accepted(method: String, build: JsonObjectBuilder.() -> Unit): Accepted {
-        val o = call(method, build).jsonObject
-        check(o.boolean("accepted")) { "Desktop did not accept command" }
-        return Accepted(true)
+    private suspend fun <T : Any> receipt(method: String, build: JsonObjectBuilder.() -> Unit, expectedSession: String? = null, decode: (JsonElement) -> T): T {
+        val value = try { connection.request(method, buildJsonObject(build), expectedSession) }
+        catch (e: OutcomeUnknownException) {
+            val continuation = e.continuation
+            throw OutcomeUnknownException(e.message ?: "Outcome unknown", continuation?.let { original -> { decode(original() as JsonElement) } })
+        }
+        return decode(value)
+    }
+    private suspend fun accepted(method: String, expectedSession: String? = null, build: JsonObjectBuilder.() -> Unit): Accepted {
+        return receipt(method, build, expectedSession) { value ->
+            if (!value.jsonObject.boolean("accepted")) throw RpcException("COMMAND_REJECTED", "Desktop did not accept command")
+            Accepted(true)
+        }
     }
     suspend fun hostInfo(): JsonObject = call("host.info").jsonObject
     suspend fun catalog(): Catalog = Catalog.fromJson(call("catalog.get"))
@@ -56,17 +67,21 @@ class CodeKilnClient(val connection: SessionConnection) {
     suspend fun closeSession(id: String) = accepted("sessions.close") { put("sessionId", id) }
     suspend fun history(id: String, beforeIndex: Int?): JsonElement = call("sessions.history") { put("sessionId", id); beforeIndex?.let { put("beforeIndex", it) } }
     suspend fun createSession(projectId: String, providerId: String, modelId: String, reasoning: Boolean = false, thinking: ThinkingLevel = ThinkingLevel.MEDIUM): CreatedSession {
-        val o = call("sessions.create") { put("projectId", projectId); put("providerId", providerId); put("modelId", modelId); put("reasoningEnabled", reasoning); put("thinkingLevel", thinking.wire) }.jsonObject
-        check(o.boolean("accepted"))
-        return CreatedSession(o.string("sessionId"), o.string("projectId"), o.string("providerId"), o.string("modelId"))
+        return receipt("sessions.create", { put("projectId", projectId); put("providerId", providerId); put("modelId", modelId); put("reasoningEnabled", reasoning); put("thinkingLevel", thinking.wire) }) { value ->
+            val o = value.jsonObject
+            if (!o.boolean("accepted")) throw RpcException("COMMAND_REJECTED", "Desktop did not accept command")
+            CreatedSession(o.string("sessionId"), o.string("projectId"), o.string("providerId"), o.string("modelId"))
+        }
     }
     suspend fun uploadImages(images: List<ImageUpload>): List<ImageReference> {
         require(images.size <= 10 && images.sumOf { it.data.size.toLong() } <= 20 * 1024 * 1024)
+        if (images.isEmpty()) return emptyList()
+        val session = connection.streamSession()
         return images.map { image ->
             require(image.data.isNotEmpty() && image.mimeType in setOf("image/png", "image/jpeg", "image/webp", "image/gif"))
             val stream = streamIds.getAndIncrement(); check(stream > 0)
-            connection.sendBytes(stream, image.data)
-            ImageReference(stream, image.mimeType)
+            connection.sendBytes(stream, image.data, expectedSession = session)
+            ImageReference(stream, image.mimeType).also { it.sessionToken = session }
         }
     }
     private fun JsonObjectBuilder.promptParams(id: String, text: String, images: List<ImageReference>) {
@@ -74,8 +89,14 @@ class CodeKilnClient(val connection: SessionConnection) {
         put("sessionId", id); put("text", text)
         if (images.isNotEmpty()) put("images", buildJsonArray { images.forEach { image -> add(buildJsonObject { put("streamId", image.streamId); put("mimeType", image.mimeType) }) } })
     }
-    suspend fun prompt(id: String, text: String, images: List<ImageReference> = emptyList()) = accepted("sessions.prompt") { promptParams(id, text, images) }
-    suspend fun steer(id: String, text: String, images: List<ImageReference> = emptyList()) = accepted("sessions.steer") { promptParams(id, text, images) }
+    private fun imageSession(images: List<ImageReference>): String? {
+        if (images.isEmpty()) return null
+        val sessions = images.map { it.sessionToken ?: connection.streamSession() }.distinct()
+        if (sessions.size != 1) throw RequestNotSentException("Attachment session changed; upload again before sending")
+        return sessions.single()
+    }
+    suspend fun prompt(id: String, text: String, images: List<ImageReference> = emptyList()) = accepted("sessions.prompt", imageSession(images)) { promptParams(id, text, images) }
+    suspend fun steer(id: String, text: String, images: List<ImageReference> = emptyList()) = accepted("sessions.steer", imageSession(images)) { promptParams(id, text, images) }
     suspend fun abort(id: String) = accepted("sessions.abort") { put("sessionId", id) }
     suspend fun setConfig(id: String, providerId: String? = null, modelId: String? = null, reasoning: Boolean? = null, thinking: ThinkingLevel? = null) = accepted("sessions.setConfig") {
         require((providerId == null) == (modelId == null)); require(providerId != null || reasoning != null || thinking != null)
@@ -83,7 +104,7 @@ class CodeKilnClient(val connection: SessionConnection) {
     }
     suspend fun respondApproval(id: String, requestId: String, decision: ApprovalDecision) = accepted("approvals.respond") { put("sessionId", id); put("requestId", requestId); put("decision", decision.wire) }
     suspend fun respondAsk(id: String, requestId: String, answer: String) = accepted("asks.respond") { put("sessionId", id); put("requestId", requestId); put("answer", answer) }
-    suspend fun enqueue(id: String, text: String, images: List<ImageReference> = emptyList()) = accepted("queue.enqueue") { promptParams(id, text, images) }
+    suspend fun enqueue(id: String, text: String, images: List<ImageReference> = emptyList()) = accepted("queue.enqueue", imageSession(images)) { promptParams(id, text, images) }
     suspend fun updateQueue(id: String, messageId: String, text: String) = accepted("queue.update") { put("sessionId", id); put("messageId", messageId); put("text", text) }
     suspend fun removeQueue(id: String, messageId: String) = queueAction("queue.remove", id, messageId)
     suspend fun sendQueueNow(id: String, messageId: String) = queueAction("queue.sendNow", id, messageId)
@@ -106,9 +127,12 @@ class CodeKilnClient(val connection: SessionConnection) {
         val cleanName = file.name.trim()
         require(cleanName.isNotEmpty() && cleanName.length <= 200 && !cleanName.contains('/') && !cleanName.contains('\\') && cleanName != "." && cleanName != "..") { "非法文件名" }
         val stream = streamIds.getAndIncrement(); check(stream > 0)
-        connection.sendBytes(stream, file.data)
-        val o = call("files.upload") { put("sessionId", id); put("name", cleanName); put("streamId", stream) }.jsonObject
-        return UploadedFile(o.string("rel"), o.string("name"), o.long("size"))
+        val session = connection.streamSession()
+        connection.sendBytes(stream, file.data, expectedSession = session)
+        return receipt("files.upload", { put("sessionId", id); put("name", cleanName); put("streamId", stream) }, session) { value ->
+            val o = value.jsonObject
+            UploadedFile(o.string("rel"), o.string("name"), o.long("size"))
+        }
     }
     suspend fun image(id: String, rel: String? = null, toolCallId: String? = null): BinaryResult {
         require((rel == null) != (toolCallId == null))

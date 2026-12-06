@@ -247,12 +247,36 @@ export function bindPairCatalogSync(): void {
   // 侧栏拖拽重排（项目/置顶）落盘后同步给手机
   subscribeSidebarOrder(schedulePush);
   // Main correlates this acknowledgement with the original RPC. No success before dispatch.
+  const adopting = new Set<string>();
   window.electronAPI.remote.onRendererAction(async (request) => {
     const store = useSessionsStore.getState();
     if (request.kind === 'created') {
-      setPairViewedSession(request.session.sessionId);
-      store.adoptPairSession(request.session);
-      // 必须在回 ACK 前同步推送目录，避免手机紧接着发 open/prompt 时命中 300ms 防抖窗口报 Session not found
+      if (!storesHydrated()) throw new Error('Desktop conversations are still loading');
+      const id = request.session.sessionId;
+      adopting.add(id);
+      try {
+        const authority = (await window.electronAPI.sourceAuthority.read()).conversations.find(
+          (row) => row.conversationId === id
+        );
+        if (
+          !adopting.has(id) ||
+          authority?.lifecycle !== 'ready' ||
+          authority.projectId !== request.session.projectId ||
+          authority.sessionFile !== request.sessionFile
+        )
+          throw new Error('The new conversation is no longer available');
+        setPairViewedSession(id);
+        store.adoptPairSession(request.session, request.sessionFile);
+        // ACK 前推目录，Main 会核对并在 commit 前让新会话保持不可见。
+        pushCatalogNow();
+      } finally {
+        adopting.delete(id);
+      }
+      return;
+    }
+    if (request.kind === 'discard-created') {
+      adopting.delete(request.sessionId);
+      store.discardUnpublishedPairSession(request.sessionId);
       pushCatalogNow();
       return;
     }

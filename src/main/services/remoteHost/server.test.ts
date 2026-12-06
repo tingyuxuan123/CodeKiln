@@ -12,6 +12,7 @@ import {
   parseMessage,
 } from '@enso/remote';
 import { afterEach, describe, expect, it } from 'vitest';
+import { updateRemoteCatalog } from './catalog';
 import { RemoteHost } from './server';
 import { RemoteStore } from './store';
 
@@ -195,6 +196,52 @@ describe('远程 Host 授权边界', () => {
     next.channel.sendJson({ type: 'req', id: 'once', method: 'host.info', params: {} });
     await next.wait((m) => m.type === 'res' && m.id === 'once', next.messages.length);
     expect(calls).toBe(1);
+  });
+
+  it('不会让小回执越过较大的目录事件，连接与重放均按 seq 顺序交付', async () => {
+    const catalog = {
+      catalog: [
+        { id: 'new', projectId: 'p', title: 'a'.repeat(1700), projectName: 'P', status: 'idle' },
+      ],
+      projects: [],
+      providers: [],
+      projectPaths: [],
+      theme: 'system',
+    };
+    cleanup.push(() => updateRemoteCatalog({ ...catalog, catalog: [] }));
+    const { server } = await host({
+      dispatch: async (request) => {
+        const message = parseMessage(request);
+        if (message.type !== 'req') throw new Error('Not a request');
+        updateRemoteCatalog(catalog);
+        return { type: 'res', id: message.id, ok: true, result: { accepted: true } };
+      },
+    });
+    const initial = await paired(server);
+    initial.channel.sendJson({ type: 'req', id: 'create', method: 'sessions.create', params: {} });
+    const assertOrder = async (conn: Awaited<ReturnType<typeof client>>) => {
+      await conn.wait((message) => message.type === 'evt' && message.event === 'catalog.updated');
+      await conn.wait((message) => message.type === 'res' && message.id === 'create');
+      expect(
+        conn.messages.flatMap((message) =>
+          'seq' in message && message.seq !== undefined ? [message.seq] : []
+        )
+      ).toEqual([1, 2]);
+    };
+    await assertOrder(initial);
+    initial.channel.close();
+    const resumed = await client(server, initial.key);
+    resumed.channel.sendJson({
+      type: 'hello',
+      minVersion: 1,
+      maxVersion: 1,
+      features: ['resume'],
+      resume: { token: initial.token, seq: 0 },
+    });
+    expect(await resumed.wait((message) => message.type === 'welcome')).toMatchObject({
+      resumed: true,
+    });
+    await assertOrder(resumed);
   });
 
   it('二进制响应先交付流描述，Resume 后仍可重新取得相同字节', async () => {

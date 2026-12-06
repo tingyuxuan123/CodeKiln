@@ -1,6 +1,7 @@
 package io.github.tingyuxuan123.codekiln
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onRoot
@@ -21,6 +22,7 @@ import io.codekiln.kit.SessionMessage
 import io.codekiln.kit.SessionView
 import io.codekiln.kit.SlashCommand
 import io.github.tingyuxuan123.codekiln.ui.EnsoTheme
+import io.github.tingyuxuan123.codekiln.ui.conversation.ComposerBar
 import io.github.tingyuxuan123.codekiln.ui.conversation.ConversationScreen
 import org.junit.Rule
 import org.junit.Test
@@ -137,6 +139,22 @@ class ConversationScreenTest {
 
     @Test
     fun capturesDarkScreenForReview() = capture(dark = true)
+
+    @Test
+    fun disabledComposerShowsDraftButDoesNotOfferEditing() {
+        compose.setContent {
+            EnsoTheme(dark = false) {
+                ComposerBar(
+                    running = false, commands = emptyList(), draft = "等待首发确认",
+                    onDraft = { error("Disabled composer changed the draft") },
+                    images = emptyList(), onImages = {}, enabled = false,
+                    onSend = { error("Disabled composer sent a message") },
+                    onSteer = {}, onEnqueue = {}, onAbort = {}, onFail = {},
+                )
+            }
+        }
+        compose.onNodeWithText("等待首发确认").assertIsDisplayed().assertIsNotEnabled()
+    }
 
     private fun capture(dark: Boolean) {
         compose.setContent {

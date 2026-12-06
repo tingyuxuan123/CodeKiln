@@ -22,6 +22,7 @@ let appearance: Appearance = { theme: 'system' };
 let pinnedOrder: string[] = [];
 let projectGroups: NonNullable<PairCatalogPayload['projectGroups']> = [];
 const listeners = new Set<() => void>();
+const unpublishedSessions = new Set<string>();
 
 function catalogEntry(value: unknown): CatalogEntry {
   const v = record(value);
@@ -274,7 +275,22 @@ export function onRemoteCatalogChanged(listener: () => void): () => void {
   };
 }
 export function getPairCatalog(): CatalogEntry[] {
-  return structuredClone(catalog);
+  return structuredClone(publishedCatalog());
+}
+function publishedCatalog(): CatalogEntry[] {
+  return catalog.filter((entry) => !unpublishedSessions.has(entry.id));
+}
+/** Hold the new row out of both routing and broadcasts until Main commits creation. */
+export function stageRemoteSession(sessionId: string): void {
+  unpublishedSessions.add(sessionId);
+}
+export function hasRemoteSessionProjection(sessionId: string): boolean {
+  return catalog.some((entry) => entry.id === sessionId);
+}
+export function finishRemoteSessionStage(sessionId: string, keep: boolean): void {
+  if (!keep) catalog = catalog.filter((entry) => entry.id !== sessionId);
+  unpublishedSessions.delete(sessionId);
+  changed();
 }
 export function getPairProjects(): ProjectEntry[] {
   return structuredClone(projects);
@@ -288,12 +304,12 @@ export function getRemoteWhitelist() {
   });
 }
 export function mutatePairCatalog(mutate: (entries: CatalogEntry[]) => CatalogEntry[]): void {
-  catalog = mutate(getPairCatalog()).map(catalogEntry);
+  catalog = mutate(structuredClone(catalog)).map(catalogEntry);
   changed();
 }
 export function remoteCatalogSnapshot() {
   return structuredClone({
-    catalog,
+    catalog: publishedCatalog(),
     projects: projects.map(({ path: _path, ...p }) => p),
     providers,
     pinnedOrder,

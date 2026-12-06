@@ -3,7 +3,6 @@ import { parseMessage, type RpcResponse } from '@enso/remote';
 import { normalizeSessionImageRel } from '@shared/pair/imageRel';
 import { PAIR_FILE_MAX_BYTES, type PairAdapterResult } from '@shared/remoteData';
 import {
-  type AgentSpawnRequest,
   type ApprovalDecision,
   type AttachedImage,
   THINKING_LEVELS,
@@ -18,7 +17,6 @@ import {
 import type { PairImagePort } from '../pairImages';
 import { identifier, onlyKeys, record, safeIndex } from '../pairPolicy';
 import {
-  adoptPairSessionHeadless,
   applyPairQueueActionHeadless,
   applyPairSessionConfigHeadless,
   isPairHeadless,
@@ -34,11 +32,10 @@ export interface RemoteAgentBridge {
   abort(sessionId: string): Completion;
   respondApproval(sessionId: string, requestId: string, decision: ApprovalDecision): Completion;
   respondAsk(sessionId: string, requestId: string, answer: string): Completion;
-  spawn(request: AgentSpawnRequest): Promise<{ ok: boolean; error?: string }>;
+  createSession(session: PairCreatedSession, assertOperate: () => void): Promise<void>;
   snapshot(sessionId: string): Promise<unknown>;
   history(sessionId: string, beforeIndex?: number): Promise<unknown>;
   /** Foreground store actions: correlated renderer ACK with timeout; never fire-and-forget. */
-  sessionCreated?(session: PairCreatedSession): Promise<void>;
   sessionConfig?(config: PairSessionConfig): Promise<void>;
   queueAction?(action: PairQueueAction): Promise<void>;
 }
@@ -106,7 +103,7 @@ const WRITE = new Set([
   'files.upload',
   ...Object.keys(QUEUE_METHODS),
 ]);
-class RpcError extends Error {
+export class RpcError extends Error {
   constructor(
     readonly code: string,
     message: string
@@ -261,11 +258,23 @@ async function uploadFile(p: Record<string, unknown>, ctx: RemoteRequestContext)
   if (!bytes?.byteLength || bytes.byteLength > PAIR_FILE_UPLOAD_MAX_BYTES)
     invalid('File upload unavailable or too large');
   ctx.uploads?.delete(p.streamId);
-  const result = await port.upload(target, safeName, bytes);
-  session(p);
-  if (port.canAccess?.(target) === false || (port.accessKey && port.accessKey(target) !== stamp))
-    throw new RpcError('FORBIDDEN', 'File authorization changed');
-  if ('error' in result) throw new RpcError('FILE_ERROR', result.error);
+  const unknown = new RpcError('OUTCOME_UNKNOWN', 'The desktop could not confirm the file upload');
+  const result = await port.upload(target, safeName, bytes).catch(() => {
+    throw unknown;
+  });
+  if ('error' in result) {
+    if (result.error === 'changed' || result.error === 'write-failed') throw unknown;
+    throw new RpcError('FILE_ERROR', result.error);
+  }
+  try {
+    requireOperate(ctx);
+    session(p);
+    if (port.canAccess?.(target) === false || (port.accessKey && port.accessKey(target) !== stamp))
+      throw unknown;
+  } catch {
+    // An authorized write may already have happened; don't leak its path or invite a duplicate.
+    throw unknown;
+  }
   return result;
 }
 async function image(p: Record<string, unknown>, requestId: string, ctx: RemoteRequestContext) {
@@ -311,15 +320,13 @@ async function create(p: Record<string, unknown>, ctx: RemoteRequestContext) {
   keys(p, ['projectId', 'providerId', 'modelId', 'reasoningEnabled', 'thinkingLevel']);
   const projectId = id(p.projectId);
   const selected = model(p.providerId, p.modelId);
-  const project = getRemoteWhitelist().projects.find((entry) => entry.id === projectId);
-  if (!project) invalid('Project not enabled');
+  if (!getRemoteWhitelist().projects.some((entry) => entry.id === projectId))
+    invalid('Project not enabled');
   if (p.reasoningEnabled !== undefined && typeof p.reasoningEnabled !== 'boolean')
     invalid('Invalid reasoning flag');
   const thinkingLevel = p.thinkingLevel === undefined ? undefined : thinking(p.thinkingLevel);
   requireOperate(ctx);
   const agent = available(bridge);
-  const headless = isPairHeadless();
-  if (!headless) available(agent.sessionCreated);
   const sessionId = randomUUID();
   const created: PairCreatedSession = {
     sessionId,
@@ -328,17 +335,7 @@ async function create(p: Record<string, unknown>, ctx: RemoteRequestContext) {
     reasoningEnabled: p.reasoningEnabled ?? false,
     ...(thinkingLevel ? { thinkingLevel } : {}),
   };
-  const result = await agent.spawn({
-    sessionId,
-    cwd: project.path,
-    ...selected,
-    reasoningEnabled: created.reasoningEnabled,
-    ...(thinkingLevel ? { thinkingLevel } : {}),
-  });
-  if (!result.ok)
-    throw new RpcError('COMMAND_REJECTED', result.error || 'Session creation rejected');
-  if (headless) adoptPairSessionHeadless(created);
-  else await available(agent.sessionCreated)(created);
+  await agent.createSession(created, () => requireOperate(ctx));
   return { accepted: true, ...created };
 }
 async function config(p: Record<string, unknown>, ctx: RemoteRequestContext) {
@@ -504,6 +501,7 @@ async function execute(
     keys(p, ['sessionId', 'text', 'images']);
     const content = text(p.text, true);
     if (!content.trim() && (!Array.isArray(p.images) || !p.images.length)) invalid('Empty message');
+    requireOperate(ctx);
     const attached = images(p.images, ctx);
     await resumePairSessionHeadless(sessionId);
     session(p);

@@ -19,12 +19,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.tingyuxuan123.codekiln.RemoteController
 import io.github.tingyuxuan123.codekiln.RemoteUiState
 import io.github.tingyuxuan123.codekiln.Selection
+import io.github.tingyuxuan123.codekiln.NewConversationFocus
+import io.github.tingyuxuan123.codekiln.R
 import io.github.tingyuxuan123.codekiln.storage.AppPrefsStore
 import io.github.tingyuxuan123.codekiln.storage.RemoteFileStore
 import io.github.tingyuxuan123.codekiln.ui.common.BottomTabs
@@ -98,12 +101,20 @@ private fun RemoteShell(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val draftCopiedMessage = stringResource(R.string.new_conversation_copied)
+    val archiveLimitMessage = stringResource(R.string.new_conversation_archive_limit)
     val snackbar = remember { SnackbarHostState() }
     var tab by rememberSaveable { mutableStateOf(Tab.INBOX) }
     var push by rememberSaveable { mutableStateOf(Push.NONE) }
     var pairInitialPaste by remember { mutableStateOf(false) }
     var preselectHostId by remember { mutableStateOf<String?>(null) }
     var preselectProjectId by remember { mutableStateOf<String?>(null) }
+    val newFocus = remember { NewConversationFocus() }
+    DisposableEffect(newFocus) { onDispose { newFocus.leave() } }
+    DisposableEffect(push) {
+        if (push == Push.NEW) newFocus.enter()
+        onDispose { newFocus.leave() }
+    }
     var modelsOpen by remember { mutableStateOf(false) }
     var workspaceTab by remember { mutableStateOf<WorkspaceSheetTab?>(null) }
     var previewImage by remember { mutableStateOf<PreviewImagePayload?>(null) }
@@ -112,6 +123,12 @@ private fun RemoteShell(
     var liveReasoning by remember { mutableStateOf(prefs.expandLiveReasoning) }
     var cacheBytes by remember { mutableStateOf(0L) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    fun beginNewTask(hostId: String? = null, projectId: String? = null) {
+        preselectHostId = hostId
+        preselectProjectId = projectId
+        push = Push.NEW
+    }
 
     fun savePreviewImage(payload: PreviewImagePayload) {
         scope.launch {
@@ -241,16 +258,49 @@ private fun RemoteShell(
                         defaults = defaults,
                         preselectHostId = preselectHostId,
                         preselectProjectId = preselectProjectId,
-                        busy = state.busy,
                         onBack = { push = Push.NONE },
                         onSaveDefaults = {
                             defaults = it
                             prefs.newTaskDefaults = it
                         },
                         onFatal = controller::fail,
-                        onCreate = { hostId, project, provider, modelId, reasoning, thinking, first, firstImages, firstFiles ->
-                            controller.create(hostId, project.id, provider.id, modelId, reasoning, thinking, first, firstImages, firstFiles) {
+                        onDraft = controller::editNewConversation,
+                        onHostChanged = newFocus::host,
+                        onEditRejected = controller::editRejectedNewConversation,
+                        onStartDifferent = { hostId ->
+                            val started = controller.startDifferentNewConversation(hostId)
+                            if (started) { newFocus.enter(); newFocus.host(hostId) }
+                            else controller.fail(archiveLimitMessage)
+                            started
+                        },
+                        onRemoveArchive = controller::removeNewConversationArchive,
+                        onCopyDraft = { text ->
+                            context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("CodeKiln", text))
+                            controller.notify(draftCopiedMessage)
+                        },
+                        onInspect = { hostId, operation ->
+                            val sessionId = operation.sessionId
+                            if (sessionId != null) {
+                                controller.open(hostId, sessionId)
                                 push = Push.CONVERSATION
+                                controller.finishNewConversation(hostId, operation.token)
+                            } else {
+                                controller.refreshAll()
+                                tab = Tab.INBOX
+                                push = Push.NONE
+                            }
+                        },
+                        onCreate = { hostId ->
+                            newFocus.host(hostId)
+                            val pageAtSend = newFocus.token
+                            controller.submitNewConversation(hostId) { accepted ->
+                                if (push == Push.NEW && newFocus.accepts(pageAtSend, hostId) &&
+                                    controller.state.value.newConversations[hostId]?.token == accepted.token) {
+                                    // Acceptance never depends on catalog refresh or snapshot hydration.
+                                    controller.open(hostId, requireNotNull(accepted.sessionId))
+                                    push = Push.CONVERSATION
+                                    controller.finishNewConversation(hostId, accepted.token)
+                                }
                             }
                         },
                     )
@@ -291,9 +341,7 @@ private fun RemoteShell(
                                 push = Push.CONVERSATION
                             },
                             onNewTask = {
-                                preselectHostId = null
-                                preselectProjectId = null
-                                push = Push.NEW
+                                beginNewTask()
                             },
                             onOpenComputers = { push = Push.COMPUTERS },
                             onRefresh = controller::refreshAll,
@@ -306,9 +354,7 @@ private fun RemoteShell(
                                 push = Push.CONVERSATION
                             },
                             onNewInProject = { hId, pId ->
-                                preselectHostId = hId
-                                preselectProjectId = pId
-                                push = Push.NEW
+                                beginNewTask(hId, pId)
                             },
                         )
                         Tab.SETTINGS -> SettingsScreen(
@@ -338,9 +384,7 @@ private fun RemoteShell(
                             },
                             onOpenComputers = { push = Push.COMPUTERS },
                             onOpenNewDefaults = {
-                                preselectHostId = null
-                                preselectProjectId = null
-                                push = Push.NEW
+                                beginNewTask()
                             },
                         )
                     }

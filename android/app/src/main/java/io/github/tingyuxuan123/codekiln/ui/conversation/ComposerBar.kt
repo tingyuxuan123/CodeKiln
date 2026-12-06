@@ -69,9 +69,11 @@ internal fun ComposerBar(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var attachMenuOpen by remember { mutableStateOf(false) }
+    val latestEnabled by rememberUpdatedState(enabled)
+    LaunchedEffect(enabled) { if (!enabled) attachMenuOpen = false }
 
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
-        if (uris.isEmpty()) return@rememberLauncherForActivityResult
+        if (uris.isEmpty() || !enabled) return@rememberLauncherForActivityResult
         scope.launch {
             try {
                 val imported = withContext(Dispatchers.IO) {
@@ -95,7 +97,7 @@ internal fun ComposerBar(
                 require(next.size <= MAX_IMAGES && next.sumOf { it.data.size.toLong() } <= MAX_UPLOAD_BYTES) {
                     "最多 $MAX_IMAGES 张图片，总计 20 MiB"
                 }
-                onImages(next)
+                if (latestEnabled) onImages(next)
             } catch (e: Exception) {
                 onFail(e.message ?: "读取图片失败")
             }
@@ -103,7 +105,7 @@ internal fun ComposerBar(
     }
 
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        if (uris.isEmpty() || onFiles == null) return@rememberLauncherForActivityResult
+        if (uris.isEmpty() || onFiles == null || !enabled) return@rememberLauncherForActivityResult
         scope.launch {
             try {
                 val imported = withContext(Dispatchers.IO) {
@@ -129,7 +131,7 @@ internal fun ComposerBar(
                 }
                 val next = files + imported
                 require(next.size <= MAX_FILES) { "单次最多上传 $MAX_FILES 个文件" }
-                onFiles(next)
+                if (latestEnabled) onFiles(next)
             } catch (e: Exception) {
                 onFail(e.message ?: "读取文件失败")
             }
@@ -152,7 +154,7 @@ internal fun ComposerBar(
             ) {
                 matches.forEach { command ->
                     Row(
-                        Modifier.fillMaxWidth().clickable { onDraft("/${command.name} ") }.padding(horizontal = 14.dp, vertical = 8.dp),
+                        Modifier.fillMaxWidth().clickable(enabled = enabled) { onDraft("/${command.name} ") }.padding(horizontal = 14.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text("/${command.name}", style = ensoText(13, 18, font = Enso.mono), color = Enso.colors.ink, maxLines = 1)
@@ -170,7 +172,7 @@ internal fun ComposerBar(
         }
 
         // 附件选择菜单（传手机文件 / 选相册图片）
-        if (attachMenuOpen) {
+        if (attachMenuOpen && enabled) {
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -229,7 +231,7 @@ internal fun ComposerBar(
                                 .size(20.dp)
                                 .clip(CircleShape)
                                 .background(Enso.colors.card2)
-                                .clickable { onFiles?.invoke(files.filterIndexed { i, _ -> i != index }) },
+                                .clickable(enabled = enabled) { onFiles?.invoke(files.filterIndexed { i, _ -> i != index }) },
                             contentAlignment = Alignment.Center,
                         ) {
                             Glyph(EnsoIcon.Close, Modifier.size(11.dp), Enso.colors.dim, "移除文件")
@@ -263,7 +265,7 @@ internal fun ComposerBar(
                                 .size(18.dp)
                                 .clip(CircleShape)
                                 .background(Enso.colors.pill)
-                                .clickable { onImages(images.filterIndexed { i, _ -> i != index }) },
+                                .clickable(enabled = enabled) { onImages(images.filterIndexed { i, _ -> i != index }) },
                             contentAlignment = Alignment.Center,
                         ) {
                             Glyph(EnsoIcon.Close, Modifier.size(11.dp), Enso.colors.pillInk)
@@ -311,6 +313,7 @@ internal fun ComposerBar(
                     BasicTextField(
                         value = draft,
                         onValueChange = onDraft,
+                        enabled = enabled,
                         textStyle = ensoText(15, 21).copy(color = Enso.colors.ink),
                         cursorBrush = SolidColor(Enso.colors.ink),
                         maxLines = 5,

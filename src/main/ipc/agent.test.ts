@@ -1,8 +1,19 @@
-import { mkdtempSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import type { SessionIdentity } from '@shared/builtinAgents';
 import { IPC_CHANNELS } from '@shared/types';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { PairCreatedSession } from '@shared/types/pair';
+import type { RemoteRendererAction } from '@shared/types/remote';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   dispatchHost: { resolveSubagentModel: undefined as unknown },
@@ -28,10 +39,22 @@ const mocks = vi.hoisted(() => ({
   withdrawSteer: vi.fn(() => ({ ok: true })),
   abortSession: vi.fn(),
   setPairAgentBridge: vi.fn(),
+  remoteRendererAction: vi.fn<(action: RemoteRendererAction) => Promise<void>>(async () => {}),
+  releaseParentSession: vi.fn(async (_identity: SessionIdentity) => ({ ok: true })),
+  reloadSession: vi.fn(async (_sessionId: string) => ({
+    ok: true,
+    snapshot: { messages: [] },
+    seq: 1,
+  })),
+  userData: '/tmp',
+  pairHeadless: false,
+  patchConversationsState: vi.fn(() => true),
   configurePairSessionHost: vi.fn(),
   respondApproval: vi.fn(),
   respondAsk: vi.fn(),
   prepareParent: vi.fn(),
+  forgetUnpublishedParent: vi.fn(),
+  observeIndex: vi.fn(),
   isDetached: vi.fn(() => false),
   setSessionMuteOverride: vi.fn(),
   setSessionModel: vi.fn(() => ({ ok: true })),
@@ -60,7 +83,7 @@ const mocks = vi.hoisted(() => ({
     | undefined
     | ((identity?: { sessionId: string; generation: string }, phase?: string) => void),
   isAlive: vi.fn(() => true),
-  isReady: vi.fn(() => true),
+  isReady: vi.fn((_identity: SessionIdentity) => true),
   workspaceTreeRunning: vi.fn(() => false),
   sendComputerResult: vi.fn(),
   sendAgentCommand: vi.fn(() => ({ ok: true })),
@@ -114,7 +137,7 @@ vi.mock('../services/extensionPlugins', () => ({
 }));
 
 vi.mock('electron', () => ({
-  app: { getPath: vi.fn(() => '/tmp') },
+  app: { getPath: vi.fn(() => mocks.userData) },
   BrowserWindow: { getAllWindows: vi.fn(() => []) },
   powerMonitor: { on: vi.fn() },
   ipcMain: {
@@ -210,6 +233,9 @@ vi.mock('../services/agentHost', () => ({
   sendComputerResultToSession: mocks.sendComputerResult,
   sendAgentCommand: mocks.sendAgentCommand,
   registerPluginSessionBridge: mocks.registerPluginSessionBridge,
+  releaseParentSession: mocks.releaseParentSession,
+  forgetUnsentParentSpawn: vi.fn(),
+  reloadSession: mocks.reloadSession,
   sendPluginInterceptResultToSession: mocks.pluginInterceptResult,
   sendPluginToolResultToSession: mocks.pluginToolResult,
   sendPluginToolProgressToSession: mocks.pluginToolProgress,
@@ -287,11 +313,22 @@ vi.mock('../services/remoteHost', () => ({
   forwardAgentEvent: vi.fn(),
   refreshPowerKeepAlive: vi.fn(),
 }));
-vi.mock('../services/remoteHost/rpc', () => ({ setRemoteAgentBridge: mocks.setPairAgentBridge }));
-vi.mock('./remoteRenderer', () => ({ requestRemoteRendererAction: vi.fn(async () => {}) }));
-vi.mock('../services/pairSessionHost', () => ({
+vi.mock('../services/remoteHost/rpc', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../services/remoteHost/rpc')>();
+  return {
+    ...actual,
+    setRemoteAgentBridge: (value: Parameters<typeof actual.setRemoteAgentBridge>[0]) => {
+      mocks.setPairAgentBridge(value);
+      actual.setRemoteAgentBridge(value);
+    },
+  };
+});
+vi.mock('./remoteRenderer', () => ({ requestRemoteRendererAction: mocks.remoteRendererAction }));
+vi.mock('../services/pairSessionHost', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../services/pairSessionHost')>()),
   configurePairSessionHost: mocks.configurePairSessionHost,
   handlePairHeadlessAgentEvent: vi.fn(),
+  isPairHeadless: () => mocks.pairHeadless,
 }));
 vi.mock('./capabilities', () => ({
   agentSessionIndex: {
@@ -302,7 +339,8 @@ vi.mock('./capabilities', () => ({
     workspaceTreeRunning: mocks.workspaceTreeRunning,
     childProof: mocks.childProof,
     prepareParent: mocks.prepareParent,
-    observe: vi.fn(),
+    observe: mocks.observeIndex,
+    forgetUnpublishedParent: mocks.forgetUnpublishedParent,
     reserveChild: vi.fn(),
     releaseChild: vi.fn(),
     resolveTeamTarget: mocks.resolveTeamTarget,
@@ -317,7 +355,11 @@ vi.mock('./capabilities', () => ({
   },
   handleCapabilityInvoke: vi.fn(),
 }));
-vi.mock('./settings', () => ({ readSettings: mocks.readSettings }));
+vi.mock('./settings', () => ({
+  readSettings: mocks.readSettings,
+  readPersistedConversation: () => null,
+  patchConversationsState: mocks.patchConversationsState,
+}));
 vi.mock('../services/childHistory', () => ({ readChildHistory: mocks.readChildHistory }));
 vi.mock('node:fs', async (importOriginal) => ({
   ...(await importOriginal<typeof import('node:fs')>()),
@@ -338,6 +380,9 @@ vi.mock('./worktree', () => ({
 }));
 
 import { resolveSubagentModelSelection, rewindSession } from '../services/agentHost';
+import { AgentSessionIndex } from '../services/agentSessionIndex';
+import { getPairCatalog, updateRemoteCatalog } from '../services/remoteHost/catalog';
+import { dispatchRemoteRequest } from '../services/remoteHost/rpc';
 import { disposeDeviceRequests, getSourceAuthorityRegistry, registerAgentHandlers } from './agent';
 import { registerDeviceHostHandlers } from './deviceHost';
 
@@ -1077,22 +1122,21 @@ describe('agent IPC Main identity boundary', () => {
   });
 
   describe('手机第二屏的会话命令桥', () => {
-    const parent = { sessionId: 'conv-1', generation: 'gen-1' };
+    const parent = { sessionId: 'conv-1', generation: '11111111-1111-4111-8111-111111111111' };
     const child = {
       sessionId: 'conv-1::cw-1',
-      generation: 'g',
+      generation: '22222222-2222-4222-8222-222222222222',
       parent,
-      instanceId: 'i',
+      instanceId: '33333333-3333-4333-8333-333333333333',
       instanceName: 'Enso-1',
-      typeKey: 'agent:enso',
+      typeKey: 'builtin:scout',
     };
     const bridge = () =>
       mocks.setPairAgentBridge.mock.calls.at(-1)?.[0] as {
-        prompt(sessionId: string, text: string): void;
+        prompt(sessionId: string, text: string): Promise<void>;
         abort(sessionId: string): void;
         respondApproval(sessionId: string, requestId: string, decision: string): void;
         respondAsk(sessionId: string, requestId: string, answer: unknown): void;
-        spawn(request: { sessionId: string }): Promise<unknown>;
       };
     const headless = () =>
       mocks.configurePairSessionHost.mock.calls.at(-1)?.[0] as {
@@ -1101,19 +1145,29 @@ describe('agent IPC Main identity boundary', () => {
       };
 
     beforeEach(() => {
-      for (const command of [
-        mocks.promptSession,
-        mocks.abortSession,
-        mocks.respondApproval,
-        mocks.respondAsk,
-      ])
+      for (const command of [mocks.abortSession, mocks.respondApproval, mocks.respondAsk])
         command.mockReturnValue({ ok: true });
+      mocks.promptSession.mockImplementation((identity, _text, _images, deliveryId) => {
+        if (deliveryId)
+          mocks.setAgentEventListener.mock.calls.at(-1)![0]({
+            type: 'delivery-settled',
+            identity,
+            deliveryId,
+            seq: 1,
+          });
+        return { ok: true };
+      });
     });
 
-    it('裸 sessionId 被解析成 exact identity 后才下发', () => {
+    it('裸 sessionId 被解析成 exact identity 后才下发', async () => {
       mocks.currentIdentity.mockReturnValue(parent);
-      bridge().prompt('conv-1', 'hello');
-      expect(mocks.promptSession).toHaveBeenCalledWith(parent, 'hello', undefined);
+      await bridge().prompt('conv-1', 'hello');
+      expect(mocks.promptSession).toHaveBeenCalledWith(
+        parent,
+        'hello',
+        undefined,
+        expect.any(String)
+      );
     });
 
     it('解析不出身份时明确拒绝命令，不降级成按 sessionId 盲发', () => {
@@ -1125,28 +1179,298 @@ describe('agent IPC Main identity boundary', () => {
       expect(mocks.abortSession).not.toHaveBeenCalled();
     });
 
-    it('coworker 标签页的审批/回答/输入/停止与桌面同样按 child 身份下发', () => {
+    it('coworker 标签页的审批/回答/输入/停止与桌面同样按 child 身份下发', async () => {
       mocks.currentIdentity.mockReturnValue(child);
       bridge().respondApproval('conv-1::cw-1', 'r-1', 'allow');
       bridge().respondAsk('conv-1::cw-1', 'r-2', 'yes');
-      bridge().prompt('conv-1::cw-1', 'hello');
+      await bridge().prompt('conv-1::cw-1', 'hello');
       bridge().abort('conv-1::cw-1');
       headless().prompt('conv-1::cw-1', 'tray');
       expect(mocks.respondApproval).toHaveBeenCalledWith(child, 'r-1', 'allow');
       expect(mocks.respondAsk).toHaveBeenCalledWith(child, 'r-2', 'yes');
-      expect(mocks.promptSession).toHaveBeenCalledWith(child, 'hello', undefined);
+      expect(mocks.promptSession).toHaveBeenCalledWith(
+        child,
+        'hello',
+        undefined,
+        expect.any(String)
+      );
       expect(mocks.promptSession).toHaveBeenCalledWith(child, 'tray', undefined);
       expect(mocks.abortSession).toHaveBeenCalledWith(child);
     });
 
-    it('child 身份不能作为新建会话的父身份，也不能被切模型', async () => {
+    it('child 身份不能从 headless 根会话通道切模型', async () => {
       mocks.currentIdentity.mockReturnValue(child);
-      mocks.credentials.mockRejectedValue(new Error('stop here'));
-      await bridge().spawn({ sessionId: 'conv-1::cw-1' });
-      expect(mocks.prepareParent).not.toHaveBeenCalledWith(child);
       await expect(headless().setModel('conv-1::cw-1', 'pv', 'm')).rejects.toThrow();
       expect(mocks.setSessionModel).not.toHaveBeenCalled();
     });
+  });
+
+  describe('remote new conversation through the real RPC and authority', () => {
+    let root: string;
+    let projectId: string;
+    let repo: string;
+    let index: AgentSessionIndex;
+    const projection = (session?: PairCreatedSession) => {
+      updateRemoteCatalog({
+        projects: [{ id: projectId, name: 'Remote', path: '/stale-renderer-path' }],
+        projectPaths: [{ id: projectId, path: '/stale-renderer-path' }],
+        providers: [{ id: 'pv', name: 'Provider', models: [{ id: 'model' }] }],
+        catalog: session
+          ? [{ id: session.sessionId, projectId, projectName: 'Remote', title: '', status: 'idle' }]
+          : [],
+        theme: 'system',
+      });
+    };
+    const request = (method: string, params: unknown, assertOperate = () => {}) =>
+      dispatchRemoteRequest(
+        { type: 'req', id: crypto.randomUUID(), method, params },
+        { scope: 'operate', assertOperate, subscriptions: new Set(), stream: () => {} }
+      );
+    const create = (guard?: () => void) =>
+      request('sessions.create', { projectId, providerId: 'pv', modelId: 'model' }, guard);
+    const emit = (value: Record<string, unknown>) =>
+      mocks.setAgentEventListener.mock.calls.at(-1)![0](value);
+
+    async function started() {
+      await vi.waitFor(() => expect(mocks.spawnSession).toHaveBeenCalledOnce(), { timeout: 450 });
+      const [identity, spawnRequest] = mocks.spawnSession.mock.calls[0];
+      expect(spawnRequest.cwd).toBe(repo);
+      expect(getSourceAuthorityRegistry()!.conversation(identity.sessionId)).toMatchObject({
+        kind: 'root',
+        projectId,
+        lifecycle: 'draft',
+      });
+      expect(getPairCatalog()).toEqual([]);
+      return identity as SessionIdentity;
+    }
+
+    function ready(identity: SessionIdentity) {
+      const sessionFile = path.join(root, 'agent', 'sessions', `${identity.sessionId}.jsonl`);
+      writeFileSync(sessionFile, '{}\n');
+      emit({
+        type: 'parent-ready',
+        identity,
+        seq: 1,
+        sessionFile,
+        model: { providerId: 'pv', modelId: 'model' },
+      });
+    }
+
+    beforeEach(async () => {
+      root = realpathSync(mkdtempSync(path.join(tmpdir(), 'enso-remote-create-')));
+      repo = path.join(root, 'repo');
+      mkdirSync(repo);
+      mkdirSync(path.join(root, 'agent', 'sessions'), { recursive: true });
+      mocks.userData = root;
+      mocks.spawnSession.mockReturnValue({ ok: true });
+      mocks.remoteRendererAction.mockReset().mockImplementation(async (action) => {
+        if (action.kind === 'created') projection(action.session);
+      });
+      mocks.releaseParentSession.mockClear();
+      mocks.reloadSession.mockClear();
+      index = new AgentSessionIndex({ readSettings: () => null });
+      mocks.prepareParent.mockImplementation((identity: SessionIdentity) =>
+        index.prepareParent(identity)
+      );
+      mocks.currentIdentity.mockImplementation((id) => index.currentIdentity(id));
+      mocks.isReady.mockImplementation((identity: SessionIdentity) => index.isReady(identity));
+      mocks.observeIndex.mockImplementation((event) => index.observe(event));
+      mocks.forgetUnpublishedParent.mockImplementation((identity: SessionIdentity) =>
+        index.forgetUnpublishedParent(identity)
+      );
+      const files = await vi.importActual<typeof import('../services/sessionFileCleanup')>(
+        '../services/sessionFileCleanup'
+      );
+      mocks.cleanupSessionFiles.mockImplementation(files.removeConversationSessionFiles);
+      registerAgentHandlers();
+      const project = getSourceAuthorityRegistry()!.createProject({
+        requestId: 'local',
+        path: repo,
+      });
+      if (!project.accepted) throw new Error(project.error);
+      projectId = project.value.projectId;
+      projection();
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+      mocks.userData = '/tmp';
+      mocks.pairHeadless = false;
+      mocks.prepareParent.mockReset();
+      mocks.isReady.mockReset().mockReturnValue(true);
+      mocks.observeIndex.mockReset();
+      mocks.forgetUnpublishedParent.mockReset();
+      mocks.cleanupSessionFiles.mockReset();
+      projection();
+      rmSync(root, { recursive: true, force: true });
+    });
+
+    it('continues in Main if the desktop window closes during the renderer ACK', async () => {
+      mocks.remoteRendererAction.mockImplementationOnce(async () => {
+        mocks.pairHeadless = true;
+        throw new Error('Renderer closed before ACK');
+      });
+      const result = create();
+      const identity = await started();
+      ready(identity);
+      expect(await result).toMatchObject({ ok: true, result: { sessionId: identity.sessionId } });
+      expect(getPairCatalog().map((entry) => entry.id)).toEqual([identity.sessionId]);
+      expect(mocks.releaseParentSession).not.toHaveBeenCalled();
+    });
+
+    it('does not expose the renderer row until commit', async () => {
+      const ack = Promise.withResolvers<void>();
+      mocks.remoteRendererAction.mockImplementationOnce(async (action) => {
+        if (action.kind === 'created') projection(action.session);
+        await ack.promise;
+      });
+      const result = create();
+      const identity = await started();
+      ready(identity);
+      await vi.waitFor(() => expect(mocks.remoteRendererAction).toHaveBeenCalledOnce());
+      expect(await request('sessions.open', { sessionId: identity.sessionId })).toMatchObject({
+        ok: false,
+      });
+      ack.resolve();
+      expect(await result).toMatchObject({ ok: true });
+    });
+
+    it('cleans the exact session file if a worker reports ready after the start timeout', async () => {
+      vi.useFakeTimers();
+      const release = Promise.withResolvers<{ ok: boolean }>();
+      mocks.releaseParentSession.mockReturnValueOnce(release.promise);
+      const result = create();
+      const identity = await started();
+      await vi.advanceTimersByTimeAsync(25_000);
+      expect(mocks.releaseParentSession).toHaveBeenCalledExactlyOnceWith(identity);
+      ready(identity);
+      expect(mocks.remoteRendererAction).not.toHaveBeenCalled();
+      release.resolve({ ok: true });
+      expect(await result).toMatchObject({ ok: false, error: { code: 'COMMAND_REJECTED' } });
+      expect(getSourceAuthorityRegistry()!.conversation(identity.sessionId)).toBeUndefined();
+      expect(readdirSync(path.join(root, 'agent', 'sessions'))).toEqual([]);
+    });
+
+    it('rolls back if the worker exits after ready but before the renderer ACK', async () => {
+      const ack = Promise.withResolvers<void>();
+      mocks.remoteRendererAction.mockImplementationOnce(async (action) => {
+        if (action.kind === 'created') projection(action.session);
+        await ack.promise;
+      });
+      const result = create();
+      const identity = await started();
+      ready(identity);
+      await vi.waitFor(() => expect(mocks.remoteRendererAction).toHaveBeenCalledOnce());
+      emit({ type: 'worker-exited' });
+      ack.resolve();
+      expect(await result).toMatchObject({ ok: false, error: { code: 'COMMAND_REJECTED' } });
+      expect(getSourceAuthorityRegistry()!.conversation(identity.sessionId)).toBeUndefined();
+      expect(getPairCatalog()).toEqual([]);
+      expect(index.currentIdentity(identity.sessionId)).toBeUndefined();
+      expect(readdirSync(path.join(root, 'agent', 'sessions'))).toEqual([]);
+    });
+
+    it('clears the isolated scratch directory when start fails', async () => {
+      const scratchRoot = path.join(root, 'scratch');
+      projectId = getSourceAuthorityRegistry()!.ensureScratchProject(scratchRoot)!.projectId;
+      projection();
+      const result = create();
+      await vi.waitFor(() => expect(mocks.spawnSession).toHaveBeenCalledOnce());
+      const [identity, spawnRequest] = mocks.spawnSession.mock.calls[0];
+      expect(spawnRequest.cwd).toBe(path.join(scratchRoot, identity.sessionId));
+      expect(readdirSync(scratchRoot)).toEqual([identity.sessionId]);
+      emit({ type: 'parent-rejected', identity, seq: 0, reason: 'test reject' });
+      expect(await result).toMatchObject({ ok: false });
+      expect(readdirSync(scratchRoot)).toEqual([]);
+      expect(getSourceAuthorityRegistry()!.conversation(identity.sessionId)).toBeUndefined();
+    });
+
+    it('requires the exact worker delivery receipt before acknowledging the first prompt', async () => {
+      const creation = create();
+      const identity = await started();
+      ready(identity);
+      expect(await creation).toMatchObject({ ok: true });
+      mocks.promptSession.mockReturnValue({ ok: true });
+      let settled = false;
+      const result = request('sessions.prompt', {
+        sessionId: identity.sessionId,
+        text: 'first',
+      }).then((value) => {
+        settled = true;
+        return value;
+      });
+      await vi.waitFor(() => expect(mocks.promptSession).toHaveBeenCalledOnce());
+      const deliveryId = mocks.promptSession.mock.calls[0][3];
+      expect(deliveryId).toEqual(expect.any(String));
+      emit({
+        type: 'delivery-settled',
+        identity: { ...identity, generation: 'old' },
+        deliveryId,
+        seq: 2,
+      });
+      emit({ type: 'delivery-settled', identity, deliveryId: 'different message', seq: 3 });
+      await Promise.resolve();
+      expect(settled).toBe(false);
+      emit({ type: 'delivery-settled', identity, deliveryId, seq: 4 });
+      expect(await result).toMatchObject({ ok: true, result: { accepted: true } });
+    });
+
+    it.each(['foreground', 'headless', 'closed during spawn'])(
+      'publishes only after exact worker ready (%s)',
+      async (mode) => {
+        mocks.pairHeadless = mode === 'headless';
+        const result = create();
+        const identity = await started();
+        if (mode === 'closed during spawn') mocks.pairHeadless = true;
+        emit({
+          type: 'parent-rejected',
+          identity: { ...identity, generation: 'other' },
+          seq: 0,
+          reason: 'stale',
+        });
+        expect(mocks.remoteRendererAction).not.toHaveBeenCalled();
+        ready(identity);
+        expect(await result).toMatchObject({ ok: true, result: { sessionId: identity.sessionId } });
+        expect(getPairCatalog().map((entry) => entry.id)).toEqual([identity.sessionId]);
+        expect(getSourceAuthorityRegistry()!.conversation(identity.sessionId)?.lifecycle).toBe(
+          'ready'
+        );
+        expect(mocks.remoteRendererAction).toHaveBeenCalledTimes(mode === 'foreground' ? 1 : 0);
+        expect(await request('sessions.open', { sessionId: identity.sessionId })).toMatchObject({
+          ok: true,
+          result: { source: 'live' },
+        });
+      }
+    );
+
+    it.each(['parent rejected', 'renderer rejected', 'renderer did not publish', 'device revoked'])(
+      'rolls back an uncommitted session (%s)',
+      async (failure) => {
+        if (failure === 'renderer rejected')
+          mocks.remoteRendererAction.mockImplementation(async () => {
+            throw new Error('ACK failed');
+          });
+        if (failure === 'renderer did not publish')
+          mocks.remoteRendererAction.mockResolvedValue(undefined);
+        let operate = true;
+        const result = create(() => {
+          if (!operate) throw new Error('Operate scope required');
+        });
+        const identity = await started();
+        if (failure === 'parent rejected')
+          emit({ type: 'parent-rejected', identity, seq: 0, reason: 'test reject' });
+        else {
+          if (failure === 'device revoked') operate = false;
+          ready(identity);
+        }
+        expect(await result).toMatchObject({ ok: false });
+        expect(getSourceAuthorityRegistry()!.conversation(identity.sessionId)).toBeUndefined();
+        expect(index.currentIdentity(identity.sessionId)).toBeUndefined();
+        expect(readdirSync(path.join(root, 'agent', 'sessions'))).toEqual([]);
+        expect(getPairCatalog()).toEqual([]);
+        expect(mocks.releaseParentSession).toHaveBeenCalledExactlyOnceWith(identity);
+      }
+    );
   });
 
   describe.each([

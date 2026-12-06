@@ -31,6 +31,9 @@ internal fun friendlyRemoteError(raw: String?, fallback: String = "操作失败�
             msg.contains("Image access unavailable", ignoreCase = true) ->
             "暂时无法访问该文件，请确认电脑端项目目录仍可访问。"
 
+        msg.contains("conversation authority changed", ignoreCase = true) ->
+            "电脑端会话状态刚发生变化。草稿已保留，请在同一会话中重试。"
+
         msg.contains("authorization changed", ignoreCase = true) ->
             "电脑端目录或权限刚发生变化，请重新刷新后再试。"
 

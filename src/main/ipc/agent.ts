@@ -28,6 +28,7 @@ import type {
   AgentSpawnRequest,
   AgentWorkerEvent,
   ApprovalMode,
+  AttachedImage,
   ChildHistoryResult,
   ConversationReloadResult,
   McpStatusPush,
@@ -55,6 +56,7 @@ import {
   parseParentModelSelectionRequest,
   parseParentSourceBindingRequest,
 } from '@shared/types/mentions';
+import type { PairCreatedSession } from '@shared/types/pair';
 import { app, ipcMain, powerMonitor, type WebContents, webContents } from 'electron';
 import { deviceToolCall } from '../../agent-host/devices/main';
 import { ActiveConversationRegistry } from '../services/activeConversationRegistry';
@@ -70,6 +72,7 @@ import {
   dismissChildSession,
   dismissCoworkerSession,
   forgetParentToolProfile,
+  forgetUnsentParentSpawn,
   forkSession,
   getSessionApprovalMode,
   isAgentWorkerReady,
@@ -161,8 +164,11 @@ import { setNativePluginResources } from '../services/nativePluginResources';
 import { maybeNotify, setViewedSession } from '../services/notifications';
 import { readStoredOauthCredentialKeys } from '../services/oauthProviders';
 import {
+  adoptPairSessionHeadless,
   configurePairSessionHost,
+  forgetPendingPairSession,
   handlePairHeadlessAgentEvent,
+  isPairHeadless,
 } from '../services/pairSessionHost';
 import {
   createPluginBrowserBridge,
@@ -170,7 +176,13 @@ import {
   type PluginBrowserRunInput,
 } from '../services/pluginBrowserBridge';
 import { forwardAgentEvent } from '../services/remoteHost';
-import { setRemoteAgentBridge } from '../services/remoteHost/rpc';
+import {
+  finishRemoteSessionStage,
+  getRemoteWhitelist,
+  hasRemoteSessionProjection,
+  stageRemoteSession,
+} from '../services/remoteHost/catalog';
+import { RpcError, setRemoteAgentBridge } from '../services/remoteHost/rpc';
 import { remoteCandidates } from '../services/remoteModels';
 import { resolveScratchWorkspace } from '../services/scratchWorkspace';
 import { removeConversationSessionFiles } from '../services/sessionFileCleanup';
@@ -197,7 +209,7 @@ import { isMainWebContents } from '../windows/MainWindow';
 import { agentSessionIndex, capabilityGateway, handleCapabilityInvoke } from './capabilities';
 import { isDeviceSender, registerDeviceAccessHandlers } from './deviceHost';
 import { requestRemoteRendererAction } from './remoteRenderer';
-import { readSettings, readSshTimeoutSeconds } from './settings';
+import { patchConversationsState, readSettings, readSshTimeoutSeconds } from './settings';
 import {
   removeRegisteredWorktree,
   sessionWorktree,
@@ -719,7 +731,8 @@ export function resolveConversationWorkspace(conversationId: string): {
 async function spawnBoundSession(
   identity: SessionIdentity,
   request: AgentSpawnRequest,
-  credentialKeys: ReadonlySet<string>
+  credentialKeys: ReadonlySet<string>,
+  beforeDispatch?: () => void
 ) {
   try {
     const { getExtensionPlugins } = await import('../services/extensionPlugins');
@@ -732,6 +745,7 @@ async function spawnBoundSession(
   const currentCwd = authoritativeSpawnCwd(request.sessionId);
   if (!currentCwd || authority?.lifecycle === 'ended' || sessionWorktreeBusy(request.sessionId))
     return { ok: false, error: 'conversation authority changed' };
+  beforeDispatch?.();
   return spawnSession(
     identity,
     { ...request, cwd: currentCwd },
@@ -891,6 +905,284 @@ function rootSessionId(identity: SessionIdentity | ChildSessionIdentity): string
   return separator === -1 ? raw : raw.slice(0, separator);
 }
 
+type WorkerSignal = AgentWorkerEvent | { type: 'worker-exited' };
+const remoteWorkerReceipts = new Set<(event: WorkerSignal) => void>();
+
+function waitForRemoteReceipt<T>(
+  timeoutMs: number,
+  timeout: RpcError,
+  match: (event: WorkerSignal) => T | undefined
+) {
+  const { promise, resolve, reject } = Promise.withResolvers<T>();
+  const dispose = () => {
+    remoteWorkerReceipts.delete(observe);
+    clearTimeout(timer);
+  };
+  const observe = (event: WorkerSignal) => {
+    try {
+      const result = match(event);
+      if (result === undefined) return;
+      dispose();
+      resolve(result);
+    } catch (error) {
+      dispose();
+      reject(error);
+    }
+  };
+  const timer = setTimeout(() => {
+    dispose();
+    reject(timeout);
+  }, timeoutMs);
+  timer.unref();
+  remoteWorkerReceipts.add(observe);
+  return { promise, dispose };
+}
+
+interface RemoteSessionStart {
+  identity: SessionIdentity;
+  discarded: boolean;
+  workerExited?: boolean;
+  sessionFile?: string;
+  scratchRoot?: string;
+}
+const remoteSessionStarts = new Map<string, RemoteSessionStart>();
+
+function cleanDiscardedRemoteSession(start: RemoteSessionStart): void {
+  const { sessionId } = start.identity;
+  if (remoteSessionStarts.get(sessionId) !== start) return;
+  remoteSessionStarts.delete(sessionId);
+  forgetUnsentParentSpawn(start.identity);
+  agentSessionIndex.forgetUnpublishedParent(start.identity);
+  forgetParentToolProfile(sessionId);
+  removeConversationSessionFiles({
+    sessionDir: path.join(app.getPath('userData'), 'agent', 'sessions'),
+    conversationId: sessionId,
+    ...(start.sessionFile ? { sessionFile: start.sessionFile } : {}),
+    ...(start.scratchRoot ? { scratchRoot: start.scratchRoot } : {}),
+  });
+}
+
+async function createRemoteSession(
+  session: PairCreatedSession,
+  assertOperate: () => void
+): Promise<void> {
+  const { sessionId, projectId, providerId, modelId, reasoningEnabled, thinkingLevel } = session;
+  const registry = sourceAuthority;
+  const eligibleProject = () => {
+    assertOperate();
+    const project = registry?.project(projectId);
+    const whitelist = getRemoteWhitelist();
+    if (
+      !registry ||
+      registry !== sourceAuthority ||
+      project?.state !== 'active' ||
+      project.kind === 'ssh' ||
+      !whitelist.projects.some((entry) => entry.id === projectId) ||
+      !whitelist.providers.some(
+        (provider) =>
+          provider.id === providerId && provider.models.some((model) => model.id === modelId)
+      )
+    )
+      throw new RpcError('COMMAND_REJECTED', 'The project or model is no longer available');
+    return project;
+  };
+  const project = eligibleProject();
+  if (!registry || remoteSessionStarts.size >= 64)
+    throw new RpcError('NOT_AVAILABLE', 'Too many conversations are starting');
+  if (registry.conversation(sessionId))
+    throw new RpcError('COMMAND_REJECTED', 'The session identifier is already in use');
+  const identity = { sessionId, generation: randomUUID() };
+  const start: RemoteSessionStart = {
+    identity,
+    discarded: false,
+    ...(project.kind === 'scratch' ? { scratchRoot: project.canonicalPath } : {}),
+  };
+  remoteSessionStarts.set(sessionId, start);
+  stageRemoteSession(sessionId);
+  let registered = false;
+  let dispatched = false;
+  let projectionAttempted = false;
+  const guard = () => {
+    if (start.discarded || eligibleProject().version !== project.version)
+      throw new RpcError('COMMAND_REJECTED', 'The project changed while creating the conversation');
+  };
+  // Covers credentials + plugin preparation + worker readiness. Renderer ACK gets a separate 10s.
+  const ready = waitForRemoteReceipt(
+    25_000,
+    new RpcError('COMMAND_REJECTED', 'The desktop worker did not start in time'),
+    (event) => {
+      if (event.type === 'worker-exited')
+        throw new RpcError('COMMAND_REJECTED', 'The desktop worker stopped during startup');
+      if (
+        event.type !== 'parent-ready' &&
+        event.type !== 'parent-rejected' &&
+        event.type !== 'parent-ended'
+      )
+        return undefined;
+      if (!sameBrowserIdentity(event.identity, identity)) return undefined;
+      if (event.type !== 'parent-ready')
+        throw new RpcError(
+          'COMMAND_REJECTED',
+          'The desktop worker could not start the conversation'
+        );
+      if (event.model.providerId !== providerId || event.model.modelId !== modelId)
+        throw new RpcError('COMMAND_REJECTED', 'The worker did not start the selected model');
+      return event.sessionFile;
+    }
+  );
+  try {
+    const dispatch = async () => {
+      const credentialKeys = await readStoredOauthCredentialKeys();
+      guard();
+      registered = true;
+      const created = registry.createConversation({
+        requestId: randomUUID(),
+        projectId,
+        projectVersion: project.version,
+        conversationId: sessionId,
+      });
+      if (!created.accepted) throw new RpcError('COMMAND_REJECTED', created.error);
+      const result = await spawnBoundSession(
+        identity,
+        {
+          sessionId,
+          cwd: project.canonicalPath,
+          providerId,
+          modelId,
+          reasoningEnabled,
+          ...(thinkingLevel ? { thinkingLevel } : {}),
+        },
+        credentialKeys,
+        () => {
+          guard();
+          agentSessionIndex.prepareParent(identity);
+          dispatched = true;
+        }
+      );
+      if (!result.ok) {
+        dispatched = false;
+        throw new RpcError('COMMAND_REJECTED', result.error ?? 'Session creation rejected');
+      }
+    };
+    const [sessionFile] = await Promise.all([ready.promise, dispatch()]);
+    const assertReady = () => {
+      guard();
+      const current = registry.conversation(sessionId);
+      if (
+        start.workerExited ||
+        current?.lifecycle !== 'ready' ||
+        current.sessionFile !== sessionFile ||
+        !agentSessionIndex.isReady(identity) ||
+        sessionWorktreeBusy(sessionId)
+      )
+        throw new RpcError('COMMAND_REJECTED', 'The new conversation is no longer ready');
+    };
+    assertReady();
+    if (!isPairHeadless()) {
+      projectionAttempted = true;
+      try {
+        await requestRemoteRendererAction({ kind: 'created', session, sessionFile });
+      } catch (error) {
+        if (!isPairHeadless()) throw error;
+      }
+      assertReady();
+    }
+    if (isPairHeadless()) {
+      projectionAttempted = true;
+      adoptPairSessionHeadless(session, sessionFile);
+    }
+    if (!hasRemoteSessionProjection(sessionId))
+      throw new RpcError('COMMAND_REJECTED', 'The desktop did not publish the new conversation');
+    remoteSessionStarts.delete(sessionId);
+    finishRemoteSessionStage(sessionId, true);
+  } catch (error) {
+    start.discarded = true;
+    forgetUnsentParentSpawn(identity);
+    let authorityRemoved = true;
+    if (registered) {
+      const current = registry.conversation(sessionId);
+      start.sessionFile ??= current?.sessionFile;
+      if (current) {
+        try {
+          authorityRemoved = registry.removeConversation({
+            requestId: randomUUID(),
+            conversationId: sessionId,
+            version: current.version,
+          }).accepted;
+        } catch {
+          authorityRemoved = false;
+        }
+      }
+      sourceBindings?.invalidateConversation(sessionId);
+    }
+    forgetPendingPairSession(sessionId);
+    const discardProjection = async () => {
+      if (!projectionAttempted) return true;
+      if (!isPairHeadless()) {
+        // These are unpublished, fresh IDs. A late renderer ACK must not re-adopt them.
+        await requestRemoteRendererAction({ kind: 'discard-created', sessionId }).catch(() => {});
+      }
+      return patchConversationsState((state) => {
+        delete state.conversations[sessionId];
+        state.order = state.order.filter((id) => id !== sessionId);
+        if (state.activeId === sessionId) state.activeId = null;
+      });
+    };
+    const [released, projectionRemoved] = await Promise.all([
+      dispatched && !start.workerExited
+        ? releaseParentSession(identity).catch(() => ({ ok: false }))
+        : { ok: true },
+      discardProjection().catch(() => false),
+    ]);
+    finishRemoteSessionStage(sessionId, false);
+    if (released.ok) cleanDiscardedRemoteSession(start);
+    // If a stuck worker eventually responds, preserve the tombstone to reap its exact files.
+    if (
+      !authorityRemoved ||
+      !projectionRemoved ||
+      (!released.ok && remoteSessionStarts.has(sessionId))
+    )
+      throw new RpcError('OUTCOME_UNKNOWN', 'The desktop is still cleaning up a failed start');
+    throw error;
+  } finally {
+    ready.dispose();
+  }
+}
+
+async function deliverRemotePrompt(
+  identity: SessionIdentity,
+  text: string,
+  images?: AttachedImage[]
+) {
+  if (agentSessionIndex.isDetached(identity))
+    throw new RpcError('COMMAND_REJECTED', 'Session is not live');
+  const deliveryId = randomUUID();
+  const unknown = new RpcError('OUTCOME_UNKNOWN', 'Message delivery could not be confirmed');
+  const receipt = waitForRemoteReceipt(25_000, unknown, (event) => {
+    if (event.type === 'worker-exited') throw unknown;
+    if (
+      event.type !== 'delivery-settled' &&
+      event.type !== 'delivery-rejected' &&
+      event.type !== 'parent-ended' &&
+      event.type !== 'parent-rejected'
+    )
+      return undefined;
+    if (!sameBrowserIdentity(event.identity, identity)) return undefined;
+    if (!('deliveryId' in event)) throw unknown;
+    if (event.deliveryId !== deliveryId) return undefined;
+    if (event.type === 'delivery-rejected')
+      throw new RpcError('COMMAND_REJECTED', 'The worker did not accept the message');
+    return true;
+  });
+  try {
+    const result = promptSession(identity, text, images, deliveryId);
+    if (!result.ok) throw new RpcError('COMMAND_REJECTED', result.error ?? 'Message rejected');
+    await receipt.promise;
+  } finally {
+    receipt.dispose();
+  }
+}
+
 /** 手机端只提供 sessionId；本层解析 exact identity 并执行与桌面一致的 spawn 准入。 */
 function wirePairAgentBridge(): void {
   const admitted = (result: { ok: boolean; error?: string }): void => {
@@ -902,9 +1194,7 @@ function wirePairAgentBridge(): void {
     return identity;
   };
   setRemoteAgentBridge({
-    prompt: (sessionId, text, images) => {
-      admitted(promptSession(identityOf(sessionId), text, images));
-    },
+    prompt: (sessionId, text, images) => deliverRemotePrompt(identityOf(sessionId), text, images),
     steer: (sessionId, text, images) => {
       admitted(steerSession(identityOf(sessionId), text, images));
     },
@@ -917,26 +1207,12 @@ function wirePairAgentBridge(): void {
     respondAsk: (sessionId, requestId, answer) => {
       admitted(respondAsk(identityOf(sessionId), requestId, answer));
     },
-    spawn: async (request) => {
-      const identity = rootIdentity(request.sessionId) ?? {
-        sessionId: request.sessionId,
-        generation: randomUUID(),
-      };
-      agentSessionIndex.prepareParent(identity);
-      let credentialKeys: ReadonlySet<string>;
-      try {
-        credentialKeys = await readStoredOauthCredentialKeys();
-      } catch {
-        return { ok: false, error: 'model credentials unavailable' };
-      }
-      return spawnBoundSession(identity, request, credentialKeys);
-    },
+    createSession: createRemoteSession,
     snapshot: (sessionId) => reloadRemoteConversation(sessionId),
     history: (sessionId, beforeIndex) =>
       isRemoteChild(sessionId)
         ? readChildHistory(sessionId, beforeIndex)
         : readParentHistoryTail(sessionId, beforeIndex),
-    sessionCreated: (session) => requestRemoteRendererAction({ kind: 'created', session }),
     sessionConfig: (config) => requestRemoteRendererAction({ kind: 'config', config }),
     queueAction: (action) => requestRemoteRendererAction({ kind: 'queue', action }),
   });
@@ -1030,16 +1306,6 @@ function wirePairSessionHost(): void {
     },
     stopSubagent: (sessionId, agentId) => {
       admitted(stopSubagent(identityOf(sessionId), agentId));
-    },
-    createAuthority: (sessionId, projectId) => {
-      const project = sourceAuthority?.project(projectId);
-      if (!sourceAuthority || !project || project.state !== 'active') return;
-      sourceAuthority.createConversation({
-        requestId: randomUUID(),
-        projectId,
-        projectVersion: project.version,
-        conversationId: sessionId,
-      });
     },
     worktreePath: (sessionId) => sessionWorktree(sessionId)?.path,
     worktreeMissing: (sessionId) => {
@@ -1646,6 +1912,24 @@ export function registerAgentHandlers(): void {
   powerMonitor.on('resume', () => humanTimeouts.check());
 
   setAgentEventListener((workerEvent) => {
+    const remoteStart =
+      workerEvent.type === 'parent-ready' ||
+      workerEvent.type === 'parent-rejected' ||
+      workerEvent.type === 'parent-ended'
+        ? remoteSessionStarts.get(workerEvent.identity.sessionId)
+        : undefined;
+    if (
+      remoteStart &&
+      'identity' in workerEvent &&
+      !sameBrowserIdentity(remoteStart.identity, workerEvent.identity)
+    )
+      return;
+    if (remoteStart && workerEvent.type === 'parent-ready')
+      remoteStart.sessionFile = workerEvent.sessionFile;
+    if (remoteStart?.discarded) {
+      if (workerEvent.type === 'parent-ended') cleanDiscardedRemoteSession(remoteStart);
+      return;
+    }
     // Plugin side-agent output belongs only to its initiating process, never chat/history/pair.
     if (workerEvent.type === 'plugin-agent-event') return;
     // MCP 旁路事件不属于任何会话：只转发到独立通道 / 落 token，不进 dispatch 与会话广播
@@ -1655,6 +1939,10 @@ export function registerAgentHandlers(): void {
       return;
     }
     if (workerEvent.type === 'worker-exited') {
+      for (const start of remoteSessionStarts.values()) {
+        start.workerExited = true;
+        if (start.discarded) cleanDiscardedRemoteSession(start);
+      }
       imageGenerationBridge.reset();
       cancelBrowserRequests();
       seenBrowserRequests.clear();
@@ -1752,6 +2040,7 @@ export function registerAgentHandlers(): void {
       );
       sourceBindings?.invalidateBindingsForConversation(workerEvent.identity.sessionId);
     }
+    for (const observe of remoteWorkerReceipts) observe(workerEvent);
     // 非 STALE 的 parent-rejected 只来自 spawn 失败：真实原因落主进程日志，renderer 侧会被后续 STALE 掩盖
     if (
       workerEvent.type === 'parent-rejected' &&

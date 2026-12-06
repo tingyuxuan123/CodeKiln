@@ -177,6 +177,15 @@ export class AgentSessionIndex {
     });
   }
 
+  /** Fresh unpublished roots only, after their worker was released or never admitted. */
+  forgetUnpublishedParent(identity: SessionIdentity): void {
+    const current = this.sessions.get(identity.sessionId);
+    if (!current || 'parent' in current.identity || !isSameGeneration(current.identity, identity))
+      return;
+    this.releaseParentReservations(identity.sessionId);
+    this.sessions.delete(identity.sessionId);
+  }
+
   currentIdentity(sessionId: string): SessionIdentity | ChildSessionIdentity | undefined {
     return this.sessions.get(sessionId)?.identity;
   }

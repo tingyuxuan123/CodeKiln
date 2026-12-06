@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="new_conversation_creating">Creating conversation…</string>
+    <string name="new_conversation_uploading">Uploading attachments…</string>
+    <string name="new_conversation_sending">Sending first message…</string>
+    <string name="new_conversation_rejected">The desktop did not accept this operation. Your draft and created conversation are kept.</string>
+    <string name="new_conversation_unknown">The outcome is unconfirmed. Do not send again.</string>
+    <string name="new_conversation_accepted">The desktop accepted the first message.</string>
+    <string name="new_conversation_retry_help">Retry continues the same conversation without uploading confirmed files again.</string>
+    <string name="new_conversation_unknown_help">Only an exact original receipt can resume this attempt; nothing is submitted twice. You can inspect desktop conversations. Drafts and attachments are kept only while this app process is running. Without an exact receipt, nothing is resent automatically.</string>
+    <string name="new_conversation_retry">Retry operation</string>
+    <string name="new_conversation_edit">Edit settings and draft</string>
+    <string name="new_conversation_inspect">View desktop conversations</string>
+    <string name="new_conversation_different">Keep attempt, start another</string>
+    <string name="new_conversation_different_warning">The original request may already have taken effect and cannot be recalled. This stops subsequent steps, keeps the original text, attachments and conversation record, and opens a blank draft. It does not resend the original operation. Inspect the old conversation first to avoid assigning the same task twice. Records last only for this app process.</string>
+    <string name="new_conversation_confirm_different">New draft</string>
+    <string name="new_conversation_cancel">Cancel</string>
+    <string name="new_conversation_saved_attempts">Kept attempts (%1$d)</string>
+    <string name="new_conversation_saved_attachments">Images: %1$d · Files: %2$s</string>
+    <string name="new_conversation_copy">Copy original text</string>
+    <string name="new_conversation_copied">Text copied. Attachments remain in the recovery record.</string>
+    <string name="new_conversation_stopped">Attempt stopped before the first message was sent. The original receipt is confirmed.</string>
+    <string name="new_conversation_archive_limit">Recovery records are limited to 8 attempts and 128 MiB of attachments across all computers. Nothing was discarded. Copy any text you need, then explicitly remove a kept record before trying again.</string>
+    <string name="new_conversation_remove">Remove kept record</string>
+    <string name="new_conversation_remove_warning">This permanently removes the text and attachment copies from this phone. It does not delete the desktop conversation or recall published requests. Copy any text you need first.</string>
+</resources>

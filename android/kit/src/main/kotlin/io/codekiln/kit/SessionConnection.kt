@@ -3,7 +3,6 @@ package io.codekiln.kit
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import kotlinx.serialization.json.*
-import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
 data class HostCredential(
@@ -80,10 +79,10 @@ class SessionConnection(
     val events = _events.asSharedFlow()
     private val _bytes = MutableSharedFlow<BytesEvent>(extraBufferCapacity = 128)
     val bytes = _bytes.asSharedFlow()
-    private val pending = ConcurrentHashMap<String, Pair<JsonObject, CompletableDeferred<JsonElement>>>()
+    private val pending = RequestReceipts(scope)
     private val links = ConcurrentHashMap<Channel, AuthenticatedChannel>()
     @Volatile private var active: Channel? = null
-    private var token: String? = null
+    @Volatile private var token: String? = null
     private var sequence = 0L
     private var background = false
     private var reconnect: Job? = null
@@ -104,7 +103,7 @@ class SessionConnection(
         }
         return authenticate(raw, type, NoiseKeyPair.fromPrivate(credential.devicePrivateKey), credential.hostKey, deviceName, model).first
     }
-    private suspend fun install(link: AuthenticatedChannel) {
+    internal suspend fun install(link: AuthenticatedChannel) {
         val channel = link.channel
         try {
             channel.sendJson(envelope("hello") {
@@ -113,11 +112,14 @@ class SessionConnection(
             }, true)
             val welcome = withTimeout(12_000) { Protocol.parse(channel.json.receive()) }
             require(welcome.string("type") == "welcome")
+            val resync = !welcome.boolean("resumed") && token != null
             if (welcome.boolean("resumed")) _resumeCount.update { it + 1 }
             if (!welcome.boolean("resumed")) {
                 if (token != null) {
-                    pending.values.forEach { it.second.completeExceptionally(IllegalStateException("Session expired; command outcome unknown")) }; pending.clear()
-                    _events.emit(envelope("resync"))
+                    // Retire the old authority before any observer can register a fresh request.
+                    val previous = links.keys.toList()
+                    active = null; links.clear(); previous.forEach(Channel::close)
+                    pending.sessionLost()
                 }
                 sequence = 0
             }
@@ -129,8 +131,10 @@ class SessionConnection(
             scope.launch { try { for (chunk in channel.bytes) if (active == channel) _bytes.emit(chunk) } catch (_: Exception) {} }
             if (active == channel) {
                 channel.sendJson(envelope("pace") { put("mode", if (background) "background" else "foreground") }, true)
-                pending.values.forEach { channel.sendJson(it.first) }
+                if (welcome.boolean("resumed")) pending.replay().forEach { channel.sendJson(it) }
             }
+            // The handler may synchronously request catalog/open; it must see the new token + link.
+            if (resync) _events.emit(envelope("resync"))
         } catch (e: Exception) { channel.close(); throw e }
     }
     private fun updateState() {
@@ -162,9 +166,9 @@ class SessionConnection(
                     if (seq != null && seq <= sequence) { channel.sendJson(envelope("ack") { put("seq", sequence) }, true); continue }
                     if (seq != null) require(seq == sequence + 1) { "Session sequence gap" }
                     when (type) {
-                        "res" -> pending.remove(message.string("id"))?.second?.let { result ->
-                            if (message.boolean("ok")) result.complete(message.getValue("result"))
-                            else { val error = message.getValue("error").jsonObject; result.completeExceptionally(RpcException(error.string("code"), error.string("message"))) }
+                        "res" -> {
+                            if (message.boolean("ok")) pending.complete(message.string("id"), message.getValue("result"), null)
+                            else { val error = message.getValue("error").jsonObject; pending.complete(message.string("id"), null, RpcException(error.string("code"), error.string("message"))) }
                         }
                         "evt" -> { if (message.string("event") == "host.addresses") {
                             val next = message.getValue("data").jsonObject.getValue("addresses").jsonArray.map { it.jsonPrimitive.content.also(TcpDirectTransport::parseAddress) }
@@ -204,22 +208,37 @@ class SessionConnection(
         val backup = links.keys.firstOrNull { it != active && !it.closed.isCompleted } ?: return
         backup.sendJson(envelope("standby.promote"), true); active = backup; updateState()
         backup.sendJson(envelope("pace") { put("mode", if (background) "background" else "foreground") }, true)
-        pending.values.forEach { backup.sendJson(it.first) }
+        pending.replay().forEach { backup.sendJson(it) }
     }
     fun setBackground(value: Boolean) { background = value; scope.launch { active?.sendJson(envelope("pace") { put("mode", if (value) "background" else "foreground") }, true) } }
     fun networkChanged() { secondaryDelayMs = 3000L; secondaryRetryAt = 0L; scope.launch { val old = active; try { promote() } finally { old?.close() } } }
     /** Drops physical paths only. The logical identity, ACK cursor and stable pending IDs survive. */
     fun reconnectNow() { links.keys.toList().forEach(Channel::close) }
-    suspend fun request(method: String, params: JsonElement = buildJsonObject {}): JsonElement {
-        check(!stopped)
-        val id = UUID.randomUUID().toString()
-        val request = Protocol.parse(envelope("req") { put("id", id); put("method", method); put("params", params) })
-        val result = CompletableDeferred<JsonElement>()
-        pending[id] = request to result
-        try { active?.sendJson(request); return withTimeout(60_000) { result.await() } } finally { pending.remove(id) }
+    internal fun streamSession(): String {
+        if (active == null) throw RequestNotSentException()
+        return token ?: throw RequestNotSentException()
     }
-    suspend fun sendBytes(streamId: Int, data: ByteArray, final: Boolean = true) { requireNotNull(active) { "Desktop is offline" }.sendBytes(streamId, data, final) }
-    fun close() { stopped = true; links.keys.toList().forEach(Channel::close); links.clear(); active = null; pending.values.forEach { it.second.cancel() }; pending.clear(); scope.cancel(); _state.value = ConnectionState() }
+    suspend fun request(method: String, params: JsonElement = buildJsonObject {}, expectedSession: String? = null): JsonElement {
+        check(!stopped)
+        val channel = active ?: throw RequestNotSentException()
+        val sessionToken = token
+        if (expectedSession != null && expectedSession != sessionToken) throw RequestNotSentException("Attachment session changed; upload again before sending")
+        return pending.request(method, params) {
+            if (token != sessionToken || !links.containsKey(channel)) throw RequestNotSentException()
+            channel.sendJson(it)
+        }
+    }
+    suspend fun sendBytes(streamId: Int, data: ByteArray, final: Boolean = true, expectedSession: String? = null) {
+        val channel = active ?: throw RequestNotSentException()
+        if (expectedSession != null && expectedSession != token) throw RequestNotSentException("Attachment session changed; upload again before sending")
+        try {
+            if (withTimeoutOrNull(60_000) { channel.sendBytes(streamId, data, final); true } != true)
+                throw RequestNotSentException("Attachment transfer timed out; no consuming command was sent")
+        } catch (e: CancellationException) { throw e }
+        catch (e: RequestNotSentException) { throw e }
+        catch (e: Exception) { throw RequestNotSentException("Attachment transfer interrupted; no consuming command was sent") }
+    }
+    fun close() { stopped = true; links.keys.toList().forEach(Channel::close); links.clear(); active = null; pending.sessionLost(); scope.cancel(); _state.value = ConnectionState() }
 }
 
 class RpcException(val code: String, message: String) : Exception(message)

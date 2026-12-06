@@ -40,7 +40,7 @@ export interface PairCreatedSession {
   providerId: string;
   modelId: string;
   reasoningEnabled: boolean;
-  thinkingLevel?: string;
+  thinkingLevel?: ThinkingLevel;
   presetId?: string;
   approvalMode?: string;
 }

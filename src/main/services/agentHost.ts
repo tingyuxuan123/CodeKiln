@@ -480,6 +480,8 @@ export function startAgentWorker(): void {
     parentToolProfiles.clear();
     parentPluginScopes.clear();
     pendingReloads.failAll('agent worker exited');
+    for (const waiters of releaseWaiters.values()) for (const done of waiters) done();
+    releaseWaiters.clear();
     workspaceLocks.failAll('agent worker exited');
     pluginAgents.failAll('agent worker exited');
     pluginInjections?.failAll('agent worker exited');
@@ -1881,14 +1883,24 @@ export function reloadSession(sessionId: string): Promise<SessionReloadResult> {
   return pending;
 }
 
-/** release 等待者：sessionId → resolve。parent-ended/worker-exited 到达时唤醒 */
+/** Only exact parent-ended or worker exit proves a release (spawn rejection is not a release ACK). */
 const releaseWaiters = new Map<string, (() => void)[]>();
+const releaseKey = (identity: SessionIdentity) => `${identity.sessionId}\0${identity.generation}`;
+
+/** A discarded remote start must never be replayed from the pre-ready queue on worker restart. */
+export function forgetUnsentParentSpawn(identity: SessionIdentity): void {
+  const key = releaseKey(identity);
+  commandsPending = commandsPending.filter(
+    (command) => command.type !== 'spawn-parent' || releaseKey(command.identity) !== key
+  );
+}
 
 function resolveReleaseWaiters(event: AgentWorkerEvent): void {
-  if (event.type !== 'parent-ended' && event.type !== 'parent-rejected') return;
-  const waiters = releaseWaiters.get(event.identity.sessionId);
+  if (event.type !== 'parent-ended') return;
+  const key = releaseKey(event.identity);
+  const waiters = releaseWaiters.get(key);
   if (!waiters) return;
-  releaseWaiters.delete(event.identity.sessionId);
+  releaseWaiters.delete(key);
   for (const resolve of waiters) resolve();
 }
 
@@ -1902,26 +1914,20 @@ export function releaseParentSession(
 ): Promise<{ ok: boolean; error?: string }> {
   const posted = sendAgentCommand({ type: 'release-parent', identity });
   if (!posted.ok) return Promise.resolve(posted);
+  const key = releaseKey(identity);
   return new Promise((resolve) => {
     const timer = setTimeout(() => {
       // 超时兕底：不永久挂起调用方；调用方拿到失败后不会继续建 worktree
-      const waiters = releaseWaiters.get(identity.sessionId);
-      if (waiters) {
-        releaseWaiters.set(
-          identity.sessionId,
-          waiters.filter((w) => w !== done)
-        );
-      }
+      const rest = releaseWaiters.get(key)?.filter((w) => w !== done);
+      if (rest?.length) releaseWaiters.set(key, rest);
+      else releaseWaiters.delete(key);
       resolve({ ok: false, error: 'release timed out' });
     }, 8000);
     const done = () => {
       clearTimeout(timer);
       resolve({ ok: true });
     };
-    releaseWaiters.set(identity.sessionId, [
-      ...(releaseWaiters.get(identity.sessionId) ?? []),
-      done,
-    ]);
+    releaseWaiters.set(key, [...(releaseWaiters.get(key) ?? []), done]);
   });
 }
 

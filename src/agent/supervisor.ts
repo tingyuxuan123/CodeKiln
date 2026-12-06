@@ -2433,9 +2433,21 @@ export class SessionSupervisor {
           });
         return;
       }
-      case 'release-parent':
-        await this.releaseParent(this.must(command.identity), 'released');
+      case 'release-parent': {
+        const managed = this.sessions.get(command.identity.sessionId);
+        if (!managed || !isSameGeneration(managed.identity, command.identity)) {
+          // Runs at the same per-session gate as spawn. This exact generation has nothing to reap.
+          this.options.emit({
+            type: 'parent-ended',
+            identity: command.identity,
+            seq: 0,
+            reason: 'already released',
+          });
+          return;
+        }
+        await this.releaseParent(managed, 'released');
         return;
+      }
     }
   }
 
@@ -5451,6 +5463,16 @@ export class SessionSupervisor {
           ...options,
           preflightResult: (disposition: PromptDisposition) => {
             dispatched = true;
+            // An input hook can consume the prompt without a user message ever reaching history.
+            if (managed.promptDelivery === slot && disposition === 'handled') {
+              managed.promptDelivery = undefined;
+              this.options.emit({
+                type: 'delivery-settled',
+                identity: managed.identity,
+                seq: ++managed.seq,
+                deliveryId,
+              });
+            }
             options?.preflightResult?.(disposition);
           },
         }

@@ -1,4 +1,27 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <string name="app_name">CodeKiln</string>
+<resources xmlns:tools="http://schemas.android.com/tools" tools:locale="zh">
+    <string name="app_name" translatable="false">CodeKiln</string>
+    <string name="new_conversation_creating">创建会话中…</string>
+    <string name="new_conversation_uploading">上传附件中…</string>
+    <string name="new_conversation_sending">发送首条消息中…</string>
+    <string name="new_conversation_rejected">电脑未接受此次操作，草稿和已创建的会话已保留。</string>
+    <string name="new_conversation_unknown">暂时无法确认结果，请勿重复发送。</string>
+    <string name="new_conversation_accepted">电脑已接收首条消息。</string>
+    <string name="new_conversation_retry_help">重试会继续同一会话，已确认上传的文件不会重复上传。</string>
+    <string name="new_conversation_unknown_help">仅凭原请求的确切回执继续，不会重复提交。可查看电脑上的会话确认进展。草稿和附件仅在本次应用运行期间保留，退出应用后无法恢复；没有确切回执时不会自动重发。</string>
+    <string name="new_conversation_retry">重试此操作</string>
+    <string name="new_conversation_edit">修改设置与草稿</string>
+    <string name="new_conversation_inspect">查看电脑会话</string>
+    <string name="new_conversation_different">保留并另开会话</string>
+    <string name="new_conversation_different_warning">原请求可能已在电脑上生效，不能撤回。确认后将停止此尝试的后续步骤，保留原文、附件和会话记录，并打开空白草稿；不会重发原操作。请先查看原会话，避免重复安排相同任务。记录仅在本次应用运行期间保留。</string>
+    <string name="new_conversation_confirm_different">另开空白草稿</string>
+    <string name="new_conversation_cancel">取消</string>
+    <string name="new_conversation_saved_attempts">已保留的尝试（%1$d）</string>
+    <string name="new_conversation_saved_attachments">%1$d 张图片 · 文件：%2$s</string>
+    <string name="new_conversation_copy">复制原文</string>
+    <string name="new_conversation_copied">已复制原文；附件仍保留在恢复记录中。</string>
+    <string name="new_conversation_stopped">此尝试已停止，首条消息未发送；已确认原请求的结果。</string>
+    <string name="new_conversation_archive_limit">恢复记录上限为全部电脑共 8 条、附件共 128 MiB。没有丢弃任何内容。请先复制所需原文，再明确移除一条保留记录后重试。</string>
+    <string name="new_conversation_remove">移除保留记录</string>
+    <string name="new_conversation_remove_warning">将删除手机上的这份原文和附件副本，且无法恢复。不会删除电脑会话，也不能撤回已发出的请求。请先复制所需原文。</string>
 </resources>

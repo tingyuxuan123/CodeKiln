@@ -23,7 +23,7 @@ import {
 import type { RendererAgentEvent } from '@shared/types/agent';
 import type { RemoteStatus } from '@shared/types/remote';
 import { onRemoteCatalogChanged, remoteCatalogSnapshot } from './catalog';
-import { dispatchRemoteRequest, type RemoteRequestContext } from './rpc';
+import { dispatchRemoteRequest, type RemoteRequestContext, RpcError } from './rpc';
 import type { RemoteStore } from './store';
 
 type Kind = 'direct' | 'relay';
@@ -612,7 +612,8 @@ export class RemoteHost {
       scope: device.scope,
       assertOperate: () => {
         const current = this.store.device(session.id);
-        if (current?.scope !== 'operate') throw new Error('Operate scope required');
+        if (current?.scope !== 'operate' || this.sessions.get(session.id) !== session)
+          throw new RpcError('FORBIDDEN', 'Device can no longer operate on this connection');
       },
       subscriptions: session.subscriptions,
       uploads: session.uploads,
@@ -870,9 +871,12 @@ export class RemoteHost {
   private sendControl(connection: Connection, message: unknown): void {
     if (connection.closed) return;
     try {
+      // The channel's high queue can overtake normal frames. Never split the
+      // logical seq stream by size: a small reply must follow its catalog event.
+      const sequenced = message !== null && typeof message === 'object' && 'seq' in message;
       connection.channel.sendJson(
         message,
-        Buffer.byteLength(JSON.stringify(message)) <= 1024 ? 'high' : 'normal'
+        !sequenced && Buffer.byteLength(JSON.stringify(message)) <= 1024 ? 'high' : 'normal'
       );
     } catch {
       connection.channel.close();

@@ -2321,23 +2321,25 @@ describe('typed Agent child projection', () => {
       modelId: 'm',
       reasoningEnabled: true,
       thinkingLevel: 'medium',
-    };
+    } as const;
+    const pairSessionFile = '/tmp/pair-session.jsonl';
 
-    it('adoptPairSession 用手机 sessionId 登记 root 权威', async () => {
+    it('已登记且就绪的手机会话只补充桌面投影，回滚只撤掉该投影', () => {
       createConversation.mockClear();
-      sessionsModule.useSessionsStore.getState().adoptPairSession(pairSession);
-      await vi.waitFor(() =>
-        expect(createConversation).toHaveBeenCalledWith(
-          expect.objectContaining({
-            projectId: 'project',
-            projectVersion: 1,
-            conversationId: phoneSessionId,
-          })
-        )
-      );
-      expect(sessionsModule.useSessionsStore.getState().conversations[phoneSessionId]?.id).toBe(
-        phoneSessionId
-      );
+      sessionsModule.useSessionsStore.getState().adoptPairSession(pairSession, pairSessionFile);
+      expect(
+        sessionsModule.useSessionsStore.getState().conversations[phoneSessionId]
+      ).toMatchObject({
+        id: phoneSessionId,
+        started: true,
+        sessionFile: pairSessionFile,
+      });
+      sessionsModule.useSessionsStore.getState().discardUnpublishedPairSession(phoneSessionId);
+      expect(
+        sessionsModule.useSessionsStore.getState().conversations[phoneSessionId]
+      ).toBeUndefined();
+      expect(sessionsModule.useSessionsStore.getState().order).not.toContain(phoneSessionId);
+      expect(createConversation).not.toHaveBeenCalled();
     });
 
     it('点开未登记权威的手机会话会补登记，不标 history-only', async () => {
@@ -2446,10 +2448,13 @@ describe('typed Agent child projection', () => {
       summarizeTitle.mockClear();
       settingsModule.useSettingsStore.setState({ titleSummaryEnabled: true });
       // 1. 手机新建会话：adoptPairSession 登记，此时无标题且未在桌面激活（activeId 是 parent，作为冷会话）
-      sessionsModule.useSessionsStore.getState().adoptPairSession({
-        ...pairSession,
-        sessionId: freshPhoneSessionId,
-      });
+      sessionsModule.useSessionsStore.getState().adoptPairSession(
+        {
+          ...pairSession,
+          sessionId: freshPhoneSessionId,
+        },
+        pairSessionFile
+      );
       sessionsModule.useSessionsStore.setState({ activeId: 'parent' });
       expect(
         sessionsModule.useSessionsStore.getState().conversations[freshPhoneSessionId]?.title
@@ -2493,10 +2498,13 @@ describe('typed Agent child projection', () => {
       summarizeTitle.mockClear();
       settingsModule.useSettingsStore.setState({ titleSummaryEnabled: false });
 
-      sessionsModule.useSessionsStore.getState().adoptPairSession({
-        ...pairSession,
-        sessionId: disabledSessionId,
-      });
+      sessionsModule.useSessionsStore.getState().adoptPairSession(
+        {
+          ...pairSession,
+          sessionId: disabledSessionId,
+        },
+        pairSessionFile
+      );
       sessionsModule.useSessionsStore.setState({ activeId: 'parent' });
 
       onAgentEvent?.({
@@ -2521,10 +2529,13 @@ describe('typed Agent child projection', () => {
       summarizeTitle.mockClear();
       settingsModule.useSettingsStore.setState({ titleSummaryEnabled: true });
 
-      sessionsModule.useSessionsStore.getState().adoptPairSession({
-        ...pairSession,
-        sessionId: hotSessionId,
-      });
+      sessionsModule.useSessionsStore.getState().adoptPairSession(
+        {
+          ...pairSession,
+          sessionId: hotSessionId,
+        },
+        pairSessionFile
+      );
       // 设为热会话
       sessionsModule.useSessionsStore.setState({ activeId: hotSessionId });
 

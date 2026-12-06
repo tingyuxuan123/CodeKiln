@@ -34,7 +34,6 @@ export interface PairSessionHostAgent {
   retry(sessionId: string): void | Promise<void>;
   stopTask(sessionId: string, taskId: string): void | Promise<void>;
   stopSubagent(sessionId: string, agentId: string): void | Promise<void>;
-  createAuthority(sessionId: string, projectId: string): void;
   worktreePath(sessionId: string): string | undefined;
   worktreeMissing(sessionId: string): boolean;
   projectPath(projectId: string): string | undefined;
@@ -228,13 +227,19 @@ export async function resumePairSessionHeadless(sessionId: string): Promise<void
   }
 }
 
-export function adoptPairSessionHeadless(session: PairCreatedSession): void {
+/** The caller has already registered the authority and received parent-ready. */
+export function adoptPairSessionHeadless(session: PairCreatedSession, sessionFile: string): void {
   const createdAt = Date.now();
-  patchConversationsState((state) => {
-    if (state.conversations[session.sessionId]) return;
+  const persisted = patchConversationsState((state) => {
+    const previous = state.conversations[session.sessionId];
+    if (previous) {
+      state.conversations[session.sessionId] = { ...previous, sessionFile };
+      return;
+    }
     state.conversations[session.sessionId] = {
       id: session.sessionId,
       projectId: session.projectId,
+      sessionFile,
       title: '',
       createdAt,
       lastActiveAt: createdAt,
@@ -255,7 +260,7 @@ export function adoptPairSessionHeadless(session: PairCreatedSession): void {
     };
     state.order = [session.sessionId, ...state.order.filter((id) => id !== session.sessionId)];
   });
-  agent?.createAuthority(session.sessionId, session.projectId);
+  if (!persisted) throw new Error('Could not persist the remote conversation.');
   const projectName =
     getPairProjects().find((project) => project.id === session.projectId)?.name ?? '';
   mutatePairCatalog(
@@ -270,6 +275,11 @@ export function adoptPairSessionHeadless(session: PairCreatedSession): void {
     started: true,
     status: 'idle',
   });
+}
+
+export function forgetPendingPairSession(sessionId: string): void {
+  runtimes.delete(sessionId);
+  pendingInterrupt.delete(sessionId);
 }
 
 export function applyPairSessionConfigHeadless(config: PairSessionConfig): Promise<void> {

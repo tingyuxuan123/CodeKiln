@@ -14,7 +14,6 @@ import {
 } from './rpc';
 
 vi.mock('../pairSessionHost', () => ({
-  adoptPairSessionHeadless: vi.fn(),
   applyPairQueueActionHeadless: vi.fn(),
   applyPairSessionConfigHeadless: vi.fn(),
   isPairHeadless: vi.fn(() => false),
@@ -53,7 +52,7 @@ describe('remote RPC authorization and receipts', () => {
       abort: vi.fn(),
       respondApproval: vi.fn(),
       respondAsk: vi.fn(),
-      spawn: vi.fn(async () => ({ ok: true })),
+      createSession: vi.fn(async () => {}),
       snapshot,
       history: vi.fn(async () => ({ ok: true as const, messages: [], baseIndex: 0 })),
     });
@@ -159,7 +158,7 @@ describe('remote RPC authorization and receipts', () => {
       abort: vi.fn(),
       respondApproval: vi.fn(),
       respondAsk: vi.fn(),
-      spawn: vi.fn(),
+      createSession: vi.fn(),
       snapshot: vi.fn(),
       history: vi.fn(),
       queueAction,
@@ -456,5 +455,31 @@ describe('remote RPC authorization and receipts', () => {
         ctx
       )
     ).toMatchObject({ ok: false, error: { code: 'INVALID_PARAMS' } });
+  });
+
+  it('does not report a retryable upload rejection if authorization changed after a write', async () => {
+    let allowed = true;
+    const ctx = context();
+    ctx.uploads.set(7, new Uint8Array([1, 2, 3]));
+    setRemoteFilePort({
+      canAccess: () => allowed,
+      accessKey: () => 'root-v1',
+      async handle() {},
+      async upload() {
+        allowed = false;
+        return { rel: '.codekiln/uploads/written.txt', size: 3, name: 'original.txt' };
+      },
+    });
+    expect(
+      await dispatchRemoteRequest(
+        req('files.upload', {
+          sessionId: 's',
+          name: 'original.txt',
+          streamId: 7,
+        }),
+        ctx
+      )
+    ).toMatchObject({ ok: false, error: { code: 'OUTCOME_UNKNOWN' } });
+    expect(ctx.uploads.has(7)).toBe(false);
   });
 });
