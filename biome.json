@@ -71,7 +71,7 @@
       "!android/.gradle",
       "!android/.kotlin",
       "!native/**/target",
-      "!*.vetd",
+      "!**/*.vetd",
       "!docs/project-history/**/*.html",
       "!packages/relay-go",
       "!src/agent/continuousMemory/vendor",
