@@ -332,7 +332,8 @@ test('save buttons work on click without form submission (the host sandbox has n
   f.$('add').click();
   f.$('edit-content').value = '点击保存的记忆';
   f.$('save-edit').click();
-  await f.settle();
+  // 保存关闭对话框后还会异步刷新列表；不要用固定时间猜刷新是否完成。
+  await f.until(() => f.$('items').textContent.includes('点击保存的记忆'));
   assert.equal(f.$('editor').open, false);
   assert.match(f.$('items').textContent, /点击保存的记忆/);
 
