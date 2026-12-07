@@ -5,7 +5,25 @@ import QRCode from 'qrcode';
 import * as React from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Switch } from '@/components/ui/switch';
 import { useI18n } from '@/i18n';
+import { cn } from '@/lib/utils';
+import { SettingsPageHeader, SettingsRow, SettingsSection } from './SettingsLayout';
+
+function relayStateText(status: RemoteStatus | null, t: (key: string) => string): string {
+  const state = status?.relay.state;
+  if (state === 'ready') return t('Connected');
+  if (state === 'connecting') return t('Connecting…');
+  if (state === 'replaced') return t('Host identity conflict');
+  return t('Disconnected');
+}
+
+function relayStateDot(state: RemoteStatus['relay']['state'] | undefined): string {
+  if (state === 'ready') return 'bg-success';
+  if (state === 'connecting') return 'bg-warning';
+  if (state === 'replaced') return 'bg-destructive';
+  return 'bg-muted-foreground/40';
+}
 
 /** Host settings only. The removed desktop Guest protocol is not exposed here. */
 export function DevicesSettings() {
@@ -87,149 +105,141 @@ export function DevicesSettings() {
   };
   const unavailable = busy || !status?.secureStorage;
   return (
-    <div className="space-y-7" data-slot="settings-page">
-      <div>
-        <h3 className="text-[calc(20rem/14)] font-semibold leading-7 tracking-tight">
-          {t('Devices')}
-        </h3>
-        <p className="mt-1 text-[calc(13rem/14)] text-muted-foreground">
-          {status?.name || t('This computer')}
-        </p>
-      </div>
-      <section className="space-y-3" aria-label={t('Self-hosted relay')}>
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h4 className="font-medium">{t('Self-hosted relay')}</h4>
-          <span className="text-[calc(12rem/14)] text-muted-foreground tabular-nums">
-            {status?.relay.state === 'ready'
-              ? t('Connected')
-              : status?.relay.state === 'connecting'
-                ? t('Connecting…')
-                : status?.relay.state === 'replaced'
-                  ? t('Host identity conflict')
-                  : t('Disconnected')}
+    <div className="space-y-[28px]" data-slot="settings-page">
+      <SettingsPageHeader title={t('Devices')} description={status?.name || t('This computer')} />
+      <SettingsSection
+        title={t('Self-hosted relay')}
+        description={t('The relay only forwards encrypted frames and cannot read your messages.')}
+        actions={
+          <span className="flex items-center gap-[6px] text-[calc(12rem/14)] text-muted-foreground tabular-nums">
+            <span className={cn('size-[6px] rounded-full', relayStateDot(status?.relay.state))} />
+            {relayStateText(status, t)}
             {status?.relay.rttMs !== undefined ? ` · ${formatRttMs(status.relay.rttMs)}` : ''}
           </span>
-        </div>
-        <p className="text-[calc(13rem/14)] text-muted-foreground">
-          {t('The relay only forwards encrypted frames and cannot read your messages.')}
-        </p>
-        {status?.relay.origin && (
-          <p className="break-all font-mono text-[calc(12rem/14)]">
-            {status.relay.origin}
-            {status.relay.pinned ? ` · ${t('Certificate pinned')}` : ''}
-          </p>
-        )}
-        <div className="flex gap-2">
-          <Input
-            type="password"
-            autoComplete="off"
-            aria-label={t('Relay link')}
-            value={relayLink}
-            onChange={(e) => setRelayLink(e.target.value)}
-            placeholder={t('Paste the full kettu-relay link')}
-            className="min-w-0 font-mono text-[calc(12rem/14)]"
-          />
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={unavailable || !relayLink.trim()}
-            onClick={() => {
-              const link = relayLink;
-              setRelayLink('');
-              void run(() => window.electronAPI.remote.setRelay(link));
-            }}
-          >
-            {t('Save')}
-          </Button>
-          {status?.relay.origin && (
+        }
+        card
+      >
+        <div className="space-y-[10px] px-[16px] py-[12px]">
+          <div className="flex gap-2">
+            <Input
+              type="password"
+              autoComplete="off"
+              aria-label={t('Relay link')}
+              value={relayLink}
+              onChange={(e) => setRelayLink(e.target.value)}
+              placeholder={t('Paste the full kettu-relay link')}
+              className="min-w-0 font-mono text-[calc(12rem/14)]"
+            />
             <Button
-              variant="ghost"
+              variant="outline"
               size="sm"
-              disabled={unavailable}
-              onClick={() => void run(() => window.electronAPI.remote.setRelay(''))}
+              disabled={unavailable || !relayLink.trim()}
+              onClick={() => {
+                const link = relayLink;
+                setRelayLink('');
+                void run(() => window.electronAPI.remote.setRelay(link));
+              }}
             >
-              {t('Remove')}
+              {t('Save')}
             </Button>
+            {status?.relay.origin && (
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={unavailable}
+                onClick={() => void run(() => window.electronAPI.remote.setRelay(''))}
+              >
+                {t('Remove')}
+              </Button>
+            )}
+          </div>
+          {status?.relay.origin && (
+            <p className="break-all font-mono text-[calc(12rem/14)] text-muted-foreground">
+              {status.relay.origin}
+              {status.relay.pinned ? ` · ${t('Certificate pinned')}` : ''}
+            </p>
           )}
         </div>
-      </section>
-      <section className="space-y-3" aria-label={t('Local network direct connection')}>
-        <div className="flex items-center justify-between gap-4">
-          <div>
-            <h4 className="font-medium">{t('Local network direct connection')}</h4>
-            <p className="mt-1 text-[calc(13rem/14)] text-muted-foreground">
-              {t('Encrypted TCP on LAN or VPN; relay stays ready as backup.')}
-            </p>
-          </div>
-          <label className="flex shrink-0 items-center gap-2 text-[calc(13rem/14)]">
-            <input
-              type="checkbox"
+      </SettingsSection>
+      <SettingsSection
+        title={t('Local network direct connection')}
+        description={t('Encrypted TCP on LAN or VPN; relay stays ready as backup.')}
+        card
+      >
+        <SettingsRow
+          title={t('Enabled')}
+          control={
+            <Switch
+              aria-label={t('Enabled')}
               checked={status?.direct.enabled ?? false}
               disabled={unavailable}
-              onChange={(e) =>
+              onCheckedChange={(enabled) =>
                 void run(() =>
                   window.electronAPI.remote.setDirect(
-                    e.target.checked,
+                    enabled,
                     Number(port || status?.direct.port || 8799)
                   )
                 )
               }
             />
-            {t('Enabled')}
-          </label>
-        </div>
-        <div className="flex items-center gap-2">
-          <label
-            htmlFor="remote-direct-port"
-            className="text-[calc(13rem/14)] text-muted-foreground"
-          >
-            {t('Port')}
-          </label>
-          <Input
-            id="remote-direct-port"
-            type="number"
-            min={1}
-            max={65535}
-            value={port || String(status?.direct.port ?? 8799)}
-            onChange={(e) => setPort(e.target.value)}
-            className="h-8 w-28 font-mono"
-          />
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={unavailable || !port}
-            onClick={() =>
-              void run(() =>
-                window.electronAPI.remote.setDirect(status?.direct.enabled ?? false, Number(port))
-              ).then((ok) => {
-                if (ok) setPort('');
-              })
-            }
-          >
-            {t('Save')}
-          </Button>
-        </div>
-        {status?.direct.addresses.length ? (
-          <ul className="space-y-1 font-mono text-[calc(12rem/14)] text-muted-foreground">
-            {status.direct.addresses.map((address) => (
-              <li key={address}>{address}</li>
-            ))}
-          </ul>
-        ) : (
-          <p className="text-[calc(12rem/14)] text-muted-foreground">
-            {t('No direct addresses available')}
+          }
+        />
+        <SettingsRow
+          title={t('Port')}
+          control={
+            <>
+              <Input
+                id="remote-direct-port"
+                type="number"
+                min={1}
+                max={65535}
+                aria-label={t('Port')}
+                value={port || String(status?.direct.port ?? 8799)}
+                onChange={(e) => setPort(e.target.value)}
+                className="h-8 w-28 font-mono"
+              />
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={unavailable || !port}
+                onClick={() =>
+                  void run(() =>
+                    window.electronAPI.remote.setDirect(
+                      status?.direct.enabled ?? false,
+                      Number(port)
+                    )
+                  ).then((ok) => {
+                    if (ok) setPort('');
+                  })
+                }
+              >
+                {t('Save')}
+              </Button>
+            </>
+          }
+        />
+        <div className="px-[16px] py-[11px]">
+          <p className="font-medium text-[calc(13rem/14)] leading-[calc(19rem/14)] text-foreground">
+            {t('Direct addresses')}
           </p>
-        )}
-      </section>
-      <section className="space-y-4" aria-label={t('Add device')}>
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h4 className="font-medium">{t('Add device')}</h4>
-            <p className="mt-1 text-[calc(13rem/14)] text-muted-foreground">
-              {t('Scan in the Android app, then compare the six-digit code on both devices.')}
+          {status?.direct.addresses.length ? (
+            <ul className="mt-[2px] space-y-1 font-mono text-[calc(12rem/14)] text-muted-foreground">
+              {status.direct.addresses.map((address) => (
+                <li key={address}>{address}</li>
+              ))}
+            </ul>
+          ) : (
+            <p className="mt-[2px] text-[calc(12rem/14)] text-muted-foreground">
+              {t('No direct addresses available')}
             </p>
-          </div>
-          {status?.pairing ? (
+          )}
+        </div>
+      </SettingsSection>
+      <SettingsSection
+        title={t('Add device')}
+        description={t('Scan in the Android app, then compare the six-digit code on both devices.')}
+        actions={
+          status?.pairing ? (
             <Button
               variant="outline"
               size="sm"
@@ -254,8 +264,9 @@ export function DevicesSettings() {
               )}
               {t('Generate pairing code')}
             </Button>
-          )}
-        </div>
+          )
+        }
+      >
         {!status?.secureStorage && status && (
           <p className="text-[calc(13rem/14)] text-destructive" role="alert">
             {t(
@@ -334,9 +345,12 @@ export function DevicesSettings() {
             </div>
           )
         )}
-      </section>
-      <section className="space-y-3" aria-label={t('Paired devices')}>
-        <h4 className="font-medium">{t('Paired devices')}</h4>
+      </SettingsSection>
+      <SettingsSection
+        title={t('Paired devices')}
+        count={status?.devices.length || undefined}
+        card={Boolean(status?.devices.length)}
+      >
         {!status?.devices.length ? (
           <p className="py-4 text-[calc(13rem/14)] text-muted-foreground">
             {t('No paired devices')}
@@ -346,7 +360,7 @@ export function DevicesSettings() {
             <DeviceRow key={device.id} device={device} busy={busy} run={run} />
           ))
         )}
-      </section>
+      </SettingsSection>
     </div>
   );
 }
@@ -362,7 +376,7 @@ function DeviceRow({
   const { t } = useI18n();
   const [name, setName] = React.useState<string | null>(null);
   return (
-    <div className="flex flex-wrap items-center gap-3 py-2">
+    <div className="flex flex-wrap items-center gap-3 px-[16px] py-[11px]">
       <Smartphone className="h-5 w-5 shrink-0 text-muted-foreground" />
       <div className="min-w-0 flex-1">
         {name === null ? (
@@ -426,6 +440,7 @@ function DeviceRow({
         size="icon"
         className="h-8 w-8"
         title={t('Rename')}
+        aria-label={t('Rename')}
         disabled={busy}
         onClick={() => setName(device.name)}
       >
@@ -436,6 +451,7 @@ function DeviceRow({
         size="icon"
         className="h-8 w-8 text-muted-foreground hover:text-destructive"
         title={t('Unpair')}
+        aria-label={t('Unpair')}
         disabled={busy}
         onClick={() => void run(() => window.electronAPI.remote.revoke(device.id))}
       >

@@ -42,18 +42,24 @@ beforeEach(() => {
   consume();
 });
 
-it('原生插件管理旧链接改投主窗口，不再创建重复设置页', () => {
-  const link = { category: 'plugins', rowId: 'plugins.enso' };
-  openSettingsDeepLink(link);
-  expect(fixture.focus).toHaveBeenCalledOnce();
-  expect(fixture.openSettings).not.toHaveBeenCalled();
-  expect(fixture.send).toHaveBeenCalledWith(fixture.main, 'extensions:deep-link');
-  expect(consume()).toEqual(link);
-  expect(consume()).toBeNull();
+it('技能 / MCP / Claude Code 插件深链改投主窗口扩展页，不再创建设置页', () => {
+  for (const link of [
+    { category: 'plugins', rowId: 'plugins.enso' },
+    { category: 'plugins', rowId: 'plugins.root' },
+    { category: 'skills', rowId: 'skills.root' },
+    { category: 'mcp', rowId: 'mcp.root' },
+  ]) {
+    openSettingsDeepLink(link);
+    expect(fixture.openSettings).not.toHaveBeenCalled();
+    expect(fixture.send).toHaveBeenCalledWith(fixture.main, 'extensions:deep-link');
+    expect(consume()).toEqual(link);
+    expect(consume()).toBeNull();
+  }
+  expect(fixture.focus).toHaveBeenCalledTimes(4);
 });
 
-it('Claude Code 插件与普通设置深链继续打开设置窗口', () => {
-  const link = { category: 'plugins', rowId: 'plugins.root' };
+it('其它设置深链继续打开设置窗口', () => {
+  const link = { category: 'appearance', rowId: 'appearance.theme' };
   openSettingsDeepLink(link);
   expect(fixture.openSettings).toHaveBeenCalledOnce();
   expect(fixture.focus).not.toHaveBeenCalled();

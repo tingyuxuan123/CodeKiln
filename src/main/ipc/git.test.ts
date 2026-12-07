@@ -12,6 +12,13 @@ const mocks = vi.hoisted(() => ({
   conversations: new Map<string, any>(),
   open: vi.fn(),
   status: vi.fn(),
+  panelStatus: vi.fn(),
+  commit: vi.fn(),
+  commitSelected: vi.fn(),
+  commitAndPush: vi.fn(),
+  commitMessageContext: vi.fn(),
+  completeText: vi.fn(),
+  remoteCandidates: vi.fn(),
   stage: vi.fn(),
   discard: vi.fn(),
   fileDiff: vi.fn(),
@@ -46,10 +53,12 @@ vi.mock('./capabilities', () => ({
 }));
 vi.mock('../services/agentHost', () => ({
   readSettingsState: () => ({}),
+  completeText: mocks.completeText,
   freezeWorkspace: mocks.freeze,
   thawWorkspace: mocks.thaw,
   setWorkspaceBusyResolver: vi.fn(),
 }));
+vi.mock('../services/remoteModels', () => ({ remoteCandidates: mocks.remoteCandidates }));
 vi.mock('../services/worktree/service', () => ({
   createSessionWorktree: mocks.create,
   rebuildSessionWorktree: vi.fn(),
@@ -98,8 +107,23 @@ beforeEach(async () => {
   mocks.stage.mockResolvedValue(undefined);
   mocks.discard.mockResolvedValue(undefined);
   mocks.status.mockResolvedValue({ ok: true, staged: [], unstaged: [] });
+  mocks.panelStatus.mockResolvedValue({ ok: true, staged: [], unstaged: [], worktrees: [] });
+  mocks.commit.mockResolvedValue(undefined);
+  mocks.commitSelected.mockResolvedValue(undefined);
+  mocks.commitAndPush.mockResolvedValue({ ok: true });
+  mocks.commitMessageContext.mockResolvedValue('Selected diff only');
+  mocks.completeText.mockResolvedValue('Improve navigation\n\nKeep selected paths stable.');
+  mocks.remoteCandidates.mockResolvedValue([
+    { providerId: 'configured', modelId: 'utility' },
+    { providerId: 'fallback', modelId: 'fallback' },
+  ]);
   mocks.open.mockResolvedValue({
     status: mocks.status,
+    panelStatus: mocks.panelStatus,
+    commit: mocks.commit,
+    commitSelected: mocks.commitSelected,
+    commitAndPush: mocks.commitAndPush,
+    commitMessageContext: mocks.commitMessageContext,
     stage: mocks.stage,
     discard: mocks.discard,
     fileDiff: mocks.fileDiff,
@@ -110,6 +134,53 @@ beforeEach(async () => {
 afterEach(() => rmSync(mocks.root, { recursive: true, force: true }));
 
 describe('Git IPC 授权和工作区操作门', () => {
+  it('提交并推送验证确认的目标，复用一个写门并保留局部成功状态', async () => {
+    const selection = { head: 'a'.repeat(40), branch: 'main', paths: ['picked.ts'] };
+    const input = { ...request, selection, message: 'message', upstream: 'origin/main' };
+    expect(await invoke('git:commit-and-push', { ...input, upstream: [] })).toMatchObject({
+      ok: false,
+      code: 'invalid-request',
+    });
+    expect(await invoke('git:commit-and-push', { ...input, amend: true })).toMatchObject({
+      ok: false,
+      code: 'invalid-request',
+    });
+    expect(mocks.open).not.toHaveBeenCalled();
+    const rejected = { ok: false, committed: true, error: 'remote rejected' };
+    mocks.commitAndPush.mockResolvedValueOnce(rejected);
+    expect(await invoke('git:commit-and-push', input)).toEqual(rejected);
+    expect(mocks.commitAndPush).toHaveBeenCalledWith('message', selection, 'origin/main');
+    expect(mocks.freeze).toHaveBeenCalledOnce();
+    expect(mocks.thaw).toHaveBeenCalledOnce();
+  });
+
+  it('生成草稿不走写门，只把 Main 收集的上下文交给已配置的一个模型', async () => {
+    const selection = { head: null, branch: 'main', paths: ['picked.ts'] };
+    expect(
+      await invoke('git:generate-commit-message', { ...request, selection, language: 1 })
+    ).toMatchObject({ ok: false, code: 'invalid-request' });
+    expect(
+      await invoke('git:generate-commit-message', { ...request, selection, language: 'en' }, 2)
+    ).toMatchObject({ ok: false });
+    expect(mocks.completeText).not.toHaveBeenCalled();
+    expect(
+      await invoke('git:generate-commit-message', {
+        ...request,
+        selection,
+        language: 'en',
+        diff: 'do not trust renderer content',
+      })
+    ).toEqual({ ok: true, message: 'Improve navigation\n\nKeep selected paths stable.' });
+    expect(mocks.commitMessageContext).toHaveBeenCalledWith(selection);
+    expect(mocks.completeText).toHaveBeenCalledWith(
+      expect.objectContaining({
+        userText: 'Selected diff only',
+        candidates: [{ providerId: 'configured', modelId: 'utility' }],
+      })
+    );
+    expect(mocks.freeze).not.toHaveBeenCalled();
+    expect(mocks.commit).not.toHaveBeenCalled();
+  });
   it.each([null, [], {}, { conversationId: 'c', projectId: 1 }])(
     '脏请求不读取仓库 %j',
     async (value) => {
@@ -167,6 +238,55 @@ describe('Git IPC 授权和工作区操作门', () => {
     expect(mocks.stage).not.toHaveBeenCalled();
   });
 
+  it('只有显式请求面板详情时才计算附加信息，拒绝非布尔开关', async () => {
+    expect(await invoke('git:status', { ...request, includePanelDetails: 'yes' })).toMatchObject({
+      ok: false,
+      code: 'invalid-request',
+    });
+    expect(await invoke('git:status', request)).not.toHaveProperty('worktrees');
+    expect(await invoke('git:status', { ...request, includePanelDetails: true })).toMatchObject({
+      ok: true,
+      worktrees: [],
+    });
+    expect(mocks.panelStatus).toHaveBeenCalledTimes(1);
+  });
+
+  it('amend 请求必须指定预期 HEAD，且冻结后把它交给写服务', async () => {
+    const expectedHead = 'a'.repeat(40);
+    for (const value of [
+      { ...request, message: 'changed', amend: true },
+      { ...request, message: 'changed', amend: true, expectedHead },
+      { ...request, message: 'changed', amend: 'true', expectedHead },
+      { ...request, message: 'changed', amend: true, expectedHead: 123, expectedBranch: 'main' },
+      {
+        ...request,
+        message: 'changed',
+        amend: true,
+        expectedHead: 'invalid',
+        expectedBranch: 'main',
+      },
+      { ...request, message: 'changed', amend: true, expectedHead, expectedBranch: [] },
+    ]) {
+      expect(await invoke('git:commit', value)).toMatchObject({
+        ok: false,
+        code: 'invalid-request',
+      });
+    }
+    expect(mocks.open).not.toHaveBeenCalled();
+    expect(mocks.commit).not.toHaveBeenCalled();
+    expect(
+      await invoke('git:commit', {
+        ...request,
+        message: 'changed',
+        amend: true,
+        expectedHead,
+        expectedBranch: 'main',
+      })
+    ).toEqual({ ok: true });
+    expect(mocks.freeze).toHaveBeenCalledOnce();
+    expect(mocks.commit).toHaveBeenCalledWith('changed', { head: expectedHead, branch: 'main' });
+  });
+
   it('拒绝混合路径数组和缺少删除清单，空路径数组只传空数组', async () => {
     expect(await invoke('git:stage', { ...request, paths: ['file.txt', 1] })).toMatchObject({
       ok: false,
@@ -175,6 +295,27 @@ describe('Git IPC 授权和工作区操作门', () => {
     expect(mocks.open).not.toHaveBeenCalled();
     expect(await invoke('git:stage', { ...request, paths: [] })).toEqual({ ok: true });
     expect(mocks.stage).toHaveBeenCalledWith([]);
+  });
+
+  it('勾选提交校验整个选择并进写门，不回退到提交整个暂存区', async () => {
+    const selection = { head: null, branch: 'main', paths: ['a.txt'] };
+    for (const invalid of [
+      null,
+      { ...selection, paths: ['a.txt', 3] },
+      { ...selection, head: 'no' },
+      { ...selection, branch: [] },
+    ]) {
+      expect(
+        await invoke('git:commit', { ...request, message: 'picked', selection: invalid })
+      ).toMatchObject({ ok: false, code: 'invalid-request' });
+    }
+    expect(mocks.open).not.toHaveBeenCalled();
+    expect(await invoke('git:commit', { ...request, message: 'picked', selection })).toEqual({
+      ok: true,
+    });
+    expect(mocks.freeze).toHaveBeenCalledOnce();
+    expect(mocks.commitSelected).toHaveBeenCalledWith('picked', selection, false);
+    expect(mocks.commit).not.toHaveBeenCalled();
   });
 
   it('并行读取不占用写门，不阻塞暂存和迁移尝试', async () => {

@@ -87,6 +87,8 @@ import type {
   FilesWatchEvent,
   FilesWatchResult,
   FilesWriteResult,
+  GitCommitAndPushRequest,
+  GitCommitAndPushResult,
   GitCommitDiffRequest,
   GitCommitFilesResult,
   GitCommitRequest,
@@ -95,11 +97,14 @@ import type {
   GitDiscardRequest,
   GitFileDiffRequest,
   GitFileDiffResult,
+  GitGenerateCommitMessageRequest,
+  GitGenerateCommitMessageResult,
   GitHistoryRequest,
   GitHistoryResult,
   GitOperationResult,
   GitPathsRequest,
   GitRequest,
+  GitStatusRequest,
   GitStatusResult,
   InstalledPluginInfo,
   ListModelsResult,
@@ -584,7 +589,7 @@ const electronAPI = {
   git: {
     diffHead: (request: { conversationId: string; projectId: string }): Promise<GitDiffResult> =>
       ipcRenderer.invoke(IPC_CHANNELS.GIT_DIFF_HEAD, request),
-    status: (request: GitRequest): Promise<GitStatusResult> =>
+    status: (request: GitStatusRequest): Promise<GitStatusResult> =>
       ipcRenderer.invoke(IPC_CHANNELS.GIT_STATUS, request),
     fileDiff: (request: GitFileDiffRequest): Promise<GitFileDiffResult> =>
       ipcRenderer.invoke(IPC_CHANNELS.GIT_FILE_DIFF, request),
@@ -602,6 +607,12 @@ const electronAPI = {
       ipcRenderer.invoke(IPC_CHANNELS.GIT_DISCARD, request),
     commit: (request: GitCreateCommitRequest): Promise<GitOperationResult> =>
       ipcRenderer.invoke(IPC_CHANNELS.GIT_COMMIT, request),
+    commitAndPush: (request: GitCommitAndPushRequest): Promise<GitCommitAndPushResult> =>
+      ipcRenderer.invoke(IPC_CHANNELS.GIT_COMMIT_AND_PUSH, request),
+    generateCommitMessage: (
+      request: GitGenerateCommitMessageRequest
+    ): Promise<GitGenerateCommitMessageResult> =>
+      ipcRenderer.invoke(IPC_CHANNELS.GIT_GENERATE_COMMIT_MESSAGE, request),
     fetch: (request: GitRequest): Promise<GitOperationResult> =>
       ipcRenderer.invoke(IPC_CHANNELS.GIT_FETCH, request),
     pull: (request: GitRequest): Promise<GitOperationResult> =>

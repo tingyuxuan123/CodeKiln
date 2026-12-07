@@ -23,7 +23,8 @@ function dayLabel(day: string): string {
 const TOKEN_SERIES: Array<{ id: SeriesId; cls: string; swatch: string }> = [
   { id: 'output', cls: 'fill-primary', swatch: 'bg-primary' },
   { id: 'input', cls: 'fill-primary/55', swatch: 'bg-primary/55' },
-  { id: 'cache', cls: 'fill-control', swatch: 'bg-control' },
+  // 缓存占绝大部分 token：用同色系浅阶而不是控件底色，否则整张图会糊成灰块、图例也看不见。
+  { id: 'cache', cls: 'fill-primary/30', swatch: 'bg-primary/30' },
 ];
 
 /** 每日趋势：Token 模式堆叠 输出/输入/缓存；费用模式单柱。图例可点选系列。 */

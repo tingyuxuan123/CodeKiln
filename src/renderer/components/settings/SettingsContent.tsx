@@ -8,17 +8,15 @@ import {
   BarChart3,
   Bot,
   ChevronRight,
+  ExternalLink,
   FileText,
   Gauge,
   Keyboard,
   MessageSquare,
   Palette,
-  Plug,
-  Puzzle,
   Search,
   Server,
   Smartphone,
-  Sparkles,
   Terminal,
   Wrench,
   X,
@@ -37,12 +35,9 @@ import { DevicesSettings } from './DevicesSettings';
 import { GeneralSettings } from './GeneralSettings';
 import { InstructionsSettings } from './InstructionsSettings';
 import { KeybindingsSettings } from './KeybindingsSettings';
-import { McpSettings } from './McpSettings';
-import { PluginsSettings } from './PluginsSettings';
 import { ProvidersSettings, type ProvidersSettingsTab } from './ProvidersSettings';
 import { ResourcesSettings } from './ResourcesSettings';
 import { SETTINGS_CARD_CLASS, SettingsPageHeader, SettingsSection } from './SettingsLayout';
-import { SkillsSettings } from './SkillsSettings';
 import { SshSettings } from './SshSettings';
 import {
   isCategoryVisible,
@@ -110,6 +105,13 @@ interface NavCategoryGroup {
   id: string;
   label: string;
   items: NavCategoryItem[];
+}
+
+/** 搜索结果分组：`external` 表示该分类的页面已迁到主窗口扩展页。 */
+interface SearchSection {
+  id: SettingsCategory;
+  label: string;
+  external?: boolean;
 }
 
 export function SettingsContent() {
@@ -190,16 +192,7 @@ export function SettingsContent() {
           { id: 'providers', icon: Server, label: t('Model Providers') },
           { id: 'tools', icon: Wrench, label: t('Built-in tools') },
           { id: 'agents', icon: Bot, label: t('Agent types') },
-        ],
-      },
-      {
-        id: 'extensions',
-        label: t('Extensions'),
-        items: [
-          { id: 'skills', icon: Sparkles, label: t('Skills') },
-          { id: 'mcp', icon: Plug, label: t('MCP Servers') },
           { id: 'instructions', icon: FileText, label: t('Instruction Files') },
-          { id: 'plugins', icon: Puzzle, label: t('Claude Code plugins') },
         ],
       },
       {
@@ -273,6 +266,21 @@ export function SettingsContent() {
     setActiveCategory(id);
     if (panelRef.current) panelRef.current.scrollTop = 0;
   };
+
+  // 技能 / MCP / 插件已迁到主窗口「扩展」页：搜索仍能命中，但只能跳到扩展页打开。
+  const searchSections = React.useMemo<SearchSection[]>(
+    () => [
+      ...visibleItems.map((item) => ({ id: item.id, label: item.label })),
+      { id: 'skills', label: t('Skills'), external: true },
+      { id: 'mcp', label: t('MCP Servers'), external: true },
+      { id: 'plugins', label: t('Claude Code plugins'), external: true },
+    ],
+    [visibleItems, t]
+  );
+  const openInExtensions = React.useCallback((link: SettingsDeepLink) => {
+    // Main 识别扩展分类后改投主窗口扩展页；设置窗口保持当前搜索结果。
+    void window.electronAPI.window.openSettings(link);
+  }, []);
 
   return (
     <div className="flex h-full w-full border-t border-line/80" data-slot="settings-content">
@@ -385,10 +393,11 @@ export function SettingsContent() {
           {isSearching ? (
             <SettingsSearchResults
               query={trimmedQuery}
-              sections={visibleItems}
+              sections={searchSections}
               hitsByCategory={hitsByCategory}
               totalCount={searchHits.length}
               onSelect={navigateToLink}
+              onOpenExternal={openInExtensions}
             />
           ) : (
             <>
@@ -419,9 +428,6 @@ export function SettingsContent() {
                   }
                 />
               )}
-              {activeCategory === 'skills' && <SkillsSettings />}
-              {activeCategory === 'plugins' && <PluginsSettings />}
-              {activeCategory === 'mcp' && <McpSettings />}
               {activeCategory === 'instructions' && <InstructionsSettings />}
               {activeCategory === 'agents' && <AgentTypesSettings />}
               {activeCategory === 'tools' && <BuiltinToolsSettings focusRowId={flashRowId} />}
@@ -443,12 +449,14 @@ function SettingsSearchResults({
   hitsByCategory,
   totalCount,
   onSelect,
+  onOpenExternal,
 }: {
   query: string;
-  sections: NavCategoryItem[];
+  sections: SearchSection[];
   hitsByCategory: Map<SettingsCategory, SettingsSearchEntry[]>;
   totalCount: number;
   onSelect: (link: SettingsDeepLink) => void;
+  onOpenExternal: (link: SettingsDeepLink) => void;
 }) {
   const { t } = useI18n();
 
@@ -486,12 +494,23 @@ function SettingsSearchResults({
             const rows = hitsByCategory.get(section.id);
             if (!rows || rows.length === 0) return null;
             return (
-              <SettingsSection key={section.id} title={section.label} count={rows.length} card>
+              <SettingsSection
+                key={section.id}
+                title={section.label}
+                count={rows.length}
+                note={section.external ? t('Managed in Extensions.') : undefined}
+                card
+              >
                 {rows.map((row) => (
                   <button
                     key={row.id}
                     type="button"
-                    onClick={() => onSelect({ category: section.id, rowId: row.id })}
+                    data-external={section.external ? 'true' : undefined}
+                    onClick={() => {
+                      const link = { category: section.id, rowId: row.id };
+                      if (section.external) onOpenExternal(link);
+                      else onSelect(link);
+                    }}
                     className="flex min-h-[calc(54rem/14)] w-full items-center justify-between gap-[16px] px-[16px] py-[11px] text-left outline-none transition-colors hover:bg-accent/55 focus-visible:bg-accent/65"
                   >
                     <div className="min-w-0 flex-1">
@@ -504,7 +523,14 @@ function SettingsSearchResults({
                         </p>
                       )}
                     </div>
-                    <ChevronRight className="size-[15px] shrink-0 text-muted-foreground/70" />
+                    {section.external ? (
+                      <span className="flex shrink-0 items-center gap-[4px] text-[calc(12rem/14)] text-muted-foreground">
+                        {t('Open in Extensions')}
+                        <ExternalLink className="size-[14px]" />
+                      </span>
+                    ) : (
+                      <ChevronRight className="size-[15px] shrink-0 text-muted-foreground/70" />
+                    )}
                   </button>
                 ))}
               </SettingsSection>

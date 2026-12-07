@@ -4,6 +4,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
   symlinkSync,
   unlinkSync,
@@ -12,7 +13,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { GitRepository, parseGitStatus, validateGitPath } from './gitVersionControl';
+import { GitRepository, parseGitStatus, parseNumstat, validateGitPath } from './gitVersionControl';
 
 // A history test launches multiple real Git processes; full-suite load on Windows can
 // exceed Vitest's 5s default before these children have exited and released their files.
@@ -391,4 +392,405 @@ describe('Git 版本管理', () => {
     await expect(repository.pull()).rejects.toThrow();
     expect(git(repo, 'rev-parse', 'HEAD')).toBe(before);
   }, 30_000);
+});
+
+describe('Git 面板增强（借鉴 Winc）', () => {
+  it('解析 -z numstat：保留文件名的制表、换行和空格，不把二进制或无效数字当文本行', () => {
+    const filename = 'a\tname\nwith a trailing space ';
+    const output = [`3\t1\t${filename}`, '-\t-\tb.bin', '0\t2\tc.txt', '8x\t2\tbad', ''].join('\0');
+    expect(parseNumstat(output)).toEqual(
+      new Map([
+        [filename, { added: 3, deleted: 1 }],
+        ['c.txt', { added: 0, deleted: 2 }],
+      ])
+    );
+  });
+
+  it('工作树目录已删不影响基础状态或面板，区分主树、当前树和提交已合并', async () => {
+    writeFileSync(join(repo, 'a.txt'), 'base\n');
+    git(repo, 'add', '.');
+    git(repo, 'commit', '-qm', 'base');
+    const linked = join(root, 'linked tree');
+    const merged = join(root, 'already merged');
+    const gone = join(root, 'gone tree');
+    git(repo, 'worktree', 'add', '-q', '-b', 'feature', linked);
+    git(linked, 'commit', '-qm', 'ahead commit', '--allow-empty');
+    git(repo, 'worktree', 'add', '-q', '-b', 'same-base', merged);
+    git(repo, 'worktree', 'add', '-q', '--detach', gone);
+    rmSync(gone, { recursive: true, force: true });
+
+    const repository = await GitRepository.open(repo);
+    expect(await repository.status()).toMatchObject({ branch: 'main', unstaged: [] });
+    expect((await repository.panelStatus()).worktrees).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ branch: 'main', primary: true, current: true, merged: null }),
+        expect.objectContaining({
+          path: realpathSync(linked),
+          branch: 'feature',
+          primary: false,
+          current: false,
+          missing: false,
+          merged: false,
+        }),
+        expect.objectContaining({ branch: 'same-base', current: false, merged: true }),
+        expect.objectContaining({ branch: null, current: false, missing: true, merged: null }),
+      ])
+    );
+    const isolated = await GitRepository.open(linked);
+    expect((await isolated.panelStatus()).worktrees).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ branch: 'main', primary: true, current: false, merged: null }),
+        expect.objectContaining({ branch: 'feature', primary: false, current: true, merged: null }),
+      ])
+    );
+  });
+
+  it('首个提交前从空树比较工作区与未跟踪文本，忽略二进制行数', async () => {
+    const repository = await GitRepository.open(repo);
+    writeFileSync(join(repo, 'a.txt'), 'first\nsecond\n');
+    writeFileSync(join(repo, 'new.txt'), 'a\r\nb\r\nc');
+    writeFileSync(join(repo, 'binary.bin'), Buffer.from([0, 1, 2]));
+    await repository.stage(['a.txt']);
+    writeFileSync(join(repo, 'a.txt'), 'first\n');
+    expect((await repository.panelStatus()).worktreeChanges).toEqual([
+      { path: 'a.txt', status: 'added', lineCounts: { added: 1, deleted: 0 } },
+      { path: 'binary.bin', status: 'untracked' },
+      { path: 'new.txt', status: 'untracked', lineCounts: { added: 3, deleted: 0 } },
+    ]);
+  });
+
+  it('工作区与 HEAD 的净改动已抵消时，不把索引里的变化当作可选文件', async () => {
+    const repository = await GitRepository.open(repo);
+    writeFileSync(join(repo, 'a.txt'), 'first\n');
+    await repository.stage();
+    await repository.commit('original');
+    writeFileSync(join(repo, 'a.txt'), 'first\nsecond\nthird\n');
+    await repository.stage();
+    writeFileSync(join(repo, 'a.txt'), 'first\n');
+    expect(await repository.panelStatus()).toMatchObject({
+      staged: [{ path: 'a.txt', status: 'modified' }],
+      unstaged: [{ path: 'a.txt', status: 'modified' }],
+      worktreeChanges: [],
+    });
+  });
+
+  it('amend 只带入暂存内容，保留未暂存改动，不额外创建一条历史', async () => {
+    const repository = await GitRepository.open(repo);
+    writeFileSync(join(repo, 'a.txt'), 'first\n');
+    await repository.stage();
+    await repository.commit('original');
+    const head = git(repo, 'rev-parse', 'HEAD');
+    writeFileSync(join(repo, 'a.txt'), 'first\nsecond\n');
+    await repository.stage();
+    writeFileSync(join(repo, 'a.txt'), 'unstaged\n');
+    await repository.commit('amended', { head, branch: 'main' });
+    expect(git(repo, 'rev-list', '--count', 'HEAD')).toBe('1');
+    expect(git(repo, 'log', '-1', '--format=%s')).toBe('amended');
+    expect(git(repo, 'show', 'HEAD:a.txt')).toBe('first\nsecond');
+    expect(readFileSync(join(repo, 'a.txt'), 'utf8')).toBe('unstaged\n');
+  });
+
+  it('可仅修改提交信息；HEAD 已更换时拒绝覆盖新提交', async () => {
+    const repository = await GitRepository.open(repo);
+    writeFileSync(join(repo, 'a.txt'), 'base\n');
+    await repository.stage();
+    await repository.commit('original\n\nbody');
+    const head = git(repo, 'rev-parse', 'HEAD');
+    expect((await repository.panelStatus()).headMessage).toBe('original\n\nbody');
+    await repository.commit('new message', { head, branch: 'main' });
+    const newHead = git(repo, 'rev-parse', 'HEAD');
+    expect(newHead).not.toBe(head);
+    expect(git(repo, 'rev-list', '--count', 'HEAD')).toBe('1');
+    await expect(repository.commit('stale edit', { head, branch: 'main' })).rejects.toMatchObject({
+      code: 'stale-head',
+    });
+    expect(git(repo, 'rev-parse', 'HEAD')).toBe(newHead);
+    expect(git(repo, 'show', 'HEAD:a.txt')).toBe('base');
+  });
+
+  it('切到指向同一提交的另一个分支时，旧分支的 amend 请求也会被拒绝', async () => {
+    const repository = await GitRepository.open(repo);
+    writeFileSync(join(repo, 'a.txt'), 'base\n');
+    await repository.stage();
+    await repository.commit('original');
+    const head = git(repo, 'rev-parse', 'HEAD');
+    git(repo, 'switch', '-qc', 'different-branch');
+    await expect(
+      repository.commit('not for this branch', { head, branch: 'main' })
+    ).rejects.toMatchObject({ code: 'stale-head' });
+    expect(git(repo, 'rev-parse', 'HEAD')).toBe(head);
+  });
+
+  it('空仓库 amend 返回明确错误', async () => {
+    const repository = await GitRepository.open(repo);
+    writeFileSync(join(repo, 'a.txt'), 'first\n');
+    await repository.stage();
+    await expect(
+      repository.commit('x', { head: 'a'.repeat(40), branch: 'main' })
+    ).rejects.toMatchObject({
+      code: 'invalid-request',
+    });
+  });
+});
+
+describe('按勾选文件提交', () => {
+  it('提交只包含选中的工作区版本，保留未选文件的暂存与工作区内容', async () => {
+    writeFileSync(join(repo, 'picked.txt'), 'base\n');
+    writeFileSync(join(repo, 'excluded.txt'), 'base\n');
+    writeFileSync(join(repo, 'deleted.txt'), 'delete me\n');
+    git(repo, 'add', '.');
+    git(repo, 'commit', '-qm', 'base');
+    const head = git(repo, 'rev-parse', 'HEAD');
+    writeFileSync(join(repo, 'picked.txt'), 'staged\n');
+    writeFileSync(join(repo, 'excluded.txt'), 'excluded index\n');
+    git(repo, 'add', '.');
+    git(repo, 'rm', '-q', 'deleted.txt');
+    writeFileSync(join(repo, 'picked.txt'), 'selected working file\n');
+    writeFileSync(join(repo, 'excluded.txt'), 'excluded worktree\n');
+    writeFileSync(join(repo, '[new] file.txt'), 'new\n');
+    writeFileSync(join(repo, 'new unchecked.txt'), 'unchecked\n');
+
+    const repository = await GitRepository.open(repo);
+    expect(await repository.fileDiff('picked.txt', 'worktree')).toMatchObject({
+      oldText: 'base\n',
+      newText: 'selected working file\n',
+    });
+    const status = await repository.panelStatus();
+    expect(status.worktreeChanges?.filter((file) => file.path === 'picked.txt')).toEqual([
+      { path: 'picked.txt', status: 'modified', lineCounts: { added: 1, deleted: 1 } },
+    ]);
+    await repository.commitSelected('chosen', {
+      head,
+      branch: 'main',
+      paths: ['picked.txt', '[new] file.txt', 'deleted.txt'],
+    });
+
+    expect(
+      git(repo, 'diff-tree', '--no-commit-id', '--name-only', '-r', 'HEAD').split('\n')
+    ).toEqual(['[new] file.txt', 'deleted.txt', 'picked.txt']);
+    expect(git(repo, 'show', 'HEAD:picked.txt')).toBe('selected working file');
+    expect(git(repo, 'diff', '--cached', '--name-only')).toBe('excluded.txt');
+    expect(git(repo, 'show', ':excluded.txt')).toBe('excluded index');
+    expect(readFileSync(join(repo, 'excluded.txt'), 'utf8')).toBe('excluded worktree\n');
+    expect(git(repo, 'ls-files', '--others', '--exclude-standard')).toBe('new unchecked.txt');
+  });
+
+  it('可以只勾选一个新文件创建首个提交，不带入其它已暂存文件', async () => {
+    writeFileSync(join(repo, 'already staged.txt'), 'skip\n');
+    writeFileSync(join(repo, 'new.txt'), 'keep\n');
+    git(repo, 'add', 'already staged.txt');
+    const repository = await GitRepository.open(repo);
+    await repository.commitSelected('first', { head: null, branch: 'main', paths: ['new.txt'] });
+    expect(git(repo, 'ls-tree', '--name-only', 'HEAD')).toBe('new.txt');
+    expect(git(repo, 'diff', '--cached', '--name-only')).toBe('already staged.txt');
+  });
+
+  it('linked worktree 的部分提交不会修改主工作树的索引或 HEAD', async () => {
+    writeFileSync(join(repo, 'base.txt'), 'base\n');
+    git(repo, 'add', '.');
+    git(repo, 'commit', '-qm', 'base');
+    const head = git(repo, 'rev-parse', 'HEAD');
+    const linked = join(root, 'linked picks');
+    git(repo, 'worktree', 'add', '-q', '-b', 'picks', linked);
+    writeFileSync(join(repo, 'main.txt'), 'main index\n');
+    git(repo, 'add', 'main.txt');
+    writeFileSync(join(linked, 'picked.txt'), 'linked selection\n');
+
+    const repository = await GitRepository.open(linked);
+    await repository.commitSelected('linked commit', {
+      head,
+      branch: 'picks',
+      paths: ['picked.txt'],
+    });
+    expect(git(linked, 'show', 'HEAD:picked.txt')).toBe('linked selection');
+    expect(git(linked, 'status', '--short')).toBe('');
+    expect(git(repo, 'diff', '--cached', '--name-only')).toBe('main.txt');
+    expect(git(repo, 'rev-parse', 'HEAD')).toBe(head);
+  });
+
+  it('提交 hook 拒绝时，未跟踪文件不会留在暂存区，HEAD 和其它暂存内容不变', async () => {
+    writeFileSync(join(repo, 'base.txt'), 'base\n');
+    git(repo, 'add', '.');
+    git(repo, 'commit', '-qm', 'base');
+    writeFileSync(join(repo, 'staged.txt'), 'staged\n');
+    git(repo, 'add', 'staged.txt');
+    writeFileSync(join(repo, 'new.txt'), 'pending\n');
+    const index = git(repo, 'ls-files', '--stage');
+    const head = git(repo, 'rev-parse', 'HEAD');
+    git(repo, 'config', 'core.hooksPath', '.git/pick-hooks');
+    mkdirSync(join(repo, '.git', 'pick-hooks'));
+    writeFileSync(join(repo, '.git', 'pick-hooks', 'pre-commit'), '#!/bin/sh\nexit 1\n', {
+      mode: 0o755,
+    });
+
+    const repository = await GitRepository.open(repo);
+    await expect(
+      repository.commitSelected('hook must refuse', {
+        head,
+        branch: 'main',
+        paths: ['new.txt'],
+      })
+    ).rejects.toThrow();
+    expect(git(repo, 'rev-parse', 'HEAD')).toBe(head);
+    expect(git(repo, 'ls-files', '--stage')).toBe(index);
+    expect(git(repo, 'ls-files', '--others', '--exclude-standard')).toBe('new.txt');
+    expect(existsSync(join(repo, '.git', 'index.lock'))).toBe(false);
+  });
+
+  it('空勾选不能普通提交；amend 空勾选只改消息，不带入原暂存内容', async () => {
+    writeFileSync(join(repo, 'base.txt'), 'base\n');
+    git(repo, 'add', '.');
+    git(repo, 'commit', '-qm', 'base');
+    writeFileSync(join(repo, 'base.txt'), 'staged edits\n');
+    git(repo, 'add', '.');
+    const head = git(repo, 'rev-parse', 'HEAD');
+    const repository = await GitRepository.open(repo);
+    const selection = { head, branch: 'main', paths: [] };
+    await expect(repository.commitSelected('empty', selection)).rejects.toMatchObject({
+      code: 'empty-selection',
+    });
+    await repository.commitSelected('new message only', selection, true);
+    expect(git(repo, 'rev-list', '--count', 'HEAD')).toBe('1');
+    expect(git(repo, 'show', 'HEAD:base.txt')).toBe('base');
+    expect(git(repo, 'show', ':base.txt')).toBe('staged edits');
+  });
+
+  it('先拒绝过期路径、过期分支及其它 Git 进程的 index.lock', async () => {
+    writeFileSync(join(repo, 'tracked.txt'), 'base\n');
+    git(repo, 'add', '.');
+    git(repo, 'commit', '-qm', 'base');
+    const head = git(repo, 'rev-parse', 'HEAD');
+    const repository = await GitRepository.open(repo);
+    await expect(
+      repository.commitSelected('not changed', { head, branch: 'main', paths: ['tracked.txt'] })
+    ).rejects.toMatchObject({ code: 'stale-file' });
+    writeFileSync(join(repo, 'tracked.txt'), 'change\n');
+    await expect(
+      repository.commitSelected('not this branch', {
+        head,
+        branch: 'other',
+        paths: ['tracked.txt'],
+      })
+    ).rejects.toMatchObject({ code: 'stale-head' });
+    const lock = join(repo, '.git', 'index.lock');
+    writeFileSync(lock, 'held outside CodeKiln');
+    await expect(
+      repository.commitSelected('locked', { head, branch: 'main', paths: ['tracked.txt'] })
+    ).rejects.toMatchObject({ code: 'git-busy' });
+    expect(readFileSync(lock, 'utf8')).toBe('held outside CodeKiln');
+    expect(git(repo, 'rev-parse', 'HEAD')).toBe(head);
+  });
+});
+
+describe('提交并推送到已确认的上游', () => {
+  let remote: string;
+  let head: string;
+
+  beforeEach(() => {
+    remote = join(root, 'push-target.git');
+    git(root, 'init', '-q', '--bare', '-b', 'main', remote);
+    for (const file of ['selected.txt', 'keep-staged.txt'])
+      writeFileSync(join(repo, file), 'base\n');
+    git(repo, 'add', '.');
+    git(repo, 'commit', '-qm', 'base');
+    head = git(repo, 'rev-parse', 'HEAD');
+    git(repo, 'remote', 'add', 'origin', remote);
+    git(repo, 'push', '-qu', 'origin', 'main');
+    writeFileSync(join(repo, 'selected.txt'), 'chosen change\n');
+    writeFileSync(join(repo, 'keep-staged.txt'), 'leave in the index\n');
+    git(repo, 'add', 'keep-staged.txt');
+  });
+
+  const selection = () => ({ head, branch: 'main', paths: ['selected.txt'] });
+
+  it('只提交勾选文件、推送到上游，非勾选的暂存和未推的标签不受影响', async () => {
+    git(repo, 'tag', '-am', 'local tag', 'local-only');
+    git(repo, 'config', 'push.followTags', 'true');
+    const repository = await GitRepository.open(repo);
+    expect(await repository.commitAndPush('selected', selection(), 'origin/main')).toEqual({
+      ok: true,
+    });
+    expect(git(remote, 'rev-parse', 'main')).toBe(git(repo, 'rev-parse', 'HEAD'));
+    expect(git(remote, 'show', 'main:selected.txt')).toBe('chosen change');
+    expect(git(remote, 'show', 'main:keep-staged.txt')).toBe('base');
+    expect(git(repo, 'diff', '--cached', '--name-only')).toBe('keep-staged.txt');
+    expect(git(remote, 'tag')).toBe('');
+  });
+
+  it('确认后的上游变化不会创建本地提交，也不会向旧目标发送', async () => {
+    git(repo, 'branch', '--unset-upstream');
+    const repository = await GitRepository.open(repo);
+    await expect(
+      repository.commitAndPush('not confirmed', selection(), 'origin/main')
+    ).rejects.toMatchObject({ code: 'no-upstream' });
+    expect(git(repo, 'rev-parse', 'HEAD')).toBe(head);
+    expect(git(remote, 'rev-parse', 'main')).toBe(head);
+  });
+
+  it('远端变动不强推；返回已完成本地提交，让用户可以只重试推送', async () => {
+    const other = join(root, 'other');
+    git(root, 'clone', '-q', remote, other);
+    git(other, 'config', 'user.name', 'test');
+    git(other, 'config', 'user.email', 'test@example.com');
+    git(other, 'commit', '-qm', 'remote advanced', '--allow-empty');
+    git(other, 'push', '-q');
+    const repository = await GitRepository.open(repo);
+    expect(
+      await repository.commitAndPush('local still saved', selection(), 'origin/main')
+    ).toMatchObject({
+      ok: false,
+      committed: true,
+    });
+    expect(git(repo, 'log', '-1', '--format=%s')).toBe('local still saved');
+    expect(git(remote, 'log', '-1', '--format=%s', 'main')).toBe('remote advanced');
+    expect(git(repo, 'diff', '--cached', '--name-only')).toBe('keep-staged.txt');
+  });
+});
+
+describe('AI 提交草稿的 Git 上下文', () => {
+  it('使用勾选的磁盘差异和新文件，跳过未勾选的暂存内容及明显凭据文件', async () => {
+    writeFileSync(join(repo, 'choice.txt'), 'baseline\n');
+    writeFileSync(join(repo, 'skip.txt'), 'base\n');
+    git(repo, 'add', '.');
+    git(repo, 'commit', '-qm', 'base');
+    const head = git(repo, 'rev-parse', 'HEAD');
+    writeFileSync(join(repo, 'choice.txt'), 'STALE-INDEX-CONTENT\n');
+    writeFileSync(join(repo, 'skip.txt'), 'NEVER-IN-MODEL\n');
+    git(repo, 'add', '.');
+    writeFileSync(join(repo, 'choice.txt'), 'VISIBLE-WORKTREE-DELTA\n');
+    writeFileSync(join(repo, '[new].txt'), 'NEW-FILE-CONTENT\n');
+    writeFileSync(join(repo, '.env.local'), 'SENSITIVE-CONTENT-OMITTED\n');
+    const indexBefore = git(repo, 'ls-files', '--stage');
+    const repository = await GitRepository.open(repo);
+    const context = await repository.commitMessageContext({
+      head,
+      branch: 'main',
+      paths: ['choice.txt', '[new].txt', '.env.local'],
+    });
+    expect(context).toContain('+VISIBLE-WORKTREE-DELTA');
+    expect(context).toContain('NEW-FILE-CONTENT');
+    expect(context).not.toMatch(
+      /NEVER-IN-MODEL|STALE-INDEX-CONTENT|SENSITIVE-CONTENT-OMITTED|skip\.txt/
+    );
+    expect(git(repo, 'ls-files', '--stage')).toBe(indexBefore);
+    expect(git(repo, 'rev-parse', 'HEAD')).toBe(head);
+  });
+
+  it('先拒绝过期的 HEAD 和路径，不给模型读非候选文件', async () => {
+    const repository = await GitRepository.open(repo);
+    await expect(
+      repository.commitMessageContext({
+        head: '1'.repeat(40),
+        branch: 'main',
+        paths: ['secret.txt'],
+      })
+    ).rejects.toMatchObject({ code: 'stale-head' });
+    await expect(
+      repository.commitMessageContext({
+        head: null,
+        branch: 'main',
+        paths: ['../outside.txt'],
+      })
+    ).rejects.toMatchObject({ code: 'invalid-path' });
+  });
 });

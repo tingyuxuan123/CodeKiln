@@ -1,3 +1,4 @@
+import { isExtensionsCategory } from '@shared/settingsDeepLink';
 import { IPC_CHANNELS } from '@shared/types';
 import { parseAgentSummonRequest } from '@shared/types/mentions';
 import { parseTitleBarAppearance, WINDOWS_CAPTION_BACKGROUND } from '@shared/windowControls';
@@ -29,11 +30,8 @@ function applyTrafficLightPosition(win: BrowserWindow): void {
 
 export function openSettingsDeepLink(raw: unknown): void {
   const link = parseOpenSettingsRequest(raw);
-  // 保留旧原生插件安装 / 定位链接，但不再把它们投到 Claude Code 的设置分类。
-  if (
-    link?.category === 'plugins' &&
-    (link.rowId === 'plugins.enso' || link.pluginId || link.pluginInstallUrl)
-  ) {
+  // 技能 / MCP / 插件（含原生插件安装与定位）已迁到主窗口「扩展」页：整类深链改投扩展页。
+  if (link && isExtensionsCategory(link.category)) {
     pendingExtensionsLink = link;
     sendToWindow(focusMainWindow(), IPC_CHANNELS.EXTENSIONS_DEEP_LINK);
     return;

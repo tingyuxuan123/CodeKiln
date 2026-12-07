@@ -406,7 +406,9 @@ export function ProvidersSettings({
                                   <Button
                                     variant="ghost"
                                     size="icon"
-                                    className="h-7 w-7 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100"
+                                    aria-label={t('Edit')}
+                                    title={t('Edit')}
+                                    className="h-7 w-7 text-muted-foreground transition-colors hover:text-foreground"
                                     onClick={() => setEditing(provider)}
                                   >
                                     <Pencil className="h-3.5 w-3.5" />
@@ -414,11 +416,10 @@ export function ProvidersSettings({
                                   <Button
                                     variant="ghost"
                                     size="icon"
+                                    aria-label={t('Remove')}
+                                    title={t('Remove')}
                                     disabled={removingId === provider.id}
-                                    className={cn(
-                                      'h-7 w-7 text-muted-foreground opacity-0 transition-opacity hover:text-destructive group-hover:opacity-100 group-focus-within:opacity-100',
-                                      removingId === provider.id && 'opacity-100'
-                                    )}
+                                    className="h-7 w-7 text-muted-foreground transition-colors hover:text-destructive"
                                     onClick={() => setPendingRemove(provider)}
                                   >
                                     {removingId === provider.id ? (

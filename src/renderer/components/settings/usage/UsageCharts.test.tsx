@@ -29,11 +29,12 @@ describe('usage design preserves data and controls', () => {
       )
     );
     expect(document.querySelectorAll('button[aria-pressed="true"]')).toHaveLength(3);
-    expect(
-      [...document.querySelectorAll('svg g rect')]
-        .slice(1)
-        .map((rect) => rect.getAttribute('class'))
-    ).toEqual(['fill-primary', 'fill-primary/55', 'fill-control']);
+    const series = [...document.querySelectorAll('svg g rect')]
+      .slice(1)
+      .map((rect) => rect.getAttribute('class'));
+    expect(series).toEqual(['fill-primary', 'fill-primary/55', 'fill-primary/30']);
+    // 缓存占绝大部分 token：不能用控件底色，否则整张图糊成灰块、图例也看不见。
+    expect(series).not.toContain('fill-control');
     expect(document.querySelector('svg text')).toBeNull();
     expect(document.querySelector('svg')?.getAttribute('preserveAspectRatio')).toBe('none');
   });

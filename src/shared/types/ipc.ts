@@ -367,6 +367,8 @@ export const IPC_CHANNELS = {
   GIT_UNSTAGE: 'git:unstage',
   GIT_DISCARD: 'git:discard',
   GIT_COMMIT: 'git:commit',
+  GIT_COMMIT_AND_PUSH: 'git:commit-and-push',
+  GIT_GENERATE_COMMIT_MESSAGE: 'git:generate-commit-message',
   GIT_FETCH: 'git:fetch',
   GIT_PULL: 'git:pull',
   GIT_PUSH: 'git:push',

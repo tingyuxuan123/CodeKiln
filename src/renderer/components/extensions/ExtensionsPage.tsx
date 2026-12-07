@@ -1,5 +1,5 @@
 import type { ExtensionPluginSummary } from '@shared/extensionPlugins/types';
-import type { McpServerEntry, PluginEntry, SkillEntry } from '@shared/types';
+import type { InstalledPluginInfo, McpServerEntry, PluginEntry, SkillEntry } from '@shared/types';
 import {
   ArrowLeft,
   ChevronDown,
@@ -16,9 +16,10 @@ import {
   Puzzle,
   RefreshCw,
   Search,
+  Settings2,
   X,
 } from 'lucide-react';
-import { type DragEvent as ReactDragEvent, useEffect, useRef, useState } from 'react';
+import { type DragEvent as ReactDragEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { ConfirmDialog } from '@/components/chat/ConfirmDialog';
 import { LocalAssetImportDialog } from '@/components/settings/LocalAssetImportDialog';
 import { McpEditDialog } from '@/components/settings/McpEditDialog';
@@ -67,6 +68,7 @@ import { isNativePluginUrl, useNativePluginManager } from '@/plugins/useNativePl
 import { usePluginMarketCatalog } from '@/plugins/usePluginMarketCatalog';
 import { useMcpStatusStore } from '@/stores/mcpStatus';
 import { useSettingsStore } from '@/stores/settings';
+import { ClaudePluginDetails } from './ClaudePluginDetails';
 import { ExtensionShowcase } from './ExtensionShowcase';
 import {
   EXTENSION_KINDS,
@@ -91,10 +93,12 @@ type Entry = ExtensionCatalogEntry &
     | { kind: 'mcp'; server: McpServerEntry }
     | { kind: 'plugin'; plugin: ExtensionPluginSummary }
     | { kind: 'plugin'; claudePlugin: PluginEntry }
+    // 已装在 Claude Code、但还没在 CodeKiln 登记的插件：只能在扩展页里首次启用。
+    | { kind: 'plugin'; claudeInstalled: InstalledPluginInfo }
   );
 
 const entryKey = (entry: Entry) =>
-  `${entry.kind}:${'claudePlugin' in entry ? 'claude:' : ''}${entry.id}`;
+  `${entry.kind}:${'claudePlugin' in entry || 'claudeInstalled' in entry ? 'claude:' : ''}${entry.id}`;
 
 const NEW_SESSION_NOTE =
   'Changes apply to new conversations. The current conversation keeps what it already loaded.';
@@ -175,6 +179,10 @@ export interface ExtensionPageRequest {
   serial: number;
   pluginId?: string;
   pluginInstallUrl?: string;
+  /** 旧设置深链带来的类型筛选（技能 / MCP / 插件）。 */
+  kind?: ExtensionFilter;
+  /** 旧设置深链带来的条目 id，命中后直接打开详情。 */
+  entryId?: string;
 }
 
 export function ExtensionsPage({
@@ -222,6 +230,26 @@ export function ExtensionsPage({
   const [dropActive, setDropActive] = useState(false);
   const pluginAutoUpdate = useSettingsStore((state) => state.pluginAutoUpdate);
   const setPluginAutoUpdate = useSettingsStore((state) => state.setPluginAutoUpdate);
+  const loadLocalSkills = useSettingsStore((state) => state.loadLocalSkills);
+  const setLoadLocalSkills = useSettingsStore((state) => state.setLoadLocalSkills);
+  const loadHarnessAssets = useSettingsStore((state) => state.loadHarnessAssets);
+  const setLoadHarnessAssets = useSettingsStore((state) => state.setLoadHarnessAssets);
+  const addPlugins = useSettingsStore((state) => state.addPlugins);
+  const removePlugin = useSettingsStore((state) => state.removePlugin);
+  const [discoveryOpen, setDiscoveryOpen] = useState(false);
+  // Claude Code 磁盘上的插件：登记条目之外的那部分只在扩展页里出现，供首次启用。
+  const [installedClaude, setInstalledClaude] = useState<InstalledPluginInfo[] | null>(null);
+  const refreshInstalledClaude = useCallback(async () => {
+    setInstalledClaude(null);
+    try {
+      setInstalledClaude(await window.electronAPI.assets.listInstalledPlugins());
+    } catch {
+      setInstalledClaude([]);
+    }
+  }, []);
+  useEffect(() => {
+    void refreshInstalledClaude();
+  }, [refreshInstalledClaude]);
   const consumedRequest = useRef<number | null>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const showcaseTrigger = useRef<HTMLElement | null>(null);
@@ -290,25 +318,49 @@ export function ExtensionsPage({
   }, [marketOpen]);
 
   useEffect(() => {
-    if (!request || consumedRequest.current === request.serial || !native.canManage || native.busy)
-      return;
+    if (!request || consumedRequest.current === request.serial) return;
+    // 只有插件安装 / 定位需要等原生插件管理器就绪；技能与 MCP 的旧设置深链不该被它挡住。
+    const pluginRequest = Boolean(request.pluginId || request.pluginInstallUrl);
+    if (pluginRequest && (!native.canManage || native.busy)) return;
     if (request.pluginId && native.loading) return;
     consumedRequest.current = request.serial;
     setQuery('');
-    setFilter('plugin');
-    if (request.pluginId) {
-      setScope('mine');
-      setShowcase(null);
-    }
+    setFilter(request.kind ?? 'plugin');
     if (request.pluginInstallUrl) {
       void native.stage('url', request.pluginInstallUrl);
-    } else if (
-      request.pluginId &&
-      native.plugins.some((plugin) => plugin.id === request.pluginId)
-    ) {
-      setSelection(`plugin:${request.pluginId}`);
+      return;
     }
-  }, [request, native.canManage, native.busy, native.loading, native.plugins, native.stage]);
+    setScope('mine');
+    setShowcase(null);
+    if (request.pluginId) {
+      if (native.plugins.some((plugin) => plugin.id === request.pluginId))
+        setSelection(`plugin:${request.pluginId}`);
+      return;
+    }
+    const entryId = request.entryId;
+    if (!entryId) return;
+    // 旧深链的 rowId 只带条目 id，按类型回到扩展页的条目键。
+    if (request.kind === 'skill' && skills.some((skill) => skill.id === entryId))
+      setSelection(`skill:${entryId}`);
+    else if (request.kind === 'mcp' && mcpServers.some((server) => server.id === entryId))
+      setSelection(`mcp:${entryId}`);
+    else if (request.kind === 'plugin') {
+      if (claudePlugins.some((plugin) => plugin.id === entryId))
+        setSelection(`plugin:claude:${entryId}`);
+      else if (native.plugins.some((plugin) => plugin.id === entryId))
+        setSelection(`plugin:${entryId}`);
+    }
+  }, [
+    request,
+    skills,
+    mcpServers,
+    claudePlugins,
+    native.canManage,
+    native.busy,
+    native.loading,
+    native.plugins,
+    native.stage,
+  ]);
 
   const catalog: Entry[] = [
     ...skills.map(
@@ -366,6 +418,20 @@ export function ExtensionsPage({
         claudePlugin: plugin,
       })
     ),
+    ...(installedClaude ?? [])
+      .filter((info) => !claudePlugins.some((plugin) => plugin.key === info.key))
+      .map(
+        (info): Entry => ({
+          kind: 'plugin',
+          id: info.key,
+          name: info.name,
+          description: info.description ?? '',
+          source: info.marketplace || 'Claude Code',
+          version: info.version,
+          status: 'Not enabled',
+          claudeInstalled: info,
+        })
+      ),
   ];
   const visible = filterExtensionCatalog(
     catalog.map((entry) => ({ ...entry, source: t(entry.source) })),
@@ -385,6 +451,23 @@ export function ExtensionsPage({
           query,
         });
   const closeDetail = () => setSelection(null);
+  // 首次启用：把 Claude Code 磁盘上的插件登记成 CodeKiln 条目，并留在同一个详情里。
+  const enableInstalledClaude = (info: InstalledPluginInfo) => {
+    const id = crypto.randomUUID();
+    addPlugins([
+      {
+        id,
+        key: info.key,
+        name: info.name,
+        description: info.description,
+        ...(info.version ? { version: info.version } : {}),
+        source: info.marketplace || 'Claude Code',
+        enabled: true,
+      },
+    ]);
+    setSyncNotice(true);
+    setSelection(`plugin:claude:${id}`);
+  };
   const plugin = selected && 'plugin' in selected ? selected.plugin : undefined;
   const selectedMcp = selected?.kind === 'mcp' ? selected.server : undefined;
   const selectedMcpStatus =
@@ -641,6 +724,10 @@ export function ExtensionsPage({
                     <TabsTab value="plugin">{t('Plugins')}</TabsTab>
                   </TabsList>
                 </Tabs>
+                <Button size="sm" variant="ghost" onClick={() => setDiscoveryOpen(true)}>
+                  <Settings2 />
+                  {t('Skill discovery')}
+                </Button>
                 <div className="ml-auto">{addExtension}</div>
               </div>
               {syncNotice && (
@@ -966,9 +1053,34 @@ export function ExtensionsPage({
                       </Button>
                     )}
                   </div>
+                  <div className="flex items-center justify-between gap-3 text-sm">
+                    <span>{t('Load mode')}</span>
+                    <Tabs
+                      value={selectedMcp.loadMode === 'deferred' ? 'deferred' : 'direct'}
+                      onValueChange={(value) => {
+                        updateMcp(selectedMcp.id, {
+                          loadMode: value === 'deferred' ? 'deferred' : 'direct',
+                        });
+                        setSyncNotice(true);
+                      }}
+                    >
+                      <TabsList aria-label={t('Load mode')}>
+                        <TabsTab value="direct" className="h-6 px-2 text-xs">
+                          {t('Always loaded')}
+                        </TabsTab>
+                        <TabsTab value="deferred" className="h-6 px-2 text-xs">
+                          {t('On demand')}
+                        </TabsTab>
+                      </TabsList>
+                    </Tabs>
+                  </div>
                   <p className="text-muted-foreground text-xs">
-                    {selectedMcp.transport.toUpperCase()} ·{' '}
-                    {t(selectedMcp.loadMode === 'deferred' ? 'On demand' : 'Always loaded')}
+                    {t(
+                      'On demand: tool descriptions are not preloaded into context; the model connects through the mcp tool when needed. Suits servers with many or rarely used tools. Takes effect in new conversations.'
+                    )}
+                  </p>
+                  <p className="text-muted-foreground text-xs">
+                    {selectedMcp.transport.toUpperCase()}
                   </p>
                 </>
               )}
@@ -1072,21 +1184,38 @@ export function ExtensionsPage({
                     <Switch
                       aria-label={t('Enabled')}
                       checked={selected.claudePlugin.enabled}
-                      onCheckedChange={(enabled) => setClaudePlugin(selected.id, enabled)}
+                      onCheckedChange={(enabled) => {
+                        setClaudePlugin(selected.claudePlugin.id, enabled);
+                        setSyncNotice(true);
+                      }}
                     />
                   </div>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() =>
-                      void window.electronAPI.window.openSettings({
-                        category: 'plugins',
-                        rowId: 'plugins.root',
-                      })
-                    }
-                  >
-                    {t('Manage Claude Code plugins')}
+                  <ClaudePluginDetails
+                    info={installedClaude?.find(
+                      (plugin) => plugin.key === selected.claudePlugin.key
+                    )}
+                    loading={installedClaude === null}
+                    onRescan={() => void refreshInstalledClaude()}
+                    onRemove={() => {
+                      removePlugin(selected.claudePlugin.id);
+                      closeDetail();
+                    }}
+                  />
+                </>
+              )}
+              {'claudeInstalled' in selected && (
+                <>
+                  <p className="text-muted-foreground text-xs">
+                    {t('Installed in Claude Code but not enabled in CodeKiln yet.')}
+                  </p>
+                  <Button size="sm" onClick={() => enableInstalledClaude(selected.claudeInstalled)}>
+                    {t('Enable in CodeKiln')}
                   </Button>
+                  <ClaudePluginDetails
+                    info={selected.claudeInstalled}
+                    loading={false}
+                    onRescan={() => void refreshInstalledClaude()}
+                  />
                 </>
               )}
               {(selected.kind === 'skill' || selected.kind === 'mcp') && (
@@ -1116,6 +1245,46 @@ export function ExtensionsPage({
         />
       )}
       {mcpEdit && <McpEditDialog server={mcpEdit} onClose={() => setMcpEdit(null)} />}
+      <Dialog open={discoveryOpen} onOpenChange={setDiscoveryOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{t('Local discovery')}</DialogTitle>
+            <DialogDescription>
+              {t('Choose which skill folders CodeKiln scans automatically.')}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogPanel className="space-y-4">
+            <div className="flex items-start justify-between gap-4">
+              <div className="min-w-0">
+                <p className="font-medium text-sm">{t('Load local skills')}</p>
+                <p className="text-muted-foreground text-xs">
+                  {t('Let the agent auto-discover skills under .agents/skills and .pi/skills')}
+                </p>
+              </div>
+              <Switch
+                aria-label={t('Load local skills')}
+                checked={loadLocalSkills}
+                onCheckedChange={setLoadLocalSkills}
+              />
+            </div>
+            <div className="flex items-start justify-between gap-4">
+              <div className="min-w-0">
+                <p className="font-medium text-sm">{t('Load project harness assets')}</p>
+                <p className="text-muted-foreground text-xs">
+                  {t(
+                    'Also load skills from .claude/.codex/.cursor and rule files (.cursorrules, .cursor/rules, .claude/rules) in the project'
+                  )}
+                </p>
+              </div>
+              <Switch
+                aria-label={t('Load project harness assets')}
+                checked={loadHarnessAssets}
+                onCheckedChange={setLoadHarnessAssets}
+              />
+            </div>
+          </DialogPanel>
+        </DialogContent>
+      </Dialog>
       <ConfirmDialog
         open={removeTarget !== null}
         onOpenChange={(open) => {

@@ -1,15 +1,37 @@
 import { ChevronDown } from 'lucide-react';
-import { type ReactNode, useId, useState } from 'react';
+import {
+  type CSSProperties,
+  type Dispatch,
+  type ReactNode,
+  type SetStateAction,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
+import { ResizeHandle } from '@/components/chat/ResizeHandle';
 import { useI18n } from '@/i18n';
 import { cn } from '@/lib/utils';
+
+export const DEFAULT_GIT_LIST_WIDTH = 320;
+const MIN_LIST_WIDTH = 240;
+const MIN_DIFF_WIDTH = 320;
+const RESIZE_STEP = 16;
+
+export interface GitListWidthProps {
+  listWidth: number;
+  setListWidth: Dispatch<SetStateAction<number>>;
+}
 
 export function GitPanelLayout({
   title,
   hasSelection,
+  listWidth,
+  setListWidth,
   navigation,
   actions,
   children,
-}: {
+}: GitListWidthProps & {
   title: string;
   hasSelection: boolean;
   navigation: ReactNode;
@@ -18,23 +40,58 @@ export function GitPanelLayout({
 }) {
   const { t } = useI18n();
   const id = useId();
+  const container = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(true);
+  const [containerWidth, setContainerWidth] = useState(0);
   const expanded = !hasSelection || open;
 
+  useLayoutEffect(() => {
+    const element = container.current;
+    if (!element) return;
+    const measure = () => setContainerWidth(element.clientWidth);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+
+  // Keep at least 320px and 40% of the wide layout for the preview. Narrow layouts stack as before.
+  const maxWidth = containerWidth
+    ? Math.max(
+        MIN_LIST_WIDTH,
+        Math.min(Math.floor(containerWidth * 0.6), containerWidth - MIN_DIFF_WIDTH - 1)
+      )
+    : DEFAULT_GIT_LIST_WIDTH;
+  const clampWidth = (width: number) => Math.min(maxWidth, Math.max(MIN_LIST_WIDTH, width));
+  const visibleWidth = clampWidth(listWidth);
+  const widthStyle: CSSProperties & { '--git-list-width': string } = {
+    '--git-list-width': `${visibleWidth}px`,
+  };
+  const resizeList = (delta: number) => {
+    setListWidth((preferred) => {
+      const current = clampWidth(preferred);
+      const next = clampWidth(current + delta);
+      return next === current ? preferred : next;
+    });
+  };
+
   return (
-    <div className="@container/git flex min-h-0 min-w-0 flex-1 flex-col">
+    <div ref={container} className="@container/git flex min-h-0 min-w-0 flex-1 flex-col">
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden @min-[720px]/git:flex-row">
         <div
+          style={widthStyle}
           className={cn(
-            'flex min-h-0 min-w-0 flex-col overflow-hidden border-b @min-[720px]/git:h-full @min-[720px]/git:max-h-none @min-[720px]/git:flex-none @min-[720px]/git:border-r @min-[720px]/git:border-b-0',
-            expanded ? 'flex-1 @min-[720px]/git:w-[280px]' : 'shrink-0 @min-[720px]/git:w-8',
+            'flex min-h-0 min-w-0 flex-col overflow-hidden border-b @min-[720px]/git:h-full @min-[720px]/git:max-h-none @min-[720px]/git:flex-none @min-[720px]/git:border-b-0',
+            expanded
+              ? 'flex-1 @min-[720px]/git:w-(--git-list-width)'
+              : 'shrink-0 @min-[720px]/git:w-8 @min-[720px]/git:border-r',
             expanded && hasSelection && 'max-h-[45%] basis-[45%] shrink-0'
           )}
         >
           <div className="flex shrink-0 items-center">
             <button
               type="button"
-              className="flex min-h-7 min-w-0 flex-1 items-center gap-1.5 px-2 py-1 text-left text-[11px] font-medium text-muted-foreground hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+              className="flex min-h-7 min-w-0 flex-1 items-center gap-1.5 px-2 py-1 text-left text-[calc(13rem/14)] font-medium text-muted-foreground hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
               aria-expanded={expanded}
               aria-controls={id}
               disabled={!hasSelection}
@@ -57,6 +114,41 @@ export function GitPanelLayout({
             {navigation}
           </div>
         </div>
+        {expanded && (
+          <div
+            role="separator"
+            tabIndex={0}
+            aria-orientation="vertical"
+            aria-controls={id}
+            aria-label={t('Resize list width')}
+            aria-valuemin={MIN_LIST_WIDTH}
+            aria-valuemax={maxWidth}
+            aria-valuenow={visibleWidth}
+            title={t('Resize list width')}
+            className="relative z-10 hidden w-px shrink-0 bg-border outline-none focus-visible:bg-ring @min-[720px]/git:flex"
+            onKeyDown={(event) => {
+              switch (event.key) {
+                case 'ArrowLeft':
+                  resizeList(-RESIZE_STEP);
+                  break;
+                case 'ArrowRight':
+                  resizeList(RESIZE_STEP);
+                  break;
+                case 'Home':
+                  setListWidth(MIN_LIST_WIDTH);
+                  break;
+                case 'End':
+                  setListWidth(maxWidth);
+                  break;
+                default:
+                  return;
+              }
+              event.preventDefault();
+            }}
+          >
+            <ResizeHandle onResize={resizeList} />
+          </div>
+        )}
         <div
           className={cn(
             'min-h-0 min-w-0 flex-1 flex-col overflow-hidden @min-[720px]/git:flex',

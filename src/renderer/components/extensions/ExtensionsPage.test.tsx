@@ -26,6 +26,11 @@ const fixture = vi.hoisted(() => ({
   asset: vi.fn(),
   updateSkill: vi.fn(),
   updateMcp: vi.fn(),
+  addPlugins: vi.fn(),
+  removePlugin: vi.fn(),
+  setLoadLocalSkills: vi.fn(),
+  setLoadHarnessAssets: vi.fn(),
+  listInstalled: vi.fn<() => Promise<unknown[]>>(),
 }));
 
 vi.mock('@/i18n', () => ({ useI18n: () => ({ t: (key: string) => key, locale: 'en' }) }));
@@ -75,6 +80,12 @@ vi.mock('@/stores/settings', () => ({
       setPluginEnabled: vi.fn(),
       pluginAutoUpdate: false,
       setPluginAutoUpdate: fixture.setPluginAutoUpdate,
+      addPlugins: fixture.addPlugins,
+      removePlugin: fixture.removePlugin,
+      loadLocalSkills: true,
+      setLoadLocalSkills: fixture.setLoadLocalSkills,
+      loadHarnessAssets: false,
+      setLoadHarnessAssets: fixture.setLoadHarnessAssets,
       removeSkill: vi.fn(),
       removeMcpServer: vi.fn(),
     }),
@@ -160,6 +171,7 @@ beforeEach(async () => {
     base64: ICON_DATA.slice(ICON_DATA.indexOf(',') + 1),
   });
   fixture.stageFile.mockClear();
+  fixture.listInstalled.mockResolvedValue([]);
   fixture.marketList.mockResolvedValue({
     ok: true,
     stale: false,
@@ -200,6 +212,7 @@ beforeEach(async () => {
         marketSetChinaMirror: fixture.marketSetChinaMirror,
         onChanged: vi.fn(() => () => {}),
       },
+      assets: { listInstalledPlugins: fixture.listInstalled },
       window: { openSettings: vi.fn() },
     },
   });
@@ -697,4 +710,83 @@ it('换图标后旧请求晚到不会覆盖当前图标', async () => {
 
   await act(async () => resolveOld({ ok: true, mime: 'image/svg+xml', base64: 'T0xE' }));
   expect(rowIconSrc('Local Notes')).toBe(ICON_DATA);
+});
+
+it('旧设置深链带类型和条目 id 时，直接在扩展页打开对应详情', async () => {
+  await act(async () =>
+    root.render(
+      <ExtensionsPage
+        key="deep-link"
+        onBack={() => {}}
+        request={{ serial: 1, kind: 'mcp', entryId: 'mcp' }}
+      />
+    )
+  );
+  expect(document.querySelector('[data-slot="sheet-popup"]')?.textContent).toContain(
+    'Project docs'
+  );
+});
+
+it('装在 Claude Code 但未登记的插件出现在扩展页，首次启用登记整包配置', async () => {
+  fixture.listInstalled.mockResolvedValue([
+    {
+      key: 'fresh@example',
+      name: 'Fresh plugin',
+      description: 'Newly installed',
+      marketplace: 'example',
+      components: {
+        skills: ['fresh'],
+        commands: [],
+        agents: [],
+        mcpServers: [],
+        hooks: [],
+        unsupported: [],
+      },
+    },
+  ]);
+  // 换 key 重新挂载，模拟重新扫描后目录刷新。
+  await act(async () => root.render(<ExtensionsPage key="rescan" onBack={() => {}} />));
+  await act(async () =>
+    container.querySelector<HTMLButtonElement>('[data-extension-scope="mine"]')?.click()
+  );
+  expect(rowOf('Fresh plugin')).toBeDefined();
+  await act(async () => rowOf('Fresh plugin').click());
+  const drawer = document.querySelector('[data-slot="sheet-popup"]');
+  expect(drawer?.textContent).toContain(
+    'Installed in Claude Code but not enabled in CodeKiln yet.'
+  );
+  await act(async () => button('Enable in CodeKiln').click());
+  expect(fixture.addPlugins).toHaveBeenCalledWith([
+    expect.objectContaining({
+      key: 'fresh@example',
+      name: 'Fresh plugin',
+      source: 'example',
+      enabled: true,
+    }),
+  ]);
+});
+
+it('技能本地发现开关随设置页一起并入扩展页', async () => {
+  await act(async () => button('Skill discovery').click());
+  expect(document.body.textContent).toContain('Load local skills');
+  const toggle = document.querySelector<HTMLElement>(
+    '[role="switch"][aria-label="Load local skills"]'
+  );
+  expect(toggle).not.toBeNull();
+  await act(async () => toggle?.click());
+  // Switch 的 onCheckedChange 还会带上事件与 details，这里只关心选中值。
+  expect(fixture.setLoadLocalSkills.mock.calls[0]?.[0]).toBe(false);
+});
+
+it('MCP 详情可直接切换加载方式', async () => {
+  const docs = [
+    ...container.querySelectorAll<HTMLButtonElement>('[data-slot="extension-item"]'),
+  ].find((entry) => entry.textContent?.includes('Docs'));
+  await act(async () => docs?.click());
+  const tab = [...document.querySelectorAll<HTMLElement>('[role="tab"]')].find(
+    (entry) => entry.textContent?.trim() === 'On demand'
+  );
+  expect(tab).toBeDefined();
+  await act(async () => tab?.click());
+  expect(fixture.updateMcp).toHaveBeenCalledWith('mcp', { loadMode: 'deferred' });
 });

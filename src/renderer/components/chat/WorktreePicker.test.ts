@@ -107,7 +107,7 @@ vi.mock('./WorkspaceBranchList', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./WorkspaceBranchList')>();
   return {
     WorkspaceBranchList: (props: WorkspaceBranchListProps) => {
-      harness.createBranch = props.onCreate;
+      if (props.onCreate) harness.createBranch = props.onCreate;
       return createElement(actual.WorkspaceBranchList, props);
     },
   };

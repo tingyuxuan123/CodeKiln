@@ -14,6 +14,7 @@ export const zhTranslations: Record<string, string> = {
   'Encrypted TCP on LAN or VPN; relay stays ready as backup.':
     '通过局域网或 VPN 加密直连，中继作为热备保留。',
   'No direct addresses available': '暂无可直连地址',
+  'Direct addresses': '直连地址',
   'Scan in the Android app, then compare the six-digit code on both devices.':
     '使用 Android 应用扫码，再核对两端的六位核验码。',
   'Secure storage is unavailable. Remote access is disabled; no plaintext keys are saved.':
@@ -667,6 +668,7 @@ export const zhTranslations: Record<string, string> = {
   Version: '版本',
   Connected: '已连接',
   'Not connected': '未连接',
+  Disconnected: '已断开',
   'Plugin registry is read-only. Restore the registry file before managing plugins.':
     '插件登记表已进入只读状态，请恢复登记表文件后再管理插件。',
   'Includes ui.js: full main-interface access': '包含 ui.js：拥有完整主界面权限',
@@ -984,11 +986,15 @@ export const zhTranslations: Record<string, string> = {
   'Staged changes': '已暂存',
   'Unstaged changes': '未暂存',
   'Untracked changes': '未跟踪',
+  'Untracked files': '未跟踪的文件',
+  'New file (not tracked by Git)': '新文件，Git 尚未跟踪',
+  Conflicts: '冲突',
   'Changed files': '改动文件',
   'List view': '列表视图',
   'Tree view': '树状视图',
   'Collapse list': '收起列表',
   'Expand list': '展开列表',
+  'Resize list width': '调整列表宽度',
   'No matching files.': '没有匹配的文件。',
   Stage: '暂存',
   Unstage: '取消暂存',
@@ -1000,8 +1006,48 @@ export const zhTranslations: Record<string, string> = {
   'Restore {{path}} to its staged version? Unstaged changes will be lost.':
     '将 {{path}} 恢复为暂存版本？未暂存的修改将丢失。',
   'Commit message': '提交信息',
+  'Commit 1 file': '提交 1 个文件',
+  'Commit {{count}} files': '提交 {{count}} 个文件',
+  'Commit and push…': '提交并推送…',
+  'Commit and push?': '提交并推送？',
+  'Commit and push': '提交并推送',
+  'Commit the selected files, then push to {{upstream}}.':
+    '提交勾选的文件，然后推送到 {{upstream}}。',
+  'This will push {{count}} commits, including existing local commits.':
+    '本次共推送 {{count}} 个提交，包含之前未推送的本地提交。',
+  'Integrate upstream changes before committing and pushing.': '请先合入上游改动，再提交并推送。',
+  'The upstream changed. Refresh and confirm the push target again.':
+    '上游分支已变化，请刷新并重新确认推送目标。',
+  'Commit and push requires a remote upstream branch.': '提交并推送需要关联远端上游分支。',
+  'The branch or latest commit changed. Refresh and review before pushing.':
+    '当前分支或最新提交已变化，请刷新后核对再推送。',
+  'Committed locally, but push failed. Retry Push without committing again.':
+    '已在本地提交，但推送失败。请只重试推送，不用再次提交。',
+  'Generate commit message': '生成提交信息',
+  'Generate commit message with AI': '用 AI 生成提交信息',
+  'Restart CodeKiln to load the new Git actions.': '请重启 CodeKiln，加载新版 Git 功能。',
+  'Generating commit message…': '正在生成提交信息…',
+  'Generate message': '生成信息',
+  'Send the selected changes to your configured model to draft a commit message? Nothing will be committed or pushed.':
+    '将勾选文件的改动发送给已配置的模型，生成提交信息草稿？不会提交或推送。',
+  'This will replace the current draft.': '生成成功后会替换当前草稿。',
+  'Configure a model to generate commit messages.': '请先配置可用的模型，再生成提交信息。',
+  'Select at least one file to generate a commit message.': '请至少勾选一个文件再生成提交信息。',
+  'Could not generate a commit message. Check your model settings and try again.':
+    '生成提交信息失败。请检查模型设置后重试。',
   'Enter commit message…': '输入提交信息…',
-  '{{count}} staged files': '已暂存 {{count}} 个文件',
+  '{{count}} selected files': '已勾选 {{count}} 个文件',
+  'Select all in {{group}}': '全选「{{group}}」',
+  'Select {{path}}': '选择 {{path}}',
+  'Select at least one file to commit.': '请至少勾选一个文件再提交。',
+  'Resolve Git conflicts before committing.': '请先解决 Git 冲突再提交。',
+  'Git is already using the index. Try again when it is free.':
+    '其他 Git 操作正在使用暂存区，请稍后重试。',
+  'The branch or latest commit changed. Refresh and review the selected files.':
+    '当前分支或最新提交已变化，请刷新后核对勾选的文件。',
+  'The Git index is not a regular file.': 'Git 索引不是普通文件，无法按勾选提交。',
+  'The commit was created, but the index could not be updated. Check Git status before retrying.':
+    '提交已创建，但更新暂存区失败。请先检查 Git 状态，不要直接重复提交。',
   Commit: '提交',
   Fetch: '获取远程更新',
   Pull: '拉取',
@@ -1010,6 +1056,25 @@ export const zhTranslations: Record<string, string> = {
   'No upstream branch configured.': '当前分支未关联上游分支。',
   'Working tree clean.': '工作区没有改动。',
   'Filter changed files…': '筛选改动文件…',
+  'Amend last commit': '修改上次提交',
+  'Amend commit': '替换提交',
+  'HEAD changed. Turn off Amend and select it again.':
+    '当前分支或最新提交已变化，请取消「修改上次提交」后重新勾选。',
+  'Replace commit {{commit}} on {{branch}} with this message and {{count}} selected files? This does not push anything.':
+    '用当前提交信息和勾选的 {{count}} 个文件替换 {{branch}} 上的提交 {{commit}}？不会推送到远端。',
+  'Replace commit {{commit}} on {{branch}} with this message only? No file changes are included. This does not push anything.':
+    '只用新的提交信息替换 {{branch}} 上的提交 {{commit}}？不会包含文件改动，也不会推送到远端。',
+  'No commits yet': '还没有提交',
+  'Git worktrees': '工作树',
+  'Main worktree': '主工作树',
+  'Directory no longer exists': '目录已不存在',
+  'Commits merged': '提交已合并',
+  'Commits are included in the current branch. Local changes are not checked.':
+    '这些提交已包含在当前分支中。不代表工作树没有未提交的改动。',
+  'Counted text changes: +{{added}} −{{deleted}}': '已统计的文本行：+{{added}} −{{deleted}}',
+  'The workspace is blocked. Restart CodeKiln to resume.': '工作区仍被锁定，请重启 CodeKiln 恢复。',
+  'Branch switched, but workspace synchronization failed: {{detail}}':
+    '分支已切换，但工作区同步失败：{{detail}}',
   'Workspace is changing. Please wait.': '工作区正在切换，请稍候。',
   'Could not read Git status.': '读取 Git 状态失败。',
   'Could not complete the Git operation.': 'Git 操作失败。',
@@ -1789,7 +1854,7 @@ export const zhTranslations: Record<string, string> = {
   Skills: '技能',
   Skill: '技能',
   'Skills registered by reference; files stay in their original location':
-    '以引用方式登记,文件仍留在原应用目录',
+    '以引用方式登记，文件仍留在原应用目录',
   'No skills yet': '暂无技能',
   'Import skills from Claude Code, Codex or Cursor to get started':
     '从 Claude Code、Codex 或 Cursor 导入技能以开始使用',
@@ -3668,6 +3733,15 @@ export const zhTranslations: Record<string, string> = {
   'Host & devices': '本机与设备控制',
   'Execution & safety policy': '执行与安全策略',
   'Local discovery': '本地发现',
+  'Skill discovery': '技能发现',
+  'Open in Extensions': '在扩展中打开',
+  'Managed in Extensions.': '这些设置已移到扩展页。',
+  'Not enabled': '未启用',
+  'Installed in Claude Code but not enabled in CodeKiln yet.':
+    '已装在 Claude Code，尚未在 CodeKiln 启用。',
+  'Enable in CodeKiln': '在 CodeKiln 中启用',
+  'Choose which skill folders CodeKiln scans automatically.':
+    '选择 CodeKiln 自动扫描哪些技能目录。',
   'Go to model assignments': '去模型分配配置',
   'Subagent models': '子代理可选模型',
   'Search results': '搜索结果',

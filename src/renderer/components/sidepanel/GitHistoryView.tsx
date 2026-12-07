@@ -7,14 +7,16 @@ import { cn } from '@/lib/utils';
 import { GitDiffPreview } from './GitDiffPreview';
 import { GitFileList, GitFileViewToggle } from './GitFileList';
 import { GitFileRow } from './GitFileRow';
-import { GitPanelLayout } from './GitPanelLayout';
+import { type GitListWidthProps, GitPanelLayout } from './GitPanelLayout';
 
 export function GitHistoryView({
   request,
   head,
   tree,
   onToggleTree,
-}: {
+  listWidth,
+  setListWidth,
+}: GitListWidthProps & {
   request: GitRequest;
   head: string | null;
   tree: boolean;
@@ -108,6 +110,8 @@ export function GitHistoryView({
     <GitPanelLayout
       title={t('History')}
       hasSelection={path !== null}
+      listWidth={listWidth}
+      setListWidth={setListWidth}
       actions={<GitFileViewToggle tree={tree} onToggle={onToggleTree} />}
       navigation={
         <div className="min-h-0 flex-1 overflow-y-auto px-1 pb-1">
@@ -142,8 +146,8 @@ export function GitHistoryView({
                     )}
                   />
                   <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                    <span className="truncate text-[calc(11rem/14)]">{commit.subject}</span>
-                    <span className="flex min-w-0 gap-2 text-[calc(11rem/14)] text-muted-foreground">
+                    <span className="truncate text-[calc(13rem/14)]">{commit.subject}</span>
+                    <span className="flex min-w-0 gap-2 text-[calc(12rem/14)] text-muted-foreground">
                       <span className="shrink-0 font-mono">{commit.hash.slice(0, 7)}</span>
                       <span className="min-w-0 flex-1 truncate">{commit.author}</span>
                       <time className="shrink-0" dateTime={commit.date}>

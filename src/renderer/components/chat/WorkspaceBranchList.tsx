@@ -15,7 +15,8 @@ export interface WorkspaceBranchListProps {
   searchRef?: RefObject<HTMLInputElement | null>;
   onQueryChange: (value: string) => void;
   onSelect: (branch: WorkspaceBranch) => void;
-  onCreate: () => void;
+  onCreate?: () => void;
+  allowOpenWorktree?: boolean;
   onRetry: () => void;
 }
 
@@ -29,6 +30,7 @@ export function WorkspaceBranchList({
   onQueryChange,
   onSelect,
   onCreate,
+  allowOpenWorktree = true,
   onRetry,
 }: WorkspaceBranchListProps) {
   const { t } = useI18n();
@@ -103,7 +105,8 @@ export function WorkspaceBranchList({
         <div className="max-h-48 overflow-y-auto">
           {branches.map((branch) => {
             const current = branch.name === data?.currentBranch;
-            const newConversation = branch.occupied && Boolean(branch.worktreeConversationId);
+            const newConversation =
+              allowOpenWorktree && branch.occupied && Boolean(branch.worktreeConversationId);
             const hint = newConversation
               ? t('New conversation in this worktree')
               : branch.occupied
@@ -143,20 +146,22 @@ export function WorkspaceBranchList({
           )}
         </div>
       )}
-      <button
-        type="button"
-        disabled={blocked || !data?.headCommit}
-        onClick={onCreate}
-        title={
-          data && !data.headCommit
-            ? t('Create a commit before creating a branch from HEAD.')
-            : undefined
-        }
-        className="mt-1 flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-muted disabled:opacity-50"
-      >
-        <Plus className="h-3.5 w-3.5 shrink-0" />
-        {t('Create branch from HEAD…')}
-      </button>
+      {onCreate && (
+        <button
+          type="button"
+          disabled={blocked || !data?.headCommit}
+          onClick={onCreate}
+          title={
+            data && !data.headCommit
+              ? t('Create a commit before creating a branch from HEAD.')
+              : undefined
+          }
+          className="mt-1 flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-muted disabled:opacity-50"
+        >
+          <Plus className="h-3.5 w-3.5 shrink-0" />
+          {t('Create branch from HEAD…')}
+        </button>
+      )}
     </section>
   );
 }

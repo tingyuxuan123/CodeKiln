@@ -24,11 +24,24 @@ describe('GitFileRow', () => {
     expect(html).not.toMatch(/<img[^>]+text-(success|destructive|info|warning)/);
   });
 
+  it('问号保留 Git 状态符号，悬停时说明是还没有跟踪的新文件', () => {
+    const html = render({ path: 'new.ts', status: 'untracked' });
+    expect(html).toContain('title="New file (not tracked by Git)"');
+    expect(html).toContain('aria-hidden="true">?</span>');
+  });
+
   it('仍然给出文件名、目录与状态字母', () => {
     const html = render({ path: 'src/shared/theme/types.ts', status: 'deleted' });
     expect(html).toContain('types.ts');
     expect(html).toContain('src/shared/theme/');
     expect(html).toContain('>D<');
     expect(html).toContain('deleted');
+  });
+
+  it('绝对定位的读屏状态以徽标为基准，不参与 Dock 外层滚动', () => {
+    const html = render({ path: 'src/shared/theme/types.ts', status: 'modified' });
+    expect(html).toMatch(
+      /<span class="[^"]*\brelative\b[^"]*" title="modified"><span aria-hidden="true">M<\/span><span class="sr-only">modified<\/span><\/span>/
+    );
   });
 });

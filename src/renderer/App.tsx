@@ -7,6 +7,7 @@ import {
   useSensor,
   useSensors,
 } from '@dnd-kit/core';
+import { extensionEntryIdForRow, extensionKindForCategory } from '@shared/settingsDeepLink';
 import { PanelRight, Search } from 'lucide-react';
 import { type CSSProperties, useCallback, useEffect, useRef, useState } from 'react';
 import { AppRail } from '@/components/app/AppRail';
@@ -148,6 +149,9 @@ export default function App() {
           serial: ++extensionRequestSerial.current,
           pluginId: link.pluginId,
           pluginInstallUrl: link.pluginInstallUrl,
+          // 旧设置深链（技能 / MCP / 插件）改投扩展页：带上类型与条目，落在对应筛选和详情上。
+          kind: extensionKindForCategory(link.category) ?? undefined,
+          entryId: extensionEntryIdForRow(link.category, link.rowId) ?? undefined,
         });
         setExtensionsOpen(true);
       });

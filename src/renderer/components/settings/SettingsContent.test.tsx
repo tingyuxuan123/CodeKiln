@@ -38,9 +38,6 @@ vi.mock('./ProvidersSettings', () => ({
     return <div data-page="providers" data-tab={requestedTab?.tab ?? 'providers'} />;
   },
 }));
-vi.mock('./SkillsSettings', () => ({ SkillsSettings: () => <div data-page="skills" /> }));
-vi.mock('./PluginsSettings', () => ({ PluginsSettings: () => <div data-page="plugins" /> }));
-vi.mock('./McpSettings', () => ({ McpSettings: () => <div data-page="mcp" /> }));
 vi.mock('./InstructionsSettings', () => ({
   InstructionsSettings: () => <div data-page="instructions" />,
 }));
@@ -94,20 +91,63 @@ afterEach(async () => {
 });
 
 describe('SettingsContent', () => {
-  it('renders 5 grouped navigation sections including Conversations', async () => {
+  it('renders 4 grouped navigation sections and drops the categories moved to Extensions', async () => {
     await act(async () => root.render(<SettingsContent />));
     const navText = container.querySelector('[data-slot="settings-navigation"]')?.textContent ?? '';
-    for (const heading of [
-      'Preferences',
-      'Models & Agents',
-      'Extensions',
-      'Remote & Devices',
-      'Insights',
-    ]) {
+    for (const heading of ['Preferences', 'Models & Agents', 'Remote & Devices', 'Insights']) {
       expect(navText).toContain(heading);
     }
+    expect(navText).not.toContain('Extensions');
+    for (const moved of ['Skills', 'MCP Servers', 'Claude Code plugins']) {
+      expect(navText).not.toContain(moved);
+    }
     expect(navText).toContain('Conversations');
+    expect(navText).toContain('Instruction Files');
     expect(container.querySelector('[data-page="general"]')).not.toBeNull();
+  });
+
+  it('falls back to General when a deep link points at a category that moved to Extensions', async () => {
+    await act(async () => root.render(<SettingsContent />));
+    await act(async () => {
+      h.deepLinkListener?.({ category: 'mcp', rowId: 'mcp.root' });
+    });
+    expect(container.querySelector('[data-page="general"]')).not.toBeNull();
+  });
+
+  it('opens the Extensions page instead of a settings page for moved search hits', async () => {
+    const openSettings = vi.fn();
+    Object.defineProperty(window, 'electronAPI', {
+      configurable: true,
+      value: {
+        window: {
+          openSettings,
+          consumeSettingsDeepLink: vi.fn(async () => null),
+          onSettingsDeepLink: vi.fn(() => () => {}),
+        },
+      },
+    });
+    await act(async () => root.render(<SettingsContent />));
+    const input = container.querySelector('input[type="text"]') as HTMLInputElement;
+    const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+    await act(async () => {
+      setValue?.call(input, 'MCP Servers');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+
+    const hit = [
+      ...container.querySelectorAll<HTMLButtonElement>(
+        '[data-slot="settings-search-results"] button'
+      ),
+    ].find((btn) => btn.getAttribute('data-external') === 'true');
+    expect(hit).toBeDefined();
+    expect(hit?.textContent).toContain('Open in Extensions');
+
+    await act(async () => {
+      hit?.click();
+    });
+    expect(openSettings).toHaveBeenCalledWith({ category: 'mcp', rowId: 'mcp.root' });
+    // 设置窗口保持搜索结果，不做本地跳转。
+    expect(container.querySelector('[data-slot="settings-search-results"]')).not.toBeNull();
   });
 
   it('switches to the matching category and sub-tab on deep link', async () => {

@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { parseSettingsDeepLink } from './settingsDeepLink';
+import {
+  extensionEntryIdForRow,
+  extensionKindForCategory,
+  isExtensionsCategory,
+  parseSettingsDeepLink,
+} from './settingsDeepLink';
 
 describe('parseSettingsDeepLink', () => {
   it('安装链接限定插件页并沿HTTPS安装地址校验，插件定位不允许磁盘路径', () => {
@@ -94,5 +99,35 @@ describe('parseSettingsDeepLink', () => {
     expect(parseSettingsDeepLink(undefined)).toBeNull();
     expect(parseSettingsDeepLink('general')).toBeNull();
     expect(parseSettingsDeepLink(42)).toBeNull();
+  });
+});
+
+describe('扩展页接管的设置分类', () => {
+  it('技能 / MCP / 插件归扩展页，其余分类仍归设置窗口', () => {
+    for (const category of ['skills', 'mcp', 'plugins']) {
+      expect(isExtensionsCategory(category)).toBe(true);
+    }
+    for (const category of ['general', 'instructions', 'appearance', 'nope']) {
+      expect(isExtensionsCategory(category)).toBe(false);
+    }
+  });
+
+  it('分类映射到扩展页的类型筛选', () => {
+    expect(extensionKindForCategory('skills')).toBe('skill');
+    expect(extensionKindForCategory('mcp')).toBe('mcp');
+    expect(extensionKindForCategory('plugins')).toBe('plugin');
+    expect(extensionKindForCategory('instructions')).toBeNull();
+  });
+
+  it('只有带条目 id 的 rowId 才定位到扩展页条目', () => {
+    expect(extensionEntryIdForRow('skills', 'skills.abc')).toBe('abc');
+    expect(extensionEntryIdForRow('mcp', 'mcp.docs')).toBe('docs');
+    expect(extensionEntryIdForRow('plugins', 'plugins.review')).toBe('review');
+    // 分类根条目与原生插件安装条目没有对应条目。
+    expect(extensionEntryIdForRow('skills', 'skills.root')).toBeNull();
+    expect(extensionEntryIdForRow('mcp', 'mcp.root')).toBeNull();
+    expect(extensionEntryIdForRow('plugins', 'plugins.enso')).toBeNull();
+    // 跨分类的 rowId 不误认。
+    expect(extensionEntryIdForRow('mcp', 'skills.abc')).toBeNull();
   });
 });

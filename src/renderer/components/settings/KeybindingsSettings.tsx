@@ -176,7 +176,7 @@ function KeybindingsSection() {
         const isCustom = keybindings[action] !== undefined;
         const binding = bindings[action];
         return (
-          <div key={action} className="flex items-center gap-3 px-3 py-2">
+          <div key={action} className="group flex items-center gap-3 px-3 py-2">
             <div className="min-w-0 flex-1">
               <p className="text-[calc(13rem/14)]">{t(ACTION_LABEL_KEYS[action])}</p>
               {ACTION_HINT_KEYS[action] && (
@@ -194,8 +194,10 @@ function KeybindingsSection() {
               <button
                 type="button"
                 title={t('Remove shortcut')}
+                aria-label={t('Remove shortcut')}
                 onClick={() => setKeybinding(action, '')}
-                className="rounded p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                // 行内操作默认隐藏：17 行常驻 × 会盖过键位本身，悬停或键盘聚焦时再出现。
+                className="rounded p-1 text-muted-foreground opacity-0 transition-opacity hover:bg-muted hover:text-foreground focus-visible:opacity-100 group-focus-within:opacity-100 group-hover:opacity-100"
               >
                 <X className="h-3.5 w-3.5" />
               </button>
@@ -204,6 +206,7 @@ function KeybindingsSection() {
               <button
                 type="button"
                 title={t('Reset to default')}
+                aria-label={t('Reset to default')}
                 onClick={() => resetKeybinding(action)}
                 className="rounded p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
               >
