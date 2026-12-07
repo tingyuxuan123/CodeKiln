@@ -1,59 +1,39 @@
-version: 0.3.15
+version: 0.3.17
 files:
-  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.15/CodeKiln-0.3.15-arm64-mac.zip
-    sha512: LhOqAeWmfWVQcHQDKkDr+7TbKrG69t4fSkkhrdK6zkRxDxAPQFRP2OJJj++A0qq+UK7rxGOXaKpsX2DGvsG2Lg==
-    size: 189757658
-  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.15/CodeKiln-0.3.15-arm64.dmg
-    sha512: I7ZJHSCidos4pkoHAudob2RUMC0RUK6ss7ps358MJtz5GvW/MzsgF+HNWTfuIJRAyf23/UUGTQNFSmuvhXJyqw==
-    size: 184028893
-path: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.15/CodeKiln-0.3.15-arm64-mac.zip
-sha512: LhOqAeWmfWVQcHQDKkDr+7TbKrG69t4fSkkhrdK6zkRxDxAPQFRP2OJJj++A0qq+UK7rxGOXaKpsX2DGvsG2Lg==
-releaseDate: 2026-12-06T10:22:30.018Z
-releaseName: CodeKiln 0.3.15 — 个人测试
+  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.17/CodeKiln-0.3.17-arm64-mac.zip
+    sha512: NFPJ3WdhOPX/HXyRYlchR7/kbiGFVkYVsMGWLPumCPqVszntCdCclqVzeHMYu1uQgKWy7ROdsFIPgk/k9Dmd3w==
+    size: 189765418
+  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.17/CodeKiln-0.3.17-arm64.dmg
+    sha512: G953SDEehlwXyVcHpNRFYCKAYVXObvfmdEmCwVSm38FzrHgKGZYPgkETxIW0MEmbvqy4L/nLQhwTDVwCWmPAYA==
+    size: 184048816
+path: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.17/CodeKiln-0.3.17-arm64-mac.zip
+sha512: NFPJ3WdhOPX/HXyRYlchR7/kbiGFVkYVsMGWLPumCPqVszntCdCclqVzeHMYu1uQgKWy7ROdsFIPgk/k9Dmd3w==
+releaseDate: 2026-12-07T08:53:28.177Z
+releaseName: CodeKiln 0.3.17 — 个人测试
 releaseNotes: >
-  # CodeKiln 0.3.15
+  # CodeKiln 0.3.17
 
 
-  ## Android 远程客户端
+  ## Git 改动面板
 
 
-  - 新增 Android 客户端与自托管 Go 中继：按协议 1 完成配对，走 Noise 端到端加密信道，支持 RPC
-  调用与流式断点恢复；中继只转发加密信道，明文流量限回环。
+  - 「改动」直接打开 Git 列表，可按文件或按组勾选。提交按钮显示勾选数量，未选文件原有的暂存内容不会被带入提交。
 
-  - 手机端可保存多台主机凭据（Keystore 加密），断线后只原样重放原请求，超时或断链视为结果未知而不是拒绝。
+  - 支持修改上次提交，以及确认上游分支后「提交并推送」。推送失败会单独提示，本地提交仍然保留。
 
-  - 按设计稿重做收件箱、会话、新建、设置与配对页面，统一深色主题和基础组件。
+  - 用星光按钮为勾选的改动生成可编辑的提交信息。只有确认后才会调用已配置的模型，不会自动提交或推送。
 
-  - 手机可以上传文件到桌面工作区，会话内回显图片与文件，生成图可预览、保存和分享。
-
-  - 新建会话改为依赖回执的两阶段创建：拿到同一 worker 代次的接收回执前不清空草稿，发布前失败会真正回滚会话、目录与 scratch，不留下半成品。
+  - 可在面板内切换分支、查看工作树和增删行数。文件列表支持拖动调宽，文字更易读，修复了面板底部的多余滚动。
 
 
-  ## Android 会话阅读
+  ## 扩展与设置
 
 
-  - 打开会话直接落到最新一轮，正文、上下文条与目标区分层，运行中指示器独立成行，聊天被挤掉的情况减少。
-
-  - 审批卡片不再重复红点，命令原文放进等宽次级面；受保护操作改成醒目标签。
-
-  - 停止按钮改为描边红图标，与实心的发送按钮拉开层级。
-
-
-  ## 设计画布
-
-
-  - 新增手机端设计稿，包含明暗双套界面，可在画布内切换查看。
-
-
-  ## 文件面板
-
-
-  - 文件过大、无法在编辑器中打开时，预览区直接给出「在访达 / 资源管理器中显示」入口，交给系统文件管理器定位，不会执行该文件；SSH
-  远程项目不显示这个入口。
+  - 技能、MCP 连接和插件集中在「扩展」页管理，可查看和启用 Claude Code 中已安装的插件。
 
 
   ---
 
 
-  个人测试通道 0.3.15：仅供信任 EnsoCode Local Signing 证书的 Mac arm64
+  个人测试通道 0.3.17：仅供信任 EnsoCode Local Signing 证书的 Mac arm64
   使用。不是正式发布（latest），未公证。安装与重启由用户操作。
