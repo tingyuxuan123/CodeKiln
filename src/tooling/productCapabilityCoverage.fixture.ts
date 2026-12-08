@@ -413,6 +413,9 @@ export const IPC_PRODUCT_COVERAGE = {
   IMAGE_STUDIO_IMPORT_REFERENCE: excluded(
     'User-picked reference image import through a native dialog.'
   ),
+  IMAGE_STUDIO_IMPORT_PASTED_REFERENCE: excluded(
+    'Pasted reference image import for the desktop studio input, not a model tool.'
+  ),
   IMAGE_STUDIO_IMAGE: excluded('Desktop-only preview read of one recorded studio image.'),
   IMAGE_STUDIO_REMOVE: excluded('User-only deletion of a local studio session directory.'),
   IMAGE_STUDIO_CHANGED: excluded('Cross-window invalidation for image studio sessions.'),

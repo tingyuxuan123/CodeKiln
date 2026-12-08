@@ -44,7 +44,7 @@ interface StudioState {
   newSession(): Promise<string | null>;
   generate(id: string, options: ImageStudioOptions): Promise<void>;
   cancel(id: string): Promise<void>;
-  importReference(id: string): Promise<void>;
+  importReference(id: string, pasted?: File): Promise<void>;
   remove(id: string): Promise<void>;
 }
 
@@ -241,19 +241,25 @@ export const useImageStudioStore = create<StudioState>((set, get) => {
         set({ error: message(error) });
       }
     },
-    importReference: async (id) => {
+    importReference: async (id, pasted) => {
+      const baseline = sourceRevisions.get(id) ?? 0;
       try {
-        const result = await api().importReference(id);
+        const result = pasted
+          ? await api().importPastedReference(id, new Uint8Array(await pasted.arrayBuffer()))
+          : await api().importReference(id);
         if (!result.ok) {
-          set({ error: result.error });
+          if (get().activeId === id) set({ error: result.error });
           return;
         }
-        if (result.value) {
-          get().setSource(id, result.value.id);
+        const current = get();
+        if (result.value && (current.activeId === id || current.sessions[id])) {
+          // 迟到的导入回包不能覆盖用户已手动换掉或移除的参考图。
+          if ((sourceRevisions.get(id) ?? 0) === baseline) current.setSource(id, result.value.id);
+          if (current.activeId === id) set({ error: '' });
           await load(id);
         }
       } catch (error) {
-        set({ error: message(error) });
+        if (get().activeId === id) set({ error: message(error) });
       }
     },
     remove: async (id) => {

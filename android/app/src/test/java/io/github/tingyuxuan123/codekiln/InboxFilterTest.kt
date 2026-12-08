@@ -66,6 +66,27 @@ class InboxFilterTest {
     }
 
     @Test
+    fun groupingDoesNotRescanTheCatalogForEachSession() {
+        val sessions = List(128) { index ->
+            CatalogSession("s-$index", "p-active", "Session $index", "Active", "idle", updatedAt = index.toLong())
+        }
+        var reads = 0
+        val catalogSessions = object : AbstractList<CatalogSession>() {
+            override val size = sessions.size
+            override fun get(index: Int): CatalogSession {
+                reads++
+                return sessions[index]
+            }
+        }
+        val crowdedHost = host.copy(catalog = host.catalog.copy(sessions = catalogSessions))
+
+        val group = inboxSections(listOf(crowdedHost), InboxFilter.ALL, "").single()
+
+        assertEquals(sessions.asReversed(), group.sessions)
+        assertTrue("Read $reads entries for ${sessions.size} sessions", reads <= 2 * sessions.size)
+    }
+
+    @Test
     fun groupsByProjectWhenAsked() {
         val groups = inboxSections(listOf(host), InboxFilter.PROJECT, "")
         assertEquals(listOf("Active"), groups.map { it.projectName })

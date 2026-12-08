@@ -43,9 +43,10 @@ fun inboxSections(computers: List<ComputerUi>, filter: InboxFilter, search: Stri
     val resting = pairs.filter { (_, s) -> !s.isAttention() && s.status != "running" }
 
     fun grouped(items: List<Pair<ComputerUi, CatalogSession>>, kind: InboxSection) =
-        items.groupBy { it.first }.map { (host, rows) ->
-            SessionGroup(kind, host, rows.map { it.second }.sortedForInbox())
-        }.filter { it.sessions.isNotEmpty() }
+        // Hashing the ComputerUi itself traverses its entire catalog for every session.
+        items.groupBy { it.first.id }.values.map { rows ->
+            SessionGroup(kind, rows.first().first, rows.map { it.second }.sortedForInbox())
+        }
 
     return when (filter) {
         InboxFilter.ALL -> grouped(attention, InboxSection.ATTENTION) +

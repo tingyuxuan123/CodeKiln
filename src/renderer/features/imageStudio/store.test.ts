@@ -41,6 +41,7 @@ const api = {
   cancel: vi.fn(),
   remove: vi.fn(),
   importReference: vi.fn(),
+  importPastedReference: vi.fn(),
 };
 beforeEach(() => {
   vi.clearAllMocks();
@@ -57,6 +58,28 @@ beforeEach(() => {
   });
 });
 describe('独立生图会话投影', () => {
+  it('粘贴回包只更新自己的会话，不重选用户已经移除的参考图', async () => {
+    const reference = { id: 'pasted', path: '.xiaoman/images/pasted.png', mimeType: 'image/png' };
+    api.importPastedReference.mockResolvedValueOnce({ ok: true, value: reference });
+    api.read.mockResolvedValueOnce({
+      ok: true,
+      value: { ...session('a'), references: [reference] },
+    });
+    useImageStudioStore.setState({ activeId: 'a' });
+    const store = useImageStudioStore.getState();
+    store.setSource('a', 'previous');
+    const pending = store.importReference('a', new File(['image'], 'clipboard.png'));
+    store.setSource('a');
+    useImageStudioStore.setState({ activeId: 'b', sources: { b: 'current' } });
+    await pending;
+    expect(useImageStudioStore.getState()).toMatchObject({
+      activeId: 'b',
+      sources: { b: 'current' },
+      sessions: { a: { references: [reference] } },
+    });
+    expect(useImageStudioStore.getState().sources.a).toBeUndefined();
+  });
+
   it('尚未读到会话历史时不发送，也不把同文旧历史当作接受', async () => {
     useImageStudioStore.setState({ sessions: {} });
     const store = useImageStudioStore.getState();

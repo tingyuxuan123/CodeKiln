@@ -34,6 +34,7 @@ const api = {
   generate: vi.fn(),
   onChanged: vi.fn((_callback: () => void) => () => {}),
   cancel: vi.fn(),
+  importPastedReference: vi.fn(),
 };
 let root: ReturnType<typeof createRoot>;
 let container: HTMLDivElement;
@@ -64,6 +65,7 @@ beforeEach(async () => {
   });
   Element.prototype.scrollIntoView = vi.fn();
   provider.view.hasApiKey = true;
+  provider.view.config.imageToImage = true;
   useImageStudioStore.setState({
     activeId: null,
     sessions: {},
@@ -119,6 +121,74 @@ const panelWidth = (slot: string) =>
   Number.parseFloat(container.querySelector<HTMLElement>(`[data-slot=${slot}]`)?.style.width ?? '');
 const panel = (slot: string) => container.querySelector<HTMLElement>(`[data-slot=${slot}]`)!;
 describe('图片工作台交互', () => {
+  it('在空白工作台粘贴图片，保留草稿并添加参考图，直到手动发送才生成', async () => {
+    const bytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const reference = { id: 'pasted', path: '.xiaoman/images/pasted.png', mimeType: 'image/png' };
+    const session = {
+      id: 'new-studio',
+      title: '',
+      createdAt: 1,
+      updatedAt: 1,
+      imageCount: 0,
+      turns: [],
+      references: [],
+    };
+    api.create.mockResolvedValueOnce({ ok: true, value: session });
+    api.importPastedReference.mockResolvedValueOnce({ ok: true, value: reference });
+    api.read.mockResolvedValueOnce({ ok: true, value: { ...session, references: [reference] } });
+    api.generate.mockResolvedValueOnce({ ok: false, error: 'mock response' });
+    await act(async () => useImageStudioStore.getState().setDraft('', '保留前景，换个背景'));
+
+    const clipboardData = new DataTransfer();
+    clipboardData.items.add(new File([bytes], 'clipboard.png', { type: 'image/png' }));
+    clipboardData.setData('text/plain', '不作为提示词插入的文本');
+    const paste = new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData });
+    const input = container.querySelector('textarea')!;
+    await act(async () => {
+      input.dispatchEvent(paste);
+    });
+
+    expect(paste.defaultPrevented).toBe(true);
+    expect(input.value).toBe('保留前景，换个背景');
+    expect(button('Remove reference image')).not.toBeNull();
+    expect(api.importPastedReference).toHaveBeenCalledExactlyOnceWith(session.id, bytes);
+    expect(api.generate).not.toHaveBeenCalled();
+
+    await act(async () => button('Generate image').click());
+    expect(api.generate).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        sessionId: session.id,
+        prompt: input.value,
+        sourceImageId: reference.id,
+      })
+    );
+  });
+
+  it('普通文本粘贴仍由输入框处理，不创建图片会话', async () => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData('text/plain', '换成蓝色背景');
+    const paste = new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData });
+    await act(async () => {
+      container.querySelector('textarea')!.dispatchEvent(paste);
+    });
+    expect(paste.defaultPrevented).toBe(false);
+    expect(api.create).not.toHaveBeenCalled();
+    expect(api.importPastedReference).not.toHaveBeenCalled();
+  });
+
+  it('未开启图生图时，粘贴图片不会创建会话或导入参考图', async () => {
+    provider.view.config.imageToImage = false;
+    await renderStudio();
+    const clipboardData = new DataTransfer();
+    clipboardData.items.add(new File(['x'], 'clipboard.png', { type: 'image/png' }));
+    const paste = new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData });
+    await act(async () => {
+      container.querySelector('textarea')!.dispatchEvent(paste);
+    });
+    expect(api.create).not.toHaveBeenCalled();
+    expect(api.importPastedReference).not.toHaveBeenCalled();
+  });
+
   it('每条提示词都可单独复制原文，不把改图标签或时间带入剪贴板', async () => {
     const writeText = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined);
     const createdAt = new Date(2026, 0, 1, 9, 2).getTime();

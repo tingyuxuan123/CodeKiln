@@ -48,6 +48,12 @@ function fixture() {
         _file?: string | null
       ): Promise<ImageStudioResult<GeneratedImage | null>> => ok(null)
     ),
+    importPastedReference: vi.fn(
+      async (_id: unknown, _bytes: unknown): Promise<ImageStudioResult<GeneratedImage>> => ({
+        ok: false,
+        error: 'invalid reference',
+      })
+    ),
     image: vi.fn(
       async (
         _id?: unknown,
@@ -133,6 +139,31 @@ describe('图片工作台 IPC', () => {
     });
     expect(deps.pickReference).toHaveBeenCalledTimes(1);
     expect(service.importReference).toHaveBeenCalledWith(session.id, '/tmp/pick.png');
+  });
+
+  it('剪贴板参考图只接收可信主界面提交的会话 id 和字节，不打开文件框或生成', async () => {
+    const { handlers, service, deps } = fixture();
+    const bytes = new Uint8Array([1, 2, 3]);
+    const reference: GeneratedImage = {
+      id: session.id,
+      path: `.xiaoman/images/${session.id}.png`,
+      mimeType: 'image/png',
+    };
+    expect(handlers.importPastedReference).toBeTypeOf('function');
+    deps.trusted.mockReturnValue(false);
+    expect((await handlers.importPastedReference(event, session.id, bytes)).ok).toBe(false);
+    deps.trusted.mockReturnValue(true);
+    expect((await handlers.importPastedReference(event, session.id)).ok).toBe(false);
+    expect(
+      (await handlers.importPastedReference(event, session.id, bytes, '/tmp/pick.png')).ok
+    ).toBe(false);
+    expect(deps.service).not.toHaveBeenCalled();
+
+    service.importPastedReference.mockResolvedValueOnce(ok(reference));
+    expect(await handlers.importPastedReference(event, session.id, bytes)).toEqual(ok(reference));
+    expect(service.importPastedReference).toHaveBeenCalledExactlyOnceWith(session.id, bytes);
+    expect(service.generate).not.toHaveBeenCalled();
+    expect(deps.pickReference).not.toHaveBeenCalled();
   });
 
   it('写操作各调用服务一次，广播由服务在落盘后负责', async () => {

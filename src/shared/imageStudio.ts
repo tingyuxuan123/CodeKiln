@@ -37,6 +37,7 @@ export type ImageStudioFormat = (typeof IMAGE_STUDIO_FORMATS)[number];
 export const IMAGE_STUDIO_IMAGE_VARIANTS = ['thumb', 'original'] as const;
 export type ImageStudioImageVariant = (typeof IMAGE_STUDIO_IMAGE_VARIANTS)[number];
 export const IMAGE_STUDIO_THUMB_EDGE = 480;
+export const IMAGE_STUDIO_MAX_IMAGE_BYTES = 32 * 1024 * 1024;
 export const IMAGE_STUDIO_COUNTS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] as const;
 
 /** 单次请求的参数覆盖：只作用于这一次生成，绝不写回全局 provider 配置。 */

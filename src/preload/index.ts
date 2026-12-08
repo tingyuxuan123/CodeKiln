@@ -287,6 +287,11 @@ const electronAPI = {
       ipcRenderer.invoke(IPC_CHANNELS.IMAGE_STUDIO_CANCEL, sessionId),
     importReference: (sessionId: string): Promise<ImageStudioResult<GeneratedImage | null>> =>
       ipcRenderer.invoke(IPC_CHANNELS.IMAGE_STUDIO_IMPORT_REFERENCE, sessionId),
+    importPastedReference: (
+      sessionId: string,
+      bytes: Uint8Array
+    ): Promise<ImageStudioResult<GeneratedImage>> =>
+      ipcRenderer.invoke(IPC_CHANNELS.IMAGE_STUDIO_IMPORT_PASTED_REFERENCE, sessionId, bytes),
     image: (
       sessionId: string,
       imageId: string,

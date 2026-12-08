@@ -742,6 +742,53 @@ describe('ImageStudioService · 生成', () => {
 });
 
 describe('ImageStudioService · 参考图与图片读取', () => {
+  it('粘贴的图片按字节保存为当前会话的参考图，导入本身不会生成', async () => {
+    const { service, generate } = await fixture();
+    const created = await service.create();
+    const other = await service.create();
+    if (!created.ok || !other.ok) throw new Error('create failed');
+    const sessionId = created.value.id;
+    expect(service.importPastedReference).toBeTypeOf('function');
+    const result = await service.importPastedReference(sessionId, new Uint8Array(PNG));
+    if (!result.ok) throw new Error(result.error);
+    expect(result.value).toMatchObject({ id: expect.stringMatching(UUID), mimeType: 'image/png' });
+    expect(await service.read(sessionId)).toMatchObject({
+      ok: true,
+      value: { references: [result.value], turns: [] },
+    });
+    expect(await service.image(sessionId, result.value.id)).toEqual({
+      ok: true,
+      value: { dataUrl: `data:image/png;base64,${PNG.toString('base64')}` },
+    });
+    expect((await service.image(other.value.id, result.value.id)).ok).toBe(false);
+    expect(generate).not.toHaveBeenCalled();
+  });
+
+  it('粘贴导入拒绝路径、坏图片、超限数据及未知会话，不写参考图', async () => {
+    const { service, root, generate } = await fixture();
+    const created = await service.create();
+    if (!created.ok) throw new Error('create failed');
+    const sessionId = created.value.id;
+    expect(service.importPastedReference).toBeTypeOf('function');
+    const oversized = new Uint8Array(32 * 1024 * 1024 + 1);
+    oversized.set(PNG);
+    for (const bad of [
+      '/tmp/image.png',
+      { path: '/tmp/image.png' },
+      new Uint8Array(),
+      BMP,
+      oversized,
+    ]) {
+      expect((await service.importPastedReference(sessionId, bad)).ok).toBe(false);
+    }
+    const missing = randomUUID();
+    expect((await service.importPastedReference(missing, PNG)).ok).toBe(false);
+    expect(existsSync(path.join(root, missing))).toBe(false);
+    expect(existsSync(path.join(root, sessionId, '.xiaoman'))).toBe(false);
+    expect(await service.read(sessionId)).toMatchObject({ ok: true, value: { references: [] } });
+    expect(generate).not.toHaveBeenCalled();
+  });
+
   it('importReference 复制用户选中的图片到本会话并记录 reference', async () => {
     const { service, root } = await fixture();
     const created = await service.create();

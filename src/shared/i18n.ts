@@ -486,7 +486,10 @@ export const zhTranslations: Record<string, string> = {
   'Reference image · A new file will be created': '参考图 · 改图将另存为新文件',
   'Remove reference image': '移除参考图',
   'Image prompt': '图片提示词',
-  'Describe your image, or add a reference image…': '描述你想生成的画面，或添加参考图…',
+  'Describe your image…': '描述你想生成的画面…',
+  'Describe your image, or paste a reference image…': '描述你想生成的画面，或粘贴参考图…',
+  'Paste a PNG, JPEG, WebP or GIF up to 32 MiB.':
+    '请粘贴 32 MiB 以内的 PNG、JPEG、WebP 或 GIF 图片。',
   'Add reference image': '添加参考图',
   Draw: '画图',
   'Stop generating': '停止生成',

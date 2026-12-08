@@ -7,8 +7,10 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.ZeroCornerSize
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -19,8 +21,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -35,6 +42,7 @@ import io.github.tingyuxuan123.codekiln.ui.common.EnsoTopBar
 import io.github.tingyuxuan123.codekiln.ui.common.SectionLabel
 import io.github.tingyuxuan123.codekiln.ui.common.ensoCard
 import io.github.tingyuxuan123.codekiln.ui.ensoText
+import kotlin.math.ceil
 
 private val filters = listOf(
     Triple(InboxFilter.ALL, "全部", null),
@@ -133,10 +141,10 @@ internal fun InboxScreen(
                 }
             }
 
+            val listGap = 12.dp
             LazyColumn(
                 Modifier.weight(1f),
                 contentPadding = PaddingValues(start = Enso.gutter, end = Enso.gutter, top = 14.dp, bottom = 84.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 if (offline.isNotEmpty()) {
                     item(key = "offline-banner") {
@@ -169,19 +177,21 @@ internal fun InboxScreen(
 
                 if (sections.isEmpty()) {
                     item(key = "empty") {
+                        val gap = if (offline.isEmpty()) 0.dp else listGap
                         Text(
                             if (query.isBlank()) "这里还很安静。点右下角「新会话」即可立刻开始。" else "没有匹配的会话",
                             style = ensoText(14, 20),
                             color = Enso.colors.dim,
-                            modifier = Modifier.fillMaxWidth().padding(top = 40.dp),
+                            modifier = Modifier.fillMaxWidth().padding(top = 40.dp + gap),
                         )
                     }
                 }
 
                 var lastKind: InboxSection? = null
-                sections.forEach { group ->
+                sections.forEachIndexed { groupIndex, group ->
                     if (group.kind != lastKind) {
                         lastKind = group.kind
+                        val gap = if (groupIndex == 0 && offline.isEmpty()) 0.dp else listGap
                         item(key = "label-${group.kind}-${group.host.id}") {
                             SectionLabel(
                                 when (group.kind) {
@@ -190,22 +200,34 @@ internal fun InboxScreen(
                                     InboxSection.RESTING -> "最近空闲"
                                     InboxSection.PROJECT -> group.projectName
                                 },
-                                Modifier.padding(top = 2.dp),
+                                Modifier.padding(top = gap + 2.dp),
                             )
                         }
                     }
                     if (group.kind == InboxSection.ATTENTION) {
                         items(group.sessions, key = { "a-${group.host.id}-${it.id}" }) { session ->
-                            AttentionCard(group.host, session) { onOpen(group.host, session) }
+                            Box(Modifier.padding(top = listGap)) {
+                                AttentionCard(group.host, session) { onOpen(group.host, session) }
+                            }
                         }
                     } else {
-                        item(key = "row-${group.kind}-${group.host.id}") {
-                            Column(Modifier.fillMaxWidth().ensoCard().padding(horizontal = 14.dp)) {
-                                group.sessions.forEachIndexed { index, session ->
-                                    SessionRow(group.host, session) { onOpen(group.host, session) }
-                                    if (index < group.sessions.size - 1) {
-                                        Box(Modifier.fillMaxWidth().height(1.dp).background(Enso.colors.line))
-                                    }
+                        itemsIndexed(
+                            group.sessions,
+                            key = { _, session -> "row-${group.kind}-${group.host.id}-${session.id}" },
+                            contentType = { _, _ -> "session-row" },
+                        ) { index, session ->
+                            val first = index == 0
+                            val last = index == group.sessions.lastIndex
+                            Column(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = if (first) listGap else 0.dp)
+                                    .groupCardRow(first = first, last = last)
+                                    .padding(horizontal = 14.dp),
+                            ) {
+                                SessionRow(group.host, session) { onOpen(group.host, session) }
+                                if (!last) {
+                                    Box(Modifier.fillMaxWidth().height(1.dp).background(Enso.colors.line))
                                 }
                             }
                         }
@@ -234,6 +256,35 @@ internal fun InboxScreen(
                 color = Enso.colors.pillInk,
                 modifier = Modifier.padding(start = 6.dp),
             )
+        }
+    }
+}
+
+/** 连续卡片的局部：首尾保留圆角，中间行只画左右边。 */
+@Composable
+private fun Modifier.groupCardRow(first: Boolean, last: Boolean): Modifier {
+    if (first && last) return ensoCard()
+    val card = Enso.cardRadius
+    val shape = card.copy(
+        topStart = if (first) card.topStart else ZeroCornerSize,
+        topEnd = if (first) card.topEnd else ZeroCornerSize,
+        bottomStart = if (last) card.bottomStart else ZeroCornerSize,
+        bottomEnd = if (last) card.bottomEnd else ZeroCornerSize,
+    )
+    val line = Enso.colors.line
+    return clip(shape).background(Enso.colors.card).drawWithCache {
+        val corner = card.topStart.toPx(size, this)
+        val width = ceil(1.dp.toPx())
+        val inset = width / 2f
+        // 把不属于本行的端部拉到裁剪范围之外，保留纵向连续描边。
+        val top = if (first) 0f else -corner
+        val bottom = if (last) size.height else size.height + corner
+        val rectSize = Size((size.width - width).coerceAtLeast(0f), bottom - top - width)
+        val rectRadius = CornerRadius((corner - inset).coerceAtLeast(0f))
+        val stroke = Stroke(width)
+        onDrawWithContent {
+            drawContent()
+            drawRoundRect(line, Offset(inset, top + inset), rectSize, rectRadius, style = stroke)
         }
     }
 }

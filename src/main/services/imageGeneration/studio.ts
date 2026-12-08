@@ -28,6 +28,7 @@ import {
 } from '@shared/imageProvider';
 import { sniffImageMime } from '@shared/imageSniff';
 import {
+  IMAGE_STUDIO_MAX_IMAGE_BYTES,
   type ImageStudioOptions,
   type ImageStudioResult,
   type ImageStudioSession,
@@ -66,7 +67,7 @@ import { generateImage, type ImageProviderConfig } from './service';
 const SESSION_FILE = 'session.json';
 const MAX_SESSION_BYTES = 1024 * 1024;
 const RUNNING_TURN_RESERVE_BYTES = 2048;
-const MAX_IMAGE_BYTES = 32 * 1024 * 1024;
+const INVALID_REFERENCE = '无法导入这张图片，只支持 32 MiB 以内的 png / jpeg / webp / gif。';
 const MAX_ERROR_CHARS = 300;
 const FILE_MODE = 0o600;
 const DIRECTORY_MODE = 0o700;
@@ -255,17 +256,42 @@ export class ImageStudioService {
     if (sourceFile === null) return ok(null);
     if (typeof sourceFile !== 'string' || !path.isAbsolute(sourceFile) || sourceFile.length > 4096)
       return fail('参考图路径无效。');
+    return this.saveReference(sessionId, () =>
+      readFileBounded(realpathSync(sourceFile), IMAGE_STUDIO_MAX_IMAGE_BYTES)
+    );
+  }
+
+  async importPastedReference(
+    rawSessionId: unknown,
+    rawBytes: unknown
+  ): Promise<ImageStudioResult<GeneratedImage>> {
+    const sessionId = parseImageStudioSessionId(rawSessionId);
+    if (!sessionId) return fail('会话 id 无效。');
+    if (
+      !(rawBytes instanceof Uint8Array) ||
+      rawBytes.byteLength === 0 ||
+      rawBytes.byteLength > IMAGE_STUDIO_MAX_IMAGE_BYTES
+    )
+      return fail(INVALID_REFERENCE);
+    const bytes = Buffer.from(rawBytes);
+    return this.saveReference(sessionId, () => bytes);
+  }
+
+  private async saveReference(
+    sessionId: string,
+    readBytes: () => Buffer
+  ): Promise<ImageStudioResult<GeneratedImage>> {
     const session = await this.readRepaired(sessionId);
     if (!session.ok) return session;
-    const dir = await this.resolveSessionDir(sessionId, true).catch(() => null);
+    const dir = await this.resolveSessionDir(sessionId, false).catch(() => null);
     if (!dir) return fail('会话不存在。');
     const imageId = parseImageStudioSessionId(this.nextId());
     if (!imageId) return fail('无法导入参考图。');
     let mimeType: string;
     try {
-      mimeType = copyReferenceImage(dir, imageId, sourceFile);
+      mimeType = writeReferenceImage(dir, imageId, readBytes());
     } catch {
-      return fail('无法导入这张图片，只支持 32 MiB 以内的 png / jpeg / webp / gif。');
+      return fail(INVALID_REFERENCE);
     }
     const reference: GeneratedImage = {
       id: imageId,
@@ -775,17 +801,8 @@ function readFileBounded(file: string, maxBytes: number): Buffer {
   }
 }
 
-/**
- * 把用户在原生对话框里选中的图片复制到本会话产物目录，返回嗅探出的 mime。
- * 先按魔数确认是 png/jpeg/webp/gif，再按 32 MiB 上限整份复制；只写 UUID 目标名。
- */
-function copyReferenceImage(dir: string, imageId: string, sourceFile: string): string {
-  const canonical = realpathSync(sourceFile);
-  const sourceInfo = lstatSync(canonical);
-  if (!sourceInfo.isFile() || sourceInfo.size > MAX_IMAGE_BYTES) {
-    throw new Error('reference is not a readable image file');
-  }
-  const bytes = readFileBounded(canonical, MAX_IMAGE_BYTES);
+/** 选图与粘贴共用相同的魔数校验和排他 UUID 写入。 */
+function writeReferenceImage(dir: string, imageId: string, bytes: Buffer): string {
   const mimeType = sniffImageMime(bytes);
   if (!mimeType || !MIME_EXTENSIONS[mimeType]) throw new Error('unsupported reference image');
   const outputDir = ensureOutputDir(dir);
@@ -858,7 +875,7 @@ function readRecordedImage(dir: string, record: GeneratedImage): Buffer {
   if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) {
     throw new Error('image is outside the session output dir');
   }
-  const bytes = readFileBounded(canonical, MAX_IMAGE_BYTES);
+  const bytes = readFileBounded(canonical, IMAGE_STUDIO_MAX_IMAGE_BYTES);
   if (sniffImageMime(bytes) !== record.mimeType) throw new Error('image magic mismatch');
   return bytes;
 }

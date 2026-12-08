@@ -17,6 +17,7 @@ export const IPC_CHANNELS = {
   IMAGE_STUDIO_GENERATE: 'image-studio:generate',
   IMAGE_STUDIO_CANCEL: 'image-studio:cancel',
   IMAGE_STUDIO_IMPORT_REFERENCE: 'image-studio:import-reference',
+  IMAGE_STUDIO_IMPORT_PASTED_REFERENCE: 'image-studio:import-pasted-reference',
   IMAGE_STUDIO_IMAGE: 'image-studio:image',
   IMAGE_STUDIO_REMOVE: 'image-studio:remove',
   IMAGE_STUDIO_CHANGED: 'image-studio:changed',

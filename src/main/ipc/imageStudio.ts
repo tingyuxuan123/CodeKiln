@@ -20,7 +20,7 @@ export interface ImageStudioSender {
  * 边界：
  * - 只信主窗口 top-frame + 精确 index URL；设置窗口、子 frame 一律 Forbidden。
  * - 入参保持 `unknown`，由服务用共享 parser 收窄；渲染层永远不传磁盘路径。
- * - 参考图路径只来自 Main 自己的原生选图对话框。
+ * - 参考图路径只来自 Main 的原生选图框；粘贴只接收图片字节，不读取系统剪贴板。
  * - 异常不跨 IPC 边界抛出，统一结构化 `{ ok: false, error }`。
  */
 export function createImageStudioHandlers<E extends ImageStudioSender>(deps: {
@@ -87,6 +87,10 @@ export function createImageStudioHandlers<E extends ImageStudioSender>(deps: {
         )
         .catch(failed);
     },
+    importPastedReference: (event: E, ...args: unknown[]) =>
+      guard(event, 2, args, ([sessionId, bytes]) =>
+        deps.service().importPastedReference(sessionId, bytes)
+      ),
   };
 }
 
@@ -134,6 +138,7 @@ export function registerImageStudioHandlers(): void {
   ipcMain.handle(IPC_CHANNELS.IMAGE_STUDIO_GENERATE, handlers.generate);
   ipcMain.handle(IPC_CHANNELS.IMAGE_STUDIO_CANCEL, handlers.cancel);
   ipcMain.handle(IPC_CHANNELS.IMAGE_STUDIO_IMPORT_REFERENCE, handlers.importReference);
+  ipcMain.handle(IPC_CHANNELS.IMAGE_STUDIO_IMPORT_PASTED_REFERENCE, handlers.importPastedReference);
   ipcMain.handle(IPC_CHANNELS.IMAGE_STUDIO_IMAGE, handlers.image);
   ipcMain.handle(IPC_CHANNELS.IMAGE_STUDIO_REMOVE, handlers.remove);
 }

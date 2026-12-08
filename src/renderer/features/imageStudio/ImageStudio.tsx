@@ -1,6 +1,7 @@
 import { IMAGE_PROMPT_MAX } from '@shared/imageGeneration';
 import {
   DEFAULT_IMAGE_STUDIO_OPTIONS,
+  IMAGE_STUDIO_MAX_IMAGE_BYTES,
   type ImageStudioOptions,
   studioTurnImages,
 } from '@shared/imageStudio';
@@ -39,6 +40,7 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Popover, PopoverPopup, PopoverTrigger } from '@/components/ui/popover';
+import { addToast } from '@/components/ui/toast';
 import { useI18n } from '@/i18n';
 import { effectiveKeybindings, eventToBinding, formatBinding } from '@/lib/keybindings';
 import { cn } from '@/lib/utils';
@@ -122,6 +124,7 @@ export function ImageStudio({
   const model = models.includes(options.model) ? options.model : (models[0] ?? '');
   const effectiveOptions = useMemo(() => ({ ...options, model }), [options, model]);
   const running = pending || !!session?.turns.some((turn) => turn.status === 'running');
+  const canAttach = !!view?.config.imageToImage && !running && !submitting;
   const ready = !!view?.hasApiKey && !!model;
   const keybindings = useSettingsStore((s) => s.keybindings);
   const bindings = effectiveKeybindings(keybindings);
@@ -179,17 +182,21 @@ export function ImageStudio({
       setSubmitting(false);
     }
   };
-  const attach = async () => {
-    if (!view?.config.imageToImage || running || submitting) return;
+  const attach = async (pasted?: File) => {
+    if (!canAttach) return;
+    if (pasted && (pasted.size === 0 || pasted.size > IMAGE_STUDIO_MAX_IMAGE_BYTES)) {
+      addToast({ type: 'error', title: t('Paste a PNG, JPEG, WebP or GIF up to 32 MiB.') });
+      return;
+    }
     setSubmitting(true);
     try {
       const id = activeId ?? (await actions.newSession());
       if (id) {
         if (!activeId) {
-          actions.setDraft(id, draft);
+          actions.setDraft(id, useImageStudioStore.getState().drafts[''] ?? '');
           actions.setDraft('', '');
         }
-        await actions.importReference(id);
+        await actions.importReference(id, pasted);
       }
     } finally {
       setSubmitting(false);
@@ -546,9 +553,22 @@ export function ImageStudio({
                 <textarea
                   ref={input}
                   aria-label={t('Image prompt')}
-                  placeholder={t('Describe your image, or add a reference image…')}
+                  placeholder={t(
+                    view?.config.imageToImage
+                      ? 'Describe your image, or paste a reference image…'
+                      : 'Describe your image…'
+                  )}
                   value={draft}
                   onChange={(event) => actions.setDraft(activeId ?? '', event.target.value)}
+                  onPaste={(event) => {
+                    if (!canAttach) return;
+                    const file = Array.from(event.clipboardData.files).find((item) =>
+                      item.type.startsWith('image/')
+                    );
+                    if (!file) return;
+                    event.preventDefault();
+                    void attach(file);
+                  }}
                   maxLength={IMAGE_PROMPT_MAX}
                   rows={2}
                   className="block max-h-40 min-h-14 w-full resize-none bg-transparent px-1 text-sm leading-relaxed outline-none placeholder:text-muted-foreground"
@@ -569,7 +589,7 @@ export function ImageStudio({
                     aria-label={t('Add reference image')}
                     title={t('Add reference image')}
                     className={cn(iconButton, 'size-7')}
-                    disabled={!view?.config.imageToImage || running || submitting}
+                    disabled={!canAttach}
                     onClick={() => void attach()}
                   >
                     <Paperclip className="size-4" />
