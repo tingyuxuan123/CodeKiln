@@ -1,5 +1,5 @@
 ---
-description: "浏览器工具的内置 Electron BrowserHost、browserTarget 回执及旧 external 历史；外置 Native Messaging 退役与打包升级清理（macOS/Linux 清单、Windows HKCU）。"
+description: "内置 Electron BrowserHost 的 DOM 就绪与动作回执边界、browserTarget 与旧 external 历史；Native Messaging 退役及打包升级清理（macOS/Linux 清单、Windows HKCU）。"
 kind: architecture
 code:
   paths:
@@ -10,6 +10,7 @@ code:
     - src/main/services/browserHost.ts
     - src/main/services/retiredBrowserRegistration.ts
     - src/shared/browser/actionReceipt.ts
+    - src/shared/browser/readingScripts.ts
     - src/shared/browser/target.ts
     - src/shared/browser/targetReceipt.ts
     - src/renderer/stores/sessions/browserPresentation.ts
@@ -19,6 +20,7 @@ code:
 # 浏览器工具：内置执行、回执与 Native Messaging 退役
 
 - **内置执行不依赖外置连接。** Main 将 Agent 的 `browser_*` 调用交给内置 Electron `BrowserHost`。旧 Native Messaging 的目标切换、外置桥和随包宿主及扩展均已退役；不保留外置分派或回退，内置执行也不等待升级清理。
+- **DOM 已就绪的动作不应等慢子资源。** Electron 的 `WebContents.executeJavaScript` 在 DOM 就绪后仍可能等到 `did-stop-loading`；仅回执观察、空壳短等和点填准备的固定脚本可用已就绪的当前 `WebFrameMain` 绕过等待。新主文档导航开始和提交均撤销就绪标记，不放宽代次、ref 或审批校验。首屏判定不把脚本原文或隐藏资源算作可见内容。
 - **回执证明落点，不证明成功。** Main 给结构化结果写入 `browserTarget: "builtin"`，包括仍可回传的 `browser_act` 中断进度。只要仍读取旧会话，`external` 就是只读历史值，不表示可选目标，也不能改写为 `builtin`。时间线不按默认值或模型描述给审批中或缺少合法回执的动作补标；只有组内每条回执的目标一致才给整组标注落点。
 - **升级只清理应用所有的残留。** 仅打包版 Main 在启动后后台尽力清理，开发版不动。只移除在当前用户范围内与旧 CodeKiln 身份或专用布局匹配的清单、暂存宿主和 endpoint 描述文件；Windows 仅注销指向旧清单位置的 HKCU 32 位视图默认值，不删整键。清理不跟随候选链接或 endpoint 所指对象，不卸载扩展、不动浏览器用户资料。支持的升级路径仍可能带来此类残留时，保留这项清理。
 - **注册表仿真不能替代实机升级。** 修改 Windows 清理规则时，用留有旧登记的安装验证打包版升级，检查实际用户注册表只移除了匹配的默认值，且原有浏览器资料未受影响。
