@@ -571,7 +571,7 @@ export function createBrowserTools(invoker: BrowserInvoker): ToolDefinition[] {
     define(
       'browser_screenshot',
       'screenshot',
-      'Capture viewport (default), element ref, clip rectangle, or fullPage. Choose only one crop mode. Returns an image and coordinate/dimension metadata; do not infer CSS positions from scaled image pixels.',
+      'Capture viewport (default), element ref, clip rectangle, or fullPage. Choose only one crop mode. Use ONLY for visual/layout inspection or canvas/image controls; do NOT screenshot after routine clicks, types, or navigations when the returned observation already shows controls and text. Returns an image and coordinate/dimension metadata; do not infer CSS positions from scaled image pixels.',
       {
         ref: string,
         fullPage: boolean,
@@ -639,7 +639,7 @@ export function createBrowserTools(invoker: BrowserInvoker): ToolDefinition[] {
     define(
       'browser_wait',
       'wait',
-      'Wait for text, an element ref, or URL. text/url use text with present/absent; element uses ref with visible/hidden. Bounded timeoutMs; cancellation stops waiting.',
+      'Wait for text, an element ref, or URL. text/url use text with present/absent; element uses ref with visible/hidden. Prefer a short timeoutMs (2000–5000ms) unless waiting for a known slow build/download; on timeout, inspect the returned current page controls instead of waiting blindly. Cancellation stops waiting.',
       {
         kind: choice('text', 'element', 'url'),
         text: string,
@@ -658,7 +658,7 @@ export function createBrowserTools(invoker: BrowserInvoker): ToolDefinition[] {
     define(
       'browser_device',
       'device',
-      `Set device layout on a tab using preset profileId (${DEVICE_PROFILE_IDS.join(', ')}, or responsive for the current layout), or custom width/height, DPR, mobile/touch, orientation and preview scale. enabled=false resets desktop. Preview scale does not change logical viewport.`,
+      `Set device layout on a tab (or create a tab with this layout before browser_navigate) using preset profileId (${DEVICE_PROFILE_IDS.join(', ')}, or responsive for the current layout), or custom width/height, DPR, mobile/touch, orientation and preview scale. enabled=false resets desktop. Preview scale does not change logical viewport. When a page is loaded, returns updated viewport controls with usable refs directly; do not follow with a redundant browser_read or browser_screenshot.`,
       {
         device: object(
           {

@@ -39,6 +39,7 @@ vi.mock('electron', () => ({
         setWindowOpenHandler() {},
         getURL: () => contents.url,
         getTitle: () => 'Login',
+        getUserAgent: () => 'MockAgent/1.0',
         isLoading: () => false,
         isDestroyed: () => false,
         navigationHistory: {
@@ -52,13 +53,23 @@ vi.mock('electron', () => ({
         },
         sendInputEvent: vi.fn(),
         insertText: vi.fn(async () => {}),
-        debugger: { isAttached: () => false },
+        debugger: {
+          isAttached: () => false,
+          attach() {},
+          on() {},
+          sendCommand: vi.fn(async (method: string) =>
+            method === 'Page.captureScreenshot' ? { data: 'img' } : {}
+          ),
+        },
       };
       mock.contents.push(contents);
       this.webContents = contents;
     }
     setBackgroundColor() {}
     setBounds() {}
+    getBounds() {
+      return { x: 0, y: 0, width: 400, height: 800 };
+    }
     setVisible() {}
   },
 }));
@@ -246,3 +257,362 @@ it.each(['cancel', 'budget'] as const)(
     }
   }
 );
+
+it('同 tab 跨文档导航后重置增量基线：返回最多 40 个新控件而非 15 个，且不报旧页 Gone', async () => {
+  const { host, contents } = await open();
+  let page = 1;
+  contents.loadURL = async (url: string) => {
+    contents.url = url;
+    page = 2;
+    contents.emit('did-navigate');
+  };
+  mock.exec = async (script) => {
+    const id = /const snapshotId = "([^"]+)"/.exec(script)?.[1] ?? 'x';
+    if (page === 1) {
+      return {
+        text: 'Page 1',
+        entries: Array.from({ length: 5 }, (_, i) => ({
+          ref: `e${id}_${i + 1}`,
+          role: 'button',
+          name: `Old ${i + 1}`,
+          kind: 'click',
+          depth: 0,
+        })),
+        diagnostics: [],
+        truncated: false,
+      };
+    }
+    return {
+      text: 'Page 2',
+      entries: Array.from({ length: 35 }, (_, i) => ({
+        ref: `e${id}_${i + 1}`,
+        role: 'button',
+        name: `New ${i + 1}`,
+        kind: 'click',
+        depth: 0,
+      })),
+      diagnostics: [],
+      truncated: false,
+    };
+  };
+  await host.invoke('conv', 'read_elements', {});
+  const navigated = (await host.invoke('conv', 'navigate', {
+    url: 'https://example.com/page2',
+  })) as { observation: string };
+  expect(navigated.observation).toContain('New 35');
+  expect(navigated.observation).not.toContain('Gone:');
+});
+
+it('短 ref 生成（无 36 位 UUID 膨胀）且空输入框 / 已选区输入框跳过 Meta+A 与 Backspace', async () => {
+  const { host, contents } = await open();
+  let preparedPayload: Record<string, unknown> = { x: 10, y: 10, value: '', selected: false };
+  let retainedRef = '';
+  mock.exec = async (script) => {
+    if (script.includes('const snapshotId =')) {
+      const id = /const snapshotId = "([^"]+)"/.exec(script)?.[1] ?? 'x';
+      const ref = retainedRef || `e${id}_1`;
+      return {
+        text: '',
+        entries: [{ ref, role: 'textbox', name: 'Email', kind: 'fill', depth: 0 }],
+        diagnostics: [],
+        truncated: false,
+      };
+    }
+    return preparedPayload;
+  };
+  const read = (await host.invoke('conv', 'read_elements', {})) as { entries: { ref: string }[] };
+  const ref = read.entries[0].ref;
+  retainedRef = ref;
+  expect(ref.length).toBeLessThanOrEqual(16);
+
+  // 空输入框：直接 insertText，不发 Meta+A / Backspace
+  await host.invoke('conv', 'type', { ref, text: 'a@b.com' });
+  expect(contents.sendInputEvent).not.toHaveBeenCalled();
+  expect(contents.insertText).toHaveBeenCalledWith('a@b.com');
+
+  // 非空但页内已全选：同样跳过 Meta+A / Backspace，直接 insertText 覆盖
+  contents.insertText.mockClear();
+  preparedPayload = { x: 10, y: 10, value: 'old', selected: true };
+  await host.invoke('conv', 'type', { ref, text: 'new@b.com' });
+  expect(contents.sendInputEvent).not.toHaveBeenCalled();
+  expect(contents.insertText).toHaveBeenCalledWith('new@b.com');
+
+  // 目标文本为空字符串时仍需清空，走 Backspace
+  contents.insertText.mockClear();
+  await host.invoke('conv', 'type', { ref, text: '' });
+  expect(contents.sendInputEvent).toHaveBeenCalled();
+});
+
+it('连续 ref 填表合批不在步间反复跑 settle 脚本，且最终观察合并为单次脚本执行', async () => {
+  const { host } = await open();
+  const scripts: string[] = [];
+  mock.exec = async (script) => {
+    scripts.push(script);
+    if (script.includes('const snapshotId =')) {
+      const id = /const snapshotId = "([^"]+)"/.exec(script)?.[1] ?? 'x';
+      return {
+        text: '',
+        entries: [
+          { ref: `e${id}_1`, role: 'textbox', name: 'User', kind: 'fill', depth: 0 },
+          { ref: `e${id}_2`, role: 'textbox', name: 'Pass', kind: 'fill', depth: 0 },
+        ],
+        diagnostics: [],
+        truncated: false,
+      };
+    }
+    return { x: 10, y: 10, value: '', selected: false };
+  };
+  const read = (await host.invoke('conv', 'read_elements', {})) as { entries: { ref: string }[] };
+  scripts.length = 0;
+
+  await host.invoke('conv', 'act', {
+    steps: [
+      { action: 'fill', ref: read.entries[0].ref, text: 'alice' },
+      { action: 'fill', ref: read.entries[1].ref, text: 'secret' },
+    ],
+  });
+
+  // 2 次 pagePrepareInputScript + 1 次合并的 observeAction（含 settle + read），共 3 次
+  expect(scripts).toHaveLength(3);
+  expect(scripts[2]).toContain('MutationObserver');
+  expect(scripts[2]).toContain('const snapshotId =');
+});
+
+it('导航在 dom-ready 后若子资源阻塞 onload，短宽限后快速放行而不卡死 30s', async () => {
+  vi.useFakeTimers();
+  try {
+    const { host, contents } = await open();
+    const started = Promise.withResolvers<void>();
+    let resolveLoad!: () => void;
+    contents.loadURL = () => {
+      started.resolve();
+      return new Promise<void>((resolve) => {
+        resolveLoad = resolve;
+      });
+    };
+    mock.exec = async () => ({ text: 'Loaded', entries: [], diagnostics: [], truncated: false });
+
+    const nav = host.invoke('conv', 'navigate', { url: 'https://example.com/heavy' });
+    await started.promise;
+    contents.url = 'https://example.com/heavy';
+    contents.emit('dom-ready');
+    await vi.advanceTimersByTimeAsync(1500);
+    await expect(nav).resolves.toMatchObject({ url: 'https://example.com/heavy' });
+    resolveLoad();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('可见未遮挡 tab 常规截图走 fromSurface + jpeg 不闪屏，隐藏 tab 仍走 captureBeyondViewport', async () => {
+  const { host, contents } = await open();
+  contents.emit('dom-ready');
+  host.setViewport('tab-a', 'conv', { x: 0, y: 0, width: 400, height: 800 }, false);
+  contents.debugger.sendCommand.mockClear();
+
+  const visibleShot = (await host.invoke('conv', 'screenshot', { tabId: 'tab-a' })) as {
+    mimeType: string;
+  };
+  expect(visibleShot.mimeType).toBe('image/jpeg');
+  expect(contents.debugger.sendCommand).toHaveBeenCalledWith(
+    'Page.captureScreenshot',
+    expect.objectContaining({
+      format: 'jpeg',
+      captureBeyondViewport: false,
+      fromSurface: true,
+    })
+  );
+
+  // 隐藏后自动改走 captureBeyondViewport: true
+  host.setViewport('tab-a', 'conv', null);
+  contents.debugger.sendCommand.mockClear();
+  await host.invoke('conv', 'screenshot', { tabId: 'tab-a' });
+  expect(contents.debugger.sendCommand).toHaveBeenCalledWith(
+    'Page.captureScreenshot',
+    expect.objectContaining({
+      format: 'jpeg',
+      captureBeyondViewport: true,
+    })
+  );
+});
+
+it('SPA 导航首扫空白时自动等待首屏挂载并重扫，直接返回挂载后的控件', async () => {
+  const { host } = await open();
+  let mounted = false;
+  mock.exec = async (script) => {
+    if (script.includes('__ensoWaitContent')) {
+      mounted = true;
+      return true;
+    }
+    if (script.includes('const snapshotId =')) {
+      const id = /const snapshotId = "([^"]+)"/.exec(script)?.[1] ?? 'x';
+      return mounted
+        ? {
+            text: '欢迎登录',
+            entries: [
+              { ref: `e${id}_1`, role: 'button', name: '账号密码登录', kind: 'click', depth: 0 },
+            ],
+            diagnostics: [],
+            truncated: false,
+          }
+        : { text: '', entries: [], diagnostics: [], truncated: false };
+    }
+    return 'ok';
+  };
+  const navigated = (await host.invoke('conv', 'navigate', {
+    url: 'http://localhost:5173/',
+  })) as { observation: string };
+  expect(mounted).toBe(true);
+  expect(navigated.observation).toContain('账号密码登录');
+});
+
+it('browser_device 切换设备后直接返回新视口的页面反馈和可用引用', async () => {
+  const { host, contents } = await open();
+  contents.emit('dom-ready');
+  mock.exec = async (script) => {
+    const id = /const snapshotId = "([^"]+)"/.exec(script)?.[1] ?? 'x';
+    return {
+      text: '移动端登录',
+      entries: [{ ref: `e${id}_1`, role: 'button', name: '立即登录', kind: 'click', depth: 0 }],
+      diagnostics: [],
+      truncated: false,
+    };
+  };
+  const result = (await host.invoke('conv', 'device', {
+    tabId: 'tab-a',
+    device: { enabled: true, profileId: 'iphone-14-pro' },
+  })) as { observation: string; device: { enabled: boolean } };
+  expect(result.device.enabled).toBe(true);
+  expect(result.observation).toContain('立即登录');
+  expect(result.observation).not.toContain('Gone:');
+});
+
+it('browser_act 常规控件未命中 target 时，自动通过页内可见文本叶子兜底命中并点击', async () => {
+  const { host, contents } = await open();
+  mock.exec = async (script) => {
+    if (script.includes('const snapshotId =')) {
+      return { text: '用户协议 同意', entries: [], diagnostics: [], truncated: false };
+    }
+    if (script.includes('__ensoFallbackTarget')) {
+      return { ref: 'efb_1' };
+    }
+    return { x: 50, y: 60 };
+  };
+  const result = (await host.invoke('conv', 'act', {
+    steps: [{ action: 'click', target: '同意' }],
+  })) as { completed: number };
+  expect(result.completed).toBe(1);
+  expect(contents.sendInputEvent).toHaveBeenCalledWith(
+    expect.objectContaining({ type: 'mouseDown', x: 50, y: 60 })
+  );
+});
+
+it('尚未打开页面时调用 browser_device 自动建 tab 保存设备配置，后续 navigate 直接沿用', async () => {
+  const host = new BrowserHost();
+  const state = (await host.invoke('conv-fresh', 'device', {
+    device: { enabled: true, profileId: 'iphone-14-pro' },
+  })) as { tabId: string; device: { enabled: boolean; profileId?: string } };
+  expect(state.tabId).toBeTruthy();
+  expect(state.device.enabled).toBe(true);
+  expect(state.device.profileId).toBe('iphone-14-pro');
+
+  mock.exec = async () => ({ text: 'Login', entries: [], diagnostics: [], truncated: false });
+  const nav = (await host.invoke('conv-fresh', 'navigate', { url: 'http://localhost:5173/' })) as {
+    tabId: string;
+  };
+  expect(nav.tabId).toBe(state.tabId);
+  expect(host.state(state.tabId).device?.enabled).toBe(true);
+});
+
+it('页面已出现可见弹窗变化时，后台挂起请求不误报「仍在加载请 browser_wait」警告', async () => {
+  vi.useFakeTimers();
+  try {
+    const { host, contents } = await open();
+    let dbgMessage: ((event: unknown, method: string, params: unknown) => void) | undefined;
+    contents.debugger.on = (name: string, fn: any) => {
+      if (name === 'message') dbgMessage = fn;
+    };
+    contents.emit('dom-ready');
+    let clicked = false;
+    mock.exec = async (script) => {
+      if (script.includes('const snapshotId =')) {
+        const id = /const snapshotId = "([^"]+)"/.exec(script)?.[1] ?? 'x';
+        return clicked
+          ? {
+              text: '设置登录密码',
+              entries: [
+                { ref: `e${id}_1`, role: 'button', name: '暂时跳过', kind: 'click', depth: 0 },
+              ],
+              diagnostics: [],
+              truncated: false,
+            }
+          : {
+              text: '登录',
+              entries: [
+                { ref: `e${id}_1`, role: 'button', name: '立即登录', kind: 'click', depth: 0 },
+              ],
+              diagnostics: [],
+              truncated: false,
+            };
+      }
+      return { x: 20, y: 30 };
+    };
+    const origSend = contents.sendInputEvent;
+    contents.sendInputEvent = vi.fn((input: any) => {
+      origSend(input);
+      if (input.type === 'mouseUp') {
+        clicked = true;
+        // 模拟点击登录后存在一个未结束的后台 Fetch 请求
+        dbgMessage?.({}, 'Network.requestWillBeSent', { requestId: 'bg-1', type: 'Fetch' });
+      }
+    });
+
+    const read = (await host.invoke('conv', 'read_elements', {})) as { entries: { ref: string }[] };
+    const promise = host.invoke('conv', 'click', { ref: read.entries[0].ref }) as Promise<{
+      observation: string;
+      notice?: string;
+    }>;
+    await vi.advanceTimersByTimeAsync(1500);
+    const res = await promise;
+    expect(res.observation).toContain('暂时跳过');
+    expect(res.notice).toBeUndefined();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('browser_wait 超时时附带当前页面可见控件与可用 ref，不必再额外读取页面', async () => {
+  vi.useFakeTimers();
+  try {
+    const { host } = await open();
+    mock.exec = async (script) => {
+      if (script.includes('const snapshotId =')) {
+        const id = /const snapshotId = "([^"]+)"/.exec(script)?.[1] ?? 'x';
+        return {
+          text: '设置登录密码',
+          entries: [{ ref: `e${id}_1`, role: 'button', name: '暂时跳过', kind: 'click', depth: 0 }],
+          diagnostics: [],
+          truncated: false,
+        };
+      }
+      return false;
+    };
+    const waiting = host
+      .invoke('conv', 'wait', { kind: 'text', text: '首页', timeoutMs: 300 })
+      .catch((error: unknown) => error);
+    await vi.advanceTimersByTimeAsync(500);
+    const err = (await waiting) as Error;
+    expect(err).toBeInstanceOf(Error);
+    expect(err.message).toContain('timed out');
+    expect(err.message).toContain('设置登录密码');
+    expect(err.message).toContain('暂时跳过');
+    const refMatch = /\[ref=(e[^\]]+)\]/.exec(err.message);
+    expect(refMatch).toBeTruthy();
+    // 超时附带的 ref 可直接用于后续点击
+    vi.useRealTimers();
+    mock.exec = async () => ({ x: 10, y: 20 });
+    await expect(host.invoke('conv', 'click', { ref: refMatch![1] })).resolves.toBeDefined();
+  } finally {
+    vi.useRealTimers();
+  }
+});

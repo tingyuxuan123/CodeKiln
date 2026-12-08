@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { BrowserActInterruption } from '@shared/browser/actionReceipt';
@@ -75,7 +75,9 @@ import {
 } from '@shared/browser/reading';
 import {
   PAGE_ACTION_SETTLE_SCRIPT,
+  PAGE_WAIT_CONTENT_SCRIPT,
   pageActionObservationScript,
+  pageFindFallbackTargetScript,
   pageReadScript,
 } from '@shared/browser/readingScripts';
 import {
@@ -136,6 +138,10 @@ import { BrowserHistoryStore } from './browserHistory';
 
 const PARTITION_SUFFIX = '-browser';
 const NAVIGATE_TIMEOUT_MS = 30_000;
+const NAVIGATE_FINISH_GRACE_MS = 1_000;
+const ACTION_NETWORK_SETTLE_MS = 1_000;
+const ACTION_NETWORK_POLL_MS = 50;
+const ACTION_TARGET_POLL_MS = 50;
 const ABORT_GRACE_MS = 2_000;
 const MAX_HEADLESS_TABS = 4;
 /** 会话不在看的 Browser 进程，闲置这么久就卸掉（URL 仍落盘） */
@@ -212,22 +218,25 @@ export type PageScreenshotClip = {
   scale: number;
 };
 
-/** CDP `Page.captureScreenshot` 入参。冻帧必须拍当前合成视口，否则 fixed 顶栏会丢。 */
+/** CDP `Page.captureScreenshot` 入参。冻帧与可见常规截图拍当前合成视口，避免离屏重排闪屏与 fixed 顶栏丢失。 */
 export function pageScreenshotCdpParams(
   clip?: PageScreenshotClip,
-  opts?: { captureBeyondViewport?: boolean }
+  opts?: { captureBeyondViewport?: boolean; format?: 'png' | 'jpeg'; quality?: number }
 ): {
-  format: 'png';
+  format: 'png' | 'jpeg';
+  quality?: number;
   captureBeyondViewport: boolean;
   fromSurface?: true;
   clip?: PageScreenshotClip;
 } {
+  const format = opts?.format ?? 'png';
+  const quality = format === 'jpeg' ? { quality: opts?.quality ?? 75 } : {};
   if (opts?.captureBeyondViewport === false) {
     return clip
-      ? { format: 'png', captureBeyondViewport: false, fromSurface: true, clip }
-      : { format: 'png', captureBeyondViewport: false, fromSurface: true };
+      ? { format, ...quality, captureBeyondViewport: false, fromSurface: true, clip }
+      : { format, ...quality, captureBeyondViewport: false, fromSurface: true };
   }
-  return { format: 'png', captureBeyondViewport: true, clip };
+  return { format, ...quality, captureBeyondViewport: true, clip };
 }
 
 /** 隐藏 tab 仍要有 layout 尺寸，并假装 focused，避免后台 rAF / 动画被掐。 */
@@ -327,6 +336,10 @@ interface Tab {
   device: BrowserDevice;
   /** 人工操作 / 导航后的页面代际，仅用于拒绝迟到快照，不是控制权。 */
   generation: number;
+  /** 仅主文档级导航（did-navigate）自增，用于重置跨页增量基线。 */
+  navigationSeq: number;
+  /** loadTabUrl 期间由统一 dom-ready 监听回调，避免重复挂卸事件。 */
+  onDomReady?: () => void;
   snapshotScope: string;
   snapshotSeq: number;
   restoring?: Promise<void>;
@@ -374,6 +387,7 @@ const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 const USER_INPUT = new Set(['mouseDown', 'rawKeyDown', 'keyDown']);
 const ACTION_FEEDBACK_OPS: ReadonlySet<BrowserHostOp> = new Set([
   'navigate',
+  'device',
   'click',
   'type',
   'fill',
@@ -386,6 +400,7 @@ const ACTION_FEEDBACK_OPS: ReadonlySet<BrowserHostOp> = new Set([
   'set_checked',
   'scroll_into_view',
 ]);
+const FALLBACK_TARGET_ROLES = new Set(['button', 'link', 'tab', 'menuitem', 'option', 'generic']);
 
 type BrowserActProgress = Pick<BrowserActInterruption, 'completed' | 'step'>;
 
@@ -1334,7 +1349,7 @@ export class BrowserHost {
         scale: 1,
       });
     }
-    return this.screenshot(tab);
+    return this.screenshot(tab, undefined, { format: 'png' });
   }
 
   getSession(): Session {
@@ -1456,7 +1471,7 @@ export class BrowserHost {
       // 导航可以直接加载目的地址；不先访问休眠前的网址，也不另建 ID。
       tab = this.restoreTab(tabId, !startsNavigation);
     }
-    if (!tab && startsNavigation && !tabId) tab = this.createTab(sessionId);
+    if (!tab && (startsNavigation || op === 'device') && !tabId) tab = this.createTab(sessionId);
     if (!tab) throw new Error('No browser tab is open. Call browser_navigate first.');
     const target = this.ownedTab(tab.id, sessionId);
     // 工具一旦选定 tab，后续不带 tabId 的调用都跟随它；UI 面板可见性不得改写这个指针
@@ -1612,12 +1627,18 @@ export class BrowserHost {
       return this.runOperation(sessionId, op, params, mustTab, navigateTab);
     const tab = mustTab();
     const before = tab.actionEntries;
+    const navSeq = tab.navigationSeq;
     await this.watchActivity(tab);
     const since = Date.now();
     const result = await this.runOperation(sessionId, op, params, mustTab, navigateTab);
+    if (op === 'device' && !tab.view.webContents.getURL()) return result;
+    const baseline =
+      op === 'navigate' || op === 'device' || tab.navigationSeq !== navSeq ? undefined : before;
     return {
       ...(isRecord(result) ? result : {}),
-      ...(await this.observeAction(tab, before, since)),
+      ...(await this.observeAction(tab, baseline, since, {
+        waitForContent: op === 'navigate' || navigation,
+      })),
     };
   }
 
@@ -1719,7 +1740,8 @@ export class BrowserHost {
       case 'screenshot':
         return this.screenshot(
           mustTab(),
-          isRecord(params) && typeof params.ref === 'string' ? params.ref : undefined
+          isRecord(params) && typeof params.ref === 'string' ? params.ref : undefined,
+          { format: 'jpeg' }
         );
       case 'cdp':
         return this.cdpCommand(
@@ -1762,9 +1784,12 @@ export class BrowserHost {
     for (const step of steps)
       if (step.action === 'navigate') this.allowUrl(step.url!, tab.ownerSessionId);
     const before = tab.actionEntries;
+    const startNavSeq = tab.navigationSeq;
+    let navigated = false;
     const revision = tab.manualRevision;
     await this.watchActivity(tab);
     const since = Date.now();
+    let lastStepStarted = since;
     const guard = tab.operationGuard;
     const controller = tab.active;
     const deadline = Date.now() + BROWSER_ACTION_BUDGET_MS;
@@ -1787,17 +1812,27 @@ export class BrowserHost {
       for (const step of steps) {
         progress.step = { ordinal: progress.completed + 1, delivery: 'not-dispatched' };
         const started = Date.now();
+        lastStepStarted = started;
         this.assertTabActive(tab);
         let ref = step.ref;
         if (step.target) {
-          const until = Math.min(deadline, Date.now() + 3000);
-          do {
-            const entries = await this.scanActionState(tab, false);
-            ref = findActionTarget(entries, step);
-            if (ref) break;
-            await sleep(100);
-            this.assertTabActive(tab);
-          } while (Date.now() < until);
+          if (progress.completed === 0 && tab.actionEntries?.length && tab.lastSnapshot) {
+            const cached = findActionTarget(tab.actionEntries, step);
+            if (cached && isKnownRef(tab.lastSnapshot, cached)) ref = cached;
+          }
+          if (!ref) {
+            const allowFallback =
+              !step.role || FALLBACK_TARGET_ROLES.has(step.role.trim().toLowerCase());
+            const until = Math.min(deadline, Date.now() + 3000);
+            do {
+              const entries = await this.scanActionState(tab, false);
+              ref = findActionTarget(entries, step);
+              if (!ref && allowFallback) ref = await this.findFallbackTarget(tab, step);
+              if (ref) break;
+              await sleep(ACTION_TARGET_POLL_MS);
+              this.assertTabActive(tab);
+            } while (Date.now() < until);
+          }
           if (!ref) throw new Error(`Target not found: ${step.target}`);
         }
         const p = { ...step, ...(ref ? { ref } : {}) };
@@ -1832,6 +1867,7 @@ export class BrowserHost {
             });
             break;
           case 'navigate':
+            navigated = true;
             await this.navigate(tab.ownerSessionId, step.url!, false, tab, onDispatch);
             break;
         }
@@ -1840,10 +1876,19 @@ export class BrowserHost {
         progress.step = null;
         // No full snapshot between known steps. Dynamic targets are resolved just-in-time.
         if (progress.completed < steps.length && step.action !== 'wait') {
-          await this.settleAction(tab, started);
+          const next = steps[progress.completed];
+          if (next && next.action !== 'wait' && !next.target && this.needsInterStepSettle(step)) {
+            await this.settleAction(tab, started);
+          }
         }
       }
-      return { completed: progress.completed, ...(await this.observeAction(tab, before, since)) };
+      const baseline = navigated || tab.navigationSeq !== startNavSeq ? undefined : before;
+      return {
+        completed: progress.completed,
+        ...(await this.observeAction(tab, baseline, lastStepStarted, {
+          waitForContent: navigated,
+        })),
+      };
     } catch (error) {
       const receipt = interruptedBrowserAct(progress, tab.id, error);
       try {
@@ -1899,24 +1944,74 @@ export class BrowserHost {
     tab.networkTracking = result !== undefined;
   }
 
-  private async settleAction(tab: Tab, since: number): Promise<number> {
-    const deadline = Date.now() + 2000;
-    await tab.view.webContents.executeJavaScript(PAGE_ACTION_SETTLE_SCRIPT, true);
-    this.assertTabActive(tab);
+  private needsInterStepSettle(step: BrowserAction): boolean {
+    if (step.action === 'type') return step.submit === true;
+    return !['fill', 'hover', 'scroll'].includes(step.action);
+  }
+
+  private async settleNetwork(tab: Tab, since: number, deadline: number): Promise<number> {
     while (tab.activity.pendingSince(since) && Date.now() < deadline) {
-      await sleep(100);
+      await sleep(Math.min(ACTION_NETWORK_POLL_MS, Math.max(1, deadline - Date.now())));
       this.assertTabActive(tab);
     }
     return tab.activity.pendingSince(since);
   }
 
-  private async observeAction(tab: Tab, before: SnapshotEntry[] | undefined, since: number) {
+  private async settleAction(tab: Tab, since: number): Promise<number> {
+    const deadline = Date.now() + ACTION_NETWORK_SETTLE_MS;
+    await tab.view.webContents.executeJavaScript(PAGE_ACTION_SETTLE_SCRIPT, true);
+    this.assertTabActive(tab);
+    return this.settleNetwork(tab, since, deadline);
+  }
+
+  private async findFallbackTarget(tab: Tab, step: BrowserAction): Promise<string | undefined> {
+    if (!step.target) return undefined;
+    const prefix = `${tab.snapshotScope}-${++tab.snapshotSeq}`;
+    const raw: unknown = await tab.view.webContents.executeJavaScript(
+      pageFindFallbackTargetScript({ target: step.target, nth: step.nth }, prefix),
+      true
+    );
+    this.assertTabActive(tab);
+    if (!isRecord(raw)) return undefined;
+    if (typeof raw.ambiguous === 'number' && raw.ambiguous > 1) {
+      throw new Error(
+        `Ambiguous target ${JSON.stringify(step.target)}: ${raw.ambiguous} matches; specify role or nth`
+      );
+    }
+    if (typeof raw.ref !== 'string' || !raw.ref) return undefined;
+    if (!tab.lastSnapshot) {
+      tab.lastSnapshot = { ...this.pageInfo(tab.view.webContents), refs: [raw.ref], text: '' };
+    } else if (!tab.lastSnapshot.refs.includes(raw.ref)) {
+      tab.lastSnapshot.refs = [...tab.lastSnapshot.refs, raw.ref];
+    }
+    return raw.ref;
+  }
+
+  private async observeAction(
+    tab: Tab,
+    before: SnapshotEntry[] | undefined,
+    since: number,
+    opts?: { waitForContent?: boolean }
+  ) {
     this.assertTabActive(tab);
     try {
       const previous = tab.lastSnapshot?.refs ?? [];
       const previousEntries = new Map((tab.actionEntries ?? []).map((entry) => [entry.ref, entry]));
-      const pending = await this.settleAction(tab, since);
-      const entries = await this.scanActionState(tab, false);
+      const deadline = Date.now() + ACTION_NETWORK_SETTLE_MS;
+      if (tab.activity.pendingSince(since)) {
+        await this.settleNetwork(tab, since, deadline);
+      }
+      let entries = await this.scanActionState(tab, true);
+      if (opts?.waitForContent && entries.length === 0) {
+        await tab.view.webContents.executeJavaScript(PAGE_WAIT_CONTENT_SCRIPT, true);
+        this.assertTabActive(tab);
+        entries = await this.scanActionState(tab, true);
+      }
+      let pending = tab.activity.pendingSince(since);
+      if (pending && Date.now() < deadline) {
+        pending = await this.settleNetwork(tab, since, deadline);
+        if (pending === 0) entries = await this.scanActionState(tab, false);
+      }
       const currentEntries = new Map(entries.map((entry) => [entry.ref, entry]));
       const changes = actionChanges(before, entries);
       // A truncated delta cannot silently authorize newly omitted refs.
@@ -1938,13 +2033,15 @@ export class BrowserHost {
         ...this.pageInfo(tab.view.webContents),
         tabId: tab.id,
         observation: changes.text,
-        ...(pending
+        ...(pending && changes.text === 'Nothing changed on screen.'
           ? {
               pendingRequests: pending,
               notice:
-                'The page is still loading; use browser_wait for a specific result. Do not repeat the action.',
+                'Background request still in flight; check the page or use a short browser_wait (3–5s) if expected content has not appeared. Do not repeat the action.',
             }
-          : {}),
+          : pending
+            ? { pendingRequests: pending }
+            : {}),
       };
     } catch (error) {
       this.assertTabActive(tab);
@@ -2066,12 +2163,35 @@ export class BrowserHost {
   }
 
   private async loadTabUrl(tab: Tab, url: string): Promise<void> {
-    await Promise.race([
-      tab.view.webContents.loadURL(url),
-      sleep(NAVIGATE_TIMEOUT_MS).then(() => {
-        throw new Error(`Navigation to ${url} timed out`);
-      }),
-    ]);
+    const contents = tab.view.webContents;
+    let settled = false;
+    let graceTimer: ReturnType<typeof setTimeout> | undefined;
+    let timeoutTimer: ReturnType<typeof setTimeout> | undefined;
+    const { promise: readyGrace, resolve: resolveGrace } = Promise.withResolvers<void>();
+    const onDomReady = () => {
+      if (settled || graceTimer) return;
+      graceTimer = setTimeout(() => {
+        if (!settled && !contents.isDestroyed()) resolveGrace();
+      }, NAVIGATE_FINISH_GRACE_MS);
+    };
+    tab.onDomReady = onDomReady;
+    const load = contents.loadURL(url);
+    const timeout = new Promise<never>((_resolve, reject) => {
+      timeoutTimer = setTimeout(
+        () => reject(new Error(`Navigation to ${url} timed out`)),
+        NAVIGATE_TIMEOUT_MS
+      );
+    });
+    try {
+      await Promise.race([load, readyGrace, timeout]);
+    } finally {
+      settled = true;
+      clearTimeout(graceTimer);
+      clearTimeout(timeoutTimer);
+      if (tab.onDomReady === onDomReady) tab.onDomReady = undefined;
+      // If dom-ready grace released early, consume any late loadURL rejection cleanly.
+      void load.catch(() => {});
+    }
   }
 
   /**
@@ -2441,19 +2561,37 @@ export class BrowserHost {
       throw (
         interpretPageAction(ref, prepared, tab.lastSnapshot) ?? new Error('Could not focus input')
       );
-    await this.pressKey(tab, process.platform === 'darwin' ? 'Meta+A' : 'Control+A', onDispatch);
-    this.assertRef(tab, ref);
-    await this.pressKey(tab, 'Backspace');
-    this.assertTabActive(tab);
-    this.assertRef(tab, ref);
-    tab.synthetic += 1;
-    try {
-      await tab.view.webContents.insertText(text);
-    } finally {
-      tab.synthetic -= 1;
+    let dispatched = false;
+    const markDispatched = () => {
+      if (dispatched) return;
+      dispatched = true;
+      onDispatch?.();
+    };
+    const alreadyEmpty = prepared.value === '';
+    const alreadySelected = prepared.selected === true && text.length > 0;
+    if (!alreadyEmpty && !alreadySelected) {
+      await this.pressKey(
+        tab,
+        process.platform === 'darwin' ? 'Meta+A' : 'Control+A',
+        markDispatched
+      );
+      this.assertRef(tab, ref);
+      await this.pressKey(tab, 'Backspace');
+      this.assertTabActive(tab);
+      this.assertRef(tab, ref);
+    }
+    if (text.length > 0) {
+      this.assertTabActive(tab);
+      markDispatched();
+      tab.synthetic += 1;
+      try {
+        await tab.view.webContents.insertText(text);
+      } finally {
+        tab.synthetic -= 1;
+      }
     }
     this.assertTabActive(tab);
-    if (submit) await this.pressKey(tab, 'Enter');
+    if (submit) await this.pressKey(tab, 'Enter', markDispatched);
     return this.pageInfo(tab.view.webContents);
   }
 
@@ -2499,7 +2637,18 @@ export class BrowserHost {
       if (matched === true) return { matched: true, ...this.stateOf(tab) };
       await sleep(Math.min(100, Math.max(1, deadline - Date.now())));
     } while (Date.now() < deadline);
-    throw new Error(`Browser wait timed out after ${request.timeoutMs}ms`);
+    let summary = '';
+    try {
+      this.assertTabActive(tab);
+      const entries = await this.scanActionState(tab, false);
+      const feedback = actionChanges(undefined, entries);
+      if (tab.lastSnapshot) tab.lastSnapshot.refs = feedback.refs;
+      const { url } = this.pageInfo(tab.view.webContents);
+      summary = `\nCurrent page (${url}):\n${feedback.text}`;
+    } catch {
+      // Ignore observation failures when building timeout diagnostics.
+    }
+    throw new Error(`Browser wait timed out after ${request.timeoutMs}ms${summary}`);
   }
 
   private async navigation(tab: Tab, params: unknown): Promise<unknown> {
@@ -2651,13 +2800,29 @@ export class BrowserHost {
     return result;
   }
 
+  private isTabLiveVisible(tab: Tab): boolean {
+    return Boolean(
+      this.shown &&
+        this.shown.tabId === tab.id &&
+        !this.shown.covered &&
+        !this.overlayActive &&
+        !tab.view.webContents.isDestroyed()
+    );
+  }
+
   /**
-   * 被 renderer 盖住的 view `capturePage` 会报 UnknownVizError（合成器不出帧）。
-   * 走 CDP `Page.captureScreenshot` + captureBeyondViewport 强制 Blink 离屏渲染。
-   * debugger 只在 host 内用，模型摸不到。
+   * 可见未遮挡 tab 优先走 `captureBeyondViewport: false, fromSurface: true` 直取当前合成帧，
+   * 避免 Blink 离屏重排引起的页面闪屏/设备预览缩放抖动；隐藏或被遮挡的 view 走
+   * `captureBeyondViewport: true` 强制离屏渲染。debugger 只在 host 内用，模型摸不到。
    */
-  private async screenshot(tab: Tab, ref?: string): Promise<{ data: string; mimeType: string }> {
+  private async screenshot(
+    tab: Tab,
+    ref?: string,
+    opts?: { format?: 'png' | 'jpeg' }
+  ): Promise<{ data: string; mimeType: string }> {
     assertDevtoolsIdle(tab.devtoolsOpen);
+    const format = opts?.format ?? 'png';
+    const liveVisible = this.isTabLiveVisible(tab);
     let clip: PageScreenshotClip;
     if (ref) {
       this.assertRef(tab, ref);
@@ -2680,15 +2845,25 @@ export class BrowserHost {
       const scale = width > SCREENSHOT_MAX_WIDTH ? SCREENSHOT_MAX_WIDTH / width : 1;
       clip = { x: 0, y: 0, width, height, scale };
     }
-    return this.screenshotClip(tab, clip);
+    if (liveVisible) {
+      const liveClip =
+        ref || (!tab.device.enabled && clip.width > SCREENSHOT_MAX_WIDTH) ? clip : undefined;
+      try {
+        return await this.screenshotClip(tab, liveClip, { captureBeyondViewport: false, format });
+      } catch {
+        // Fallback to offscreen capture if live compositor has not painted a frame yet.
+      }
+    }
+    return this.screenshotClip(tab, clip, { captureBeyondViewport: true, format });
   }
 
   private async screenshotClip(
     tab: Tab,
     clip?: PageScreenshotClip,
-    opts?: { captureBeyondViewport?: boolean }
+    opts?: { captureBeyondViewport?: boolean; format?: 'png' | 'jpeg'; quality?: number }
   ): Promise<{ data: string; mimeType: string }> {
     assertDevtoolsIdle(tab.devtoolsOpen);
+    const format = opts?.format ?? 'png';
     const shot = (await this.cdp(
       tab,
       'Page.captureScreenshot',
@@ -2697,7 +2872,7 @@ export class BrowserHost {
     if (typeof shot?.data !== 'string' || !shot.data) {
       throw new Error('Screenshot is empty; the page has not painted yet.');
     }
-    return { data: shot.data, mimeType: 'image/png' };
+    return { data: shot.data, mimeType: format === 'jpeg' ? 'image/jpeg' : 'image/png' };
   }
 
   private assertRef(tab: Tab, ref: string): void {
@@ -2764,8 +2939,9 @@ export class BrowserHost {
       networkListenersInstalled: false,
       device: { enabled: false },
       generation: 0,
-      // tabId 跨休眠稳定，元素引用只在本次 WebContents 内有效。
-      snapshotScope: randomUUID(),
+      navigationSeq: 0,
+      // tabId 跨休眠稳定，元素引用只在本次 WebContents 内有效；6 位短前缀足够隔离且省 Token。
+      snapshotScope: randomBytes(3).toString('hex'),
       snapshotSeq: 0,
       queue: Promise.resolve(),
       emulationQueue: Promise.resolve(),
@@ -2809,6 +2985,8 @@ export class BrowserHost {
       // a workspace or symlink changes. HTTP-only browsing keeps its history.
       if (wasFilePage || isFilePage) contents.navigationHistory.clear();
       wasFilePage = isFilePage;
+      tab.navigationSeq += 1;
+      tab.activity.clear();
       this.userInteracted(tab, false);
       tab.favicon = null;
       push();
@@ -2818,11 +2996,14 @@ export class BrowserHost {
       void this.runGuest(tab, PAGE_UNLOCK_OVERLAY_SCRIPT);
       if (tab.designMode) void this.runGuest(tab, PAGE_DESIGN_MODE_ENABLE_SCRIPT);
     });
-    contents.once('dom-ready', () => {
-      tab.ready = true;
-      this.layout();
-      void this.runGuest(tab, PAGE_UNLOCK_OVERLAY_SCRIPT);
-      if (tab.designMode) void this.runGuest(tab, PAGE_DESIGN_MODE_ENABLE_SCRIPT);
+    contents.on('dom-ready', () => {
+      if (!tab.ready) {
+        tab.ready = true;
+        this.layout();
+        void this.runGuest(tab, PAGE_UNLOCK_OVERLAY_SCRIPT);
+        if (tab.designMode) void this.runGuest(tab, PAGE_DESIGN_MODE_ENABLE_SCRIPT);
+      }
+      tab.onDomReady?.();
     });
     // window.open / target=_blank：本 tab 内导航，不弹系统浏览器
     contents.setWindowOpenHandler(({ url }) => {

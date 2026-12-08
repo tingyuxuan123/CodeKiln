@@ -18,10 +18,17 @@ export function pagePrepareInputScript(ref?: string, editable = false): string {
       if (${editable} && !(el.isContentEditable || el.tagName === 'TEXTAREA' || (el.tagName === 'INPUT' && !/^(file|hidden|checkbox|radio|button|submit|reset|image)$/.test(el.type)))) return 'not-editable';
       if (${editable} && el.readOnly) return 'not-editable';
       el.focus();
+      let selected = false;
+      if (${editable} && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') && el.type !== 'password' && typeof el.value === 'string' && el.value.length > 0 && typeof el.select === 'function') {
+        try {
+          el.select();
+          selected = el.selectionStart === 0 && el.selectionEnd === el.value.length;
+        } catch {}
+      }
       let x = r.x + r.width / 2, y = r.y + r.height / 2;
       let win = el.ownerDocument.defaultView;
       while (win && win !== window && win.frameElement) { const frame = win.frameElement.getBoundingClientRect(); x += frame.x; y += frame.y; win = win.parent; }
-      return { x, y, checked: typeof el.checked === 'boolean' ? el.checked : el.getAttribute('aria-checked'), tag: el.tagName, type: el.type || '', value: el.type === 'password' ? undefined : el.value };
+      return { x, y, checked: typeof el.checked === 'boolean' ? el.checked : el.getAttribute('aria-checked'), tag: el.tagName, type: el.type || '', value: el.type === 'password' ? undefined : el.value, selected };
     } finally { if (overlay) overlay.style.display = previous; }
   })()`;
 }

@@ -43,6 +43,17 @@ describe('pageScreenshotCdpParams', () => {
       fromSurface: true,
     });
   });
+
+  it('可见视口常规截图支持 jpeg 压缩与 fromSurface 直出，避免离屏重排闪屏', () => {
+    expect(
+      pageScreenshotCdpParams(undefined, { captureBeyondViewport: false, format: 'jpeg' })
+    ).toEqual({
+      format: 'jpeg',
+      quality: 75,
+      captureBeyondViewport: false,
+      fromSurface: true,
+    });
+  });
 });
 
 describe('hidden tab rendering', () => {

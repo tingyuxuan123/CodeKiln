@@ -63,11 +63,16 @@ describe('renderSnapshot', () => {
 });
 
 describe('renderSnapshot kinds', () => {
-  it('prints kind next to ref so the model can pick click vs fill vs select', () => {
+  it('prints non-default kind next to ref and omits default click kind to save tokens', () => {
     const snap = renderSnapshot({ url: 'u', title: 't' }, [
+      { role: 'button', name: 'Go', depth: 0, ref: 'e1', kind: 'click' },
       { role: 'textbox', name: 'Email', depth: 0, ref: 'e2', kind: 'fill', value: 'a@b' },
+      { role: 'combobox', name: 'Country', depth: 0, ref: 'e3', kind: 'select', value: 'US' },
     ]);
+    expect(snap.text).toContain('- button "Go" [ref=e1]\n');
+    expect(snap.text).not.toContain('[kind=click]');
     expect(snap.text).toContain('- textbox "Email" [ref=e2] [kind=fill]: a@b');
+    expect(snap.text).toContain('- combobox "Country" [ref=e3] [kind=select]: US');
   });
 });
 

@@ -5,7 +5,11 @@
  */
 
 import { DESIGN_SCRIBBLE_HOLD_MS, DESIGN_SCRIBBLE_MOVE_PX } from './designMode';
-import { FIND_PAGE_REF_SOURCE, PAGE_CONTROL_NAME_SOURCE } from './readingScripts';
+import {
+  FIND_PAGE_REF_SOURCE,
+  PAGE_CONTROL_NAME_SOURCE,
+  PAGE_INTERACTIVE_HELPER_SOURCE,
+} from './readingScripts';
 
 const REF_ATTR = 'data-enso-ref';
 const LOCK_OVERLAY_ID = 'enso-browser-lock-overlay';
@@ -50,12 +54,29 @@ export const PAGE_SNAPSHOT_SCRIPT = `(() => {
     if (el.hasAttribute('onclick') || (el.hasAttribute('tabindex') && el.getAttribute('tabindex') !== '-1')) return true;
     if (el.isContentEditable) return true;
     const role = el.getAttribute('role');
-    return ROLES.includes(role || '');
+    if (ROLES.includes(role || '')) return true;
+    if (hiddenLabelControl(el, visible)) return true;
+    const fwClick = hasFrameworkClick(el);
+    const style = fwClick ? null : getComputedStyle(el);
+    const ptrClick = !fwClick && style.cursor === 'pointer' && !(el.parentElement && getComputedStyle(el.parentElement).cursor === 'pointer') && !el.querySelector('a,button,input,select,textarea');
+    if (fwClick || ptrClick) {
+      const r = el.getBoundingClientRect();
+      const textLen = nameOf(el).length;
+      return isCompactControlBox(el, r) && textLen > 0 && textLen <= 120;
+    }
+    return false;
   };
   const roleOf = (el) => {
     const explicit = el.getAttribute('role');
     if (explicit) return explicit;
     const tag = el.tagName.toLowerCase();
+    if (tag === 'label') {
+      const ctrl = hiddenLabelControl(el, visible);
+      if (ctrl) {
+        const ct = (ctrl.type || '').toLowerCase();
+        return /^(checkbox|radio)$/.test(ct) ? ct : 'button';
+      }
+    }
     if (tag === 'a') return el.hasAttribute('href') ? 'link' : 'generic';
     if (tag === 'input') {
       const type = (el.type || 'text').toLowerCase();
@@ -69,11 +90,18 @@ export const PAGE_SNAPSHOT_SCRIPT = `(() => {
     if (tag === 'select') return 'combobox';
     if (tag === 'button' || tag === 'summary') return 'button';
     if (el.isContentEditable) return 'textbox';
+    if (el.hasAttribute('aria-checked')) return 'checkbox';
+    if (hasFrameworkClick(el) || getComputedStyle(el).cursor === 'pointer') return 'button';
     return 'generic';
   };
   ${PAGE_CONTROL_NAME_SOURCE}
+  ${PAGE_INTERACTIVE_HELPER_SOURCE}
   const valueOf = (el) => {
     const tag = el.tagName.toLowerCase();
+    if (tag === 'label') {
+      const ctrl = hiddenLabelControl(el, visible);
+      if (ctrl && (ctrl.type === 'checkbox' || ctrl.type === 'radio')) return ctrl.checked ? 'checked' : '';
+    }
     if (tag === 'input' && (el.type === 'checkbox' || el.type === 'radio')) return el.checked ? 'checked' : '';
     if (tag === 'input' && el.type !== 'password') return el.value || '';
     if (tag === 'textarea') return el.value || '';
@@ -114,18 +142,26 @@ export const PAGE_SNAPSHOT_SCRIPT = `(() => {
   if (excerpt) out.push({ role: 'text', name: excerpt, depth: 0 });
   let counter = 0;
   const bindings = window.__ensoBrowserRefs || (window.__ensoBrowserRefs = new WeakMap());
-  for (const el of document.querySelectorAll('a,button,input,select,textarea,summary,[contenteditable="true"],[onclick],[tabindex],[role]')) {
+  const pendingRefs = [];
+  for (const el of document.querySelectorAll('a,button,input,select,textarea,summary,label,[contenteditable="true"],[onclick],[tabindex],[role],div,span,li')) {
     if (out.length >= MAX) break;
     if (!isInteractive(el) || !visible(el) || !inViewport(el)) continue;
     const role = roleOf(el);
     const kind = kindOf(el, role);
     const ref = 'e' + (++counter);
-    el.setAttribute(REF_ATTR, ref);
-    bindings.set(el, ref);
+    pendingRefs.push([el, ref]);
     const entry = { role, name: nameOf(el).slice(0, 500), depth: 0, ref, kind };
     const value = valueOf(el);
     if (value) entry.value = value.length > 200 ? value.slice(0, 200) + '…' : value;
     out.push(entry);
+  }
+  const refMap = window.__ensoRefToEl || (window.__ensoRefToEl = new Map());
+  if (refMap.size > 4000) refMap.clear();
+  const hasWeakRef = typeof WeakRef === 'function';
+  for (const [el, ref] of pendingRefs) {
+    el.setAttribute(REF_ATTR, ref);
+    bindings.set(el, ref);
+    if (hasWeakRef) refMap.set(ref, new WeakRef(el));
   }
   return out;
 })()`;

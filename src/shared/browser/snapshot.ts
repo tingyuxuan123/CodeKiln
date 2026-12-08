@@ -81,7 +81,7 @@ export function renderSnapshot(
       refs.push(entry.ref);
       line += ` [ref=${entry.ref}]`;
     }
-    if (entry.kind) {
+    if (entry.kind && entry.kind !== 'click') {
       line += ` [kind=${entry.kind}]`;
     }
     if (entry.value !== undefined && entry.value !== '') {
