@@ -155,6 +155,7 @@ import type {
   RemoveProjectAuthorityRequest,
   RendererAgentEvent,
   SelectProjectAuthorityRequest,
+  SessionModelReasoning,
   SourceAuthorityProjection,
   ThinkingLevel,
   TitleSummaryInput,
@@ -863,14 +864,16 @@ const electronAPI = {
       sessionId: string,
       providerId: string,
       modelId: string,
-      childGeneration?: string
+      childGeneration?: string,
+      reasoning?: SessionModelReasoning
     ): Promise<AgentActionResult> =>
       ipcRenderer.invoke(
         IPC_CHANNELS.AGENT_SET_MODEL,
         sessionId,
         providerId,
         modelId,
-        childGeneration
+        childGeneration,
+        reasoning
       ),
     setThinking: (sessionId: string, level: ThinkingLevel): Promise<AgentActionResult> =>
       ipcRenderer.invoke(IPC_CHANNELS.AGENT_SET_THINKING, sessionId, level),

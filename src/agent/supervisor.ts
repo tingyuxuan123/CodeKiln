@@ -2057,10 +2057,14 @@ export class SessionSupervisor {
         }
         const next = applyReasoningToModel(
           { ...base, compat: base.compat ? { ...base.compat } : undefined },
-          managed.session.model ? Boolean(managed.session.model.reasoning) : false,
+          command.reasoning?.reasoningEnabled ?? Boolean(managed.session.model?.reasoning),
           command.model.modelId
         );
         await managed.session.setModel(next);
+        // Pi 换模会重新选档；目标深度需在同一条串行命令里重施，不能被 prompt/压缩抢先。
+        if (command.reasoning?.reasoningEnabled) {
+          managed.session.setThinkingLevel(command.reasoning.thinkingLevel);
+        }
         ensureAssistantUsage(managed.session.messages as unknown[]);
         managed.modelId = command.model.modelId;
         if (child) {

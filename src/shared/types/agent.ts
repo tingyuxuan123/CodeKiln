@@ -222,6 +222,21 @@ export interface VirtualSpawnConfig {
 export const THINKING_LEVELS = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const;
 export type ThinkingLevel = (typeof THINKING_LEVELS)[number];
 
+/** The effective reasoning settings for a root session's next model. */
+export interface SessionModelReasoning {
+  reasoningEnabled: boolean;
+  thinkingLevel: ThinkingLevel;
+}
+
+export function isSessionModelReasoning(value: unknown): value is SessionModelReasoning {
+  return (
+    isRecord(value) &&
+    hasExactKeys(value, ['reasoningEnabled', 'thinkingLevel']) &&
+    typeof value.reasoningEnabled === 'boolean' &&
+    THINKING_LEVELS.some((level) => level === value.thinkingLevel)
+  );
+}
+
 /** 审批档位：supervised 全审 / auto-edits 免文件 / assistant 助手代审 / full 全放行 */
 export const APPROVAL_MODES = ['supervised', 'auto-edits', 'full', 'assistant'] as const;
 export type ApprovalMode = (typeof APPROVAL_MODES)[number];
@@ -1301,7 +1316,12 @@ export type AgentCommand =
       deliveryId?: string;
     }
   | { type: 'withdraw-steer'; identity: SessionIdentity; deliveryId: string }
-  | { type: 'set-model'; identity: SessionIdentity | ChildSessionIdentity; model: SpawnModelConfig }
+  | {
+      type: 'set-model';
+      identity: SessionIdentity | ChildSessionIdentity;
+      model: SpawnModelConfig;
+      reasoning?: SessionModelReasoning;
+    }
   | { type: 'set-thinking'; identity: SessionIdentity; level: ThinkingLevel }
   | {
       type: 'set-reasoning';
@@ -3942,12 +3962,16 @@ export function parseAgentCommand(value: unknown): AgentCommand | null {
         isDeliveryId(value.deliveryId)
         ? (value as unknown as AgentCommand)
         : null;
-    case 'set-model':
-      return hasExactKeys(value, ['type', 'identity', 'model']) &&
-        parseAnySessionIdentity(value.identity) &&
-        parseSessionModelConfig(value.model)
+    case 'set-model': {
+      const identity = parseAnySessionIdentity(value.identity);
+      return hasOnlyKeys(value, ['type', 'identity', 'model', 'reasoning']) &&
+        identity &&
+        parseSessionModelConfig(value.model) &&
+        (value.reasoning === undefined ||
+          (!('parent' in identity) && isSessionModelReasoning(value.reasoning)))
         ? (value as unknown as AgentCommand)
         : null;
+    }
     case 'set-thinking':
       return hasExactKeys(value, ['type', 'identity', 'level']) &&
         parseAnySessionIdentity(value.identity) &&

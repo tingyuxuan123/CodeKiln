@@ -902,6 +902,24 @@ describe('parent/child commands', () => {
     ).toBeNull();
   });
 
+  it('换模可携带目标推理设置，并拒绝不完整、未知字段和非法档位', () => {
+    const command = { type: 'set-model', identity: parent, model };
+    expect(parseAgentCommand(command)).toEqual(command);
+    for (const reasoningEnabled of [true, false]) {
+      const selection = { ...command, reasoning: { reasoningEnabled, thinkingLevel: 'max' } };
+      expect(parseAgentCommand(selection)).toEqual(selection);
+    }
+    for (const reasoning of [
+      null,
+      { reasoningEnabled: true },
+      { reasoningEnabled: true, thinkingLevel: 'off' },
+      { reasoningEnabled: 'false', thinkingLevel: 'medium' },
+      { reasoningEnabled: true, thinkingLevel: 'max', extra: true },
+    ]) {
+      expect(parseAgentCommand({ ...command, reasoning })).toBeNull();
+    }
+  });
+
   it.each([true, false])('模型能力字段在主模型、嵌套模型与换模命令中保留：vision=%s', (vision) => {
     const configured = {
       ...model,

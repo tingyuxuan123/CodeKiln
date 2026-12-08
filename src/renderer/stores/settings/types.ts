@@ -23,7 +23,12 @@ import type {
   SkillEntry,
   SubagentModelEntry,
 } from '@shared/types';
-import type { AgentMode, ApprovalMode, ThinkingLevel } from '@shared/types/agent';
+import type {
+  AgentMode,
+  ApprovalMode,
+  SessionModelReasoning,
+  ThinkingLevel,
+} from '@shared/types/agent';
 import type { SpeechModelId } from '@shared/types/speech';
 import type { ModelPricing, PricingTable } from '@shared/usage/pricing';
 import type { VirtualModelEntry } from '@shared/virtualModels';
@@ -286,6 +291,8 @@ export interface SettingsState {
    * 只存引用，模型与条目仍以 `providers` 为权威，失效项渲染时跳过。
    */
   favoriteModels: DefaultModelRef[];
+  /** 跨桌面会话只共享用户显式选择的开关和深度；按服务条目与模型的组合区分。 */
+  modelReasoningPreferences: import('./modelReasoningPreferences').ModelReasoningPreference[];
 
   // Skills / MCP servers（按引用登记，内容留在源应用目录）
   skills: SkillEntry[];
@@ -432,6 +439,7 @@ export interface SettingsState {
   setDefaultThinkingLevel: (level: ThinkingLevel) => void;
   /** 收藏 / 取消收藏一个模型（按 providerId + modelId 去重） */
   toggleFavoriteModel: (ref: DefaultModelRef) => void;
+  rememberModelReasoning: (ref: DefaultModelRef, reasoning: Partial<SessionModelReasoning>) => void;
   // Title summary actions
   setTitleSummaryEnabled: (value: boolean) => void;
   /** 设置标题总结独立模型；null = 回到跟随全局默认 */

@@ -67,6 +67,7 @@ import type {
   McpServerSpawnConfig,
   ModelRef,
   ResolvedAgentTypeSpawnConfig,
+  SessionModelReasoning,
   SessionReloadResult,
   SpawnModelConfig,
   SubagentModelOption,
@@ -1409,13 +1410,19 @@ export function setSessionModel(
   identity: SessionIdentity | ChildSessionIdentity,
   providerId: string,
   modelId: string,
-  authenticatedAccountKeys: ReadonlySet<string>
+  authenticatedAccountKeys: ReadonlySet<string>,
+  reasoning?: SessionModelReasoning
 ): { ok: boolean; error?: string } {
   const resolved = resolveModelSelection(providerId, modelId, authenticatedAccountKeys, {
     allowVirtual: true,
   });
   if (!resolved.ok) return { ok: false, error: resolved.error };
-  return sendAgentCommand({ type: 'set-model', identity, model: resolved.selection.config });
+  return sendAgentCommand({
+    type: 'set-model',
+    identity,
+    model: resolved.selection.config,
+    ...(reasoning ? { reasoning } : {}),
+  });
 }
 
 export function spawnChildSession(

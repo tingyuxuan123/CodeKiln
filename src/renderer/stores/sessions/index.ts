@@ -9,6 +9,8 @@ import {
   resolveChatReasoning,
   scopedDefaultModels,
 } from '@shared/defaultModel';
+import { isSameModelRef } from '@shared/modelFavorites';
+import { clampProjectThinkingLevel } from '@shared/modelThinking';
 import {
   EMPTY_PLAN_STATE,
   type PlanRespondAction,
@@ -17,6 +19,7 @@ import {
 } from '@shared/planMode';
 import { isContinuationTurn } from '@shared/titleContinuation';
 import type {
+  AgentActionResult,
   ApprovalMode,
   AttachedImage,
   ChildConversationMetadata,
@@ -27,6 +30,7 @@ import type {
   ProjectAuthorityProjection,
   ProjectedMessage,
   RendererAgentEvent,
+  SessionModelReasoning,
   SessionUsageTotals,
   ThinkingLevel,
   TitleSummaryInput,
@@ -78,6 +82,7 @@ import { persist } from 'zustand/middleware';
 import { readMaterializedProviders } from '@/stores/modelDirectory/useProviders';
 import { oauthCredentialContext, useOauthCredentialStore } from '@/stores/oauthCredentials';
 import { useSettingsStore } from '@/stores/settings';
+import { modelReasoningPreference } from '@/stores/settings/modelReasoningPreferences';
 import { createElectronPersistStorage, openPersistWriteGate } from '@/stores/settings/storage';
 import { purgeConversationAuthority } from './authorityCleanup';
 import { shouldFocusChildReservation } from './childReservationFocus';
@@ -480,13 +485,18 @@ interface SessionsState {
     imported: { sessionFile: string; title: string }
   ): Promise<string | null>;
   /** 设置推理开关；已 spawn 的会话即时下发命令（worker 就地改 model，下条请求生效） */
-  setReasoning(id: string, enabled: boolean): void;
+  setReasoning(id: string, enabled: boolean, source?: 'normalize'): void;
   /** 设置推理档位；已 spawn 的会话即时生效 */
-  setThinking(id: string, level: ThinkingLevel): void;
+  setThinking(id: string, level: ThinkingLevel, source?: 'normalize'): void;
   /** 设置注入预设；下次 spawn 生效 */
   setPreset(id: string, presetId: string): void;
   /** 记忆会话选用的模型（选择器读写;send/resume 沿用） */
-  setModel(id: string, providerId: string, modelId: string): void;
+  setModel(
+    id: string,
+    providerId: string,
+    modelId: string,
+    capability?: ModelReasoningLimits
+  ): void;
   setCoworkerModel(id: string, providerId: string, modelId: string): Promise<void>;
   /** 设置审批档位；已 spawn 的会话即时下发 */
   setApprovalMode(id: string, mode: ApprovalMode): void;
@@ -538,6 +548,46 @@ interface SessionsState {
   pauseGoal(conversationId: string): void;
   resumeGoal(conversationId: string): void;
   clearGoal(conversationId: string): void;
+}
+
+interface ModelReasoningLimits {
+  reasoning: boolean | undefined;
+  declaredThinkingLevels: ThinkingLevel[] | undefined;
+}
+
+function conversationModel(conversation: Conversation): DefaultModelRef | undefined {
+  const settings = useSettingsStore.getState();
+  const model = resolveChatModel({
+    defaultModel: settings.defaultModel,
+    ...scopedDefaultModels(
+      settings.projects.find((project) => project.id === conversation.projectId),
+      settings.projectGroups
+    ),
+    lastProviderId: conversation.lastProviderId,
+    lastModelId: conversation.lastModelId,
+    providers: readMaterializedProviders(),
+    credentials: oauthCredentialContext(useOauthCredentialStore.getState().snapshot),
+    virtualModels: settings.virtualModels,
+  });
+  if (model.source !== 'none') return { providerId: model.providerId, modelId: model.modelId };
+}
+
+function effectiveModelReasoning(
+  defaults: SessionModelReasoning,
+  preference?: Partial<SessionModelReasoning>,
+  capability?: ModelReasoningLimits
+): SessionModelReasoning {
+  const supported = capability?.declaredThinkingLevels;
+  return {
+    reasoningEnabled:
+      capability?.reasoning !== false &&
+      supported?.length !== 0 &&
+      (preference?.reasoningEnabled ?? defaults.reasoningEnabled),
+    thinkingLevel: clampProjectThinkingLevel(
+      preference?.thinkingLevel ?? defaults.thinkingLevel,
+      supported
+    ),
+  };
 }
 
 /** 未投递成功的乐观消息回队：文本 + 图片都不丢 */
@@ -614,6 +664,7 @@ export const useSessionsStore = create<SessionsState>()(
   persist(
     (set, get) => {
       const pendingSelectionUpdates = new Map<string, Promise<void>>();
+      const pendingLiveModelCommands = new Map<string, Promise<string | null>>();
       const pendingDispatchEvents = new Map<string, DispatchMainEvent[]>();
       /** 本窗口 dispatchAgent 发出、尚未被 child-reserved 消费的 requestId。 */
       const manualDispatchRequestIds = new Set<string>();
@@ -627,6 +678,49 @@ export const useSessionsStore = create<SessionsState>()(
       const pendingTitleBaselines = new Map<string, string>();
       const rewindInFlight = new Set<string>();
       const forkWakeInFlight = new Set<string>();
+
+      // setModel 在 Main 异步读取凭据。序列化同一会话的换模和档位修改，不能让后发 IPC 先投递。
+      function queueLiveModelCommand(
+        id: string,
+        command: () => Promise<AgentActionResult>,
+        switching = false
+      ): void {
+        const generation = get().conversations[id]?.generation;
+        const previous = pendingLiveModelCommands.get(id);
+        const submit = async (previousError?: string | null) => {
+          const current = get().conversations[id];
+          if (!current?.started || (generation && current.generation !== generation))
+            return 'The conversation is no longer active.';
+          // 换模投递失败后的档位修改不能错发给 worker 里没切走的旧模型。
+          if (previousError && !switching) return previousError;
+          try {
+            const result = await command();
+            return result.ok ? null : (result.error ?? 'Could not apply model settings.');
+          } catch (error) {
+            return error instanceof Error ? error.message : String(error);
+          }
+        };
+        const pending = (previous ? previous.then(submit) : submit()).then((error) => {
+          if (pendingLiveModelCommands.get(id) === pending) {
+            pendingLiveModelCommands.delete(id);
+            if (error && get().conversations[id]?.generation === generation) {
+              set((state) => patch(state, id, { error }));
+            }
+          }
+          return error;
+        });
+        pendingLiveModelCommands.set(id, pending);
+      }
+
+      async function waitForLiveModelCommands(id: string): Promise<string | null> {
+        let error: string | null = null;
+        let pending = pendingLiveModelCommands.get(id);
+        while (pending) {
+          error = await pending;
+          pending = pendingLiveModelCommands.get(id);
+        }
+        return error;
+      }
 
       /** 唤醒后等该会话 worker 真正 ready（spawn ack 后 spawning 仍在，需等其 snapshot） */
       function waitForWorkerReady(
@@ -2008,8 +2102,12 @@ export const useSessionsStore = create<SessionsState>()(
             | { kind: 'goal' };
         }
       ): Promise<string | null> {
-        const result =
-          mode === 'steer'
+        const modelError = pendingLiveModelCommands.has(id)
+          ? await waitForLiveModelCommands(id)
+          : null;
+        const result = modelError
+          ? { ok: false, error: modelError }
+          : mode === 'steer'
             ? await window.electronAPI.agent.steer(id, text, images, rollback.deliveryId)
             : await window.electronAPI.agent.prompt(id, text, images, rollback.deliveryId);
         if (result.ok) return null;
@@ -2038,8 +2136,7 @@ export const useSessionsStore = create<SessionsState>()(
             ...(restore.kind === 'goal' && current.goal
               ? { goal: { ...current.goal, status: 'paused' as const, note: error } }
               : {}),
-            started: false,
-            status: 'failed',
+            ...(!modelError ? { started: false, status: 'failed' as const } : {}),
             error,
           });
         });
@@ -2661,14 +2758,25 @@ export const useSessionsStore = create<SessionsState>()(
             projects,
             projectGroups,
           } = settings;
-          const scopedReasoning = resolveChatReasoning({
-            ...scopedDefaultModels(
-              projects.find((entry) => entry.id === projectId),
-              projectGroups
-            ),
-            defaultReasoningEnabled,
-            defaultThinkingLevel,
+          const scoped = scopedDefaultModels(
+            projects.find((entry) => entry.id === projectId),
+            projectGroups
+          );
+          const providers = readMaterializedProviders();
+          const credentials = oauthCredentialContext(useOauthCredentialStore.getState().snapshot);
+          const model = resolveChatModel({
+            ...scoped,
+            defaultModel: settings.defaultModel,
+            providers,
+            credentials,
+            virtualModels: settings.virtualModels,
           });
+          const reasoning = effectiveModelReasoning(
+            resolveChatReasoning({ ...scoped, defaultReasoningEnabled, defaultThinkingLevel }),
+            model.source === 'none'
+              ? undefined
+              : modelReasoningPreference(settings.modelReasoningPreferences, model)
+          );
           const conversation: Conversation = {
             ...emptyProjection,
             id,
@@ -2677,12 +2785,11 @@ export const useSessionsStore = create<SessionsState>()(
             started: false,
             spawning: false,
             createdAt: Date.now(),
-            reasoningEnabled: scopedReasoning.reasoningEnabled,
-            thinkingLevel: scopedReasoning.thinkingLevel,
+            ...reasoning,
             approvalMode: defaultApprovalMode(
               approvalReviewer,
-              readMaterializedProviders(),
-              oauthCredentialContext(useOauthCredentialStore.getState().snapshot),
+              providers,
+              credentials,
               lastApprovalMode
             ),
             ...(worktree ? { worktree } : {}),
@@ -3059,6 +3166,7 @@ export const useSessionsStore = create<SessionsState>()(
             if (!parent.started) {
               get().setModel(parentId, selectedModel.providerId, selectedModel.modelId);
             }
+            if (pendingLiveModelCommands.has(parentId)) await waitForLiveModelCommands(parentId);
             await pendingSelectionUpdates.get(parentId);
             const authority = await activateConversationAuthority(parentId, epoch);
             if (epoch !== conversationSelectionEpoch) {
@@ -3281,6 +3389,10 @@ export const useSessionsStore = create<SessionsState>()(
               return activeTab && get().conversations[activeTab] ? activeTab : activeId;
             })();
           if (!id) return 'no conversation';
+          if (pendingLiveModelCommands.has(id)) {
+            const error = await waitForLiveModelCommands(id);
+            if (error) return error;
+          }
           const conversation = get().conversations[id];
           if (!conversation) return 'no conversation';
           const project = useSettingsStore
@@ -3749,34 +3861,47 @@ export const useSessionsStore = create<SessionsState>()(
           return id;
         },
 
-        setReasoning(id, enabled) {
+        setReasoning(id, enabled, source) {
           const conversation = get().conversations[id];
           if (!conversation) return;
           set((state) => patch(state, id, { reasoningEnabled: enabled }));
-          if (!conversation.parentId) {
+          if (source !== 'normalize' && !conversation.parentId && !conversation.btwParentId) {
             const settings = useSettingsStore.getState();
-            if (settings.defaultModelFollowLast) settings.setDefaultReasoningEnabled(enabled);
+            const ref = conversationModel(conversation);
+            if (ref) settings.rememberModelReasoning(ref, { reasoningEnabled: enabled });
+            // 没有模型时，选择器调的是跟随上次模式的缺省值，不是任一模型的偏好。
+            else if (settings.defaultModelFollowLast) settings.setDefaultReasoningEnabled(enabled);
           }
           // 已 spawn 的会话即时切换：worker 就地改 model.reasoning，下条请求生效
           if (conversation.started) {
-            void window.electronAPI.agent.setReasoning(
-              id,
-              enabled,
-              enabled ? (conversation.thinkingLevel ?? 'medium') : undefined
+            queueLiveModelCommand(id, () =>
+              window.electronAPI.agent.setReasoning(
+                id,
+                enabled,
+                enabled ? (conversation.thinkingLevel ?? 'medium') : undefined
+              )
             );
           }
         },
 
-        setThinking(id, level) {
+        setThinking(id, level, source) {
           const conversation = get().conversations[id];
           if (!conversation) return;
           set((state) => patch(state, id, { thinkingLevel: level }));
-          if (!conversation.parentId) {
+          if (source !== 'normalize' && !conversation.parentId && !conversation.btwParentId) {
             const settings = useSettingsStore.getState();
-            if (settings.defaultModelFollowLast) settings.setDefaultThinkingLevel(level);
+            const ref = conversationModel(conversation);
+            if (ref) {
+              settings.rememberModelReasoning(ref, {
+                ...(conversation.reasoningEnabled ? { reasoningEnabled: true } : {}),
+                thinkingLevel: level,
+              });
+            } else if (settings.defaultModelFollowLast) {
+              settings.setDefaultThinkingLevel(level);
+            }
           }
           if (conversation.started && conversation.reasoningEnabled) {
-            void window.electronAPI.agent.setThinking(id, level);
+            queueLiveModelCommand(id, () => window.electronAPI.agent.setThinking(id, level));
           }
         },
 
@@ -3784,40 +3909,79 @@ export const useSessionsStore = create<SessionsState>()(
           if (!get().conversations[id]) return;
           set((state) => patch(state, id, { presetId }));
         },
-        setModel(id, providerId, modelId) {
+        setModel(id, providerId, modelId, capability) {
           const conversation = get().conversations[id];
           if (!conversation) return;
           const parentId = conversation.parentId ?? id;
-          set((state) =>
-            patch(state, parentId, { lastProviderId: providerId, lastModelId: modelId })
+          const parent = get().conversations[parentId];
+          if (!parent) return;
+          const ref = { providerId, modelId };
+          const settings = useSettingsStore.getState();
+          const current = conversationModel(parent);
+          const sameModel = current !== undefined && isSameModelRef(current, ref);
+          const reasoning = effectiveModelReasoning(
+            sameModel
+              ? {
+                  reasoningEnabled: parent.reasoningEnabled ?? false,
+                  thinkingLevel: parent.thinkingLevel ?? 'medium',
+                }
+              : resolveChatReasoning({
+                  ...scopedDefaultModels(
+                    settings.projects.find((project) => project.id === parent.projectId),
+                    settings.projectGroups
+                  ),
+                  defaultReasoningEnabled: settings.defaultReasoningEnabled,
+                  defaultThinkingLevel: settings.defaultThinkingLevel,
+                }),
+            // dispatchAgent 给未启动草稿补登记时，不重置同模型已实际生效的档位。
+            sameModel && !capability
+              ? undefined
+              : modelReasoningPreference(settings.modelReasoningPreferences, ref),
+            capability
           );
-          useSettingsStore.getState().rememberDefaultModelFromSelection({ providerId, modelId });
+          set((state) =>
+            patch(state, parentId, {
+              lastProviderId: providerId,
+              lastModelId: modelId,
+              ...reasoning,
+            })
+          );
+          settings.rememberDefaultModelFromSelection(ref);
           // 已启动的会话必须真正换掉 worker 里的模型：只改记忆会让选择器显示新模型
           // 而请求仍走旧 provider，且后续 @Agent 派发因 selection 对不上而被拒（issue #30）。
-          if (get().conversations[parentId]?.started) {
-            void window.electronAPI.agent.setModel(parentId, providerId, modelId).then((result) => {
-              if (!result.ok && get().conversations[parentId]) {
-                set((state) => patch(state, parentId, { error: result.error }));
-              }
-            });
+          if (parent.started) {
+            queueLiveModelCommand(
+              parentId,
+              () =>
+                window.electronAPI.agent.setModel(
+                  parentId,
+                  providerId,
+                  modelId,
+                  undefined,
+                  reasoning
+                ),
+              true
+            );
           }
-          const update = window.electronAPI.sourceAuthority
-            .read()
-            .then((projection) => {
-              const authority = projection.conversations.find(
-                (candidate) =>
-                  candidate.conversationId === parentId && candidate.lifecycle !== 'ended'
-              );
-              if (!authority) return null;
-              return window.electronAPI.sourceAuthority.updateConversationSelection({
-                requestId: crypto.randomUUID(),
-                conversationId: parentId,
-                version: authority.version,
-                selection: { providerId, modelId },
-              });
-            })
+          const updateSelection = async () => {
+            const projection = await window.electronAPI.sourceAuthority.read();
+            const authority = projection.conversations.find(
+              (candidate) =>
+                candidate.conversationId === parentId && candidate.lifecycle !== 'ended'
+            );
+            if (!authority) return null;
+            return window.electronAPI.sourceAuthority.updateConversationSelection({
+              requestId: crypto.randomUUID(),
+              conversationId: parentId,
+              version: authority.version,
+              selection: ref,
+            });
+          };
+          const previous = pendingSelectionUpdates.get(parentId);
+          const update = (previous ? previous.then(updateSelection) : updateSelection())
             .then((result) => {
-              if (!result || result.accepted || !get().conversations[parentId]) return;
+              if (!result || result.accepted || pendingSelectionUpdates.get(parentId) !== update)
+                return;
               set((state) => patch(state, parentId, { error: result.error }));
             })
             .finally(() => {

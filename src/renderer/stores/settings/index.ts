@@ -27,6 +27,7 @@ import {
 } from '@shared/maxActiveCoworkers';
 import { directorySectionForAccount, materializeProviders } from '@shared/modelDirectory';
 import {
+  isSameModelRef,
   normalizeFavoriteModels,
   pruneFavoriteModels,
   toggleModelFavorite,
@@ -77,6 +78,10 @@ import {
   normalizeAutoDeleteArchivedDays,
 } from './autoArchiveIdleDays';
 import { mergeSettingsState, migrateSettings, SETTINGS_VERSION } from './migrate';
+import {
+  type ModelReasoningPreference,
+  modelReasoningPreference,
+} from './modelReasoningPreferences';
 import { electronStorage, getWriteGeneration, openPersistWriteGate } from './storage';
 import type {
   BackgroundSizeMode,
@@ -246,6 +251,7 @@ const initialState = {
   defaultReasoningEnabled: true,
   defaultThinkingLevel: 'medium' as import('@shared/types/agent').ThinkingLevel,
   favoriteModels: [] as DefaultModelRef[],
+  modelReasoningPreferences: [] as ModelReasoningPreference[],
   skills: [] as import('@shared/types').SkillEntry[],
   plugins: [] as import('@shared/types').PluginEntry[],
   mcpServers: [] as import('@shared/types').McpServerEntry[],
@@ -502,6 +508,22 @@ export const useSettingsStore = create<SettingsState>()(
       setDefaultThinkingLevel: (defaultThinkingLevel) => set({ defaultThinkingLevel }),
       toggleFavoriteModel: (ref) =>
         set((state) => ({ favoriteModels: toggleModelFavorite(state.favoriteModels, ref) })),
+      rememberModelReasoning: (ref, reasoning) => {
+        const preferences = get().modelReasoningPreferences;
+        const previous = modelReasoningPreference(preferences, ref);
+        const next = { ...ref, ...previous, ...reasoning };
+        if (
+          previous?.reasoningEnabled === next.reasoningEnabled &&
+          previous?.thinkingLevel === next.thinkingLevel
+        )
+          return;
+        set({
+          modelReasoningPreferences: [
+            ...preferences.filter((entry) => !isSameModelRef(entry, ref)),
+            next,
+          ],
+        });
+      },
 
       setTitleSummaryEnabled: (titleSummaryEnabled) => set({ titleSummaryEnabled }),
       setTitleSummaryModel: (titleSummaryModel) => set({ titleSummaryModel }),

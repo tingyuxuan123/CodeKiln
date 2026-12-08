@@ -160,6 +160,10 @@ export const CONFIG_SYNC_FIELD_POLICY = {
   defaultThinkingLevel: { mode: 'portable' },
   // 收藏存的是「本机某条 provider 条目上的模型」的引用：条目 id 是安装期的，跨机导入会整条悬空
   favoriteModels: { mode: 'excluded', reason: 'references per-installation provider entries' },
+  modelReasoningPreferences: {
+    mode: 'excluded',
+    reason: 'references per-installation provider entries',
+  },
   subagentModelsEnabled: { mode: 'portable' },
   subagentModels: { mode: 'portable' },
   skills: { mode: 'portable' },

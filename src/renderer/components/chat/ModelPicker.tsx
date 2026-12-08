@@ -161,7 +161,7 @@ function stopTypeaheadOnly(e: KeyboardEvent<HTMLInputElement>): void {
   if (!MENU_NAV_KEYS[e.key]) e.stopPropagation();
 }
 
-interface ModelPickerProps {
+interface ModelPickerCommonProps {
   providers: ModelProvider[];
   /** 传入时在条目轨里多一个虚拟模型入口（仅会话主模型与默认模型的选择场景） */
   virtualModels?: readonly VirtualModelEntry[];
@@ -184,7 +184,6 @@ interface ModelPickerProps {
   showReasoningControls?: boolean;
   /** 仅会话工具行：响应全局「切换模型」快捷键并聚焦搜索框 */
   listenHotkey?: boolean;
-  onSelect: (providerId: string, modelId: string) => void;
   onReasoningChange: (enabled: boolean) => void;
   onThinkingChange: (level: ThinkingLevel) => void;
   /** 模型能力约束触发的自动归一化；缺省复用用户变更回调。 */
@@ -199,6 +198,23 @@ interface ModelPickerProps {
   triggerClassName?: string;
   side?: 'top' | 'bottom';
 }
+
+type ModelPickerProps = ModelPickerCommonProps &
+  (
+    | {
+        onSelect: (providerId: string, modelId: string) => void;
+        onSelectWithCapabilities?: never;
+      }
+    | {
+        onSelect?: never;
+        /** 会话由 store 恢复目标模型的偏好；不能用上一模型的档位做点击时的钳位。 */
+        onSelectWithCapabilities: (
+          providerId: string,
+          modelId: string,
+          capability: ReturnType<typeof resolvePickerCapabilities>
+        ) => void;
+      }
+  );
 
 /**
  * 子序列模糊匹配打分：query 的字符必须按顺序（不要求连续）出现在 target 里，
@@ -650,6 +666,7 @@ export function ModelPicker({
   showReasoningControls = true,
   listenHotkey = false,
   onSelect,
+  onSelectWithCapabilities,
   onReasoningChange,
   onThinkingChange,
   onReasoningNormalize,
@@ -873,8 +890,7 @@ export function ModelPicker({
 
   const handleSelectModel = useCallback(
     (targetProviderId: string, targetModelId: string) => {
-      onSelect(targetProviderId, targetModelId);
-      // 同一次交互内钳位:目标模型已知的支持档集若不含当前档,自动降到最近支持档并回写
+      onSelect?.(targetProviderId, targetModelId);
       const target = findVirtualModel(virtualModels, {
         providerId: targetProviderId,
         modelId: targetModelId,
@@ -889,15 +905,21 @@ export function ModelPicker({
         // 切模型只替换 provider/model id，条目覆盖仍保留；归一化必须按切换后的同一份覆盖计算。
         modelCapabilityOverrides
       );
-      const persisted = persistClampedThinkingLevel(
-        thinkingLevel,
-        capability.declaredThinkingLevels
-      );
-      if (persisted && !thinkingInherited) normalizeThinking(persisted);
+      if (onSelectWithCapabilities) {
+        onSelectWithCapabilities(targetProviderId, targetModelId, capability);
+      } else {
+        // 设置表单的档位仍属于同一个设置项，换模型后原地钳位。
+        const persisted = persistClampedThinkingLevel(
+          thinkingLevel,
+          capability.declaredThinkingLevels
+        );
+        if (persisted && !thinkingInherited) normalizeThinking(persisted);
+      }
       setOpen(false);
     },
     [
       onSelect,
+      onSelectWithCapabilities,
       providers,
       virtualModels,
       modelCapabilityOverrides,

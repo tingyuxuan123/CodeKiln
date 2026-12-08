@@ -251,6 +251,23 @@ describe('SessionSupervisor compact failure', () => {
       );
     });
 
+    it('新模型以自己的推理开关和档位立即生效，不沿用上一个模型的关闭状态', async () => {
+      live.model.reasoning = false;
+      let levelDuringCompact: unknown;
+      live.compact.mockImplementationOnce(async () => {
+        levelDuringCompact = live.setThinkingLevel.mock.lastCall?.[0];
+      });
+      supervisor.handleCommand({
+        type: 'set-model',
+        identity: parent,
+        model: next,
+        reasoning: { reasoningEnabled: true, thinkingLevel: 'max' },
+      });
+      await waitFor(events, 'model-changed');
+      expect(live.model.reasoning).toBe(true);
+      expect(levelDuringCompact).toBe('max');
+    });
+
     it.each([null, 29_999, 30_000])('用量 %s 未知或未严格超阈值时只切模型', async (tokens) => {
       live.contextTokens = tokens;
       await switchModel();

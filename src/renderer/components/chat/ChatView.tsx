@@ -644,14 +644,22 @@ export function ChatView({
                           modelId={effectiveModelId}
                           reasoningEnabled={chrome.reasoningEnabled ?? false}
                           thinkingLevel={chrome.thinkingLevel ?? 'medium'}
-                          onSelect={(pid, mid) =>
-                            useSessionsStore.getState().setModel(chrome.id, pid, mid)
+                          onSelectWithCapabilities={(pid, mid, capability) =>
+                            useSessionsStore.getState().setModel(chrome.id, pid, mid, capability)
                           }
                           onReasoningChange={(enabled) =>
                             useSessionsStore.getState().setReasoning(chrome.id, enabled)
                           }
                           onThinkingChange={(level) =>
                             useSessionsStore.getState().setThinking(chrome.id, level)
+                          }
+                          onReasoningNormalize={(enabled) =>
+                            useSessionsStore
+                              .getState()
+                              .setReasoning(chrome.id, enabled, 'normalize')
+                          }
+                          onThinkingNormalize={(level) =>
+                            useSessionsStore.getState().setThinking(chrome.id, level, 'normalize')
                           }
                         />
                       </div>

@@ -24,6 +24,8 @@ let nextConversationId = 'parent';
 const agentPrompt = vi.fn(async () => ({ ok: true }));
 const agentSpawn = vi.fn(async () => ({ ok: true }));
 const agentSetModel = vi.fn(async () => ({ ok: true }));
+const agentSetReasoning = vi.fn(async () => ({ ok: true }));
+const agentSetThinking = vi.fn(async () => ({ ok: true }));
 const reloadConversation = vi.fn(
   async (_conversationId: string): Promise<ConversationReloadResult> => ({
     ok: false,
@@ -184,6 +186,8 @@ vi.stubGlobal('window', {
       reloadConversation,
       prompt: agentPrompt,
       setModel: agentSetModel,
+      setReasoning: agentSetReasoning,
+      setThinking: agentSetThinking,
       summarizeTitle,
       spawn: agentSpawn,
       dismissCoworker,
@@ -443,6 +447,128 @@ describe('typed Agent child projection', () => {
       projects: [{ id: 'project', name: 'Project', path: '/workspace' }],
     });
     await seedParent();
+  });
+
+  describe('按模型记住推理设置', () => {
+    const primary = { providerId: 'reasoning-a', modelId: 'sol' };
+    // 网关可以暴露同名模型，不同条目的推理偏好不能互串。
+    const secondary = { providerId: 'reasoning-b', modelId: 'sol' };
+    let previousSettings: ReturnType<typeof SettingsModule.useSettingsStore.getState>;
+
+    beforeEach(() => {
+      const settings = settingsModule.useSettingsStore;
+      previousSettings = settings.getState();
+      settings.setState({
+        providers: [primary, secondary].map(({ providerId, modelId }) => ({
+          id: providerId,
+          name: providerId,
+          api: 'openai-completions',
+          baseUrl: 'http://127.0.0.1:8899/v1',
+          apiKey: 'test',
+          enabled: true,
+          models: [{ id: modelId }],
+        })),
+        defaultModel: primary,
+        defaultModelFollowLast: false,
+        defaultReasoningEnabled: true,
+        defaultThinkingLevel: 'medium',
+      });
+    });
+
+    afterEach(() => settingsModule.useSettingsStore.setState(previousSettings));
+
+    it.each([true, false])(
+      '切回各自的开关和深度，默认模型跟随上次=%s 时同名模型也不互串',
+      (defaultModelFollowLast) => {
+        settingsModule.useSettingsStore.setState({ defaultModelFollowLast });
+        const { setModel, setReasoning, setThinking } = sessionsModule.useSessionsStore.getState();
+        const current = () => sessionsModule.useSessionsStore.getState().conversations.parent;
+        // 用户可以先在默认模型上调深度，不需要主动选一次该模型。
+        setThinking('parent', 'max');
+        setModel('parent', secondary.providerId, secondary.modelId);
+        expect(current().thinkingLevel).toBe('medium');
+        setThinking('parent', 'low');
+        setReasoning('parent', false);
+
+        setModel('parent', primary.providerId, primary.modelId);
+        expect(current()).toMatchObject({ reasoningEnabled: true, thinkingLevel: 'max' });
+        setModel('parent', secondary.providerId, secondary.modelId);
+        expect(current()).toMatchObject({ reasoningEnabled: false, thinkingLevel: 'low' });
+      }
+    );
+
+    it('新会话即使沿用默认模型也恢复记忆，不被自动能力归一化改写', async () => {
+      const { newConversation, setReasoning, setThinking } =
+        sessionsModule.useSessionsStore.getState();
+      setThinking('parent', 'max');
+      setThinking('parent', 'high', 'normalize');
+      setReasoning('parent', false, 'normalize');
+      expect(sessionsModule.useSessionsStore.getState().conversations.parent).toMatchObject({
+        reasoningEnabled: false,
+        thinkingLevel: 'high',
+      });
+
+      nextConversationId = 'new-with-remembered-thinking';
+      const created = await newConversation('project', { forceNew: true });
+      expect(created).toBe(nextConversationId);
+      expect(sessionsModule.useSessionsStore.getState().conversations[created!]).toMatchObject({
+        reasoningEnabled: true,
+        thinkingLevel: 'max',
+      });
+    });
+
+    it('已启动会话把恢复的档位随换模交给 worker', async () => {
+      const store = sessionsModule.useSessionsStore;
+      const { setModel, setThinking } = store.getState();
+      setThinking('parent', 'max');
+      setModel('parent', secondary.providerId, secondary.modelId);
+      store.setState((state) => ({
+        conversations: {
+          ...state.conversations,
+          parent: { ...state.conversations.parent, started: true },
+        },
+      }));
+      agentSetModel.mockClear();
+      setModel('parent', primary.providerId, primary.modelId);
+
+      await vi.waitFor(() =>
+        expect(agentSetModel).toHaveBeenCalledWith(
+          'parent',
+          primary.providerId,
+          primary.modelId,
+          undefined,
+          { reasoningEnabled: true, thinkingLevel: 'max' }
+        )
+      );
+    });
+
+    it('快速换回模型再改档，后发选择不会被慢的前一个换模覆盖', async () => {
+      const store = sessionsModule.useSessionsStore;
+      store.setState((state) => ({
+        conversations: {
+          ...state.conversations,
+          parent: { ...state.conversations.parent, started: true },
+        },
+      }));
+      const first = Promise.withResolvers<{ ok: boolean }>();
+      agentSetModel.mockClear().mockImplementationOnce(() => first.promise);
+      agentSetThinking.mockClear();
+      const { setModel, setThinking } = store.getState();
+      setModel('parent', secondary.providerId, secondary.modelId);
+      setModel('parent', primary.providerId, primary.modelId);
+      setThinking('parent', 'max');
+      try {
+        expect(agentSetModel).toHaveBeenCalledTimes(1);
+        expect(agentSetThinking).not.toHaveBeenCalled();
+      } finally {
+        first.resolve({ ok: true });
+      }
+      await vi.waitFor(() => expect(agentSetThinking).toHaveBeenCalledWith('parent', 'max'));
+      expect(agentSetModel).toHaveBeenCalledTimes(2);
+      expect(agentSetModel.mock.invocationCallOrder[1]).toBeLessThan(
+        agentSetThinking.mock.invocationCallOrder[0]
+      );
+    });
   });
 
   it('已归档的空会话不会被新建会话复用', async () => {

@@ -40,6 +40,7 @@ import type {
 import {
   APPROVAL_MODES,
   isDeliveryId,
+  isSessionModelReasoning,
   parseAgentCommand,
   parseConversationAuthorityRequest,
   parseCreateConversationAuthorityRequest,
@@ -3056,7 +3057,8 @@ export function registerAgentHandlers(): void {
       sessionId: unknown,
       providerId: unknown,
       modelId: unknown,
-      childGeneration?: unknown
+      childGeneration?: unknown,
+      reasoning?: unknown
     ) => {
       const identity = exactIdentity(sessionId);
       if (!identity) {
@@ -3072,6 +3074,12 @@ export function registerAgentHandlers(): void {
       if (!isNonEmptyString(providerId) || !isNonEmptyString(modelId)) {
         return { ok: false, error: 'providerId and modelId are required' };
       }
+      if (
+        reasoning !== undefined &&
+        ('parent' in identity || !isSessionModelReasoning(reasoning))
+      ) {
+        return { ok: false, error: 'invalid model reasoning settings' };
+      }
       let credentialKeys: ReadonlySet<string>;
       try {
         credentialKeys = await readStoredOauthCredentialKeys();
@@ -3081,7 +3089,9 @@ export function registerAgentHandlers(): void {
       // 凭据读取期间 child 可能开始新轮或换代；仍以最初选中的 exact identity 下发。
       if ('parent' in identity && !canChange())
         return { ok: false, error: 'This coworker cannot change models now.' };
-      return setSessionModel(identity, providerId, modelId, credentialKeys);
+      return reasoning === undefined
+        ? setSessionModel(identity, providerId, modelId, credentialKeys)
+        : setSessionModel(identity, providerId, modelId, credentialKeys, reasoning);
     }
   );
 

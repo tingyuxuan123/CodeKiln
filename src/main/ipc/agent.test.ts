@@ -1089,6 +1089,31 @@ describe('agent IPC Main identity boundary', () => {
     expect(mocks.setSessionModel).not.toHaveBeenCalled();
   });
 
+  it('主会话可随换模指定推理设置，脏档位不会被投递', async () => {
+    const handler = mocks.handlers.get(IPC_CHANNELS.AGENT_SET_MODEL);
+    const identity = { sessionId: 'conv-1', generation: 'gen-1' };
+    mocks.currentIdentity.mockReturnValue(identity);
+    await expect(
+      handler?.(event, 'conv-1', 'pv-B', 'model-1', undefined, {
+        reasoningEnabled: true,
+        thinkingLevel: 'off',
+      })
+    ).resolves.toMatchObject({ ok: false });
+    expect(mocks.setSessionModel).not.toHaveBeenCalled();
+
+    const reasoning = { reasoningEnabled: true, thinkingLevel: 'max' };
+    await expect(
+      handler?.(event, 'conv-1', 'pv-B', 'model-1', undefined, reasoning)
+    ).resolves.toMatchObject({ ok: true });
+    expect(mocks.setSessionModel).toHaveBeenCalledExactlyOnceWith(
+      identity,
+      'pv-B',
+      'model-1',
+      expect.anything(),
+      reasoning
+    );
+  });
+
   it('桌面可给空闲协作者换模型，只投递到指定的 child generation', async () => {
     const handler = mocks.handlers.get(IPC_CHANNELS.AGENT_SET_MODEL);
     const child = {

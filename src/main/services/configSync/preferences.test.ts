@@ -132,6 +132,18 @@ describe('config sync portable preference contract', () => {
     expect(SYNC_FIELDS).not.toContain('codeSearchAccountKey');
   });
 
+  it('按模型记忆的推理设置不随配置包导出或覆盖本机值', () => {
+    expect(SETTINGS_STATE_FIELDS).toContain('modelReasoningPreferences');
+    expect(SYNC_FIELDS).not.toContain('modelReasoningPreferences');
+    expect(CONFIG_SYNC_COMMIT_FIELDS).not.toContain('modelReasoningPreferences');
+    expect(() =>
+      validateBundle({
+        ...bundle({}),
+        state: { ...baseState(), modelReasoningPreferences: [] },
+      })
+    ).toThrow();
+  });
+
   it('Microcompaction 开关是本机行为，不随配置同步导出或提交', () => {
     expect(CONFIG_SYNC_FIELD_POLICY).toHaveProperty('microcompactEnabled', {
       mode: 'excluded',

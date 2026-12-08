@@ -22,6 +22,33 @@ it.each([true, false, 'false'])('水合时丢弃旧 LCU 设置 %s，不改变内
   expect(restored).toHaveProperty('disabledBuiltinTools', ['computer']);
 });
 
+it('恢复合法的每模型推理偏好，不把关闭当缺省，也不接受脏档位', () => {
+  const current = {
+    editMode: 'apply_patch' as const,
+    accentColor: 'ocean' as const,
+    modelReasoningPreferences: [],
+  };
+  const a = { providerId: 'p-a', modelId: 'sol' };
+  const b = { providerId: 'p-b', modelId: 'sol' };
+  expect(mergeSettingsState({}, current).modelReasoningPreferences).toEqual([]);
+  const disk = JSON.parse(
+    JSON.stringify({
+      modelReasoningPreferences: [
+        { ...a, reasoningEnabled: false },
+        { ...a, reasoningEnabled: true, thinkingLevel: 'max' },
+        { ...b, reasoningEnabled: false, thinkingLevel: 'unknown' },
+        { ...b, thinkingLevel: 'off' },
+        { providerId: '', modelId: 'sol', reasoningEnabled: true },
+        null,
+      ],
+    })
+  );
+  expect(mergeSettingsState(disk, current).modelReasoningPreferences).toEqual([
+    { ...a, reasoningEnabled: true, thinkingLevel: 'max' },
+    { ...b, reasoningEnabled: false },
+  ]);
+});
+
 describe('Kettu 桌面字体默认值升级', () => {
   const oldTypography = {
     body: { fontSize: 15, fontWeight: 400 },

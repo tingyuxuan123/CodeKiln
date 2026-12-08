@@ -20,6 +20,7 @@ import {
 import { parseWebSearchChain } from '@shared/webSearchChain';
 import { parseWorkspaceLayout } from '@shared/workspaceLayout';
 import { DEFAULT_MONO_FONT_FAMILY, normalizeDesktopChatTypography } from '@/lib/desktopTypography';
+import { normalizeModelReasoningPreferences } from './modelReasoningPreferences';
 
 /**
  * 持久化数据的版本迁移。
@@ -84,6 +85,13 @@ export function mergeSettingsState<T extends { editMode: EditMode; accentColor: 
     ...rest,
     ...search,
     ...codeSearch,
+    ...('modelReasoningPreferences' in source
+      ? {
+          modelReasoningPreferences: normalizeModelReasoningPreferences(
+            source.modelReasoningPreferences
+          ),
+        }
+      : {}),
     ...('imageGeneration' in source
       ? { imageGeneration: parseImageGenerationSettings(source.imageGeneration) }
       : {}),
