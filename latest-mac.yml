@@ -1,39 +1,28 @@
-version: 0.3.17
+version: 0.3.18
 files:
-  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.17/CodeKiln-0.3.17-arm64-mac.zip
-    sha512: NFPJ3WdhOPX/HXyRYlchR7/kbiGFVkYVsMGWLPumCPqVszntCdCclqVzeHMYu1uQgKWy7ROdsFIPgk/k9Dmd3w==
-    size: 189765418
-  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.17/CodeKiln-0.3.17-arm64.dmg
-    sha512: G953SDEehlwXyVcHpNRFYCKAYVXObvfmdEmCwVSm38FzrHgKGZYPgkETxIW0MEmbvqy4L/nLQhwTDVwCWmPAYA==
-    size: 184048816
-path: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.17/CodeKiln-0.3.17-arm64-mac.zip
-sha512: NFPJ3WdhOPX/HXyRYlchR7/kbiGFVkYVsMGWLPumCPqVszntCdCclqVzeHMYu1uQgKWy7ROdsFIPgk/k9Dmd3w==
-releaseDate: 2026-12-07T08:53:28.177Z
-releaseName: CodeKiln 0.3.17 — 个人测试
+  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.18/CodeKiln-0.3.18-arm64-mac.zip
+    sha512: RKN/G+7L26KH27VKk6P1EDwjDrEzOsJDIEKRZ5NDTdOEvN/imfF7UMFE0/CJE9fGRKD/S+p+Q6YgaqPkpRJCyg==
+    size: 189766802
+  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.18/CodeKiln-0.3.18-arm64.dmg
+    sha512: HMY9XP26Q3dzdqp7kc2EtMoT7nkaY4csNrR2C/fN0upOLEpKGHV1xmjKzYGSKaJby9zG/c+F8TMXkhat+dnwdw==
+    size: 184040424
+path: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.18/CodeKiln-0.3.18-arm64-mac.zip
+sha512: RKN/G+7L26KH27VKk6P1EDwjDrEzOsJDIEKRZ5NDTdOEvN/imfF7UMFE0/CJE9fGRKD/S+p+Q6YgaqPkpRJCyg==
+releaseDate: 2026-12-08T01:55:51.575Z
+releaseName: CodeKiln 0.3.18 — 个人测试
 releaseNotes: >
-  # CodeKiln 0.3.17
+  # CodeKiln 0.3.18
 
 
-  ## Git 改动面板
+  - 桌面聊天会按模型记住推理档位，切回模型时恢复上次的选择。
 
+  - 侧栏终端的配色跟随应用主题。
 
-  - 「改动」直接打开 Git 列表，可按文件或按组勾选。提交按钮显示勾选数量，未选文件原有的暂存内容不会被带入提交。
-
-  - 支持修改上次提交，以及确认上游分支后「提交并推送」。推送失败会单独提示，本地提交仍然保留。
-
-  - 用星光按钮为勾选的改动生成可编辑的提交信息。只有确认后才会调用已配置的模型，不会自动提交或推送。
-
-  - 可在面板内切换分支、查看工作树和增删行数。文件列表支持拖动调宽，文字更易读，修复了面板底部的多余滚动。
-
-
-  ## 扩展与设置
-
-
-  - 技能、MCP 连接和插件集中在「扩展」页管理，可查看和启用 Claude Code 中已安装的插件。
+  - Git 差异预览现在可以关闭。
 
 
   ---
 
 
-  个人测试通道 0.3.17：仅供信任 EnsoCode Local Signing 证书的 Mac arm64
+  个人测试通道 0.3.18：仅供信任 EnsoCode Local Signing 证书的 Mac arm64
   使用。不是正式发布（latest），未公证。安装与重启由用户操作。
