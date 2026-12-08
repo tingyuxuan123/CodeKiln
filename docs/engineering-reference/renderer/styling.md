@@ -146,6 +146,12 @@ sessions 依赖带进设计窗口。插件主题数据经 `extensionPlugins.list
 **配色方案选择器只在 `sync-terminal` 模式下影响界面外观**。
 在 `system`/`light`/`dark` 下改配色方案看不到界面变化，这是设计如此，不是 bug。
 
+右侧交互终端从当前应用的 `--panel` 和 `--foreground` 读取底色与默认文字，并匹配光标和选区。
+终端配色方案仍提供 ANSI 色；xterm 对应用底色上对比不足的文字做补偿。`sync-terminal` 下，
+应用配色确实来自终端预设时，终端沿用该预设的完整配色。切换只更新已有 xterm 的选项，不重建 PTY。
+`TerminalView` 用 `themeBridge` 观察实际根令牌及异步插件样式；不要只订阅 `settings.theme`，
+也不要把必须送达的通知绑到动画帧，设置窗口遮住主窗口时 Chromium 可以暂停这些帧。
+
 工作区、侧栏与右侧面板统一采用浮在外壳上的**圆角卡片**（对齐 ChatGPT/Codex 的 app shell：
 所有主表面共用 `12px` 圆角、左右与底部 `6px` 留缝（顶部直接衔接 44px 标题栏内部留白，保持标题栏上下对称）和细线描边，避免侧栏直角与工作区圆角并排割裂）。
 实现集中在 `globals.css`：`[data-enso='canvas']` 定义 `--workbench-card-gap`（`6px`）、
@@ -208,10 +214,10 @@ inverse 令牌取原始 `--background`，仍跟随 light/dark/sync-terminal，�
 - **第三方组件自己刷底色**（终端、代码高亮、diff）→ 给宿主元素挂 `data-slot`，在
   `globals.css` 的 `html.bg-image-enabled` 区块加一条覆写：内部置透，宿主只刷**一层**。
   若要求与主体完全一致，底色和 alpha 都取 `var(--background)` + `var(--bg-panel-alpha)`；
-  若产品明确要求保留独立色相（如聊天流代码块、侧栏终端），再用源色 + 对应独立 alpha。
-  终端属于后者：xterm 的文字与 16 色都来自终端主题，底色必须也取自 `--terminal-bg`，
-  否则「浅色界面 + 深色终端主题」会白字白底。半透明覆写还要叠 `.bg-image-media` 条件
-  （`BackgroundLayer` 真的铺出壁纸时才加），否则开关开着但没选图时终端只剩一层灰。
+  聊天流的命令输出仍保留独立配色。两种终端都由宿主使用 `--terminal-bg` 加 `--bg-code-alpha`
+  刷底，半透明覆写还要叠 `.bg-image-media`（`BackgroundLayer` 真的铺出壁纸时才加）。
+  右侧交互终端只置透 xterm 的 `.xterm-scrollable-element` 绘制层；不要把 xterm 主题背景本身
+  置透，否则其 ANSI 对比度计算与选区混色会失去真实底色。
   多层元素各刷一遍半透明会叠成不透明（diffs 踩过）。
 - **新的独立区域确实需要自己的档位**（如输入框、代码块）→ 走 settings store 加字段完整流程
   （`state.md`），新增一个滑块 + 一个 `--bg-*-alpha` 变量，并在上表登记。不要私自派生

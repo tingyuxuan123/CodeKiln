@@ -174,15 +174,19 @@ export function GitChangesView({
     void refresh(true);
   }, [refresh, editWriteKey, workspaceRevision]);
 
+  const closePreview = useCallback(() => {
+    setSelected(null);
+    setDiff(null);
+    setDiffLoading(false);
+  }, []);
+
   useEffect(() => {
     // A branch switch can change the meaning of a selected path without changing cwd.
     void workspaceRevision;
     setOverrides(new Map());
-    setSelected(null);
-    setDiff(null);
-    setDiffLoading(false);
+    closePreview();
     setDiscard(null);
-  }, [workspaceRevision]);
+  }, [workspaceRevision, closePreview]);
 
   const worktreeChanges = status?.worktreeChanges;
 
@@ -205,11 +209,9 @@ export function GitChangesView({
   useEffect(() => {
     if (!selected || !status) return;
     if (!status.worktreeChanges?.some((file) => file.path === selected)) {
-      setSelected(null);
-      setDiff(null);
-      setDiffLoading(false);
+      closePreview();
     }
-  }, [selected, status]);
+  }, [selected, status, closePreview]);
 
   useEffect(() => {
     void historyVersion;
@@ -682,7 +684,11 @@ export function GitChangesView({
       ) : (
         <GitPanelLayout
           title={t('Changed files')}
-          hasSelection={selected !== null}
+          preview={
+            selected
+              ? { label: `${t('Changes')} · ${selected}`, title: selected, onClose: closePreview }
+              : undefined
+          }
           listWidth={listWidth}
           setListWidth={setListWidth}
           actions={<GitFileViewToggle tree={tree} onToggle={() => setTree((value) => !value)} />}
@@ -912,15 +918,10 @@ export function GitChangesView({
             </>
           }
         >
-          {selected && (
-            <div
-              className="shrink-0 truncate border-b px-3 py-1 text-[calc(11rem/14)] text-muted-foreground"
-              title={selected}
-            >
-              {t('Changes')} · {selected}
-            </div>
-          )}
-          <GitDiffPreview result={diff} loading={selected !== null && diffLoading} />
+          <GitDiffPreview
+            result={selected ? diff : null}
+            loading={selected !== null && diffLoading}
+          />
         </GitPanelLayout>
       )}
       <ConfirmDialog

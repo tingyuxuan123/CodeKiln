@@ -46,23 +46,31 @@ export function readPluginTheme(doc: Document): PluginThemeSnapshot {
 }
 export function observePluginTheme(
   doc: Document,
-  push: (snapshot: PluginThemeSnapshot) => void
+  push: (snapshot: PluginThemeSnapshot) => void,
+  { flush = 'frame' }: { flush?: 'frame' | 'mutation' } = {}
 ): () => void {
   const win = doc.defaultView;
   if (!win) return () => {};
   let frame: number | undefined;
   let disposed = false;
   let previous = JSON.stringify(readPluginTheme(doc));
+  const refresh = () => {
+    if (disposed) return;
+    const snapshot = readPluginTheme(doc);
+    const serialized = JSON.stringify(snapshot);
+    if (serialized === previous) return;
+    previous = serialized;
+    push(snapshot);
+  };
   const schedule = () => {
     if (disposed || frame !== undefined) return;
+    if (flush === 'mutation') {
+      refresh();
+      return;
+    }
     frame = win.requestAnimationFrame(() => {
       frame = undefined;
-      if (disposed) return;
-      const snapshot = readPluginTheme(doc);
-      const serialized = JSON.stringify(snapshot);
-      if (serialized === previous) return;
-      previous = serialized;
-      push(snapshot);
+      refresh();
     });
   };
   const root = new win.MutationObserver(schedule);

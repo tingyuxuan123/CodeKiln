@@ -450,6 +450,31 @@ describe('Git changes panel', () => {
     expect(rowCheckbox('alpha.ts').checked).toBe(false);
   });
 
+  it('closes just the diff and preserves the file list, filter, checkboxes and commit draft', async () => {
+    await render();
+    const close = 'button[aria-label="Close diff preview"]';
+    const file = '[data-git-file="alpha.ts"] button[aria-pressed]';
+    const filter = container.querySelector<HTMLInputElement>('input[type="search"]')!;
+    const draft = container.querySelector<HTMLTextAreaElement>('textarea')!;
+    expect(container.querySelector(close)).toBeNull();
+    await click('[data-git-file="alpha.ts"] input[type="checkbox"]');
+    setText(filter, 'alpha');
+    setText(draft, 'Keep this commit draft');
+    await click(file);
+    expect(container.querySelector(file)?.getAttribute('aria-pressed')).toBe('true');
+
+    await click(close);
+    expect(container.querySelector(close)).toBeNull();
+    expect(container.querySelector(file)?.getAttribute('aria-pressed')).toBe('false');
+    expect(rowCheckbox('alpha.ts').checked).toBe(false);
+    expect(filter.value).toBe('alpha');
+    expect(draft.value).toBe('Keep this commit draft');
+
+    await click(file);
+    expect(container.querySelector(close)).not.toBeNull();
+    expect(h.commit).not.toHaveBeenCalled();
+  });
+
   it('the visible group total follows the file filter; unknown counts are not rendered as zero', async () => {
     h.status.mockResolvedValue({
       ...status,

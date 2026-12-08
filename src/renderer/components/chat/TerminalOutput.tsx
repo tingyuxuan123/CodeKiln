@@ -23,7 +23,7 @@ export function TerminalOutput({
   const appTheme = useSettingsStore((s) => s.theme);
   const fontFamily = useSettingsStore((s) => s.terminalFontFamily);
   const theme = getXtermTheme(terminalTheme) ?? defaultDarkTheme;
-  // 与右侧面板终端一致：底色对齐应用面板，16 色与前景仍取终端配色
+  // 聊天内的命令输出仍取终端预设前景，只在明暗一致时对齐应用面板底色。
   // biome-ignore lint/correctness/useExhaustiveDependencies: 应用主题模式变化后 --panel 才会变，必须借此重读
   const background = useMemo(
     () => matchTerminalBackground(theme.background, readAppPanelColor()),

@@ -1083,6 +1083,7 @@ export const zhTranslations: Record<string, string> = {
   'Could not load the diff.': '加载差异失败。',
   'Could not load the diff viewer.': '加载差异查看器失败。',
   'Select a file to view its diff.': '选择文件查看差异。',
+  'Close diff preview': '关闭差异预览',
   'No text changes to display.': '没有可显示的文本差异。',
   'Only line endings changed.': '仅换行符发生变化。',
   'No commits yet.': '暂无提交。',

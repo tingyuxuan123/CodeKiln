@@ -10,7 +10,6 @@ interface TerminalSearchBarProps {
   onFindNext: (query: string, options?: TerminalSearchOptions) => boolean;
   onFindPrevious: (query: string, options?: TerminalSearchOptions) => boolean;
   onClear: () => void;
-  theme?: { background?: string; foreground?: string };
 }
 
 export function TerminalSearchBar({
@@ -19,7 +18,6 @@ export function TerminalSearchBar({
   onFindNext,
   onFindPrevious,
   onClear,
-  theme,
 }: TerminalSearchBarProps) {
   const { t } = useI18n();
   const inputRef = useRef<HTMLInputElement>(null);
@@ -50,14 +48,8 @@ export function TerminalSearchBar({
 
   if (!open) return null;
 
-  const bg = theme?.background ?? '#1e1e1e';
-  const fg = theme?.foreground ?? '#d4d4d4';
-
   return (
-    <div
-      className="absolute top-2 right-2 z-10 flex items-center gap-1 rounded-md border px-2 py-1 shadow-lg"
-      style={{ backgroundColor: bg, borderColor: `${fg}30` }}
-    >
+    <div className="absolute top-2 right-2 z-10 flex items-center gap-1 rounded-md border border-border bg-popover px-2 py-1 text-popover-foreground shadow-lg">
       <input
         ref={inputRef}
         value={query}
@@ -82,18 +74,16 @@ export function TerminalSearchBar({
         placeholder={t('Search...')}
         className={cn(
           'w-40 bg-transparent text-sm outline-none placeholder:opacity-50',
-          found === false && query && 'text-red-400'
+          found === false && query && 'text-destructive'
         )}
-        style={{ color: fg }}
       />
       <button
         type="button"
         onClick={() => setCaseSensitive((v) => !v)}
         className={cn(
           'flex h-6 w-6 items-center justify-center rounded text-[calc(11rem/14)] font-bold',
-          caseSensitive ? 'bg-white/20' : 'opacity-50 hover:opacity-100'
+          caseSensitive ? 'bg-selection' : 'opacity-50 hover:opacity-100'
         )}
-        style={{ color: fg }}
         title={t('Case sensitive')}
       >
         Aa
@@ -103,9 +93,8 @@ export function TerminalSearchBar({
         onClick={() => setWholeWord((v) => !v)}
         className={cn(
           'flex h-6 w-6 items-center justify-center rounded text-[calc(11rem/14)] font-bold',
-          wholeWord ? 'bg-white/20' : 'opacity-50 hover:opacity-100'
+          wholeWord ? 'bg-selection' : 'opacity-50 hover:opacity-100'
         )}
-        style={{ color: fg }}
         title={t('Whole word')}
       >
         W
@@ -115,19 +104,17 @@ export function TerminalSearchBar({
         onClick={() => setRegex((v) => !v)}
         className={cn(
           'flex h-6 w-6 items-center justify-center rounded text-[calc(11rem/14)] font-bold',
-          regex ? 'bg-white/20' : 'opacity-50 hover:opacity-100'
+          regex ? 'bg-selection' : 'opacity-50 hover:opacity-100'
         )}
-        style={{ color: fg }}
         title={t('Regular expression')}
       >
         .*
       </button>
-      <div className="mx-1 h-4 w-px" style={{ backgroundColor: `${fg}30` }} />
+      <div className="mx-1 h-4 w-px bg-border" />
       <button
         type="button"
         onClick={() => search('prev')}
         className="flex h-6 w-6 items-center justify-center rounded opacity-70 hover:opacity-100"
-        style={{ color: fg }}
         title={t('Previous match')}
       >
         <ChevronUp className="h-4 w-4" />
@@ -136,7 +123,6 @@ export function TerminalSearchBar({
         type="button"
         onClick={() => search('next')}
         className="flex h-6 w-6 items-center justify-center rounded opacity-70 hover:opacity-100"
-        style={{ color: fg }}
         title={t('Next match')}
       >
         <ChevronDown className="h-4 w-4" />
@@ -145,7 +131,6 @@ export function TerminalSearchBar({
         type="button"
         onClick={onClose}
         className="flex h-6 w-6 items-center justify-center rounded opacity-70 hover:opacity-100"
-        style={{ color: fg }}
         title={t('Close')}
       >
         <X className="h-4 w-4" />

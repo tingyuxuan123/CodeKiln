@@ -15,6 +15,7 @@ import '@/styles/terminal-fonts.css';
 
 export interface TerminalOptions {
   theme?: ITheme;
+  minimumContrastRatio?: number;
   fontFamily: string;
   fontSize: number;
 }
@@ -37,6 +38,15 @@ export interface TerminalInstance {
 const registry = new Map<string, TerminalInstance>();
 let listenersBound = false;
 
+function xtermAppearance(options: TerminalOptions) {
+  return {
+    minimumContrastRatio: options.minimumContrastRatio ?? 1,
+    theme: options.theme,
+    fontFamily: `"Enso Nerd Symbols", ${options.fontFamily}`,
+    fontSize: options.fontSize,
+  };
+}
+
 function ensureListeners(): void {
   if (listenersBound) return;
   listenersBound = true;
@@ -55,11 +65,7 @@ export function acquireTerminal(termId: string, options: TerminalOptions): Termi
 
   const term = new Terminal({
     cursorBlink: true,
-    fontFamily: `"Enso Nerd Symbols", ${options.fontFamily}`,
-    fontSize: options.fontSize,
-    theme: options.theme,
-    // 背景图模式下 wrapper 半透明，xterm 自身不得再刷不透明底色
-    allowTransparency: true,
+    ...xtermAppearance(options),
     allowProposedApi: true,
     scrollback: 5000,
   });
@@ -107,6 +113,8 @@ export function attachTerminal(
   options: TerminalOptions
 ): TerminalInstance {
   const instance = acquireTerminal(termId, options);
+  // A detached instance may have missed an appearance change while its view was unmounted.
+  updateTerminalAppearance(termId, options);
   if (instance.host.parentElement !== wrapper) wrapper.appendChild(instance.host);
   if (!instance.opened && wrapper.isConnected && wrapper.clientWidth > 0) {
     instance.term.open(instance.host);
@@ -120,16 +128,9 @@ export function detachTerminal(termId: string): void {
   registry.get(termId)?.host.remove();
 }
 
-export function updateTerminalAppearance(
-  theme: ITheme | undefined,
-  fontFamily: string,
-  fontSize: number
-): void {
-  for (const { term } of registry.values()) {
-    term.options.theme = theme;
-    term.options.fontFamily = `"Enso Nerd Symbols", ${fontFamily}`;
-    term.options.fontSize = fontSize;
-  }
+export function updateTerminalAppearance(termId: string, options: TerminalOptions): void {
+  const instance = registry.get(termId);
+  if (instance) Object.assign(instance.term.options, xtermAppearance(options));
 }
 
 export function findInTerminal(

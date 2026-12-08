@@ -45,7 +45,7 @@ function TestLayout() {
   return (
     <GitPanelLayout
       title="Changed files"
-      hasSelection
+      preview={{ label: 'Changes · example.ts', title: 'example.ts', onClose: () => {} }}
       listWidth={listWidth}
       setListWidth={setListWidth}
       navigation={<p>File list</p>}

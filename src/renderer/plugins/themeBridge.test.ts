@@ -56,3 +56,19 @@ it('syncs same-mode accent, light palette, custom stylesheet and font changes an
   expect(push).toHaveBeenCalledTimes(count);
   stylesheet.remove();
 });
+
+it('can sync appearance without waiting for a render frame in an occluded window', async () => {
+  vi.spyOn(window, 'requestAnimationFrame').mockReturnValue(1);
+  const push = vi.fn();
+  const stop = observePluginTheme(document, push, { flush: 'mutation' });
+  try {
+    document.documentElement.style.setProperty('--panel', '#f5f8fa');
+    await vi.waitFor(() =>
+      expect(push).toHaveBeenCalledWith(
+        expect.objectContaining({ variables: expect.objectContaining({ '--panel': '#f5f8fa' }) })
+      )
+    );
+  } finally {
+    stop();
+  }
+});

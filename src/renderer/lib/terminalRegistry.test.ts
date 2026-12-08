@@ -108,10 +108,39 @@ describe('terminalRegistry font fallback', () => {
     registeredIds.push(termId);
     const instance = acquireTerminal(termId, { fontFamily: initialFontFamily, fontSize: 14 });
 
-    updateTerminalAppearance({}, updatedFontFamily, 16);
+    updateTerminalAppearance(termId, {
+      theme: { background: '#ffffff', foreground: '#1f1f1f' },
+      minimumContrastRatio: 4.5,
+      fontFamily: updatedFontFamily,
+      fontSize: 16,
+    });
 
     expect(xtermHarness.instances).toHaveLength(1);
     expect(xtermHarness.instances[0]).toBe(instance.term);
-    expect(instance.term.options.fontFamily).toBe(`"Enso Nerd Symbols", ${updatedFontFamily}`);
+    expect(instance.term.options).toMatchObject({
+      theme: { background: '#ffffff', foreground: '#1f1f1f' },
+      minimumContrastRatio: 4.5,
+      fontFamily: `"Enso Nerd Symbols", ${updatedFontFamily}`,
+      fontSize: 16,
+    });
+  });
+
+  it('挂回不可见期间切过主题的终端时，复用原 xterm 并用当前配色', async () => {
+    const { attachTerminal, detachTerminal } = await loadTerminalRegistry();
+    const termId = 'theme-after-detach';
+    registeredIds.push(termId);
+    const wrapper = document.body.appendChild(document.createElement('div'));
+    Object.defineProperty(wrapper, 'clientWidth', { value: 200 });
+    const font = { fontFamily: 'monospace', fontSize: 14 };
+    const dark = { background: '#141416', foreground: '#e6e6e7' };
+    const light = { background: '#ffffff', foreground: '#1f1f1f' };
+    const first = attachTerminal(termId, wrapper, { ...font, theme: dark });
+    detachTerminal(termId);
+
+    const returned = attachTerminal(termId, wrapper, { ...font, theme: light });
+
+    expect(returned.term).toBe(first.term);
+    expect(returned.term.open).toHaveBeenCalledTimes(1);
+    expect(returned.term.options.theme).toEqual(light);
   });
 });

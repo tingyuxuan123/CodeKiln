@@ -1,4 +1,4 @@
-import { ChevronDown } from 'lucide-react';
+import { ChevronDown, X } from 'lucide-react';
 import {
   type CSSProperties,
   type Dispatch,
@@ -10,6 +10,7 @@ import {
   useState,
 } from 'react';
 import { ResizeHandle } from '@/components/chat/ResizeHandle';
+import { Button } from '@/components/ui/button';
 import { useI18n } from '@/i18n';
 import { cn } from '@/lib/utils';
 
@@ -25,7 +26,7 @@ export interface GitListWidthProps {
 
 export function GitPanelLayout({
   title,
-  hasSelection,
+  preview,
   listWidth,
   setListWidth,
   navigation,
@@ -33,7 +34,7 @@ export function GitPanelLayout({
   children,
 }: GitListWidthProps & {
   title: string;
-  hasSelection: boolean;
+  preview?: { label: string; title: string; onClose: () => void };
   navigation: ReactNode;
   actions?: ReactNode;
   children: ReactNode;
@@ -43,6 +44,7 @@ export function GitPanelLayout({
   const container = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(true);
   const [containerWidth, setContainerWidth] = useState(0);
+  const hasSelection = preview !== undefined;
   const expanded = !hasSelection || open;
 
   useLayoutEffect(() => {
@@ -155,6 +157,22 @@ export function GitPanelLayout({
             hasSelection ? 'flex' : 'hidden'
           )}
         >
+          {preview && (
+            <div className="flex min-w-0 shrink-0 items-center gap-2 border-b py-0.5 pr-1 pl-3 text-[calc(11rem/14)] text-muted-foreground">
+              <span className="min-w-0 flex-1 truncate" title={preview.title}>
+                {preview.label}
+              </span>
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                aria-label={t('Close diff preview')}
+                title={t('Close diff preview')}
+                onClick={preview.onClose}
+              >
+                <X aria-hidden />
+              </Button>
+            </div>
+          )}
           {children}
         </div>
       </div>

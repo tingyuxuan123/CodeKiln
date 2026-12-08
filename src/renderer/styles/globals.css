@@ -517,20 +517,15 @@ html.bg-image-enabled diffs-container {
 }
 
 /**
- * 右侧面板的终端：xterm 容器与 wrapper 都内联刷同一底色（--terminal-bg）。
- * 底色由 matchTerminalBackground 决定：界面与终端配色同属深/浅一侧时取应用面板色，
- * 否则终端嵌进面板会露出一块色差矩形；明暗相反时保留终端配色底色，保证 xterm 的
- * 文字与 16 色始终有对比度。
- * 半透明只在真的铺了壁纸时加（BackgroundLayer 的 bg-image-media），否则实心渲染，
- * 免得终端主题色被壁纸底下的纯色冲淡成灰。聊天流 bash 输出（terminal-output）同理。
+ * 只在实际显示壁纸时由宿主用 --terminal-bg 刷一层半透明底色。
+ * xterm 仍需知道不透明的应用底色来计算 ANSI 对比度和选区混色；仅置透滚动容器的绘制层。
+ * 聊天流的 bash 输出有自己的 --terminal-bg，不和交互终端共用调色规则。
  */
 html.bg-image-enabled.bg-image-media [data-slot='terminal-pane'],
 html.bg-image-enabled.bg-image-media [data-slot='terminal-output'] {
   background-color: oklch(from var(--terminal-bg, var(--background)) l c h / var(--bg-code-alpha, 0.45)) !important;
 }
-html.bg-image-enabled [data-slot='terminal-pane'] .xterm,
-html.bg-image-enabled [data-slot='terminal-pane'] .xterm-viewport,
-html.bg-image-enabled [data-slot='terminal-pane'] .xterm-screen {
+html.bg-image-enabled.bg-image-media [data-slot='terminal-pane'] .xterm-scrollable-element {
   background-color: transparent !important;
 }
 /* 底部输入框：独立可调的不透明度（useBackgroundImage 写入 --bg-composer-alpha） */

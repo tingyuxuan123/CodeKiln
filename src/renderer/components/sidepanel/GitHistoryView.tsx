@@ -37,6 +37,11 @@ export function GitHistoryView({
   const [path, setPath] = useState<string | null>(null);
   const [diff, setDiff] = useState<GitFileDiffResult | null>(null);
   const [diffLoading, setDiffLoading] = useState(false);
+  const closePreview = () => {
+    setPath(null);
+    setDiff(null);
+    setDiffLoading(false);
+  };
 
   useEffect(() => {
     void retry;
@@ -109,7 +114,15 @@ export function GitHistoryView({
   return (
     <GitPanelLayout
       title={t('History')}
-      hasSelection={path !== null}
+      preview={
+        selectedCommit && path
+          ? {
+              label: `${selectedCommit.hash.slice(0, 7)} · ${path}`,
+              title: `${selectedCommit.subject} · ${path}`,
+              onClose: closePreview,
+            }
+          : undefined
+      }
       listWidth={listWidth}
       setListWidth={setListWidth}
       actions={<GitFileViewToggle tree={tree} onToggle={onToggleTree} />}
@@ -133,9 +146,7 @@ export function GitHistoryView({
                     setFiles([]);
                     setFilesLoading(!expanded);
                     setFilesError(null);
-                    setPath(null);
-                    setDiff(null);
-                    setDiffLoading(false);
+                    closePreview();
                   }}
                 >
                   <ChevronDown
@@ -230,15 +241,7 @@ export function GitHistoryView({
         </div>
       }
     >
-      {selectedCommit && path && (
-        <div
-          className="shrink-0 truncate border-b px-3 py-1 text-[calc(11rem/14)] text-muted-foreground"
-          title={`${selectedCommit.subject} · ${path}`}
-        >
-          {selectedCommit.hash.slice(0, 7)} · {path}
-        </div>
-      )}
-      <GitDiffPreview result={diff} loading={diffLoading} />
+      <GitDiffPreview result={path ? diff : null} loading={path !== null && diffLoading} />
     </GitPanelLayout>
   );
 }
