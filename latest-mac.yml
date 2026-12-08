@@ -1,28 +1,28 @@
-version: 0.3.19
+version: 0.3.20
 files:
-  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.19/CodeKiln-0.3.19-arm64-mac.zip
-    sha512: M+XB4hP4dLgF+AHZ26hJAoW90euxtR1VTQ8XqEuHg4o3HTUQqzASykQYuTPMYb48srQoUhMswi/FggbG1FVWvg==
-    size: 188509593
-  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.19/CodeKiln-0.3.19-arm64.dmg
-    sha512: XkzldIQG7oWWywSJdOCfRuPpe5b4533OfEb0wfhV6kbJqY9F9TW0cedPe41cSIaoMZ5cXKxjhiB54KvMVoQ3Pw==
-    size: 182786977
-path: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.19/CodeKiln-0.3.19-arm64-mac.zip
-sha512: M+XB4hP4dLgF+AHZ26hJAoW90euxtR1VTQ8XqEuHg4o3HTUQqzASykQYuTPMYb48srQoUhMswi/FggbG1FVWvg==
-releaseDate: 2026-12-08T07:43:53.447Z
-releaseName: CodeKiln 0.3.19 — 个人测试
+  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.20/CodeKiln-0.3.20-arm64-mac.zip
+    sha512: XJHokO7Mgdky4u3d2YXWDRmCk7rxgF6yy0sSHQtOgfGdYz4yp811nGQqEtbnL9EHyijgd44hgoudrVT2H+QCzg==
+    size: 188515443
+  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.20/CodeKiln-0.3.20-arm64.dmg
+    sha512: WYA7OVsUvP0iOJEW5+OJzA7KFAeO7JPSaOmGZ6O7QVW6cB2oDE/wQFbemE3BI/Ru27Ruj3QnZpVNsPNMAEFoHg==
+    size: 182797588
+path: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.20/CodeKiln-0.3.20-arm64-mac.zip
+sha512: XJHokO7Mgdky4u3d2YXWDRmCk7rxgF6yy0sSHQtOgfGdYz4yp811nGQqEtbnL9EHyijgd44hgoudrVT2H+QCzg==
+releaseDate: 2026-12-08T09:25:08.912Z
+releaseName: CodeKiln 0.3.20 — 个人测试
 releaseNotes: >
-  # CodeKiln 0.3.19
+  # CodeKiln 0.3.20
 
 
-  - 移除了外置浏览器切换和 Chrome 扩展连接。浏览器工具只使用内置浏览器，旧会话记录不变。
+  - 内置浏览器不再为了个别慢资源一直等整页加载；网页首屏延迟出现时，也能直接返回加载后的可用控件。
 
-  - 升级后会清理 CodeKiln 留下的旧浏览器连接注册，不会卸载你手动安装的扩展，也不会改动标签页或登录状态。
+  - 点击和连续操作会更快返回页面变化，减少重复读取和不必要的等待。
 
-  - 图片工作台现在可以直接粘贴图片作为参考图。
+  - 等待超时或被页面弹窗挡住时，浏览器工具会返回当前可见的控件，方便判断下一步。
 
 
   ---
 
 
-  个人测试通道 0.3.19：仅供信任 EnsoCode Local Signing 证书的 Mac arm64
+  个人测试通道 0.3.20：仅供信任 EnsoCode Local Signing 证书的 Mac arm64
   使用。不是正式发布（latest），未公证。安装与重启由用户操作。
