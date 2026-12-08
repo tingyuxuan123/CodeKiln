@@ -79,8 +79,7 @@
       "!src/renderer/features/design/vetta",
       "!src/renderer/assets/file-icons",
       "!src/renderer/assets/provider-icons",
-      "!resources/design",
-      "!resources/browser-extension"
+      "!resources/design"
     ]
   },
   "overrides": [

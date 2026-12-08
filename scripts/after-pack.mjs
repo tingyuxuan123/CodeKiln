@@ -3,7 +3,6 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { findArchMismatches } from '../src/tooling/packagedArch.mjs';
 import stripPackagedNatives from '../src/tooling/stripPackagedNatives.mjs';
-import { copyBrowserNativeHost } from './browser-native-host.mjs';
 import { stripForeignDesignPackages } from './prepare-design-engine.mjs';
 import { copySlipwingDistribution } from './prepare-slipwing.mjs';
 import { copyRtkDistribution } from './rtk.mjs';
@@ -53,11 +52,6 @@ export default async function afterPack(context) {
     archName(context.arch)
   );
   await copySlipwingDistribution(
-    packagedResourcesDir(context),
-    context.electronPlatformName,
-    archName(context.arch)
-  );
-  await copyBrowserNativeHost(
     packagedResourcesDir(context),
     context.electronPlatformName,
     archName(context.arch)

@@ -3323,22 +3323,8 @@ export const zhTranslations: Record<string, string> = {
   'Main window': '主窗口',
   Window: '窗口',
   'Built-in browser': '内置浏览器',
-  "CodeKiln's own browser, with its own sign-ins": 'CodeKiln 内置的浏览器，使用独立的登录状态',
-  'Your own Chrome, on the tabs in the CodeKiln group':
-    '使用你自己的 Chrome，仅限 CodeKiln 标签组中的页面',
-  'No browser is connected to CodeKiln.': '尚未连接你的浏览器。',
   'Your browser is not connected to CodeKiln': '尚未连接你的浏览器。',
   'Your browser disconnected from CodeKiln': '你的浏览器已断开连接。',
-  'Use the installed CodeKiln app to connect your browser.':
-    '请使用已安装的 CodeKiln 连接你的浏览器。',
-  'The external browser bridge is not running. Restart CodeKiln.':
-    '浏览器连接服务未启动，请重启 CodeKiln。',
-  'In Chrome extensions, enable Developer mode and load the bundled extension unpacked. It connects automatically while CodeKiln is open.':
-    '在 Chrome 的「扩展程序」页面开启开发者模式，点击「加载已解压的扩展程序」，选择下方目录。CodeKiln 打开时会自动连接。',
-  'Show extension folder': '显示扩展程序目录',
-  'Could not show the browser extension folder.': '无法显示扩展程序目录。',
-  'Could not switch browsers. Check the connection and try again.':
-    '切换浏览器失败，请检查连接后重试。',
   Service: '服务',
   Tool: '工具',
   'Child process': '子进程',

@@ -10,9 +10,9 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === 'object' && !Array.isArray(value);
 
 /** 只给对象结果加一个字段，原有字段与顺序不动；非对象结果原样返回。 */
-export function withBrowserTarget<T>(value: T, target: BrowserTarget): T {
+export function withBuiltinBrowserTarget<T>(value: T): T {
   if (!isRecord(value)) return value;
-  return { ...value, [BROWSER_TARGET_FIELD]: target } as T;
+  return { ...value, [BROWSER_TARGET_FIELD]: 'builtin' } as T;
 }
 
 /** 读回执里的目标；缺字段、非法值一律当作「没有回执」。 */

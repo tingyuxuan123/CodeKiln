@@ -2,8 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { parseBrowserActInterruption } from '@shared/browser/actionReceipt';
-import { parseBrowserTarget } from '@shared/browser/target';
-import { withBrowserTarget } from '@shared/browser/targetReceipt';
+import { withBuiltinBrowserTarget } from '@shared/browser/targetReceipt';
 import {
   type ChildSessionIdentity,
   DESIGNER_AGENT_TYPE_KEY,
@@ -140,12 +139,6 @@ import { PluginMcpRequests } from '../services/extensionPlugins/mcpRequests';
 import { observePluginPlanEvent, PluginPlanStates } from '../services/extensionPlugins/planPolicy';
 import { SessionStateTracker } from '../services/extensionPlugins/sessionState';
 import { listAllSessions, listProjectSessions } from '../services/extensionPlugins/sessions';
-import {
-  browserTargets,
-  externalBrowserHost,
-  externalBrowserState,
-  setBrowserTarget,
-} from '../services/externalBrowser';
 import { searchFiles } from '../services/fileSearch';
 import { HumanRequestTimeouts } from '../services/humanRequestTimeouts';
 import { independentImageProvider } from '../services/imageGeneration/providerHost';
@@ -2121,8 +2114,6 @@ export function registerAgentHandlers(): void {
 
       void browserHost.closeForSession(workerEvent.identity.sessionId, { force: true });
       computerHost.close(workerEvent.identity.sessionId);
-      // 会话真的结束了：外置浏览器的选择不带进下一段对话。
-      browserTargets.clear(workerEvent.identity.sessionId);
     }
     if (workerEvent.type === 'browser-cancel') {
       const pending = pendingBrowser.get(workerEvent.requestId);
@@ -2245,26 +2236,6 @@ export function registerAgentHandlers(): void {
         reject('Only the user can reveal downloaded files');
         return;
       }
-      // 切换浏览器目标不进任何后端：Main 只写下本会话的选择。
-      if (op === 'target') {
-        const requested = parseBrowserTarget(
-          params && typeof params === 'object' ? (params as Record<string, unknown>).target : null
-        );
-        if (!requested) {
-          reject('target must be "builtin" or "external"');
-          return;
-        }
-        try {
-          setBrowserTarget(identity.sessionId, requested);
-          sendBrowserResultToSession(identity, requestId, {
-            ok: true,
-            result: externalBrowserState(identity.sessionId),
-          });
-        } catch (error) {
-          reject(error instanceof Error ? error.message : String(error));
-        }
-        return;
-      }
       const controller = new AbortController();
       const timer = setTimeout(() => {
         const pending = pendingBrowser.get(requestId);
@@ -2283,27 +2254,13 @@ export function registerAgentHandlers(): void {
         browserToolAllowed(identity);
       void (async () => {
         try {
-          // 后端按会话选择分派：默认内置，用户明确切到外置才走用户的浏览器。
-          // 同一个 target 写进回执：模型和渲染层据此知道这次请求落在哪个浏览器，
-          // 既不用相信模型对会话的描述，也不靠默认值猜。
-          const target = browserTargets.get(identity.sessionId);
-          const external = externalBrowserHost();
-          const result =
-            target === 'external'
-              ? await (external
-                  ? external.invoke(identity.sessionId, op, params, {
-                      signal: controller.signal,
-                    })
-                  : Promise.reject(
-                      new Error('The external browser is selected but not available in this run.')
-                    ))
-              : await browserHost.invoke(identity.sessionId, op, params, {
-                  signal: controller.signal,
-                });
+          const result = await browserHost.invoke(identity.sessionId, op, params, {
+            signal: controller.signal,
+          });
           if (current()) {
             sendBrowserResultToSession(identity, requestId, {
               ok: true,
-              result: withBrowserTarget(result, target),
+              result: withBuiltinBrowserTarget(result),
             });
           } else if (
             pendingBrowser.get(requestId) === entry &&
@@ -2315,7 +2272,7 @@ export function registerAgentHandlers(): void {
               const { observation: _observation, ...progress } = receipt;
               sendBrowserResultToSession(identity, requestId, {
                 ok: true,
-                result: withBrowserTarget(progress, target),
+                result: withBuiltinBrowserTarget(progress),
               });
             }
           }

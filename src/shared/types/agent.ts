@@ -274,8 +274,6 @@ export const BROWSER_OPS = [
   'tabs',
   'lock',
   'close',
-  /** 会话级：切换本会话用内置浏览器还是用户自己的浏览器。Main 拦截，不进后端。 */
-  'target',
   'cdp',
   'navigation',
   'read_text',

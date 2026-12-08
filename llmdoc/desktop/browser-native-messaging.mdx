@@ -1,33 +1,26 @@
 ---
-description: "用户浏览器的 Chromium Native Messaging：扩展身份与用户级注册、握手重连、不重放与不回退、Main 实际路由及时间线回执。"
+description: "浏览器工具的内置 Electron BrowserHost、browserTarget 回执及旧 external 历史；外置 Native Messaging 退役与打包升级清理（macOS/Linux 清单、Windows HKCU）。"
 kind: architecture
 code:
   paths:
-    - src/main/services/browserNativeRegistration.ts
-    - src/main/services/externalBrowser.ts
-    - src/main/services/externalBrowserBridge.ts
-    - src/main/services/externalBrowserHost.ts
-    - packages/browser-native-host/main.go
-    - packages/browser-native-host/origin.go
-    - packages/browser-native-host/origin_prod.go
-    - packages/browser-native-host/internal/host/host.go
-    - packages/browser-native-host/internal/endpoint/endpoint.go
-    - packages/browser-native-host/internal/endpoint/file_unix.go
-    - packages/browser-native-host/internal/endpoint/file_windows.go
-    - packages/browser-native-host/internal/transport/unix.go
-    - packages/browser-native-host/internal/transport/peer_linux.go
-    - resources/browser-extension/background.js
-    - resources/browser-extension/manifest.json
+    - electron-builder.yml
+    - src/agent/tools/browser.ts
+    - src/main/index.ts
     - src/main/ipc/agent.ts
+    - src/main/services/browserHost.ts
+    - src/main/services/retiredBrowserRegistration.ts
+    - src/shared/browser/actionReceipt.ts
+    - src/shared/browser/target.ts
     - src/shared/browser/targetReceipt.ts
     - src/renderer/stores/sessions/browserPresentation.ts
+    - src/renderer/stores/sessions/timeline.ts
 ---
 
-# 用户浏览器：原生连接与执行回执
+# 浏览器工具：内置执行、回执与 Native Messaging 退役
 
-- **免手填令牌不等于免认证。** 打包版为固定扩展 ID 注册随包 native host，开发实例不覆盖注册。注册只作用于当前用户；扩展 ID 是浏览器与宿主的身份契约，改扩展公钥时不能只改 manifest。macOS/Linux 走当前用户私有的 Unix socket，Windows 走仅本机端口及双向挑战验证，凭据不进扩展、renderer 或 worker。旧 WebSocket 扩展须换成原生连接版本；不保留旧入口作兼容回退。
-- **Chrome 端口与桌面连接是两段生命周期。** Native host 持有扩展端口，CodeKiln 不在线时继续等桌面桥；仅有端口或传输连通不算可用，Main 验过扩展协议握手才就绪。断连时待处理请求失败，旧标签绑定和元素引用不可跨连接复用；重连不重放输入。已经选了外置却不可用时明确失败，不把操作悄悄发到内置浏览器。
-- **会话选择不证明动作落点。** Composer 表示当前会话的选择；Main 在分派时捕获实际目标，并用同一值填入结构化回执，包括可返回的批量中断进度。时间线只投影回执，不从当前选择、模型描述或默认值补标审批中或缺回执的动作。回执的目标字段说明路由，不证明动作成功。
-- **验收要跨越真实的生命周期。** 用独立 Chrome 配置验证空闲后仍可用及桌面桥重启后可重新握手；短暂连通或仅测试宿主不能替代这项验证。Windows 交叉编译或协议测试不能替代安装版的注册与真实浏览器验收。
+- **内置执行不依赖外置连接。** Main 将 Agent 的 `browser_*` 调用交给内置 Electron `BrowserHost`。旧 Native Messaging 的目标切换、外置桥和随包宿主及扩展均已退役；不保留外置分派或回退，内置执行也不等待升级清理。
+- **回执证明落点，不证明成功。** Main 给结构化结果写入 `browserTarget: "builtin"`，包括仍可回传的 `browser_act` 中断进度。只要仍读取旧会话，`external` 就是只读历史值，不表示可选目标，也不能改写为 `builtin`。时间线不按默认值或模型描述给审批中或缺少合法回执的动作补标；只有组内每条回执的目标一致才给整组标注落点。
+- **升级只清理应用所有的残留。** 仅打包版 Main 在启动后后台尽力清理，开发版不动。只移除在当前用户范围内与旧 CodeKiln 身份或专用布局匹配的清单、暂存宿主和 endpoint 描述文件；Windows 仅注销指向旧清单位置的 HKCU 32 位视图默认值，不删整键。清理不跟随候选链接或 endpoint 所指对象，不卸载扩展、不动浏览器用户资料。支持的升级路径仍可能带来此类残留时，保留这项清理。
+- **注册表仿真不能替代实机升级。** 修改 Windows 清理规则时，用留有旧登记的安装验证打包版升级，检查实际用户注册表只移除了匹配的默认值，且原有浏览器资料未受影响。
 
-就绪与断连见 `src/main/services/externalBrowserBridge.ts`（`ExternalBrowserBridge`）；路由事实见 `src/shared/browser/targetReceipt.ts`（`withBrowserTarget`）。
+回执写入见 `src/shared/browser/targetReceipt.ts`（`withBuiltinBrowserTarget`）；清理边界见 `src/main/services/retiredBrowserRegistration.ts`（`cleanupRetiredBrowserRegistration`）。

@@ -1,20 +1,20 @@
 import { describe, expect, it } from 'vitest';
-import { browserTargetOf, withBrowserTarget } from './targetReceipt';
+import { browserTargetOf, withBuiltinBrowserTarget } from './targetReceipt';
 
 describe('browser target receipts', () => {
   it('marks an object result without touching the fields it already had', () => {
-    expect(withBrowserTarget({ tabId: 'tab-1', completed: 2 }, 'external')).toEqual({
+    expect(withBuiltinBrowserTarget({ tabId: 'tab-1', completed: 2 })).toEqual({
       tabId: 'tab-1',
       completed: 2,
-      browserTarget: 'external',
+      browserTarget: 'builtin',
     });
   });
 
   it('leaves a non-object result exactly as it was', () => {
-    expect(withBrowserTarget('plain text', 'builtin')).toBe('plain text');
-    expect(withBrowserTarget(['a'], 'builtin')).toEqual(['a']);
-    expect(withBrowserTarget(null, 'builtin')).toBeNull();
-    expect(withBrowserTarget(undefined, 'builtin')).toBeUndefined();
+    expect(withBuiltinBrowserTarget('plain text')).toBe('plain text');
+    expect(withBuiltinBrowserTarget(['a'])).toEqual(['a']);
+    expect(withBuiltinBrowserTarget(null)).toBeNull();
+    expect(withBuiltinBrowserTarget(undefined)).toBeUndefined();
   });
 
   it('only trusts a receipt value the app itself could have written', () => {

@@ -306,7 +306,6 @@ import { decorateSessionTools } from './toolDecorators';
 import { installStableToolOrder } from './toolOrder';
 import { ToolOutputBudget } from './toolOutputBudget';
 import { BrowserInvoker, createBrowserTools, withNavigateApproval } from './tools/browser';
-import { createBrowserTargetTool } from './tools/browserTarget';
 import { createCodeSearchTool } from './tools/codeSearch';
 import { ComputerInvoker, createComputerTool, withComputerApproval } from './tools/computer';
 import { createDesignTools, DesignInvoker } from './tools/design';
@@ -3525,13 +3524,10 @@ export class SessionSupervisor {
         )
       ),
       ...(browser
-        ? builtin('browser', [
-            // 目标切换自己带审批，不走 withNavigateApproval 的导航摘要。
-            ...createBrowserTools(browser).map((tool) => withNavigateApproval(gate, tool)),
-            createBrowserTargetTool(browser, (summary, signal) =>
-              gate.ask('browser_target', 'mcp', summary, signal)
-            ),
-          ])
+        ? builtin(
+            'browser',
+            createBrowserTools(browser).map((tool) => withNavigateApproval(gate, tool))
+          )
         : []),
       ...builtin('web', createWebTools({ chain: () => this.webSearchChain })),
       ...(imageGeneration

@@ -1,14 +1,7 @@
-import { join } from 'node:path';
-import { parseBrowserTarget } from '@shared/browser/target';
 import { parseBrowserViewport, viewportToDip } from '@shared/browser/viewport';
 import { IPC_CHANNELS } from '@shared/types';
-import { app, ipcMain, shell, type WebContents } from 'electron';
+import { ipcMain, type WebContents } from 'electron';
 import { browserHost } from '../services/browserHost';
-import {
-  externalBrowserState,
-  onExternalBrowserChange,
-  setBrowserTarget,
-} from '../services/externalBrowser';
 import { sendToAllWindows } from '../windows/createAppWindow';
 import { isMainWebContents } from '../windows/MainWindow';
 import { isSettingsWebContents } from '../windows/SettingsWindow';
@@ -222,28 +215,5 @@ export function registerBrowserHandlers(): void {
   );
   browserHost.onDesignMode((event) => {
     sendToAllWindows(IPC_CHANNELS.BROWSER_DESIGN_MODE_EVENT, event);
-  });
-  // 用户自己浏览器里的扩展：状态读取、切换、连接变化广播。
-  ipcMain.handle(IPC_CHANNELS.BROWSER_EXTERNAL_STATE, (event, sessionId: unknown) =>
-    fromMainRenderer(event) && isId(sessionId) ? externalBrowserState(sessionId) : null
-  );
-  ipcMain.handle(
-    IPC_CHANNELS.BROWSER_EXTERNAL_SET_TARGET,
-    (event, sessionId: unknown, target: unknown) => {
-      if (!fromMainRenderer(event) || !isId(sessionId)) throw new Error('Invalid request');
-      const parsed = parseBrowserTarget(target);
-      if (!parsed) throw new Error('Invalid browser target');
-      setBrowserTarget(sessionId, parsed);
-      return externalBrowserState(sessionId);
-    }
-  );
-  ipcMain.handle(IPC_CHANNELS.BROWSER_EXTERNAL_SHOW_EXTENSION, (event) => {
-    if (!fromMainRenderer(event)) return false;
-    const resources = app.isPackaged ? process.resourcesPath : join(app.getAppPath(), 'resources');
-    shell.showItemInFolder(join(resources, 'browser-extension'));
-    return true;
-  });
-  onExternalBrowserChange((change) => {
-    sendToAllWindows(IPC_CHANNELS.BROWSER_EXTERNAL_CHANGED, change);
   });
 }

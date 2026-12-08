@@ -33,6 +33,21 @@ const DISPATCH_ID = '66666666-6666-4666-8666-666666666666';
 
 const parent = { sessionId: 'conversation-1', generation: PARENT_GENERATION } as const;
 
+it('浏览器协议保留内置操作，不再接受旧的目标切换请求', () => {
+  const invoke = {
+    type: 'browser-invoke',
+    identity: parent,
+    seq: 1,
+    requestId: 'browser-1',
+    op: 'navigate',
+    params: { url: 'https://example.com/' },
+  };
+  expect(parseAgentWorkerEvent(invoke)).toEqual(invoke);
+  expect(
+    parseAgentWorkerEvent({ ...invoke, op: 'target', params: { target: 'external' } })
+  ).toBeNull();
+});
+
 describe('design tool transport', () => {
   it('canvas 命令严格校验完整 cwd 字符串集合及字段', () => {
     for (const cwds of [[], ['/project/a', '/project/b'], ['C:\\project']]) {

@@ -1,3 +1,4 @@
+import { homedir } from 'node:os';
 import path from 'node:path';
 import { electronApp, optimizer } from '@electron-toolkit/utils';
 import { pluginInstallSettingsLink } from '@shared/extensionPlugins/pluginProtocol';
@@ -22,7 +23,6 @@ import {
 import { browserHost } from './services/browserHost';
 import { computerHost } from './services/computerHost';
 import { deviceHost } from './services/deviceHost';
-import { startExternalBrowserBridge, stopExternalBrowserBridge } from './services/externalBrowser';
 import { releaseLocalChatSlot, syncLocalChatFromSettings } from './services/llama/chat';
 import { disposeLlamaRuntime, llamaRuntimeActive } from './services/llama/runtime';
 import {
@@ -31,6 +31,7 @@ import {
 } from './services/localImageProtocol';
 import { getProxyConfig } from './services/proxyConfig';
 import { startRemoteHost, stopRemoteHost } from './services/remoteHost';
+import { cleanupRetiredBrowserRegistration } from './services/retiredBrowserRegistration';
 import { hydrateShellPath, seedProcessPath } from './services/shellPath';
 import { syncSpeechFromSettings } from './services/speech/service';
 import { disposeAllTerminals, hasPendingPtys, waitPtyQuitIdle } from './services/terminalService';
@@ -115,8 +116,6 @@ if (!gotTheLock) {
     });
 
     registerIpcHandlers();
-    // 用户自己浏览器：打包版注册 Chrome 原生宿主，扩展安装后自动连接。
-    startExternalBrowserBridge();
     if (app.isPackaged) app.setAsDefaultProtocolClient('codekiln');
     pluginInstallInbox.start((url) => {
       void import('./ipc/window').then(({ openSettingsDeepLink }) =>
@@ -144,7 +143,7 @@ if (!gotTheLock) {
     ensureTray();
     // 内嵌浏览器 guest view 挂主窗口（无头也要 viewport）；窗口重建后 getMainWindow 自动指向新窗
     browserHost.setHostWindow(getMainWindow);
-    // 两个后台服务都不依赖窗口，同样延后，避免堵住首帧。
+    // 后台服务和旧安装清理不依赖窗口，同样延后，避免堵住首帧。
     setImmediate(() => {
       // worker 的 env 是 fork 时的快照：等系统代理解析后再 fork，
       // 打包版再等登录 shell 探测出真实 PATH。
@@ -156,6 +155,19 @@ if (!gotTheLock) {
       }
       // 手机第二屏：恢复已配对设备的中继连接
       void startRemoteHost();
+      const platform = process.platform;
+      if (
+        app.isPackaged &&
+        (platform === 'darwin' || platform === 'win32' || platform === 'linux')
+      ) {
+        void cleanupRetiredBrowserRegistration({
+          platform,
+          home: homedir(),
+          env: process.env,
+        }).catch((error: unknown) =>
+          console.warn('[browser] legacy registration cleanup failed:', error)
+        );
+      }
     });
     void initAutoUpdater(mainWindow);
     if (consumeTrayReenterAfterUpdate()) scheduleReenterServerMode();
@@ -178,7 +190,6 @@ if (!gotTheLock) {
     stopRemoteHost();
     browserQuitDrain ??= browserHost.dispose();
     computerHost.closeAll();
-    void stopExternalBrowserBridge();
   });
   // node-pty TSFN / llama AsyncWorker 在 FreeEnvironment 期间回调会 SIGABRT；
   // 两步必须共用一次 preventDefault，谁先 app.quit 都会拆掉另一边的环境。
