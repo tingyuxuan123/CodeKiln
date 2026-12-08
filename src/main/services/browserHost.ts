@@ -122,7 +122,7 @@ import type {
   BrowserDevice,
   BrowserTabState,
 } from '@shared/types/browser';
-import type { Session, WebContents } from 'electron';
+import type { Session, WebContents, WebFrameMain } from 'electron';
 import { app, BrowserWindow, session, WebContentsView } from 'electron';
 import { getWorkbenchView } from '../windows/createAppWindow';
 import { pinnedWorkbenchBounds } from '../windows/win32Restore';
@@ -342,6 +342,8 @@ interface Tab {
   navigationSeq: number;
   /** loadTabUrl 期间由统一 dom-ready 监听回调，避免重复挂卸事件。 */
   onDomReady?: () => void;
+  /** 只在当前主文档的 DOM 已就绪时，才允许动作脚本不等子资源。 */
+  domReadyFrame?: WebFrameMain;
   snapshotScope: string;
   snapshotSeq: number;
   restoring?: Promise<void>;
@@ -1921,13 +1923,23 @@ export class BrowserHost {
     }
   }
 
+  private runActionDomScript(tab: Tab, script: string): Promise<unknown> {
+    this.assertTabActive(tab);
+    const contents = tab.view.webContents;
+    const frame = tab.domReadyFrame;
+    // WebContents.executeJavaScript would wait for did-stop-loading all over again.
+    if (frame && contents.isLoading() && contents.mainFrame === frame && !frame.isDestroyed())
+      return frame.executeJavaScript(script, true);
+    return contents.executeJavaScript(script, true);
+  }
+
   private async scanActionState(tab: Tab, settle: boolean): Promise<SnapshotEntry[]> {
     const generation = tab.generation;
     const prefix = `${tab.snapshotScope}-${++tab.snapshotSeq}`;
     const refs = tab.lastSnapshot?.refs ?? [];
-    const raw: unknown = await tab.view.webContents.executeJavaScript(
-      pageActionObservationScript(prefix, refs, settle),
-      true
+    const raw = await this.runActionDomScript(
+      tab,
+      pageActionObservationScript(prefix, refs, settle)
     );
     this.assertSnapshotCurrent(tab, generation);
     const read = parsePageReadSnapshot(raw, prefix);
@@ -2016,8 +2028,9 @@ export class BrowserHost {
       }
       let entries = await this.scanActionState(tab, true);
       if (opts?.waitForContent && entries.length === 0) {
-        await tab.view.webContents.executeJavaScript(PAGE_WAIT_CONTENT_SCRIPT, true);
-        this.assertTabActive(tab);
+        const generation = tab.generation;
+        await this.runActionDomScript(tab, PAGE_WAIT_CONTENT_SCRIPT);
+        this.assertSnapshotCurrent(tab, generation);
         entries = await this.scanActionState(tab, true);
       }
       let pending = tab.activity.pendingSince(since);
@@ -2522,10 +2535,7 @@ export class BrowserHost {
     onDispatch?: () => void
   ): Promise<PageInfo> {
     this.assertRef(tab, ref);
-    const point: unknown = await tab.view.webContents.executeJavaScript(
-      pagePrepareInputScript(ref),
-      true
-    );
+    const point = await this.runActionDomScript(tab, pagePrepareInputScript(ref));
     this.assertTabActive(tab);
     this.assertRef(tab, ref);
     if (!isRecord(point) || typeof point.x !== 'number' || typeof point.y !== 'number')
@@ -2564,10 +2574,7 @@ export class BrowserHost {
     onDispatch?: () => void
   ): Promise<PageInfo> {
     this.assertRef(tab, ref);
-    const prepared: unknown = await tab.view.webContents.executeJavaScript(
-      pagePrepareInputScript(ref, true),
-      true
-    );
+    const prepared = await this.runActionDomScript(tab, pagePrepareInputScript(ref, true));
     this.assertTabActive(tab);
     this.assertRef(tab, ref);
     if (!isRecord(prepared))
@@ -2986,6 +2993,9 @@ export class BrowserHost {
     });
     contents.on('did-start-loading', push);
     contents.on('did-stop-loading', push);
+    contents.on('did-start-navigation', (event) => {
+      if (event.isMainFrame && !event.isSameDocument) tab.domReadyFrame = undefined;
+    });
     // replaceState / hash 也可能来自 Agent 输入；真实人工输入和工具栏单独失效引用。
     contents.on('did-navigate-in-page', push);
     contents.on('page-title-updated', push);
@@ -3010,6 +3020,7 @@ export class BrowserHost {
     });
     let wasFilePage = false;
     contents.on('did-navigate', () => {
+      tab.domReadyFrame = undefined;
       const isFilePage = contents.getURL().startsWith('file:');
       // File entries must never be restored from Chromium's back/forward cache after
       // a workspace or symlink changes. HTTP-only browsing keeps its history.
@@ -3027,6 +3038,7 @@ export class BrowserHost {
       if (tab.designMode) void this.runGuest(tab, PAGE_DESIGN_MODE_ENABLE_SCRIPT);
     });
     contents.on('dom-ready', () => {
+      tab.domReadyFrame = contents.mainFrame;
       if (!tab.ready) {
         tab.ready = true;
         this.layout();

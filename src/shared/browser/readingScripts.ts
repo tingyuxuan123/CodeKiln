@@ -213,14 +213,23 @@ export const PAGE_WAIT_CONTENT_SCRIPT = `new Promise((resolve) => {
   const hasContent = () => {
     const body = document.body;
     if (!body) return false;
-    if ((body.innerText || body.textContent || '').trim().length > 0) return true;
-    return Boolean(body.querySelector('a,button,input,select,textarea,img,canvas,svg'));
+    if (body.innerText?.trim()) return true;
+    for (const el of body.querySelectorAll('a,button,input,select,textarea,img,canvas,svg,[role]')) {
+      if (el.closest('[hidden],[aria-hidden="true"],[inert]')) continue;
+      if (typeof el.checkVisibility === 'function' && !el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth) return true;
+    }
+    return false;
   };
   if (hasContent()) { resolve(true); return; }
   let deadline;
   const finish = (ok) => { clearTimeout(deadline); observer.disconnect(); resolve(ok); };
   const observer = new MutationObserver(() => { if (hasContent()) finish(true); });
-  observer.observe(document.documentElement || document, { subtree: true, childList: true, characterData: true });
+  observer.observe(document.documentElement || document, {
+    subtree: true, childList: true, characterData: true, attributes: true,
+    attributeFilter: ['class', 'style', 'hidden', 'aria-hidden', 'inert'],
+  });
   deadline = setTimeout(() => finish(hasContent()), 2000);
 })`;
 

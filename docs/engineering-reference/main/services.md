@@ -602,6 +602,10 @@ function isRegisteredSource(id: string, sourcePath: string): boolean { ... }
   人工输入、导航及成员换人仍作废旧引用。保留 ref 同时验证 WeakMap 节点绑定，不认克隆/搬用的属性。
   未在截断反馈中展示的新 ref 不对模型授权；密码值仍不输出。观察失败明确回 `observationError`，
   表示动作已投递但结果待验证，禁止靠重放动作补救。
+- 导航在 DOM 就绪后只为慢子资源留短宽限；首扫无内容时短等首屏挂载再扫描，隐藏资源和脚本文本不算可见内容。
+  回执观察和点填前的固定脚本只对已就绪的当前主框架绕开 `WebContents.executeJavaScript` 的整页加载等待；
+  新主文档导航撤销就绪标记，仍校验页面代次和元素引用，不向模型开放额外脚本入口。
+  文本等待超时或被阻塞弹窗打断时，尽力返回当前页可见控件和可用 ref，不代表原条件已满足。
 - `browser_act` 复用 worker → Main 的 browser-invoke 闭集，不新增 renderer 通道。
   一次最多 10 步、总预算 45 秒，同一 tab 的一个队列槽内执行；支持按 ref 或可见标签（role/nth）定位，
   后续控件可在前一步后出现。整批参数和导航边界先校验，外网导航先审批；不开放脚本、文件上传、
@@ -611,8 +615,9 @@ function isRegisteredSource(id: string, sourcePath: string): boolean { ... }
   批次失败时尽力附有界当前页与可用 ref，不重放输入；取消或人工介入后不追加读取，截断未展示的 ref
   仍不可执行。回归：`browserHost.actions.test.ts`、`shared/browser/readingScripts.test.ts`、`actions.test.ts`。
 - 模型参数在 schema 校验前按 action 去掉无关占位字段、空白定位字段；Main 仍只接收严格的规范形态。
-  动作间最多等 2 秒，结合 DOM 静默 300ms 与本次新发有限网络请求；忽略 WebSocket/EventSource 和旧请求。
-  网络观察懒启且复用 debugger，不改 DevTools 互斥；未完成请求带提示返回，不冒充页面已稳定。
+  步间仅在后续既有引用等步骤需要时等待；动态标签按需定位，显式等待不再叠加步间等待。
+  网络观察懒启且复用 debugger，忽略 WebSocket/EventSource 和旧请求，不改 DevTools 互斥。
+  有未完成请求时保留 `pendingRequests`，仅当屏上无变化才附短等待提示；不要因后台请求尚未结束而重放输入。
   回归：`browserHost.capabilities.test.ts`、`shared/browser/actions.test.ts`、`activity.test.ts`、
   `readingScripts.test.ts`、`agent/tools/browser.actions.test.ts`；真机页见 `test/fixtures/browser-actions.html`。
 - 2026-11-17 隔离 Electron/CDP 9333 真机：`gonshi/gpt-6.1-sol` 与

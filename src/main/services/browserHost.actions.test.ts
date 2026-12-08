@@ -404,6 +404,101 @@ it('导航在 dom-ready 后若子资源阻塞 onload，短宽限后快速放行�
   }
 });
 
+it('子资源未结束时，已就绪主框架可返回首屏引用并完成一次点击', async () => {
+  vi.useFakeTimers();
+  const slow = Promise.withResolvers<void>();
+  const started = Promise.withResolvers<void>();
+  const pending: Promise<unknown>[] = [];
+  try {
+    const { host, contents } = await open();
+    let clicked = false;
+    mock.exec = async (script) => {
+      const id = /const snapshotId = "([^"]+)"/.exec(script)?.[1];
+      if (!id) return { x: 20, y: 30 };
+      return {
+        text: clicked ? '已确认' : '',
+        entries: [{ ref: `e${id}_1`, role: 'button', name: '确认', kind: 'click', depth: 0 }],
+        diagnostics: [],
+        truncated: false,
+      };
+    };
+    contents.mainFrame = {
+      isDestroyed: () => false,
+      executeJavaScript: (s: string) => mock.exec(s),
+    };
+    contents.isLoading = () => true;
+    contents.loadURL = (url: string) => {
+      contents.url = url;
+      started.resolve();
+      return slow.promise;
+    };
+    // Electron's WebContents JS waits for did-stop-loading, even after dom-ready.
+    contents.executeJavaScript = async (script: string) => {
+      await slow.promise;
+      return mock.exec(script);
+    };
+    contents.sendInputEvent.mockImplementation((input: { type: string }) => {
+      if (input.type === 'mouseUp') clicked = true;
+    });
+    const navigated = vi.fn();
+    pending.push(
+      host.invoke('conv', 'navigate', { url: 'https://example.com/heavy' }).then(navigated)
+    );
+    await started.promise;
+    contents.emit('did-navigate');
+    contents.emit('dom-ready');
+    await vi.advanceTimersByTimeAsync(1600);
+    expect(navigated).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        observation: expect.stringContaining('确认'),
+      })
+    );
+    const ref = /\[ref=(e[^\]]+)\]/.exec(navigated.mock.calls[0][0].observation)?.[1];
+    expect(ref).toBeDefined();
+
+    const clickedResult = vi.fn();
+    pending.push(host.invoke('conv', 'click', { ref }).then(clickedResult));
+    await vi.advanceTimersByTimeAsync(500);
+    expect(clickedResult).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        observation: expect.stringContaining('已确认'),
+      })
+    );
+    expect(
+      contents.sendInputEvent.mock.calls.filter(
+        ([input]: [{ type: string }]) => input.type === 'mouseUp'
+      )
+    ).toHaveLength(1);
+  } finally {
+    slow.resolve();
+    await vi.advanceTimersByTimeAsync(500);
+    await Promise.allSettled(pending);
+    vi.useRealTimers();
+  }
+});
+
+it('新主文档导航尚未就绪时，不再用上一页的主框架读取当前回执', async () => {
+  const { host, contents } = await open();
+  const oldFrame = vi.fn(async () => ({
+    text: '旧页面',
+    entries: [],
+    diagnostics: [],
+    truncated: false,
+  }));
+  contents.mainFrame = { isDestroyed: () => false, executeJavaScript: oldFrame };
+  contents.isLoading = () => true;
+  contents.emit('dom-ready');
+  contents.emit('did-start-navigation', { isMainFrame: true, isSameDocument: false });
+  mock.exec = async () => ({ text: '新页面', entries: [], diagnostics: [], truncated: false });
+
+  await expect(
+    host.invoke('conv', 'navigate', { url: 'https://example.com/next' })
+  ).resolves.toMatchObject({
+    observation: expect.stringContaining('新页面'),
+  });
+  expect(oldFrame).not.toHaveBeenCalled();
+});
+
 it('可见未遮挡 tab 常规截图走 fromSurface + jpeg 不闪屏，隐藏 tab 仍走 captureBeyondViewport', async () => {
   const { host, contents } = await open();
   contents.emit('dom-ready');

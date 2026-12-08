@@ -1,5 +1,5 @@
 import { parseHTML } from 'linkedom';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { findActionTarget } from './actions';
 import {
   FIND_PAGE_REF_SOURCE,
@@ -34,6 +34,48 @@ const read = (scope: 'viewport' | 'document', html: string) => {
     `return ${pageReadScript({ scope }, 's1')}`
   )(document, window, 800, 600, () => ({ display: 'block', visibility: 'visible', opacity: '1' }));
 };
+
+it.each(['<script>boot()</script>', '<img style="display:none" src="slow.png">'])(
+  '首屏忽略 %s，等可见控件挂载才结束',
+  async (hidden) => {
+    const { document } = parseHTML(`<html><body>${hidden}</body></html>`);
+    Object.defineProperty(document.body, 'innerText', { value: '' });
+    let onMutation: (() => void) | undefined;
+    class Observer {
+      constructor(callback: () => void) {
+        onMutation = callback;
+      }
+      observe() {}
+      disconnect() {}
+    }
+    vi.useFakeTimers();
+    try {
+      const completed = vi.fn();
+      const wait = new Function(
+        'document',
+        'MutationObserver',
+        'innerWidth',
+        'innerHeight',
+        `return ${PAGE_WAIT_CONTENT_SCRIPT}`
+      )(document, Observer, 800, 600) as Promise<boolean>;
+      void wait.then(completed);
+      await Promise.resolve();
+      expect(completed).not.toHaveBeenCalled();
+
+      const button = document.createElement('button');
+      button.textContent = '可用控件';
+      Object.defineProperty(button, 'checkVisibility', { value: () => true });
+      Object.defineProperty(button, 'getBoundingClientRect', {
+        value: () => ({ width: 80, height: 20, top: 10, left: 10, bottom: 30, right: 90 }),
+      });
+      document.body.appendChild(button);
+      onMutation?.();
+      await expect(wait).resolves.toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  }
+);
 
 describe('页面已加载 DOM 读取', () => {
   it('批量操作按提交按钮 value 和 aria-labelledby 定位，与快照一致', () => {
