@@ -85,9 +85,22 @@ export function pageWaitScript(request: BrowserWaitRequest): string {
     const p = ${JSON.stringify(request)};
     let matched;
     if (p.kind === 'url') matched = location.href.includes(p.text);
-    else if (p.kind === 'text') matched = (document.body?.innerText || '').includes(p.text);
+    else if (p.kind === 'text') matched = (document.body?.innerText || document.body?.textContent || '').includes(p.text);
     else { const el = findRef(p.ref); matched = Boolean(el?.isConnected); if (matched && (p.state === 'visible' || p.state === 'hidden')) { const r = el.getBoundingClientRect(); const style = getComputedStyle(el); matched = r.width > 0 && r.height > 0 && style.display !== 'none' && style.visibility !== 'hidden' && style.opacity !== '0'; } }
-    return p.state === 'absent' || p.state === 'hidden' ? !matched : matched;
+    const ok = p.state === 'absent' || p.state === 'hidden' ? !matched : matched;
+    if (ok) return true;
+    if ((p.kind === 'text' || p.kind === 'url') && p.state === 'present') {
+      const modals = document.querySelectorAll('[role="dialog"],[role="alertdialog"],dialog[open],uni-modal,.uni-modal,.van-dialog,.el-dialog,.el-message-box,.ant-modal,.ant-modal-content');
+      for (const modal of modals) {
+        const s = getComputedStyle(modal);
+        if (s.display === 'none' || s.visibility === 'hidden' || s.opacity === '0') continue;
+        const r = modal.getBoundingClientRect();
+        if (r.width >= 120 && r.height >= 60 && (modal.innerText || modal.textContent || '').trim().length > 0) {
+          return 'blocked-by-modal';
+        }
+      }
+    }
+    return false;
   })()`;
 }
 

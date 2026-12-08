@@ -1,6 +1,6 @@
 import { parseHTML } from 'linkedom';
 import { describe, expect, it, vi } from 'vitest';
-import { pagePrepareInputScript } from './interactionScripts';
+import { pagePrepareInputScript, pageWaitScript } from './interactionScripts';
 
 function runPrepare(
   html: string,
@@ -72,5 +72,47 @@ describe('pagePrepareInputScript', () => {
       }
     );
     expect(resPassword).toMatchObject({ value: undefined, selected: false });
+  });
+});
+
+describe('pageWaitScript modal detection', () => {
+  const runWait = (html: string, text: string) => {
+    const { document, window } = parseHTML(`<html><body>${html}</body></html>`);
+    for (const el of document.querySelectorAll('*')) {
+      Object.defineProperty(el, 'getBoundingClientRect', {
+        value: () => ({
+          x: 40,
+          y: 200,
+          width: 300,
+          height: 180,
+          top: 200,
+          bottom: 380,
+          left: 40,
+          right: 340,
+        }),
+      });
+    }
+    return new Function(
+      'document',
+      'window',
+      'location',
+      'getComputedStyle',
+      `return ${pageWaitScript({ kind: 'text', text, state: 'present', timeoutMs: 8000 })}`
+    )(document, window, { href: 'http://localhost:5173/#/login' }, () => ({
+      display: 'block',
+      visibility: 'visible',
+      opacity: '1',
+    }));
+  };
+
+  it('reports blocked-by-modal when a blocking dialog appears without matching expected text', () => {
+    const html =
+      '<div class="uni-modal"><div>设置登录密码</div><div class="btn">暂时跳过</div><div class="btn">去设置</div></div>';
+    expect(runWait(html, '车辆管理')).toBe('blocked-by-modal');
+    expect(runWait(html, '设置登录密码')).toBe(true);
+  });
+
+  it('returns false normally when no modal is present', () => {
+    expect(runWait('<main><p>加载中...</p></main>', '车辆管理')).toBe(false);
   });
 });

@@ -142,6 +142,8 @@ const NAVIGATE_FINISH_GRACE_MS = 1_000;
 const ACTION_NETWORK_SETTLE_MS = 1_000;
 const ACTION_NETWORK_POLL_MS = 50;
 const ACTION_TARGET_POLL_MS = 50;
+const ACTION_TARGET_IDLE_BAILOUT_MS = 600;
+const WAIT_MODAL_BAILOUT_MS = 600;
 const ABORT_GRACE_MS = 2_000;
 const MAX_HEADLESS_TABS = 4;
 /** 会话不在看的 Browser 进程，闲置这么久就卸掉（URL 仍落盘） */
@@ -1823,12 +1825,23 @@ export class BrowserHost {
           if (!ref) {
             const allowFallback =
               !step.role || FALLBACK_TARGET_ROLES.has(step.role.trim().toLowerCase());
-            const until = Math.min(deadline, Date.now() + 3000);
+            const pollStart = Date.now();
+            const until = Math.min(deadline, pollStart + 3000);
+            let stableSince = pollStart;
+            let lastSignature = '';
             do {
               const entries = await this.scanActionState(tab, false);
               ref = findActionTarget(entries, step);
               if (!ref && allowFallback) ref = await this.findFallbackTarget(tab, step);
               if (ref) break;
+              const now = Date.now();
+              const signature = `${tab.view.webContents.getURL()}|${entries.length}|${entries.map((e) => e.name).join('\0')}`;
+              if (signature !== lastSignature || tab.activity.pendingSince(lastStepStarted) > 0) {
+                lastSignature = signature;
+                stableSince = now;
+              } else if (now - stableSince >= ACTION_TARGET_IDLE_BAILOUT_MS) {
+                break;
+              }
               await sleep(ACTION_TARGET_POLL_MS);
               this.assertTabActive(tab);
             } while (Date.now() < until);
@@ -2624,7 +2637,10 @@ export class BrowserHost {
   private async waitFor(tab: Tab, params: unknown): Promise<unknown> {
     const request = parseBrowserWait(params);
     if (request.ref) this.assertRef(tab, request.ref);
-    const deadline = Date.now() + request.timeoutMs;
+    const started = Date.now();
+    const deadline = started + request.timeoutMs;
+    let modalSteadySince: number | null = null;
+    let blockedByModal = false;
     do {
       this.assertTabActive(tab);
       if (request.ref) this.assertRef(tab, request.ref);
@@ -2635,6 +2651,16 @@ export class BrowserHost {
       this.assertTabActive(tab);
       if (request.ref) this.assertRef(tab, request.ref);
       if (matched === true) return { matched: true, ...this.stateOf(tab) };
+      const now = Date.now();
+      if (matched === 'blocked-by-modal' && tab.activity.pendingSince(started) === 0) {
+        if (modalSteadySince === null) modalSteadySince = now;
+        if (now - modalSteadySince >= WAIT_MODAL_BAILOUT_MS) {
+          blockedByModal = true;
+          break;
+        }
+      } else {
+        modalSteadySince = null;
+      }
       await sleep(Math.min(100, Math.max(1, deadline - Date.now())));
     } while (Date.now() < deadline);
     let summary = '';
@@ -2648,7 +2674,11 @@ export class BrowserHost {
     } catch {
       // Ignore observation failures when building timeout diagnostics.
     }
-    throw new Error(`Browser wait timed out after ${request.timeoutMs}ms${summary}`);
+    throw new Error(
+      blockedByModal
+        ? `Browser wait interrupted: a blocking dialog/modal appeared on screen.${summary}`
+        : `Browser wait timed out after ${request.timeoutMs}ms${summary}`
+    );
   }
 
   private async navigation(tab: Tab, params: unknown): Promise<unknown> {

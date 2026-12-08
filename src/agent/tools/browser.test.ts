@@ -145,6 +145,27 @@ describe('createBrowserTools', () => {
       /without blocking/i
     );
   });
+
+  it('浏览器工具定义保持精简，并将多步点击/输入/键盘连击明确引导至 browser_act', () => {
+    const tools = createBrowserTools(new BrowserInvoker(identity, () => {}));
+    const totalChars = tools.reduce(
+      (sum, tool) => sum + tool.description.length + JSON.stringify(tool.parameters).length,
+      0
+    );
+    expect(totalChars).toBeLessThan(15500);
+    const act = tools.find((tool) => tool.name === 'browser_act')!;
+    expect(act.description).toMatch(/keypad|form|sequential/i);
+    for (const name of [
+      'browser_click',
+      'browser_type',
+      'browser_fill',
+      'browser_press_key',
+      'browser_scroll',
+      'browser_select_option',
+    ]) {
+      expect(tools.find((tool) => tool.name === name)?.description).toContain('browser_act');
+    }
+  });
   it('注册内置浏览器工具，click/type 缺 ref 直接抛错不发请求', async () => {
     const emit = vi.fn();
     const tools = createBrowserTools(new BrowserInvoker(identity, emit));

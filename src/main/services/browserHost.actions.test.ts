@@ -616,3 +616,65 @@ it('browser_wait 超时时附带当前页面可见控件与可用 ref，不必�
     vi.useRealTimers();
   }
 });
+
+it('等待目标文本期间弹出阻塞弹窗且网络空闲时，提前中止等待并返回弹窗按钮，不干等 8s', async () => {
+  vi.useFakeTimers();
+  try {
+    const { host } = await open();
+    mock.exec = async (script) => {
+      if (script.includes('const snapshotId =')) {
+        const id = /const snapshotId = "([^"]+)"/.exec(script)?.[1] ?? 'x';
+        return {
+          text: '设置登录密码 暂时跳过 去设置',
+          entries: [
+            { ref: `e${id}_1`, role: 'button', name: '暂时跳过', kind: 'click', depth: 0 },
+            { ref: `e${id}_2`, role: 'button', name: '去设置', kind: 'click', depth: 0 },
+          ],
+          diagnostics: [],
+          truncated: false,
+        };
+      }
+      return 'blocked-by-modal';
+    };
+    const waiting = host
+      .invoke('conv', 'wait', { kind: 'text', text: '车辆管理', timeoutMs: 8000 })
+      .catch((error: unknown) => error);
+    // 推进 1s（远小于 8000ms）就应该已经提前退出
+    await vi.advanceTimersByTimeAsync(1000);
+    const err = (await waiting) as Error;
+    expect(err).toBeInstanceOf(Error);
+    expect(err.message).toMatch(/dialog|modal/i);
+    expect(err.message).toContain('暂时跳过');
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('browser_act 找不到 target 且页面静止无在途请求时提前结束，不空转 3 秒', async () => {
+  vi.useFakeTimers();
+  try {
+    const { host } = await open();
+    mock.exec = async (script) => {
+      if (script.includes('const snapshotId =')) {
+        return {
+          text: '登录页面',
+          entries: [{ ref: 'e1_1', role: 'button', name: '立即登录', kind: 'click', depth: 0 }],
+          diagnostics: [],
+          truncated: false,
+        };
+      }
+      return null;
+    };
+    const act = host.invoke('conv', 'act', {
+      steps: [{ action: 'click', target: '账号密码登录' }],
+    });
+    // 推进 1s（远小于 3000ms）即应提前报错返回
+    await vi.advanceTimersByTimeAsync(1000);
+    await expect(act).resolves.toMatchObject({
+      kind: 'browser_act_interrupted',
+      error: expect.stringContaining('Target not found'),
+    });
+  } finally {
+    vi.useRealTimers();
+  }
+});
