@@ -2,7 +2,7 @@ import type { JsonSchema } from '@shared/capabilities/types';
 import type { SpawnModelConfig } from '@shared/types';
 import type { AgentControlToolResponse, AgentWorkerEvent } from '@shared/types/agent';
 import { describe, expect, it, vi } from 'vitest';
-import { matchesJsonSchema } from '../tooling/productCapabilityCoverage.fixture';
+import { matchesJsonSchema } from '../tooling/jsonSchemaMatch';
 import { AgentControlInvoker } from './agentControl';
 import { createUnifiedSubagentTool, type UnifiedSubagentDeps } from './subagent';
 

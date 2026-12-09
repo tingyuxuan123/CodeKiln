@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { JsonSchema } from '../shared/capabilities/types';
-import { matchesJsonSchema } from '../tooling/productCapabilityCoverage.fixture';
+import { matchesJsonSchema } from '../tooling/jsonSchemaMatch';
 import { createNormalizedEditTool, normalizeEditArguments } from './editTool';
 
 const block = { oldText: 'a', newText: 'b' };

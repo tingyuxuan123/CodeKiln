@@ -1,6 +1,11 @@
 import { useI18n } from '@/i18n';
 import { cn } from '@/lib/utils';
 import type { ThemeEntry, ThemePreviewPalette } from './appearanceThemes';
+import {
+  SETTINGS_SELECTABLE_CARD_CLASS,
+  SETTINGS_SELECTABLE_CARD_IDLE_CLASS,
+  SETTINGS_SELECTABLE_CARD_SELECTED_CLASS,
+} from './SettingsLayout';
 
 /** 模拟侧栏 / 内容区 / 输入框三层，用主题自己的调色板着色（与终端预览同一做法）。 */
 function ThemeCardPreview({ preview }: { preview: ThemePreviewPalette }) {
@@ -84,10 +89,11 @@ export function AppearanceThemeCards({
             title={entry.kind === 'plugin' ? `${entry.name} · ${entry.pluginName}` : label}
             onClick={() => onSelect(entry)}
             className={cn(
-              'flex flex-col gap-[8px] rounded-[8px] border-2 p-[8px] text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
+              SETTINGS_SELECTABLE_CARD_CLASS,
+              'flex flex-col gap-[8px] p-[8px] text-left',
               selected
-                ? 'border-selection-border bg-selection text-selection-foreground'
-                : 'border-transparent bg-muted/50 hover:bg-muted',
+                ? SETTINGS_SELECTABLE_CARD_SELECTED_CLASS
+                : SETTINGS_SELECTABLE_CARD_IDLE_CLASS,
               unavailable && 'cursor-default opacity-60'
             )}
           >
@@ -100,7 +106,7 @@ export function AppearanceThemeCards({
               <span className="truncate text-[calc(12rem/14)] font-medium" title={label}>
                 {label}
               </span>
-              <span className="shrink-0 rounded-full border px-[6px] text-[calc(10rem/14)] text-muted-foreground">
+              <span className="shrink-0 rounded-full border px-[6px] text-[calc(11rem/14)] text-muted-foreground">
                 {source}
               </span>
             </div>

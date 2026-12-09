@@ -1012,24 +1012,24 @@ export function MessageTimeline({
                   className="mx-auto flex w-full max-w-[680px] flex-col items-center text-center"
                 >
                   <div className="t-stagger-line t-stagger-line--1 flex flex-col items-center">
-                    <EnsoMark className="size-[calc(44rem/14)] drop-shadow-[0_2px_8px_rgb(0_0_0/0.12)] dark:drop-shadow-[0_0_1px_rgb(255_255_255/0.28)]" />
+                    <EnsoMark className="size-[calc(32rem/14)]" />
                     {onSuggestion && (
                       <span
                         data-slot="welcome-breadcrumb"
-                        className="mt-[calc(14rem/14)] inline-flex min-w-0 max-w-full items-center gap-[calc(5rem/14)] rounded-full border border-border/75 bg-secondary/55 px-[calc(10rem/14)] py-[calc(3.5rem/14)] text-[calc(11.5rem/14)] text-muted-foreground"
+                        className="mt-[calc(16rem/14)] inline-flex min-w-0 max-w-full items-center gap-[calc(5rem/14)] text-[calc(12rem/14)] text-muted-foreground"
                       >
-                        <FolderOpen className="size-[calc(12.5rem/14)] shrink-0 opacity-75" />
-                        <span className="max-w-[240px] truncate font-medium text-foreground/80">
+                        <FolderOpen className="size-[calc(12rem/14)] shrink-0 opacity-70" />
+                        <span className="max-w-[240px] truncate font-medium text-foreground/75">
                           {emptyTitle}
                         </span>
-                        <ChevronRight className="size-[calc(11rem/14)] shrink-0 opacity-45" />
-                        <span className="shrink-0">{t('New conversation')}</span>
+                        <ChevronRight className="size-[calc(11rem/14)] shrink-0 opacity-40" />
+                        <span className="shrink-0 whitespace-nowrap">{t('New conversation')}</span>
                       </span>
                     )}
                     <h2
                       className={cn(
-                        'font-semibold text-[calc(24rem/14)] text-foreground leading-[calc(30rem/14)] tracking-[-0.025em] @min-[36rem]:text-[calc(26rem/14)] @min-[36rem]:leading-[calc(32rem/14)]',
-                        onSuggestion ? 'mt-[calc(12rem/14)]' : 'mt-[calc(14rem/14)]'
+                        'font-semibold text-[calc(24rem/14)] text-foreground leading-[calc(30rem/14)] tracking-[-0.02em]',
+                        onSuggestion ? 'mt-[calc(6rem/14)]' : 'mt-[calc(14rem/14)]'
                       )}
                     >
                       {onSuggestion ? t('Start a new task') : emptyTitle}
@@ -1059,10 +1059,7 @@ export function MessageTimeline({
                           {emptyDescription ??
                             (onSuggestion
                               ? t(
-                                  'Describe the work to complete in {{project}}. Choose a model and approval mode below.',
-                                  {
-                                    project: emptyTitle,
-                                  }
+                                  'Describe the work to complete. Model and approval mode can be changed in the composer.'
                                 )
                               : t('Ask the agent…'))}
                         </p>

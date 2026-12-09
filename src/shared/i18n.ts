@@ -825,6 +825,8 @@ export const zhTranslations: Record<string, string> = {
   'Workspace layout': '工作台布局',
   'Classic layout': '经典布局',
   'Split layout': '分栏布局',
+  'Activity bar, sidebar and editor': '图标栏、侧栏与编辑区',
+  'Sidebar, chat and a wide side panel': '侧栏、对话与宽侧面板',
   'Bold font weight': '粗体字重',
   'Terminal shell': '终端 Shell',
   'System default': '系统默认',
@@ -964,6 +966,7 @@ export const zhTranslations: Record<string, string> = {
   Personalization: '个性化',
   'Mode, accent, typography and surfaces for the selected theme.':
     '为选中主题调整外观模式、强调色、排版与背景。',
+  'Layout, themes, typography and background of the app.': '应用的布局、主题、排版与背景。',
   Plugin: '插件',
   'Ocean Light': '晴空碧海',
   'Kettu Light': 'Kettu 白（默认）',
@@ -1731,6 +1734,7 @@ export const zhTranslations: Record<string, string> = {
   'Describe a picture, poster, or wallpaper to generate in this conversation.':
     '描述想要的画面，在当前会话中生成图片、海报或壁纸。',
   'Describe the subject, style, and dimensions.': '描述画面、风格与尺寸。',
+  'Describe what you need…': '补充你的需求…',
   'Generate an image: ': '帮我生成一张图片：',
   'Describe what a CodeKiln plugin should do and where people will use it.':
     '描述 CodeKiln 插件要做什么，以及用户从哪里使用它。',
@@ -1968,8 +1972,8 @@ export const zhTranslations: Record<string, string> = {
   'Working directory': '工作目录',
   'Ask the agent…': '想让 agent 做什么…',
   'Start a new task': '开始一项新任务',
-  'Describe the work to complete in {{project}}. Choose a model and approval mode below.':
-    '描述你要在 {{project}} 里完成的工作，模型与审批档位可以在输入框里改。',
+  'Describe the work to complete. Model and approval mode can be changed in the composer.':
+    '描述要完成的工作，模型与审批档位可在输入框里调整。',
   'Thinking…': '思考中…',
   'Thought process': '思考过程',
   'Thought for {{duration}}': '思考了 {{duration}}',

@@ -1,4 +1,9 @@
-import { formatCost, formatDelta, formatDurationMs, formatTokens } from '@shared/usage/format';
+import {
+  formatCost,
+  formatDelta as formatDeltaRaw,
+  formatDurationMs,
+  formatTokens,
+} from '@shared/usage/format';
 import {
   USAGE_RANGE_DAYS,
   type UsageRangeDays,
@@ -10,7 +15,8 @@ import * as React from 'react';
 import { Button } from '@/components/ui/button';
 import { useI18n } from '@/i18n';
 import { cn } from '@/lib/utils';
-import { DailyTrendChart } from './usage/DailyTrendChart';
+import { SettingsPageHeader } from './SettingsLayout';
+import { DailyTrendChart, SERIES_SWATCH } from './usage/DailyTrendChart';
 import { HourlyHeatmap } from './usage/HourlyHeatmap';
 import { RankingTable } from './usage/RankingTable';
 import { StatCard } from './usage/StatCard';
@@ -54,25 +60,23 @@ export function UsageSettings() {
 
   return (
     <div className="@container/usage min-w-0 space-y-[24px]" data-slot="settings-page">
-      <div className="flex items-start justify-between gap-4">
-        <div>
-          <h3 className="text-[calc(18rem/14)] font-semibold leading-[calc(26rem/14)]">
-            {t('Usage')}
-          </h3>
-          <p className="text-[calc(13rem/14)] text-muted-foreground">
-            {t('Token usage across all local sessions; cost is estimated from catalog prices.')}
-          </p>
-        </div>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          onClick={() => void load(days)}
-          disabled={loading}
-          aria-label={t('Refresh')}
-        >
-          <RefreshCw className={cn(loading && 'animate-spin')} />
-        </Button>
-      </div>
+      <SettingsPageHeader
+        title={t('Usage')}
+        description={t(
+          'Token usage across all local sessions; cost is estimated from catalog prices.'
+        )}
+        actions={
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            onClick={() => void load(days)}
+            disabled={loading}
+            aria-label={t('Refresh')}
+          >
+            <RefreshCw className={cn(loading && 'animate-spin')} />
+          </Button>
+        }
+      />
 
       <div className="flex flex-wrap items-center gap-[12px]">
         <RangePills value={days} onChange={setDays} />
@@ -169,6 +173,10 @@ function StatGrid({ totals, previous }: { totals: UsageTotals; previous: UsageTo
   const { t } = useI18n();
   const cache = totals.cacheRead + totals.cacheWrite;
   const prevCache = previous.cacheRead + previous.cacheWrite;
+  // 上一周期完全没有记录时，每张卡都只会显示「本周期新增」，没有信息量，直接不显示比较行。
+  const hasPrevious = previous.tokens > 0 || previous.sessions > 0 || previous.messages > 0;
+  const formatDelta = (prev: number | null, cur: number | null) =>
+    hasPrevious ? formatDeltaRaw(prev, cur) : null;
   return (
     <div className="grid grid-cols-2 gap-x-[24px] gap-y-[16px] @min-[38rem]/usage:grid-cols-4">
       <StatCard
@@ -183,16 +191,19 @@ function StatGrid({ totals, previous }: { totals: UsageTotals; previous: UsageTo
       />
       <StatCard
         label={t('Input tokens')}
+        swatch={SERIES_SWATCH.input}
         value={formatTokens(totals.input)}
         delta={formatDelta(previous.input, totals.input)}
       />
       <StatCard
         label={t('Output tokens')}
+        swatch={SERIES_SWATCH.output}
         value={formatTokens(totals.output)}
         delta={formatDelta(previous.output, totals.output)}
       />
       <StatCard
         label={t('Cache tokens')}
+        swatch={SERIES_SWATCH.cache}
         value={formatTokens(cache)}
         delta={formatDelta(prevCache, cache)}
       />

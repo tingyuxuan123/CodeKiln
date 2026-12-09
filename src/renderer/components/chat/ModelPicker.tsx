@@ -1145,7 +1145,7 @@ export function ModelPicker({
           data-model-picker="trigger"
           data-open={open ? '' : undefined}
           className={cn(
-            'flex h-[calc(28rem/14)] min-w-14 max-w-64 shrink items-center gap-[calc(6rem/14)] rounded-[6px] px-[calc(8rem/14)] text-[calc(12rem/14)] transition-colors',
+            'flex h-[calc(28rem/14)] min-w-14 max-w-64 shrink items-center gap-[calc(6rem/14)] rounded-[8px] px-[calc(8rem/14)] text-[calc(12rem/14)] transition-colors',
             // 常态是一枚安静的胶囊：淡底 + 前景色文字，而不是一行悬在输入条上的灰字
             formTrigger
               ? 'text-muted-foreground hover:bg-muted hover:text-foreground'
@@ -1178,11 +1178,11 @@ export function ModelPicker({
             ) : hasSelection && showReasoningControls && displayedReasoningEnabled ? (
               // 档位是一枚小块而不是跟模型名并排的散字：名字可能很长，档位需要在被截断时仍然读得到
               <span
-                className="flex h-[calc(17rem/14)] shrink-0 items-center gap-[3px] rounded-[4px] bg-brand/[0.14] px-[calc(4rem/14)] text-brand"
+                className="flex h-[calc(18rem/14)] shrink-0 items-center gap-[3px] rounded-[5px] bg-brand/[0.14] px-[calc(5rem/14)] text-brand"
                 data-trigger-thinking={displayedThinkingLevel}
               >
-                <Brain className="h-[calc(11rem/14)] w-[calc(11rem/14)]" />
-                <span className="text-[calc(10.5rem/14)] font-medium leading-none">
+                <Brain className="h-[calc(11rem/14)] w-[calc(11rem/14)] shrink-0" />
+                <span className="flex h-[calc(11rem/14)] items-center text-[calc(10.5rem/14)] font-medium leading-[calc(11rem/14)]">
                   {t(LEVEL_LABEL_KEYS[displayedThinkingLevel])}
                 </span>
               </span>

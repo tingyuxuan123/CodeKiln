@@ -1,6 +1,7 @@
 import { IMAGE_EXTENSIONS, VIDEO_EXTENSIONS } from '@shared/localImage';
 import {
   ArrowUpRight,
+  Check,
   ChevronLeft,
   ChevronRight,
   FolderOpen,
@@ -61,6 +62,12 @@ import {
 } from './appearanceThemes';
 import { ChatTypographySettings } from './ChatTypographySettings';
 import { fontWeightOptions } from './constants';
+import {
+  SETTINGS_SELECTABLE_CARD_CLASS,
+  SETTINGS_SELECTABLE_CARD_IDLE_CLASS,
+  SETTINGS_SELECTABLE_CARD_SELECTED_CLASS,
+  SettingsPageHeader,
+} from './SettingsLayout';
 
 /** 背景图设置区：百分比滑块行（拖动时本地预览，松手才写 store，避免拖动中频繁 IPC） */
 function PercentSliderRow({
@@ -193,7 +200,7 @@ function BackgroundImageSettings() {
       <div className="flex items-center justify-between gap-[16px]">
         <div>
           <h4 className="text-[calc(14rem/14)] font-medium">{t('Background image')}</h4>
-          <p className="mt-[2px] text-[calc(12rem/14)] leading-[calc(20rem/14)] text-muted-foreground">
+          <p className="mt-[2px] text-[calc(12rem/14)] leading-[calc(18rem/14)] text-muted-foreground">
             {t('Show a custom image behind the interface')}
           </p>
         </div>
@@ -782,9 +789,10 @@ export function AppearanceSettings({
 
   return (
     <div className="space-y-[24px]" data-slot="settings-page">
-      <h3 className="text-[calc(20rem/14)] font-semibold leading-[calc(28rem/14)] tracking-[-0.015em]">
-        {t('Appearance')}
-      </h3>
+      <SettingsPageHeader
+        title={t('Appearance')}
+        description={t('Layout, themes, typography and background of the app.')}
+      />
 
       <Tabs value={tab} onValueChange={(value) => setTab(value as AppearanceSettingsTab)}>
         <TabsList>
@@ -803,44 +811,87 @@ export function AppearanceSettings({
               role="group"
               aria-labelledby="workspace-layout-label"
             >
-              {(['classic', 'panes'] as const).map((layout) => (
-                <button
-                  key={layout}
-                  type="button"
-                  aria-pressed={workspaceLayout === layout}
-                  onClick={() => setWorkspaceLayout(layout)}
-                  className={cn(
-                    'flex flex-col items-start gap-2 rounded-lg border p-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring',
-                    workspaceLayout === layout
-                      ? 'border-selection-border bg-selection text-selection-foreground'
-                      : 'border-border hover:bg-accent'
-                  )}
-                >
-                  <span
-                    aria-hidden
-                    className="flex h-14 w-full max-w-56 flex-col gap-1.5 rounded-md border border-border bg-shell p-1.5"
-                  >
-                    {layout === 'classic' && (
-                      <span className="h-1.5 shrink-0 rounded-sm bg-muted" />
+              {(['classic', 'panes'] as const).map((layout) => {
+                const selected = workspaceLayout === layout;
+                return (
+                  <button
+                    key={layout}
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() => setWorkspaceLayout(layout)}
+                    className={cn(
+                      SETTINGS_SELECTABLE_CARD_CLASS,
+                      'group relative flex min-w-0 flex-col gap-[10px] p-[10px] text-left',
+                      selected
+                        ? SETTINGS_SELECTABLE_CARD_SELECTED_CLASS
+                        : SETTINGS_SELECTABLE_CARD_IDLE_CLASS
                     )}
-                    <span className="flex min-h-0 flex-1 gap-1">
-                      {layout === 'classic' && <span className="w-[7%] rounded-sm bg-muted" />}
-                      <span className="w-[25%] rounded-sm bg-nav" />
-                      <span className="flex-1 rounded-sm border border-border bg-background" />
-                      <span className="w-[29%] rounded-sm border border-border bg-panel" />
+                  >
+                    {/* 预览铺满卡片宽度，固定比例，避免右侧大片留白 */}
+                    <span
+                      aria-hidden
+                      className="flex aspect-[16/7] w-full flex-col overflow-hidden rounded-[6px] border border-border bg-shell shadow-[0_1px_2px_rgb(0_0_0/0.04)]"
+                    >
+                      {/* 窗口标题栏 */}
+                      <span className="flex h-[10px] shrink-0 items-center gap-[3px] border-b border-border px-[5px]">
+                        <span className="size-[4px] rounded-full bg-muted-foreground/30" />
+                        <span className="size-[4px] rounded-full bg-muted-foreground/30" />
+                        <span className="size-[4px] rounded-full bg-muted-foreground/30" />
+                      </span>
+                      <span className="flex min-h-0 flex-1 gap-[4px] p-[5px]">
+                        {layout === 'classic' && (
+                          <span className="flex w-[6%] flex-col items-center gap-[3px] rounded-[3px] bg-muted py-[4px]">
+                            <span className="size-[4px] rounded-full bg-muted-foreground/35" />
+                            <span className="size-[4px] rounded-full bg-muted-foreground/35" />
+                          </span>
+                        )}
+                        <span className="flex w-[24%] flex-col gap-[3px] rounded-[3px] bg-nav p-[4px]">
+                          <span className="h-[3px] w-[70%] rounded-full bg-muted-foreground/30" />
+                          <span className="h-[3px] w-[55%] rounded-full bg-muted-foreground/20" />
+                          <span className="h-[3px] w-[62%] rounded-full bg-muted-foreground/20" />
+                        </span>
+                        <span className="flex flex-1 flex-col justify-between rounded-[3px] border border-border bg-background p-[4px]">
+                          <span className="flex flex-col gap-[3px]">
+                            <span className="h-[3px] w-[60%] rounded-full bg-muted-foreground/25" />
+                            <span className="h-[3px] w-[80%] rounded-full bg-muted-foreground/15" />
+                          </span>
+                          <span className="h-[7px] rounded-[2px] border border-border" />
+                        </span>
+                        <span
+                          className={cn(
+                            'rounded-[3px] border border-border bg-panel',
+                            layout === 'classic' ? 'w-[26%]' : 'w-[32%]'
+                          )}
+                        />
+                      </span>
                     </span>
-                  </span>
-                  <span className="text-[calc(13rem/14)] font-medium">
-                    {layout === 'classic' ? t('Classic layout') : t('Split layout')}
-                  </span>
-                </button>
-              ))}
+                    <span className="flex min-w-0 flex-col gap-[2px] px-[2px]">
+                      <span className="text-[calc(13rem/14)] font-medium">
+                        {layout === 'classic' ? t('Classic layout') : t('Split layout')}
+                      </span>
+                      <span className="text-[calc(11rem/14)] leading-[calc(16rem/14)] text-muted-foreground">
+                        {layout === 'classic'
+                          ? t('Activity bar, sidebar and editor')
+                          : t('Sidebar, chat and a wide side panel')}
+                      </span>
+                    </span>
+                    {selected && (
+                      <span
+                        aria-hidden
+                        className="absolute right-[8px] top-[8px] flex size-[16px] items-center justify-center rounded-full bg-primary text-primary-foreground"
+                      >
+                        <Check className="size-[10px]" strokeWidth={3} />
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
             </div>
           </section>
           <section className="space-y-[12px]" data-settings-row="appearance.themes">
             <div>
               <h4 className="text-[calc(14rem/14)] font-medium">{t('Themes')}</h4>
-              <p className="mt-[2px] text-[calc(12rem/14)] leading-[calc(20rem/14)] text-muted-foreground">
+              <p className="mt-[2px] text-[calc(12rem/14)] leading-[calc(18rem/14)] text-muted-foreground">
                 {t(
                   'Built-in light themes apply in light mode. A plugin theme overrides light and dark until you pick a built-in theme again.'
                 )}
@@ -874,7 +925,7 @@ export function AppearanceSettings({
 
           <div className="border-t border-line pt-[20px]">
             <h4 className="text-[calc(14rem/14)] font-medium">{t('Personalization')}</h4>
-            <p className="mt-[2px] text-[calc(12rem/14)] leading-[calc(20rem/14)] text-muted-foreground">
+            <p className="mt-[2px] text-[calc(12rem/14)] leading-[calc(18rem/14)] text-muted-foreground">
               {t('Mode, accent, typography and surfaces for the selected theme.')}
             </p>
           </div>
@@ -883,7 +934,7 @@ export function AppearanceSettings({
           <section className="space-y-[12px]">
             <div data-settings-row="appearance.theme">
               <h4 className="text-[calc(14rem/14)] font-medium">{t('Theme mode')}</h4>
-              <p className="mt-[2px] text-[calc(12rem/14)] leading-[calc(20rem/14)] text-muted-foreground">
+              <p className="mt-[2px] text-[calc(12rem/14)] leading-[calc(18rem/14)] text-muted-foreground">
                 {t('Choose interface theme')}
               </p>
             </div>
@@ -900,10 +951,11 @@ export function AppearanceSettings({
                   onClick={() => setTheme(option.value)}
                   aria-pressed={theme === option.value}
                   className={cn(
-                    'flex flex-col items-center gap-[8px] rounded-[6px] border-2 px-[12px] py-[12px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
+                    SETTINGS_SELECTABLE_CARD_CLASS,
+                    'flex flex-col items-center gap-[8px] px-[12px] py-[12px]',
                     theme === option.value
                       ? 'border-selection-border bg-selection text-selection-foreground'
-                      : 'border-transparent bg-muted/50 hover:bg-muted'
+                      : 'border-border hover:border-foreground/20 hover:bg-accent/40'
                   )}
                 >
                   <option.icon className="size-[calc(20rem/14)]" />
@@ -916,7 +968,7 @@ export function AppearanceSettings({
           <section className="space-y-[12px] border-t border-line pt-[20px]">
             <div data-settings-row="appearance.accent">
               <h4 className="text-[calc(14rem/14)] font-medium">{t('Accent color')}</h4>
-              <p className="mt-[2px] text-[calc(12rem/14)] leading-[calc(20rem/14)] text-muted-foreground">
+              <p className="mt-[2px] text-[calc(12rem/14)] leading-[calc(18rem/14)] text-muted-foreground">
                 {t('Highlight color used across the interface')}
               </p>
             </div>
@@ -965,7 +1017,7 @@ export function AppearanceSettings({
           >
             <div>
               <h4 className="text-[calc(14rem/14)] font-medium">{t('Terminal')}</h4>
-              <p className="mt-[2px] text-[calc(12rem/14)] leading-[calc(20rem/14)] text-muted-foreground">
+              <p className="mt-[2px] text-[calc(12rem/14)] leading-[calc(18rem/14)] text-muted-foreground">
                 {t('Terminal appearance')}
               </p>
             </div>

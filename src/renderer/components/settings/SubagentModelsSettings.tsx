@@ -76,10 +76,10 @@ export function SubagentModelsSettings() {
     >
       <div className="flex items-start justify-between gap-4">
         <div className="min-w-0 flex-1">
-          <h4 className="font-medium text-[calc(14rem/14)]">
+          <h4 className="font-medium text-[calc(14rem/14)] leading-[calc(20rem/14)]">
             {t('Let the agent pick subagent models')}
           </h4>
-          <p className="mt-0.5 text-muted-foreground text-[calc(12rem/14)]">
+          <p className="mt-[2px] text-[calc(12rem/14)] leading-[calc(18rem/14)] text-muted-foreground">
             {t(
               'The main agent can pick one of these models when dispatching subagents or coworkers. The description tells it when to use each model.'
             )}

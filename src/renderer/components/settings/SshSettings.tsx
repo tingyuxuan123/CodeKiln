@@ -24,6 +24,7 @@ import { useI18n } from '@/i18n';
 import { Z_INDEX } from '@/lib/z-index';
 import { useSettingsStore } from '@/stores/settings';
 import { NewSessionBadge } from './NewSessionBadge';
+import { SettingsPageHeader } from './SettingsLayout';
 
 const SSH_TIMEOUT_OPTIONS = [10, 15, 30, 60, 120, 300];
 
@@ -145,28 +146,26 @@ export function SshSettings() {
 
   return (
     <div className="space-y-[24px]" data-slot="settings-page">
-      <div
-        className="flex flex-wrap items-start justify-between gap-[16px] [&>[data-slot=button]]:h-[calc(32rem/14)] [&>div>[data-slot=button]]:h-[calc(32rem/14)]"
-        data-settings-row="ssh.root"
-      >
-        <div>
-          <h3 className="text-[calc(20rem/14)] font-semibold leading-[calc(28rem/14)] tracking-[-0.015em]">
+      <SettingsPageHeader
+        rowId="ssh.root"
+        title={
+          <>
             {t('SSH')}
             <NewSessionBadge
               note={t(
                 'The file panel and terminal use the change right away. Agents in open sessions keep the previous connection settings.'
               )}
             />
-          </h3>
-          <p className="mt-1 text-[calc(13rem/14)] text-muted-foreground">
-            {t('Saved hosts for remote projects. Passwords stay in the system keychain.')}
-          </p>
-        </div>
-        <Button size="sm" onClick={openCreate}>
-          <Plus className="h-4 w-4" />
-          {t('Add connection')}
-        </Button>
-      </div>
+          </>
+        }
+        description={t('Saved hosts for remote projects. Passwords stay in the system keychain.')}
+        actions={
+          <Button size="sm" onClick={openCreate}>
+            <Plus className="h-4 w-4" />
+            {t('Add connection')}
+          </Button>
+        }
+      />
       {testHint && <p className="text-[calc(13rem/14)] text-muted-foreground">{testHint}</p>}
       <ul className="divide-y divide-line overflow-hidden rounded-[6px] border border-line">
         {connections.length === 0 && (

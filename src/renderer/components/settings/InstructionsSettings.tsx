@@ -16,6 +16,7 @@ import {
   OccupancyMark,
   useOccupancyRows,
 } from './OccupancyMark';
+import { SettingsPageHeader } from './SettingsLayout';
 
 const formatBytes = (bytes: number): string =>
   bytes < 1024 ? `${bytes} B` : `${(bytes / 1024).toFixed(1)} KB`;
@@ -38,34 +39,36 @@ export function InstructionsSettings() {
 
   return (
     <div className="space-y-[24px]" data-slot="settings-page">
-      <div
-        className="flex flex-wrap items-start justify-between gap-[16px] [&>[data-slot=button]]:h-[calc(32rem/14)] [&>div>[data-slot=button]]:h-[calc(32rem/14)]"
-        data-settings-row="instructions.root"
-      >
-        <div>
-          <h3 className="font-semibold text-[calc(20rem/14)] leading-[calc(28rem/14)] tracking-[-0.015em]">
+      <SettingsPageHeader
+        rowId="instructions.root"
+        title={
+          <>
             {t('Instruction Files')}
             <OccupancyEnabledTotal tokens={enabledTokens} />
             <NewSessionBadge />
-          </h3>
-          <p className="text-muted-foreground text-[calc(13rem/14)]">
-            {t('Global CLAUDE.md / AGENTS.md style files from local AI tools')}
-          </p>
-          <p className="text-muted-foreground text-[calc(12rem/14)]">
-            {t('Only one file is active at a time; enabling one disables the others')}
-          </p>
-        </div>
-        <div className="flex shrink-0 items-center gap-2">
-          <Button variant="outline" size="sm" onClick={() => setImportOpen(true)}>
-            <HardDriveDownload className="mr-1.5 h-4 w-4" />
-            {t('Import from local apps')}
-          </Button>
-          <Button variant="outline" size="sm" onClick={() => setEditing('new')}>
-            <Plus className="mr-1.5 h-4 w-4" />
-            {t('Add instruction')}
-          </Button>
-        </div>
-      </div>
+          </>
+        }
+        description={
+          <>
+            <p>{t('Global CLAUDE.md / AGENTS.md style files from local AI tools')}</p>
+            <p className="text-[calc(12rem/14)]">
+              {t('Only one file is active at a time; enabling one disables the others')}
+            </p>
+          </>
+        }
+        actions={
+          <>
+            <Button variant="outline" size="sm" onClick={() => setImportOpen(true)}>
+              <HardDriveDownload className="mr-1.5 h-4 w-4" />
+              {t('Import from local apps')}
+            </Button>
+            <Button variant="outline" size="sm" onClick={() => setEditing('new')}>
+              <Plus className="mr-1.5 h-4 w-4" />
+              {t('Add instruction')}
+            </Button>
+          </>
+        }
+      />
 
       {instructions.length === 0 ? (
         <div className="rounded-[6px] border border-dashed px-3 py-8 text-center">

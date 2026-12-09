@@ -38,7 +38,7 @@ export function ChatSettings() {
   const { t } = useI18n();
 
   return (
-    <div className="space-y-[28px]" data-slot="settings-page">
+    <div className="space-y-[24px]" data-slot="settings-page">
       <SettingsPageHeader
         rowId="chat.root"
         title={t('Conversations')}

@@ -56,8 +56,10 @@ export function DefaultModelPicker() {
   return (
     <section className="space-y-[10px] border-t border-line pt-[20px] first-of-type:border-t-0 first-of-type:pt-0">
       <div className="min-w-0">
-        <h4 className="font-medium text-[calc(14rem/14)]">{t('Default model')}</h4>
-        <p className="mt-0.5 text-muted-foreground text-[calc(12rem/14)]">
+        <h4 className="font-medium text-[calc(14rem/14)] leading-[calc(20rem/14)]">
+          {t('Default model')}
+        </h4>
+        <p className="mt-[2px] text-[calc(12rem/14)] leading-[calc(18rem/14)] text-muted-foreground">
           {t(
             defaultModelFollowLast
               ? 'New conversations use the last model you picked.'

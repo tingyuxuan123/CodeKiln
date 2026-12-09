@@ -105,7 +105,7 @@ export function DevicesSettings() {
   };
   const unavailable = busy || !status?.secureStorage;
   return (
-    <div className="space-y-[28px]" data-slot="settings-page">
+    <div className="space-y-[24px]" data-slot="settings-page">
       <SettingsPageHeader title={t('Devices')} description={status?.name || t('This computer')} />
       <SettingsSection
         title={t('Self-hosted relay')}

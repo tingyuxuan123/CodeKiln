@@ -5,12 +5,13 @@ import { cn } from '@/lib/utils';
 const WEEKDAY_KEYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
 const HOURS = Array.from({ length: 24 }, (_, hour) => String(hour).padStart(2, '0'));
 const LEVELS = [
-  'bg-primary/[0.07]',
-  'bg-primary/20',
-  'bg-primary/40',
-  'bg-primary/60',
-  'bg-primary/80',
-  'bg-primary',
+  // 用 info 而非 primary：部分主题 primary 为纯黑，峰值格会像坏点一样扎眼。
+  'bg-info/[0.08]',
+  'bg-info/25',
+  'bg-info/45',
+  'bg-info/65',
+  'bg-info/80',
+  'bg-info',
 ] as const;
 
 function levelOf(value: number, max: number): number {

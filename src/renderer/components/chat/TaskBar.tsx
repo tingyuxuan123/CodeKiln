@@ -525,21 +525,7 @@ export function BashList({
   filter?: DockFilter;
 }) {
   const { t } = useI18n();
-  const [expanded, setExpanded] = useState<string | null>(() =>
-    tasks.length === 1 ? tasks[0].taskId : null
-  );
-  const prevStateRef = useRef<{ filter?: DockFilter; singleId: string | null }>({
-    filter,
-    singleId: tasks.length === 1 ? tasks[0].taskId : null,
-  });
-  useEffect(() => {
-    const singleId = tasks.length === 1 ? tasks[0].taskId : null;
-    const prev = prevStateRef.current;
-    if (singleId && (prev.filter !== filter || prev.singleId !== singleId)) {
-      setExpanded(singleId);
-    }
-    prevStateRef.current = { filter, singleId };
-  }, [filter, tasks]);
+  const [expanded, setExpanded] = useState<string | null>(null);
   if (tasks.length === 0) return <EmptyDock filter={filter} />;
   return (
     <div className="flex flex-col gap-[6px]">

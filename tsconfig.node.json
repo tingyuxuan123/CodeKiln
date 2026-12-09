@@ -8,7 +8,8 @@
     "types": ["node"],
     "moduleResolution": "bundler",
     "paths": {
-      "@shared/*": ["./src/shared/*"]
+      "@shared/*": ["./src/shared/*"],
+      "@enso/remote": ["./packages/remote/src/index.ts"]
     }
   },
   "include": [
@@ -16,6 +17,8 @@
     "src/main/**/*",
     "src/preload/**/*",
     "src/agent/**/*",
-    "src/shared/**/*"
+    "src/shared/**/*",
+    "packages/remote/src/**/*",
+    "src/tooling/jsonSchemaMatch.ts"
   ]
 }

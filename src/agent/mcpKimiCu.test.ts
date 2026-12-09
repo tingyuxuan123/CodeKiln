@@ -1,6 +1,6 @@
 import type { JsonSchema } from '@shared/capabilities/types';
 import { describe, expect, it } from 'vitest';
-import { matchesJsonSchema } from '../tooling/productCapabilityCoverage.fixture';
+import { matchesJsonSchema } from '../tooling/jsonSchemaMatch';
 import { normalizeKimiCuArguments } from './mcpKimiCu';
 
 const rect = {

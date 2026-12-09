@@ -20,12 +20,16 @@ function dayLabel(day: string): string {
   return `${Number(m)}/${Number(d)}`;
 }
 
-const TOKEN_SERIES: Array<{ id: SeriesId; cls: string; swatch: string }> = [
+export const TOKEN_SERIES: Array<{ id: SeriesId; cls: string; swatch: string }> = [
   { id: 'output', cls: 'fill-primary', swatch: 'bg-primary' },
-  { id: 'input', cls: 'fill-primary/55', swatch: 'bg-primary/55' },
-  // 缓存占绝大部分 token：用同色系浅阶而不是控件底色，否则整张图会糊成灰块、图例也看不见。
-  { id: 'cache', cls: 'fill-primary/30', swatch: 'bg-primary/30' },
+  { id: 'input', cls: 'fill-info', swatch: 'bg-info' },
+  // 缓存占绝大部分 token：用 success 的浅阶，既与输出/输入区分，又不会压过它们。
+  { id: 'cache', cls: 'fill-success/45', swatch: 'bg-success/45' },
 ];
+
+export const SERIES_SWATCH: Record<SeriesId, string> = Object.fromEntries(
+  TOKEN_SERIES.map((s) => [s.id, s.swatch])
+) as Record<SeriesId, string>;
 
 /** 每日趋势：Token 模式堆叠 输出/输入/缓存；费用模式单柱。图例可点选系列。 */
 export function DailyTrendChart({ daily }: { daily: UsageDailyPoint[] }) {
@@ -35,7 +39,8 @@ export function DailyTrendChart({ daily }: { daily: UsageDailyPoint[] }) {
   const [on, setOn] = React.useState<Record<SeriesId, boolean>>({
     output: true,
     input: true,
-    cache: true,
+    // 缓存通常比输入/输出大一两个数量级，默认隐藏，否则柱子被缓存占满、其他系列看不见；图例可点开。
+    cache: false,
   });
 
   const toggle = (id: SeriesId) => {
@@ -144,19 +149,19 @@ export function DailyTrendChart({ daily }: { daily: UsageDailyPoint[] }) {
       {metric === 'tokens' && (
         <div className="mt-[8px] flex flex-wrap items-center gap-x-[16px] gap-y-2 text-[calc(11rem/14)] text-muted-foreground">
           <Legend
-            className="bg-primary"
+            className={SERIES_SWATCH.output}
             label={t('Output')}
             pressed={on.output}
             onClick={() => toggle('output')}
           />
           <Legend
-            className="bg-primary/55"
+            className={SERIES_SWATCH.input}
             label={t('Input')}
             pressed={on.input}
             onClick={() => toggle('input')}
           />
           <Legend
-            className="bg-control"
+            className={SERIES_SWATCH.cache}
             label={t('Cache')}
             pressed={on.cache}
             onClick={() => toggle('cache')}

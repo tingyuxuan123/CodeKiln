@@ -80,7 +80,7 @@ export function RankingTable({
                     <td className="relative overflow-hidden px-[12px] py-[6px]">
                       <span
                         aria-hidden
-                        className="absolute inset-y-[4px] left-0 rounded-r-[3px] bg-primary/10"
+                        className="absolute inset-y-[4px] left-0 rounded-r-[3px] bg-primary/[0.16]"
                         style={{ width: `${share * 100}%` }}
                       />
                       <div className="relative truncate" title={row.name}>

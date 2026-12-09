@@ -20,6 +20,7 @@ import { addToast } from '@/components/ui/toast';
 import { useI18n } from '@/i18n';
 import { useSettingsStore } from '@/stores/settings';
 import { ContextMenuOpeningSettings } from './ContextMenuOpeningSettings';
+import { SettingsSection } from './SettingsLayout';
 
 type Target = FileOpenRule['target'];
 const TARGETS: Target[] = ['internal', 'reveal', 'system', 'application'];
@@ -178,26 +179,31 @@ export function FileOpeningSettings() {
   };
 
   return (
-    <section className="space-y-[12px]" data-settings-row="general.fileOpening">
-      <div>
-        <h4 className="text-[calc(14rem/14)] font-medium">{t('File opening')}</h4>
-        <p className="text-[calc(12rem/14)] text-muted-foreground">
-          {t('Configure how local workspace file links open by extension.')}
-        </p>
-        <p className="text-[calc(12rem/14)] text-muted-foreground">
-          {t(
-            'By default, supported files open inside CodeKiln; other files are revealed in the file manager.'
-          )}
-        </p>
-        <p className="text-[calc(12rem/14)] text-muted-foreground">
-          {t('Executable and installer files are always revealed in the file manager.')}
-        </p>
-      </div>
+    <SettingsSection
+      rowId="general.fileOpening"
+      title={t('File opening')}
+      card
+      description={
+        <>
+          <span className="block">
+            {t('Configure how local workspace file links open by extension.')}
+          </span>
+          <span className="block">
+            {t(
+              'By default, supported files open inside CodeKiln; other files are revealed in the file manager.'
+            )}
+          </span>
+          <span className="block">
+            {t('Executable and installer files are always revealed in the file manager.')}
+          </span>
+        </>
+      }
+    >
       <ContextMenuOpeningSettings />
       {rules.map((rule) => (
         <div
           key={rule.extension}
-          className="flex flex-wrap items-center gap-2 rounded-[6px] border px-3 py-2"
+          className="flex min-h-[calc(56rem/14)] flex-wrap items-center gap-2 px-[16px] py-[11px]"
         >
           <span className="w-20 shrink-0 font-mono text-[calc(13rem/14)]">{rule.extension}</span>
           <TargetPicker
@@ -238,7 +244,7 @@ export function FileOpeningSettings() {
           </Button>
         </div>
       ))}
-      <div className="space-y-2 rounded-[6px] border p-3">
+      <div className="space-y-2 px-[16px] py-[11px]">
         <div className="flex flex-wrap items-center gap-2">
           <Input
             className="w-24"
@@ -297,6 +303,6 @@ export function FileOpeningSettings() {
           </p>
         )}
       </div>
-    </section>
+    </SettingsSection>
   );
 }

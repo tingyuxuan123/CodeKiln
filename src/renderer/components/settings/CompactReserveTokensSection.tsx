@@ -90,11 +90,11 @@ export function CompactReserveTokensSection() {
     >
       <div className="flex items-start justify-between gap-4">
         <div className="min-w-0">
-          <h4 className="font-medium text-[calc(14rem/14)]">
+          <h4 className="font-medium text-[calc(14rem/14)] leading-[calc(20rem/14)]">
             {t('Compaction reserve tokens')}
             <NewSessionBadge />
           </h4>
-          <p className="mt-0.5 text-muted-foreground text-[calc(12rem/14)]">
+          <p className="mt-[2px] text-[calc(12rem/14)] leading-[calc(18rem/14)] text-muted-foreground">
             {t(
               'Compaction runs when context exceeds the model window minus this value. Larger values compact earlier. Do not set it close to the window of small-context models. Leave empty for the default. Applies to newly started or recreated sessions.'
             )}

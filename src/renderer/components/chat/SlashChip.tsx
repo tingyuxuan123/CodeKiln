@@ -52,11 +52,13 @@ export function slashChipClass(kind: SlashKind, interactive = false): string {
 
 export function SlashChip({
   name,
+  label,
   className,
   interactive = false,
   trailing,
 }: {
   name: string;
+  label?: string;
   className?: string;
   interactive?: boolean;
   trailing?: ReactNode;
@@ -66,7 +68,7 @@ export function SlashChip({
   return (
     <span className={cn(slashChipClass(kind, interactive), className)}>
       <Icon className="h-3 w-3" />
-      {slashLabel(name)}
+      {label ?? slashLabel(name)}
       {trailing}
     </span>
   );

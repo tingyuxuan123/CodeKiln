@@ -73,7 +73,7 @@ describe('MessageTimeline empty welcome state', () => {
     );
     expect(panel?.querySelector('h2')?.textContent).toBe('Start a new task');
     expect(panel?.textContent).toContain(
-      'Describe the work to complete in EnsoCode. Choose a model and approval mode below.'
+      'Describe the work to complete. Model and approval mode can be changed in the composer.'
     );
 
     const cards = Array.from(

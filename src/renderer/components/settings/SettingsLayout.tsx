@@ -6,6 +6,17 @@ export const SETTINGS_CARD_CLASS =
 
 export const SETTINGS_PANEL_CARD_CLASS = 'rounded-[12px] border border-line/85 bg-card shadow-xs';
 
+/** 可选卡片（布局 / 主题 / 主题模式）的统一外观 */
+export const SETTINGS_SELECTABLE_CARD_CLASS =
+  'rounded-[10px] border outline-none transition-[border-color,box-shadow,background-color] focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background';
+
+/** 持久选中态：与 persistentSelection.test.ts 守卫保持一致 */
+export const SETTINGS_SELECTABLE_CARD_SELECTED_CLASS =
+  'border-selection-border bg-selection text-selection-foreground';
+
+export const SETTINGS_SELECTABLE_CARD_IDLE_CLASS =
+  'border-border hover:border-foreground/20 hover:bg-accent/40';
+
 export function SettingsPageHeader({
   title,
   description,
@@ -65,7 +76,7 @@ export function SettingsSection({
   children: React.ReactNode;
 }) {
   return (
-    <section className={cn('space-y-[10px]', className)} data-settings-row={rowId}>
+    <section className={cn('space-y-[12px]', className)} data-settings-row={rowId}>
       <div className="flex flex-wrap items-end justify-between gap-[12px] px-[2px]">
         <div className="min-w-0 flex-1">
           <h4 className="flex items-center gap-[6px] font-medium text-[calc(14rem/14)] leading-[calc(20rem/14)] text-foreground">
@@ -77,7 +88,7 @@ export function SettingsSection({
             )}
           </h4>
           {description && (
-            <p className="mt-[2px] text-[calc(12.5rem/14)] leading-[calc(18rem/14)] text-muted-foreground">
+            <p className="mt-[2px] text-[calc(12rem/14)] leading-[calc(18rem/14)] text-muted-foreground">
               {description}
             </p>
           )}

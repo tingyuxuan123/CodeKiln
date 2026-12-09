@@ -13,7 +13,7 @@ import type {
   MentionCandidate,
   UiElementMentionCandidate,
 } from '@shared/types/mentions';
-import { ArrowUp, CircleStop, ImagePlus, Plus, SlashSquare, Square, X } from 'lucide-react';
+import { ArrowUp, CircleStop, Paperclip, Plus, Slash, Square, X } from 'lucide-react';
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import {
@@ -735,10 +735,10 @@ export function Composer({
         const trigger = skillQuery !== null ? '$' : slashQuery !== null ? '/' : null;
         if (item.prompt) {
           if (trigger) editorRef.current?.consumeToken(trigger);
-          editorRef.current?.insertText(t(COMMAND_PROMPTS[item.prompt].template), true);
           setSlashQuery(null);
           setSkillQuery(null);
           setManualCommandDraft(null);
+          setSlash((current) => appendSlash(current, item.name));
           return;
         }
         const command = !isolated && pluginCommandFor(item.name);
@@ -795,9 +795,16 @@ export function Composer({
 
   const handleSend = async () => {
     if (!hasContent || editBlocked() || sendingRef.current) return;
+    // 能力 chip（如 /image）发送时还原成原来的提示词模板，后端协议不变。
+    const promptKey = (Object.keys(COMMAND_PROMPTS) as ComposerCommandPrompt[]).find(
+      (key) => COMMAND_PROMPTS[key].name === slash
+    );
+    const segments = editorRef.current?.getSegments() ?? [];
     const payload = createEditorPayload({
-      segments: editorRef.current?.getSegments() ?? [],
-      slash,
+      segments: promptKey
+        ? [{ type: 'text', text: t(COMMAND_PROMPTS[promptKey].template) }, ...segments]
+        : segments,
+      slash: promptKey ? null : slash,
       images,
       recipient,
     });
@@ -1057,7 +1064,7 @@ export function Composer({
                 index === activeIndex && 'bg-foreground/10'
               )}
             >
-              <SlashSquare className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                <Slash strokeWidth={1.75} className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
               <span className="shrink-0 font-mono font-medium">
                 {skillQuery !== null ? `$${item.name.slice('/skill:'.length)}` : item.name}
               </span>
@@ -1074,7 +1081,7 @@ export function Composer({
         data-slot="composer"
         data-composer-appearance={appearance}
         className={cn(
-          'rounded-xl border border-border bg-card shadow-xs transition-[border-color,box-shadow] duration-[var(--duration-fast)] ease-[var(--ease-smooth-out)] hover:border-foreground/15 focus-within:border-brand/60 focus-within:shadow-sm',
+            'rounded-[14px] border border-border bg-card shadow-xs transition-[border-color,box-shadow] duration-[var(--duration-fast)] ease-[var(--ease-smooth-out)] hover:border-foreground/15 focus-within:border-brand/60 focus-within:shadow-sm',
           locked && 'border-line opacity-80',
           (dragging || dndOver) && 'border-brand/50 bg-brand/5',
           (agentRecipient || planMode) && 'border-brand/35 shadow-brand/5'
@@ -1146,7 +1153,7 @@ export function Composer({
         <div
           data-composer-editor=""
           className={cn(
-            'flex min-h-[calc(64rem/14)] items-start gap-1.5 px-[14px] pb-[4px]',
+            'flex min-h-[calc(64rem/14)] items-start gap-2 px-[14px] pb-[4px]',
             images.length > 0 ? 'pt-1.5' : 'pt-[12px]'
           )}
         >
@@ -1154,10 +1161,13 @@ export function Composer({
             <MentionChip recipient={recipient} onRemove={() => setRecipient(undefined)} />
           )}
           {slashChain(slash).map((name, index) => {
-            const command = commands.find((item) => item.name === name) ?? {
-              name,
-              description: '',
-            };
+            const promptKey = (Object.keys(COMMAND_PROMPTS) as ComposerCommandPrompt[]).find(
+              (key) => COMMAND_PROMPTS[key].name === name
+            );
+            const command: ComposerCommand = commands.find((item) => item.name === name) ??
+              (promptKey
+                ? { ...COMMAND_PROMPTS[promptKey], prompt: promptKey }
+                : { name, description: '' });
             const remove = () => {
               if (editBlocked()) return;
               setSlash((current) => (current ? removeSlash(current, index) : null));
@@ -1173,7 +1183,7 @@ export function Composer({
                 disabled={locked}
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={remove}
-                className="group/chip mt-0.5 inline-flex min-h-[calc(29rem/14)] max-w-[46%] shrink-0 items-center gap-1.5 rounded-lg border border-selection-border bg-selection px-2.5 text-sm font-semibold text-foreground hover:border-muted-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                className="group/chip mt-0.5 inline-flex h-[calc(24rem/14)] max-w-[46%] shrink-0 items-center gap-1 rounded-md bg-info/10 px-1.5 text-[length:var(--composer-font-size,1rem)] font-medium leading-[calc(24rem/14)] text-info transition-colors hover:bg-info/20 focus-visible:bg-info/20 focus-visible:outline-none disabled:opacity-60"
               >
                 <span className="relative grid shrink-0 place-items-center">
                   <span className="grid place-items-center group-hover/chip:opacity-0 group-focus-visible/chip:opacity-0">
@@ -1185,7 +1195,7 @@ export function Composer({
                   />
                 </span>
                 <span className="truncate">
-                  {name.startsWith('/skill:') ? commandLabel(command, t) : name}
+                  {name.startsWith('/skill:') || command.prompt ? commandLabel(command, t) : name}
                 </span>
               </button>
             ) : (
@@ -1214,7 +1224,13 @@ export function Composer({
             className="text-[length:var(--composer-font-size,1rem)] leading-[calc(24rem/14)]"
             placeholder={
               slash
-                ? ''
+                ? (() => {
+                    const key = (Object.keys(COMMAND_PROMPTS) as ComposerCommandPrompt[]).find(
+                      (item) => COMMAND_PROMPTS[item].name === slash
+                    );
+                    if (key) return t(COMMAND_PROMPTS[key].usage);
+                    return slash.startsWith('/skill:') ? t('Describe what you need…') : '';
+                  })()
                 : locked
                   ? t('Resolve the pending approval to continue')
                   : agentRecipient
@@ -1319,43 +1335,14 @@ export function Composer({
               onClick={() => imageInputRef.current?.click()}
               aria-label={t('Attach image')}
               title={t('Attach image')}
-              className="flex size-[calc(28rem/14)] shrink-0 items-center justify-center rounded-[6px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-40"
+              className="flex size-[calc(28rem/14)] shrink-0 items-center justify-center rounded-[8px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-40"
             >
               {appearance === 'phone' ? (
                 <Plus className="size-[22px]" />
               ) : (
-                <ImagePlus className="size-[calc(14rem/14)]" />
+                <Paperclip strokeWidth={1.75} className="size-[calc(14rem/14)]" />
               )}
             </button>
-            {useCommandTray &&
-              (commands.length > 0 || commandPrompts.length > 0 || pluginSlash.length > 0) && (
-                <button
-                  type="button"
-                  data-composer-command-toggle=""
-                  aria-label={t('Commands and skills')}
-                  aria-expanded={commandTrayOpen}
-                  aria-controls={commandTrayOpen ? commandPickerId : undefined}
-                  title={t('Commands and skills')}
-                  disabled={locked || sending}
-                  onMouseDown={(event) => event.preventDefault()}
-                  onClick={() => {
-                    if (editBlocked()) return;
-                    if (commandTrayOpen) closeCommandTray();
-                    else {
-                      setMentionQuery(null);
-                      setPluginQuery(null);
-                      setManualCommandDraft(editorPlain);
-                    }
-                    editorRef.current?.focus();
-                  }}
-                  className={cn(
-                    'flex size-[calc(28rem/14)] shrink-0 items-center justify-center rounded-[6px] text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40',
-                    commandTrayOpen && 'bg-selection text-selection-foreground'
-                  )}
-                >
-                  <SlashSquare aria-hidden="true" className="size-[calc(15rem/14)]" />
-                </button>
-              )}
             {toolbar}
             {!isolated && <PluginStatusItems sessionId={focusKey ?? null} />}
             {!isolated && (
@@ -1383,7 +1370,7 @@ export function Composer({
               variant="outline"
               data-composer-action-button="stop"
               size="icon"
-              className="size-[calc(32rem/14)] shrink-0 rounded-[6px] border-foreground bg-foreground text-inverse-foreground hover:bg-foreground/85"
+              className="size-[calc(32rem/14)] shrink-0 rounded-full border-foreground bg-foreground text-inverse-foreground hover:bg-foreground/85"
               onClick={onAbort}
               aria-label={t('Stop')}
             >
@@ -1397,7 +1384,7 @@ export function Composer({
             <Button
               size="icon"
               data-composer-action-button="send"
-              className="size-[calc(32rem/14)] shrink-0 rounded-[6px] border-brand bg-brand text-brand-foreground shadow-none hover:bg-brand/90 disabled:opacity-35"
+              className="size-[calc(32rem/14)] shrink-0 rounded-full border-brand bg-brand text-brand-foreground shadow-none hover:bg-brand/90 disabled:opacity-35"
               onMouseDown={(event) => {
                 if (commandTrayOpen) event.preventDefault();
               }}

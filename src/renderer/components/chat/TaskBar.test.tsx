@@ -6,7 +6,8 @@ import type {
   TodoItem,
 } from '@shared/types/agent';
 import { parseHTML } from 'linkedom';
-import { createElement } from 'react';
+import { act, createElement } from 'react';
+import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import type { SubagentDirectoryEntry } from '@/lib/subagentTargets';
@@ -286,7 +287,7 @@ describe('DockPanel / AgentCards / BashList / TodoPanel 优化细节', () => {
     expect(doc.querySelectorAll('button button').length).toBe(0);
   });
 
-  it('BashList 单条自动展开、折叠 cwd 前缀、带彩色 exit 徽章与复制按钮', () => {
+  it('BashList 单条默认折叠、折叠 cwd 前缀、保留彩色 exit 徽章与命令复制按钮', () => {
     const singleFail: BackgroundTaskInfo = {
       taskId: 't1',
       command: 'cd /Users/yfdl/githubproject/EnsoCode && pnpm test 2>&1 | tail -25',
@@ -304,13 +305,55 @@ describe('DockPanel / AgentCards / BashList / TodoPanel 优化细节', () => {
       })
     );
     expect(html).toContain('pnpm test 2&gt;&amp;1 | tail -25');
-    expect(html).toContain('Assertion failed at line 10');
+    expect(html).toContain('aria-expanded="false"');
+    expect(html).not.toContain('Assertion failed at line 10');
     expect(html).toContain('exit 1');
     expect(html).toContain('text-destructive');
     expect(html).toContain('aria-label="Copy command"');
-    expect(html).toContain('aria-label="Copy output"');
+    expect(html).not.toContain('aria-label="Copy output"');
     const doc = parseHTML(html).document;
     expect(doc.querySelectorAll('button button').length).toBe(0);
+  });
+
+  it('BashList 筛选或任务变化不自动展开，仍可点击展开和收起输出', async () => {
+    const dom = parseHTML('<html><body><div id="root"></div></body></html>');
+    vi.stubGlobal('window', dom.window);
+    vi.stubGlobal('document', dom.document);
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    const container = dom.document.getElementById('root') as unknown as HTMLElement;
+    const root = createRoot(container);
+    const first = { ...task('failed'), tail: 'First command output', exitCode: 1 };
+    const second = { ...task('done'), taskId: 'task-2', tail: 'Second command output' };
+    const render = async (tasks: BackgroundTaskInfo[], filter: DockFilter) => {
+      await act(async () => root.render(<BashList sessionId="s1" tasks={tasks} filter={filter} />));
+    };
+    const toggle = () => container.querySelector<HTMLButtonElement>('button[aria-expanded]');
+    try {
+      await render([first, second], 'all');
+      expect(container.querySelectorAll('[aria-expanded="true"]')).toHaveLength(0);
+      await render([first], 'recent');
+      expect(toggle()?.getAttribute('aria-expanded')).toBe('false');
+      expect(container.querySelector('pre')).toBeNull();
+      await render([second], 'done');
+      expect(toggle()?.getAttribute('aria-expanded')).toBe('false');
+      expect(container.querySelector('pre')).toBeNull();
+
+      await act(async () => toggle()?.click());
+      expect(toggle()?.getAttribute('aria-expanded')).toBe('true');
+      expect(container.querySelector('pre')?.textContent).toBe('Second command output');
+      expect(container.querySelector('[aria-label="Copy output"]')).not.toBeNull();
+
+      await render([{ ...second, tail: 'Updated output' }], 'all');
+      expect(container.querySelector('pre')?.textContent).toBe('Updated output');
+      await act(async () => toggle()?.click());
+      expect(toggle()?.getAttribute('aria-expanded')).toBe('false');
+      expect(container.querySelector('pre')).toBeNull();
+      await render([second], 'recent');
+      expect(toggle()?.getAttribute('aria-expanded')).toBe('false');
+    } finally {
+      await act(async () => root.unmount());
+      vi.unstubAllGlobals();
+    }
   });
 });
 

@@ -35,6 +35,7 @@ import {
   StopReason,
   toBinary,
 } from './devin/proto';
+import type { ChatMessagePrompt, ChatToolCall, ImageData } from './devin/proto';
 import {
   createEventStream,
   currentSystemPrompt,
@@ -504,7 +505,7 @@ function textOf(content: unknown): string {
 
 function imagesOf(content: unknown) {
   if (!Array.isArray(content)) return [];
-  const images = [];
+  const images: ImageData[] = [];
   for (const part of content) {
     if (!part || typeof part !== 'object' || (part as { type?: unknown }).type !== 'image')
       continue;
@@ -518,7 +519,7 @@ function imagesOf(content: unknown) {
 }
 
 function buildChatMessagePrompts(context: PiContext, cascadeId: string, model: PiModel) {
-  const prompts = [];
+  const prompts: ChatMessagePrompt[] = [];
   for (const [index, message] of context.messages.entries()) {
     if (message.role === 'user') {
       prompts.push(
@@ -539,7 +540,7 @@ function buildChatMessagePrompts(context: PiContext, cascadeId: string, model: P
       let promptText = '';
       let thinkingText = '';
       let signature = '';
-      const toolCalls = [];
+      const toolCalls: ChatToolCall[] = [];
       for (const part of message.content) {
         if (part.type === 'text') promptText += part.text;
         else if (part.type === 'thinking') {

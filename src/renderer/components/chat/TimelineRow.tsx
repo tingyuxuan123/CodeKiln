@@ -136,6 +136,14 @@ import { fileMentionBasename, splitInlineMentions, splitMentionRefs } from './me
 import { ReadFileView } from './ReadFileView';
 import { RtkToolStatsBar } from './RtkToolStatsBar';
 import { SlashChip, slashChipClass, splitSlashCommand } from './SlashChip';
+import { commandLabel } from './ComposerCommandTray';
+import { ComposerCommandIcon } from './ComposerCommandIcon';
+import {
+  COMMAND_PROMPTS,
+  type ComposerCommandPrompt,
+  VETTA_CRAFT_SKILL_COMMAND,
+  VETTA_SKILL_COMMAND,
+} from './composerCommands';
 import { ScriptOrchestrationIcon, type StepIconComponent, ThinkingSparkIcon } from './StepIcons';
 import { SubagentResult } from './SubagentResult';
 import { slashChain } from './slashChain';
@@ -361,18 +369,65 @@ function isFromMainAgent(text: string): boolean {
   return MAIN_AGENT_BLOCK.test(role ? text.slice(role[0].length) : text);
 }
 
+/** 气泡里的 chip 与输入框同款：正文字号、24/14 行高、bg-info/10 */
+const BUBBLE_CHIP_CLASS =
+  'h-[calc(24rem/14)] py-0 align-top text-[calc(14rem/14)] leading-[calc(24rem/14)] bg-info/10';
+
+function bubbleChipLabel(name: string, t: TFunction): string {
+  const bundled = name === VETTA_SKILL_COMMAND || name === VETTA_CRAFT_SKILL_COMMAND;
+  return commandLabel({ name, description: '', ...(bundled ? { bundled: true as const } : {}) }, t);
+}
+
+/** 识别能力提示词前缀（翻译后或英文原文，冒号全角/半角均可），还原成 chip */
+function parsePromptInvocation(
+  text: string,
+  t: TFunction
+): { prompt: ComposerCommandPrompt; rest: string } | null {
+  for (const prompt of Object.keys(COMMAND_PROMPTS) as ComposerCommandPrompt[]) {
+    const template = COMMAND_PROMPTS[prompt].template;
+    for (const candidate of [t(template), template]) {
+      const base = candidate.replace(/[:：]\s*$/, '');
+      if (!base || !text.startsWith(base)) continue;
+      const tail = /^[:：]\s*/.exec(text.slice(base.length));
+      if (!tail) continue;
+      return { prompt, rest: text.slice(base.length + tail[0].length) };
+    }
+  }
+  return null;
+}
+
+function PromptInvocation({ prompt, rest }: { prompt: ComposerCommandPrompt; rest: string }) {
+  const { t } = useI18n();
+  const command = { ...COMMAND_PROMPTS[prompt], prompt };
+  return (
+    <ChipBubble
+      chip={
+        <span
+          data-slot="bubble-command-chip"
+          className={cn(slashChipClass('skill'), BUBBLE_CHIP_CLASS)}
+        >
+          <ComposerCommandIcon command={command} />
+          {t(command.label)}
+        </span>
+      }
+      extra={rest.trim()}
+    />
+  );
+}
+
 function SkillTag({ name, content }: { name: string; content: string }) {
   const { t } = useI18n();
+  const label = bubbleChipLabel(`/skill:${name}`, t);
   return (
     <Dialog>
-      <DialogTrigger className={slashChipClass('skill', true)}>
+      <DialogTrigger className={cn(slashChipClass('skill', true), BUBBLE_CHIP_CLASS, 'hover:bg-info/20')}>
         <Sparkles className="h-3 w-3" />
-        {name}
+        {label}
       </DialogTrigger>
       <DialogContent className="max-w-lg">
         <DialogHeader>
           <DialogTitle className="text-base">
-            {t('Skill')} · {name}
+            {t('Skill')} · {label}
           </DialogTitle>
         </DialogHeader>
         <DialogPanel className="max-h-[50vh] text-sm">
@@ -413,6 +468,7 @@ function ChipBubble({ chip, extra }: { chip: ReactNode; extra?: string }) {
 }
 
 function SkillInvocation({ text }: { text: string }) {
+  const { t } = useI18n();
   const parsed = parseSkillInvocation(text);
   if (!parsed) return null;
   return (
@@ -433,6 +489,8 @@ function SkillInvocation({ text }: { text: string }) {
                 // biome-ignore lint/suspicious/noArrayIndexKey: 重复命令按不可变消息中的出现次序区分。
                 key={`${index}-${command}`}
                 name={command}
+                label={bubbleChipLabel(command, t)}
+                className={BUBBLE_CHIP_CLASS}
               />
             );
           })}
@@ -444,6 +502,7 @@ function SkillInvocation({ text }: { text: string }) {
 }
 
 function SlashInvocation({ text }: { text: string }) {
+  const { t } = useI18n();
   const parsed = splitSlashCommand(text);
   if (!parsed.slash) return null;
   return (
@@ -455,6 +514,8 @@ function SlashInvocation({ text }: { text: string }) {
               // biome-ignore lint/suspicious/noArrayIndexKey: 旧草稿中的重复命令没有独立 id，消息顺序固定。
               key={`${index}-${name}`}
               name={name}
+              label={bubbleChipLabel(name, t)}
+              className={BUBBLE_CHIP_CLASS}
             />
           ))}
         </span>
@@ -888,6 +949,8 @@ function UserText({
                 // biome-ignore lint/suspicious/noArrayIndexKey: 重复命令按不可变消息中的出现次序区分。
                 key={`${index}-${name}`}
                 name={name}
+                label={bubbleChipLabel(name, t)}
+                className={BUBBLE_CHIP_CLASS}
               />
             ))}
             {parsed.rest.trim() ? (
@@ -909,6 +972,8 @@ function UserText({
       </div>
     );
   }
+  const promptInvocation = parsePromptInvocation(text, t);
+  if (promptInvocation) return <PromptInvocation {...promptInvocation} />;
   if (splitSlashCommand(text).slash) return <SlashInvocation text={text} />;
   const migrated = WORKSPACE_MIGRATED_PREFIX.exec(text);
   if (migrated) {

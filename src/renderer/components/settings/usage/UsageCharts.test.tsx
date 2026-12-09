@@ -2,7 +2,7 @@ import { parseHTML } from 'linkedom';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
-import { DailyTrendChart } from './DailyTrendChart';
+import { DailyTrendChart, SERIES_SWATCH } from './DailyTrendChart';
 import { HourlyHeatmap } from './HourlyHeatmap';
 import { StatCard } from './StatCard';
 
@@ -28,13 +28,22 @@ describe('usage design preserves data and controls', () => {
         })
       )
     );
-    expect(document.querySelectorAll('button[aria-pressed="true"]')).toHaveLength(3);
+    // 缓存默认隐藏：输出/输入按下，缓存图例仍在但未按下，可点开。
+    expect(document.querySelectorAll('button[aria-pressed="true"]')).toHaveLength(2);
+    expect(document.querySelectorAll('button[aria-pressed="false"]')).toHaveLength(1);
     const series = [...document.querySelectorAll('svg g rect')]
       .slice(1)
       .map((rect) => rect.getAttribute('class'));
-    expect(series).toEqual(['fill-primary', 'fill-primary/55', 'fill-primary/30']);
+    expect(series).toEqual(['fill-primary', 'fill-info']);
     // 缓存占绝大部分 token：不能用控件底色，否则整张图糊成灰块、图例也看不见。
     expect(series).not.toContain('fill-control');
+    // 图例色块与柱子共用同一份系列颜色定义
+    const swatches = [...document.querySelectorAll('button[aria-pressed] > span')].map((s) =>
+      s.getAttribute('class')
+    );
+    for (const cls of Object.values(SERIES_SWATCH)) {
+      expect(swatches.some((s) => s?.includes(cls))).toBe(true);
+    }
     expect(document.querySelector('svg text')).toBeNull();
     expect(document.querySelector('svg')?.getAttribute('preserveAspectRatio')).toBe('none');
   });

@@ -130,9 +130,7 @@ describe('desktop slash command tray', () => {
   it('previews a toolbar action and fills plain text without running it', async () => {
     const onSend = vi.fn(() => true);
     await render('draft-a', onSend, { commands, commandPrompts: ['image'] });
-    await act(async () =>
-      container.querySelector<HTMLButtonElement>('[data-composer-command-toggle]')?.click()
-    );
+    await type('/', true);
     const action = [
       ...(panel()?.querySelectorAll<HTMLButtonElement>('[role="option"]') ?? []),
     ].find((option) => option.textContent?.includes('Image generation'));
@@ -142,7 +140,21 @@ describe('desktop slash command tray', () => {
     );
     await key('Enter');
     expect(panel()).toBeNull();
-    expect(editor().textContent).toContain('Generate an image');
+    expect(container.querySelector('[data-slot="composer-command-chip"]')?.textContent).toContain(
+      'Image generation'
+    );
+    expect(editor().textContent).not.toContain('Generate an image');
+    await type('a red fox', true);
+    await key('Enter');
+    expect(onSend).toHaveBeenCalledWith(
+      expect.objectContaining({ text: expect.stringMatching(/^Generate an image: ?a red fox/) })
+    );
+  });
+
+  it('does not send the capability before the user confirms', async () => {
+    const onSend = vi.fn(() => true);
+    await render('draft-a', onSend, { commands, commandPrompts: ['image'] });
+    await type('/', true);
     expect(onSend).not.toHaveBeenCalled();
   });
 
@@ -160,7 +172,9 @@ describe('desktop slash command tray', () => {
     expect(option).toBeDefined();
     await act(async () => option!.click());
     expect(panel()).toBeNull();
-    expect(editor().textContent).toContain('Generate an image');
+    expect(container.querySelector('[data-slot="composer-command-chip"]')?.textContent).toContain(
+      'Image generation'
+    );
     expect(onSend).not.toHaveBeenCalled();
   });
 

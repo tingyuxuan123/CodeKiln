@@ -19,6 +19,7 @@ import {
 import { addToast } from '@/components/ui/toast';
 import { useI18n } from '@/i18n';
 import { useSettingsStore } from '@/stores/settings';
+import { SettingsRow } from './SettingsLayout';
 
 export function ContextMenuOpeningSettings() {
   const { t } = useI18n();
@@ -107,24 +108,27 @@ export function ContextMenuOpeningSettings() {
   };
 
   return (
-    <div className="space-y-2 rounded-[6px] border p-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h5 className="text-[calc(13rem/14)] font-medium">{t('Context menu opening')}</h5>
-        <Button variant="outline" size="sm" onClick={() => setOpen(true)}>
-          {t('Configure list')}
-        </Button>
-      </div>
-      <p className="text-[calc(12rem/14)] text-muted-foreground">
-        {t(
-          'Select the opening methods shown in file link context menus. You can add multiple applications.'
-        )}
-      </p>
-      <p
-        className="truncate text-[calc(12rem/14)] text-muted-foreground"
-        title={enabledNames.join(', ')}
-      >
-        {summary}
-      </p>
+    <>
+      <SettingsRow
+        title={t('Context menu opening')}
+        description={
+          <>
+            <span className="block">
+              {t(
+                'Select the opening methods shown in file link context menus. You can add multiple applications.'
+              )}
+            </span>
+            <span className="block truncate" title={enabledNames.join(', ')}>
+              {summary}
+            </span>
+          </>
+        }
+        control={
+          <Button variant="outline" size="sm" onClick={() => setOpen(true)}>
+            {t('Configure list')}
+          </Button>
+        }
+      />
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogPopup zIndexLevel="nested">
           <DialogHeader>
@@ -192,6 +196,6 @@ export function ContextMenuOpeningSettings() {
           </DialogFooter>
         </DialogPopup>
       </Dialog>
-    </div>
+    </>
   );
 }

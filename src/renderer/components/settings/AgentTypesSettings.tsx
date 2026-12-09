@@ -39,6 +39,7 @@ import { useMaterializedProviders } from '@/stores/modelDirectory/useProviders';
 import { useSettingsStore } from '@/stores/settings';
 import { DetailRows, PickList, setFilteredIds } from './AssetPickList';
 import { NewSessionBadge } from './NewSessionBadge';
+import { SETTINGS_PANEL_CARD_CLASS, SettingsRow } from './SettingsLayout';
 
 export function AgentTypesSettings() {
   const { t } = useI18n();
@@ -116,36 +117,34 @@ function MaxActiveCoworkersRow() {
   const maxActiveCoworkers = useSettingsStore((state) => state.maxActiveCoworkers);
   const setMaxActiveCoworkers = useSettingsStore((state) => state.setMaxActiveCoworkers);
   return (
-    <div
-      className="flex min-h-[calc(56rem/14)] items-center justify-between gap-[16px] rounded-[12px] border border-line/85 bg-card px-[16px] py-[11px] shadow-xs"
-      data-settings-row="agents.maxActiveCoworkers"
-    >
-      <div className="min-w-0">
-        <p className="text-[calc(13rem/14)]">{t('Max active coworkers')}</p>
-        <p className="text-[calc(12rem/14)] text-muted-foreground">
-          {t(
-            'How many coworkers one conversation can keep at once. Existing ones stay if you lower the limit; hire more only after dismissing. Subagents are not counted.'
-          )}
-        </p>
-      </div>
-      <Select
-        items={Object.fromEntries(
-          MAX_ACTIVE_COWORKER_OPTIONS.map((value) => [String(value), String(value)])
+    <div className={SETTINGS_PANEL_CARD_CLASS}>
+      <SettingsRow
+        rowId="agents.maxActiveCoworkers"
+        title={t('Max active coworkers')}
+        description={t(
+          'How many coworkers one conversation can keep at once. Existing ones stay if you lower the limit; hire more only after dismissing. Subagents are not counted.'
         )}
-        value={String(maxActiveCoworkers)}
-        onValueChange={(value) => setMaxActiveCoworkers(Number(value))}
-      >
-        <SelectTrigger className="w-20">
-          <SelectValue />
-        </SelectTrigger>
-        <SelectPopup>
-          {MAX_ACTIVE_COWORKER_OPTIONS.map((value) => (
-            <SelectItem key={value} value={String(value)}>
-              {value}
-            </SelectItem>
-          ))}
-        </SelectPopup>
-      </Select>
+        control={
+          <Select
+            items={Object.fromEntries(
+              MAX_ACTIVE_COWORKER_OPTIONS.map((value) => [String(value), String(value)])
+            )}
+            value={String(maxActiveCoworkers)}
+            onValueChange={(value) => setMaxActiveCoworkers(Number(value))}
+          >
+            <SelectTrigger className="w-20">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectPopup>
+              {MAX_ACTIVE_COWORKER_OPTIONS.map((value) => (
+                <SelectItem key={value} value={String(value)}>
+                  {value}
+                </SelectItem>
+              ))}
+            </SelectPopup>
+          </Select>
+        }
+      />
     </div>
   );
 }

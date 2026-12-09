@@ -1,6 +1,6 @@
 import type { JsonSchema } from '@shared/capabilities/types';
 import { describe, expect, it, vi } from 'vitest';
-import { matchesJsonSchema } from '../../tooling/productCapabilityCoverage.fixture';
+import { matchesJsonSchema } from '../../tooling/jsonSchemaMatch';
 import { BrowserInvoker, createBrowserTools, withNavigateApproval } from './browser';
 
 const identity = { sessionId: 's1', generation: '11111111-1111-4111-8111-111111111111' };

@@ -334,14 +334,8 @@ export function SettingsContent() {
         <div className="min-h-0 flex-1 overflow-y-auto px-[2px]">
           <div>
             {categoryGroups.map((group, groupIndex) => (
-              <div
-                key={group.id}
-                className={cn(
-                  'space-y-[1px]',
-                  groupIndex > 0 && 'mt-[5px] border-t border-line/65 pt-[5px]'
-                )}
-              >
-                <p className="px-[9px] pb-[2px] font-medium text-[calc(11rem/14)] leading-[calc(15rem/14)] text-muted-foreground/75">
+              <div key={group.id} className={cn('space-y-[2px]', groupIndex > 0 && 'mt-[16px]')}>
+                <p className="px-[9px] pb-[4px] font-medium text-[calc(11rem/14)] leading-[calc(15rem/14)] text-muted-foreground/80">
                   {group.label}
                 </p>
                 {group.items.map((category) => {
@@ -357,7 +351,7 @@ export function SettingsContent() {
                         !isSearching && activeCategory === category.id ? 'page' : undefined
                       }
                       className={cn(
-                        'flex min-h-[calc(26rem/14)] w-full items-center gap-[8px] rounded-[7px] px-[9px] py-[3px] text-left text-[calc(13rem/14)] outline-none transition-[background-color,color,opacity] focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-nav',
+                        'flex min-h-[calc(30rem/14)] w-full items-center gap-[9px] rounded-[7px] px-[9px] py-[4px] text-left text-[calc(13rem/14)] outline-none transition-[background-color,color,opacity] focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-nav',
                         activeCategory === category.id
                           ? 'bg-selection font-medium text-selection-foreground'
                           : 'text-muted-foreground hover:bg-accent/60 hover:text-foreground',
@@ -461,7 +455,7 @@ function SettingsSearchResults({
   const { t } = useI18n();
 
   return (
-    <div className="space-y-[28px]" data-slot="settings-search-results">
+    <div className="space-y-[24px]" data-slot="settings-search-results">
       <SettingsPageHeader
         title={t('Search results')}
         description={

@@ -16,19 +16,17 @@ import { cn } from '@/lib/utils';
 import { type PluginCommandRef, pluginCommandRefs } from '@/plugins/commands';
 import { resolvePluginKeybindings } from '@/plugins/keybindings';
 import { useSettingsStore } from '@/stores/settings';
+import { SETTINGS_CARD_CLASS, SettingsPageHeader } from './SettingsLayout';
 
 export function KeybindingsSettings() {
   const { t } = useI18n();
   return (
     <div className="space-y-[24px]" data-slot="settings-page">
-      <div data-settings-row="shortcuts.root">
-        <h3 className="text-[calc(20rem/14)] font-semibold leading-[calc(28rem/14)] tracking-[-0.015em]">
-          {t('Shortcuts')}
-        </h3>
-        <p className="text-[calc(13rem/14)] text-muted-foreground">
-          {t('Click a shortcut to rebind it. Backspace removes it; Esc cancels.')}
-        </p>
-      </div>
+      <SettingsPageHeader
+        rowId="shortcuts.root"
+        title={t('Shortcuts')}
+        description={t('Click a shortcut to rebind it. Backspace removes it; Esc cancels.')}
+      />
       <KeybindingsSection />
       <PluginKeybindingsSection />
     </div>
@@ -67,7 +65,7 @@ function PluginKeybindingsSection() {
   return (
     <section className="space-y-3">
       <h4 className="font-medium text-[calc(14rem/14)]">{t('Plugin shortcuts')}</h4>
-      <div className="divide-y divide-line/80 overflow-hidden rounded-[12px] border border-line/85 bg-card shadow-xs">
+      <div className={SETTINGS_CARD_CLASS}>
         {rows.map((row) => (
           <div
             key={row.action}
@@ -170,7 +168,7 @@ function KeybindingsSection() {
   };
 
   return (
-    <div className="divide-y divide-line overflow-hidden rounded-[6px] border border-line">
+    <div className={SETTINGS_CARD_CLASS}>
       {KEYBINDING_ACTIONS.map((action) => {
         const isCapturing = capturing === action;
         const isCustom = keybindings[action] !== undefined;
