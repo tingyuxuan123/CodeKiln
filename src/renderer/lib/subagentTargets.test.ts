@@ -239,4 +239,86 @@ describe('subagent targets', () => {
       )[0]
     ).toMatchObject({ status: 'starting', ended: false });
   });
+
+  it('projects active run activity and previewText, and refreshes cache on change', () => {
+    const c = { ...child(), status: 'running' };
+    const run1: AgentRunProgress = {
+      agentId: 'agent',
+      runId: 'run-1',
+      status: 'running',
+      elapsedMs: 100,
+      activity: { phase: 'tool', tool: 'bash', detail: 'pnpm test' },
+      text: 'line1\n  line2',
+    };
+    const e1 = selectSubagentDirectory({ p: {}, c }, 'p', [run1]);
+    expect(e1[0]).toMatchObject({
+      activity: { phase: 'tool', tool: 'bash', detail: 'pnpm test' },
+      previewText: 'line1 line2',
+    });
+    expect(e1[0].error).toBeUndefined();
+
+    // Same activity and text reuses cache reference
+    const e1Same = selectSubagentDirectory({ p: {}, c }, 'p', [
+      { ...run1, activity: { phase: 'tool', tool: 'bash', detail: 'pnpm test' } },
+    ]);
+    expect(e1Same).toBe(e1);
+
+    // Changing activity detail or text invalidates cache
+    const e2 = selectSubagentDirectory({ p: {}, c }, 'p', [
+      { ...run1, activity: { phase: 'tool', tool: 'bash', detail: 'pnpm lint' } },
+    ]);
+    expect(e2).not.toBe(e1);
+    expect(e2[0].activity).toEqual({ phase: 'tool', tool: 'bash', detail: 'pnpm lint' });
+
+    const e3 = selectSubagentDirectory({ p: {}, c }, 'p', [{ ...run1, text: 'updated preview' }]);
+    expect(e3).not.toBe(e1);
+    expect(e3[0].previewText).toBe('updated preview');
+  });
+
+  it('projects error only when failed and clears old error on new run', () => {
+    const failedFromRun = {
+      ...child(),
+      status: 'idle',
+      error: 'fallback error',
+      lastSubagentRun: { runId: 'r1', status: 'failed', finishedAt: 1, error: 'boom\n  detail' },
+    };
+    expect(selectSubagentDirectory({ p: {}, c: failedFromRun }, 'p')[0].error).toBe('boom detail');
+
+    const failedFromConv = {
+      ...child(),
+      status: 'failed',
+      error: 'conv failed\nline2',
+    };
+    expect(selectSubagentDirectory({ p: {}, c: failedFromConv }, 'p')[0].error).toBe(
+      'conv failed line2'
+    );
+
+    const succeededWithOldError = {
+      ...child(),
+      status: 'idle',
+      error: 'stale error',
+      lastSubagentRun: {
+        runId: 'r2',
+        status: 'succeeded',
+        finishedAt: 2,
+        error: 'stale run error',
+      },
+    };
+    expect(
+      selectSubagentDirectory({ p: {}, c: succeededWithOldError }, 'p')[0].error
+    ).toBeUndefined();
+
+    const restartingWithOldError = {
+      ...failedFromRun,
+      status: 'running',
+    };
+    expect(
+      selectSubagentDirectory({ p: {}, c: restartingWithOldError }, 'p')[0].error
+    ).toBeUndefined();
+
+    const activeRunClearingError = selectSubagentDirectory({ p: {}, c: failedFromRun }, 'p', [
+      { agentId: 'agent', runId: 'r3', status: 'running', elapsedMs: 50 },
+    ]);
+    expect(activeRunClearingError[0].error).toBeUndefined();
+  });
 });

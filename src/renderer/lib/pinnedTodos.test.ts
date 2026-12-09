@@ -1,6 +1,6 @@
 import type { ProjectedMessage, TodoItem } from '@shared/types/agent';
 import { describe, expect, it } from 'vitest';
-import { latestUnfinishedTodos } from './pinnedTodos';
+import { latestPinnedTodos, latestUnfinishedTodos } from './pinnedTodos';
 
 const todoResult = (id: string, todos: TodoItem[] | undefined): ProjectedMessage => ({
   role: 'toolResult',
@@ -50,5 +50,50 @@ describe('latestUnfinishedTodos', () => {
   it('失败的 todo 调用（无清单快照）跳过，沿用上一份清单', () => {
     const messages = [todoResult('t1', [pending('a')]), todoResult('t2', undefined)];
     expect(latestUnfinishedTodos(messages)?.id).toBe('t1');
+  });
+});
+
+describe('latestPinnedTodos', () => {
+  it('本轮刚全部完成时仍保留最新清单，直到用户新发消息', () => {
+    const messages = [
+      text('user'),
+      todoResult('t1', [pending('a')]),
+      todoResult('t2', [done('a')]),
+      text('assistant'),
+    ];
+    expect(latestPinnedTodos(messages)).toEqual({
+      id: 't2',
+      todos: [done('a')],
+    });
+  });
+
+  it('全部完成且后续已有新 user 消息时返回 null，不回退到更早未完成清单', () => {
+    const messages = [
+      text('user'),
+      todoResult('t1', [pending('a')]),
+      todoResult('t2', [done('a')]),
+      text('assistant'),
+      text('user'),
+      text('assistant'),
+    ];
+    expect(latestPinnedTodos(messages)).toBeNull();
+  });
+
+  it('新 user 消息之后如果最新清单仍未完成，依旧保留显示', () => {
+    const messages = [
+      text('user'),
+      todoResult('t1', [done('a'), pending('b')]),
+      text('user'),
+      text('assistant'),
+    ];
+    expect(latestPinnedTodos(messages)).toEqual({
+      id: 't1',
+      todos: [done('a'), pending('b')],
+    });
+  });
+
+  it('空清单或无清单返回 null', () => {
+    expect(latestPinnedTodos([])).toBeNull();
+    expect(latestPinnedTodos([todoResult('t1', [])])).toBeNull();
   });
 });

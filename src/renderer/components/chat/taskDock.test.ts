@@ -5,12 +5,22 @@ import {
   agentCardTitle,
   agentDockSummary,
   agentDurationMs,
+  agentRingSegments,
   bashDockSummary,
+  bashRingSegments,
   defaultDockFilter,
+  dockAgentFilterCounts,
+  dockTaskFilterCounts,
   filterDockAgents,
   filterDockTasks,
+  formatAgentActivity,
+  formatCommandForDisplay,
+  latestSendBriefs,
+  legacyAgentRingSegments,
+  shortenPaths,
   spawnBriefs,
   todoDockSummary,
+  todoRingSegments,
 } from './taskDock';
 
 const task = (
@@ -177,7 +187,7 @@ describe('当前进度按钮', () => {
     expect(todoDockSummary({ id: 't', todos: [] })).toBeNull();
   });
 
-  it('按钮给出 已完成/总数，并标出是否有进行中的项', () => {
+  it('按钮给出 已完成/总数，并标出是否有进行中的项与当前任务', () => {
     expect(
       todoDockSummary({
         id: 't',
@@ -187,11 +197,189 @@ describe('当前进度按钮', () => {
           { content: 'c', status: 'pending' },
         ],
       })
-    ).toEqual({ done: 1, total: 3, active: true });
+    ).toEqual({
+      done: 1,
+      total: 3,
+      active: true,
+      completed: false,
+      currentTask: 'b',
+      displayTask: 'b',
+    });
     expect(todoDockSummary({ id: 't', todos: [{ content: 'a', status: 'pending' }] })).toEqual({
       done: 0,
       total: 1,
       active: false,
+      completed: false,
+      displayTask: 'a',
+    });
+    expect(
+      todoDockSummary({
+        id: 't',
+        todos: [
+          { content: 'a', status: 'completed' },
+          { content: 'b', status: 'completed' },
+        ],
+      })
+    ).toEqual({
+      done: 2,
+      total: 2,
+      active: false,
+      completed: true,
+      displayTask: 'b',
+    });
+  });
+
+  it('生成按视觉顺序排列的分段圆环状态数组', () => {
+    expect(
+      todoRingSegments([
+        { content: '1', status: 'pending' },
+        { content: '2', status: 'completed' },
+        { content: '3', status: 'in_progress' },
+        { content: '4', status: 'completed' },
+      ])
+    ).toEqual(['done', 'done', 'active', 'pending']);
+
+    expect(
+      agentRingSegments([
+        entry('err', { status: 'failed', ended: true }),
+        entry('run', { status: 'running' }),
+        entry('wait', { mode: 'coworker', status: 'waiting' }),
+        entry('ok', { status: 'succeeded', ended: true }),
+      ])
+    ).toEqual(['done', 'standby', 'active', 'error']);
+
+    expect(
+      legacyAgentRingSegments([
+        {
+          id: '1',
+          description: 'a',
+          status: 'failed',
+          steps: 0,
+          currentActivity: '',
+          startedAt: 0,
+        },
+        {
+          id: '2',
+          description: 'b',
+          status: 'running',
+          steps: 0,
+          currentActivity: '',
+          startedAt: 0,
+        },
+        { id: '3', description: 'c', status: 'done', steps: 0, currentActivity: '', startedAt: 0 },
+      ])
+    ).toEqual(['done', 'active', 'error']);
+
+    expect(
+      bashRingSegments([task('a', 'failed'), task('b', 'running'), task('c', 'done')])
+    ).toEqual(['done', 'active', 'error']);
+  });
+});
+
+describe('筛选计数与展示辅助', () => {
+  it('计算后台命令与后台 Agent 的各筛选计数', () => {
+    const tasks = [task('t1', 'running', 1), task('t2', 'done', 2), task('t3', 'failed', 3)];
+    expect(dockTaskFilterCounts(tasks)).toEqual({
+      recent: 3,
+      running: 1,
+      done: 2,
+      all: 3,
+    });
+    const manyTasks = Array.from({ length: 8 }, (_, i) => task(`m${i}`, 'done', i));
+    expect(dockTaskFilterCounts(manyTasks)).toEqual({
+      recent: 6,
+      running: 0,
+      done: 8,
+      all: 8,
+    });
+
+    const agents = [
+      entry('a', { createdAt: 1, status: 'succeeded', ended: true }),
+      entry('b', { createdAt: 2 }),
+      entry('c', { createdAt: 3, mode: 'coworker', status: 'waiting' }),
+    ];
+    expect(dockAgentFilterCounts(agents)).toEqual({
+      recent: 3,
+      running: 1,
+      done: 1,
+      all: 3,
+    });
+  });
+
+  it('缩短长绝对路径并保留结尾两段', () => {
+    expect(
+      shortenPaths('用户要求完整完成 /Users/yfdl/.gemini/antigravity/brain/546e6c0b/plan.md 并核验')
+    ).toBe('用户要求完整完成 …/546e6c0b/plan.md 并核验');
+    expect(shortenPaths('src/renderer/TaskBar.tsx')).toBe('src/renderer/TaskBar.tsx');
+  });
+
+  it('提取每个 coworker 最近一次 send 消息', () => {
+    const messages: ProjectedMessage[] = [
+      {
+        role: 'assistant',
+        content: [
+          {
+            type: 'toolCall',
+            id: 's1',
+            name: 'subagent',
+            arguments: { operation: 'send', agentId: 'a1', message: '第一条任务' },
+          },
+          {
+            type: 'toolCall',
+            id: 's2',
+            name: 'subagent',
+            arguments: { operation: 'send', agentId: 'a1', message: '第二条\n  更新' },
+          },
+          {
+            type: 'toolCall',
+            id: 's3',
+            name: 'subagent',
+            arguments: { operation: 'spawn', agentId: 'a2', prompt: 'ignore spawn' },
+          },
+        ],
+      },
+    ];
+    expect(latestSendBriefs(messages)).toEqual(new Map([['a1', '第二条 更新']]));
+  });
+
+  it('格式化活跃运行状态与折叠 cd <cwd> && 命令前缀', () => {
+    const labels = { thinking: 'Thinking…', writing: 'Writing reply…' };
+    expect(formatAgentActivity({ phase: 'thinking' }, labels)).toBe('Thinking…');
+    expect(formatAgentActivity({ phase: 'writing' }, labels)).toBe('Writing reply…');
+    expect(
+      formatAgentActivity(
+        {
+          phase: 'tool',
+          tool: 'read',
+          detail: '/Users/yfdl/githubproject/EnsoCode/src/App.tsx',
+        },
+        labels
+      )
+    ).toBe('read: …/src/App.tsx');
+
+    expect(
+      formatCommandForDisplay(
+        'cd /Users/yfdl/githubproject/EnsoCode && pnpm test 2>&1 | tail -25',
+        '/Users/yfdl/githubproject/EnsoCode'
+      )
+    ).toEqual({ display: 'pnpm test 2>&1 | tail -25', strippedCwd: true });
+    expect(
+      formatCommandForDisplay(
+        'cd "/Users/yfdl/githubproject/EnsoCode/" && pnpm lint',
+        '/Users/yfdl/githubproject/EnsoCode'
+      )
+    ).toEqual({ display: 'pnpm lint', strippedCwd: true });
+    expect(
+      formatCommandForDisplay('cd /other/repo && pnpm test', '/Users/yfdl/githubproject/EnsoCode')
+    ).toEqual({ display: 'cd /other/repo && pnpm test', strippedCwd: false });
+    expect(
+      formatCommandForDisplay(
+        'cd /Users/yfdl/githubproject/EnsoCode',
+        '/Users/yfdl/githubproject/EnsoCode'
+      )
+    ).toEqual({
+      display: 'cd /Users/yfdl/githubproject/EnsoCode',
+      strippedCwd: false,
     });
   });
 });

@@ -37,6 +37,7 @@ const mocks = vi.hoisted(() => ({
   writeText: vi.fn(),
   showItemInFolder: vi.fn(),
   openPath: vi.fn(),
+  openFileInApp: vi.fn(async () => ({ ok: true })),
   busy: vi.fn(() => false),
   readSettings: vi.fn((): Record<string, unknown> | null => null),
   search: vi.fn(async () => ({ ok: true as const, mode: 'names' as const, hits: [] })),
@@ -93,6 +94,9 @@ vi.mock('../../agent/ssh/executor', () => ({ createSshExecutor: () => ({ exec: m
 vi.mock('../services/workspaceFileSearch', () => ({
   searchWorkspaceFiles: mocks.search,
 }));
+vi.mock('../services/openInApps', () => ({
+  openInApps: { open: vi.fn(), openFile: mocks.openFileInApp },
+}));
 
 import { registerFilesWorkspaceHandlers } from './filesWorkspace';
 
@@ -109,6 +113,7 @@ beforeEach(() => {
   mocks.writeText.mockReset();
   mocks.showItemInFolder.mockReset();
   mocks.openPath.mockReset().mockResolvedValue('');
+  mocks.openFileInApp.mockReset().mockResolvedValue({ ok: true });
   mocks.search.mockReset();
   mocks.search.mockResolvedValue({ ok: true, mode: 'names', hits: [] });
   registerFilesWorkspaceHandlers();
@@ -613,4 +618,35 @@ it('本地搜索 cwd 来自会话而不是请求路径', async () => {
       mode: 'names',
     })
   );
+});
+
+it('FILES_OPEN_EXTERNAL 校验参数、阻断 SSH 和非法 appId，并委派打开本地安全文件', async () => {
+  const html = path.join(root, 'site.html');
+  writeFileSync(html, '<h1>hi</h1>');
+
+  expect(await invoke(IPC_CHANNELS.FILES_OPEN_EXTERNAL, { rel: 'site.html' })).toEqual({
+    ok: true,
+  });
+  expect(mocks.openPath).toHaveBeenCalledWith(html);
+
+  expect(
+    await invoke(IPC_CHANNELS.FILES_OPEN_EXTERNAL, { rel: 'site.html', appId: 'chrome' })
+  ).toEqual({ ok: true });
+  expect(mocks.openFileInApp).toHaveBeenCalledWith('chrome', html, ['browser', 'editor']);
+
+  expect(
+    await invoke(IPC_CHANNELS.FILES_OPEN_EXTERNAL, { rel: 'site.html', appId: '../bad' })
+  ).toEqual({ ok: false, error: 'invalid' });
+
+  writeFileSync(path.join(root, 'bad.sh'), 'echo 1');
+  expect(await invoke(IPC_CHANNELS.FILES_OPEN_EXTERNAL, { rel: 'bad.sh' })).toEqual({
+    ok: false,
+    error: 'unsupported',
+  });
+
+  remote();
+  expect(await invoke(IPC_CHANNELS.FILES_OPEN_EXTERNAL, { rel: 'site.html' })).toEqual({
+    ok: false,
+    error: 'unsupported',
+  });
 });

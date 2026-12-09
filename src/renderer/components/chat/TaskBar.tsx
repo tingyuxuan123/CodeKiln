@@ -6,15 +6,18 @@ import type {
 } from '@shared/types/agent';
 import { modelDisplayName } from '@shared/virtualModels';
 import {
+  ArrowUpRight,
   Ban,
   Bot,
   Check,
   ChevronRight,
   CircleAlert,
+  CircleDot,
   Clock,
+  Copy,
   FileText,
-  ListTodo,
   LoaderCircle,
+  MessageSquare,
   Search,
   Square,
   Terminal,
@@ -22,18 +25,23 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
-import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import { type ComponentType, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { useSubagentDirectory } from '@/hooks/useSubagentDirectory';
 import { useI18n } from '@/i18n';
 import { parseMcpToolName, unwrapMcpProxyCall } from '@/lib/mcpToolName';
 import { addSidePanelSubagent } from '@/lib/sidePanelDock';
-import { resolveSubagentTarget, type SubagentDirectoryEntry } from '@/lib/subagentTargets';
+import {
+  resolveSubagentTarget,
+  type SubagentDirectoryEntry,
+  selectSubagentDirectory,
+} from '@/lib/subagentTargets';
 import { stripAnsi } from '@/lib/terminalText';
 import { cn } from '@/lib/utils';
 import { useSessionsStore } from '@/stores/sessions';
 import { formatDuration } from '@/stores/sessions/stats';
 import { useSettingsStore } from '@/stores/settings';
 import { Markdown } from './Markdown';
+import { SegmentedRing } from './SegmentedRing';
 import { StepNode } from './StepNode';
 import { summarizeSubagentToolArgs } from './subagentToolSummary';
 import { TodoList } from './TodoBar';
@@ -42,17 +50,28 @@ import {
   agentCardTitle,
   agentDockSummary,
   agentDurationMs,
+  agentRingSegments,
   bashDockSummary,
+  bashRingSegments,
   DOCK_FILTERS,
   type DockFilter,
   type DockSummary,
   defaultDockFilter,
+  dockAgentFilterCounts,
+  dockTaskFilterCounts,
   filterDockAgents,
   filterDockTasks,
+  formatAgentActivity,
+  formatCommandForDisplay,
   isDockAgentRunning,
+  latestSendBriefs,
+  legacyAgentRingSegments,
+  type RingTone,
+  shortenPaths,
   spawnBriefs,
   type TodoDockSummary,
   todoDockSummary,
+  todoRingSegments,
 } from './taskDock';
 
 interface TaskBarProps {
@@ -62,8 +81,10 @@ interface TaskBarProps {
   subagents: SubagentInfo[];
   /** 手机只读配对：停止会被 host 拦截，不给按钮 */
   readOnly?: boolean;
-  /** 最新仍有未完成项的任务清单（「当前进度」按钮）；缺省不显示 */
+  /** 最新任务清单（「当前进度」按钮）；缺省不显示 */
   todos?: { id: string; todos: TodoItem[] } | null;
+  /** 会话工作目录，用于折叠 `cd <cwd> &&` 前缀 */
+  cwd?: string;
 }
 
 type DockKind = 'bash' | 'agent' | 'todo';
@@ -73,12 +94,15 @@ type DockKind = 'bash' | 'agent' | 'todo';
  * 按钮直接带运行数与失败红点；点开在输入框上方弹出列表，可在「运行中 / 全部」间切换。
  * 子代理入口来自持久 child metadata：会话派过子代理就保留，全部结束后仍可回看。
  */
-export function TaskBar({ sessionId, tasks, subagents, readOnly, todos }: TaskBarProps) {
+export function TaskBar({ sessionId, tasks, subagents, readOnly, todos, cwd }: TaskBarProps) {
   const { t } = useI18n();
   const directory = useSubagentDirectory(sessionId);
   const [open, setOpen] = useState<DockKind | null>(null);
+  const [dismissedTodoId, setDismissedTodoId] = useState<string | null>(null);
   const bash = bashDockSummary(tasks);
   const progress = todoDockSummary(todos);
+  const visibleProgress =
+    progress && !(progress.completed && todos && dismissedTodoId === todos.id) ? progress : null;
   // 远程节点没有本机 child 会话，只有推送行；目录为空时退回推送行
   const legacyAgents = directory.length === 0 ? subagents : [];
   const agents =
@@ -91,6 +115,25 @@ export function TaskBar({ sessionId, tasks, subagents, readOnly, todos }: TaskBa
         }
       : null);
   const ref = useRef<HTMLDivElement>(null);
+
+  const bashCounts = useMemo(() => dockTaskFilterCounts(tasks), [tasks]);
+  const bashSegments = useMemo(() => bashRingSegments(tasks), [tasks]);
+  const todoSegments = useMemo(() => (todos ? todoRingSegments(todos.todos) : []), [todos]);
+  const agentSegments = useMemo(
+    () =>
+      directory.length > 0 ? agentRingSegments(directory) : legacyAgentRingSegments(legacyAgents),
+    [directory, legacyAgents]
+  );
+  const agentCounts = useMemo<Record<DockFilter, number>>(() => {
+    if (directory.length > 0) return dockAgentFilterCounts(directory);
+    const runningCount = legacyAgents.filter((agent) => agent.status === 'running').length;
+    return {
+      recent: Math.min(legacyAgents.length, 6),
+      running: runningCount,
+      done: legacyAgents.length - runningCount,
+      all: legacyAgents.length,
+    };
+  }, [directory, legacyAgents]);
 
   useEffect(() => {
     if (!open) return;
@@ -108,19 +151,20 @@ export function TaskBar({ sessionId, tasks, subagents, readOnly, todos }: TaskBa
     };
   }, [open]);
 
-  if (!bash && !agents && !progress) return null;
+  if (!bash && !agents && !visibleProgress) return null;
   const toggle = (kind: DockKind) => setOpen((current) => (current === kind ? null : kind));
 
   return (
     <div ref={ref} className="relative mb-1.5" data-task-dock="">
-      {open === 'todo' && progress && todos && (
-        <TodoPanel summary={progress} todos={todos.todos} onClose={() => setOpen(null)} />
+      {open === 'todo' && visibleProgress && todos && (
+        <TodoPanel summary={visibleProgress} todos={todos.todos} onClose={() => setOpen(null)} />
       )}
       {open === 'bash' && bash && (
         <DockPanel
           icon={TerminalSquare}
           title={t('Background commands')}
           summary={bash}
+          counts={bashCounts}
           onClose={() => setOpen(null)}
         >
           {(filter) => (
@@ -128,6 +172,8 @@ export function TaskBar({ sessionId, tasks, subagents, readOnly, todos }: TaskBa
               sessionId={sessionId}
               tasks={filterDockTasks(tasks, filter)}
               readOnly={readOnly}
+              cwd={cwd}
+              filter={filter}
             />
           )}
         </DockPanel>
@@ -137,6 +183,7 @@ export function TaskBar({ sessionId, tasks, subagents, readOnly, todos }: TaskBa
           icon={Bot}
           title={t('Background Agent')}
           summary={agents}
+          counts={agentCounts}
           onClose={() => setOpen(null)}
         >
           {(filter) =>
@@ -145,6 +192,9 @@ export function TaskBar({ sessionId, tasks, subagents, readOnly, todos }: TaskBa
                 sessionId={sessionId}
                 entries={filterDockAgents(directory, filter)}
                 order={directory.map((entry) => entry.agentId)}
+                readOnly={readOnly}
+                filter={filter}
+                onClose={() => setOpen(null)}
               />
             ) : (
               <LegacyAgentList
@@ -153,6 +203,7 @@ export function TaskBar({ sessionId, tasks, subagents, readOnly, todos }: TaskBa
                   (agent) => filter === 'all' || agent.status === 'running'
                 )}
                 readOnly={readOnly}
+                filter={filter}
               />
             )
           }
@@ -162,9 +213,9 @@ export function TaskBar({ sessionId, tasks, subagents, readOnly, todos }: TaskBa
         {bash && (
           <DockButton
             kind="bash"
-            icon={TerminalSquare}
             label={t('Background commands')}
             summary={bash}
+            segments={bashSegments}
             open={open === 'bash'}
             onClick={() => toggle('bash')}
           />
@@ -172,42 +223,83 @@ export function TaskBar({ sessionId, tasks, subagents, readOnly, todos }: TaskBa
         {agents && (
           <DockButton
             kind="agent"
-            icon={Bot}
             label={t('Background Agent')}
             summary={agents}
+            segments={agentSegments}
             open={open === 'agent'}
             onClick={() => toggle('agent')}
           />
         )}
-        {progress && (
-          <button
-            type="button"
-            data-task-dock-button="todo"
-            aria-expanded={open === 'todo'}
-            onClick={() => toggle('todo')}
-            className={cn(
-              'inline-flex h-[calc(28rem/14)] items-center gap-[6px] rounded-[6px] border border-border/80 bg-background px-[10px] text-[calc(12rem/14)] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground',
-              open === 'todo' && 'bg-control/70 text-foreground'
-            )}
-          >
-            {progress.active ? (
-              <LoaderCircle className="size-[calc(14rem/14)] animate-spin" aria-hidden />
-            ) : (
-              <ListTodo className="size-[calc(14rem/14)]" aria-hidden />
-            )}
-            <span>{t('Current progress')}</span>
-            <span className="tabular-nums">
-              {progress.done}/{progress.total}
-            </span>
-          </button>
-        )}
+        {visibleProgress &&
+          todos &&
+          (visibleProgress.completed ? (
+            <div
+              data-task-dock-todo-completed=""
+              className={cn(
+                'inline-flex h-[calc(30rem/14)] max-w-full items-center overflow-hidden rounded-full bg-control/55 text-[calc(12.5rem/14)] transition-colors hover:bg-control/80',
+                open === 'todo' && 'bg-control'
+              )}
+            >
+              <button
+                type="button"
+                data-task-dock-button="todo"
+                aria-expanded={open === 'todo'}
+                aria-label={t('Current progress')}
+                title={visibleProgress.displayTask}
+                onClick={() => toggle('todo')}
+                className="inline-flex h-full min-w-0 items-center gap-[8px] pr-[8px] pl-[12px] transition-colors"
+              >
+                <SegmentedRing segments={todoSegments} />
+                <span className="max-w-[240px] truncate font-medium text-foreground">
+                  {visibleProgress.displayTask ?? t('Current progress')}
+                </span>
+                <span className="shrink-0 text-muted-foreground/80 tabular-nums">
+                  {visibleProgress.done}/{visibleProgress.total}
+                </span>
+              </button>
+              <button
+                type="button"
+                data-task-dock-todo-dismiss=""
+                aria-label={t('Dismiss')}
+                title={t('Dismiss')}
+                onClick={() => {
+                  setDismissedTodoId(todos.id);
+                  if (open === 'todo') setOpen(null);
+                }}
+                className="inline-flex h-full shrink-0 items-center pr-[10px] pl-[4px] text-muted-foreground/75 transition-colors hover:text-foreground"
+              >
+                <X className="size-3.5" />
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              data-task-dock-button="todo"
+              aria-expanded={open === 'todo'}
+              aria-label={t('Current progress')}
+              title={visibleProgress.displayTask}
+              onClick={() => toggle('todo')}
+              className={cn(
+                'inline-flex h-[calc(30rem/14)] max-w-full items-center gap-[8px] rounded-full bg-control/55 px-[12px] text-[calc(12.5rem/14)] transition-colors hover:bg-control/85',
+                open === 'todo' && 'bg-control'
+              )}
+            >
+              <SegmentedRing segments={todoSegments} pulseActive={visibleProgress.active} />
+              <span className="max-w-[240px] truncate font-medium text-foreground">
+                {visibleProgress.displayTask ?? t('Current progress')}
+              </span>
+              <span className="shrink-0 text-muted-foreground/80 tabular-nums">
+                {visibleProgress.done}/{visibleProgress.total}
+              </span>
+            </button>
+          ))}
       </div>
     </div>
   );
 }
 
 /** 「当前进度」弹层：完整清单，无筛选（清单本身就是整表） */
-function TodoPanel({
+export function TodoPanel({
   summary,
   todos,
   onClose,
@@ -217,32 +309,37 @@ function TodoPanel({
   onClose: () => void;
 }) {
   const { t } = useI18n();
+  const percent = Math.round((summary.done / Math.max(1, summary.total)) * 100);
+  const segments = useMemo(() => todoRingSegments(todos), [todos]);
   return (
-    <div className="absolute bottom-full left-0 right-0 z-30 mb-[6px] flex max-h-[min(360px,60vh)] flex-col overflow-hidden rounded-[6px] border border-border bg-background shadow-float">
-      <div className="flex min-h-[calc(40rem/14)] shrink-0 flex-wrap items-center gap-[8px] border-b border-line px-[12px] py-[6px] text-[calc(12rem/14)]">
-        <ListTodo className="size-[calc(14rem/14)] text-muted-foreground" aria-hidden />
+    <div className="absolute right-0 bottom-full left-0 z-30 mb-[8px] flex max-h-[min(380px,60vh)] flex-col overflow-hidden rounded-[12px] border border-border/60 bg-popover shadow-float">
+      <div className="flex min-h-[calc(42rem/14)] shrink-0 flex-wrap items-center gap-[8px] border-b border-border/40 px-[14px] py-[8px] text-[calc(12rem/14)]">
+        <SegmentedRing segments={segments} pulseActive={summary.active} />
         <span className="font-medium text-foreground">{t('Current progress')}</span>
         <span className="text-muted-foreground tabular-nums">
-          {summary.done}/{summary.total}
+          {summary.done}/{summary.total} ({percent}%)
         </span>
         <button
           type="button"
           onClick={onClose}
-          className="ml-auto flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+          className="ml-auto flex size-6 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
         >
           <X className="h-3.5 w-3.5" />
         </button>
       </div>
-      <div className="scroll-stable min-h-0 flex-1 overflow-auto px-3 py-2">
+      <div className="scroll-stable min-h-0 flex-1 overflow-auto px-3.5 py-2.5">
         <div
-          className="mb-[8px] h-[calc(3rem/14)] overflow-hidden rounded-full bg-control"
+          className="mb-[10px] h-[4px] overflow-hidden rounded-full bg-control/70"
           role="progressbar"
           aria-label={t('Current progress')}
           aria-valuenow={summary.done}
           aria-valuemax={summary.total}
         >
           <div
-            className="h-full bg-primary"
+            className={cn(
+              'h-full rounded-full transition-[width] duration-300 ease-out',
+              summary.completed ? 'bg-success' : 'bg-primary'
+            )}
             style={{ width: `${(summary.done / Math.max(1, summary.total)) * 100}%` }}
           />
         </div>
@@ -254,61 +351,68 @@ function TodoPanel({
 
 function DockButton({
   kind,
-  icon: Icon,
   label,
   summary,
+  segments,
   open,
   onClick,
 }: {
   kind: DockKind;
-  icon: typeof Bot;
   label: string;
   summary: DockSummary;
+  segments: readonly RingTone[];
   open: boolean;
   onClick: () => void;
 }) {
   const { t } = useI18n();
+  const titleParts: string[] = [];
+  if (summary.running > 0) titleParts.push(t('{{count}} running', { count: summary.running }));
+  if (summary.failed > 0) titleParts.push(t('{{count}} failed', { count: summary.failed }));
   return (
     <button
       type="button"
       data-task-dock-button={kind}
       aria-expanded={open}
       onClick={onClick}
-      title={summary.running > 0 ? t('{{count}} running', { count: summary.running }) : undefined}
+      title={titleParts.length > 0 ? titleParts.join(' · ') : undefined}
       className={cn(
-        'relative inline-flex h-[calc(28rem/14)] items-center gap-[6px] rounded-[6px] border border-border/80 bg-background px-[10px] text-[calc(12rem/14)] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground',
-        open && 'bg-control/70 text-foreground'
+        'inline-flex h-[calc(30rem/14)] items-center gap-[8px] rounded-full bg-control/55 px-[12px] text-[calc(12.5rem/14)] text-foreground/90 transition-colors hover:bg-control/85',
+        open && 'bg-control text-foreground'
       )}
     >
+      <SegmentedRing segments={segments} pulseActive={summary.running > 0} />
+      <span className="font-medium">{label}</span>
       {summary.running > 0 ? (
-        <LoaderCircle className="size-[calc(14rem/14)] animate-spin" aria-hidden />
+        <span className="text-muted-foreground/85 tabular-nums">· {summary.running}</span>
       ) : (
-        <Icon className="size-[calc(14rem/14)]" aria-hidden />
+        summary.total > 0 && (
+          <span className="text-muted-foreground/80 tabular-nums">{summary.total}</span>
+        )
       )}
-      <span>{label}</span>
-      {summary.running > 0 && <span className="tabular-nums">· {summary.running}</span>}
       {summary.failed > 0 && (
         <span
           data-task-dock-failed=""
-          role="img"
-          aria-label={t('Failed')}
-          className="absolute -top-0.5 -right-0.5 size-2 rounded-full bg-destructive"
-        />
+          className="text-[calc(11.5rem/14)] font-medium text-destructive tabular-nums"
+        >
+          · {summary.failed}
+        </span>
       )}
     </button>
   );
 }
 
-function DockPanel({
+export function DockPanel({
   icon: Icon,
   title,
   summary,
+  counts,
   onClose,
   children,
 }: {
-  icon: typeof Bot;
+  icon: ComponentType<{ className?: string; 'aria-hidden'?: boolean }>;
   title: string;
   summary: DockSummary;
+  counts?: Partial<Record<DockFilter, number>>;
   onClose: () => void;
   children: (filter: DockFilter) => ReactNode;
 }) {
@@ -323,16 +427,16 @@ function DockPanel({
   return (
     <div
       data-task-dock-panel=""
-      className="absolute bottom-full left-0 right-0 z-30 mb-[6px] flex h-[min(360px,55vh)] flex-col overflow-hidden rounded-[6px] border border-border bg-background shadow-float"
+      className="absolute right-0 bottom-full left-0 z-30 mb-[8px] flex max-h-[min(380px,55vh)] flex-col overflow-hidden rounded-[12px] border border-border/60 bg-popover shadow-float"
     >
-      <div className="flex min-h-[calc(40rem/14)] shrink-0 flex-wrap items-center gap-[8px] border-b border-line px-[12px] py-[6px] text-[calc(12rem/14)]">
+      <div className="flex min-h-[calc(42rem/14)] shrink-0 flex-wrap items-center gap-[8px] border-b border-border/40 px-[14px] py-[8px] text-[calc(12rem/14)]">
         <Icon className="size-[calc(14rem/14)] text-muted-foreground" aria-hidden />
         <span className="font-medium text-foreground">{title}</span>
         <span className="text-muted-foreground tabular-nums">
           {t('{{count}} running', { count: summary.running })}
         </span>
         <div
-          className="ml-auto flex h-[calc(26rem/14)] items-center gap-[2px] rounded-[6px] bg-control/55 p-[2px]"
+          className="ml-auto flex h-[calc(26rem/14)] items-center gap-[2px] rounded-full bg-control/55 p-[2px]"
           role="tablist"
         >
           {DOCK_FILTERS.map((value) => (
@@ -344,111 +448,182 @@ function DockPanel({
               data-task-dock-filter={value}
               onClick={() => setFilter(value)}
               className={cn(
-                'h-full rounded-[4px] px-[8px] text-[calc(11rem/14)] text-muted-foreground transition-colors hover:text-foreground',
-                filter === value && 'bg-background font-medium text-foreground'
+                'inline-flex h-full items-center gap-1 rounded-full px-[9px] text-[calc(11rem/14)] text-muted-foreground transition-colors hover:text-foreground',
+                filter === value && 'bg-popover font-medium text-foreground shadow-2xs'
               )}
             >
-              {filterLabel[value]}
+              <span>{filterLabel[value]}</span>
+              {counts?.[value] !== undefined && (
+                <span className="text-[calc(10rem/14)] font-normal tabular-nums opacity-70">
+                  {counts[value]}
+                </span>
+              )}
             </button>
           ))}
         </div>
         <button
           type="button"
           onClick={onClose}
-          className="flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+          className="flex size-6 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
         >
           <X className="h-3.5 w-3.5" />
         </button>
       </div>
-      <div className="scroll-stable min-h-0 flex-1 overflow-auto p-[8px]">{children(filter)}</div>
+      <div className="scroll-stable min-h-0 flex-1 overflow-auto p-[10px]">{children(filter)}</div>
     </div>
   );
 }
 
-function EmptyDock() {
+function EmptyDock({ filter }: { filter?: DockFilter }) {
   const { t } = useI18n();
+  const message =
+    filter === 'running'
+      ? t('Nothing running.')
+      : filter === 'done'
+        ? t('No completed items.')
+        : t('No items yet.');
   return (
-    <p className="px-2 py-6 text-center text-[calc(11rem/14)] text-muted-foreground">
-      {t('Nothing running.')}
-    </p>
+    <p className="px-2 py-8 text-center text-[calc(11rem/14)] text-muted-foreground">{message}</p>
   );
 }
 
-function BashList({
+function CopyButton({ text, label }: { text: string; label: string }) {
+  const { t } = useI18n();
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(false), 1500);
+    return () => clearTimeout(timer);
+  }, [copied]);
+  return (
+    <button
+      type="button"
+      aria-label={copied ? t('Copied') : label}
+      title={copied ? t('Copied') : label}
+      onClick={() => {
+        void navigator.clipboard?.writeText(text);
+        setCopied(true);
+      }}
+      className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+    >
+      {copied ? <Check className="h-3 w-3 text-success" /> : <Copy className="h-3 w-3" />}
+    </button>
+  );
+}
+
+export function BashList({
   sessionId,
   tasks,
   readOnly,
+  cwd,
+  filter,
 }: {
   sessionId: string;
   tasks: BackgroundTaskInfo[];
   readOnly?: boolean;
+  cwd?: string;
+  filter?: DockFilter;
 }) {
   const { t } = useI18n();
-  const [expanded, setExpanded] = useState<string | null>(null);
-  if (tasks.length === 0) return <EmptyDock />;
+  const [expanded, setExpanded] = useState<string | null>(() =>
+    tasks.length === 1 ? tasks[0].taskId : null
+  );
+  const prevStateRef = useRef<{ filter?: DockFilter; singleId: string | null }>({
+    filter,
+    singleId: tasks.length === 1 ? tasks[0].taskId : null,
+  });
+  useEffect(() => {
+    const singleId = tasks.length === 1 ? tasks[0].taskId : null;
+    const prev = prevStateRef.current;
+    if (singleId && (prev.filter !== filter || prev.singleId !== singleId)) {
+      setExpanded(singleId);
+    }
+    prevStateRef.current = { filter, singleId };
+  }, [filter, tasks]);
+  if (tasks.length === 0) return <EmptyDock filter={filter} />;
   return (
     <div className="flex flex-col gap-[6px]">
-      {tasks.map((task) => (
-        <div key={task.taskId} className="rounded-[6px] border border-line px-[12px] py-[8px]">
-          <div className="flex min-h-[calc(24rem/14)] min-w-0 items-center gap-[8px] text-[calc(12rem/14)]">
-            <StepNode
-              icon={TerminalSquare}
-              state={
-                task.status === 'running' ? 'running' : task.status === 'failed' ? 'error' : 'ok'
-              }
-            />
-            <button
-              type="button"
-              aria-expanded={expanded === task.taskId}
-              onClick={() => setExpanded(expanded === task.taskId ? null : task.taskId)}
-              className="flex min-w-0 flex-1 items-center gap-2 text-left"
-            >
-              <span
-                className="min-w-0 flex-1 truncate font-mono text-[calc(11rem/14)] text-muted-foreground"
-                title={task.command}
-              >
-                $ {task.command}
-              </span>
-              <TaskMeta task={task} />
-              <ChevronRight
-                className={cn(
-                  'h-3 w-3 shrink-0 text-muted-foreground transition-transform',
-                  expanded === task.taskId && 'rotate-90'
-                )}
+      {tasks.map((task) => {
+        const formatted = formatCommandForDisplay(task.command, cwd);
+        return (
+          <div
+            key={task.taskId}
+            className="rounded-[10px] bg-muted/40 px-[13px] py-[9px] transition-colors hover:bg-muted/60"
+          >
+            <div className="flex min-h-[calc(24rem/14)] min-w-0 items-center gap-[6px] text-[calc(12rem/14)]">
+              <StepNode
+                icon={TerminalSquare}
+                state={
+                  task.status === 'running' ? 'running' : task.status === 'failed' ? 'error' : 'ok'
+                }
               />
-            </button>
-            {task.status === 'running' && !readOnly && (
               <button
                 type="button"
-                onClick={() => void window.electronAPI.agent.stopTask(sessionId, task.taskId)}
-                title={t('Stop task')}
-                className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive"
+                aria-expanded={expanded === task.taskId}
+                onClick={() => setExpanded(expanded === task.taskId ? null : task.taskId)}
+                className="flex min-w-0 flex-1 items-center gap-2 text-left"
               >
-                <Square className="h-3 w-3" />
+                <span
+                  className="min-w-0 flex-1 truncate font-mono text-[calc(11rem/14)] text-muted-foreground"
+                  title={task.command}
+                >
+                  $ {formatted.display}
+                </span>
+                <TaskMeta task={task} />
+                <ChevronRight
+                  className={cn(
+                    'h-3 w-3 shrink-0 text-muted-foreground transition-transform',
+                    expanded === task.taskId && 'rotate-90'
+                  )}
+                />
               </button>
+              <CopyButton text={task.command} label={t('Copy command')} />
+              {task.status === 'running' && !readOnly && (
+                <button
+                  type="button"
+                  onClick={() => void window.electronAPI.agent.stopTask(sessionId, task.taskId)}
+                  title={t('Stop task')}
+                  className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive"
+                >
+                  <Square className="h-3 w-3" />
+                </button>
+              )}
+            </div>
+            {expanded === task.taskId && (
+              <TailView
+                tail={task.tail}
+                command={task.command}
+                strippedCwd={formatted.strippedCwd}
+              />
             )}
           </div>
-          {expanded === task.taskId && <TailView tail={task.tail} />}
-        </div>
-      ))}
+        );
+      })}
     </div>
   );
 }
 
-function AgentCards({
+export function AgentCards({
   sessionId,
   entries,
   order,
+  readOnly,
+  filter,
+  onClose,
 }: {
   sessionId: string;
   entries: SubagentDirectoryEntry[];
   /** 全部子代理按派发先后的 agentId，决定卡片序号，不随筛选变化 */
   order: string[];
+  readOnly?: boolean;
+  filter?: DockFilter;
+  onClose: () => void;
 }) {
   const { t } = useI18n();
   const virtualModels = useSettingsStore((state) => state.virtualModels);
   const messages = useSessionsStore((state) => state.conversations[sessionId]?.messages);
   const briefs = useMemo(() => spawnBriefs(messages ?? []), [messages]);
+  const sendBriefs = useMemo(() => latestSendBriefs(messages ?? []), [messages]);
   const anyRunning = entries.some(isDockAgentRunning);
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -456,7 +631,7 @@ function AgentCards({
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, [anyRunning]);
-  if (entries.length === 0) return <EmptyDock />;
+  if (entries.length === 0) return <EmptyDock filter={filter} />;
   const statusLabel = (entry: SubagentDirectoryEntry) =>
     isDockAgentRunning(entry)
       ? t('Running')
@@ -473,72 +648,158 @@ function AgentCards({
         const running = isDockAgentRunning(entry);
         const index = order.indexOf(entry.agentId);
         const title = agentCardTitle(entry.title);
-        const brief = briefs.get(entry.agentId);
+        const rawBrief = briefs.get(entry.agentId) ?? sendBriefs.get(entry.agentId);
+        const fallbackBrief =
+          entry.mode === 'task' ? t('One-off task') : t('Persistent collaborator');
+        let summaryText = rawBrief ? shortenPaths(rawBrief) : fallbackBrief;
+        let summaryTitle = rawBrief;
+        let isErrorSummary = false;
+        if (running && entry.activity) {
+          if (entry.activity.phase === 'writing' && entry.previewText) {
+            summaryText = shortenPaths(entry.previewText);
+            summaryTitle = entry.previewText;
+          } else {
+            summaryText = formatAgentActivity(entry.activity, {
+              thinking: t('Thinking…'),
+              writing: t('Writing reply…'),
+            });
+            summaryTitle =
+              entry.activity.phase === 'tool' && entry.activity.detail
+                ? `${entry.activity.tool}: ${entry.activity.detail}`
+                : summaryText;
+          }
+        } else if (entry.status === 'failed' && entry.error) {
+          summaryText = shortenPaths(entry.error);
+          summaryTitle = entry.error;
+          isErrorSummary = true;
+        }
         const duration = agentDurationMs({ ...entry, running }, now);
+        const isStandby =
+          !running && entry.status !== 'failed' && entry.mode === 'coworker' && !entry.closed;
+        const isAborted = entry.status === 'cancelled' || entry.status === 'interrupted';
         return (
-          <button
+          <div
             key={entry.childConversationId}
-            type="button"
-            data-subagent-open={entry.agentId}
-            title={t('View process')}
-            onClick={() => {
-              const target = resolveSubagentTarget(
-                useSessionsStore.getState().conversations,
-                sessionId,
-                entry.agentId
-              );
-              if (target) addSidePanelSubagent(target);
-            }}
-            className="flex min-w-0 flex-col gap-[6px] rounded-[6px] border border-line px-[12px] py-[10px] text-left text-[calc(12rem/14)] transition-colors hover:bg-accent"
+            className={cn(
+              'group/card relative flex min-w-0 flex-col rounded-[10px] bg-muted/40 transition-colors hover:bg-muted/70',
+              entry.status === 'failed' &&
+                'bg-destructive/[0.07] ring-1 ring-inset ring-destructive/25 hover:bg-destructive/[0.11]'
+            )}
           >
-            <span className="flex min-w-0 items-baseline gap-1.5">
-              {index >= 0 && (
-                <span className="shrink-0 font-mono text-muted-foreground tabular-nums">
-                  {String(index + 1).padStart(2, '0')}
+            <button
+              type="button"
+              data-subagent-open={entry.agentId}
+              title={t('View process')}
+              onClick={() => {
+                const target = resolveSubagentTarget(
+                  useSessionsStore.getState().conversations,
+                  sessionId,
+                  entry.agentId
+                );
+                if (target) {
+                  addSidePanelSubagent(target);
+                  onClose();
+                }
+              }}
+              className="flex min-w-0 flex-1 flex-col gap-[6px] px-[13px] py-[11px] text-left text-[calc(12rem/14)]"
+            >
+              <span className="flex min-w-0 items-baseline gap-1.5 pr-12">
+                {index >= 0 && (
+                  <span className="shrink-0 font-mono text-muted-foreground tabular-nums">
+                    {String(index + 1).padStart(2, '0')}
+                  </span>
+                )}
+                <span
+                  className="truncate text-[calc(13rem/14)] font-medium text-foreground"
+                  title={entry.title}
+                >
+                  {title}
+                </span>
+              </span>
+              <span
+                data-subagent-brief=""
+                className={cn(
+                  'line-clamp-2 min-h-[2lh]',
+                  isErrorSummary ? 'text-destructive/90' : 'text-muted-foreground'
+                )}
+                title={summaryTitle}
+              >
+                {summaryText}
+              </span>
+              {entry.modelId && (
+                <span className="flex min-w-0 items-center gap-1 text-[calc(11rem/14)] text-muted-foreground/75">
+                  <Bot className="h-3 w-3 shrink-0" aria-hidden />
+                  <span className="truncate">{modelDisplayName(virtualModels, entry.modelId)}</span>
                 </span>
               )}
               <span
-                className="truncate text-[calc(13rem/14)] font-medium text-foreground"
-                title={entry.title}
+                className={cn(
+                  'flex items-center gap-1',
+                  entry.status === 'failed' ? 'text-destructive' : 'text-muted-foreground'
+                )}
               >
-                {title}
+                {running ? (
+                  <LoaderCircle className="h-3 w-3 animate-spin text-primary" aria-hidden />
+                ) : entry.status === 'failed' ? (
+                  <CircleAlert className="h-3 w-3 text-destructive" aria-hidden />
+                ) : isStandby ? (
+                  <CircleDot className="h-3 w-3 text-info" aria-hidden />
+                ) : isAborted ? (
+                  <Ban className="h-3 w-3 text-muted-foreground" aria-hidden />
+                ) : (
+                  <Check className="h-3 w-3 text-success" aria-hidden />
+                )}
+                {statusLabel(entry)}
+                {duration !== undefined && (
+                  <span className="ml-auto flex items-center gap-1 text-muted-foreground tabular-nums">
+                    <Clock className="h-3 w-3" aria-hidden />
+                    {formatDuration(duration)}
+                  </span>
+                )}
               </span>
-            </span>
-            <span
-              data-subagent-brief=""
-              className="line-clamp-2 min-h-[2lh] text-muted-foreground"
-              title={brief}
-            >
-              {brief ?? (entry.mode === 'task' ? t('One-off task') : t('Persistent collaborator'))}
-            </span>
-            {entry.modelId && (
-              <span className="flex min-w-0 items-center gap-1 text-muted-foreground">
-                <Bot className="h-3 w-3 shrink-0" aria-hidden />
-                <span className="truncate">{modelDisplayName(virtualModels, entry.modelId)}</span>
+            </button>
+            <div className="absolute top-[8px] right-[8px] flex items-center gap-0.5">
+              {running && !readOnly && (
+                <button
+                  type="button"
+                  aria-label={t('Stop subagent')}
+                  title={t('Stop subagent')}
+                  onClick={() => void window.electronAPI.agent.abort(entry.childConversationId)}
+                  className="flex size-6 items-center justify-center rounded-[4px] text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive"
+                >
+                  <Square className="h-3 w-3" />
+                </button>
+              )}
+              {entry.canOpenConversation && (
+                <button
+                  type="button"
+                  aria-label={t('Open conversation')}
+                  title={t('Open conversation')}
+                  onClick={() => {
+                    const state = useSessionsStore.getState();
+                    if (
+                      !selectSubagentDirectory(state.conversations, sessionId).find(
+                        (item) => item.childConversationId === entry.childConversationId
+                      )?.canOpenConversation
+                    )
+                      return;
+                    state.selectConversation(sessionId);
+                    state.selectTab(sessionId, entry.childConversationId);
+                    onClose();
+                  }}
+                  className="flex size-6 items-center justify-center rounded-[4px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                >
+                  <MessageSquare className="h-3 w-3" />
+                </button>
+              )}
+              <span
+                aria-hidden="true"
+                className="pointer-events-none flex size-5 items-center justify-center text-muted-foreground/0 transition-colors group-hover/card:text-muted-foreground/70"
+              >
+                <ArrowUpRight className="h-3 w-3" />
               </span>
-            )}
-            <span
-              className={cn(
-                'flex items-center gap-1',
-                entry.status === 'failed' ? 'text-destructive' : 'text-muted-foreground'
-              )}
-            >
-              {running ? (
-                <LoaderCircle className="h-3 w-3 animate-spin" aria-hidden />
-              ) : entry.status === 'failed' ? (
-                <CircleAlert className="h-3 w-3" aria-hidden />
-              ) : (
-                <Check className="h-3 w-3" aria-hidden />
-              )}
-              {statusLabel(entry)}
-              {duration !== undefined && (
-                <span className="ml-auto flex items-center gap-1 text-muted-foreground tabular-nums">
-                  <Clock className="h-3 w-3" aria-hidden />
-                  {formatDuration(duration)}
-                </span>
-              )}
-            </span>
-          </button>
+            </div>
+          </div>
         );
       })}
     </div>
@@ -550,14 +811,16 @@ function LegacyAgentList({
   sessionId,
   agents,
   readOnly,
+  filter,
 }: {
   sessionId: string;
   agents: SubagentInfo[];
   readOnly?: boolean;
+  filter?: DockFilter;
 }) {
   const { t } = useI18n();
   const [expanded, setExpanded] = useState<string | null>(null);
-  if (agents.length === 0) return <EmptyDock />;
+  if (agents.length === 0) return <EmptyDock filter={filter} />;
   return (
     <div className="flex flex-col gap-0.5">
       {agents.map((agent) => (
@@ -837,32 +1100,84 @@ function TaskMeta({ task }: { task: BackgroundTaskInfo }) {
     const timer = setInterval(() => tick((n) => n + 1), 1000);
     return () => clearInterval(timer);
   }, [task.status]);
+  if (task.status === 'running') {
+    return (
+      <span className="shrink-0 font-mono text-[calc(11rem/14)] text-primary tabular-nums">
+        {formatDuration(Date.now() - task.startedAt)}
+      </span>
+    );
+  }
+  if (task.exitCode !== undefined) {
+    return (
+      <span
+        className={cn(
+          'shrink-0 rounded-[4px] px-1.5 py-0.5 font-mono text-[calc(11rem/14)] tabular-nums',
+          task.exitCode === 0 ? 'bg-success/15 text-success' : 'bg-destructive/12 text-destructive'
+        )}
+      >
+        exit {task.exitCode}
+      </span>
+    );
+  }
   return (
-    <span className="shrink-0 font-mono text-[calc(11rem/14)] text-muted-foreground/70 tabular-nums">
-      {task.status === 'running'
-        ? formatDuration(Date.now() - task.startedAt)
-        : task.exitCode !== undefined
-          ? `exit ${task.exitCode}`
-          : task.status}
+    <span
+      className={cn(
+        'shrink-0 rounded-[4px] px-1.5 py-0.5 font-mono text-[calc(11rem/14)]',
+        task.status === 'failed'
+          ? 'bg-destructive/12 text-destructive'
+          : 'bg-muted text-muted-foreground'
+      )}
+    >
+      {task.status}
     </span>
   );
 }
 
-/** 输出尾部：等宽流式,新内容自动贴底 */
-function TailView({ tail }: { tail: string }) {
+/** 输出尾部：等宽流式，未上滑时新内容自动贴底 */
+function TailView({
+  tail,
+  command,
+  strippedCwd,
+}: {
+  tail: string;
+  command: string;
+  strippedCwd: boolean;
+}) {
   const { t } = useI18n();
   const ref = useRef<HTMLPreElement>(null);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: tail 变化时贴底
+  const followingRef = useRef(true);
+  const cleanTail = stripAnsi(tail);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: tail 变化且未手动上滑时贴底
   useEffect(() => {
     const el = ref.current;
-    if (el) el.scrollTop = el.scrollHeight;
+    if (el && followingRef.current) el.scrollTop = el.scrollHeight;
   }, [tail]);
   return (
-    <pre
-      ref={ref}
-      className="scroll-stable max-h-56 overflow-auto border-t border-border/60 px-2.5 py-2 font-mono text-[calc(11rem/14)] leading-relaxed whitespace-pre-wrap text-muted-foreground"
-    >
-      {stripAnsi(tail) || t('(no output yet)')}
-    </pre>
+    <div className="mt-2 rounded-[8px] border border-border/40 bg-background/70 p-2">
+      {(strippedCwd || cleanTail) && (
+        <div className="mb-1 flex items-center gap-2 px-1">
+          {strippedCwd ? (
+            <span
+              className="min-w-0 flex-1 truncate font-mono text-[calc(10rem/14)] text-muted-foreground/75"
+              title={command}
+            >
+              {command}
+            </span>
+          ) : (
+            <span className="flex-1" />
+          )}
+          {cleanTail && <CopyButton text={cleanTail} label={t('Copy output')} />}
+        </div>
+      )}
+      <pre
+        ref={ref}
+        onScroll={(event) => {
+          followingRef.current = shouldFollowTaskBarOutput(event.currentTarget);
+        }}
+        className="scroll-stable max-h-56 overflow-auto px-2.5 py-1.5 font-mono text-[calc(11rem/14)] leading-relaxed whitespace-pre-wrap text-muted-foreground"
+      >
+        {cleanTail || t('(no output yet)')}
+      </pre>
+    </div>
   );
 }

@@ -467,6 +467,7 @@ export function ChatView({
                 tasks={chrome.backgroundTasks ?? []}
                 subagents={chrome.subagents ?? []}
                 todos={pinnedTodos}
+                cwd={toolCwd}
               />
             </MarkdownLinkContext.Provider>
             <DeviceRequest sessionId={chrome.id} surface="chat" />

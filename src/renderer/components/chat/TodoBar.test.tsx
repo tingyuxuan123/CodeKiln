@@ -14,16 +14,16 @@ function renderList(todos: TodoItem[]) {
 }
 
 describe('TodoList 完成状态的可见性', () => {
-  it('完成项使用文字同色且随字号缩放的加粗删除线，不再使用浅边框色', () => {
+  it('完成项使用柔和细删除线，保持回看可读性', () => {
     const [completed] = renderList([
       { content: '核对个人仓库、发布方式和现有展示素材', status: 'completed' },
     ]);
 
     expect(completed?.textContent).toBe('核对个人仓库、发布方式和现有展示素材');
-    expect(completed?.classList.contains('text-muted-foreground')).toBe(true);
+    expect(completed?.classList.contains('text-muted-foreground/80')).toBe(true);
     expect(completed?.classList.contains('line-through')).toBe(true);
-    expect(completed?.classList.contains('decoration-current')).toBe(true);
-    expect(completed?.classList.contains('decoration-[0.12em]')).toBe(true);
+    expect(completed?.classList.contains('decoration-muted-foreground/40')).toBe(true);
+    expect(completed?.classList.contains('decoration-1')).toBe(true);
     expect(completed?.classList.contains('decoration-border')).toBe(false);
   });
 

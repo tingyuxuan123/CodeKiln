@@ -33,6 +33,12 @@ const terminal = (id: string, name: string, targets: Targets): OpenInAppDefiniti
   kind: 'terminal',
   ...targets,
 });
+const browser = (id: string, name: string, targets: Targets): OpenInAppDefinition => ({
+  id,
+  name,
+  kind: 'browser',
+  ...targets,
+});
 
 const APPS: readonly OpenInAppDefinition[] = [
   editor('vscode', 'VS Code', { mac: ['com.microsoft.VSCode'], win: ['Code.exe'], linux: 'code' }),
@@ -110,6 +116,28 @@ const APPS: readonly OpenInAppDefinition[] = [
     args: ['--working-directory'],
   }),
   terminal('konsole', 'Konsole', { linux: 'konsole', args: ['--workdir'] }),
+  browser('chrome', 'Google Chrome', {
+    mac: ['com.google.Chrome'],
+    win: ['chrome.exe'],
+    linux: 'google-chrome',
+  }),
+  browser('safari', 'Safari', { mac: ['com.apple.Safari'] }),
+  browser('edge', 'Microsoft Edge', {
+    mac: ['com.microsoft.edgemac'],
+    win: ['msedge.exe'],
+    linux: 'microsoft-edge',
+  }),
+  browser('arc', 'Arc', { mac: ['company.thebrowser.Browser'] }),
+  browser('firefox', 'Firefox', {
+    mac: ['org.mozilla.firefox'],
+    win: ['firefox.exe'],
+    linux: 'firefox',
+  }),
+  browser('brave', 'Brave', {
+    mac: ['com.brave.Browser'],
+    win: ['brave.exe'],
+    linux: 'brave-browser',
+  }),
 ];
 
 const PROBE_TIMEOUT_MS = 8_000;
@@ -282,6 +310,23 @@ function launch(
   });
 }
 
+function launchFile(platform: NodeJS.Platform, detected: DetectedApp, file: string): Promise<void> {
+  if (platform === 'darwin')
+    return run('/usr/bin/open', ['-a', detected.target, '--', file]).then(() => undefined);
+  return new Promise((resolve, reject) => {
+    const child = spawn(detected.target, buildLaunchArgs(detected.definition.args, file), {
+      cwd: path.dirname(file),
+      detached: true,
+      stdio: 'ignore',
+    });
+    child.once('error', reject);
+    child.once('spawn', () => {
+      child.unref();
+      resolve();
+    });
+  });
+}
+
 export function createOpenInApps({
   platform = process.platform,
   env = process.env,
@@ -321,9 +366,27 @@ export function createOpenInApps({
       const target = (await detected().catch(() => [])).find(
         (entry) => entry.definition.id === appId
       );
-      if (!target) return { ok: false, error: 'unavailable' };
+      if (!target || target.definition.kind === 'browser')
+        return { ok: false, error: 'unavailable' };
       try {
         await launch(platform, target, dir, cwd);
+        return { ok: true };
+      } catch (error) {
+        return { ok: false, error: error instanceof Error ? error.message : 'unavailable' };
+      }
+    },
+    async openFile(
+      appId: string,
+      file: string,
+      allowedKinds: readonly OpenInApp['kind'][]
+    ): Promise<{ ok: boolean; error?: string }> {
+      const target = (await detected().catch(() => [])).find(
+        (entry) => entry.definition.id === appId
+      );
+      if (!target || !allowedKinds.includes(target.definition.kind))
+        return { ok: false, error: 'unavailable' };
+      try {
+        await launchFile(platform, target, file);
         return { ok: true };
       } catch (error) {
         return { ok: false, error: error instanceof Error ? error.message : 'unavailable' };

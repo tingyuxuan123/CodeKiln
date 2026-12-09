@@ -54,6 +54,7 @@ import { getSshConnectionStore } from '../services/sshConnectionStore';
 import {
   openLocalWorkspaceFile,
   openLocalWorkspaceFileContext,
+  openLocalWorkspaceFileExternal,
 } from '../services/workspaceFileOpening';
 import { searchWorkspaceFiles } from '../services/workspaceFileSearch';
 import { getSourceAuthorityRegistry } from './agent';
@@ -281,6 +282,27 @@ export function registerFilesWorkspaceHandlers(): void {
     if (!cwd) return { ok: false, error: 'unavailable' };
     return openLocalWorkspaceFile(cwd, parsed.rel, readFileOpenRules());
   });
+  handle(
+    IPC_CHANNELS.FILES_OPEN_EXTERNAL,
+    async (_event, request: unknown): Promise<FilesMutateResult> => {
+      const parsed = parseRequest(request);
+      if (!parsed?.rel) return { ok: false, error: 'unavailable' };
+      const rawAppId =
+        request && typeof request === 'object' && 'appId' in request ? request.appId : undefined;
+      if (
+        rawAppId !== undefined &&
+        (typeof rawAppId !== 'string' || !/^[a-z0-9-]{1,64}$/.test(rawAppId))
+      ) {
+        return { ok: false, error: 'invalid' };
+      }
+      if (getSourceAuthorityRegistry()?.project(parsed.projectId)?.kind === 'ssh')
+        return { ok: false, error: 'unsupported' };
+      if (sessionWorktreeBusy(parsed.conversationId)) return { ok: false, error: 'unavailable' };
+      const cwd = resolveLocalCwd(parsed.conversationId, parsed.projectId);
+      if (!cwd) return { ok: false, error: 'unavailable' };
+      return openLocalWorkspaceFileExternal(cwd, parsed.rel, rawAppId);
+    }
+  );
   handle(IPC_CHANNELS.FILES_OPEN_CITATION, async (event, raw): Promise<OpenFileCitationResult> => {
     const request = parseOpenFileCitationRequest(raw);
     if (!request) return { ok: false, error: 'unavailable' };

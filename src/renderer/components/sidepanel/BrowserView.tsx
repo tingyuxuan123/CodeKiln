@@ -3,8 +3,11 @@ import {
   ArrowLeft,
   ArrowRight,
   Bug,
+  ChevronRight,
+  Code2,
   Download,
   Ellipsis,
+  FileCode2,
   Globe,
   History,
   Info,
@@ -28,6 +31,7 @@ import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from '@/compone
 import { addToast } from '@/components/ui/toast';
 import { useI18n } from '@/i18n';
 import { syncOverlayGuard } from '@/lib/overlayGuard';
+import { openSidePanelFile } from '@/lib/sidePanelDock';
 import { resolveSidePanelDockConversationId } from '@/lib/sidePanelDockId';
 import { cn } from '@/lib/utils';
 import { useSessionsStore } from '@/stores/sessions';
@@ -52,6 +56,13 @@ import {
   useBrowserAnnotations,
 } from './browserAnnotations';
 import { browserDeviceFrame, deviceStageClip, resolveBrowserAddress } from './browserUi';
+import { FileExternalOpenButton } from './FileExternalOpenButton';
+import {
+  fileBreadcrumbs,
+  isHtmlRel,
+  isWorkspaceFileBrowserUrl,
+  parseWorkspaceBrowserTabId,
+} from './htmlFileMeta';
 import { isCoveredBy, overlayBoxes } from './overlayCover';
 
 const EMPTY: BrowserTabState = {
@@ -113,15 +124,22 @@ export interface BrowserSurface {
 
 export function BrowserView({
   conversationId,
+  projectId,
   panelApi,
   active,
 }: {
   conversationId: string;
+  projectId?: string;
   panelApi: BrowserSurface;
   /** 宿主自行判定可见时传入（Bot 面板）；缺省按 Code 侧栏与当前会话判定 */
   active?: boolean;
 }) {
   const { t } = useI18n();
+  const storeProjectId = useSessionsStore((s) => s.conversations[conversationId]?.projectId);
+  const resolvedProjectId =
+    projectId ??
+    (panelApi.getParameters() as { projectId?: string } | undefined)?.projectId ??
+    storeProjectId;
   const dockConversationId = useSessionsStore((s) =>
     resolveSidePanelDockConversationId(s.conversations, conversationId)
   );
@@ -160,6 +178,13 @@ export function BrowserView({
   showsPageRef.current = showsPage;
   const lastHole = useRef<Rect | null>(null);
   const tabId = panelApi.id;
+  const workspaceFileRel = parseWorkspaceBrowserTabId(tabId, conversationId);
+  const isViewingWorkspaceFile = workspaceFileRel !== null && isWorkspaceFileBrowserUrl(state.url);
+  const workspaceBreadcrumbs = workspaceFileRel ? fileBreadcrumbs(workspaceFileRel) : [];
+  const addressInputRef = useRef<HTMLInputElement>(null);
+  const focusOnEditRef = useRef(false);
+  const stateRef = useRef(state);
+  stateRef.current = state;
   const annotationScope = { conversationId, tabId, url: state.url };
   const annotationKey = annotationScopeKey(annotationScope);
   const annotations = useBrowserAnnotations(annotationScope);
@@ -293,6 +318,43 @@ export function BrowserView({
   useEffect(() => {
     if (!editing) setAddress(state.url);
   }, [state.url, editing]);
+
+  useEffect(() => {
+    if (!editing || !focusOnEditRef.current) return;
+    focusOnEditRef.current = false;
+    const input = addressInputRef.current;
+    if (!input) return;
+    input.focus?.();
+    input.select?.();
+  }, [editing]);
+
+  useEffect(() => {
+    if (!isViewingWorkspaceFile || !workspaceFileRel || !resolvedProjectId) return;
+    const filesApi = window.electronAPI?.workspaceFiles;
+    if (!filesApi?.watchStart || !filesApi?.watchStop || !filesApi?.onChange) return;
+    const req = { conversationId, projectId: resolvedProjectId, rel: workspaceFileRel };
+    let timer: number | null = null;
+    let alive = true;
+    void filesApi.watchStart(req);
+    const unsubscribe = filesApi.onChange((event) => {
+      if (!alive || event.conversationId !== conversationId || event.rel !== workspaceFileRel) {
+        return;
+      }
+      if (timer !== null) window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        timer = null;
+        const current = stateRef.current;
+        if (!current.tabId || current.loading || !isWorkspaceFileBrowserUrl(current.url)) return;
+        void window.electronAPI.browser.reload(tabId);
+      }, 200);
+    });
+    return () => {
+      alive = false;
+      if (timer !== null) window.clearTimeout(timer);
+      unsubscribe();
+      void filesApi.watchStop(req);
+    };
+  }, [conversationId, isViewingWorkspaceFile, resolvedProjectId, tabId, workspaceFileRel]);
 
   useEffect(() => {
     const title = state.title.trim() || t('Browser');
@@ -555,43 +617,134 @@ export function BrowserView({
         >
           {state.loading ? <Square className="size-3.5" /> : <RotateCw className="size-4" />}
         </Button>
-        <form
-          className="relative mx-1 min-w-0 flex-1"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void navigate(address);
-          }}
-        >
-          {hasPage ? (
-            <Info className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-          ) : (
-            <Globe className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-          )}
-          <input
-            value={address}
-            onChange={(event) => setAddress(event.target.value)}
-            onFocus={(event) => {
+        {isViewingWorkspaceFile && !editing ? (
+          <button
+            type="button"
+            data-slot="browser-file-breadcrumb"
+            aria-label={t('Edit address')}
+            title={state.url || workspaceFileRel || undefined}
+            onClick={() => {
+              focusOnEditRef.current = true;
               setEditing(true);
-              event.target.select();
             }}
-            onBlur={() => setEditing(false)}
-            placeholder={t('Search or enter a URL')}
-            aria-label={t('Search or enter a URL')}
-            spellCheck={false}
-            className="h-[calc(28rem/14)] w-full min-w-0 rounded-[calc(6rem/14)] border border-border/60 bg-secondary/60 pl-8 pr-3 text-[calc(11rem/14)] text-foreground outline-none transition-[background-color,border-color,box-shadow] placeholder:text-muted-foreground/72 hover:bg-secondary/85 focus:border-ring focus:bg-background focus:ring-2 focus:ring-ring/25"
+            className="mx-1 flex h-[calc(28rem/14)] min-w-0 flex-1 cursor-text items-center gap-1.5 rounded-[calc(6rem/14)] border border-border/60 bg-secondary/45 px-2.5 text-left text-[calc(11rem/14)] text-muted-foreground transition-colors hover:bg-secondary/75"
+          >
+            <FileCode2 className="size-3.5 shrink-0 text-muted-foreground" />
+            <span className="flex min-w-0 items-center gap-1 overflow-hidden">
+              {workspaceBreadcrumbs.map((segment, index) => {
+                const last = index === workspaceBreadcrumbs.length - 1;
+                const pathKey = workspaceBreadcrumbs.slice(0, index + 1).join('/');
+                return (
+                  <span key={pathKey} className="flex min-w-0 items-center gap-1">
+                    {index > 0 && <ChevronRight className="size-3 shrink-0 opacity-60" />}
+                    <span className={cn('truncate', last && 'font-medium text-foreground')}>
+                      {segment}
+                    </span>
+                  </span>
+                );
+              })}
+            </span>
+            {state.title.trim() && state.title.trim() !== workspaceBreadcrumbs.at(-1) && (
+              <>
+                <span className="shrink-0 text-muted-foreground/50" aria-hidden>
+                  ·
+                </span>
+                <span className="min-w-0 truncate text-muted-foreground/85">
+                  {state.title.trim()}
+                </span>
+              </>
+            )}
+          </button>
+        ) : (
+          <form
+            className="relative mx-1 min-w-0 flex-1"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void navigate(address);
+            }}
+          >
+            {hasPage ? (
+              <Info className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+            ) : (
+              <Globe className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+            )}
+            <input
+              ref={addressInputRef}
+              value={address}
+              onChange={(event) => setAddress(event.target.value)}
+              onFocus={(event) => {
+                setEditing(true);
+                event.target.select();
+              }}
+              onBlur={() => setEditing(false)}
+              placeholder={t('Search or enter a URL')}
+              aria-label={t('Search or enter a URL')}
+              spellCheck={false}
+              className="h-[calc(28rem/14)] w-full min-w-0 rounded-[calc(6rem/14)] border border-border/60 bg-secondary/60 pl-8 pr-3 text-[calc(11rem/14)] text-foreground outline-none transition-[background-color,border-color,box-shadow] placeholder:text-muted-foreground/72 hover:bg-secondary/85 focus:border-ring focus:bg-background focus:ring-2 focus:ring-ring/25"
+            />
+          </form>
+        )}
+        {workspaceFileRel !== null && (
+          <Button
+            variant="outline"
+            size="xs"
+            className="shrink-0"
+            onClick={() => openSidePanelFile(conversationId, workspaceFileRel)}
+            aria-label={t('View Source')}
+            title={t('View Source')}
+          >
+            <Code2 className="size-3.5" />
+            <span>{t('View Source')}</span>
+          </Button>
+        )}
+        {isViewingWorkspaceFile && workspaceFileRel && resolvedProjectId ? (
+          <FileExternalOpenButton
+            conversationId={conversationId}
+            projectId={resolvedProjectId}
+            rel={workspaceFileRel}
+            variant={isHtmlRel(workspaceFileRel) ? 'split' : 'menu'}
+            onReveal={() =>
+              void window.electronAPI.workspaceFiles
+                ?.reveal({
+                  conversationId,
+                  projectId: resolvedProjectId,
+                  rel: workspaceFileRel,
+                })
+                .then((res) => {
+                  if (!res.ok) addToast({ title: t('Could not complete the file action.') });
+                })
+            }
+            onCopyPath={() =>
+              void window.electronAPI.workspaceFiles?.copyPath({
+                conversationId,
+                projectId: resolvedProjectId,
+                rel: workspaceFileRel,
+                mode: 'absolute',
+              })
+            }
+            onCopyRel={() =>
+              void window.electronAPI.workspaceFiles?.copyPath({
+                conversationId,
+                projectId: resolvedProjectId,
+                rel: workspaceFileRel,
+                mode: 'relative',
+              })
+            }
+            onError={() => addToast({ title: t('Could not complete the file action.') })}
           />
-        </form>
-        <Button
-          variant="ghost"
-          size="icon-xs"
-          className={iconButton}
-          disabled={!canOpenExternal}
-          onClick={() => window.open(state.url, '_blank')}
-          aria-label={t('Open in Browser')}
-          title={t('Open in Browser')}
-        >
-          <SquareArrowOutUpRight className="size-4" />
-        </Button>
+        ) : (
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            className={iconButton}
+            disabled={!canOpenExternal}
+            onClick={() => window.open(state.url, '_blank')}
+            aria-label={t('Open in Browser')}
+            title={t('Open in Browser')}
+          >
+            <SquareArrowOutUpRight className="size-4" />
+          </Button>
+        )}
         <Button
           variant="ghost"
           size="icon-xs"

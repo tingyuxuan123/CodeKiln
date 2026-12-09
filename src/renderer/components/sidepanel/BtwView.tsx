@@ -237,6 +237,7 @@ export function BtwView({
               sessionId={sessionId}
               tasks={conversation?.backgroundTasks ?? []}
               subagents={conversation?.subagents ?? []}
+              cwd={project?.path}
             />
           </MarkdownLinkContext.Provider>
           <ApprovalBar

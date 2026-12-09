@@ -73,6 +73,7 @@ import type {
   FilesListResult,
   FilesMutateResult,
   FilesOpenContextRequest,
+  FilesOpenExternalRequest,
   FilesOpenRequest,
   FilesOpenResult,
   FilesReadImageResult,
@@ -653,6 +654,8 @@ const electronAPI = {
         : Promise.resolve({ ok: false, error: 'user-action-required' }),
     openContext: (request: FilesOpenContextRequest): Promise<FilesMutateResult> =>
       ipcRenderer.invoke(IPC_CHANNELS.FILES_OPEN_CONTEXT, request),
+    openExternal: (request: FilesOpenExternalRequest): Promise<FilesMutateResult> =>
+      ipcRenderer.invoke(IPC_CHANNELS.FILES_OPEN_EXTERNAL, request),
     open: (request: FilesOpenRequest): Promise<FilesOpenResult> =>
       ipcRenderer.invoke(IPC_CHANNELS.FILES_OPEN, request),
     listDir: (request: {

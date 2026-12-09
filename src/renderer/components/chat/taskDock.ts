@@ -1,4 +1,10 @@
-import type { BackgroundTaskInfo, ProjectedMessage, TodoItem } from '@shared/types/agent';
+import type {
+  AgentRunActivity,
+  BackgroundTaskInfo,
+  ProjectedMessage,
+  SubagentInfo,
+  TodoItem,
+} from '@shared/types/agent';
 import type { SubagentDirectoryEntry } from '@/lib/subagentTargets';
 import { splitTrailingJson } from '@/stores/sessions/timeline';
 
@@ -17,23 +23,95 @@ export interface DockSummary {
 export const defaultDockFilter = (running: number): DockFilter =>
   running > 0 ? 'running' : 'recent';
 
-/** 输入框上方「当前进度」按钮：最新未完成清单的 已完成/总数 */
+/** 分段进度环的语义色阶 */
+export type RingTone = 'done' | 'active' | 'error' | 'standby' | 'pending';
+
+const RING_TONE_ORDER: Record<RingTone, number> = {
+  done: 0,
+  standby: 1,
+  active: 2,
+  error: 3,
+  pending: 4,
+};
+
+function sortRingSegments(segments: RingTone[]): RingTone[] {
+  return segments.sort((a, b) => RING_TONE_ORDER[a] - RING_TONE_ORDER[b]);
+}
+
+/** 输入框上方「当前进度」按钮：最新清单的 已完成/总数、当前进行中项与完成态 */
 export interface TodoDockSummary {
   done: number;
   total: number;
-  /** 有进行中的项（按钮转圈） */
+  /** 有进行中的项 */
   active: boolean;
+  /** 全部条目已完成 */
+  completed: boolean;
+  /** 第一条进行中的任务文本 */
+  currentTask?: string;
+  /** 胶囊主显示任务文本：优先进行中 -> 全部完成取最后一条 -> 下一条待办 */
+  displayTask?: string;
 }
 
 export function todoDockSummary(
   list: { id: string; todos: readonly TodoItem[] } | null | undefined
 ): TodoDockSummary | null {
   if (!list || list.todos.length === 0) return null;
+  const done = list.todos.filter((todo) => todo.status === 'completed').length;
+  const total = list.todos.length;
+  const completed = done === total;
+  const current = list.todos.find((todo) => todo.status === 'in_progress')?.content.trim();
+  const displayTask =
+    current ||
+    (completed
+      ? [...list.todos]
+          .reverse()
+          .find((todo) => todo.status === 'completed')
+          ?.content.trim()
+      : list.todos.find((todo) => todo.status === 'pending')?.content.trim()) ||
+    undefined;
   return {
-    done: list.todos.filter((todo) => todo.status === 'completed').length,
-    total: list.todos.length,
+    done,
+    total,
     active: list.todos.some((todo) => todo.status === 'in_progress'),
+    completed,
+    ...(current ? { currentTask: current } : {}),
+    ...(displayTask ? { displayTask } : {}),
   };
+}
+
+export function todoRingSegments(todos: readonly TodoItem[]): RingTone[] {
+  return sortRingSegments(
+    todos.map((todo) =>
+      todo.status === 'completed' ? 'done' : todo.status === 'in_progress' ? 'active' : 'pending'
+    )
+  );
+}
+
+export function agentRingSegments(entries: readonly SubagentDirectoryEntry[]): RingTone[] {
+  return sortRingSegments(
+    entries.map((entry) => {
+      if (isDockAgentRunning(entry)) return 'active';
+      if (entry.status === 'failed') return 'error';
+      if (entry.mode === 'coworker' && !entry.closed) return 'standby';
+      return 'done';
+    })
+  );
+}
+
+export function legacyAgentRingSegments(agents: readonly SubagentInfo[]): RingTone[] {
+  return sortRingSegments(
+    agents.map((agent) =>
+      agent.status === 'running' ? 'active' : agent.status === 'failed' ? 'error' : 'done'
+    )
+  );
+}
+
+export function bashRingSegments(tasks: readonly BackgroundTaskInfo[]): RingTone[] {
+  return sortRingSegments(
+    tasks.map((task) =>
+      task.status === 'running' ? 'active' : task.status === 'failed' ? 'error' : 'done'
+    )
+  );
 }
 
 /** 活跃 Run：与侧边栏 Agents 目录同口径，待命协作者与已结束实例不算运行 */
@@ -97,6 +175,42 @@ export function filterDockAgents(
   );
 }
 
+function buildFilterCounts<T>(
+  items: readonly T[],
+  running: (item: T) => boolean,
+  done: (item: T) => boolean
+): Record<DockFilter, number> {
+  const total = items.length;
+  let runningCount = 0;
+  let doneCount = 0;
+  for (const item of items) {
+    if (running(item)) runningCount += 1;
+    if (done(item)) doneCount += 1;
+  }
+  return {
+    recent: Math.min(total, RECENT_LIMIT),
+    running: runningCount,
+    done: doneCount,
+    all: total,
+  };
+}
+
+export function dockTaskFilterCounts(
+  tasks: readonly BackgroundTaskInfo[]
+): Record<DockFilter, number> {
+  return buildFilterCounts(
+    tasks,
+    (task) => task.status === 'running',
+    (task) => task.status !== 'running'
+  );
+}
+
+export function dockAgentFilterCounts(
+  entries: readonly SubagentDirectoryEntry[]
+): Record<DockFilter, number> {
+  return buildFilterCounts(entries, isDockAgentRunning, (entry) => entry.closed || entry.ended);
+}
+
 /** Main 生成的实例名是 `标题-<instanceId 前 8 位>`；卡片只显示标题 */
 export function agentCardTitle(instanceName: string): string {
   return instanceName.replace(/-[0-9a-f]{8}$/i, '') || instanceName;
@@ -153,4 +267,71 @@ export function spawnBriefs(messages: readonly ProjectedMessage[]): Map<string, 
     if (typeof agentId === 'string' && agentId) briefs.set(agentId, prompt);
   }
   return briefs;
+}
+
+/**
+ * 提取每个 coworker 最近一次 `subagent send` 的消息内容，作为没有 spawn 回执时的任务摘要兜底。
+ */
+export function latestSendBriefs(messages: readonly ProjectedMessage[]): Map<string, string> {
+  const briefs = new Map<string, string>();
+  for (const message of messages) {
+    if (message.role !== 'assistant') continue;
+    for (const part of message.content) {
+      if (part.type !== 'toolCall' || part.name !== 'subagent') continue;
+      const args = part.arguments as Record<string, unknown> | undefined;
+      if (
+        args?.operation !== 'send' ||
+        typeof args.agentId !== 'string' ||
+        !args.agentId ||
+        typeof args.message !== 'string'
+      ) {
+        continue;
+      }
+      const text = args.message.replace(/\s+/g, ' ').trim();
+      if (text) briefs.set(args.agentId, text);
+    }
+  }
+  return briefs;
+}
+
+/** 将文本中 3 段及以上的绝对路径折叠为 `…/<parent>/<basename>`，避免挤占两行摘要 */
+export function shortenPaths(text: string): string {
+  return text.replace(
+    /(^|[\s"'([:：])((?:\/[^\s"'`<>()[\],;：:/]+){3,}\/?)/g,
+    (full, prefix: string, rawPath: string) => {
+      const segments = rawPath.split('/').filter(Boolean);
+      if (segments.length < 3) return full;
+      return `${prefix}…/${segments.slice(-2).join('/')}`;
+    }
+  );
+}
+
+export function formatAgentActivity(
+  activity: AgentRunActivity,
+  labels: { thinking: string; writing: string }
+): string {
+  if (activity.phase === 'tool') {
+    return activity.detail ? `${activity.tool}: ${shortenPaths(activity.detail)}` : activity.tool;
+  }
+  return activity.phase === 'thinking' ? labels.thinking : labels.writing;
+}
+
+function normalizePosixDir(dir: string): string {
+  const trimmed = dir.trim().replace(/\/+$/, '');
+  return trimmed || '/';
+}
+
+/** 若命令以 `cd <当前会话 cwd> && ` 开头，则折叠该前缀突出真实命令 */
+export function formatCommandForDisplay(
+  command: string,
+  cwd?: string
+): { display: string; strippedCwd: boolean } {
+  const normalizedCwd = cwd?.trim() ? normalizePosixDir(cwd) : '';
+  if (!normalizedCwd) return { display: command, strippedCwd: false };
+  const match = /^cd\s+(?:"([^"]+)"|'([^']+)'|(\S+))\s*&&\s*([\s\S]+)$/.exec(command.trimStart());
+  if (!match) return { display: command, strippedCwd: false };
+  const target = normalizePosixDir(match[1] ?? match[2] ?? match[3] ?? '');
+  const rest = match[4]?.trim();
+  if (target !== normalizedCwd || !rest) return { display: command, strippedCwd: false };
+  return { display: rest, strippedCwd: true };
 }

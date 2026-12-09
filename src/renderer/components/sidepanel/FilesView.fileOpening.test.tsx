@@ -19,6 +19,9 @@ const harness = vi.hoisted(() => ({
   listDir: vi.fn(),
   reveal: vi.fn(),
   absPath: vi.fn(),
+  openExternal: vi.fn(),
+  copyPath: vi.fn(),
+  openInApps: vi.fn(),
   addSidePanelBrowser: vi.fn(),
   navigate: vi.fn(),
   designEnabled: true,
@@ -83,9 +86,11 @@ vi.mock('@pierre/diffs/react', () => {
     Virtualizer: Wrap,
     File: ({
       file,
+      options,
       editorOptions,
     }: {
       file: { contents: string };
+      options?: { overflow?: string };
       editorOptions: { onAttach: (editor: unknown) => void };
     }) => {
       const editor = useMemo(() => ({ focus: vi.fn() }), []);
@@ -93,7 +98,11 @@ vi.mock('@pierre/diffs/react', () => {
         harness.editors.push(editor);
         editorOptions.onAttach(editor);
       }, [editor, editorOptions]);
-      return <pre data-viewer="source">{file.contents}</pre>;
+      return (
+        <pre data-viewer="source" data-overflow={options?.overflow}>
+          {file.contents}
+        </pre>
+      );
     },
   };
 });
@@ -117,6 +126,34 @@ vi.mock('@/components/ui/button', () => ({
     ...props
   }: ComponentProps<'button'> & { variant?: string; size?: string }) => <button {...props} />,
 }));
+vi.mock('@/components/ui/menu', () => {
+  const Wrap = ({ children }: { children?: ReactNode }) => <div>{children}</div>;
+  return {
+    Menu: Wrap,
+    MenuPopup: Wrap,
+    MenuSeparator: () => null,
+    MenuGroup: Wrap,
+    MenuGroupLabel: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
+    MenuTrigger: ({ children, ...props }: ComponentProps<'button'>) => (
+      <button type="button" {...props}>
+        {children}
+      </button>
+    ),
+    MenuItem: ({
+      children,
+      onClick,
+      disabled,
+    }: {
+      children?: ReactNode;
+      onClick?: () => void;
+      disabled?: boolean;
+    }) => (
+      <button type="button" disabled={disabled} onClick={onClick}>
+        {children}
+      </button>
+    ),
+  };
+});
 vi.mock('@/components/ui/context-menu', () => {
   const Wrap = ({ children }: { children?: ReactNode }) => <div>{children}</div>;
   return {
@@ -172,10 +209,13 @@ beforeEach(() => {
         listDir: harness.listDir,
         reveal: harness.reveal,
         absPath: harness.absPath,
+        openExternal: harness.openExternal,
+        copyPath: harness.copyPath,
         watchStart: vi.fn(async () => ({ ok: true })),
         watchStop: vi.fn(async () => ({ ok: true })),
         onChange: () => vi.fn(),
       },
+      projects: { openInApps: harness.openInApps },
       browser: { navigate: harness.navigate },
     },
   });
@@ -188,6 +228,9 @@ beforeEach(() => {
   harness.listDir.mockReset().mockResolvedValue({ ok: true, entries: [] });
   harness.reveal.mockReset().mockResolvedValue({ ok: true });
   harness.absPath.mockReset();
+  harness.openExternal.mockReset().mockResolvedValue({ ok: true });
+  harness.copyPath.mockReset().mockResolvedValue({ ok: true });
+  harness.openInApps.mockReset().mockResolvedValue([]);
   harness.addSidePanelBrowser.mockReset();
   harness.navigate.mockReset().mockResolvedValue({ ok: true });
   container = dom.document.getElementById('root') as unknown as HTMLElement;
@@ -335,5 +378,52 @@ describe('FilesView 文件链接预览', () => {
     await act(async () => harness.opener?.('huge.apk'));
     expect(container.textContent).toContain('This file is too large to open in the editor.');
     expect(container.textContent).not.toContain('Reveal in Finder');
+  });
+
+  it('文件工具栏展示面包屑与 HTML 标题，支持自动换行切换和外部浏览器打开', async () => {
+    harness.read.mockResolvedValue({
+      ok: true,
+      content: '<html><head><title>你的本命天赋罗盘</title></head><body>Hi</body></html>',
+    });
+    await mount();
+    await act(async () => harness.opener?.('site/index.html'));
+
+    const breadcrumb = container.querySelector('[data-slot="files-breadcrumb"]');
+    expect(breadcrumb?.textContent).toContain('site');
+    expect(breadcrumb?.textContent).toContain('index.html');
+    expect(container.querySelector('[data-slot="files-html-title"]')?.textContent).toBe(
+      '你的本命天赋罗盘'
+    );
+
+    const wrapBtn = container.querySelector('button[aria-label="Word wrap"]') as HTMLButtonElement;
+    expect(wrapBtn).not.toBeNull();
+    expect(wrapBtn.getAttribute('aria-pressed')).toBe('true');
+    expect(container.querySelector('[data-viewer="source"]')?.getAttribute('data-overflow')).toBe(
+      'wrap'
+    );
+    await act(async () => wrapBtn.click());
+    expect(wrapBtn.getAttribute('aria-pressed')).toBe('false');
+    expect(container.querySelector('[data-viewer="source"]')?.getAttribute('data-overflow')).toBe(
+      'scroll'
+    );
+
+    const openBtn = container.querySelector(
+      'button[aria-label="Open in External Browser"]'
+    ) as HTMLButtonElement;
+    expect(openBtn).not.toBeNull();
+    await act(async () => openBtn.click());
+    expect(harness.openExternal).toHaveBeenCalledWith({
+      conversationId: 'owner',
+      projectId: 'project',
+      rel: 'site/index.html',
+    });
+  });
+
+  it('SSH 的 HTML 不提供外部打开 Split Button', async () => {
+    harness.projectKind = 'ssh';
+    await mount();
+    await act(async () => harness.opener?.('site/index.html'));
+    expect(container.querySelector('button[aria-label="Preview"]')).toBeNull();
+    expect(container.querySelector('button[aria-label="Open in External Browser"]')).toBeNull();
   });
 });

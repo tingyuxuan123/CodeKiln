@@ -353,6 +353,7 @@ export const IPC_CHANNELS = {
   FILES_COPY_FILE: 'files:copy-file',
   FILES_REVEAL: 'files:reveal',
   FILES_OPEN: 'files:open',
+  FILES_OPEN_EXTERNAL: 'files:open-external',
   FILES_OPEN_CONTEXT: 'files:open-context',
   FILES_OPEN_CITATION: 'files:open-citation',
   FILES_SAVE_CITATION: 'files:save-citation',

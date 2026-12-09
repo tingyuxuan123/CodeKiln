@@ -258,9 +258,9 @@ function addBrowserPanel(
 }
 
 function BrowserPanel(props: IDockviewPanelProps<{ conversationId?: string; projectId?: string }>) {
-  const { conversationId } = props.params;
+  const { conversationId, projectId } = props.params;
   if (!conversationId) return null;
-  return <BrowserView conversationId={conversationId} panelApi={props.api} />;
+  return <BrowserView conversationId={conversationId} projectId={projectId} panelApi={props.api} />;
 }
 
 function DesignDockPanel(props: IDockviewPanelProps<{ conversationId: string }>) {

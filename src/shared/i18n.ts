@@ -2391,6 +2391,9 @@ export const zhTranslations: Record<string, string> = {
   'Removes completed and cancelled jobs. Running tasks are kept.':
     '只删除已完成和已作废的记录，不影响进行中的任务。',
   'Nothing running.': '没有正在运行的任务。',
+  'No completed items.': '暂无已完成项。',
+  'No items yet.': '暂无记录。',
+  'Copy output': '复制输出',
   critical: '关键',
   important: '重要',
   low: '次要',
@@ -3739,6 +3742,13 @@ export const zhTranslations: Record<string, string> = {
   'No settings match "{{query}}"': '没有找到与“{{query}}”匹配的设置',
   'Try a different keyword or browse the sections on the left.':
     '换个关键词试试，或直接从左侧分类浏览。',
+  Browsers: '浏览器',
+  'Word wrap': '自动换行',
+  'Copy file contents': '复制文件内容',
+  'Open with Default App': '使用默认应用打开',
+  'Open in External Browser': '在外部浏览器中打开',
+  'Open in Built-in Browser': '在内置浏览器中预览',
+  'Edit address': '编辑地址',
 };
 
 export function normalizeLocale(input?: string): Locale {

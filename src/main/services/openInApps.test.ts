@@ -195,4 +195,49 @@ describe('createOpenInApps', () => {
       error: 'Unable to find application',
     });
   });
+
+  it('probes installed browsers and opens files only with allowed kinds', async () => {
+    mockBundles({
+      'com.google.Chrome': '/Applications/Google Chrome.app',
+      'com.apple.Safari': '/Applications/Safari.app',
+      'com.apple.Terminal': '/System/Applications/Utilities/Terminal.app',
+    });
+    const openInApps = createOpenInApps({ platform: 'darwin' });
+    const icon = `data:image/png;base64,${Buffer.from('png').toString('base64')}`;
+    expect(await openInApps.list()).toEqual([
+      { id: 'apple-terminal', name: 'Terminal', kind: 'terminal', icon },
+      { id: 'chrome', name: 'Google Chrome', kind: 'browser', icon },
+      { id: 'safari', name: 'Safari', kind: 'browser', icon },
+    ]);
+    await expect(
+      openInApps.openFile('apple-terminal', '/repo/index.html', ['browser', 'editor'])
+    ).resolves.toEqual({ ok: false, error: 'unavailable' });
+    await expect(
+      openInApps.openFile('chrome', '/repo/index.html', ['browser', 'editor'])
+    ).resolves.toEqual({ ok: true });
+    expect(mocks.execFile).toHaveBeenLastCalledWith(
+      '/usr/bin/open',
+      ['-a', '/Applications/Google Chrome.app', '--', '/repo/index.html'],
+      expect.anything(),
+      expect.any(Function)
+    );
+  });
+
+  it('Linux/Windows openFile passes file path detached without shell', async () => {
+    const linuxBin = '/fixture-bin';
+    mocks.accessSync.mockImplementation((file: string) => {
+      if (file !== path.join(linuxBin, 'google-chrome')) throw new Error('ENOENT');
+    });
+    const child = mockSpawn();
+    const openInApps = createOpenInApps({ platform: 'linux', env: { PATH: linuxBin } });
+    await expect(
+      openInApps.openFile('chrome', '/repo/site/index.html', ['browser', 'editor'])
+    ).resolves.toEqual({ ok: true });
+    expect(mocks.spawn).toHaveBeenCalledWith(
+      path.join(linuxBin, 'google-chrome'),
+      ['/repo/site/index.html'],
+      expect.objectContaining({ cwd: '/repo/site', detached: true, stdio: 'ignore' })
+    );
+    expect(child.unref).toHaveBeenCalled();
+  });
 });

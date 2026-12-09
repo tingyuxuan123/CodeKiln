@@ -288,3 +288,43 @@ export async function openLocalWorkspaceFile(
     return { ok: false, error: 'unavailable' };
   }
 }
+
+type ExternalOpenDependencies = Pick<WorkspaceFileOpeningDependencies, 'platform' | 'openPath'> & {
+  openInApp: (appId: string, file: string) => Promise<{ ok: boolean; error?: string }>;
+};
+
+export async function openLocalWorkspaceFileExternal(
+  cwd: string,
+  rel: string,
+  appId?: string,
+  dependencies: ExternalOpenDependencies = {
+    platform: process.platform,
+    openPath: (file) => shell.openPath(file),
+    openInApp: (id, file) => openInApps.openFile(id, file, ['browser', 'editor']),
+  }
+): Promise<FilesMutateResult> {
+  if (/[\p{Cc}:]/u.test(rel)) return { ok: false, error: 'invalid-path' };
+  const abs = resolveLocalUnderCwd(cwd, rel);
+  if (!abs) return { ok: false, error: 'invalid-path' };
+  try {
+    const real = realpathSync(abs);
+    const stat = statSync(real);
+    if (!stat.isFile()) return { ok: false, error: 'unsupported' };
+    const canonicalRel = path.relative(path.resolve(cwd), abs).split(path.sep).join('/');
+    const realRel = real.split(path.sep).join('/');
+    if (
+      !canOpenWorkspaceFileExternally(canonicalRel, stat.mode, dependencies.platform) ||
+      !canOpenWorkspaceFileExternally(realRel, stat.mode, dependencies.platform)
+    ) {
+      return { ok: false, error: 'unsupported' };
+    }
+    if (!appId) {
+      const error = await dependencies.openPath(real);
+      return error ? { ok: false, error } : { ok: true };
+    }
+    const result = await dependencies.openInApp(appId, real);
+    return result.ok ? { ok: true } : { ok: false, error: result.error ?? 'unavailable' };
+  } catch {
+    return { ok: false, error: 'unavailable' };
+  }
+}

@@ -19,6 +19,13 @@ export interface FilesOpenContextRequest extends FilesOpenRequest {
   itemId: string;
 }
 
+export interface FilesOpenExternalRequest {
+  conversationId: string;
+  projectId: string;
+  rel: string;
+  appId?: string;
+}
+
 export type FilesOpenResult =
   | { ok: true; target: 'internal'; viewer: 'text' | 'markdown' | 'image'; rel: string }
   | { ok: true; target: 'handled' }

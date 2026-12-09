@@ -29,6 +29,7 @@ const harness = vi.hoisted(() => ({
   insertUiElementMention: vi.fn(),
   insertUiElementMentions: vi.fn(),
   requestFocusComposer: vi.fn(),
+  openSidePanelFile: vi.fn(),
 }));
 vi.mock('@/i18n', () => ({ useI18n: () => ({ t: harness.t }) }));
 vi.mock('@/stores/sessions', () => ({
@@ -43,6 +44,7 @@ vi.mock('@/stores/sidePanel', () => ({
   ),
 }));
 vi.mock('@/lib/sidePanelDockId', () => ({ resolveSidePanelDockConversationId: () => 'owner' }));
+vi.mock('@/lib/sidePanelDock', () => ({ openSidePanelFile: harness.openSidePanelFile }));
 vi.mock('@/lib/overlayGuard', () => ({ syncOverlayGuard: vi.fn() }));
 vi.mock('@/components/chat/composerMentionBridge', () => ({
   insertComposerImage: harness.insertComposerImage,
@@ -64,6 +66,8 @@ vi.mock('@/components/ui/menu', () => {
     Menu: Wrap,
     MenuPopup: Wrap,
     MenuSeparator: () => null,
+    MenuGroup: Wrap,
+    MenuGroupLabel: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
     MenuTrigger: ({ children, ...props }: ComponentProps<'button'>) => (
       <button type="button" {...props}>
         {children}
@@ -227,6 +231,7 @@ beforeEach(async () => {
   harness.insertUiElementMention.mockReset().mockReturnValue(true);
   harness.insertUiElementMentions.mockReset().mockReturnValue(true);
   harness.requestFocusComposer.mockReset();
+  harness.openSidePanelFile.mockReset();
   resetAnnotationsForTest();
   harness.setDevice.mockReset().mockImplementation(async (_tabId, _conversationId, device) => {
     browserState = { ...browserState, url: 'https://example.com/', device };
@@ -565,5 +570,124 @@ describe('BrowserView design selections', () => {
     expect(annotationRows()).toHaveLength(2);
     await emit({ url: 'https://example.com/checkout' });
     expect(annotationRows()).toHaveLength(0);
+  });
+});
+
+describe('BrowserView workspace file preview', () => {
+  it('renders clean breadcrumb header, switches to URL input, supports View Source, external open, and live reload', async () => {
+    const fileTabId = 'browser:file:owner:site/index.html';
+    let onChangeCb:
+      | ((event: { conversationId: string; rel: string; type: 'change' | 'rename' }) => void)
+      | null = null;
+    const watchStart = vi.fn(async () => ({ ok: true as const }));
+    const watchStop = vi.fn(async () => ({ ok: true as const }));
+    const openExternal = vi.fn(async () => ({ ok: true as const }));
+    const reveal = vi.fn(async () => ({ ok: true as const }));
+    const copyPath = vi.fn(async () => ({ ok: true as const }));
+    const openInApps = vi.fn(async () => []);
+
+    Object.assign(window.electronAPI, {
+      workspaceFiles: {
+        watchStart,
+        watchStop,
+        onChange: (cb: typeof onChangeCb) => {
+          onChangeCb = cb;
+          return vi.fn();
+        },
+        openExternal,
+        reveal,
+        copyPath,
+      },
+      projects: { openInApps },
+    });
+
+    const fileSurface: BrowserSurface = {
+      id: fileTabId,
+      isActive: true,
+      isVisible: true,
+      setTitle: vi.fn(),
+      getParameters: () => ({ projectId: 'project' }),
+      updateParameters: vi.fn(),
+    };
+
+    await act(async () =>
+      root.render(<BrowserView conversationId="owner" projectId="project" panelApi={fileSurface} />)
+    );
+    await act(async () =>
+      harness.onState?.({
+        tabId: fileTabId,
+        state: {
+          ...state,
+          tabId: fileTabId,
+          url: 'file:///workspace/site/index.html',
+          title: '天赋罗盘',
+        },
+      })
+    );
+
+    expect(watchStart).toHaveBeenCalledWith({
+      conversationId: 'owner',
+      projectId: 'project',
+      rel: 'site/index.html',
+    });
+
+    const breadcrumb = container.querySelector('[data-slot="browser-file-breadcrumb"]');
+    expect(breadcrumb).not.toBeNull();
+    expect(breadcrumb?.textContent).toContain('site');
+    expect(breadcrumb?.textContent).toContain('index.html');
+    expect(breadcrumb?.textContent).toContain('天赋罗盘');
+    expect(container.querySelector('input[aria-label="Search or enter a URL"]')).toBeNull();
+
+    // View Source -> openSidePanelFile
+    await click('View Source');
+    expect(harness.openSidePanelFile).toHaveBeenCalledWith('owner', 'site/index.html');
+
+    // External open -> workspaceFiles.openExternal
+    await click('Open in External Browser');
+    expect(openExternal).toHaveBeenCalledWith({
+      conversationId: 'owner',
+      projectId: 'project',
+      rel: 'site/index.html',
+    });
+
+    // Click breadcrumb -> switches to address input
+    await act(async () => (breadcrumb as HTMLButtonElement).click());
+    expect(container.querySelector('input[aria-label="Search or enter a URL"]')).not.toBeNull();
+
+    // Debounced live reload on disk change
+    vi.useFakeTimers();
+    try {
+      await act(async () => {
+        onChangeCb?.({ conversationId: 'owner', rel: 'site/index.html', type: 'change' });
+        await vi.advanceTimersByTimeAsync(250);
+      });
+      expect(harness.reload).toHaveBeenCalledWith(fileTabId);
+    } finally {
+      vi.useRealTimers();
+    }
+
+    // Navigating to remote https URL restores normal address bar & standard external open
+    await act(async () =>
+      harness.onState?.({
+        tabId: fileTabId,
+        state: {
+          ...state,
+          tabId: fileTabId,
+          url: 'https://example.com/',
+          title: 'Example',
+        },
+      })
+    );
+    expect(container.querySelector('[data-slot="browser-file-breadcrumb"]')).toBeNull();
+    expect(container.querySelector('input[aria-label="Search or enter a URL"]')).not.toBeNull();
+    expect(container.querySelector('button[aria-label="Open in External Browser"]')).toBeNull();
+    expect(container.querySelector('button[aria-label="Open in Browser"]')).not.toBeNull();
+
+    await act(async () => root.unmount());
+    expect(watchStop).toHaveBeenCalledWith({
+      conversationId: 'owner',
+      projectId: 'project',
+      rel: 'site/index.html',
+    });
   });
 });

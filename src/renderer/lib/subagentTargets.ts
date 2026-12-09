@@ -1,4 +1,4 @@
-import type { AgentRunProgress, AgentRunStatus } from '@shared/types/agent';
+import type { AgentRunActivity, AgentRunProgress, AgentRunStatus } from '@shared/types/agent';
 import { canSelectCoworkerTab } from '@/stores/sessions/coworkerTabPolicy';
 
 export interface SubagentTarget {
@@ -25,7 +25,28 @@ export interface SubagentDirectoryEntry {
   finishedAt?: number;
   /** 运行中 Run 已用时长（Main 推送）；仅活跃 Run 有 */
   elapsedMs?: number;
+  /** 活跃 Run 的即时动作（工具 / 思考 / 输出） */
+  activity?: AgentRunActivity;
+  /** 活跃 Run 最近输出末尾的压缩单行预览 */
+  previewText?: string;
+  /** 仅当最新状态为 failed 时保留的失败原因 */
+  error?: string;
   ended: boolean;
+}
+
+function normalizeText(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.replace(/\s+/g, ' ').trim();
+  return trimmed || undefined;
+}
+
+function sameActivity(a: AgentRunActivity | undefined, b: AgentRunActivity | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.phase !== b.phase) return false;
+  if (a.phase === 'tool' && b.phase === 'tool') {
+    return a.tool === b.tool && a.detail === b.detail;
+  }
+  return true;
 }
 
 function record(value: unknown): Record<string, unknown> | undefined {
@@ -84,6 +105,10 @@ function entryFor(
     : running
       ? 'running'
       : (runStatus ?? (failed ? 'failed' : closed ? 'ended' : 'waiting'));
+  const errorText =
+    status === 'failed'
+      ? (normalizeText(lastRun?.error) ?? normalizeText(conversation.error))
+      : undefined;
   return {
     childConversationId: id,
     agentId: child.agentInstanceId,
@@ -105,6 +130,7 @@ function entryFor(
     ...(typeof lastRun?.finishedAt === 'number' && Number.isFinite(lastRun.finishedAt)
       ? { finishedAt: lastRun.finishedAt }
       : {}),
+    ...(errorText ? { error: errorText } : {}),
     ended,
   };
 }
@@ -158,7 +184,18 @@ export function selectSubagentDirectory(
         !entry.closed &&
         ['queued', 'running', 'awaiting_input', 'validating'].includes(current.status)
       ) {
-        return [{ ...entry, status: current.status, ended: false, elapsedMs: current.elapsedMs }];
+        const previewText = normalizeText(current.text);
+        const { error: _ignoredError, ...withoutError } = entry;
+        return [
+          {
+            ...withoutError,
+            status: current.status,
+            ended: false,
+            elapsedMs: current.elapsedMs,
+            ...(current.activity ? { activity: current.activity } : {}),
+            ...(previewText ? { previewText } : {}),
+          },
+        ];
       }
       return [entry];
     })
@@ -186,6 +223,9 @@ export function selectSubagentDirectory(
         entry.startedAt === old.startedAt &&
         entry.finishedAt === old.finishedAt &&
         entry.elapsedMs === old.elapsedMs &&
+        sameActivity(entry.activity, old.activity) &&
+        entry.previewText === old.previewText &&
+        entry.error === old.error &&
         entry.ended === old.ended
       );
     })

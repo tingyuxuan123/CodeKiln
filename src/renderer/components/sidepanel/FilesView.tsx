@@ -4,7 +4,17 @@ import { EditProvider, File, Virtualizer } from '@pierre/diffs/react';
 import { projectDisplayName } from '@shared/projectName';
 import type { FilesDirEntry } from '@shared/types';
 import type { ProjectedMessage } from '@shared/types/agent';
-import { ChevronRight, Code2, Eye, FolderOpen, RefreshCw, Search } from 'lucide-react';
+import {
+  Check,
+  ChevronRight,
+  Code2,
+  Copy,
+  Eye,
+  FolderOpen,
+  RefreshCw,
+  Search,
+  WrapText,
+} from 'lucide-react';
 import { type ReactElement, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ConfirmDialog } from '@/components/chat/ConfirmDialog';
 import { CODE_THEME, ensureHighlighter } from '@/components/chat/codeHighlighter';
@@ -39,6 +49,7 @@ import { hasAuthoritativeMessages } from '@/stores/sessions/messageCache';
 import { buildTimeline, completedEditWriteFingerprint } from '@/stores/sessions/timeline';
 import { sessionWorkspaceCwd } from '@/stores/sessions/workspaceCwd';
 import { useSettingsStore } from '@/stores/settings';
+import { FileExternalOpenButton } from './FileExternalOpenButton';
 import { FilesSearchPane } from './FilesSearchPane';
 import { FileTypeIcon } from './fileIcons';
 import { FileMarkdownPreview } from './filePreviewMarkdown';
@@ -55,14 +66,47 @@ import {
 } from './filesViewRel';
 import { readWorkspaceDocument, refreshWorkspaceDocument } from './filesWorkspaceRefresh';
 import { FileTreeMenu, isMarkdownRel, revealLabel } from './fileTreeMenu';
+import {
+  extractHtmlTitle,
+  fileBreadcrumbs,
+  isHtmlRel,
+  workspaceBrowserTabId,
+} from './htmlFileMeta';
 import { idsToClose } from './tabCloseActions';
 
-const FILE_OPTIONS = {
+const FILE_OPTIONS_SCROLL = {
   theme: CODE_THEME,
   disableFileHeader: true,
   overflow: 'scroll',
   preferredHighlighter: 'shiki-js',
 } as const;
+
+const FILE_OPTIONS_WRAP = {
+  theme: CODE_THEME,
+  disableFileHeader: true,
+  overflow: 'wrap',
+  preferredHighlighter: 'shiki-js',
+} as const;
+
+const WORD_WRAP_KEY = 'enso:files:word-wrap';
+
+function readWordWrapPreference(): boolean {
+  try {
+    return typeof localStorage !== 'undefined' ? localStorage.getItem(WORD_WRAP_KEY) !== '0' : true;
+  } catch {
+    return true;
+  }
+}
+
+function writeWordWrapPreference(enabled: boolean): void {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(WORD_WRAP_KEY, enabled ? '1' : '0');
+    }
+  } catch {
+    // ignore storage failures in restricted environments
+  }
+}
 
 function createEditor<A>(options: EditorOptions<A>) {
   return new Editor(options);
@@ -106,7 +150,8 @@ interface FilesViewProps {
 export function FilesView({ conversationId, projectId }: FilesViewProps) {
   const { t } = useI18n();
   const pluginViewers = usePluginFileViewers();
-  const fileOptions = useCodeHighlightOptions(FILE_OPTIONS);
+  const [wordWrap, setWordWrap] = useState<boolean>(() => readWordWrapPreference());
+  const fileOptions = useCodeHighlightOptions(wordWrap ? FILE_OPTIONS_WRAP : FILE_OPTIONS_SCROLL);
   const req = useMemo(() => ({ conversationId, projectId }), [conversationId, projectId]);
   const workspaceRevision = useSessionsStore(
     (s) => s.workspaceRevisionByConversation[conversationId] ?? 0
@@ -141,6 +186,13 @@ export function FilesView({ conversationId, projectId }: FilesViewProps) {
     at: 'tree' | 'tab';
   }>(null);
   const [confirmDelete, setConfirmDelete] = useState<null | { rel: string; name: string }>(null);
+  const [copiedRel, setCopiedRel] = useState<string | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+    };
+  }, []);
   const project = useSettingsStore((s) => s.projects.find((p) => p.id === projectId));
   const local = project?.kind !== 'ssh';
   const designEnabled = useSettingsStore((s) => s.designEnabled);
@@ -588,7 +640,7 @@ export function FilesView({ conversationId, projectId }: FilesViewProps) {
         failToast(resolved.ok ? 'unsupported' : resolved.error);
         return;
       }
-      const tabId = `browser:file:${conversationId}:${rel}`;
+      const tabId = workspaceBrowserTabId(conversationId, rel);
       addSidePanelBrowser({ conversationId, tabId, title: fileName(rel) });
       const result = await window.electronAPI.browser.navigate(
         tabId,
@@ -669,13 +721,40 @@ export function FilesView({ conversationId, projectId }: FilesViewProps) {
   }, [activeRel, save]);
 
   const active = openDocs.find((doc) => doc.rel === activeRel) ?? null;
-  const previewInBrowser = local && active != null && /\.html?$/i.test(active.rel);
+  const previewInBrowser = local && active != null && isHtmlRel(active.rel);
   const showingInlinePreview = !previewInBrowser && active?.viewMode === 'preview';
   const previewLabel = t(showingInlinePreview ? 'View Source' : 'Preview');
   const availableViewers = active ? pluginFileViewersFor(active.rel, pluginViewers) : [];
   const pluginViewer = availableViewers.find(
     (viewer) => fileViewerKey(viewer) === active?.pluginViewer
   );
+  const htmlTitle =
+    active && !active.tooLarge && isHtmlRel(active.rel) ? extractHtmlTitle(active.draft) : null;
+  const breadcrumbs = active ? fileBreadcrumbs(active.rel) : [];
+
+  const toggleWordWrap = useCallback(() => {
+    setWordWrap((prev) => {
+      const next = !prev;
+      writeWordWrapPreference(next);
+      return next;
+    });
+  }, []);
+
+  const copyActiveContents = useCallback(async () => {
+    if (!active || active.tooLarge) return;
+    const text = active.preview ? active.contents : active.draft;
+    try {
+      await navigator.clipboard?.writeText(text);
+      setCopiedRel(active.rel);
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = window.setTimeout(() => {
+        setCopiedRel(null);
+        copyTimerRef.current = null;
+      }, 1500);
+    } catch {
+      failToast();
+    }
+  }, [active, failToast]);
   const editOptions = useMemo<EditorOptions<undefined>>(
     () => ({
       enabledSelectionAction: true,
@@ -1082,6 +1161,157 @@ export function FilesView({ conversationId, projectId }: FilesViewProps) {
               })}
             </div>
           )}
+          {active && !active.designPreview && (
+            <div className="flex h-[calc(34rem/14)] shrink-0 items-center justify-between gap-2 border-b border-line bg-muted/20 px-2.5">
+              <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                <nav
+                  aria-label="Breadcrumb"
+                  data-slot="files-breadcrumb"
+                  title={fromPreviewKey(active.rel)}
+                  className="flex min-w-0 items-center gap-1 overflow-hidden text-[calc(11rem/14)] text-muted-foreground"
+                >
+                  {breadcrumbs.map((segment, index) => {
+                    const last = index === breadcrumbs.length - 1;
+                    const pathKey = breadcrumbs.slice(0, index + 1).join('/');
+                    return (
+                      <span key={pathKey} className="flex min-w-0 items-center gap-1">
+                        {index > 0 && <ChevronRight className="size-3 shrink-0 opacity-60" />}
+                        <span className={cn('truncate', last && 'font-medium text-foreground')}>
+                          {segment}
+                        </span>
+                      </span>
+                    );
+                  })}
+                </nav>
+                {htmlTitle && (
+                  <>
+                    <span className="shrink-0 text-muted-foreground/50" aria-hidden>
+                      ·
+                    </span>
+                    <span
+                      data-slot="files-html-title"
+                      title={htmlTitle}
+                      className="min-w-0 truncate text-[calc(11rem/14)] text-muted-foreground"
+                    >
+                      {htmlTitle}
+                    </span>
+                  </>
+                )}
+                {!active.preview && !active.tooLarge && availableViewers.length > 0 && (
+                  <select
+                    aria-label={t('File viewer')}
+                    className="ml-1 h-6 max-w-48 shrink-0 rounded border border-border/70 bg-background px-1.5 text-[calc(11rem/14)]"
+                    value={pluginViewer ? fileViewerKey(pluginViewer) : ''}
+                    onChange={(event) => {
+                      const value = event.target.value;
+                      setOpenDocs((docs) =>
+                        docs.map((doc) =>
+                          doc.rel === active.rel
+                            ? { ...doc, pluginViewer: value || undefined }
+                            : doc
+                        )
+                      );
+                    }}
+                  >
+                    <option value="">{t('View Source')}</option>
+                    {availableViewers.map((viewer) => (
+                      <option key={fileViewerKey(viewer)} value={fileViewerKey(viewer)}>
+                        {viewer.title} · {viewer.pluginName}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
+              <div className="flex shrink-0 items-center gap-1">
+                {active.dirty && !active.preview && !active.tooLarge && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="xs"
+                    disabled={workspaceMigrating}
+                    onClick={() => void save(active.rel)}
+                  >
+                    {t('Save')}
+                  </Button>
+                )}
+                {!active.tooLarge && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-xs"
+                    aria-label={t('Copy file contents')}
+                    title={copiedRel === active.rel ? t('Copied') : t('Copy file contents')}
+                    onClick={() => void copyActiveContents()}
+                  >
+                    {copiedRel === active.rel ? (
+                      <Check className="size-3.5 text-emerald-500" />
+                    ) : (
+                      <Copy className="size-3.5" />
+                    )}
+                  </Button>
+                )}
+                {!active.tooLarge && !active.preview && !showingInlinePreview && !pluginViewer && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-xs"
+                    className={cn(wordWrap && 'bg-accent text-foreground')}
+                    aria-label={t('Word wrap')}
+                    aria-pressed={wordWrap}
+                    title={t('Word wrap')}
+                    onClick={toggleWordWrap}
+                  >
+                    <WrapText className="size-3.5" />
+                  </Button>
+                )}
+                {!active.preview &&
+                  (previewInBrowser || (!active.tooLarge && isMarkdownRel(active.rel))) && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="xs"
+                      aria-label={previewLabel}
+                      title={previewInBrowser ? t('Open in Built-in Browser') : undefined}
+                      onClick={() => {
+                        if (previewInBrowser) void openInBrowser(active.rel);
+                        else toggleDocViewMode(active.rel);
+                      }}
+                    >
+                      {showingInlinePreview ? (
+                        <Code2 className="h-3.5 w-3.5" />
+                      ) : (
+                        <Eye className="h-3.5 w-3.5" />
+                      )}
+                      {previewLabel}
+                    </Button>
+                  )}
+                {local && !active.preview && (
+                  <FileExternalOpenButton
+                    conversationId={conversationId}
+                    projectId={projectId}
+                    rel={active.rel}
+                    variant={isHtmlRel(active.rel) ? 'split' : 'menu'}
+                    onReveal={() => revealFile(active.rel)}
+                    onCopyPath={() =>
+                      void window.electronAPI.workspaceFiles.copyPath({
+                        ...req,
+                        rel: active.rel,
+                        mode: 'absolute',
+                      })
+                    }
+                    onCopyRel={() =>
+                      void window.electronAPI.workspaceFiles.copyPath({
+                        ...req,
+                        rel: active.rel,
+                        mode: 'relative',
+                      })
+                    }
+                    onError={failToast}
+                  />
+                )}
+              </div>
+            </div>
+          )}
           {active?.conflict && (
             <div className="flex shrink-0 items-center justify-between gap-2 border-b px-2 py-1 text-[calc(11rem/14)]">
               <span>{t('This file changed on disk.')}</span>
@@ -1114,56 +1344,6 @@ export function FilesView({ conversationId, projectId }: FilesViewProps) {
             </div>
           )}
           <div className="relative min-h-0 flex-1">
-            {active &&
-              !active.preview &&
-              !active.designPreview &&
-              !active.tooLarge &&
-              availableViewers.length > 0 && (
-                <select
-                  aria-label={t('File viewer')}
-                  className="absolute top-2 left-2 z-10 max-w-56 rounded border bg-background p-1 text-xs"
-                  value={pluginViewer ? fileViewerKey(pluginViewer) : ''}
-                  onChange={(event) => {
-                    const value = event.target.value;
-                    setOpenDocs((docs) =>
-                      docs.map((doc) =>
-                        doc.rel === active.rel ? { ...doc, pluginViewer: value || undefined } : doc
-                      )
-                    );
-                  }}
-                >
-                  <option value="">{t('View Source')}</option>
-                  {availableViewers.map((viewer) => (
-                    <option key={fileViewerKey(viewer)} value={fileViewerKey(viewer)}>
-                      {viewer.title} · {viewer.pluginName}
-                    </option>
-                  ))}
-                </select>
-              )}
-            {active &&
-              !active.preview &&
-              (previewInBrowser || (!active.tooLarge && isMarkdownRel(active.rel))) && (
-                <div className="absolute top-2 right-2 z-10">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    aria-label={previewLabel}
-                    title={previewInBrowser ? t('Open in Browser') : undefined}
-                    onClick={() => {
-                      if (previewInBrowser) void openInBrowser(active.rel);
-                      else toggleDocViewMode(active.rel);
-                    }}
-                  >
-                    {showingInlinePreview ? (
-                      <Code2 className="h-3.5 w-3.5" />
-                    ) : (
-                      <Eye className="h-3.5 w-3.5" />
-                    )}
-                    {previewLabel}
-                  </Button>
-                </div>
-              )}
             {!ready || !active ? (
               <div className="flex h-full items-center justify-center px-3 text-center text-sm text-muted-foreground">
                 {ready ? t('Open a file from the tree.') : t('Loading...')}

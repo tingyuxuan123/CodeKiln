@@ -18,6 +18,7 @@ import {
   launchWorkspaceFileApplication,
   openLocalWorkspaceFile,
   openLocalWorkspaceFileContext,
+  openLocalWorkspaceFileExternal,
   openWorkspacePdfWindow,
   type WorkspaceFileOpeningDependencies,
 } from './workspaceFileOpening';
@@ -527,5 +528,59 @@ describe('本地工作区文件按类型打开', () => {
     const listener = mocks.on.mock.calls.find(([name]) => name === 'will-frame-navigate')?.[1];
     listener({ ...initial, preventDefault });
     expect(preventDefault).toHaveBeenCalledOnce();
+  });
+});
+
+describe('外部打开工作区文件', () => {
+  it('默认应用与指定应用可打开普通本地文件，拒绝目录、越界、脚本与可执行位', async () => {
+    const html = file('index.html');
+    const externalDeps = {
+      platform: 'linux' as NodeJS.Platform,
+      openPath: vi.fn(async () => ''),
+      openInApp: vi.fn(async () => ({ ok: true })),
+    };
+
+    expect(
+      await openLocalWorkspaceFileExternal(root, 'index.html', undefined, externalDeps)
+    ).toEqual({ ok: true });
+    expect(externalDeps.openPath).toHaveBeenCalledWith(html);
+
+    expect(
+      await openLocalWorkspaceFileExternal(root, 'index.html', 'chrome', externalDeps)
+    ).toEqual({
+      ok: true,
+    });
+    expect(externalDeps.openInApp).toHaveBeenCalledWith('chrome', html);
+
+    mkdirSync(path.join(root, 'dir'));
+    expect(await openLocalWorkspaceFileExternal(root, 'dir', undefined, externalDeps)).toEqual({
+      ok: false,
+      error: 'unsupported',
+    });
+
+    expect(
+      await openLocalWorkspaceFileExternal(root, '../escape.html', undefined, externalDeps)
+    ).toEqual({ ok: false, error: 'invalid-path' });
+
+    file('run.sh');
+    expect(await openLocalWorkspaceFileExternal(root, 'run.sh', 'chrome', externalDeps)).toEqual({
+      ok: false,
+      error: 'unsupported',
+    });
+
+    const alias = file('alias.html');
+    const dangerous = file('payload.sh');
+    mocks.realPaths.set(alias, dangerous);
+    expect(
+      await openLocalWorkspaceFileExternal(root, 'alias.html', undefined, externalDeps)
+    ).toEqual({ ok: false, error: 'unsupported' });
+
+    if (process.platform !== 'win32') {
+      const execHtml = file('exec.html');
+      chmodSync(execHtml, 0o755);
+      expect(
+        await openLocalWorkspaceFileExternal(root, 'exec.html', undefined, externalDeps)
+      ).toEqual({ ok: false, error: 'unsupported' });
+    }
   });
 });

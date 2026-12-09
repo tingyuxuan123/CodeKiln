@@ -683,6 +683,9 @@ export const IPC_PRODUCT_COVERAGE = {
   FILES_COPY_FILE: excluded('Side panel Files copy local file to OS clipboard.'),
   FILES_REVEAL: excluded('Side panel Files reveal in system file manager.'),
   FILES_OPEN: excluded('User-clicked workspace file opening; not an autonomous model capability.'),
+  FILES_OPEN_EXTERNAL: excluded(
+    'User-clicked external app/browser opening for a workspace file; not a model capability.'
+  ),
   FILES_OPEN_CONTEXT: excluded('User right-clicks a chat file link; not a model capability.'),
   FILES_OPEN_CITATION: excluded('Trusted desktop gesture on a saved local chat citation.'),
   FILES_SAVE_CITATION: excluded(

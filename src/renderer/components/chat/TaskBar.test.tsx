@@ -1,16 +1,22 @@
 import type {
   BackgroundTaskInfo,
+  ProjectedMessage,
   SubagentActivity,
   SubagentInfo,
   TodoItem,
 } from '@shared/types/agent';
+import { parseHTML } from 'linkedom';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import type { SubagentDirectoryEntry } from '@/lib/subagentTargets';
-import { AgentActivityView, TaskBar } from './TaskBar';
+import { AgentActivityView, AgentCards, BashList, DockPanel, TaskBar, TodoPanel } from './TaskBar';
+import type { DockFilter } from './taskDock';
 
 const directory = vi.hoisted(() => ({ entries: [] as SubagentDirectoryEntry[] }));
+const sessionsState = vi.hoisted(() => ({
+  conversations: {} as Record<string, { messages?: ProjectedMessage[] }>,
+}));
 vi.mock('@/i18n', () => ({
   useI18n: () => ({
     t: (key: string, values?: Record<string, unknown>) =>
@@ -21,7 +27,12 @@ vi.mock('./Markdown', () => ({ Markdown: ({ text }: { text: string }) => text })
 vi.mock('@/hooks/useSubagentDirectory', () => ({
   useSubagentDirectory: () => directory.entries,
 }));
-vi.mock('@/stores/sessions', () => ({ useSessionsStore: { getState: vi.fn() } }));
+vi.mock('@/stores/sessions', () => ({
+  useSessionsStore: Object.assign(
+    (select: (state: typeof sessionsState) => unknown) => select(sessionsState),
+    { getState: () => sessionsState }
+  ),
+}));
 vi.mock('@/lib/sidePanelDock', () => ({
   addSidePanelSubagent: vi.fn(),
 }));
@@ -118,20 +129,188 @@ describe('TaskBar 输入框上方的固定按钮条', () => {
       ],
     });
     expect(html).toContain('data-task-dock-button="todo"');
-    expect(html).toMatch(/data-task-dock-button="todo"[^>]*>.*Current progress.*1\/3/s);
+    expect(html).toContain('aria-label="Current progress"');
+    expect(html).toContain('data-segmented-ring');
+    expect(html).toMatch(/data-task-dock-button="todo"[^>]*>.*实现.*1\/3/s);
     expect(html).not.toContain('写测试');
     expect(html.indexOf('data-task-dock-button="bash"')).toBeLessThan(
       html.indexOf('data-task-dock-button="todo"')
     );
   });
 
-  it('只有任务清单时也显示按钮条', () => {
+  it('只有任务清单时也显示按钮条，且内联显示当前进行中步骤', () => {
     directory.entries = [];
     const html = renderBar('only-todos', [], [], false, {
       id: 'list-2',
-      todos: [{ content: 'x', status: 'pending' }],
+      todos: [
+        { content: '已完成项', status: 'completed' },
+        { content: '验收核心流程', status: 'in_progress' },
+      ],
     });
     expect(html).toContain('data-task-dock-button="todo"');
+    expect(html).toContain('验收核心流程');
+    expect(html).not.toContain('已完成项');
+  });
+
+  it('任务清单全部完成时显示完成状态与独立关闭按钮（无嵌套 button）', () => {
+    directory.entries = [];
+    const html = renderBar('done-todos', [], [], false, {
+      id: 'list-done',
+      todos: [
+        { content: '步骤一', status: 'completed' },
+        { content: '步骤二', status: 'completed' },
+      ],
+    });
+    expect(html).toContain('data-task-dock-todo-completed');
+    expect(html).toContain('data-task-dock-todo-dismiss');
+    expect(html).toContain('data-segmented-ring');
+    expect(html).toContain('rounded-full');
+    expect(html).toContain('2/2');
+    const doc = parseHTML(html).document;
+    const nestedButtons = doc.querySelectorAll('button button');
+    expect(nestedButtons.length).toBe(0);
+  });
+
+  it('空闲态与失败态软胶囊按钮渲染分段环与数字提示', () => {
+    directory.entries = [
+      dirEntry({ agentId: 'a1', childConversationId: 'c1', status: 'succeeded', ended: true }),
+      dirEntry({ agentId: 'a2', childConversationId: 'c2', status: 'failed', ended: true }),
+    ];
+    const html = renderBar('idle-counts', [task('done')], []);
+    expect(html).toMatch(
+      /data-task-dock-button="bash"[^>]*rounded-full[^>]*>.*data-segmented-ring.*Background commands.*1/s
+    );
+    expect(html).toMatch(
+      /data-task-dock-button="agent"[^>]*rounded-full[^>]*>.*data-segmented-ring.*Background Agent.*2.*data-task-dock-failed/s
+    );
+  });
+});
+
+describe('DockPanel / AgentCards / BashList / TodoPanel 优化细节', () => {
+  it('DockPanel 使用 max-h 自适应高度，筛选 Tab 带计数且区分空态文案', () => {
+    const html = renderToStaticMarkup(
+      <DockPanel
+        icon={() => null}
+        title="Background commands"
+        summary={{ total: 2, running: 0, failed: 0 }}
+        counts={{ recent: 2, running: 0, done: 2, all: 2 }}
+        onClose={() => {}}
+      >
+        {(filter: DockFilter) => <BashList sessionId="s1" tasks={[]} filter={filter} />}
+      </DockPanel>
+    );
+    expect(html).toContain('max-h-[min(380px,55vh)]');
+    expect(html).not.toContain('h-[min(360px,55vh)]');
+    expect(html).toContain('data-task-dock-filter="done"');
+    expect(html).toContain('2');
+    expect(html).toContain('No items yet.');
+  });
+
+  it('TodoPanel 头部显示百分比且完成态使用绿色进度条', () => {
+    const html = renderToStaticMarkup(
+      createElement(TodoPanel, {
+        summary: { done: 2, total: 2, active: false, completed: true },
+        todos: [
+          { content: 'A', status: 'completed' },
+          { content: 'B', status: 'completed' },
+        ],
+        onClose: () => {},
+      })
+    );
+    expect(html).toContain('100%');
+    expect(html).toContain('bg-success');
+  });
+
+  it('AgentCards 展示实时活动、失败原因、send 摘要及独立操控按钮（无嵌套 button）', () => {
+    sessionsState.conversations = {
+      s1: {
+        messages: [
+          {
+            role: 'assistant',
+            content: [
+              {
+                type: 'toolCall',
+                id: 'tc-send',
+                name: 'subagent',
+                arguments: {
+                  operation: 'send',
+                  agentId: 'a-wait',
+                  message: '继续核对 /Users/yfdl/repo/src/app.ts',
+                },
+              },
+            ],
+          },
+        ],
+      },
+    };
+    const entries: SubagentDirectoryEntry[] = [
+      dirEntry({
+        agentId: 'a-run',
+        childConversationId: 'c-run',
+        title: 'runner-1234abcd',
+        status: 'running',
+        activity: { phase: 'tool', tool: 'read', detail: '/Users/yfdl/repo/src/App.tsx' },
+      }),
+      dirEntry({
+        agentId: 'a-fail',
+        childConversationId: 'c-fail',
+        title: 'android-remote',
+        status: 'failed',
+        ended: true,
+        error: 'Gradle build failed with exit code 1',
+      }),
+      dirEntry({
+        agentId: 'a-wait',
+        childConversationId: 'c-wait',
+        title: 'desktop-rpc',
+        mode: 'coworker',
+        status: 'waiting',
+        canOpenConversation: true,
+      }),
+    ];
+    const html = renderToStaticMarkup(
+      createElement(AgentCards, {
+        sessionId: 's1',
+        entries,
+        order: ['a-run', 'a-fail', 'a-wait'],
+        onClose: () => {},
+      })
+    );
+    expect(html).toContain('read: …/src/App.tsx');
+    expect(html).toContain('Gradle build failed with exit code 1');
+    expect(html).toContain('继续核对 …/src/app.ts');
+    expect(html).toContain('Collaborator standing by');
+    expect(html).toContain('aria-label="Stop subagent"');
+    expect(html).toContain('aria-label="Open conversation"');
+    const doc = parseHTML(html).document;
+    expect(doc.querySelectorAll('button button').length).toBe(0);
+  });
+
+  it('BashList 单条自动展开、折叠 cwd 前缀、带彩色 exit 徽章与复制按钮', () => {
+    const singleFail: BackgroundTaskInfo = {
+      taskId: 't1',
+      command: 'cd /Users/yfdl/githubproject/EnsoCode && pnpm test 2>&1 | tail -25',
+      status: 'failed',
+      tail: 'Assertion failed at line 10',
+      startedAt: 0,
+      exitCode: 1,
+    };
+    const html = renderToStaticMarkup(
+      createElement(BashList, {
+        sessionId: 's1',
+        tasks: [singleFail],
+        cwd: '/Users/yfdl/githubproject/EnsoCode',
+        filter: 'recent',
+      })
+    );
+    expect(html).toContain('pnpm test 2&gt;&amp;1 | tail -25');
+    expect(html).toContain('Assertion failed at line 10');
+    expect(html).toContain('exit 1');
+    expect(html).toContain('text-destructive');
+    expect(html).toContain('aria-label="Copy command"');
+    expect(html).toContain('aria-label="Copy output"');
+    const doc = parseHTML(html).document;
+    expect(doc.querySelectorAll('button button').length).toBe(0);
   });
 });
 

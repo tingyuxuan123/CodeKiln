@@ -1528,30 +1528,33 @@ export function Sidebar({
           </SortableContext>
         </div>
 
-        {/* 底部：当前节点（本机 / 远程）+ 归档入口 */}
+        {/* 底部工具架：归档入口靠左（图标 + 名称 + 计数），全局入口（设置）靠右；
+            收口线两端淡出，不把卡片边缘切成两段。 */}
         <div
           data-slot="sidebar-footer"
-          className={cn(
-            'flex shrink-0 items-center gap-1 border-t border-line px-3 py-2',
-            navigationFooter && 'gap-0.5 ps-3 pe-2'
-          )}
+          className="relative flex shrink-0 items-center gap-1 px-[12px] py-1.5"
         >
+          <div
+            aria-hidden
+            className="pointer-events-none absolute inset-x-[12px] top-0 h-px bg-linear-to-r from-transparent via-line to-transparent"
+          />
           <button
             type="button"
             data-slot="archived-button"
             onClick={openArchive}
-            className="flex h-[calc(32rem/14)] min-w-8 shrink-0 items-center justify-center gap-1.5 rounded-md px-2 text-[calc(11rem/14)] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="flex h-[calc(32rem/14)] min-w-0 items-center gap-2 rounded-md ps-2 pe-1.5 text-[calc(12rem/14)] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             aria-label={`${t('Archived')} (${archivedCount})`}
             title={`${t('Archived')} (${archivedCount})`}
           >
             <Archive className="h-4 w-4 shrink-0" />
+            <span className="truncate">{t('Archived')}</span>
             {archivedCount > 0 && (
-              <span className="tabular-nums">
-                {navigationFooter && archivedCount > 99 ? '99+' : archivedCount}
+              <span className="min-w-[calc(16rem/14)] shrink-0 rounded-full bg-foreground/8 px-1.5 text-center text-[calc(10rem/14)] leading-[calc(15rem/14)] tabular-nums">
+                {archivedCount > 99 ? '99+' : archivedCount}
               </span>
             )}
           </button>
-          {navigationFooter}
+          {navigationFooter && <div className="ms-auto flex items-center">{navigationFooter}</div>}
         </div>
       </div>
 
