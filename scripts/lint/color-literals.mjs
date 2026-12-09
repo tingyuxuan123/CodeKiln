@@ -142,6 +142,9 @@ export const ALLOWED_LITERALS = [
 
 const normalizeSelector = (selector) => selector.replace(/\s+/g, ' ').trim();
 
+/** 仓库相对路径统一成 posix：豁免清单与 vendored 前缀都按 `/` 书写。 */
+export const toRepoPath = (relative) => relative.split(path.sep).join('/');
+
 const allowedFor = (file, selector, prop) =>
   ALLOWED_LITERALS.some(
     (entry) => entry.file === file && entry.selector === selector && entry.prop === prop
@@ -193,7 +196,7 @@ function* walkFiles(dir, { skip }) {
   for (const name of readdirSync(dir)) {
     if (name === 'node_modules' || name.startsWith('.')) continue;
     const full = path.join(dir, name);
-    const relative = path.relative(ROOT, full);
+    const relative = toRepoPath(path.relative(ROOT, full));
     if (skip.some((prefix) => relative === prefix || relative.startsWith(`${prefix}/`))) continue;
     const stats = statSync(full);
     if (stats.isDirectory()) yield* walkFiles(full, { skip });
@@ -207,7 +210,7 @@ export async function scanFiles(dirs = ['src/renderer']) {
   const violations = [];
   for (const dir of dirs) {
     for (const full of walkFiles(path.join(ROOT, dir), { skip })) {
-      const file = path.relative(ROOT, full);
+      const file = toRepoPath(path.relative(ROOT, full));
       const text = readFileSync(full, 'utf8');
       if (path.extname(full) === '.css') {
         violations.push(...scanCss(text, { file }));

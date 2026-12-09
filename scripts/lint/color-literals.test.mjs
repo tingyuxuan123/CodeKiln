@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { ALLOWED_LITERALS, scanCss, scanFiles, VENDORED_DIRS } from './color-literals.mjs';
+import {
+  ALLOWED_LITERALS,
+  scanCss,
+  scanFiles,
+  toRepoPath,
+  VENDORED_DIRS,
+} from './color-literals.mjs';
 
 describe('颜色字面量扫描', () => {
   it('token 定义里的字面量是唯一合法位置', () => {
@@ -54,5 +60,10 @@ describe('颜色字面量扫描', () => {
 
   it('vendored 目录不参与扫描', () => {
     assert.ok(VENDORED_DIRS.some((dir) => dir.includes('features/design/vetta')));
+  });
+
+  it('仓库相对路径统一为 posix，Windows 分隔符不能绕过豁免与 vendored 跳过', () => {
+    assert.equal(toRepoPath('src\\renderer\\styles\\shared.css'), 'src/renderer/styles/shared.css');
+    assert.equal(toRepoPath('src/renderer/styles/shared.css'), 'src/renderer/styles/shared.css');
   });
 });
