@@ -222,4 +222,14 @@ describe('read-only subagent observation surface (SSR)', () => {
     expect(next).toContain('Running');
     expect(next).not.toContain('run gate rejected output');
   });
+
+  it('去掉标题中的 8 位实例后缀并将只读说明收进紧凑胶囊 tooltip', () => {
+    mock.state.conversations.child.child!.agentInstanceName = 'delivery-chain-cdde687a';
+    const html = render();
+    expect(html).toContain('>delivery-chain<');
+    expect(html).toContain('title="delivery-chain-cdde687a"');
+    expect(html).toContain(
+      'title="Process observation only. Messages cannot be sent here. Closing this view does not stop the agent."'
+    );
+  });
 });

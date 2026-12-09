@@ -8,9 +8,18 @@ const report = '## 检查结果\n\n- 已完成 **验证**\n\n```ts\nconst ok = t
 const notice = (body = report) => [header, body, usage, hint].join('\n');
 
 describe('子代理完成通知的只读展示投影', () => {
-  it('保留 Markdown 报告，把终态用量与模型操作提示从正文分离', () => {
+  it('保留 Markdown 报告，把终态用量与模型操作提示从正文分离，并解析标题与状态', () => {
     expect(parseAgentNotification(notice())).toEqual([
-      { header, report, usage: { tokens: 1300, toolUses: 2, durationMs: 3500 } },
+      {
+        header,
+        title: '检查代码',
+        agentId: 'agent-1',
+        runId: 'run-1',
+        status: 'succeeded',
+        elapsed: '3.5s',
+        report,
+        usage: { tokens: 1300, toolUses: 2, durationMs: 3500 },
+      },
     ]);
   });
 
@@ -51,5 +60,23 @@ describe('子代理完成通知的只读展示投影', () => {
         notice('').replace('1300', '0').replace('tool_uses: 2', 'tool_uses: 0')
       )
     ).toMatchObject([{ report: '', usage: { tokens: 0, toolUses: 0 } }]);
+  });
+
+  it('识别末尾截断提示，剥离英文提示并清理尾部残余星号', () => {
+    const truncatedBody =
+      "正文内容\n*Result:\n[…the subagent's report was cut from 1548 to its first 1500 characters]";
+    expect(parseAgentNotification(notice(truncatedBody))).toEqual([
+      {
+        header,
+        title: '检查代码',
+        agentId: 'agent-1',
+        runId: 'run-1',
+        status: 'succeeded',
+        elapsed: '3.5s',
+        report: '正文内容\nResult:',
+        truncated: { shown: 1500, total: 1548 },
+        usage: { tokens: 1300, toolUses: 2, durationMs: 3500 },
+      },
+    ]);
   });
 });

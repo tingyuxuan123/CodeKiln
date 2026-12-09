@@ -116,7 +116,44 @@ describe('回复正文的紧凑操作区', () => {
     expect(footer?.textContent).toContain('3.5s');
     expect(container.textContent).not.toContain('Use subagent report');
     expect(container.textContent).not.toContain('<usage>');
+    expect(container.textContent).not.toContain('agentId a');
+    expect(container.textContent).not.toContain('runId r');
+    expect(container.textContent).toContain('测试');
+    expect(container.textContent).toContain('Succeeded');
     expect(item.text).toBe(text);
+  });
+
+  it('截断的子代理报告去掉英文截断尾巴，改用中文提示并清理残余星号', async () => {
+    const truncatedReport =
+      "结论如下\n*Result:\n[…the subagent's report was cut from 1548 to its first 1500 characters]";
+    const text = [
+      '<agent-notification>',
+      'Subagent "delivery-chain-cdde687a" (agentId cdde687a-uuid, runId run-uuid) succeeded after 5m57s.',
+      truncatedReport,
+      '<usage>subagent_tokens: 1900000\ntool_uses: 111\nduration_ms: 357000</usage>',
+      'Use subagent report with runId run-uuid for the full result.',
+      '</agent-notification>',
+    ].join('\n');
+    await render({ kind: 'user', key: 'notice-cut', text, images: [] });
+    expect(container.textContent).toContain('delivery-chain');
+    expect(container.textContent).not.toContain('cdde687a-uuid');
+    expect(container.textContent).not.toContain('report was cut from');
+    expect(container.textContent).toContain('Showing first 1500 of 1548 chars');
+    expect(container.querySelector('[data-subagent-report] [data-markdown]')?.textContent).toBe(
+      '结论如下\nResult:'
+    );
+  });
+
+  it('超长 <role> 系统指令默认折叠为一行胶囊，不挤占真实任务指令', async () => {
+    const longRole = `You are a thorough code investigator.\n${'Rule line.\n'.repeat(20)}`;
+    const text = `<role>\n${longRole}\n</role>\n\n只读排查真正的问题`;
+    await render({ kind: 'user', key: 'role-collapse', text, images: [] });
+    const toggle = container.querySelector<HTMLButtonElement>('[data-role-directive] button');
+    expect(toggle).not.toBeNull();
+    expect(toggle?.getAttribute('aria-expanded')).toBe('false');
+    expect(container.textContent).toContain('Role instructions');
+    expect(container.textContent).toContain('只读排查真正的问题');
+    expect(container.textContent).not.toContain('Rule line.');
   });
 
   it('未知子代理通知维持原文展示，不误吞后台任务或普通消息', async () => {

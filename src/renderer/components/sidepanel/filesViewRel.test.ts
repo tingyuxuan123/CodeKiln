@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  fileHighlightCacheKey,
   fromPreviewKey,
   isPreviewKey,
   remapRelForRename,
@@ -124,5 +125,25 @@ describe('renameDraftDecision', () => {
   it('去空后的新名才提交', () => {
     expect(renameDraftDecision('b.ts', 'a.ts')).toBe('commit');
     expect(renameDraftDecision('  b.ts  ', 'a.ts')).toBe('commit');
+  });
+});
+
+describe('fileHighlightCacheKey', () => {
+  it('同会话同路径同内容生成稳定缓存键，不同内容、版本或路径则变化', () => {
+    const k1 = fileHighlightCacheKey('conv-1', 'src/main/ipc/agent.ts', 0, 'const a = 1;');
+    const k2 = fileHighlightCacheKey('conv-1', 'src/main/ipc/agent.ts', 0, 'const a = 1;');
+    expect(k1).toBe(k2);
+    expect(fileHighlightCacheKey('conv-1', 'src/main/ipc/agent.ts', 0, 'const a = 2;')).not.toBe(
+      k1
+    );
+    expect(fileHighlightCacheKey('conv-1', 'src/main/ipc/agent.ts', 1, 'const a = 1;')).not.toBe(
+      k1
+    );
+    expect(fileHighlightCacheKey('conv-2', 'src/main/ipc/agent.ts', 0, 'const a = 1;')).not.toBe(
+      k1
+    );
+    expect(fileHighlightCacheKey('conv-1', 'src/main/ipc/other.ts', 0, 'const a = 1;')).not.toBe(
+      k1
+    );
   });
 });

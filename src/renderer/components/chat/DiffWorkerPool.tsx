@@ -11,6 +11,7 @@ const HIGHLIGHTER_OPTIONS: WorkerInitializationRenderOptions = {
   theme: CODE_THEME,
   langs: [...LANGS],
   preferredHighlighter: 'shiki-js',
+  useTokenTransformer: true,
 };
 
 export function DiffWorkerPool({ children }: { children: ReactNode }) {

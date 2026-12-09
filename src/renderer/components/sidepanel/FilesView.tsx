@@ -1,6 +1,6 @@
 import { useDraggable } from '@dnd-kit/core';
 import { Editor, type EditorOptions } from '@pierre/diffs/edit';
-import { EditProvider, File, Virtualizer } from '@pierre/diffs/react';
+import { EditProvider, File, useWorkerPool, Virtualizer } from '@pierre/diffs/react';
 import { projectDisplayName } from '@shared/projectName';
 import type { FilesDirEntry } from '@shared/types';
 import type { ProjectedMessage } from '@shared/types/agent';
@@ -15,7 +15,15 @@ import {
   Search,
   WrapText,
 } from 'lucide-react';
-import { type ReactElement, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  type ReactElement,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { ConfirmDialog } from '@/components/chat/ConfirmDialog';
 import { CODE_THEME, ensureHighlighter } from '@/components/chat/codeHighlighter';
 import {
@@ -55,6 +63,7 @@ import { FileTypeIcon } from './fileIcons';
 import { FileMarkdownPreview } from './filePreviewMarkdown';
 import { ancestorDirs, applyCompletedWrites } from './filesTreeRefresh';
 import {
+  fileHighlightCacheKey,
   fromPreviewKey,
   type RelMutation,
   remapRelForRename,
@@ -79,6 +88,7 @@ const FILE_OPTIONS_SCROLL = {
   disableFileHeader: true,
   overflow: 'scroll',
   preferredHighlighter: 'shiki-js',
+  useTokenTransformer: true,
 } as const;
 
 const FILE_OPTIONS_WRAP = {
@@ -86,7 +96,10 @@ const FILE_OPTIONS_WRAP = {
   disableFileHeader: true,
   overflow: 'wrap',
   preferredHighlighter: 'shiki-js',
+  useTokenTransformer: true,
 } as const;
+
+const VIRTUALIZER_STYLE = { height: '100%', overflow: 'auto' } as const;
 
 const WORD_WRAP_KEY = 'enso:files:word-wrap';
 
@@ -173,7 +186,10 @@ export function FilesView({ conversationId, projectId }: FilesViewProps) {
       ),
     [conversationId, req]
   );
-  const [ready, setReady] = useState(false);
+  const workerPool = useWorkerPool();
+  const workerWorking = Boolean(workerPool?.isWorkingPool());
+  const [highlighterReady, setHighlighterReady] = useState(false);
+  const ready = workerWorking || highlighterReady;
   const [openDocs, setOpenDocs] = useState<OpenDoc[]>([]);
   const [activeRel, setActiveRel] = useState<string | null>(null);
   const [treeGen, setTreeGen] = useState(0);
@@ -224,7 +240,7 @@ export function FilesView({ conversationId, projectId }: FilesViewProps) {
   useEffect(() => {
     let alive = true;
     ensureHighlighter().then(() => {
-      if (alive) setReady(true);
+      if (alive) setHighlighterReady(true);
     });
     return () => {
       alive = false;
@@ -349,6 +365,9 @@ export function FilesView({ conversationId, projectId }: FilesViewProps) {
           void window.electronAPI.workspaceFiles.watchStop({ ...req, rel: doc.rel });
         }
       }
+      if (attachedEditorRef.current && shouldClose(attachedEditorRef.current.rel)) {
+        attachedEditorRef.current = null;
+      }
       setOpenDocs(nextDocs);
       setActiveRel((current) => {
         if (current && nextDocs.some((doc) => doc.rel === current)) return current;
@@ -420,8 +439,7 @@ export function FilesView({ conversationId, projectId }: FilesViewProps) {
   const editWriteKey = useSessionsStore((s) =>
     completedEditWriteFingerprint(s.conversations[conversationId]?.messages ?? EMPTY_MESSAGES)
   );
-  // 已完成的 edit/write 路径按次序折成字符串 key（不去重，同文件再改一次 key 也变）
-  const editedRelsKey = useMemo(() => {
+  const completedTimeline = useMemo(() => {
     void editWriteKey;
     const conversation = useSessionsStore.getState().conversations[conversationId];
     return buildTimeline(
@@ -429,14 +447,20 @@ export function FilesView({ conversationId, projectId }: FilesViewProps) {
       running,
       conversation?.customEntries ?? [],
       root
-    )
-      .flatMap((item) => {
-        if (item.kind !== 'tool' || item.state !== 'ok') return [];
-        if (item.name !== 'edit' && item.name !== 'write') return [];
-        return item.summary ? [item.summary] : [];
-      })
-      .join('\n');
+    );
   }, [conversationId, editWriteKey, root, running]);
+  // 已完成的 edit/write 路径按次序折成字符串 key（不去重，同文件再改一次 key 也变）
+  const editedRelsKey = useMemo(
+    () =>
+      completedTimeline
+        .flatMap((item) => {
+          if (item.kind !== 'tool' || item.state !== 'ok') return [];
+          if (item.name !== 'edit' && item.name !== 'write') return [];
+          return item.summary ? [item.summary] : [];
+        })
+        .join('\n'),
+    [completedTimeline]
+  );
   useEffect(() => {
     let alive = true;
     const rels = new Set(editedRelsKey ? editedRelsKey.split('\n') : []);
@@ -505,7 +529,6 @@ export function FilesView({ conversationId, projectId }: FilesViewProps) {
   }, []);
 
   useEffect(() => {
-    void editWriteKey;
     const conversation = useSessionsStore.getState().conversations[conversationId];
     const epoch = historyBaseIndex;
     if (seenWritesSessionRef.current !== conversationId || seenWritesEpochRef.current !== epoch) {
@@ -513,14 +536,8 @@ export function FilesView({ conversationId, projectId }: FilesViewProps) {
       seenWritesEpochRef.current = epoch;
       seenWritesRef.current = null;
     }
-    const timeline = buildTimeline(
-      conversation?.messages ?? EMPTY_MESSAGES,
-      running,
-      conversation?.customEntries ?? [],
-      root
-    );
     const { refreshRels, nextSeen } = applyCompletedWrites(
-      timeline,
+      completedTimeline,
       seenWritesRef.current,
       hasAuthoritativeMessages(conversation?.messages ?? [])
     );
@@ -528,7 +545,7 @@ export function FilesView({ conversationId, projectId }: FilesViewProps) {
     if (refreshRels.length === 0) return;
     expandDirs(refreshRels.flatMap(ancestorDirs));
     bumpTree();
-  }, [bumpTree, conversationId, editWriteKey, expandDirs, historyBaseIndex, root, running]);
+  }, [bumpTree, completedTimeline, conversationId, expandDirs, historyBaseIndex]);
 
   const toggleDir = useCallback((rel: string) => {
     setExpandedDirs((set) => {
@@ -731,6 +748,75 @@ export function FilesView({ conversationId, projectId }: FilesViewProps) {
   const htmlTitle =
     active && !active.tooLarge && isHtmlRel(active.rel) ? extractHtmlTitle(active.draft) : null;
   const breadcrumbs = active ? fileBreadcrumbs(active.rel) : [];
+  const isSourceEditor = Boolean(
+    active &&
+      !active.designPreview &&
+      !active.tooLarge &&
+      !pluginViewer &&
+      !active.preview &&
+      !(active.viewMode === 'preview' && isMarkdownRel(active.rel))
+  );
+  const docKey =
+    active && isSourceEditor ? `${conversationId}\0${active.rel}:${active.version}` : null;
+  const activeFileRef = useRef<{
+    docKey: string;
+    file: {
+      name: string;
+      contents: string;
+      lang: ReturnType<typeof fileLanguage>;
+      cacheKey: string;
+    };
+  } | null>(null);
+  if (docKey && active) {
+    if (activeFileRef.current?.docKey !== docKey) {
+      const contents = active.draft;
+      activeFileRef.current = {
+        docKey,
+        file: {
+          name: fileName(active.rel),
+          contents,
+          lang: fileLanguage(active.rel),
+          cacheKey: fileHighlightCacheKey(conversationId, active.rel, active.version, contents),
+        },
+      };
+    }
+  } else {
+    activeFileRef.current = null;
+  }
+  const activeFile = activeFileRef.current?.file ?? null;
+  const [primedCacheKey, setPrimedCacheKey] = useState<string | null>(null);
+  const isCachedInPool = Boolean(
+    workerWorking && activeFile && workerPool?.getFileResultCache(activeFile)
+  );
+  const editReady = Boolean(
+    activeFile && (!workerWorking || isCachedInPool || primedCacheKey === activeFile.cacheKey)
+  );
+  useEffect(() => {
+    if (!workerWorking || !workerPool || !activeFile || isCachedInPool) return;
+    let alive = true;
+    const key = activeFile.cacheKey;
+    void workerPool.primeFileHighlightCache(activeFile).then(
+      () => {
+        if (alive) setPrimedCacheKey(key);
+      },
+      () => {
+        if (alive) setPrimedCacheKey(key);
+      }
+    );
+    return () => {
+      alive = false;
+    };
+  }, [activeFile, isCachedInPool, workerPool, workerWorking]);
+  const virtualizerContainerRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (!active || !isSourceEditor || editReady) return;
+    const pending = pendingLineRef.current;
+    if (!pending || pending.rel !== active.rel) return;
+    const scroller = virtualizerContainerRef.current?.firstElementChild as HTMLElement | null;
+    if (scroller) {
+      scroller.scrollTop = Math.max(0, (pending.line - 1) * 20 - 120);
+    }
+  }, [active, editReady, isSourceEditor]);
 
   const toggleWordWrap = useCallback(() => {
     setWordWrap((prev) => {
@@ -773,7 +859,7 @@ export function FilesView({ conversationId, projectId }: FilesViewProps) {
         button.addEventListener('mousedown', (event) => event.preventDefault());
         button.addEventListener('click', () => {
           const text = ctx.getSelectionText().trim();
-          const rel = activeRel;
+          const rel = activeRelRef.current;
           if (!text || !rel) {
             ctx.close();
             return;
@@ -794,7 +880,7 @@ export function FilesView({ conversationId, projectId }: FilesViewProps) {
         return button;
       },
       onChange(file) {
-        const rel = activeRel;
+        const rel = activeRelRef.current;
         if (!rel) return;
         const next = file.contents;
         setOpenDocs((docs) =>
@@ -804,15 +890,16 @@ export function FilesView({ conversationId, projectId }: FilesViewProps) {
         );
       },
       onAttach(editor) {
-        if (!activeRel) return;
-        attachedEditorRef.current = { rel: activeRel, editor };
+        const rel = activeRelRef.current;
+        if (!rel) return;
+        attachedEditorRef.current = { rel, editor };
         const pending = pendingLineRef.current;
-        if (pending?.rel !== activeRel) return;
+        if (pending?.rel !== rel) return;
         pendingLineRef.current = null;
         editor.focus({ lineNumber: pending.line });
       },
     }),
-    [activeRel, t]
+    [t]
   );
 
   const commitRename = useCallback(
@@ -1016,23 +1103,33 @@ export function FilesView({ conversationId, projectId }: FilesViewProps) {
           {openDocs.length > 0 && (
             <div
               ref={tabStripRef}
+              role="tablist"
               className="flex h-[calc(36rem/14)] shrink-0 items-stretch overflow-x-auto border-b border-line"
             >
               {openDocs.map((doc) => {
                 const renamingHere =
                   renaming?.rel === doc.rel && renaming.at === 'tab' && !doc.preview;
                 const tab = (
-                  <button
-                    type="button"
+                  <div
+                    role="tab"
+                    tabIndex={0}
+                    aria-selected={doc.rel === activeRel}
                     data-file-tab={doc.rel}
                     className={cn(
-                      'flex items-center gap-1.5 border-r border-line px-3 text-[calc(12rem/14)]',
+                      'flex cursor-pointer items-center gap-1.5 border-r border-line px-3 text-[calc(12rem/14)] select-none',
                       doc.rel === activeRel
                         ? 'bg-selection font-medium text-selection-foreground'
                         : 'text-muted-foreground hover:bg-accent/50'
                     )}
                     onClick={() => {
                       if (!renamingHere) setActiveRel(doc.rel);
+                    }}
+                    onKeyDown={(event) => {
+                      if (renamingHere) return;
+                      if (event.key === 'Enter' || event.key === ' ') {
+                        event.preventDefault();
+                        setActiveRel(doc.rel);
+                      }
                     }}
                     onDoubleClick={(event) => {
                       if (doc.preview) return;
@@ -1073,7 +1170,7 @@ export function FilesView({ conversationId, projectId }: FilesViewProps) {
                     >
                       ×
                     </button>
-                  </button>
+                  </div>
                 );
                 return (
                   <ContextMenu key={doc.rel}>
@@ -1404,20 +1501,19 @@ export function FilesView({ conversationId, projectId }: FilesViewProps) {
                 />
               </div>
             ) : (
-              <Virtualizer style={{ height: '100%', overflow: 'auto' }}>
-                <File
-                  key={`${active.rel}:${active.version}`}
-                  file={{
-                    name: fileName(active.rel),
-                    contents: active.draft,
-                    lang: fileLanguage(active.rel),
-                  }}
-                  disableWorkerPool
-                  edit
-                  editorOptions={editOptions}
-                  options={fileOptions}
-                />
-              </Virtualizer>
+              <div ref={virtualizerContainerRef} className="h-full min-h-0">
+                <Virtualizer style={VIRTUALIZER_STYLE}>
+                  {activeFile && (
+                    <File
+                      key={`${active.rel}:${active.version}`}
+                      file={activeFile}
+                      edit={editReady}
+                      editorOptions={editOptions}
+                      options={fileOptions}
+                    />
+                  )}
+                </Virtualizer>
+              </div>
             )}
           </div>
         </div>

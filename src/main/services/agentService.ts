@@ -203,6 +203,16 @@ function projectedActivity(message: unknown): AgentRunActivity | undefined {
 }
 
 const NOTIFY_TEXT_LIMIT = 1_500;
+/** 轻微超出时不硬切，避免恰好裁掉末尾几十字结论 */
+const NOTIFY_SOFT_OVERFLOW = 150;
+
+function truncateNoticeBody(body: string): string {
+  if (body.length <= NOTIFY_TEXT_LIMIT + NOTIFY_SOFT_OVERFLOW) return body;
+  const searchFloor = Math.max(0, NOTIFY_TEXT_LIMIT - 120);
+  const newlineIndex = body.lastIndexOf('\n', NOTIFY_TEXT_LIMIT);
+  const cutLen = newlineIndex >= searchFloor ? newlineIndex : NOTIFY_TEXT_LIMIT;
+  return `${body.slice(0, cutLen)}\n[…the subagent's report was cut from ${body.length} to its first ${cutLen} characters]`;
+}
 /** 等待行预览只要结论所在的末尾 */
 const PROGRESS_TEXT_TAIL = 160;
 /** 用户在子会话里中止了这一轮：Run 结束但不算交付，通知里说明原因 */
@@ -911,10 +921,7 @@ export class AgentService implements AgentServiceContract {
     const durationMs = (run.finishedAt ?? this.now()) - (run.startedAt ?? run.createdAt);
     const body = run.status === 'succeeded' ? run.text?.trim() : run.error;
     // 截断要可感知：模型得知道被裁了多少，才会去 report 拿全文
-    const excerpt =
-      body && body.length > NOTIFY_TEXT_LIMIT
-        ? `${body.slice(0, NOTIFY_TEXT_LIMIT)}\n[…the subagent's report was cut from ${body.length} to its first ${NOTIFY_TEXT_LIMIT} characters]`
-        : body;
+    const excerpt = body ? truncateNoticeBody(body) : body;
     let tokens = 0;
     for (const usage of run.usageByMessage.values()) {
       tokens += usage.input + usage.output + usage.cache;

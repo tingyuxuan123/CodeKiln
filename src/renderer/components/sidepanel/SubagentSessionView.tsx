@@ -3,11 +3,13 @@ import { useEffect, useMemo, useRef } from 'react';
 import { ChatHostContext } from '@/components/chat/chatHost';
 import { MarkdownLinkContext } from '@/components/chat/Markdown';
 import { MessageTimeline } from '@/components/chat/MessageTimeline';
+import { agentCardTitle } from '@/components/chat/taskDock';
 import { Button } from '@/components/ui/button';
 import { useSubagentDirectory } from '@/hooks/useSubagentDirectory';
 import { useI18n } from '@/i18n';
 import { resolveSidePanelDockConversationId } from '@/lib/sidePanelDockId';
 import { resolveSubagentTarget, selectSubagentDirectory } from '@/lib/subagentTargets';
+import { cn } from '@/lib/utils';
 import { type Conversation, useSessionsStore } from '@/stores/sessions';
 import {
   buildTimeline,
@@ -179,25 +181,52 @@ export function SubagentSessionView({
       : entry?.ended
         ? t('Ended')
         : statusText;
+  const cleanTitle = entry?.title ? agentCardTitle(entry.title) : '';
+  const readonlyNotice = `${t('Process observation only. Messages cannot be sent here.')} ${t('Closing this view does not stop the agent.')}`;
+  const activeRun =
+    status === 'running' ||
+    status === 'starting' ||
+    status === 'queued' ||
+    status === 'validating' ||
+    status === 'awaiting_input';
+  const dotClass = activeRun
+    ? 'bg-warning animate-pulse'
+    : status === 'failed'
+      ? 'bg-destructive'
+      : entry?.mode === 'coworker' && !entry?.closed
+        ? 'bg-info'
+        : status === 'succeeded' || status === 'ended'
+          ? 'bg-success'
+          : 'bg-muted-foreground';
 
   return (
     <ChatHostContext.Provider value={host}>
       <MarkdownLinkContext.Provider value={linkContext}>
         <div className="flex h-full min-h-0 flex-col bg-background">
-          <div className="flex shrink-0 flex-wrap items-center gap-2 border-b px-3 py-2">
+          <div className="flex shrink-0 items-center gap-2 border-b border-border/60 px-3 py-2">
             <div className="min-w-0 flex-1">
-              <p className="truncate text-sm font-medium" title={entry?.title}>
-                {entry?.title}
-              </p>
-              <p className="truncate text-[calc(11rem/14)] text-muted-foreground">
-                {t('Read-only')} · {lifecycleText}
+              <div className="flex min-w-0 items-center gap-1.5">
+                <span className={cn('size-2 shrink-0 rounded-full', dotClass)} aria-hidden="true" />
+                <p
+                  className="truncate text-[calc(13rem/14)] font-medium text-foreground"
+                  title={entry?.title}
+                >
+                  {cleanTitle}
+                </p>
+                <span
+                  title={readonlyNotice}
+                  className="shrink-0 rounded-full bg-control/60 px-1.5 py-0.5 text-[calc(10rem/14)] text-muted-foreground"
+                >
+                  {t('Read-only')}
+                </span>
+              </div>
+              <p className="mt-0.5 truncate pl-3.5 text-[calc(11rem/14)] text-muted-foreground">
+                {lifecycleText}
+                {entry?.ended && status !== 'ended'
+                  ? ` · ${t('Last run: {{status}}', { status: statusText })}`
+                  : ''}
                 {entry?.modelId ? ` · ${entry.modelId}` : ''}
               </p>
-              {entry?.ended && status !== 'ended' && (
-                <p className="text-[calc(11rem/14)] text-muted-foreground">
-                  {t('Last run: {{status}}', { status: statusText })}
-                </p>
-              )}
             </div>
             {entry?.canOpenConversation && (
               <Button
@@ -233,10 +262,6 @@ export function SubagentSessionView({
               <RefreshCw className="h-3.5 w-3.5" />
             </Button>
           </div>
-          <p className="shrink-0 border-b px-3 py-2 text-[calc(11rem/14)] text-muted-foreground">
-            {t('Process observation only. Messages cannot be sent here.')}{' '}
-            {t('Closing this view does not stop the agent.')}
-          </p>
           {historyError && (
             <div
               role="alert"

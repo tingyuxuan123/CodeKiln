@@ -1011,6 +1011,52 @@ describe('AgentService wait bounds and completion notify', () => {
     expect(text).not.toContain('x'.repeat(1501));
   });
 
+  it('轻微超出 1500 字（1548 字）时不硬切，多行长报告在换行边界截断', async () => {
+    const notify = vi.fn();
+    const { service, children } = setup({ notify });
+    const first = await service.spawn(spawnRequest());
+    if (!first.ok) throw new Error(first.error);
+    const body1548 = `${'a'.repeat(1537)}**Result:**`;
+    expect(body1548.length).toBe(1548);
+    service.observe({
+      type: 'message-upsert',
+      identity: children[0],
+      seq: 1,
+      index: 1,
+      message: { role: 'assistant', content: [{ type: 'text', text: body1548 }] },
+    });
+    service.observe({
+      type: 'turn-completed',
+      identity: children[0],
+      seq: 2,
+      turnId: first.value.runId,
+    });
+    const text1 = notify.mock.calls[0][1] as string;
+    expect(text1).toContain(body1548);
+    expect(text1).not.toContain('cut from');
+
+    const second = await service.spawn(spawnRequest());
+    if (!second.ok) throw new Error(second.error);
+    const linePrefix = `${'m'.repeat(1460)}\n`;
+    const bodyMultiline = `${linePrefix}**Result:** ${'n'.repeat(1000)}`;
+    service.observe({
+      type: 'message-upsert',
+      identity: children[1],
+      seq: 1,
+      index: 1,
+      message: { role: 'assistant', content: [{ type: 'text', text: bodyMultiline }] },
+    });
+    service.observe({
+      type: 'turn-completed',
+      identity: children[1],
+      seq: 2,
+      turnId: second.value.runId,
+    });
+    const text2 = notify.mock.calls[1][1] as string;
+    expect(text2).toContain(`cut from ${bodyMultiline.length} to its first 1460 characters`);
+    expect(text2).not.toContain('**Result:**');
+  });
+
   it('完成通知附 usage：token 合计、工具调用数与耗时', async () => {
     const notify = vi.fn();
     let clock = 1_000;

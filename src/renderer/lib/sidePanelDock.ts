@@ -1,6 +1,7 @@
 import type { PluginAuthoringDraft } from '@shared/extensionPlugins/types';
 import { parseMarkdownHttpUrl } from '@shared/markdownLinks';
 import type { DockviewApi, DockviewPanelApi } from 'dockview-react';
+import { agentCardTitle } from '@/components/chat/taskDock';
 import { releaseTerminal } from '@/lib/terminalRegistry';
 import { useSessionsStore } from '@/stores/sessions';
 import { useSidePanelStore } from '@/stores/sidePanel';
@@ -718,7 +719,7 @@ function revealSubagentPanel(opts: SubagentReveal): void {
   api.addPanel({
     id,
     component: 'subagent-session',
-    title: opts.title ?? 'Agents',
+    title: opts.title ? agentCardTitle(opts.title) : 'Agents',
     params: opts,
   });
 }

@@ -26,6 +26,18 @@ const harness = vi.hoisted(() => ({
   navigate: vi.fn(),
   designEnabled: true,
   projectKind: 'local',
+  workerPool: null as null | {
+    isWorkingPool: () => boolean;
+    getFileResultCache: ReturnType<typeof vi.fn>;
+    primeFileHighlightCache: ReturnType<typeof vi.fn>;
+  },
+  fileRenders: [] as Array<{
+    file: { name: string; contents: string; cacheKey?: string };
+    disableWorkerPool?: boolean;
+    edit?: boolean;
+    editorOptions?: unknown;
+    options?: { useTokenTransformer?: boolean; overflow?: string };
+  }>,
   t: (key: string) => key,
   state: {
     workspaceRevisionByConversation: {},
@@ -84,22 +96,33 @@ vi.mock('@pierre/diffs/react', () => {
   return {
     EditProvider: Wrap,
     Virtualizer: Wrap,
+    useWorkerPool: () => harness.workerPool,
     File: ({
       file,
       options,
       editorOptions,
+      disableWorkerPool,
+      edit,
     }: {
-      file: { contents: string };
-      options?: { overflow?: string };
+      file: { name: string; contents: string; cacheKey?: string };
+      options?: { overflow?: string; useTokenTransformer?: boolean };
       editorOptions: { onAttach: (editor: unknown) => void };
+      disableWorkerPool?: boolean;
+      edit?: boolean;
     }) => {
+      harness.fileRenders.push({ file, disableWorkerPool, edit, editorOptions, options });
       const editor = useMemo(() => ({ focus: vi.fn() }), []);
       useEffect(() => {
+        if (!edit) return;
         harness.editors.push(editor);
         editorOptions.onAttach(editor);
-      }, [editor, editorOptions]);
+      }, [edit, editor, editorOptions]);
       return (
-        <pre data-viewer="source" data-overflow={options?.overflow}>
+        <pre
+          data-viewer="source"
+          data-overflow={options?.overflow}
+          data-edit={String(Boolean(edit))}
+        >
           {file.contents}
         </pre>
       );
@@ -159,9 +182,8 @@ vi.mock('@/components/ui/context-menu', () => {
   return {
     ContextMenu: Wrap,
     ContextMenuPopup: Wrap,
-    ContextMenuTrigger: ({ render }: { render: ReactElement<{ 'data-file-tab': string }> }) => (
-      <span data-file-tab={render.props['data-file-tab']} />
-    ),
+    ContextMenuTrigger: ({ render }: { render: ReactElement<{ 'data-file-tab': string }> }) =>
+      render,
     ContextMenuItem: ({ children, onClick }: ComponentProps<'button'>) => (
       <button type="button" role="menuitem" onClick={onClick}>
         {children}
@@ -222,6 +244,8 @@ beforeEach(() => {
   harness.opener = null;
   harness.pending = null;
   harness.editors = [];
+  harness.fileRenders = [];
+  harness.workerPool = null;
   harness.designEnabled = true;
   harness.projectKind = 'local';
   harness.read.mockReset().mockResolvedValue({ ok: true, content: '# README\ncontent' });
@@ -425,5 +449,54 @@ describe('FilesView 文件链接预览', () => {
     await act(async () => harness.opener?.('site/index.html'));
     expect(container.querySelector('button[aria-label="Preview"]')).toBeNull();
     expect(container.querySelector('button[aria-label="Open in External Browser"]')).toBeNull();
+  });
+
+  it('启用 WorkerPool 高亮、传入稳定 cacheKey、先挂只读后接编辑并保持 editorOptions 稳定（无嵌套 button）', async () => {
+    let resolvePrime!: () => void;
+    const primePromise = new Promise<void>((resolve) => {
+      resolvePrime = resolve;
+    });
+    const cache = new Map<string, unknown>();
+    harness.workerPool = {
+      isWorkingPool: () => true,
+      getFileResultCache: vi.fn((file: { cacheKey?: string }) =>
+        file.cacheKey ? cache.get(file.cacheKey) : undefined
+      ),
+      primeFileHighlightCache: vi.fn((file: { cacheKey?: string }) => {
+        if (file.cacheKey) cache.set(file.cacheKey, { ok: true });
+        return primePromise;
+      }),
+    };
+    await mount();
+    await open(2849);
+
+    const firstRender = harness.fileRenders.at(-1);
+    expect(firstRender?.disableWorkerPool).toBeUndefined();
+    expect(firstRender?.options?.useTokenTransformer).toBe(true);
+    expect(firstRender?.file.cacheKey).toBeTruthy();
+    expect(firstRender?.edit).toBe(false);
+    expect(harness.workerPool.primeFileHighlightCache).toHaveBeenCalledTimes(1);
+    expect(harness.editors).toHaveLength(0);
+
+    await act(async () => {
+      resolvePrime();
+      await primePromise;
+    });
+    expect(harness.fileRenders.at(-1)?.edit).toBe(true);
+    expect(harness.editors.at(-1)?.focus).toHaveBeenCalledWith({ lineNumber: 2849 });
+
+    // 关闭后再重新打开同一文件：命中缓存，首帧直接 edit=true，不再重新 prime
+    const editorOptionsBefore = harness.fileRenders.at(-1)?.editorOptions;
+    const closeBtn = container.querySelector('[data-file-tab="README.md"] button');
+    expect(closeBtn).not.toBeNull();
+    expect(container.querySelectorAll('button button, [role="tab"] button button')).toHaveLength(0);
+    expect(container.querySelectorAll('button [role="tab"], button button')).toHaveLength(0);
+    await act(async () => (closeBtn as HTMLButtonElement).click());
+
+    await open();
+    const reopenedRender = harness.fileRenders.at(-1);
+    expect(reopenedRender?.edit).toBe(true);
+    expect(reopenedRender?.editorOptions).toBe(editorOptionsBefore);
+    expect(harness.workerPool.primeFileHighlightCache).toHaveBeenCalledTimes(1);
   });
 });

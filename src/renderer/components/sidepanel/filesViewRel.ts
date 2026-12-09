@@ -72,3 +72,22 @@ export function wasPathInvalidated(
 ): boolean {
   return mutations.some((m) => m.epoch > sinceEpoch && shouldCloseForDelete(rel, m.rel));
 }
+
+function fnv1aHex(text: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < text.length; i += 1) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(16);
+}
+
+/** 生成 WorkerPool 缓存键：同会话、同路径、同内容即可跨标签切换/关开复用高亮 AST */
+export function fileHighlightCacheKey(
+  conversationId: string,
+  rel: string,
+  version: number,
+  contents: string
+): string {
+  return `${conversationId}:${rel}:${version}:${contents.length}:${fnv1aHex(contents)}`;
+}

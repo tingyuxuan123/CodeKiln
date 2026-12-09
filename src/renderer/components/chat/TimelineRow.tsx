@@ -12,6 +12,7 @@ import type {
 } from '@shared/types/agent';
 import {
   ArrowDownToLine,
+  ArrowUpRight,
   Bot,
   BoxSelect,
   Check,
@@ -73,7 +74,8 @@ import { useSubagentProcess } from '@/hooks/useSubagentProcess';
 import { type TFunction, useI18n } from '@/i18n';
 import { diffCacheKey } from '@/lib/diffCacheKey';
 import { parseMcpToolName } from '@/lib/mcpToolName';
-import { addSidePanelChanges } from '@/lib/sidePanelDock';
+import { addSidePanelChanges, addSidePanelSubagent } from '@/lib/sidePanelDock';
+import { resolveSubagentTarget } from '@/lib/subagentTargets';
 import { stripAnsi } from '@/lib/terminalText';
 import { SUBAGENT_OP_LABEL_KEYS, TOOL_LABEL_KEYS, toolLabel } from '@/lib/toolLabels';
 import { cn } from '@/lib/utils';
@@ -106,7 +108,11 @@ import { useSubagentRunsStore } from '@/stores/subagentRuns';
 import { AnimatedCollapse } from './AnimatedCollapse';
 import { ApprovalReviewBar } from './ApprovalReviewBar';
 import { AskUserResult } from './AskUserResult';
-import { parseAgentNotification, type SubagentNotice } from './agentNotification';
+import {
+  parseAgentNotification,
+  type SubagentNotice,
+  type SubagentNoticeStatus,
+} from './agentNotification';
 import { BrowserActivityHead, BrowserActivityRow } from './BrowserActivityRow';
 import { backgroundNotificationDisplay } from './backgroundNotification';
 import { CodeBlock } from './CodeBlock';
@@ -141,6 +147,7 @@ import { ToolNotices } from './ToolNotices';
 import { ToolSummaryRow } from './ToolSummaryRow';
 import { TurnFilesFooter } from './TurnFilesCard';
 import { TurnWaterfallDetails } from './TurnWaterfallDetails';
+import { agentCardTitle } from './taskDock';
 import { toolLineDelta } from './toolLineDelta';
 import { shouldCollapseUserQuery, USER_QUERY_MAX_HEIGHT } from './userQueryCollapse';
 import { ZoomableImage } from './ZoomableImage';
@@ -635,24 +642,159 @@ function CollapsibleUserText({ text, children }: { text: string; children: React
   );
 }
 
-/** 子代理报告沿用正文 Markdown；内部调用提示不占报告区，用量另列底栏。 */
-function SubagentNotification({ notices }: { notices: SubagentNotice[] }) {
+const SUBAGENT_NOTICE_STATUS: Record<
+  SubagentNoticeStatus,
+  { key: string; dot: string; textClass: string }
+> = {
+  succeeded: { key: 'Succeeded', dot: 'bg-success', textClass: 'text-success' },
+  failed: { key: 'Failed', dot: 'bg-destructive', textClass: 'text-destructive' },
+  cancelled: { key: 'Cancelled', dot: 'bg-muted-foreground', textClass: 'text-muted-foreground' },
+  interrupted: {
+    key: 'Interrupted',
+    dot: 'bg-muted-foreground',
+    textClass: 'text-muted-foreground',
+  },
+};
+
+function RoleDirectiveBlock({ text }: { text: string }) {
   const { t } = useI18n();
+  const [open, setOpen] = useState(false);
+  const compact = text.length <= 120 && !text.includes('\n');
+  if (compact) {
+    return (
+      <div className="mb-2 rounded-md bg-background/60 px-2.5 py-1.5 text-[calc(11rem/14)] text-muted-foreground">
+        <span className="font-semibold">{t('Role')}</span> · {text}
+      </div>
+    );
+  }
+  const preview =
+    text
+      .split('\n')
+      .map((line) => line.trim())
+      .find(Boolean) ?? '';
   return (
-    <div className="w-full min-w-0 space-y-2">
-      {notices.map((notice) => (
-        <div
-          key={notice.header}
-          data-subagent-report
-          className="min-w-0 rounded-lg border border-dashed border-border/60 px-3 py-2"
-        >
-          <div className="mb-2 flex items-start gap-2 text-[calc(11rem/14)] text-muted-foreground">
-            <Bot className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-            <span className="min-w-0 break-words">{notice.header}</span>
-          </div>
+    <div
+      data-role-directive=""
+      className="mb-2 rounded-[8px] border border-border/50 bg-background/65 px-2.5 py-1.5 text-[calc(11rem/14)] text-muted-foreground"
+    >
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((value) => !value)}
+        className="flex w-full min-w-0 items-center gap-1.5 text-left transition-colors hover:text-foreground"
+      >
+        <ChevronRight
+          aria-hidden="true"
+          className={cn('size-3 shrink-0 transition-transform', open && 'rotate-90')}
+        />
+        <span className="shrink-0 font-medium text-foreground/85">{t('Role instructions')}</span>
+        {preview && <span className="min-w-0 flex-1 truncate opacity-75">{preview}</span>}
+        <span className="shrink-0 text-[calc(10rem/14)] tabular-nums opacity-70">
+          {t('{{count}} chars', { count: text.length })}
+        </span>
+      </button>
+      {open && (
+        <div className="scroll-stable mt-1.5 max-h-60 overflow-auto border-t border-border/40 pt-1.5 leading-relaxed whitespace-pre-wrap text-muted-foreground">
+          {text}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function SubagentNotificationCard({ notice }: { notice: SubagentNotice }) {
+  const { t } = useI18n();
+  const hostSessionId = useChatHost()?.sessionId;
+  const [collapsed, setCollapsed] = useState(false);
+  const canOpen = useSessionsStore((state) =>
+    hostSessionId
+      ? Boolean(resolveSubagentTarget(state.conversations, hostSessionId, notice.agentId))
+      : false
+  );
+  const openProcess = () => {
+    if (!hostSessionId) return;
+    const target = resolveSubagentTarget(
+      useSessionsStore.getState().conversations,
+      hostSessionId,
+      notice.agentId
+    );
+    if (target) addSidePanelSubagent(target);
+  };
+  const meta = SUBAGENT_NOTICE_STATUS[notice.status];
+  const cleanTitle = agentCardTitle(notice.title);
+  const toggleLabel = collapsed ? t('Expand') : t('Collapse');
+
+  return (
+    <div
+      data-subagent-report
+      className={cn(
+        'min-w-0 overflow-hidden rounded-[10px] border border-border/50 bg-muted/35',
+        notice.status === 'failed' && 'border-destructive/25 bg-destructive/[0.06]'
+      )}
+    >
+      <div className="flex min-w-0 items-center gap-2 border-b border-border/40 px-3.5 py-2 text-[calc(12rem/14)]">
+        <span className={cn('size-2 shrink-0 rounded-full', meta.dot)} aria-hidden="true" />
+        <span className="min-w-0 truncate font-medium text-foreground" title={notice.header}>
+          {cleanTitle}
+        </span>
+        <span className={cn('shrink-0 text-[calc(11rem/14)] font-medium', meta.textClass)}>
+          {t(meta.key)}
+        </span>
+        <div className="ml-auto flex shrink-0 items-center gap-1">
+          {notice.report && <CopyButton text={notice.report} />}
+          {canOpen && (
+            <button
+              type="button"
+              data-subagent-open={notice.agentId}
+              onClick={openProcess}
+              className="inline-flex items-center gap-1 rounded-[5px] px-1.5 py-0.5 text-[calc(11rem/14)] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+            >
+              <span>{t('View process')}</span>
+              <ArrowUpRight className="size-3" aria-hidden="true" />
+            </button>
+          )}
+          <button
+            type="button"
+            aria-expanded={!collapsed}
+            aria-label={toggleLabel}
+            title={toggleLabel}
+            onClick={() => setCollapsed((value) => !value)}
+            className="flex size-5 items-center justify-center rounded-[4px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+          >
+            <ChevronDown
+              className={cn('size-3.5 transition-transform', collapsed && '-rotate-90')}
+            />
+          </button>
+        </div>
+      </div>
+      {!collapsed && (
+        <div className="px-3.5 py-2.5">
           {notice.report && (
             <div className="min-w-0 text-sm text-foreground">
               <Markdown text={notice.report} />
+            </div>
+          )}
+          {notice.truncated && (
+            <div
+              data-subagent-truncated=""
+              className="mt-2.5 flex flex-wrap items-center gap-2 rounded-[6px] bg-background/60 px-2.5 py-1.5 text-[calc(11rem/14)] text-muted-foreground"
+            >
+              <span>
+                {t('Showing first {{shown}} of {{total}} chars', {
+                  shown: notice.truncated.shown,
+                  total: notice.truncated.total,
+                })}
+              </span>
+              {canOpen && (
+                <button
+                  type="button"
+                  onClick={openProcess}
+                  className="ml-auto inline-flex items-center gap-1 font-medium text-foreground hover:underline"
+                >
+                  <span>{t('View full report')}</span>
+                  <ArrowUpRight className="size-3" aria-hidden="true" />
+                </button>
+              )}
             </div>
           )}
           <div
@@ -666,6 +808,17 @@ function SubagentNotification({ notices }: { notices: SubagentNotice[] }) {
             </span>
           </div>
         </div>
+      )}
+    </div>
+  );
+}
+
+/** 子代理报告沿用正文 Markdown；内部调用提示不占报告区，用量另列底栏。 */
+function SubagentNotification({ notices }: { notices: SubagentNotice[] }) {
+  return (
+    <div className="w-full min-w-0 space-y-2">
+      {notices.map((notice) => (
+        <SubagentNotificationCard key={notice.header} notice={notice} />
       ))}
     </div>
   );
@@ -811,13 +964,11 @@ function UserText({
           {t('From main agent')}
         </p>
       )}
-      {role?.[1] && !isBtwIsolationPrompt(role[1]) && (
-        <div className="mb-2 rounded-md bg-background/60 px-2.5 py-1.5 text-[calc(11rem/14)] text-muted-foreground">
-          <span className="font-semibold">{t('Role')}</span> · {role[1]}
-        </div>
-      )}
+      {role?.[1] && !isBtwIsolationPrompt(role[1]) && <RoleDirectiveBlock text={role[1]} />}
       {fromMain ? (
-        <Markdown text={body} searchQuery={searchQuery} activeNth={activeNth} />
+        <CollapsibleUserText text={body}>
+          <Markdown text={body} searchQuery={searchQuery} activeNth={activeNth} />
+        </CollapsibleUserText>
       ) : (
         <CollapsibleUserText text={body}>
           <UserBody>
