@@ -1,28 +1,32 @@
-version: 0.3.22
+version: 0.3.23
 files:
-  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.22/CodeKiln-0.3.22-arm64-mac.zip
-    sha512: V2EEXLVCmo6MqSKU9cUeORTatEBMTCghn9C9odl5o3Usb9jyYOJtwdf63csUzI5k7VyhSZRvrZ/nm8vgHJSAKQ==
-    size: 188516606
-  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.22/CodeKiln-0.3.22-arm64.dmg
-    sha512: 7sJlFn0hXvX59dwYKzgjHPKfCpbn3yRLSVaKLanpRJ4Kbdp5JN4yHIlkxxF8wQpTBzMjwrgSO0cq3oWGm5XfLQ==
-    size: 182800586
-path: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.22/CodeKiln-0.3.22-arm64-mac.zip
-sha512: V2EEXLVCmo6MqSKU9cUeORTatEBMTCghn9C9odl5o3Usb9jyYOJtwdf63csUzI5k7VyhSZRvrZ/nm8vgHJSAKQ==
-releaseDate: 2026-12-09T06:43:52.934Z
-releaseName: CodeKiln 0.3.22 — 个人测试
+  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.23/CodeKiln-0.3.23-arm64-mac.zip
+    sha512: FaWMDW9tnzm9i8N+5RUraKaG4jQTkfzUcsJGk45OMEA/nY+bFr29OwGlMFqRV2XBCUnbum1Y7iKDXOJX4y6UYQ==
+    size: 188525385
+  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.23/CodeKiln-0.3.23-arm64.dmg
+    sha512: ffQHW5P9vsdtoWnCKQWUzlrAgAz3Kh1zR2RarKiIGvRq/YJnoRGGV0j0bh8SdQ1I48OZpCXlj6o2rboG5mZlFw==
+    size: 182817020
+path: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.23/CodeKiln-0.3.23-arm64-mac.zip
+sha512: FaWMDW9tnzm9i8N+5RUraKaG4jQTkfzUcsJGk45OMEA/nY+bFr29OwGlMFqRV2XBCUnbum1Y7iKDXOJX4y6UYQ==
+releaseDate: 2026-12-09T09:15:09.763Z
+releaseName: CodeKiln 0.3.23 — 个人测试
 releaseNotes: >
-  # CodeKiln 0.3.22
+  # CodeKiln 0.3.23
 
 
-  - 修复 Markdown 预览无法加载中文、空格等经过 URL 编码的相对图片路径。
+  - 文件面板可以用系统默认应用或本机已安装的浏览器、编辑器打开工作区文件；SSH 工作区、越界路径和可执行文件会被拒绝。
 
-  - 文件面板可直接预览本地 HTML，文件标签支持在访达中定位。
+  - 任务栏改为分段进度环，显示当前待办步骤、筛选数量和子代理活动，已完成的待办提示可以关闭。
 
-  - 源码新增面向开发者的 CodeKiln MCP 测试任务调度适配器。
+  - 侧栏底部的归档入口补上名称与计数徽标。
+
+  - 子代理报告保留轻微超限的内容，长报告优先在换行处截断并给出提示；完成通知改为可折叠卡片，支持复制报告和在可定位会话中打开侧栏查看过程与完整报告。
+
+  - 长角色指令默认折叠，差异高亮启用令牌转换，减少长消息的阅读负担。
 
 
   ---
 
 
-  个人测试通道 0.3.22：仅供信任 EnsoCode Local Signing 证书的 Mac arm64
+  个人测试通道 0.3.23：仅供信任 EnsoCode Local Signing 证书的 Mac arm64
   使用。不是正式发布（latest），未公证。安装与重启由用户操作。
