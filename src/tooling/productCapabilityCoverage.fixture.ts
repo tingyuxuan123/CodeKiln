@@ -1,5 +1,5 @@
 import type { SettingsState } from '../renderer/stores/settings/types';
-import type { CapabilitySpec, JsonSchema } from '../shared/capabilities/types';
+import type { CapabilitySpec } from '../shared/capabilities/types';
 import type { ProductSurfaceId, ProductSurfaceInventoryItem } from '../shared/productSurfaces';
 import { BUILTIN_AGENT_TYPES, BUILTIN_TOOLS, type IPC_CHANNELS } from '../shared/types';
 

@@ -116,9 +116,17 @@ import {
 import { BrowserActivityHead, BrowserActivityRow } from './BrowserActivityRow';
 import { backgroundNotificationDisplay } from './backgroundNotification';
 import { CodeBlock } from './CodeBlock';
+import { ComposerCommandIcon } from './ComposerCommandIcon';
+import { commandLabel } from './ComposerCommandTray';
 import { ConfirmDialog } from './ConfirmDialog';
 import { CopyButton } from './CopyButton';
 import { ChatSessionContext, useChatHost } from './chatHost';
+import {
+  COMMAND_PROMPTS,
+  type ComposerCommandPrompt,
+  VETTA_CRAFT_SKILL_COMMAND,
+  VETTA_SKILL_COMMAND,
+} from './composerCommands';
 import { EditDiff } from './EditDiff';
 import { EnsoMark } from './EnsoMark';
 import { DiffCount } from './FlipMetricValue';
@@ -136,14 +144,6 @@ import { fileMentionBasename, splitInlineMentions, splitMentionRefs } from './me
 import { ReadFileView } from './ReadFileView';
 import { RtkToolStatsBar } from './RtkToolStatsBar';
 import { SlashChip, slashChipClass, splitSlashCommand } from './SlashChip';
-import { commandLabel } from './ComposerCommandTray';
-import { ComposerCommandIcon } from './ComposerCommandIcon';
-import {
-  COMMAND_PROMPTS,
-  type ComposerCommandPrompt,
-  VETTA_CRAFT_SKILL_COMMAND,
-  VETTA_SKILL_COMMAND,
-} from './composerCommands';
 import { ScriptOrchestrationIcon, type StepIconComponent, ThinkingSparkIcon } from './StepIcons';
 import { SubagentResult } from './SubagentResult';
 import { slashChain } from './slashChain';
@@ -420,7 +420,9 @@ function SkillTag({ name, content }: { name: string; content: string }) {
   const label = bubbleChipLabel(`/skill:${name}`, t);
   return (
     <Dialog>
-      <DialogTrigger className={cn(slashChipClass('skill', true), BUBBLE_CHIP_CLASS, 'hover:bg-info/20')}>
+      <DialogTrigger
+        className={cn(slashChipClass('skill', true), BUBBLE_CHIP_CLASS, 'hover:bg-info/20')}
+      >
         <Sparkles className="h-3 w-3" />
         {label}
       </DialogTrigger>

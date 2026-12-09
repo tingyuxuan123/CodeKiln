@@ -8,6 +8,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import type { OauthUsageWindow } from '@shared/types';
 import { startOauthCallbackServer } from './callbackServer';
+import type { ChatMessagePrompt, ChatToolCall, ImageData } from './devin/proto';
 import {
   CacheControlType,
   ChatMessagePromptSchema,
@@ -35,7 +36,6 @@ import {
   StopReason,
   toBinary,
 } from './devin/proto';
-import type { ChatMessagePrompt, ChatToolCall, ImageData } from './devin/proto';
 import {
   createEventStream,
   currentSystemPrompt,

@@ -780,7 +780,6 @@ export function Composer({
       editBlocked,
       focusKey,
       isolated,
-      t,
     ]
   );
 
@@ -1064,7 +1063,7 @@ export function Composer({
                 index === activeIndex && 'bg-foreground/10'
               )}
             >
-                <Slash strokeWidth={1.75} className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+              <Slash strokeWidth={1.75} className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
               <span className="shrink-0 font-mono font-medium">
                 {skillQuery !== null ? `$${item.name.slice('/skill:'.length)}` : item.name}
               </span>
@@ -1081,7 +1080,7 @@ export function Composer({
         data-slot="composer"
         data-composer-appearance={appearance}
         className={cn(
-            'rounded-[14px] border border-border bg-card shadow-xs transition-[border-color,box-shadow] duration-[var(--duration-fast)] ease-[var(--ease-smooth-out)] hover:border-foreground/15 focus-within:border-brand/60 focus-within:shadow-sm',
+          'rounded-[14px] border border-border bg-card shadow-xs transition-[border-color,box-shadow] duration-[var(--duration-fast)] ease-[var(--ease-smooth-out)] hover:border-foreground/15 focus-within:border-brand/60 focus-within:shadow-sm',
           locked && 'border-line opacity-80',
           (dragging || dndOver) && 'border-brand/50 bg-brand/5',
           (agentRecipient || planMode) && 'border-brand/35 shadow-brand/5'
@@ -1164,7 +1163,8 @@ export function Composer({
             const promptKey = (Object.keys(COMMAND_PROMPTS) as ComposerCommandPrompt[]).find(
               (key) => COMMAND_PROMPTS[key].name === name
             );
-            const command: ComposerCommand = commands.find((item) => item.name === name) ??
+            const command: ComposerCommand =
+              commands.find((item) => item.name === name) ??
               (promptKey
                 ? { ...COMMAND_PROMPTS[promptKey], prompt: promptKey }
                 : { name, description: '' });
