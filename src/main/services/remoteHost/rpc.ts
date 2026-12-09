@@ -22,6 +22,7 @@ import {
   isPairHeadless,
   resumePairSessionHeadless,
 } from '../pairSessionHost';
+import type { SubagentModelPreset } from '../subagentModels';
 import { getPairCatalog, getRemoteWhitelist, remoteCatalogSnapshot } from './catalog';
 
 type Completion = void | Promise<void>;
@@ -33,6 +34,7 @@ export interface RemoteAgentBridge {
   respondApproval(sessionId: string, requestId: string, decision: ApprovalDecision): Completion;
   respondAsk(sessionId: string, requestId: string, answer: string): Completion;
   createSession(session: PairCreatedSession, assertOperate: () => void): Promise<void>;
+  listDispatchModels?(): Promise<SubagentModelPreset[]>;
   snapshot(sessionId: string): Promise<unknown>;
   history(sessionId: string, beforeIndex?: number): Promise<unknown>;
   /** Foreground store actions: correlated renderer ACK with timeout; never fire-and-forget. */
@@ -92,7 +94,9 @@ const QUEUE_METHODS = {
   'tasks.stop': 'task-stop',
   'subagents.stop': 'subagent-stop',
 } as const;
-const WRITE = new Set([
+const OPERATE = new Set([
+  // Strategy descriptions are deliberately not published to read-only devices.
+  'subagents.models',
   'sessions.create',
   'sessions.prompt',
   'sessions.steer',
@@ -316,15 +320,49 @@ async function image(p: Record<string, unknown>, requestId: string, ctx: RemoteR
   return { ...stream(ctx, Buffer.from(match[2], 'base64')), mimeType: match[1] };
 }
 
+async function dispatchModelPresets(ctx: RemoteRequestContext) {
+  requireOperate(ctx);
+  const fetchPresets = available(bridge?.listDispatchModels);
+  const presets = await fetchPresets();
+  requireOperate(ctx);
+  const { providers } = getRemoteWhitelist();
+  return presets.filter((preset) =>
+    providers.some(
+      (p) => p.id === preset.providerId && p.models.some((m) => m.id === preset.modelId)
+    )
+  );
+}
+
 async function create(p: Record<string, unknown>, ctx: RemoteRequestContext) {
-  keys(p, ['projectId', 'providerId', 'modelId', 'reasoningEnabled', 'thinkingLevel']);
+  const usesPreset = Object.hasOwn(p, 'modelPresetId');
+  keys(
+    p,
+    usesPreset
+      ? ['projectId', 'modelPresetId']
+      : ['projectId', 'providerId', 'modelId', 'reasoningEnabled', 'thinkingLevel']
+  );
   const projectId = id(p.projectId);
-  const selected = model(p.providerId, p.modelId);
+  const modelPresetId = usesPreset ? id(p.modelPresetId) : undefined;
+  const preset = modelPresetId
+    ? (await dispatchModelPresets(ctx)).find((entry) => entry.presetId === modelPresetId)
+    : undefined;
+  if (modelPresetId && !preset) invalid('Model preset not enabled');
+  const selected = model(preset?.providerId ?? p.providerId, preset?.modelId ?? p.modelId);
   if (!getRemoteWhitelist().projects.some((entry) => entry.id === projectId))
     invalid('Project not enabled');
   if (p.reasoningEnabled !== undefined && typeof p.reasoningEnabled !== 'boolean')
     invalid('Invalid reasoning flag');
-  const thinkingLevel = p.thinkingLevel === undefined ? undefined : thinking(p.thinkingLevel);
+  const reasoningEnabled = preset
+    ? preset.reasoning === 'on' ||
+      (preset.reasoning !== 'off' && preset.thinkingLevel !== undefined)
+    : (p.reasoningEnabled ?? false);
+  const thinkingLevel = preset
+    ? reasoningEnabled
+      ? preset.thinkingLevel
+      : undefined
+    : p.thinkingLevel === undefined
+      ? undefined
+      : thinking(p.thinkingLevel);
   requireOperate(ctx);
   const agent = available(bridge);
   const sessionId = randomUUID();
@@ -332,11 +370,11 @@ async function create(p: Record<string, unknown>, ctx: RemoteRequestContext) {
     sessionId,
     projectId,
     ...selected,
-    reasoningEnabled: p.reasoningEnabled ?? false,
+    reasoningEnabled,
     ...(thinkingLevel ? { thinkingLevel } : {}),
   };
   await agent.createSession(created, () => requireOperate(ctx));
-  return { accepted: true, ...created };
+  return { accepted: true, ...created, ...(modelPresetId ? { modelPresetId } : {}) };
 }
 async function config(p: Record<string, unknown>, ctx: RemoteRequestContext) {
   keys(p, ['sessionId', 'providerId', 'modelId', 'reasoningEnabled', 'thinkingLevel']);
@@ -460,6 +498,19 @@ async function execute(
     keys(p, []);
     return remoteCatalogSnapshot();
   }
+  if (method === 'subagents.models') {
+    keys(p, []);
+    const presets = await dispatchModelPresets(ctx);
+    return {
+      models: presets.map(({ presetId, name, description, reasoning, thinkingLevel }) => ({
+        presetId,
+        name: name.slice(0, 256),
+        ...(description ? { description: description.slice(0, 1200) } : {}),
+        ...(reasoning ? { reasoning } : {}),
+        ...(thinkingLevel ? { thinkingLevel } : {}),
+      })),
+    };
+  }
   if (method === 'sessions.create') return create(p, ctx);
   if (method === 'files.list' || method === 'files.read') return files(method, p, requestId, ctx);
   if (method === 'files.upload') return uploadFile(p, ctx);
@@ -543,9 +594,9 @@ export async function dispatchRemoteRequest(
     if (parsed.type !== 'req' || !v || !identifier(v.id, 200) || !identifier(v.method, 200))
       throw new RpcError('INVALID_REQUEST', 'Invalid RPC request');
     const method = v.method;
-    if (!READ.has(method) && !WRITE.has(method))
+    if (!READ.has(method) && !OPERATE.has(method))
       throw new RpcError('METHOD_NOT_FOUND', 'Unknown RPC method');
-    if (WRITE.has(method) && context.scope !== 'operate')
+    if (OPERATE.has(method) && context.scope !== 'operate')
       throw new RpcError('FORBIDDEN', 'Operate scope required');
     const params = record(v.params);
     if (!params) invalid();

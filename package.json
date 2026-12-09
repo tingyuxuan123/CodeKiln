@@ -32,6 +32,7 @@
     "plugin:validate": "node scripts/plugin-author.mjs validate",
     "plugin:pack": "node scripts/plugin-author.mjs pack",
     "plugin:testing": "node scripts/plugin-author.mjs testing",
+    "codekiln:mcp:build": "vite build --config src/integrations/codekiln-mcp/vite.config.ts",
     "typecheck": "tsc --noEmit",
     "lint": "biome check . && node scripts/lint/color-literals.mjs",
     "lint:fix": "biome check --write .",

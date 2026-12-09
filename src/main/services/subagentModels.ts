@@ -23,6 +23,8 @@ export interface SubagentModelRef {
   thinkingLevel?: ModelThinkingLevelOverride;
 }
 
+export type SubagentModelPreset = SubagentModelRef & { presetId: string };
+
 /**
  * 把设置页「允许子代理指定模型」列表解析成命名引用。
  * 过滤规则:条目需 `enabled !== false`;provider 需存在、启用且有凭证(API key 或订阅账号);
@@ -72,4 +74,30 @@ export function pickSubagentModelRefs(
     });
   }
   return refs;
+}
+
+/** 外部派发按设置行选预设，不能用 provider+model 合并用途或思考档不同的行。 */
+export function pickSubagentModelPresets(
+  entries: readonly SubagentModelEntry[],
+  providers: readonly ModelProvider[]
+): SubagentModelPreset[] {
+  const presets: SubagentModelPreset[] = [];
+  const seen = new Set<string>();
+  for (const entry of entries) {
+    const presetId = entry?.id;
+    if (
+      typeof presetId !== 'string' ||
+      !presetId ||
+      presetId.length > 200 ||
+      /[\s\p{Cc}]/u.test(presetId) ||
+      seen.has(presetId)
+    )
+      continue;
+    const [ref] = pickSubagentModelRefs([entry], providers);
+    if (ref) {
+      seen.add(presetId);
+      presets.push({ presetId, ...ref });
+    }
+  }
+  return presets;
 }

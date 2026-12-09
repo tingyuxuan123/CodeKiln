@@ -30,6 +30,19 @@ const req = (method: string, params: unknown = {}) => ({ type: 'req', id: 'r', m
 
 describe('remote RPC authorization and receipts', () => {
   const prompt = vi.fn();
+  const createSession = vi.fn(async () => {});
+  const dispatchPresets = [
+    {
+      presetId: 'review',
+      name: 'V/m',
+      providerId: 'v',
+      modelId: 'm',
+      description: '审查和测试',
+      reasoning: 'on' as const,
+      thinkingLevel: 'high' as const,
+    },
+  ];
+  const listDispatchModels = vi.fn(async () => dispatchPresets);
   const snapshot = vi.fn(async () => ({
     ok: true as const,
     source: 'tail' as const,
@@ -52,10 +65,71 @@ describe('remote RPC authorization and receipts', () => {
       abort: vi.fn(),
       respondApproval: vi.fn(),
       respondAsk: vi.fn(),
-      createSession: vi.fn(async () => {}),
+      createSession,
+      listDispatchModels,
       snapshot,
       history: vi.fn(async () => ({ ok: true as const, messages: [], baseIndex: 0 })),
     });
+  });
+
+  it('offers only a redacted dispatch model projection to operate devices', async () => {
+    const request = req('subagents.models');
+    expect(await dispatchRemoteRequest(request, context('read'))).toMatchObject({
+      ok: false,
+      error: { code: 'FORBIDDEN' },
+    });
+    expect(listDispatchModels).not.toHaveBeenCalled();
+    expect(await dispatchRemoteRequest(request, context())).toMatchObject({
+      ok: true,
+      result: {
+        models: [
+          {
+            presetId: 'review',
+            name: 'V/m',
+            description: '审查和测试',
+            reasoning: 'on',
+            thinkingLevel: 'high',
+          },
+        ],
+      },
+    });
+    const reply = await dispatchRemoteRequest(request, context());
+    expect(JSON.stringify(reply)).not.toMatch(/providerId|modelId|apiKey|baseUrl/);
+  });
+
+  it('resolves the preset on creation and rejects revoked or mixed raw-model parameters', async () => {
+    const create = req('sessions.create', { projectId: 'p', modelPresetId: 'review' });
+    expect(await dispatchRemoteRequest(create, context())).toMatchObject({
+      ok: true,
+      result: {
+        accepted: true,
+        modelPresetId: 'review',
+        reasoningEnabled: true,
+        thinkingLevel: 'high',
+      },
+    });
+    expect(createSession).toHaveBeenCalledWith(
+      expect.objectContaining({
+        projectId: 'p',
+        providerId: 'v',
+        modelId: 'm',
+        reasoningEnabled: true,
+        thinkingLevel: 'high',
+      }),
+      expect.any(Function)
+    );
+    listDispatchModels.mockResolvedValueOnce([]);
+    expect(await dispatchRemoteRequest(create, context())).toMatchObject({
+      ok: false,
+      error: { code: 'INVALID_PARAMS' },
+    });
+    expect(
+      await dispatchRemoteRequest(
+        req('sessions.create', { ...(create.params as object), thinkingLevel: 'low' }),
+        context()
+      )
+    ).toMatchObject({ ok: false });
+    expect(createSession).toHaveBeenCalledTimes(1);
   });
 
   it('rejects read-scope mutations before consuming uploads or invoking authority', async () => {

@@ -1,6 +1,6 @@
 import type { ModelProvider, SubagentModelEntry } from '@shared/types';
 import { describe, expect, it } from 'vitest';
-import { pickSubagentModelRefs } from './subagentModels';
+import { pickSubagentModelPresets, pickSubagentModelRefs } from './subagentModels';
 
 const provider = (overrides: Partial<ModelProvider>): ModelProvider => ({
   id: 'p1',
@@ -19,6 +19,37 @@ const entry = (overrides: Partial<SubagentModelEntry>): SubagentModelEntry => ({
   modelId: 'gpt-cheap',
   description: '便宜快,适合简单任务',
   ...overrides,
+});
+
+it('exports individually selectable configured rows for external dispatch, without changing child model deduplication', () => {
+  const entries = [
+    entry({ id: 'scout', description: '调研', reasoning: 'on', thinkingLevel: 'high' }),
+    entry({ id: 'designer', description: '界面', reasoning: 'on', thinkingLevel: 'low' }),
+    entry({ id: 'disabled', enabled: false }),
+    entry({ id: 'missing', modelId: 'missing' }),
+  ];
+  const providers = [provider({})];
+  expect(pickSubagentModelPresets(entries, providers)).toEqual([
+    {
+      presetId: 'scout',
+      name: 'OpenAI/gpt-cheap',
+      providerId: 'p1',
+      modelId: 'gpt-cheap',
+      description: '调研',
+      reasoning: 'on',
+      thinkingLevel: 'high',
+    },
+    {
+      presetId: 'designer',
+      name: 'OpenAI/gpt-cheap',
+      providerId: 'p1',
+      modelId: 'gpt-cheap',
+      description: '界面',
+      reasoning: 'on',
+      thinkingLevel: 'low',
+    },
+  ]);
+  expect(pickSubagentModelRefs(entries, providers)).toHaveLength(1);
 });
 
 describe('pickSubagentModelRefs', () => {

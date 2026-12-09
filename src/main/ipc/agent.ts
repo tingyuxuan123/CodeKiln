@@ -69,6 +69,7 @@ import {
   backgroundForegroundTool,
   compactSession,
   completeText,
+  configuredSubagentDispatchModels,
   dismissChildSession,
   dismissCoworkerSession,
   forgetParentToolProfile,
@@ -1188,6 +1189,8 @@ function wirePairAgentBridge(): void {
     return identity;
   };
   setRemoteAgentBridge({
+    listDispatchModels: async () =>
+      configuredSubagentDispatchModels(await readStoredOauthCredentialKeys()),
     prompt: (sessionId, text, images) => deliverRemotePrompt(identityOf(sessionId), text, images),
     steer: (sessionId, text, images) => {
       admitted(steerSession(identityOf(sessionId), text, images));

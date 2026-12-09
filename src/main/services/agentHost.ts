@@ -149,7 +149,7 @@ import {
 } from './pluginRuntime';
 import { killAndWaitExit } from './processExit';
 import { bundledRtkPath } from './rtkBinary';
-import { pickSubagentModelRefs } from './subagentModels';
+import { pickSubagentModelPresets, pickSubagentModelRefs } from './subagentModels';
 import { readStoredSystemPrompt } from './systemPromptStore';
 import { titleModelCandidates } from './titleSummary';
 import { workspaceCommandBlocked } from './workspaceCommandGate';
@@ -2122,15 +2122,20 @@ export function configuredAgentTypes(
   return [...builtins, ...customs];
 }
 
+function configuredSubagentModelEntries() {
+  const state = readSettingsState();
+  if (state?.subagentModelsEnabled !== true) return [];
+  return Array.isArray(state.subagentModels)
+    ? state.subagentModels.filter(isSubagentModelEntry)
+    : [];
+}
+
 /** 设置页「允许子代理指定模型」列表 → 解析凭证后随 spawn-parent 下发（开关关闭/不可用静默跳过） */
 function configuredSubagentModels(
   authenticatedAccountKeys: ReadonlySet<string>
 ): SubagentModelOption[] {
-  const state = readSettingsState();
-  if (state?.subagentModelsEnabled !== true) return [];
-  const entries = Array.isArray(state.subagentModels)
-    ? state.subagentModels.filter(isSubagentModelEntry)
-    : [];
+  const entries = configuredSubagentModelEntries();
+  if (!entries.length) return [];
   const options: SubagentModelOption[] = [];
   for (const ref of pickSubagentModelRefs(entries, providersFromSettings())) {
     const resolved = resolveModelSelection(ref.providerId, ref.modelId, authenticatedAccountKeys);
@@ -2148,6 +2153,16 @@ function configuredSubagentModels(
     }
   }
   return options;
+}
+
+/** 配对调度只读模型引用。即使解析出了可用凭证也绝不返回 worker 配置。 */
+export function configuredSubagentDispatchModels(authenticatedAccountKeys: ReadonlySet<string>) {
+  const entries = configuredSubagentModelEntries();
+  if (!entries.length) return [];
+  return pickSubagentModelPresets(entries, providersFromSettings()).filter(
+    (preset) =>
+      resolveModelSelection(preset.providerId, preset.modelId, authenticatedAccountKeys).ok
+  );
 }
 
 export function resolveSubagentModelSelection(
