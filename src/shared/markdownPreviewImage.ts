@@ -40,6 +40,7 @@ export function isRemoteOrDataImageSrc(src: string): boolean {
 /**
  * 把 Markdown 里的相对图片 src 解析为工作区相对路径。
  * - `baseDirRel` 是当前 Markdown 文件所在目录（工作区相对，"" 为根）
+ * - 图片 URL 逐段解码一次；`baseDirRel` 已是磁盘路径，不解码
  * - 以 `/` 开头视为工作区根相对路径
  * - `..` 允许在工作区内向上跳转，逃出根则拒绝（返回 null）
  * - 远程/data URL、含反斜杠或 NUL 的非法输入也返回 null
@@ -50,10 +51,14 @@ export function resolvePreviewImageRel(baseDirRel: string, src: string): string 
   if (trimmed.includes('\\') || trimmed.includes('\0')) return null;
   const withoutFragment = trimmed.split(/[?#]/)[0];
   if (!withoutFragment) return null;
-  const rooted = withoutFragment.startsWith('/');
-  const joined = rooted ? withoutFragment.slice(1) : posixJoin(baseDirRel, withoutFragment);
+  const imageParts = withoutFragment.split('/').map(decodeImagePathSegment);
+  if (imageParts.some((part) => part.includes('/') || part.includes('\\') || part.includes('\0')))
+    return null;
+  const parts = withoutFragment.startsWith('/')
+    ? imageParts
+    : [...baseDirRel.split('/'), ...imageParts];
   const stack: string[] = [];
-  for (const part of joined.split('/')) {
+  for (const part of parts) {
     if (!part || part === '.') continue;
     if (part === '..') {
       if (stack.length === 0) return null;
@@ -65,8 +70,13 @@ export function resolvePreviewImageRel(baseDirRel: string, src: string): string 
   return stack.join('/');
 }
 
-function posixJoin(dir: string, rel: string): string {
-  return dir ? `${dir}/${rel}` : rel;
+function decodeImagePathSegment(part: string): string {
+  try {
+    return decodeURIComponent(part);
+  } catch {
+    // 原生 HTML 的 src 也可能直接写文件名（比如 100%.jpg）。
+    return part;
+  }
 }
 
 export type PreviewImageSrcKind = 'local' | 'remote' | 'data' | 'unsupported';

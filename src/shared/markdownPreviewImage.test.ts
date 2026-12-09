@@ -59,6 +59,26 @@ describe('resolvePreviewImageRel', () => {
   it('去掉查询串/锚点再解析', () => {
     expect(resolvePreviewImageRel('', 'a.png?raw=true#frag')).toBe('a.png');
   });
+
+  it('图片 URL 的中文和空格解码，Markdown 所在目录保持原名', () => {
+    expect(
+      resolvePreviewImageRel('docs/100%20', './%E9%85%8D%E5%9B%BE/a%20b.jpg?raw=true#frag')
+    ).toBe('docs/100%20/配图/a b.jpg');
+  });
+
+  it('URL 只解码一次，也保留 HTML 图片路径中未编码的百分号', () => {
+    expect(resolvePreviewImageRel('', 'a%2520b.jpg')).toBe('a%20b.jpg');
+    expect(resolvePreviewImageRel('', '100%.jpg')).toBe('100%.jpg');
+  });
+
+  it('编码的上级目录仍不能让图片路径越出工作区', () => {
+    expect(resolvePreviewImageRel('', '%2e%2e/assets/a.jpg')).toBeNull();
+    expect(resolvePreviewImageRel('docs', '%2e%2e/assets/a.jpg')).toBe('assets/a.jpg');
+  });
+
+  it.each(['%2F', '%5C', '%00'])('图片 URL 不能解码出路径分隔符或 NUL：%s', (encoded) => {
+    expect(resolvePreviewImageRel('', `a${encoded}b.jpg`)).toBeNull();
+  });
 });
 
 describe('classifyPreviewImageSrc', () => {

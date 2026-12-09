@@ -600,6 +600,17 @@ export function FilesView({ conversationId, projectId }: FilesViewProps) {
     [conversationId, failToast, req]
   );
 
+  const revealFile = useCallback(
+    (rel: string) => {
+      void window.electronAPI.workspaceFiles
+        .reveal({ ...req, rel: fromPreviewKey(rel) })
+        .then((result) => {
+          if (!result.ok) failToast(result.error);
+        });
+    },
+    [failToast, req]
+  );
+
   const openDesign = useCallback(
     (rel: string) => {
       void openDesignDirectory(conversationId, rel).catch(() => failToast());
@@ -658,6 +669,9 @@ export function FilesView({ conversationId, projectId }: FilesViewProps) {
   }, [activeRel, save]);
 
   const active = openDocs.find((doc) => doc.rel === activeRel) ?? null;
+  const previewInBrowser = local && active != null && /\.html?$/i.test(active.rel);
+  const showingInlinePreview = !previewInBrowser && active?.viewMode === 'preview';
+  const previewLabel = t(showingInlinePreview ? 'View Source' : 'Preview');
   const availableViewers = active ? pluginFileViewersFor(active.rel, pluginViewers) : [];
   const pluginViewer = availableViewers.find(
     (viewer) => fileViewerKey(viewer) === active?.pluginViewer
@@ -818,7 +832,7 @@ export function FilesView({ conversationId, projectId }: FilesViewProps) {
                     .then((result) => {
                       if (!result.ok) failToast(result.error);
                     }),
-                onReveal: (rel) => void window.electronAPI.workspaceFiles.reveal({ ...req, rel }),
+                onReveal: revealFile,
                 onNewFile: (parent) => {
                   setSearchOpen(false);
                   expandDirs(ancestorDirs(parent));
@@ -891,9 +905,7 @@ export function FilesView({ conversationId, projectId }: FilesViewProps) {
                         if (!r.ok) failToast(r.error);
                       })
                     }
-                    onReveal={(rel) =>
-                      void window.electronAPI.workspaceFiles.reveal({ ...req, rel })
-                    }
+                    onReveal={revealFile}
                     onNewFile={handleNewFile}
                     onNewFolder={handleNewFolder}
                     onRenameStart={(rel, name) => setRenaming({ rel, name, at: 'tree' })}
@@ -995,6 +1007,11 @@ export function FilesView({ conversationId, projectId }: FilesViewProps) {
                           }
                         >
                           {t('Rename')}
+                        </ContextMenuItem>
+                      )}
+                      {local && (
+                        <ContextMenuItem onClick={() => revealFile(doc.rel)}>
+                          {t(revealLabel())}
                         </ContextMenuItem>
                       )}
                       <ContextMenuItem onClick={() => requestCloseFile(doc.rel)}>
@@ -1123,24 +1140,30 @@ export function FilesView({ conversationId, projectId }: FilesViewProps) {
                   ))}
                 </select>
               )}
-            {active && !active.preview && !active.tooLarge && isMarkdownRel(active.rel) && (
-              <div className="absolute top-2 right-2 z-10">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  aria-label={active.viewMode === 'preview' ? t('View Source') : t('Preview')}
-                  onClick={() => toggleDocViewMode(active.rel)}
-                >
-                  {active.viewMode === 'preview' ? (
-                    <Code2 className="h-3.5 w-3.5" />
-                  ) : (
-                    <Eye className="h-3.5 w-3.5" />
-                  )}
-                  {active.viewMode === 'preview' ? t('View Source') : t('Preview')}
-                </Button>
-              </div>
-            )}
+            {active &&
+              !active.preview &&
+              (previewInBrowser || (!active.tooLarge && isMarkdownRel(active.rel))) && (
+                <div className="absolute top-2 right-2 z-10">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    aria-label={previewLabel}
+                    title={previewInBrowser ? t('Open in Browser') : undefined}
+                    onClick={() => {
+                      if (previewInBrowser) void openInBrowser(active.rel);
+                      else toggleDocViewMode(active.rel);
+                    }}
+                  >
+                    {showingInlinePreview ? (
+                      <Code2 className="h-3.5 w-3.5" />
+                    ) : (
+                      <Eye className="h-3.5 w-3.5" />
+                    )}
+                    {previewLabel}
+                  </Button>
+                </div>
+              )}
             {!ready || !active ? (
               <div className="flex h-full items-center justify-center px-3 text-center text-sm text-muted-foreground">
                 {ready ? t('Open a file from the tree.') : t('Loading...')}
@@ -1162,9 +1185,7 @@ export function FilesView({ conversationId, projectId }: FilesViewProps) {
                     type="button"
                     variant="outline"
                     size="sm"
-                    onClick={() =>
-                      void window.electronAPI.workspaceFiles.reveal({ ...req, rel: active.rel })
-                    }
+                    onClick={() => revealFile(active.rel)}
                   >
                     <FolderOpen className="h-3.5 w-3.5" />
                     {t(revealLabel())}

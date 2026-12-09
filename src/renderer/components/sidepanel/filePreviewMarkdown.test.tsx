@@ -1,4 +1,6 @@
-import { createContext } from 'react';
+import { parseHTML } from 'linkedom';
+import { act, createContext } from 'react';
+import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -57,6 +59,34 @@ function renderPreview(text: string): string {
     <FileMarkdownPreview text={text} baseDirRel="" resolveImage={noop} resolveRemoteImage={noop} />
   );
 }
+
+it('Markdown 预览能显示相对于文档、目录和文件名都含中文的图片', async () => {
+  const { window, document } = parseHTML('<html><body></body></html>');
+  vi.stubGlobal('window', window);
+  vi.stubGlobal('document', document);
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  const imageRel = 'out/动物配图/01-金毛犬/03-六维坐标图.jpg';
+  const dataUrl = 'data:image/jpeg;base64,AAAA';
+  try {
+    await act(async () => {
+      root.render(
+        <FileMarkdownPreview
+          text={`![六维坐标图](./${imageRel})`}
+          baseDirRel="drafts"
+          resolveImage={async (rel) => (rel === `drafts/${imageRel}` ? dataUrl : null)}
+          resolveRemoteImage={noop}
+        />
+      );
+    });
+    expect(container.querySelector('img[alt="六维坐标图"]')?.getAttribute('src')).toBe(dataUrl);
+  } finally {
+    await act(async () => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
 
 describe('FileMarkdownPreview：README 常见 HTML 布局落进最终 DOM', () => {
   it('文件预览显式重置聊天变量，不跟随聊天设置', () => {

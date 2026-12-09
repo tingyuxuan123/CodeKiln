@@ -1,5 +1,12 @@
 import { parseHTML } from 'linkedom';
-import { act, type ComponentProps, type ReactNode, useEffect, useMemo } from 'react';
+import {
+  act,
+  type ComponentProps,
+  type ReactElement,
+  type ReactNode,
+  useEffect,
+  useMemo,
+} from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FilesView } from './FilesView';
@@ -11,6 +18,9 @@ const harness = vi.hoisted(() => ({
   read: vi.fn(),
   listDir: vi.fn(),
   reveal: vi.fn(),
+  absPath: vi.fn(),
+  addSidePanelBrowser: vi.fn(),
+  navigate: vi.fn(),
   designEnabled: true,
   projectKind: 'local',
   t: (key: string) => key,
@@ -49,7 +59,7 @@ vi.mock('@/stores/sessions/timeline', () => ({
 }));
 vi.mock('@/stores/sessions/messageCache', () => ({ hasAuthoritativeMessages: () => false }));
 vi.mock('@/lib/sidePanelDock', () => ({
-  addSidePanelBrowser: vi.fn(),
+  addSidePanelBrowser: harness.addSidePanelBrowser,
   registerFilesTabCloser: () => vi.fn(),
   registerFilesOpener: (_owner: string, opener: NonNullable<typeof harness.opener>) => {
     harness.opener = opener;
@@ -111,9 +121,15 @@ vi.mock('@/components/ui/context-menu', () => {
   const Wrap = ({ children }: { children?: ReactNode }) => <div>{children}</div>;
   return {
     ContextMenu: Wrap,
-    ContextMenuPopup: () => null,
-    ContextMenuTrigger: Wrap,
-    ContextMenuItem: Wrap,
+    ContextMenuPopup: Wrap,
+    ContextMenuTrigger: ({ render }: { render: ReactElement<{ 'data-file-tab': string }> }) => (
+      <span data-file-tab={render.props['data-file-tab']} />
+    ),
+    ContextMenuItem: ({ children, onClick }: ComponentProps<'button'>) => (
+      <button type="button" role="menuitem" onClick={onClick}>
+        {children}
+      </button>
+    ),
   };
 });
 vi.mock('./FilesSearchPane', () => ({ FilesSearchPane: () => null }));
@@ -155,10 +171,12 @@ beforeEach(() => {
         read: harness.read,
         listDir: harness.listDir,
         reveal: harness.reveal,
+        absPath: harness.absPath,
         watchStart: vi.fn(async () => ({ ok: true })),
         watchStop: vi.fn(async () => ({ ok: true })),
         onChange: () => vi.fn(),
       },
+      browser: { navigate: harness.navigate },
     },
   });
   harness.opener = null;
@@ -169,6 +187,9 @@ beforeEach(() => {
   harness.read.mockReset().mockResolvedValue({ ok: true, content: '# README\ncontent' });
   harness.listDir.mockReset().mockResolvedValue({ ok: true, entries: [] });
   harness.reveal.mockReset().mockResolvedValue({ ok: true });
+  harness.absPath.mockReset();
+  harness.addSidePanelBrowser.mockReset();
+  harness.navigate.mockReset().mockResolvedValue({ ok: true });
   container = dom.document.getElementById('root') as unknown as HTMLElement;
   root = createRoot(container);
 });
@@ -236,6 +257,57 @@ describe('FilesView 文件链接预览', () => {
     expect(container.querySelector('[data-viewer="source"]')).not.toBeNull();
     expect(previous?.focus).not.toHaveBeenCalled();
     expect(harness.editors.at(-1)?.focus).toHaveBeenCalledWith({ lineNumber: 12 });
+  });
+
+  it.each([
+    { rel: 'out/配图索引.html', tooLarge: false },
+    { rel: 'out/INDEX.HTM', tooLarge: true },
+  ])('从文件链接打开的本地 $rel 可以在内置浏览器预览', async ({ rel, tooLarge }) => {
+    const fileUrl = new URL(rel, 'file:///C:/workspace/').href;
+    harness.read.mockResolvedValue(
+      tooLarge ? { ok: false, error: 'too-large' } : { ok: true, content: '<h1>配图索引</h1>' }
+    );
+    harness.absPath.mockResolvedValue({ ok: true, local: true, fileUrl });
+    await mount();
+    await act(async () => harness.opener?.(rel));
+    await toggle('Preview');
+    const tabId = `browser:file:owner:${rel}`;
+    expect(harness.absPath).toHaveBeenCalledWith({
+      conversationId: 'owner',
+      projectId: 'project',
+      rel,
+    });
+    expect(harness.addSidePanelBrowser).toHaveBeenCalledWith({
+      conversationId: 'owner',
+      tabId,
+      title: rel.split('/').at(-1),
+    });
+    expect(harness.navigate).toHaveBeenCalledWith(tabId, 'owner', fileUrl);
+  });
+
+  it('标签菜单定位被右击的文件，而不是当前激活的文件', async () => {
+    await mount();
+    await act(async () => harness.opener?.('out/配图索引.html'));
+    await open();
+    const tab = container.querySelector('[data-file-tab="out/配图索引.html"]');
+    const action = [
+      ...(tab?.parentElement?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? []),
+    ].find((item) => item.textContent === 'Reveal in Finder');
+    expect(action).toBeDefined();
+    await act(async () => action?.click());
+    expect(harness.reveal).toHaveBeenCalledWith({
+      conversationId: 'owner',
+      projectId: 'project',
+      rel: 'out/配图索引.html',
+    });
+  });
+
+  it('SSH 的 HTML 不提供本地浏览器预览或本地文件定位', async () => {
+    harness.projectKind = 'ssh';
+    await mount();
+    await act(async () => harness.opener?.('report.html'));
+    expect(container.querySelector('button[aria-label="Preview"]')).toBeNull();
+    expect(container.textContent).not.toContain('Reveal in Finder');
   });
 
   it('过大文件不渲染编辑器，提供外部文件夹定位入口', async () => {
