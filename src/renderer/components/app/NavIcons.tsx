@@ -234,3 +234,119 @@ export function GeneralPreferencesIcon({ className }: { className?: string }) {
     </svg>
   );
 }
+
+/**
+ * 发现新版本入口微标：Enso 缺口圆环 + 右上提示点 + 居中纤细向下箭头，
+ * 与标题栏及图标轨其它定制微标保持同一线条与体量。
+ */
+export function UpdateAvailableIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.75}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      data-nav-glyph="update-available"
+      className={className}
+    >
+      <path d="M20.04 9.23A8.5 8.5 0 1 1 14.77 3.96" />
+      <circle cx="18" cy="6" r="1.45" fill="currentColor" stroke="none" />
+      <path d="M12 8.5v7" />
+      <path d="m9.25 12.75 2.75 2.75 2.75-2.75" />
+    </svg>
+  );
+}
+
+/**
+ * 更新下载中微标：与发现更新同半径的一体化圆形进度环与居中向下箭头，
+ * 进度弧按百分比顺时针推进，百分比语义由外层按钮 aria-label 表达。
+ */
+export function UpdateDownloadingIcon({
+  percent,
+  className,
+  slot,
+}: {
+  percent: number;
+  className?: string;
+  slot?: string;
+}) {
+  const arc = Math.max(0, Math.min(100, percent));
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.75}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      data-slot={slot}
+      data-nav-glyph="update-downloading"
+      className={className}
+    >
+      <circle cx="12" cy="12" r="8.5" strokeOpacity={0.2} />
+      <path d="M12 8.5v7" />
+      <path d="m9.25 12.75 2.75 2.75 2.75-2.75" />
+      <circle
+        cx="12"
+        cy="12"
+        r="8.5"
+        strokeWidth={1.85}
+        strokeOpacity={arc > 0 ? 1 : 0}
+        pathLength={100}
+        strokeDasharray={`${arc} 100`}
+        transform="rotate(-90 12 12)"
+        className="transition-[stroke-dasharray] duration-300 ease-out"
+      />
+    </svg>
+  );
+}
+
+/**
+ * 更新已就绪微标：柔和底圆 + 顺时针重启圆弧，保持与更新家族一致的圆形轮廓。
+ */
+export function UpdateReadyIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.75}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      data-nav-glyph="update-ready"
+      className={className}
+    >
+      <circle cx="12" cy="12" r="8.5" fill="currentColor" fillOpacity={0.1} stroke="none" />
+      <path d="M19.05 16.75A8.5 8.5 0 1 1 18.41 6.42" />
+      <path d="M18.41 3.32v3.1h-3.1" />
+    </svg>
+  );
+}
+
+/**
+ * 更新失败微标：与更新家族同径圆环 + 居中感叹号，小尺寸下轮廓清晰。
+ */
+export function UpdateErrorIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.75}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      data-nav-glyph="update-error"
+      className={className}
+    >
+      <circle cx="12" cy="12" r="8.5" />
+      <path d="M12 8.25v4.25" />
+      <circle cx="12" cy="15.75" r="0.95" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}

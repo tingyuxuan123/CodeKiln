@@ -10,6 +10,10 @@ import {
   GeneralPreferencesIcon,
   ImageStudioIcon,
   SettingsGearIcon,
+  UpdateAvailableIcon,
+  UpdateDownloadingIcon,
+  UpdateErrorIcon,
+  UpdateReadyIcon,
 } from './NavIcons';
 
 function renderSvg(element: React.ReactElement) {
@@ -27,6 +31,9 @@ describe('NavIcons', () => {
       { Comp: AskCodeKilnIcon, attr: 'data-nav-glyph', glyph: 'ask-codekiln' },
       { Comp: ExtensionsIcon, attr: 'data-nav-glyph', glyph: 'extensions' },
       { Comp: GeneralPreferencesIcon, attr: 'data-nav-glyph', glyph: 'general' },
+      { Comp: UpdateAvailableIcon, attr: 'data-nav-glyph', glyph: 'update-available' },
+      { Comp: UpdateReadyIcon, attr: 'data-nav-glyph', glyph: 'update-ready' },
+      { Comp: UpdateErrorIcon, attr: 'data-nav-glyph', glyph: 'update-error' },
     ] as const;
 
     for (const { Comp, attr, glyph } of cases) {
@@ -61,5 +68,31 @@ describe('NavIcons', () => {
     const activeExt = renderSvg(createElement(ExtensionsIcon, { active: true }));
     expect(idleExt?.querySelector('[data-active-fill]')).toBeNull();
     expect(activeExt?.querySelector('rect[data-active-fill]')).not.toBeNull();
+  });
+
+  it('renders an integrated download progress ring with clamped percentage arc', () => {
+    const idle = renderSvg(
+      createElement(UpdateDownloadingIcon, {
+        percent: 0,
+        className: 'size-4',
+        slot: 'update-progress',
+      })
+    );
+    expect(idle?.getAttribute('data-slot')).toBe('update-progress');
+    expect(idle?.getAttribute('data-nav-glyph')).toBe('update-downloading');
+    expect(idle?.getAttribute('viewBox')).toBe('0 0 24 24');
+    expect(idle?.querySelector('circle:last-of-type')?.getAttribute('stroke-dasharray')).toBe(
+      '0 100'
+    );
+    expect(idle?.querySelector('circle:last-of-type')?.getAttribute('stroke-opacity')).toBe('0');
+
+    const active = renderSvg(
+      createElement(UpdateDownloadingIcon, { percent: 132, className: 'size-4' })
+    );
+    expect(active?.hasAttribute('data-slot')).toBe(false);
+    expect(active?.querySelector('circle:last-of-type')?.getAttribute('stroke-dasharray')).toBe(
+      '100 100'
+    );
+    expect(active?.querySelector('circle:last-of-type')?.getAttribute('stroke-opacity')).toBe('1');
   });
 });

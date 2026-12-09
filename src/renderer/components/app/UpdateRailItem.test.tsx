@@ -235,4 +235,41 @@ describe('UpdateRailItem', () => {
     await act(async () => close?.click());
     expect(document.querySelector('button[data-slot="update-rail"]')).toBeNull();
   });
+
+  it('标题栏与图标轨使用成套定制更新微标并按位置收敛图标尺寸', async () => {
+    await status({ status: 'available', info });
+    const railIcon = document.querySelector<SVGSVGElement>('button[data-slot="update-rail"] svg');
+    expect(railIcon?.getAttribute('data-nav-glyph')).toBe('update-available');
+    expect(railIcon?.getAttribute('class')).toContain('size-[19px]');
+    expect(railIcon?.getAttribute('class')).not.toContain('lucide-');
+
+    await act(async () => root.render(<UpdateRailItem placement="title-bar" />));
+    await status({
+      status: 'downloading',
+      progress: { percent: 35, bytesPerSecond: 100, total: 1000, transferred: 350 },
+    });
+    const titleBarSvgs = document.querySelectorAll<SVGSVGElement>(
+      'button[data-slot="update-rail"] svg'
+    );
+    expect(titleBarSvgs).toHaveLength(1);
+    expect(titleBarSvgs[0]?.getAttribute('data-slot')).toBe('update-progress');
+    expect(titleBarSvgs[0]?.getAttribute('data-nav-glyph')).toBe('update-downloading');
+    expect(titleBarSvgs[0]?.getAttribute('class')).toContain('size-4');
+    expect(titleBarSvgs[0]?.getAttribute('class')).not.toContain('size-[19px]');
+    expect(document.querySelectorAll('[data-slot="update-progress"]')).toHaveLength(1);
+
+    await status({ status: 'downloaded', info });
+    expect(
+      document
+        .querySelector<SVGSVGElement>('button[data-slot="update-rail"] svg')
+        ?.getAttribute('data-nav-glyph')
+    ).toBe('update-ready');
+
+    await status({ status: 'error', error: 'Network error' });
+    expect(
+      document
+        .querySelector<SVGSVGElement>('button[data-slot="update-rail"] svg')
+        ?.getAttribute('data-nav-glyph')
+    ).toBe('update-error');
+  });
 });
