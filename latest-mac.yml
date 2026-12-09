@@ -1,28 +1,28 @@
-version: 0.3.20
+version: 0.3.22
 files:
-  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.20/CodeKiln-0.3.20-arm64-mac.zip
-    sha512: XJHokO7Mgdky4u3d2YXWDRmCk7rxgF6yy0sSHQtOgfGdYz4yp811nGQqEtbnL9EHyijgd44hgoudrVT2H+QCzg==
-    size: 188515443
-  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.20/CodeKiln-0.3.20-arm64.dmg
-    sha512: WYA7OVsUvP0iOJEW5+OJzA7KFAeO7JPSaOmGZ6O7QVW6cB2oDE/wQFbemE3BI/Ru27Ruj3QnZpVNsPNMAEFoHg==
-    size: 182797588
-path: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.20/CodeKiln-0.3.20-arm64-mac.zip
-sha512: XJHokO7Mgdky4u3d2YXWDRmCk7rxgF6yy0sSHQtOgfGdYz4yp811nGQqEtbnL9EHyijgd44hgoudrVT2H+QCzg==
-releaseDate: 2026-12-08T09:25:08.912Z
-releaseName: CodeKiln 0.3.20 — 个人测试
+  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.22/CodeKiln-0.3.22-arm64-mac.zip
+    sha512: V2EEXLVCmo6MqSKU9cUeORTatEBMTCghn9C9odl5o3Usb9jyYOJtwdf63csUzI5k7VyhSZRvrZ/nm8vgHJSAKQ==
+    size: 188516606
+  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.22/CodeKiln-0.3.22-arm64.dmg
+    sha512: 7sJlFn0hXvX59dwYKzgjHPKfCpbn3yRLSVaKLanpRJ4Kbdp5JN4yHIlkxxF8wQpTBzMjwrgSO0cq3oWGm5XfLQ==
+    size: 182800586
+path: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.22/CodeKiln-0.3.22-arm64-mac.zip
+sha512: V2EEXLVCmo6MqSKU9cUeORTatEBMTCghn9C9odl5o3Usb9jyYOJtwdf63csUzI5k7VyhSZRvrZ/nm8vgHJSAKQ==
+releaseDate: 2026-12-09T06:43:52.934Z
+releaseName: CodeKiln 0.3.22 — 个人测试
 releaseNotes: >
-  # CodeKiln 0.3.20
+  # CodeKiln 0.3.22
 
 
-  - 内置浏览器不再为了个别慢资源一直等整页加载；网页首屏延迟出现时，也能直接返回加载后的可用控件。
+  - 修复 Markdown 预览无法加载中文、空格等经过 URL 编码的相对图片路径。
 
-  - 点击和连续操作会更快返回页面变化，减少重复读取和不必要的等待。
+  - 文件面板可直接预览本地 HTML，文件标签支持在访达中定位。
 
-  - 等待超时或被页面弹窗挡住时，浏览器工具会返回当前可见的控件，方便判断下一步。
+  - 源码新增面向开发者的 CodeKiln MCP 测试任务调度适配器。
 
 
   ---
 
 
-  个人测试通道 0.3.20：仅供信任 EnsoCode Local Signing 证书的 Mac arm64
+  个人测试通道 0.3.22：仅供信任 EnsoCode Local Signing 证书的 Mac arm64
   使用。不是正式发布（latest），未公证。安装与重启由用户操作。
