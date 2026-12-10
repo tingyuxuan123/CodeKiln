@@ -110,7 +110,7 @@ describe("画布侧", () => {
 
 	it("快照变化时离屏地址跟着变，内容不变则地址不变（窗口继续复用）", () => {
 		const port = 40001;
-		expect(offscreenEngineUrl(port)).toBe(`http://127.0.0.1:${port}/`);
+		expect(offscreenEngineUrl(port)).toBe(`http://127.0.0.1:${port}/?vetd-offscreen=1`);
 
 		expect(setOffscreenStorageSeed(port, { theme: "dark" })).toBe(true);
 		const url = new URL(offscreenEngineUrl(port));
@@ -126,7 +126,7 @@ describe("画布侧", () => {
 		const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
 		try {
 			setOffscreenStorageSeed(port, { blob: "x".repeat(300 * 1024) });
-			expect(offscreenEngineUrl(port)).toBe(`http://127.0.0.1:${port}/`);
+			expect(offscreenEngineUrl(port)).toBe(`http://127.0.0.1:${port}/?vetd-offscreen=1`);
 			expect(warn).toHaveBeenCalledTimes(1);
 		} finally {
 			warn.mockRestore();

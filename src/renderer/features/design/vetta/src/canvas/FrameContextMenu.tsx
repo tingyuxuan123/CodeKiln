@@ -12,6 +12,7 @@ interface FrameContextMenuProps {
 	anchor: FrameMenuAnchor;
 	onRename(): void;
 	onCopyImage(): void;
+	onCopyFullImage?(): void;
 	onExportMockup(): void;
 	onDelete(): void;
 	onClose(): void;
@@ -78,6 +79,7 @@ export function FrameContextMenu({
 	anchor,
 	onRename,
 	onCopyImage,
+	onCopyFullImage,
 	onExportMockup,
 	onDelete,
 	onClose,
@@ -136,6 +138,7 @@ export function FrameContextMenu({
 		>
 			<MenuItem icon={icons.rename} label={t("canvas.frame.menu.rename")} onClick={onRename} />
 			<MenuItem icon={icons.copy} label={t("canvas.frame.menu.copyImage")} onClick={onCopyImage} />
+			{onCopyFullImage ? <MenuItem icon={icons.copy} label={t("canvas.frame.menu.copyFullImage")} onClick={onCopyFullImage} /> : null}
 			<MenuItem icon={icons.mockup} label={t("canvas.frame.menu.exportMockup")} onClick={onExportMockup} />
 			<div className="my-1 h-px bg-border" />
 			<MenuItem icon={icons.remove} label={t("canvas.frame.menu.delete")} danger onClick={onDelete} />

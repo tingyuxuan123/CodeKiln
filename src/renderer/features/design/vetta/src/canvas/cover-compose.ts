@@ -1,13 +1,11 @@
 /**
  * 画廊封面的合成：把画布上各 frame 的位图按 manifest 坐标拼成一张全景图。
  *
- * 素材完全复用 frame 位图缓存——画布本来就为每个 frame 截过图并落了 IndexedDB，
- * 这里只是按坐标重排一遍，不额外起引擎、不额外截图。因此「有没有封面」等价于
- * 「这台机器上有没有开过这份设计的画布」，刚 clone / 刚导入的设计没有封面是正常的，
- * 由画廊出占位。
+ * Worker 逐块读缩略层、解码、重排并编码；不为封面起引擎，不让位图像素进入页面主线程。
  */
 import type { VetdFrameEntry } from "../vetd/manifest-types";
-import { loadRasters, saveCover } from "./raster-cache";
+import { RASTER_DB_NAME, RASTER_STORE, rasterKeyOf, saveCover, TILE_STORE, type TileRecord } from "./raster-cache";
+import { HALF_RATIO, THUMB_RATIO } from "./raster/types";
 
 /**
  * 长边上限。全景是原比例的（画廊卡片自己 object-cover 裁切），frame 横排时宽高比
@@ -18,32 +16,6 @@ const MAX_EDGE = 2048;
 const COVER_QUALITY = 0.82;
 /** 画不出任何 frame 时的底色，与画布背景同色系。 */
 const COVER_BACKGROUND = "#f8fafc";
-
-interface CoverPiece {
-	image: HTMLImageElement;
-	frame: VetdFrameEntry;
-}
-
-function loadImage(dataUrl: string, signal?: AbortSignal): Promise<HTMLImageElement | null> {
-	if (signal?.aborted) return Promise.resolve(null);
-	return new Promise((resolve) => {
-		const image = new Image();
-		const finish = (value: HTMLImageElement | null): void => {
-			signal?.removeEventListener("abort", onAbort);
-			resolve(value);
-		};
-		const onAbort = (): void => {
-			image.onload = null;
-			image.onerror = null;
-			image.src = "";
-			finish(null);
-		};
-		signal?.addEventListener("abort", onAbort, { once: true });
-		image.onload = () => finish(image);
-		image.onerror = () => finish(null);
-		image.src = dataUrl;
-	});
-}
 
 export interface CoverPlan {
 	/** 参与合成的 frame 的外接矩形（画布坐标）。 */
@@ -87,65 +59,173 @@ export function planCover(
 	};
 }
 
-/**
- * 合成一张全景封面并返回 jpeg dataURL。缺素材、画布不可用等一律返回 null——
- * 封面是锦上添花，任何失败都不该冒泡到调用方的主流程。
- */
+type CoverFrame = Pick<VetdFrameEntry, "x" | "y" | "width" | "height"> & { key: string };
+const coverConfig = { db: RASTER_DB_NAME, index: RASTER_STORE, tiles: TILE_STORE, edge: MAX_EDGE,
+	quality: COVER_QUALITY, background: COVER_BACKGROUND, thumb: THUMB_RATIO, half: HALF_RATIO };
+
+/** 这段函数随 Blob Worker 打包：只依赖参数和 Worker 全局。 */
+async function drawCover(
+	frames: CoverFrame[],
+	config: typeof coverConfig,
+	plan: typeof planCover,
+	cancelled: () => boolean,
+): Promise<string | null> {
+	const read = <T>(request: IDBRequest<T>): Promise<T | null> => new Promise((resolve) => {
+		request.onsuccess = () => resolve(request.result);
+		request.onerror = () => resolve(null);
+	});
+	const open = indexedDB.open(config.db);
+	open.onupgradeneeded = () => open.transaction?.abort();
+	const db = await read(open);
+	if (!db) return null;
+	db.onversionchange = () => db.close();
+	try {
+		if (cancelled() || !db.objectStoreNames.contains(config.index) || !db.objectStoreNames.contains(config.tiles)) return null;
+		const index = db.transaction(config.index).objectStore(config.index);
+		const records = await Promise.all(frames.map((frame) => read(index.get(frame.key))));
+		const pieces = frames.flatMap((frame, position) => {
+			const record = records[position];
+			return record?.v === 2 && Number.isSafeInteger(record.tiles) && record.tiles > 0 && record.tiles <= 4_096
+				? [{ frame, tiles: record.tiles as number }]
+				: [];
+		});
+		const layout = plan(pieces.map(({ frame }) => frame), config.edge);
+		if (!layout || cancelled()) return null;
+		const canvas = new OffscreenCanvas(layout.width, layout.height);
+		const ctx = canvas.getContext("2d");
+		if (!ctx) return null;
+		ctx.fillStyle = config.background;
+		ctx.fillRect(0, 0, layout.width, layout.height);
+		let drawn = false;
+		const levels = layout.scale <= config.thumb ? [config.thumb, config.half] : [config.half, config.thumb];
+		for (const { frame, tiles } of pieces) {
+			for (let i = 0; i < tiles; i += 1) {
+				if (cancelled()) return null;
+				let record: TileRecord | null = null;
+				for (const level of levels) {
+					const next = await read(db.transaction(config.tiles).objectStore(config.tiles).get(`${frame.key}::${level}::${i}`));
+					if (next?.blob instanceof Blob && next.rect && next.frameWidth > 0 && next.frameHeight > 0) {
+						record = next;
+						break;
+					}
+				}
+				if (!record || cancelled()) continue;
+				const sx = layout.scale * frame.width / record.frameWidth;
+				const sy = layout.scale * frame.height / record.frameHeight;
+				const width = Math.max(1, Math.min(layout.width, Math.round(record.rect.width * sx)));
+				const height = Math.max(1, Math.min(layout.height, Math.round(record.rect.height * sy)));
+				const image = await createImageBitmap(record.blob, { resizeWidth: width, resizeHeight: height }).catch(() => null);
+				if (!image) continue;
+				try {
+					ctx.drawImage(image, (frame.x - layout.bounds.x) * layout.scale + record.rect.x * sx,
+						(frame.y - layout.bounds.y) * layout.scale + record.rect.y * sy);
+					drawn = true;
+				} finally { image.close(); }
+			}
+		}
+		if (!drawn || cancelled()) return null;
+		const blob = await canvas.convertToBlob({ type: "image/jpeg", quality: config.quality });
+		return await new Promise<string | null>((resolve) => {
+			const reader = new FileReader();
+			reader.onload = () => resolve(typeof reader.result === "string" ? reader.result : null);
+			reader.onerror = () => resolve(null);
+			reader.readAsDataURL(blob);
+		});
+	} finally { db.close(); }
+}
+
+let coverWorker: Worker | null | undefined;
+let nextId = 0;
+const replies = new Map<number, (data: string | null) => void>();
+
+function getCoverWorker(): Worker | null {
+	if (coverWorker !== undefined) return coverWorker;
+	if (typeof Worker === "undefined" || typeof OffscreenCanvas === "undefined") return null;
+	const workerSource = `const draw = ${drawCover.toString()};
+const plan = ${planCover.toString()};
+const config = ${JSON.stringify(coverConfig)};
+const queue = [];
+let active = null;
+let cancelled = false;
+async function drain() {
+	if (active !== null) return;
+	while (queue.length) {
+		const job = queue.shift();
+		active = job.id;
+		cancelled = false;
+		const data = await draw(job.frames, config, plan, () => cancelled).catch(() => null);
+		if (!cancelled) self.postMessage({id: active, data});
+		active = null;
+	}
+}
+self.onmessage = ({data: job}) => {
+	if (job.type === 'cancel') {
+		if (active === job.id) cancelled = true;
+		const index = queue.findIndex((queued) => queued.id === job.id);
+		if (index >= 0) queue.splice(index, 1);
+	} else { queue.push(job); void drain(); }
+};`;
+	const url = URL.createObjectURL(new Blob([workerSource], { type: "text/javascript" }));
+	try {
+		const worker = new Worker(url);
+		worker.onmessage = (event: MessageEvent<{ id: number; data: string | null }>) => replies.get(event.data.id)?.(event.data.data);
+		worker.onerror = () => {
+			coverWorker = null;
+			worker.terminate();
+			for (const finish of replies.values()) finish(null);
+		};
+		coverWorker = worker;
+	} catch { coverWorker = null; }
+	finally { URL.revokeObjectURL(url); }
+	return coverWorker;
+}
+
 export async function composeCover(
 	vetdPath: string,
 	frames: readonly VetdFrameEntry[],
 	signal?: AbortSignal,
 ): Promise<string | null> {
 	if (frames.length === 0 || signal?.aborted) return null;
-	const rasters = await loadRasters(
-		vetdPath,
-		frames.map((frame) => frame.id),
-	);
-	if (rasters.size === 0 || signal?.aborted) return null;
+	const worker = getCoverWorker();
+	if (!worker) return null;
+	const id = nextId++;
+	return new Promise((resolve) => {
+		const finish = (value: string | null): void => {
+			replies.delete(id);
+			signal?.removeEventListener("abort", abort);
+			resolve(value);
+		};
+		const abort = (): void => {
+			try { worker.postMessage({ type: "cancel", id }); } finally { finish(null); }
+		};
+		replies.set(id, finish);
+		signal?.addEventListener("abort", abort, { once: true });
+		try {
+			worker.postMessage({ type: "compose", id, frames: frames.map(({ id: frameId, x, y, width, height }) => ({
+				key: rasterKeyOf(vetdPath, frameId), x, y, width, height,
+			})) });
+		} catch { finish(null); }
+	});
+}
 
-	const pieces: CoverPiece[] = [];
-	for (const frame of frames) {
-		if (signal?.aborted) return null;
-		const dataUrl = rasters.get(frame.id);
-		if (!dataUrl) continue;
-		const image = await loadImage(dataUrl, signal);
-		if (image) pieces.push({ image, frame });
-	}
-	if (signal?.aborted) return null;
-	const plan = planCover(pieces.map((piece) => piece.frame));
-	if (!plan) return null;
-	const { bounds, scale } = plan;
+/** 同一份稿每次只保留最后一版排队输入。 */
+const coverQueue = new Map<string, readonly VetdFrameEntry[]>();
+let draining = false;
 
-	const canvas = document.createElement("canvas");
-	canvas.width = plan.width;
-	canvas.height = plan.height;
-	const context = canvas.getContext("2d");
-	if (!context) return null;
-	context.fillStyle = COVER_BACKGROUND;
-	context.fillRect(0, 0, canvas.width, canvas.height);
-	for (const { image, frame } of pieces) {
-		context.drawImage(
-			image,
-			(frame.x - bounds.x) * scale,
-			(frame.y - bounds.y) * scale,
-			frame.width * scale,
-			frame.height * scale,
-		);
-	}
+async function drainCovers(): Promise<void> {
+	draining = true;
 	try {
-		if (signal?.aborted) return null;
-		return canvas.toDataURL("image/jpeg", COVER_QUALITY);
-	} catch {
-		return null;
+		for (const [path, frames] of coverQueue) {
+			coverQueue.delete(path);
+			const data = await composeCover(path, frames).catch(() => null);
+			if (data) await saveCover(path, data).catch(() => undefined);
+		}
+	} finally {
+		draining = false;
 	}
 }
 
-/** 合成并落库。失败静默：画廊下次进来还是走占位，不影响画布本身。 */
-export async function refreshCover(vetdPath: string, frames: readonly VetdFrameEntry[]): Promise<void> {
-	try {
-		const dataUrl = await composeCover(vetdPath, frames);
-		if (dataUrl) await saveCover(vetdPath, dataUrl);
-	} catch {
-		// 见上：封面失败不冒泡。
-	}
+export function refreshCover(vetdPath: string, frames: readonly VetdFrameEntry[]): void {
+	coverQueue.set(vetdPath, frames);
+	if (!draining) void drainCovers();
 }

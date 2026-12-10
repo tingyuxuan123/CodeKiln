@@ -23,6 +23,7 @@ let root: Root;
 let host: HTMLElement;
 /** 落定提交的次数与值——缩放途中一次都不该有。 */
 let commits: number[];
+let demand: Array<boolean | undefined>;
 /** Harness 渲染次数：缩放途中画布树不该跟着重渲染。 */
 let renders: number;
 /** 手动驱动的 rAF：schedulePaint 把绘制折叠到帧上，测试要能一帧一帧地放行。 */
@@ -32,6 +33,7 @@ function Harness(): JSX.Element {
 	const view = useViewport({
 		initial: { x: 0, y: 0, zoom: 1 },
 		onCommit: (next) => commits.push(next.zoom),
+		onPaint: (_viewport, _size, moving?: boolean) => demand.push(moving),
 	});
 	controller = view;
 	renders += 1;
@@ -71,6 +73,7 @@ beforeEach(async () => {
 	vi.useFakeTimers();
 	(globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 	commits = [];
+	demand = [];
 	renders = 0;
 	rafQueue = [];
 	vi.stubGlobal("requestAnimationFrame", (callback: () => void) => rafQueue.push(callback));
@@ -174,4 +177,28 @@ it("绕光标缩放：逐 tick 走 DOM 也不改变锚点不动这条", async ()
 		expect(now.x).toBeCloseTo(before.x, 6);
 		expect(now.y).toBeCloseTo(before.y, 6);
 	}
+});
+
+it("滚轮平移不读布局也不通知缩放订阅，最后把落定视口交给截图队列", async () => {
+	const container = controller.containerRef.current!;
+	const bounds = vi.spyOn(container, "getBoundingClientRect");
+	const zoom = vi.fn();
+	const off = controller.subscribeZoom(zoom);
+	demand = [];
+	await act(async () => controller.applyWheel(wheel({ deltaX: 40, deltaY: 10 })));
+	await paintFrame();
+	await advance(SETTLE * 2);
+	off();
+	expect(bounds).not.toHaveBeenCalled();
+	expect(zoom).not.toHaveBeenCalled();
+	expect(demand).toEqual([true, false]);
+});
+
+it("按住托手停顿时仍不恢复高倍率捕获，直到松手", async () => {
+	await act(async () => controller.beginPan(1, 100, 100));
+	await advance(SETTLE * 2);
+	expect(controller.interacting).toBe(true);
+	await act(async () => { controller.endPan(1); });
+	await advance(SETTLE * 2);
+	expect(controller.interacting).toBe(false);
 });

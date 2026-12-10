@@ -9,6 +9,8 @@ import { FrameLoadingOverlay } from "./FrameLoadingOverlay";
 import { FrameMenu, type FrameMenuItem } from "./FrameMenu";
 import { FrameRadiusHandles } from "./FrameRadiusHandles";
 import { FrameTitleInput } from "./FrameTitleInput";
+import type { RasterLayer, TileRect } from "./raster/types";
+import { type RasterView, tileInView, useFrameTiles } from "./raster/view";
 
 type ResizeEdge = "nw" | "ne" | "sw" | "se" | "e" | "s";
 /** 一次拖拽在改什么：整体位置，还是某条边/某个角。 */
@@ -48,14 +50,15 @@ interface FrameViewProps {
 	onMenuSlot(frameId: string, element: HTMLElement | null): void;
 	/** false 时连 iframe 都还没挂（启动期的挂载节流），见 frame-raster.ts。 */
 	mounted: boolean;
-	/** false 时 iframe 收成 display:none，改用 `raster` 位图显示。 */
+	/** false 时 iframe 收成 display:none，改用位图显示。 */
 	live: boolean;
 	/**
 	 * 交互期临时显示位图：iframe 保持布局、只透明掉，好让从 frame 里起手的手势继续
 	 * 把滚轮转发给画布。见 frame-raster.ts 的 isParked。
 	 */
 	parked: boolean;
-	raster: string | null;
+	/** 每一帧独立订阅，不把块的提交广播到整张画布。 */
+	rasters: RasterView | null;
 	/** 变化时 iframe 的 URL 跟着变，强制它重新导航（刷新按钮走这条路）。 */
 	reloadNonce: number;
 	/**
@@ -112,6 +115,19 @@ const PAINT_FALLBACK_MS = 2_500;
  * 缩放…）都会重渲染 DesignCanvas，N 个 frame 只应该做 N 次浅比较而不是 N 次
  * 重渲染。前提是 props 全都稳定——见 {@link FrameViewProps}。
  */
+interface TileImage {
+	url: string;
+	rect: TileRect;
+}
+
+function tileImages(layer: RasterLayer | null, indices?: readonly number[]): TileImage[] {
+	if (!layer) return [];
+	return Array.from(indices ?? layer.grid.keys()).flatMap((index) => {
+		const url = layer.tiles[index]?.url;
+		return url ? [{ url, rect: layer.grid[index] }] : [];
+	});
+}
+
 export const FrameView = memo(function FrameView({
 	frame,
 	port,
@@ -126,7 +142,7 @@ export const FrameView = memo(function FrameView({
 	mounted,
 	live,
 	parked,
-	raster,
+	rasters,
 	reloadNonce,
 	paintTick,
 	moveDelta,
@@ -215,19 +231,35 @@ export const FrameView = memo(function FrameView({
 		};
 	}, []);
 
-	/**
-	 * 已经画得出来的那张位图。img 在解码完成前是完全透明的，这时候把 iframe 收掉
-	 * 就会露出容器白底——切回位图时的白闪正是这么来的（位图越大越明显）。
-	 * frame-raster 侧已经预解码过一轮，这里是第二道保险：真画出来了才撤活体。
-	 */
-	const [paintedRaster, setPaintedRaster] = useState<string | null>(null);
-	const rasterPainted = raster !== null && paintedRaster === raster;
+	const { selection } = useFrameTiles(rasters, frame.id, frame);
+	const [decoded, setDecoded] = useState<ReadonlySet<string>>(() => new Set());
+	const [painted, setPainted] = useState<readonly TileImage[]>([]);
+	const under = tileImages(selection.under);
+	const wanted = under.concat(tileImages(selection.over, selection.overIndices));
+	const wantedPainted = wanted.length > 0 && wanted.every(({ url }) => decoded.has(url));
+	useEffect(() => {
+		if (wantedPainted) setPainted((previous) => previous.length === wanted.length &&
+			previous.every(({ url }, index) => url === wanted[index]?.url) ? previous : wanted);
+	});
+	// 最新的一层解码完成前，保留之前画好的图（以及更轻的缩略层）在底下。
+	const wantedUrls = new Set(wanted.map(({ url }) => url));
+	const retired = wantedPainted ? [] : painted.filter(({ url }) => !wantedUrls.has(url));
+	const visibleUrls = new Set([...wanted, ...retired].map(({ url }) => url));
+	const backdrop = tileImages(selection.backdrop).filter(({ url }) => !visibleUrls.has(url));
+	const images = backdrop.concat(retired, wanted);
+	const mountedUrls = useRef<ReadonlySet<string>>(new Set());
+	mountedUrls.current = new Set(images.map(({ url }) => url));
+	const markDecoded = (url: string): void => {
+		if (!mountedUrls.current.has(url)) return;
+		setDecoded((current) => current.has(url) ? current : new Set([...current].filter((old) => mountedUrls.current.has(old))).add(url));
+	};
+	const rasterPainted = retired.length > 0 || (under.length > 0 && under.every(({ url }) => decoded.has(url)));
 
 	// live / loaded 必须同步参与：revealed 在 effect 里落下，比这两者慢一个提交，
 	// 只靠它的话「活体刚被收起来」的那一帧位图已经是透明的，照样露白底。
 	const shouldShowRaster = !live || !loaded || !revealed || buildError !== null;
 	/** 活体要多留一会儿：位图还没画出来时它是唯一有内容的那一层。 */
-	const keepLiveVisible = live || (raster !== null && !rasterPainted);
+	const keepLiveVisible = live || (under.length > 0 && !rasterPainted);
 
 	// mounted 必须在依赖里：iframe 是按挂载节流条件渲染的，false→true 时这个
 	// effect 要重跑才能把真正的 iframe 注册进 bridge。漏了它的话，后挂上的 frame
@@ -254,6 +286,8 @@ export const FrameView = memo(function FrameView({
 		bridge.setRadius(frame.id, radius);
 	}, [bridge, frame.id, radius, mounted]);
 
+	const dragCleanup = useRef<(() => void) | null>(null);
+	useEffect(() => () => dragCleanup.current?.(), []);
 	const beginDrag = (event: ReactPointerEvent, edge: DragState["edge"]): void => {
 		// 只认左键：右键要留给上下文菜单，捕获指针会把后续事件都劫走。
 		if (event.button !== 0) return;
@@ -270,6 +304,14 @@ export const FrameView = memo(function FrameView({
 			startX: event.clientX,
 			startY: event.clientY,
 			edge,
+		};
+		dragCleanup.current?.();
+		const onWindowUp = (event: PointerEvent): void => finishRef.current(event.pointerId);
+		window.addEventListener("pointerup", onWindowUp);
+		window.addEventListener("pointercancel", onWindowUp);
+		dragCleanup.current = () => {
+			window.removeEventListener("pointerup", onWindowUp);
+			window.removeEventListener("pointercancel", onWindowUp);
 		};
 	};
 
@@ -295,6 +337,8 @@ export const FrameView = memo(function FrameView({
 		const drag = dragRef.current;
 		if (!drag || pointerId !== drag.pointerId) return;
 		dragRef.current = null;
+		dragCleanup.current?.();
+		dragCleanup.current = null;
 		setDragging(false);
 		onDragEnd();
 	};
@@ -309,15 +353,6 @@ export const FrameView = memo(function FrameView({
 	 */
 	const finishRef = useRef(finishDrag);
 	finishRef.current = finishDrag;
-	useEffect(() => {
-		const onWindowUp = (event: PointerEvent): void => finishRef.current(event.pointerId);
-		window.addEventListener("pointerup", onWindowUp);
-		window.addEventListener("pointercancel", onWindowUp);
-		return () => {
-			window.removeEventListener("pointerup", onWindowUp);
-			window.removeEventListener("pointercancel", onWindowUp);
-		};
-	}, []);
 
 	/**
 	 * 标题栏与手柄的反向缩放。取值由画布在 world 层上写成 CSS 变量，这里只是引用
@@ -342,7 +377,9 @@ export const FrameView = memo(function FrameView({
 		// biome-ignore lint/a11y/noStaticElementInteractions: canvas manipulation surface
 		<div
 			className="absolute"
-			style={{ left: rect.x, top: rect.y, width: rect.width, height: rect.height }}
+			style={{ left: resizeRect?.x ?? placement?.x ?? frame.x, top: resizeRect?.y ?? placement?.y ?? frame.y,
+				width: rect.width, height: rect.height, contain: "layout style",
+				transform: moveDelta && !resizeRect ? `translate(${moveDelta.dx}px, ${moveDelta.dy}px)` : undefined }}
 			data-vetd-frame={frame.id}
 			// 标题栏、遮罩、手柄都在这层里，右键落在 frame 任意处都算命中。检查态下
 			// 事件被跨源 iframe 吃掉，那时本来就该用 iframe 自己的菜单。
@@ -468,25 +505,33 @@ export const FrameView = memo(function FrameView({
 				    构建失败时也留着：iframe 里此刻只有兜底文案，上一张好图才是用户要看的。
 				    pointer-events-none 是必须的：opacity 归零的元素照样是命中目标，这张图
 				    盖在 iframe 上就会把点击全吃掉，元素选择直接失效。它只是一层画面。 */}
-				{raster ? (
+				{images.map(({ url, rect: tile }) => (
 					<img
-						src={raster}
+						key={url}
+						src={url}
 						alt=""
 						aria-hidden
-						className="pointer-events-none absolute inset-0 h-full w-full object-cover transition-opacity"
+						decoding="async"
+						className="pointer-events-none absolute max-w-none transition-opacity"
 						// 两个方向必须不对称。
 						// 位图→活体：位图淡出，底下一直垫着已经画好的 iframe，200ms 过渡看不出交接。
 						// 活体→位图：iframe 在同一次提交里就被卸掉了（见 frame-raster 的 mounted），
 						// 淡入的这 200ms 底下什么都没有，露出的是容器白底——那一下闪白就是这么来的。
 						// 位图此刻已解码、内容与活体一致，硬切反而完全看不出来。
 						style={{
+							left: tile.x, top: tile.y, width: tile.width, height: tile.height,
 							opacity: shouldShowRaster ? 1 : 0,
+							visibility: decoded.has(url) ? "visible" : "hidden",
 							transitionDuration: shouldShowRaster ? "0ms" : "200ms",
 						}}
-						onLoad={() => setPaintedRaster(raster)}
+						onLoad={(event) => {
+							const view = rasters?.settled();
+							if (!view || !tileInView(view, frame, tile)) markDecoded(url);
+							else void event.currentTarget.decode().catch(() => undefined).then(() => markDecoded(url));
+						}}
 					/>
-				) : null}
-				{!raster && !loaded && !buildError ? <FrameLoadingOverlay frameWidth={rect.width} /> : null}
+				))}
+				{images.length === 0 && !loaded && !buildError ? <FrameLoadingOverlay frameWidth={rect.width} /> : null}
 				{/* 遮罩：还没单独选中它时，画面区的点击只作用在 frame 这一层（选中/拖动）。
 				    单独选中之后遮罩让位给 iframe，里面的元素直接可选。
 				    注意是把指针事件关掉而不是把元素卸掉：起手拖动会顺带选中这个 frame，

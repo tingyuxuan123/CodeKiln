@@ -1,61 +1,105 @@
 /**
- * 位图截图队列的竞态回归测试。
+ * 位图队列的 React 外壳（useFrameRasters）：截图门禁、离屏会话、活体/位图交接。
  *
- * 复现的 bug：截图从静置到编码可达数秒，期间 agent 改了代码（HMR/文件监听触发
- * invalidate），但截图完成后的 finally 无条件清掉脏标记——这次 invalidate 被吞掉，
- * 旧位图永久留存，直到用户点进 frame 才发现活体和位图对不上。
+ * 分层：排队的优先级、失效代数、缓存的新旧判定都在 raster/scheduler 与 raster/store 的
+ * 用例里，这里只测这个外壳独有的几件事——首次同步尺寸与指纹之前不动手、热开命中缓存不
+ * 重截、离屏引擎失联只上报一次、与交付物截图共用的串行锁、强制活体/交互期停放/取消选中
+ * 后的交接、以及尺寸变化后的重新出图。
  */
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { PluginContext } from "@vetta-org/plugin-sdk";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { BridgeHub } from "../src/canvas/bridge-client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearFrameErrors, setFrameError } from "../src/canvas/design-runtime";
 import { type FrameRasterState, useFrameRasters } from "../src/canvas/frame-raster";
+import { OFFSCREEN_RASTER_SLOTS } from "../src/canvas/offscreen-raster";
+import { IDLE_MS, MAX_CAPTURE_ATTEMPTS, RETRY_BACKOFF_MS } from "../src/canvas/raster/scheduler";
+import type { TileRecord } from "../src/canvas/raster-cache";
+import type { VetdFrameEntry } from "../src/vetd/manifest-types";
 import { setPluginCtx } from "../src/plugin-context";
 
-/** SETTLE_MS 的镜像：测试只需要「大于静置时间」，不必和实现逐字节同步。 */
-const SETTLE = 500;
+/** 合法的 jpeg data URL：摄入在主线程退路上只做 base64 → Blob，不解码像素。 */
+const CAPTURED = "data:image/jpeg;base64,/9j/AA==";
+const RECAPTURED = "data:image/jpeg;base64,/9j/AQ==";
 
-interface PendingCapture {
-	frameId: string;
-	resolve: (dataUrl: string) => void;
-	reject: (error: unknown) => void;
+/** 位图库的读换成内存清单；其余（帧索引、清理）仍是真实现。 */
+const CACHED = vi.hoisted(() => [] as TileRecord[]);
+vi.mock("../src/canvas/raster-cache", async (importOriginal) => {
+	const original = await importOriginal<typeof import("../src/canvas/raster-cache")>();
+	return { ...original, loadTiles: async () => CACHED };
+});
+
+interface OffscreenOptions {
+	url: string;
+	width: number;
+	height: number;
+	sessionKey?: string;
+	pixelRatio?: number;
+	format?: string;
+	prepareScript?: string;
 }
 
-interface TestOffscreenContext {
-	port: number;
-	sizeOf(frameId: string): { width: number; height: number } | null;
-	onUnavailable?(error: unknown): void;
+interface OffscreenResult {
+	dataUrl: string;
+	scaleFactor: number;
 }
 
-let captures: PendingCapture[];
-let bridge: BridgeHub;
-let latest: FrameRasterState;
-let root: Root;
-let container: HTMLElement;
-
-function Harness(props: {
-	frameIds: readonly string[];
+interface HarnessProps {
 	activeFrameId: string | null;
 	interacting?: boolean;
-	offscreen?: TestOffscreenContext | null;
-}): null {
+	suspended?: boolean;
+	offscreen?: { port: number; onUnavailable?(error: unknown): void };
+}
+
+let latest: FrameRasterState;
+let root: Root | null = null;
+let container: HTMLElement | null = null;
+
+function Harness({
+	activeFrameId,
+	interacting = false,
+	suspended = false,
+	offscreen = { port: 5173 },
+}: HarnessProps): null {
 	latest = useFrameRasters({
-		bridge,
 		cacheKey: "/design/demo.vetd",
-		frameIds: props.frameIds,
-		activeFrameId: props.activeFrameId,
-		interacting: props.interacting ?? false,
-		offscreen: props.offscreen ?? null,
+		activeFrameId,
+		interacting,
+		suspended,
+		offscreen,
 	});
 	return null;
 }
 
-/** 让 restore effect 里的 IndexedDB promise 链走完（缓存不可用路径）。 */
+function installOffscreen(capture: (options: OffscreenOptions) => Promise<OffscreenResult>): void {
+	setPluginCtx({
+		capture: { offscreen: capture, releaseOffscreen: async () => undefined },
+	} as unknown as PluginContext);
+}
+
+/** 截图立即成功；交回它收到的每个请求，供断言槽位/尺寸/倍率。 */
+function installCapturing(): OffscreenOptions[] {
+	const seen: OffscreenOptions[] = [];
+	installOffscreen(async (options) => {
+		seen.push(options);
+		return { dataUrl: CAPTURED, scaleFactor: 1 };
+	});
+	return seen;
+}
+
+function frame(id: string, size: { width?: number; height?: number } = {}): VetdFrameEntry {
+	const width = size.width ?? 390;
+	const height = size.height ?? 844;
+	return { id, file: `frames/${id}.tsx`, x: 0, y: 0, width, height, title: id, meta: { width, height, title: id } };
+}
+
+function stampsOf(...ids: readonly string[]): Map<string, string> {
+	return new Map(ids.map((id) => [id, "s1"]));
+}
+
 async function flushMicrotasks(): Promise<void> {
 	await act(async () => {
-		for (let i = 0; i < 8; i += 1) await Promise.resolve();
+		for (let i = 0; i < 12; i += 1) await Promise.resolve();
 	});
 }
 
@@ -65,15 +109,29 @@ async function advance(ms: number): Promise<void> {
 	});
 }
 
-async function mount(
-	frameIds: readonly string[],
-	offscreen?: TestOffscreenContext | null,
-): Promise<void> {
+async function render(props: Partial<HarnessProps> = {}): Promise<void> {
+	await act(async () => {
+		root?.render(createElement(Harness, { activeFrameId: null, ...props }));
+	});
+	await flushMicrotasks();
+}
+
+async function mount(props: Partial<HarnessProps> = {}): Promise<void> {
 	container = document.createElement("div");
 	document.body.appendChild(container);
 	root = createRoot(container);
+	await render(props);
+}
+
+/** 把画布布局推给 hook；给了 stamps 就一并把源码指纹送到。 */
+async function attach(frames: readonly VetdFrameEntry[], stamps?: ReadonlyMap<string, string>): Promise<void> {
 	await act(async () => {
-		root.render(createElement(Harness, { frameIds, activeFrameId: null, offscreen }));
+		latest.syncFrames(frames);
+	});
+	await flushMicrotasks();
+	if (!stamps) return;
+	await act(async () => {
+		latest.setStamps(stamps);
 	});
 	await flushMicrotasks();
 }
@@ -81,452 +139,356 @@ async function mount(
 beforeEach(() => {
 	vi.useFakeTimers();
 	(globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
-	// 测试环境没有可用的 IndexedDB：raster-cache 会安静地退回「无缓存」路径。
+	// 1 倍屏：只有基础层，截图的次数与内容都可数。
+	Object.defineProperty(window, "devicePixelRatio", { configurable: true, value: 1 });
+	// 测试环境没有可用的 IndexedDB：写入安静地失败，内存里的 Blob 照样能显示。
 	vi.stubGlobal("indexedDB", undefined);
-	// decodeRaster 走 new Image().decode()；给一个立即成功的替身。
-	vi.stubGlobal(
-		"Image",
-		class {
-			src = "";
-			decode(): Promise<void> {
-				return Promise.resolve();
-			}
-		},
-	);
-	captures = [];
-	bridge = {
-		capture: (frameId: string) =>
-			new Promise<string>((resolve, reject) => {
-				captures.push({ frameId, resolve, reject });
-			}),
-	} as unknown as BridgeHub;
+	CACHED.length = 0;
+	clearFrameErrors();
+	setPluginCtx(null as unknown as PluginContext);
 });
 
 afterEach(async () => {
+	const mounted = root;
 	await act(async () => {
-		root.unmount();
+		mounted?.unmount();
 	});
-	container.remove();
+	root = null;
+	container?.remove();
+	container = null;
+	clearFrameErrors();
+	setPluginCtx(null as unknown as PluginContext);
 	vi.useRealTimers();
 	vi.unstubAllGlobals();
 });
 
-it("rendered 信号之前不截图，避免截到未渲染完成的空白", async () => {
-	await mount(["a"]);
+describe("useFrameRasters", () => {
+	it("首次同步尺寸与指纹之前一张都不截", async () => {
+		const calls = installCapturing();
+		await mount();
+		await advance(1_000);
+		expect(calls).toHaveLength(0);
 
-	// dirty 从冷启动 restore 就有了，但 iframe 首帧还没画出来：不许截。
-	await advance(SETTLE * 4);
-	expect(captures.length).toBe(0);
+		// 有帧、有尺寸，但源码指纹还没到：缓存的新旧无从判断，先不动手。
+		await attach([frame("a")]);
+		await advance(1_000);
+		expect(calls).toHaveLength(0);
 
-	act(() => latest.notifyRendered("a"));
-	await advance(SETTLE);
-	expect(captures.length).toBe(1);
-});
-
-it("截图期间被 invalidate 的 frame 会重新截图，而不是停在旧位图", async () => {
-	await mount(["a"]);
-
-	act(() => latest.notifyRendered("a"));
-	await advance(SETTLE);
-	expect(captures.length).toBe(1);
-
-	// 截图还没回来时 agent 改了代码：HMR / 文件监听触发 invalidate。
-	act(() => latest.invalidate("a"));
-
-	// 旧内容的截图此刻才落地。
-	captures[0].resolve("data:stale");
-	await flushMicrotasks();
-
-	// 脏标记必须还在：重新排队截一张新的。
-	await advance(SETTLE);
-	expect(captures.length).toBe(2);
-
-	captures[1].resolve("data:fresh");
-	await flushMicrotasks();
-	expect(latest.rasterOf("a")).toBe("data:fresh");
-
-	// 收敛：没有新的 invalidate 就不再重截。
-	await advance(SETTLE * 4);
-	expect(captures.length).toBe(2);
-});
-
-/**
- * 复现的 bug：vetd_screenshot / 导出走的是另一个截图入口，不经过队列的串行控制，
- * 于是「agent 写完源码（这一帧变脏进队列）→ 立刻截图」会让两次 html-to-image 同时
- * 打同一个 iframe，互相拖慢到双双超时。
- */
-it("交付物截图持锁期间，位图队列不会并发截同一帧", async () => {
-	await mount(["a"]);
-
-	// vetd_screenshot 先拿到锁。
-	const tool = latest.withCaptureLock(() => bridge.capture("a"));
-	await flushMicrotasks();
-	expect(captures.length).toBe(1);
-
-	// 同一时刻这一帧渲染完成，队列也想截它——必须卡在锁上。
-	act(() => latest.notifyRendered("a"));
-	await advance(SETTLE * 2);
-	expect(captures.length).toBe(1);
-
-	captures[0].resolve("data:tool");
-	await act(async () => {
-		await tool;
-	});
-	await flushMicrotasks();
-	expect(captures.length).toBe(2);
-});
-
-/**
- * 离屏模式（宿主 ctx.capture 可用）：截图走主进程隐藏窗口，不再要求 frame 挂活体
- * iframe、也没有 rendered 门禁——冷启动第一轮就能开截。
- */
-it("离屏模式下不等 rendered 信号、不要求挂载就开始截图", async () => {
-	const offscreenCalls: string[] = [];
-	setPluginCtx({
-		capture: {
-			offscreen: (options: { prepareScript?: string }) => {
-				offscreenCalls.push(options.prepareScript ?? "");
-				return Promise.resolve({ dataUrl: "data:offscreen", scaleFactor: 2 });
-			},
-			releaseOffscreen: () => Promise.resolve(),
-		},
-	} as unknown as PluginContext);
-	try {
-		await mount(["a"], { port: 5173, sizeOf: () => ({ width: 390, height: 844 }) });
-
-		// 没有任何 rendered 信号，也照样进入截图（宿主侧自己等引擎的就绪标记）。
-		await advance(50);
-		await flushMicrotasks();
-		expect(offscreenCalls.length).toBe(1);
-		expect(offscreenCalls[0]).toContain("show-frame");
-		// html-to-image 老路一次都不该走。
-		expect(captures.length).toBe(0);
-		expect(latest.rasterOf("a")).toBe("data:offscreen");
-	} finally {
-		setPluginCtx(null as unknown as PluginContext);
-	}
-});
-
-it("没有 invalidate 时只截一次，位图落地后 frame 退出活体", async () => {
-	await mount(["a"]);
-
-	act(() => latest.notifyRendered("a"));
-	await advance(SETTLE);
-	expect(captures.length).toBe(1);
-
-	captures[0].resolve("data:only");
-	await flushMicrotasks();
-	expect(latest.rasterOf("a")).toBe("data:only");
-	expect(latest.isLive("a")).toBe(false);
-
-	await advance(SETTLE * 4);
-	expect(captures.length).toBe(1);
-});
-
-/**
- * 冷启动时二十帧的设计稿如果一张接一张地截，排在后面的十几帧全程只有启动占位——
- * 「每个 frame 都载入得很慢」就是这么来的。离屏窗口不占画布主线程，队列按槽位并发。
- */
-it("离屏模式下并发截图，不同帧落在不同的离屏会话上", async () => {
-	const pending: { sessionKey: string; resolve: (value: { dataUrl: string; scaleFactor: number }) => void }[] = [];
-	setPluginCtx({
-		capture: {
-			offscreen: (options: { sessionKey?: string }) =>
-				new Promise<{ dataUrl: string; scaleFactor: number }>((resolve) => {
-					pending.push({ sessionKey: options.sessionKey ?? "", resolve });
-				}),
-			releaseOffscreen: () => Promise.resolve(),
-		},
-	} as unknown as PluginContext);
-	try {
-		await mount(["a", "b", "c", "d"], { port: 5173, sizeOf: () => ({ width: 390, height: 844 }) });
-		await advance(50);
-		await flushMicrotasks();
-
-		// 三张同时在跑，第四张等空位——上限来自宿主的每插件会话数（留一个给交付物截图）。
-		expect(pending.length).toBe(3);
-		expect(new Set(pending.map((call) => call.sessionKey)).size).toBe(3);
-
-		pending[0].resolve({ dataUrl: "data:a", scaleFactor: 2 });
-		await flushMicrotasks();
-		await advance(50);
-		await flushMicrotasks();
-		expect(pending.length).toBe(4);
-		// 空出来的槽位被复用，不会无限开窗口。
-		expect(pending[3].sessionKey).toBe(pending[0].sessionKey);
-	} finally {
-		setPluginCtx(null as unknown as PluginContext);
-	}
-});
-
-it("预览端口失联时只上报一次并抑制并发槽的重复错误日志", async () => {
-	const failure = new Error("ERR_CONNECTION_REFUSED (-102) loading 'http://127.0.0.1:53114/'");
-	const onUnavailable = vi.fn();
-	const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
-	setPluginCtx({
-		capture: {
-			offscreen: () => Promise.reject(failure),
-			releaseOffscreen: () => Promise.resolve(),
-		},
-	} as unknown as PluginContext);
-	try {
-		await mount(["a", "b", "c"], {
-			port: 53114,
-			sizeOf: () => ({ width: 390, height: 844 }),
-			onUnavailable,
+		await act(async () => {
+			latest.setStamps(stampsOf("a"));
 		});
-		await advance(50);
+		await advance(0);
+		await flushMicrotasks();
+		expect(calls).toHaveLength(1);
+		// 离屏截图不要求帧挂 iframe：冷启动第一轮就能出图。
+		expect(latest.isMounted("a")).toBe(false);
+	});
+
+	it("缓存与指纹对得上时热开不重截", async () => {
+		CACHED.push({
+			frameId: "a",
+			ratio: 1,
+			index: 0,
+			blob: new Blob(["cached"], { type: "image/jpeg" }),
+			rect: { x: 0, y: 0, width: 390, height: 844 },
+			frameWidth: 390,
+			frameHeight: 844,
+			stamp: "s1",
+			usedAt: 1,
+		});
+		const calls = installCapturing();
+		await mount();
+		await attach([frame("a")], stampsOf("a"));
+		await advance(IDLE_MS * 10);
+		await flushMicrotasks();
+		expect(latest.rasters?.store.snapshot("a")?.covered).toBe(true);
+		expect(calls).toHaveLength(0);
+	});
+
+	it("截到基础层后不再重截，帧也不必挂 iframe", async () => {
+		const calls = installCapturing();
+		await mount();
+		await attach([frame("a")], stampsOf("a"));
+		await advance(IDLE_MS + 50);
+		await flushMicrotasks();
+		expect(calls).toHaveLength(1);
+		expect(calls[0].pixelRatio).toBe(1);
+		expect(latest.rasters?.store.snapshot("a")?.covered).toBe(true);
+		expect(latest.isLive("a")).toBe(false);
+
+		await advance(IDLE_MS * 10);
+		await flushMicrotasks();
+		expect(calls).toHaveLength(1);
+	});
+
+	it("离屏引擎失联时只上报一次，并发的槽不重复刷日志", async () => {
+		const failure = new Error("ERR_CONNECTION_REFUSED (-102) loading 'http://127.0.0.1:53114/'");
+		const onUnavailable = vi.fn();
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+		installOffscreen(() => Promise.reject(failure));
+		await mount({ offscreen: { port: 53114, onUnavailable } });
+		await attach([frame("a"), frame("b"), frame("c")], stampsOf("a", "b", "c"));
+		await advance(IDLE_MS + 50);
 		await flushMicrotasks();
 
 		expect(onUnavailable).toHaveBeenCalledTimes(1);
 		expect(onUnavailable).toHaveBeenCalledWith(failure);
-		expect(consoleError).toHaveBeenCalledTimes(1);
-	} finally {
-		consoleError.mockRestore();
-		setPluginCtx(null as unknown as PluginContext);
-	}
-});
+		// 引擎失联不是「这一帧坏了」：不进失败兜底，也不为每个槽刷一条 warn。
+		expect(warn).not.toHaveBeenCalled();
+		warn.mockRestore();
+	});
 
-/**
- * 复现的 bug：引擎侧的 FramePainted 没有依赖数组，frame 每提交一次就重发一条
- * rendered（engine/src/main.tsx）。画布收到后无条件换掉 dirty 的引用，截图 effect
- * 跟着重跑，cleanup 把还在静置等待的那张作废重来——信号间隔短于静置时间时，这一帧
- * 永远截不出来，整块画布还陪着一轮轮重渲染（肉眼就是画布发闪）。
- */
-it("重复的 rendered 不会把还在静置的截图一再作废", async () => {
-	await mount(["a"]);
+	it("离屏引擎失联重试用尽后，帧仍进活体兜底而不是一直空白", async () => {
+		const failure = new Error("ERR_CONNECTION_REFUSED (-102) loading 'http://127.0.0.1:53114/'");
+		const onUnavailable = vi.fn();
+		const attempts: number[] = [];
+		installOffscreen((options) => {
+			attempts.push(options.height);
+			return Promise.reject(failure);
+		});
+		await mount({ offscreen: { port: 53114, onUnavailable } });
+		await attach([frame("a")], stampsOf("a"));
 
-	act(() => latest.notifyRendered("a"));
-	// 每隔「短于静置时间」就来一条，模拟 frame 持续提交。
-	for (let i = 0; i < 4; i += 1) {
-		await advance(SETTLE * 0.6);
-		act(() => latest.notifyRendered("a"));
-	}
-
-	expect(captures.length).toBeGreaterThan(0);
-});
-
-/**
- * 去重不能把构建失败那条恢复路径一起吃掉：错误态存在 design-runtime 的模块级 store
- * 里，不是这个 hook 的依赖，队列唯一的复活输入就是 frame 恢复渲染时那条 rendered。
- */
-it("构建失败期间被跳过的 frame，恢复渲染后会重新进队列", async () => {
-	await mount(["a"]);
-
-	setFrameError("a", "Unexpected token");
-	act(() => latest.notifyRendered("a"));
-	await advance(SETTLE * 2);
-	expect(captures.length).toBe(0);
-
-	// 改好了：引擎重新渲染、错误清空，随后补上这一帧的 rendered。
-	setFrameError("a", null);
-	act(() => latest.notifyRendered("a"));
-	await advance(SETTLE * 2);
-	expect(captures.length).toBe(1);
-
-	clearFrameErrors();
-});
-
-/**
- * 离屏模式下「有位图的 frame 一律不挂 iframe」，于是每次选中都要从零新建一个跨源
- * iframe、整页重启引擎，取消选中再销毁。来回点选就是来回重建，每次都重走一遍
- * 「空白 → 位图盖住 → 画出来」，画布跟着闪。刚取消选中的那一帧要留住。
- */
-it("刚取消选中的 frame 保持挂载，再次选中时不用重建 iframe", async () => {
-	setPluginCtx({
-		capture: {
-			offscreen: () => Promise.resolve({ dataUrl: "data:offscreen", scaleFactor: 2 }),
-			releaseOffscreen: () => Promise.resolve(),
-		},
-	} as unknown as PluginContext);
-	try {
-		const offscreen = { port: 5173, sizeOf: () => ({ width: 390, height: 844 }) };
-		await mount(["a", "b"], offscreen);
-		await advance(50);
+		// 第 1 次：等静置后开截；退避期内不重试，也不该提前挂兜底 iframe。
+		await advance(IDLE_MS + 50);
 		await flushMicrotasks();
-
-		// 两帧都截好了，都退出活体。
+		expect(attempts).toHaveLength(1);
+		expect(latest.isMounted("a")).toBe(false);
+		await advance(RETRY_BACKOFF_MS + 50);
+		await flushMicrotasks();
+		expect(attempts).toHaveLength(2);
 		expect(latest.isMounted("a")).toBe(false);
 
-		const render = async (activeFrameId: string | null): Promise<void> => {
-			await act(async () => {
-				root.render(createElement(Harness, { frameIds: ["a", "b"], activeFrameId, offscreen }));
-			});
-		};
-
-		await render("a");
+		// 第 3 次仍失联：这一版内容不再重试，帧要退回活体兜底，不能没有位图又没 iframe。
+		await advance(RETRY_BACKOFF_MS * 2 + 50);
+		await flushMicrotasks();
+		expect(attempts).toHaveLength(MAX_CAPTURE_ATTEMPTS);
+		expect(onUnavailable).toHaveBeenCalledTimes(1);
+		expect(latest.rasters?.store.snapshot("a")?.covered).toBe(false);
 		expect(latest.isMounted("a")).toBe(true);
 		expect(latest.isLive("a")).toBe(true);
+	});
 
-		// 取消选中：位图接管画面，但 iframe 留着，再次选中只翻一个 display。
-		await render(null);
-		expect(latest.isMounted("a")).toBe(true);
-		expect(latest.isLive("a")).toBe(false);
+	it("构建失败的帧不截，错误清空后重新进队列", async () => {
+		const calls = installCapturing();
+		await mount();
+		setFrameError("a", "Unexpected token");
+		await attach([frame("a")], stampsOf("a"));
+		await advance(IDLE_MS * 4);
+		expect(calls).toHaveLength(0);
 
-		await render("a");
-		expect(latest.isLive("a")).toBe(true);
-	} finally {
-		setPluginCtx(null as unknown as PluginContext);
-	}
-});
+		// 改好了：design-runtime 的通知让调度器再看一遍能不能开工。
+		setFrameError("a", null);
+		await advance(0);
+		await flushMicrotasks();
+		expect(calls).toHaveLength(1);
+	});
 
-/**
- * 缩放/平移途中活体 iframe 是最贵的一层：跨源渲染树套在 world 的 scale 底下，缩放每变
- * 一档就得连同它整棵树重新光栅化。有位图的先用位图顶着，iframe 只收起不卸载。
- */
-it("交互期把有位图的 frame 降为位图，iframe 收起但不卸载", async () => {
-	setPluginCtx({
-		capture: {
-			offscreen: () => Promise.resolve({ dataUrl: "data:offscreen", scaleFactor: 2 }),
-			releaseOffscreen: () => Promise.resolve(),
-		},
-	} as unknown as PluginContext);
-	try {
-		const offscreen = { port: 5173, sizeOf: () => ({ width: 390, height: 844 }) };
-		await mount(["a", "b"], offscreen);
-		await advance(50);
+	it("交付物截图共用的串行锁：一次只跑一个，失败不堵后面的", async () => {
+		await mount();
+		const order: string[] = [];
+		let release = (): void => undefined;
+		const gate = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		const first = latest.withCaptureLock(async () => {
+			order.push("a:start");
+			await gate;
+			order.push("a:end");
+		});
+		const second = latest.withCaptureLock(async () => {
+			order.push("b");
+		});
+		await flushMicrotasks();
+		expect(order).toEqual(["a:start"]);
+		release();
+		await act(async () => {
+			await first;
+			await second;
+		});
+		expect(order).toEqual(["a:start", "a:end", "b"]);
+
+		await expect(latest.withCaptureLock(() => Promise.reject(new Error("tool failed")))).rejects.toThrow("tool failed");
+		const after = vi.fn();
+		await latest.withCaptureLock(async () => {
+			after();
+		});
+		expect(after).toHaveBeenCalledTimes(1);
+	});
+
+	it("离屏并发占满槽位，空出来的槽位复用同一个会话", async () => {
+		const pending: { sessionKey: string; resolve(result: OffscreenResult): void }[] = [];
+		installOffscreen(
+			(options) =>
+				new Promise<OffscreenResult>((resolve) => {
+					pending.push({ sessionKey: options.sessionKey ?? "", resolve });
+				}),
+		);
+		await mount();
+		await attach([frame("a"), frame("b"), frame("c"), frame("d")], stampsOf("a", "b", "c", "d"));
+		await advance(IDLE_MS + 50);
 		await flushMicrotasks();
 
-		const render = async (interacting: boolean): Promise<void> => {
-			await act(async () => {
-				root.render(createElement(Harness, { frameIds: ["a", "b"], activeFrameId: "a", interacting, offscreen }));
-			});
-		};
+		expect(pending).toHaveLength(OFFSCREEN_RASTER_SLOTS);
+		expect(new Set(pending.map((call) => call.sessionKey)).size).toBe(OFFSCREEN_RASTER_SLOTS);
 
-		await render(false);
+		pending[0].resolve({ dataUrl: CAPTURED, scaleFactor: 1 });
+		await advance(0);
+		await flushMicrotasks();
+		expect(pending).toHaveLength(OFFSCREEN_RASTER_SLOTS + 1);
+		expect(pending[OFFSCREEN_RASTER_SLOTS].sessionKey).toBe(pending[0].sessionKey);
+	});
+
+	it("刚取消选中的帧保持挂载，再次选中只翻显示", async () => {
+		installCapturing();
+		await mount();
+		await attach([frame("a"), frame("b")], stampsOf("a", "b"));
+		await advance(IDLE_MS + 50);
+		await flushMicrotasks();
+		expect(latest.isMounted("a")).toBe(false);
+
+		await render({ activeFrameId: "a" });
 		expect(latest.isMounted("a")).toBe(true);
 		expect(latest.isLive("a")).toBe(true);
 
-		// 手势开始：位图顶上，iframe 收起。
-		await render(true);
-		expect(latest.isLive("a")).toBe(false);
-		// 但必须还挂着——卸掉就要整页重新加载，操作结束会看见一轮重启。
+		// 取消选中：位图接管画面，但 iframe 留着，再次选中不必整页重启。
+		await render({ activeFrameId: null });
 		expect(latest.isMounted("a")).toBe(true);
-		// 而且只能透明、不能 display:none：手势锁定在这个 iframe 上，收起来余下的滚轮全丢。
+		expect(latest.isLive("a")).toBe(false);
+		expect(latest.isParked("a")).toBe(false);
+
+		await render({ activeFrameId: "a" });
+		expect(latest.isLive("a")).toBe(true);
+	});
+
+	it("交互期把有位图的选中帧降为位图，iframe 只收起不卸载", async () => {
+		installCapturing();
+		await mount();
+		await attach([frame("a"), frame("b")], stampsOf("a", "b"));
+		await advance(IDLE_MS + 50);
+		await flushMicrotasks();
+
+		await render({ activeFrameId: "a", interacting: false });
+		expect(latest.isLive("a")).toBe(true);
+
+		await render({ activeFrameId: "a", interacting: true });
 		expect(latest.isParked("a")).toBe(true);
-		// 本来就只显示位图的 b 不在此列，照旧收着。
+		expect(latest.isLive("a")).toBe(false);
+		// 收起而不是卸载：手势锁定在这个跨源 iframe 上，卸掉会丢余下的滚轮事件。
+		expect(latest.isMounted("a")).toBe(true);
 		expect(latest.isParked("b")).toBe(false);
 
-		// 结束后恢复活体。
-		await render(false);
+		await render({ activeFrameId: "a", interacting: false });
+		expect(latest.isParked("a")).toBe(false);
+		expect(latest.isLive("a")).toBe(true);
+	});
+
+	it("交互期没有位图的帧仍然保持活体", async () => {
+		await mount();
+		await render({ activeFrameId: "a", interacting: true });
 		expect(latest.isLive("a")).toBe(true);
 		expect(latest.isParked("a")).toBe(false);
-	} finally {
-		setPluginCtx(null as unknown as PluginContext);
-	}
-});
-
-/** 还没截到位图的 frame 不能收：那是它此刻唯一有内容的层，收起来就是一片空白。 */
-it("交互期没有位图的 frame 仍然保持活体", async () => {
-	await mount(["a"]);
-
-	await act(async () => {
-		root.render(createElement(Harness, { frameIds: ["a"], activeFrameId: null, interacting: true }));
 	});
-	expect(latest.rasterOf("a")).toBe(null);
-	expect(latest.isLive("a")).toBe(true);
-	expect(latest.isParked("a")).toBe(false);
-});
 
-/**
- * 用户在一帧里切了主题（写进 localStorage）：这是整个设计共用的状态，所有位图都按旧
- * 状态截的，要全部重截；还挂着的其他 iframe 内存里也是旧状态，要重新加载。来源那一帧
- * 自己已经是新状态，不能打断它。
- */
-it("持久化状态变化后全部重截，并重载其他还挂着的 iframe", async () => {
-	const pending: { resolve: (value: { dataUrl: string; scaleFactor: number }) => void }[] = [];
-	setPluginCtx({
-		capture: {
-			offscreen: () =>
-				new Promise<{ dataUrl: string; scaleFactor: number }>((resolve) => {
-					pending.push({ resolve });
-				}),
-			releaseOffscreen: () => Promise.resolve(),
-		},
-	} as unknown as PluginContext);
-	try {
-		const offscreen = { port: 5173, sizeOf: () => ({ width: 390, height: 844 }) };
-		await mount(["a", "b", "c"], offscreen);
-		// 还没有任何位图：b、c 以活体兜底显示，a 被选中。
-		await act(async () => {
-			root.render(createElement(Harness, { frameIds: ["a", "b", "c"], activeFrameId: "a", offscreen }));
+	it("runLive 期间强制活体，调用结束交回位图", async () => {
+		installCapturing();
+		await mount();
+		await attach([frame("a")], stampsOf("a"));
+		await advance(IDLE_MS + 50);
+		await flushMicrotasks();
+		expect(latest.isMounted("a")).toBe(false);
+
+		let release = (): void => undefined;
+		const work = new Promise<void>((resolve) => {
+			release = resolve;
 		});
-		await advance(50);
+		let running: Promise<string> = Promise.resolve("");
+		await act(async () => {
+			running = latest.runLive("a", () => work.then(() => "done"));
+		});
+		await advance(2_000);
+		await flushMicrotasks();
+		expect(latest.isMounted("a")).toBe(true);
+		expect(latest.isLive("a")).toBe(true);
+
+		release();
+		await act(async () => {
+			await running;
+		});
+		await flushMicrotasks();
+		expect(latest.isLive("a")).toBe(false);
+		expect(latest.isMounted("a")).toBe(false);
+	});
+
+	it("持久化状态变化后重载其他还挂着的 iframe，不动来源帧", async () => {
+		installCapturing();
+		await mount();
+		await attach([frame("a"), frame("b"), frame("c")], stampsOf("a", "b", "c"));
+		await advance(IDLE_MS + 50);
+		await flushMicrotasks();
+
+		// b 因为要跑一段只能在活体里做的事而挂着；c 没挂，a 是这次改动来源。
+		let release = (): void => undefined;
+		const work = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		let running: Promise<void> = Promise.resolve();
+		await act(async () => {
+			running = latest.runLive("b", () => work);
+		});
+		await advance(2_000);
 		await flushMicrotasks();
 		expect(latest.isMounted("b")).toBe(true);
-		expect(latest.isMounted("c")).toBe(true);
+
 		const before = { a: latest.reloadNonceOf("a"), b: latest.reloadNonceOf("b"), c: latest.reloadNonceOf("c") };
-
-		// 截图还在飞的时候，用户在 a 里切了主题。
-		act(() => latest.storageChanged("a"));
-
-		// b、c 的 iframe 内存里还是旧状态，重新加载；a 是来源，正在操作，不能打断。
+		const sourceStamp = latest.rasters?.store.stampOf("a");
+		await act(async () => {
+			latest.storageChanged("a");
+		});
 		expect(latest.reloadNonceOf("a")).toBe(before.a);
 		expect(latest.reloadNonceOf("b")).toBe(before.b + 1);
-		expect(latest.reloadNonceOf("c")).toBe(before.c + 1);
+		expect(latest.reloadNonceOf("c")).toBe(before.c);
+		// 此端口的临时 localStorage 不会随重开走；新图不能用新会话的默认内容指纹落盘。
+		const seededStamp = latest.rasters?.store.stampOf("a");
+		expect(seededStamp).not.toBe(sourceStamp);
+		expect(seededStamp).toEqual(expect.any(String));
+		await act(async () => latest.setStamps(stampsOf("a", "b", "c")));
+		expect(latest.rasters?.store.stampOf("a")).toBe(seededStamp);
 
-		// 在飞的那几张是按旧状态截的：落地后仍留在队列里重截，而不是就此收工。
-		const inFlight = pending.length;
-		for (const call of pending.splice(0)) call.resolve({ dataUrl: "data:stale", scaleFactor: 2 });
+		release();
+		await act(async () => {
+			await running;
+		});
+	});
+
+	it("选中的 frame 尺寸变了：交互期不拿旧尺寸的位图顶替，并按新尺寸重截", async () => {
+		const heights: number[] = [];
+		installOffscreen(async (options) => {
+			heights.push(options.height);
+			return { dataUrl: options.height === 844 ? CAPTURED : RECAPTURED, scaleFactor: 1 };
+		});
+		await mount();
+		await attach([frame("a")], stampsOf("a"));
+		await advance(IDLE_MS + 50);
 		await flushMicrotasks();
-		await advance(50);
-		await flushMicrotasks();
-		expect(inFlight).toBeGreaterThan(0);
-		expect(pending.length).toBe(inFlight);
-	} finally {
-		setPluginCtx(null as unknown as PluginContext);
-	}
-});
+		expect(heights).toEqual([844]);
+		await render({ activeFrameId: "a", interacting: false });
+		expect(latest.isLive("a")).toBe(true);
 
-/**
- * 复现的 bug：选中状态下点「展开」，frame 的显示高度变了，可选中的那一帧不进截图队列，
- * 位图还是按旧尺寸截的；这时一缩放/平移，交互期把它降为位图，旧图被拉伸进新尺寸里，
- * 和活体对不上——要失焦一次才会重截。
- */
-it("选中的 frame 改了尺寸后，交互期不拿旧尺寸的位图顶替，并立即按新尺寸重截", async () => {
-	const heights: number[] = [];
-	setPluginCtx({
-		capture: {
-			offscreen: (options: { height: number }) => {
-				heights.push(options.height);
-				return Promise.resolve({ dataUrl: `data:h${options.height}`, scaleFactor: 2 });
-			},
-			releaseOffscreen: () => Promise.resolve(),
-		},
-	} as unknown as PluginContext);
-	try {
-		let height = 844;
-		const offscreen = { port: 5173, sizeOf: () => ({ width: 390, height }) };
-		await mount(["a"], offscreen);
-		await advance(50);
-		await flushMicrotasks();
-		expect(latest.rasterOf("a")).toBe("data:h844");
-
-		const render = async (interacting: boolean): Promise<void> => {
-			await act(async () => {
-				root.render(createElement(Harness, { frameIds: ["a"], activeFrameId: "a", interacting, offscreen }));
-			});
-		};
-		await render(false);
-
-		// 选中状态下展开：显示高度变了，画布让旧位图作废。
-		height = 2000;
-		act(() => latest.invalidate("a"));
-		await render(true);
-		// 旧位图尺寸不对：交互期继续显示活体，不拿它顶上。
+		// 展开：显示高度变了，旧位图对新尺寸不成立。
+		await attach([frame("a", { height: 2_000 })]);
+		await render({ activeFrameId: "a", interacting: true });
 		expect(latest.isParked("a")).toBe(false);
 		expect(latest.isLive("a")).toBe(true);
 
 		// 选中着也要按新尺寸重截，不必等失焦。
-		await advance(50);
+		await advance(IDLE_MS + 50);
 		await flushMicrotasks();
-		expect(heights).toEqual([844, 2000]);
-		expect(latest.rasterOf("a")).toBe("data:h2000");
+		expect(heights).toEqual([844, 2_000]);
+		expect(latest.rasters?.store.snapshot("a")?.covered).toBe(true);
 
 		// 新位图对得上了：交互期照常降为位图。
-		await render(true);
+		await render({ activeFrameId: "a", interacting: true });
 		expect(latest.isParked("a")).toBe(true);
-	} finally {
-		setPluginCtx(null as unknown as PluginContext);
-	}
+	});
 });

@@ -12,7 +12,6 @@
  *                    | frame-error | context-menu | navigated | wheel | space | element-resolved
  *                    | storage | status-bar-kind
  */
-import { toJpeg, toPng } from "html-to-image";
 import { pathOfFrame } from "./routes";
 import { isRoundFrame } from "./round-frame";
 import { watchCustomStatusBar } from "./status-bar-probe";
@@ -352,6 +351,7 @@ function captureStyleProperties(): string[] {
  */
 function pinSingleLineText(): () => void {
 	const touched: Array<[HTMLElement, string]> = [];
+	const range = document.createRange();
 	for (const el of document.body.querySelectorAll<HTMLElement>("*")) {
 		if (!el.textContent?.trim()) continue;
 		const style = window.getComputedStyle(el);
@@ -361,15 +361,15 @@ function pinSingleLineText(): () => void {
 		}
 		const ws = style.whiteSpace;
 		if (ws.includes("nowrap") || ws.includes("pre") || ws.includes("break-spaces")) continue;
-		const range = document.createRange();
 		range.selectNodeContents(el);
 		const rects = [...range.getClientRects()].filter((rect) => rect.width > 0 && rect.height > 0);
 		if (rects.length === 0) continue;
 		const tops = new Set(rects.map((rect) => Math.round(rect.top)));
 		if (tops.size !== 1) continue;
 		touched.push([el, el.style.whiteSpace]);
-		el.style.whiteSpace = "nowrap";
 	}
+	// 读完再写：不要在每个 getClientRects 之前使布局变脏。
+	for (const [el] of touched) el.style.whiteSpace = "nowrap";
 	return () => {
 		for (const [el, previous] of touched) el.style.whiteSpace = previous;
 	};
@@ -619,7 +619,7 @@ export function installBridge(host: BridgeHost): void {
 				// 设备像素比、让位图不再糊的前提。jpeg 没有透明通道，必须显式铺白底，
 				// 否则透明处会变黑。交付物（导出渲染图 / 发给 agent）继续走 png。
 				const includeStyleProperties = captureStyleProperties();
-				const encode = (): Promise<string> =>
+				const encode = ({ toJpeg, toPng }: typeof import("html-to-image")): Promise<string> =>
 					data.format === "jpeg"
 						? toJpeg(document.documentElement, {
 								pixelRatio,
@@ -633,10 +633,10 @@ export function installBridge(host: BridgeHost): void {
 				// 与活动态就对不上了——每行最后一个字被挤到下一行正是这么来的。rendered
 				// 信号那边已经等过一次（见 main.tsx 的 FramePainted），这里再挡一道：
 				// 交付物那条路（vetd_screenshot / 导出 / 复制）不经过那个信号。
-				document.fonts.ready
-					.then(() => {
+				Promise.all([document.fonts.ready, import("html-to-image")])
+					.then(([, encoder]) => {
 						const restore = pinSingleLineText();
-						return encode().finally(restore);
+						return encode(encoder).finally(restore);
 					})
 					.then((dataUrl) => post({ type: "captured", requestId, dataUrl }))
 					.catch((error: unknown) => post({ type: "captured", requestId, error: describeCaptureError(error) }))

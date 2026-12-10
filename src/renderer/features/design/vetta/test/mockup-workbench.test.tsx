@@ -12,7 +12,7 @@ vi.mock("../src/mockup/load-image", () => ({
 	loadImage: () => Promise.resolve({} as HTMLImageElement),
 }));
 vi.mock("../src/canvas/raster-cache", () => ({
-	loadRasters: () => Promise.resolve(new Map<string, string>()),
+	loadFrameThumbnails: () => Promise.resolve(new Map<string, Blob>()),
 }));
 
 import { act } from "react";

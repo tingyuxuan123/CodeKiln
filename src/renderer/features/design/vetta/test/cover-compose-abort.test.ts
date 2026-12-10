@@ -1,27 +1,16 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("../src/canvas/raster-cache", () => ({
-	loadRasters: async () => new Map([["frame", "data:image/jpeg;fake"]]),
-	saveCover: vi.fn(),
-}));
-
 import { composeCover } from "../src/canvas/cover-compose";
 
 afterEach(() => vi.unstubAllGlobals());
 
 describe("gallery cover cancellation", () => {
-	it("stops decoding after leaving and never paints a cancelled cover", async () => {
-		let imageStarted!: () => void;
-		const started = new Promise<void>((resolve) => { imageStarted = resolve; });
-		const sourceChanges: string[] = [];
-		vi.stubGlobal("Image", class {
-			onload: (() => void) | null = null;
-			onerror: (() => void) | null = null;
-			set src(value: string) {
-				sourceChanges.push(value);
-				if (value) imageStarted();
-			}
+	it("sends only tile keys and coordinates to the worker; abort cancels the job", async () => {
+		const postMessage = vi.fn();
+		vi.stubGlobal("OffscreenCanvas", class {});
+		vi.stubGlobal("Worker", class {
+			postMessage = postMessage;
 		});
 		const createElement = vi.spyOn(document, "createElement");
 		const controller = new AbortController();
@@ -34,10 +23,12 @@ describe("gallery cover cancellation", () => {
 			}],
 			controller.signal,
 		);
-		await started;
+		expect(postMessage).toHaveBeenCalledWith(expect.objectContaining({ type: "compose", frames: [
+			{ key: "/work/design.vetd::frame", x: 0, y: 0, width: 100, height: 100 },
+		] }));
 		controller.abort();
 		expect(await pending).toBeNull();
-		expect(sourceChanges).toEqual(["data:image/jpeg;fake", ""]);
+		expect(postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ type: "cancel" }));
 		expect(createElement).not.toHaveBeenCalledWith("canvas");
 		createElement.mockRestore();
 	});

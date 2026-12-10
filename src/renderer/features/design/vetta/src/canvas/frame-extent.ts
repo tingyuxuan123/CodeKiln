@@ -46,6 +46,8 @@ interface FrameExtentOptions {
 	wanted: readonly string[];
 	/** 内容版本：变了就重量。画布用位图的引用——内容一变位图必然重截。 */
 	versionOf(frameId: string): string | null;
+	/** 展开过的画板热开时，可复用指纹相同且基础层完整的高度。 */
+	freshCachedHeight?(frame: VetdFrameEntry): number | null;
 	/** 量一次完整内容高度；宿主不支持离屏截图时为 null，整个功能不出现。 */
 	measure: ((frame: VetdFrameEntry) => Promise<number>) | null;
 }
@@ -58,7 +60,7 @@ function keyOf(frame: VetdFrameEntry, version: string | null): string {
  * 按需量 frame 的完整内容高度，一次只量一个（离屏窗口是共享资源，没必要和位图队列抢）。
  * 返回查询函数：没量过的是 null；重量期间沿用上一次的值，展开的 frame 不会缩回去再弹开。
  */
-export function useFrameExtents({ frames, wanted, versionOf, measure }: FrameExtentOptions): (frameId: string) => number | null {
+export function useFrameExtents({ frames, wanted, versionOf, freshCachedHeight, measure }: FrameExtentOptions): (frameId: string) => number | null {
 	const [extents, setExtents] = useState<ReadonlyMap<string, Extent>>(new Map());
 	/** 量失败的 key：同一份内容不再重试（免得页面构建失败时反复烧离屏窗口），内容变了再说。 */
 	const failedRef = useRef(new Map<string, string>());
@@ -70,8 +72,17 @@ export function useFrameExtents({ frames, wanted, versionOf, measure }: FrameExt
 		for (const frameId of wanted) {
 			const frame = frames.find((candidate) => candidate.id === frameId);
 			if (!frame) continue;
-			const key = keyOf(frame, versionOf(frameId));
+			const version = versionOf(frameId);
+			if (freshCachedHeight && version === null) continue;
+			const key = keyOf(frame, version);
 			if (extents.get(frameId)?.key === key || failedRef.current.get(frameId) === key) continue;
+			if (frame.expanded && !extents.has(frameId)) {
+				const height = freshCachedHeight?.(frame);
+				if (height !== null && height !== undefined) {
+					setExtents((current) => new Map(current).set(frameId, { key, height }));
+					return;
+				}
+			}
 			busyRef.current = true;
 			void measure(frame)
 				.then((height) => {
@@ -88,7 +99,7 @@ export function useFrameExtents({ frames, wanted, versionOf, measure }: FrameExt
 				});
 			return;
 		}
-	}, [frames, wanted, versionOf, measure, extents, settled]);
+	}, [frames, wanted, versionOf, freshCachedHeight, measure, extents, settled]);
 
 	return useCallback((frameId: string) => extents.get(frameId)?.height ?? null, [extents]);
 }

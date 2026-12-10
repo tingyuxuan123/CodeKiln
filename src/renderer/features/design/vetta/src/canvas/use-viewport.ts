@@ -39,15 +39,12 @@ export const MIN_ZOOM = 0.05;
 export const MAX_ZOOM = 4;
 /** 按钮缩放的每档倍率。 */
 const ZOOM_STEP = 1.2;
-/** 滚轮平移停下多久算「落定」，之后才回 state 并持久化。 */
-const PAN_SETTLE_MS = 140;
 /**
- * 缩放/平移停下多久算「这一趟操作结束」，之后才把画布恢复成完整形态。
- *
- * 比落定再宽一点：触控板的惯性滚动会在停顿后再补几个 tick，按 PAN_SETTLE_MS 恢复
- * 的话，一次连续操作里动画层会亮灭好几回，比不拍平还晃眼。
+ * 触控板的惯性滚动会在停顿后再补几个 tick。视口、拍平标记和高清调度统一在这一趟
+ * 操作收尾时提交，避免两次全树更新。
  */
 const INTERACT_SETTLE_MS = 220;
+const MAX_WHEEL_ZOOM_DELTA = 20;
 
 export function clampZoom(zoom: number): number {
 	return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, zoom));
@@ -115,7 +112,7 @@ interface UseViewportOptions {
 	 * 尺寸随参数下发而不是让调用方去读 `sizeRef`：那样回调就要依赖本 hook 的返回值，
 	 * 而它本身是 hook 的入参，绕不开。
 	 */
-	onPaint?: (viewport: Viewport, size: { width: number; height: number }) => void;
+	onPaint?: (viewport: Viewport, size: { width: number; height: number }, interacting: boolean) => void;
 }
 
 export interface ViewportController {
@@ -158,8 +155,11 @@ export function useViewport({ initial, onCommit, onPaint }: UseViewportOptions):
 	const containerRef = useRef<HTMLDivElement | null>(null);
 	const worldRef = useRef<HTMLDivElement | null>(null);
 	const sizeRef = useRef<{ width: number; height: number }>({ width: 0, height: 0 });
+	const boundsRef = useRef<DOMRect | null>(null);
 	const [viewport, setViewport] = useState<Viewport>(initial);
 	const viewportRef = useRef(viewport);
+	const lastZoomRef = useRef(initial.zoom);
+	const lastLayoutZoomRef = useRef<number | null>(null);
 	/** 平移进行中的实时视口。非 null 时 DOM 上的 transform 由它驱动，state 落后一步。 */
 	const panLiveRef = useRef<Viewport | null>(null);
 	// 平移途中 viewportRef 才是权威值（滚轮/拖拽逐帧写它、不进 state）。这里无条件回写
@@ -169,7 +169,6 @@ export function useViewport({ initial, onCommit, onPaint }: UseViewportOptions):
 
 	const dragRef = useRef<{ pointerId: number; startX: number; startY: number; origin: Viewport } | null>(null);
 	const rafRef = useRef<number | null>(null);
-	const wheelSettleRef = useRef<number | null>(null);
 
 	/**
 	 * 这一趟操作还在进行。走 state 是因为调用方要据它换类名/换渲染形态，但翻转只发生
@@ -178,18 +177,6 @@ export function useViewport({ initial, onCommit, onPaint }: UseViewportOptions):
 	const [interacting, setInteracting] = useState(false);
 	const interactingRef = useRef(false);
 	const interactSettleRef = useRef<number | null>(null);
-	const markInteracting = useCallback((): void => {
-		if (!interactingRef.current) {
-			interactingRef.current = true;
-			setInteracting(true);
-		}
-		if (interactSettleRef.current !== null) window.clearTimeout(interactSettleRef.current);
-		interactSettleRef.current = window.setTimeout(() => {
-			interactSettleRef.current = null;
-			interactingRef.current = false;
-			setInteracting(false);
-		}, INTERACT_SETTLE_MS);
-	}, []);
 
 	// 回调按 ref 取用：调用方给的是内联函数时，不该让每次渲染都重建整套 handler
 	// （applyWheel 会被挂进原生 wheel 监听，重建就是一次解绑重绑）。
@@ -197,6 +184,11 @@ export function useViewport({ initial, onCommit, onPaint }: UseViewportOptions):
 	commitRef.current = onCommit;
 	const paintRef = useRef(onPaint);
 	paintRef.current = onPaint;
+	const readBounds = useCallback((): DOMRect | null => {
+		const bounds = boundsRef.current ?? containerRef.current?.getBoundingClientRect() ?? null;
+		if (interactingRef.current && bounds && bounds.width > 0) boundsRef.current = bounds;
+		return bounds;
+	}, []);
 
 	/**
 	 * 缩放读数（ControlBar 的百分比）的订阅者。
@@ -212,7 +204,9 @@ export function useViewport({ initial, onCommit, onPaint }: UseViewportOptions):
 			zoomListenersRef.current.delete(listener);
 		};
 	}, []);
-	const notifyZoom = useCallback((): void => {
+	const notifyZoom = useCallback((zoom: number): void => {
+		if (lastZoomRef.current === zoom) return;
+		lastZoomRef.current = zoom;
 		for (const listener of zoomListenersRef.current) listener();
 	}, []);
 
@@ -220,23 +214,48 @@ export function useViewport({ initial, onCommit, onPaint }: UseViewportOptions):
 		(next: Viewport): void => {
 			setViewport(next);
 			commitRef.current?.(next);
-			notifyZoom();
+			notifyZoom(next.zoom);
 		},
 		[notifyZoom],
 	);
 
 	const paintViewport = useCallback(
-		(next: Viewport): void => {
+		(next: Viewport, force = false): void => {
 			const world = worldRef.current;
 			if (world) {
 				world.style.transform = `translate(${next.x}px, ${next.y}px) scale(${next.zoom})`;
 				// 反向缩放同样走 DOM：缩放途中不进 state，标题/手柄/浮层的大小只能从这里更新。
-				world.style.setProperty("--vetd-lscale", String(inverseScale(next.zoom)));
+				if (force || lastLayoutZoomRef.current !== next.zoom) {
+					world.style.setProperty("--vetd-lscale", String(inverseScale(next.zoom)));
+					lastLayoutZoomRef.current = next.zoom;
+				}
 			}
-			notifyZoom();
+			notifyZoom(next.zoom);
 		},
 		[notifyZoom],
 	);
+
+	const markInteracting = useCallback((): void => {
+		if (!interactingRef.current) {
+			interactingRef.current = true;
+			setInteracting(true);
+		}
+		if (interactSettleRef.current !== null) window.clearTimeout(interactSettleRef.current);
+		interactSettleRef.current = window.setTimeout(() => {
+			interactSettleRef.current = null;
+			if (dragRef.current) return; // 按住时短暂停顿不算松手。
+			const settled = panLiveRef.current;
+			panLiveRef.current = null;
+			boundsRef.current = null;
+			if (settled) {
+				paintViewport(settled);
+				commit(settled);
+			}
+			interactingRef.current = false;
+			setInteracting(false);
+			paintRef.current?.(viewportRef.current, sizeRef.current, false);
+		}, INTERACT_SETTLE_MS);
+	}, [commit, paintViewport]);
 
 	/** 把高频 pointermove 折叠到每帧一次实际绘制。 */
 	const schedulePaint = useCallback((): void => {
@@ -246,59 +265,60 @@ export function useViewport({ initial, onCommit, onPaint }: UseViewportOptions):
 			const live = panLiveRef.current;
 			if (!live) return;
 			paintViewport(live);
-			paintRef.current?.(live, sizeRef.current);
+			paintRef.current?.(live, sizeRef.current, interactingRef.current);
 		});
 	}, [paintViewport]);
 
 	useEffect(() => {
 		const container = containerRef.current;
 		if (!container) return;
-		const observer = new ResizeObserver(() => {
+		const invalidateBounds = (): void => { boundsRef.current = null; };
+		const updateSize = (): void => {
+			invalidateBounds();
 			sizeRef.current = { width: container.clientWidth, height: container.clientHeight };
-			paintRef.current?.(panLiveRef.current ?? viewportRef.current, sizeRef.current);
-		});
+			paintRef.current?.(viewportRef.current, sizeRef.current, interactingRef.current);
+		};
+		const observer = new ResizeObserver(updateSize);
 		observer.observe(container);
-		return () => observer.disconnect();
+		window.addEventListener("resize", invalidateBounds, { passive: true });
+		window.addEventListener("scroll", invalidateBounds, { passive: true, capture: true });
+		return () => {
+			observer.disconnect();
+			window.removeEventListener("resize", invalidateBounds);
+			window.removeEventListener("scroll", invalidateBounds, true);
+		};
 	}, []);
 
 	// 平移途中若因别的原因（内容变化、活动态更新）触发了渲染，React 会用落后的 state
 	// 覆盖 transform 把画布弹回去；这里在提交后、绘制前再抹一次实时值。
 	useLayoutEffect(() => {
-		if (panLiveRef.current) paintViewport(panLiveRef.current);
+		if (panLiveRef.current) paintViewport(panLiveRef.current, true);
 	});
 
 	useEffect(
 		() => () => {
 			if (rafRef.current !== null) window.cancelAnimationFrame(rafRef.current);
-			if (wheelSettleRef.current !== null) window.clearTimeout(wheelSettleRef.current);
 			if (interactSettleRef.current !== null) window.clearTimeout(interactSettleRef.current);
 		},
 		[],
 	);
 
-	const clearWheelSettle = useCallback((): void => {
-		if (wheelSettleRef.current === null) return;
-		window.clearTimeout(wheelSettleRef.current);
-		wheelSettleRef.current = null;
-	}, []);
-
 	const commitViewport = useCallback(
 		(next: Viewport): void => {
 			panLiveRef.current = null;
-			clearWheelSettle();
 			viewportRef.current = next;
+			paintViewport(next);
 			commit(next);
+			paintRef.current?.(next, sizeRef.current, interactingRef.current);
 		},
-		[clearWheelSettle, commit],
+		[commit, paintViewport],
 	);
 
 	/** Ctrl/⌘ + wheel → 绕光标无级缩放；普通滚轮 → 平移。 */
 	const applyWheel = useCallback(
 		(wheel: ViewportWheel): void => {
-			const container = containerRef.current;
-			if (!container) return;
+			if (!containerRef.current) return;
 			markInteracting();
-			const bounds = container.getBoundingClientRect();
 			const current = viewportRef.current;
 			// 缩放与平移走同一条路：逐 tick 只碰 DOM，停下来一小会儿再落 state 与磁盘。
 			//
@@ -306,34 +326,26 @@ export function useViewport({ initial, onCommit, onPaint }: UseViewportOptions):
 			// 渲染」——但那个反向缩放本来就是 world 层上的一个 CSS 变量，paintViewport
 			// 直接写它就够了。逐 tick 进 state 的代价是每次捏合都把整棵画布树连同 N 个
 			// FrameView 的 props 比对重跑一遍，还附带一次视口落盘，这正是缩放不跟手的来源。
-			const next =
-				wheel.ctrlKey || wheel.metaKey
-					? zoomAround(
-							current,
-							current.zoom * Math.exp(-wheel.deltaY * 0.01),
-							wheel.clientX - bounds.left,
-							wheel.clientY - bounds.top,
-						)
-					: { ...current, x: current.x - wheel.deltaX, y: current.y - wheel.deltaY };
+			let next: Viewport;
+			if (wheel.ctrlKey || wheel.metaKey) {
+				const bounds = readBounds();
+				const delta = Math.max(-MAX_WHEEL_ZOOM_DELTA, Math.min(MAX_WHEEL_ZOOM_DELTA, wheel.deltaY));
+				next = zoomAround(current, current.zoom * Math.exp(-delta * 0.01), wheel.clientX - (bounds?.left ?? 0), wheel.clientY - (bounds?.top ?? 0));
+			} else {
+				next = { ...current, x: current.x - wheel.deltaX, y: current.y - wheel.deltaY };
+			}
 			viewportRef.current = next;
 			panLiveRef.current = next;
 			schedulePaint();
-			clearWheelSettle();
-			wheelSettleRef.current = window.setTimeout(() => {
-				wheelSettleRef.current = null;
-				const settled = panLiveRef.current;
-				if (!settled || dragRef.current) return;
-				panLiveRef.current = null;
-				commit(settled);
-			}, PAN_SETTLE_MS);
 		},
-		[clearWheelSettle, commit, markInteracting, schedulePaint],
+		[markInteracting, readBounds, schedulePaint],
 	);
 
 	const beginPan = useCallback(
 		(pointerId: number, clientX: number, clientY: number): void => {
 			markInteracting();
 			dragRef.current = { pointerId, startX: clientX, startY: clientY, origin: viewportRef.current };
+			paintRef.current?.(viewportRef.current, sizeRef.current, true);
 		},
 		[markInteracting],
 	);
@@ -361,38 +373,31 @@ export function useViewport({ initial, onCommit, onPaint }: UseViewportOptions):
 			const drag = dragRef.current;
 			if (!drag || drag.pointerId !== pointerId) return false;
 			dragRef.current = null;
-			if (rafRef.current !== null) {
-				window.cancelAnimationFrame(rafRef.current);
-				rafRef.current = null;
-			}
-			// 松手才把这一趟平移交回 state：期间 DOM 已经是最终位置，这次渲染不会跳。
-			const settled = panLiveRef.current ?? viewportRef.current;
-			panLiveRef.current = null;
-			commit(settled);
+			markInteracting();
 			return true;
 		},
-		[commit],
+		[markInteracting],
 	);
 
 	const isPanning = useCallback((): boolean => dragRef.current !== null || panLiveRef.current !== null, []);
 
 	const zoomBy = useCallback(
 		(direction: 1 | -1): void => {
-			const bounds = containerRef.current?.getBoundingClientRect();
+			const bounds = readBounds();
 			const current = viewportRef.current;
 			const nextZoom = direction === 1 ? current.zoom * ZOOM_STEP : current.zoom / ZOOM_STEP;
 			commitViewport(zoomAround(current, nextZoom, (bounds?.width ?? 0) / 2, (bounds?.height ?? 0) / 2));
 		},
-		[commitViewport],
+		[commitViewport, readBounds],
 	);
 
 	const toWorld = useCallback((clientX: number, clientY: number): { x: number; y: number } => {
-		const bounds = containerRef.current?.getBoundingClientRect();
+		const bounds = readBounds();
 		const current = viewportRef.current;
 		const localX = clientX - (bounds?.left ?? 0);
 		const localY = clientY - (bounds?.top ?? 0);
 		return { x: (localX - current.x) / current.zoom, y: (localY - current.y) / current.zoom };
-	}, []);
+	}, [readBounds]);
 
 	return {
 		viewport,

@@ -191,6 +191,10 @@ export type DesignCaptureRequest =
       path: string;
       width: number;
       height: number;
+      /** Desired output DPR, finite > 0 and <= 4. Default keeps the native display DPR. */
+      pixelRatio?: number;
+      /** Allow downscaling while preserving logical viewport width (fractional displays stay native). */
+      exactPixelRatio?: boolean;
       sessionKey?: string;
       prepareScript?: string;
       readyExpression?: string;

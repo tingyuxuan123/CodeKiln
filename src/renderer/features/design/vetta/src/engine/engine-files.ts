@@ -8,6 +8,7 @@ import engineBridge from "@design-engine/src/bridge.ts?raw";
 import engineCrossDrive from "@design-engine/src/cross-drive.ts?raw";
 import engineIosStatusBar from "@design-engine/src/ios/StatusBar.tsx?raw";
 import engineMain from "@design-engine/src/main.tsx?raw";
+import engineOffscreenMark from "@design-engine/src/offscreen-mark.ts?raw";
 import enginePreloadable from "@design-engine/src/preloadable.tsx?raw";
 import engineRoundFrame from "@design-engine/src/round-frame.ts?raw";
 import engineRoutes from "@design-engine/src/routes.ts?raw";
@@ -28,6 +29,7 @@ export const ENGINE_FILES: Record<string, string> = {
 	"vite.config.mjs": engineViteConfig,
 	"index.html": engineIndexHtml,
 	"src/main.tsx": engineMain,
+	"src/offscreen-mark.ts": engineOffscreenMark,
 	"src/ios/StatusBar.tsx": engineIosStatusBar,
 	"src/preloadable.tsx": enginePreloadable,
 	"src/bridge.ts": engineBridge,

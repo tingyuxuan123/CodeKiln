@@ -20,6 +20,7 @@ import {
 	notifyNavigated,
 	onBuildError,
 } from "./bridge";
+import { consumeOffscreenMark } from "./offscreen-mark";
 import { type Preloadable, preloadable } from "./preloadable";
 import { HOME_FRAME_ID, frameOfPath, homeFrameId, isFrameFile, pathOfFrame } from "./routes";
 import { applyStorageSeed } from "./storage-sync";
@@ -30,6 +31,7 @@ import { applyStorageSeed } from "./storage-sync";
  * 只在 dev server 下认这个参数：导出与部署出去的站点不该被一个查询串清空存储。
  */
 if (import.meta.env.DEV) applyStorageSeed(window);
+const offscreenWindow = import.meta.env.DEV && consumeOffscreenMark(window);
 
 interface FrameModule {
 	default?: ComponentType;
@@ -143,7 +145,9 @@ function FramePainted({ frameId }: { frameId: string | null }) {
 					// 供宿主离屏截图轮询的就绪标记：与 rendered 信号同一时点。
 					// 离屏窗口是顶层文档（parent === window），postMessage 信号自己
 					// 也能收到，但轮询一个全局值更直接、也无需提前挂监听。
-					(window as { __vetdPainted?: string | null }).__vetdPainted = frameId;
+					const captureWindow = window as { __vetdPainted?: string | null; __vetdLastPainted?: string | null };
+					captureWindow.__vetdPainted = frameId;
+					captureWindow.__vetdLastPainted = frameId;
 					notifyFrameRendered(frameId, [...frames.keys()]);
 				});
 			});
@@ -342,6 +346,11 @@ const Router = window.location.protocol === "about:" || window.location.protocol
 // reject，失败的模块照旧在渲染期由 lazy 抛给 FrameBoundary。
 // 不用顶层 await：导出快照走 vite build，构建目标未必支持。
 void Promise.all([layout?.preload(), currentFrameId ? framePreloadable(currentFrameId)?.preload() : undefined]).then(() => {
+	if (offscreenWindow) {
+		// 源帧若持续 rAF/setState，低优先级的路由 transition 可能迟迟得不到执行。
+		root.render(<BrowserRouter useTransitions={false}><App /></BrowserRouter>);
+		return;
+	}
 	root.render(
 		<StrictMode>
 			<Router>

@@ -15,6 +15,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { BridgeHub } from "../src/canvas/bridge-client";
 import { FrameView } from "../src/canvas/FrameView";
+import { frameRasterView } from "./frame-view-fakes";
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -56,6 +57,7 @@ function mountFrame(scene: Scene): { host: HTMLElement; update(next: Scene): Pro
 	const host = document.createElement("div");
 	document.body.appendChild(host);
 	let root: Root | null = null;
+	const rasters = frameRasterView("data:image/jpeg;base64,shot", 390, 844);
 	const draw = (current: Scene): void => {
 		root?.render(
 			<FrameView
@@ -73,7 +75,7 @@ function mountFrame(scene: Scene): { host: HTMLElement; update(next: Scene): Pro
 				mounted={current.mounted ?? true}
 				live={current.live}
 				parked={current.parked ?? false}
-				raster="data:image/jpeg;base64,shot"
+				rasters={rasters}
 				reloadNonce={0}
 				paintTick={current.paintTick}
 				moveDelta={null}
@@ -193,6 +195,7 @@ it("交互期临时显示位图时 iframe 保持布局，只透明掉", async ()
 
 		await scene.update({ live: false, parked: true, paintTick: 1 });
 		const iframe = scene.host.querySelector("iframe");
+		act(() => scene.host.querySelector("img")?.dispatchEvent(new Event("load")));
 		expect(iframe?.style.display).toBe("block");
 		expect(iframe?.style.opacity).toBe("0");
 		expect(rasterCovers(scene.host)).toBe(true);

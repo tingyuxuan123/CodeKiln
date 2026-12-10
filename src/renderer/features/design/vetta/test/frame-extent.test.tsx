@@ -59,7 +59,7 @@ afterEach(() => {
 	unmount = null;
 });
 
-function mountHook(initial: { frames: VetdFrameEntry[]; wanted: string[]; versions: Record<string, string> }) {
+function mountHook(initial: { frames: VetdFrameEntry[]; wanted: string[]; versions: Record<string, string>; cached?: number }) {
 	const pending: Pending[] = [];
 	const measure = (target: VetdFrameEntry): Promise<number> =>
 		new Promise((resolve) => pending.push({ frameId: target.id, resolve }));
@@ -69,6 +69,7 @@ function mountHook(initial: { frames: VetdFrameEntry[]; wanted: string[]; versio
 			frames: props.frames,
 			wanted: props.wanted,
 			versionOf: (frameId) => props.versions[frameId] ?? null,
+			...(props.cached === undefined ? {} : { freshCachedHeight: () => props.cached ?? null }),
 			measure,
 		});
 		return null;
@@ -112,4 +113,17 @@ it("does not measure frames nobody asked about", () => {
 	const hook = mountHook({ frames: [frame("a", 900)], wanted: [], versions: { a: "r1" } });
 	expect(hook.pending).toHaveLength(0);
 	expect(hook.heightOf("a")).toBeNull();
+});
+
+it("waits for the source stamp, then reuses a matching expanded height without capturing", async () => {
+	const frames = [frame("expanded", 900, true)];
+	const hook = mountHook({ frames, wanted: ["expanded"], versions: {}, cached: 6200 });
+	expect(hook.pending).toHaveLength(0);
+	hook.rerender({ frames, wanted: ["expanded"], versions: { expanded: "first" }, cached: 6200 });
+	expect(hook.pending).toHaveLength(0);
+	expect(hook.heightOf("expanded")).toBe(6200);
+	hook.rerender({ frames, wanted: ["expanded"], versions: { expanded: "edited" }, cached: 6200 });
+	expect(hook.pending.map(({ frameId }) => frameId)).toEqual(["expanded"]);
+	await hook.finish(4300);
+	expect(hook.heightOf("expanded")).toBe(4300);
 });

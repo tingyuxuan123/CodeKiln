@@ -9,18 +9,20 @@ import {
 	useMemo,
 	useRef,
 	useState,
+	useSyncExternalStore,
 } from "react";
 import { useNotesAutoDispatch, useNotesHandoff } from "../notes/handoff";
 import type { NotesStore } from "../notes/notes-store";
 import { noteWorldPosition, pendingNotes } from "../notes/types";
 import { type FullFrameImage, type MaterialFormat, measureFullFrameHeight } from "../materials/capture-full-frame";
 import { captureMaterial } from "../materials/capture-material";
+import { copyFrameImage as copyCapturedImage } from "../materials/copy-frame-image";
 import { loadImage } from "../mockup/load-image";
 import { exportMaterials, type MaterialFrame } from "../materials/export-materials";
 import { getPluginCtx, notify } from "../plugin-context";
 import { type DesignSession, FRAME_GAP } from "../vetd/design-session";
 import { entryKind, type UndoKind } from "../vetd/undo-history";
-import { classifySource, isGeneratedPath, normalizeRelative } from "../vetd/bundle-paths";
+import { isGeneratedPath } from "../vetd/bundle-paths";
 import type { VetdFrameEntry, VetdManifest } from "../vetd/manifest-types";
 import {
 	type ArrangeItem,
@@ -57,9 +59,12 @@ import { BOTTOM_PANEL_LIFT, BottomPanel } from "./BottomPanel";
 import { CanvasCornerActions } from "./CanvasCornerActions";
 import type { MaterialAction, MaterialProgress } from "./ExportMenu";
 import { byCanvasOrder } from "./frame-order";
+import { useFrameInput } from "./frame-input";
 import { type FrameMenuAnchor, FrameContextMenu } from "./FrameContextMenu";
-import { refreshCover } from "./cover-compose";
 import { useFrameRasters } from "./frame-raster";
+import { captureDeliveryShot } from "./delivery-capture";
+import { liveFrameIdOf, type PressHold, pressHoldOrphaned } from "./live-frame";
+import { adoptScan, frameStamps, scanSourceMtimes } from "./raster/stamps";
 import { useBridgeEvents } from "./use-bridge-events";
 import { displayFrames, isExpandable, useFrameExtents } from "./frame-extent";
 import { offscreenRasterSupported, setOffscreenStorageSeed } from "./offscreen-raster";
@@ -272,8 +277,6 @@ function applyResizeSnap(
 	return { rect: next, snap: applied };
 }
 
-/** 位图变化后隔多久合成封面：等一批 frame 都落定，不为每张图各合成一次。 */
-const COVER_REFRESH_DEBOUNCE_MS = 1500;
 /** 查看模式横幅的高度，右上角的历史按钮与面板据此让位。 */
 const PEEK_BANNER_HEIGHT = 40;
 const DEFAULT_DENSITY = densityOf(1280);
@@ -343,6 +346,7 @@ export function DesignCanvas({
 	/** 错误态存在 design-runtime（agent 工具也要读），这里只订阅它来渲染。 */
 	const [frameErrors, setFrameErrors] = useState<ReadonlyMap<string, string>>(new Map());
 	const [marquee, setMarquee] = useState<Rect | null>(null);
+	const marqueeLatest = useRef<Rect | null>(null);
 	/** 设计体系选择 Dialog（与会话里那张选择卡同一个宫格）。 */
 	const [designDialogOpen, setDesignDialogOpen] = useState(false);
 	/** 版本历史抽屉。与备注抽屉分居两侧，可以同时开着。 */
@@ -380,13 +384,12 @@ export function DesignCanvas({
 	const [renamingId, setRenamingId] = useState<string | null>(null);
 	/** 待确认删除的 frame id，非 null 时显示二次确认。 */
 	const [deletingId, setDeletingId] = useState<string | null>(null);
+	const [pressHold, setPressHold] = useState<PressHold | null>(null);
 	const [moveDelta, setMoveDelta] = useState<{ dx: number; dy: number } | null>(null);
 	const moveDeltaRef = useRef(moveDelta);
-	moveDeltaRef.current = moveDelta;
 	/** 改尺寸拖拽期间的实时矩形。提交前不落 manifest，只下发给那一个 FrameView。 */
 	const [resizeRect, setResizeRect] = useState<{ frameId: string; rect: SnapRect } | null>(null);
 	const resizeRectRef = useRef(resizeRect);
-	resizeRectRef.current = resizeRect;
 	/** 当前要画的吸附引导线与缝隙标注，只在拖拽/拉框期间非 null。 */
 	const [snapView, setSnapView] = useState<SnapDecoration | null>(null);
 	/**
@@ -466,10 +469,14 @@ export function DesignCanvas({
 	 * 视口（平移/缩放）全托管给共享控制器，只读预览画布用的是同一份实现。
 	 * 这里额外挂 onPaint：平移的每一帧都要按新的可见范围核对裁剪矩形。
 	 */
+	const rasterDemandRef = useRef<(vp: Viewport, size: { width: number; height: number }, moving: boolean) => void>(() => {});
 	const view = useViewport({
 		initial: { ...session.manifest.canvas },
 		onCommit: (next) => session.saveViewport(next),
-		onPaint: syncCullRect,
+		onPaint: (vp, size, moving) => {
+			syncCullRect(vp, size);
+			rasterDemandRef.current(vp, size, moving || dragRef.current !== null || marqueeRef.current !== null);
+		},
 	});
 	const { viewport, viewportRef, containerRef, worldRef, sizeRef, toWorld } = view;
 	// 画布容器的宽度档位：底部工具栏、右上角按钮组、左上角标题据此收紧，免得窄时互相挤出视口。
@@ -525,64 +532,52 @@ export function DesignCanvas({
 	 */
 	const inspectFrameId = tool === "select" && !panActive && !suspended ? activeFrameId : null;
 
-	/**
-	 * 位图化时「必须保持活体」的那一帧。交互模式下一帧都不留：画布整个被盖住，
-	 * 唯一在看的渲染树是交互视图里那一份。
-	 */
-	const liveFrameId = suspended ? null : activeFrameId;
-
-	/**
-	 * 空闲 frame 用位图代替活体 iframe，画布上就不再有 N 套渲染树同时合成。
-	 *
-	 * 这个顺序就是挂载与截图的排队顺序（先挂 iframe 的先渲染、先进截图队列），所以
-	 * 可见的必须排在前面：二十帧的设计稿冷启动时用户只看得见三五帧，按画布顺序排队
-	 * 的话，屏幕外那些得先一个个截完才轮到眼前这几帧——期间它们一直转圈。
-	 *
-	 * 用 cullRect 而不是精确视口：它本来就带一屏预留，且只在余量不足半屏时才重算，
-	 * 平移途中不会把队列反复打乱。
-	 */
-	// 用标准尺寸排：显示尺寸要等量完内容高度才有，而量高度又以位图为版本。展开的
-	// frame 只是在优先级上按它的标准范围算，不影响谁会被截。
-	const orderedFrameIds = useMemo(() => {
-		const sorted = [...storedManifest.frames].sort(byCanvasOrder);
-		if (!cullRect) return sorted.map((frame) => frame.id);
-		const visible: string[] = [];
-		const rest: string[] = [];
-		for (const frame of sorted) (intersects(cullRect, frame) ? visible : rest).push(frame.id);
-		return [...visible, ...rest];
-	}, [storedManifest.frames, cullRect]);
+	const liveFrameId = liveFrameIdOf({ suspended, activeFrameId, pressHold, frames: storedManifest.frames });
+	const liveFrameIdRef = useRef(liveFrameId);
+	liveFrameIdRef.current = liveFrameId;
 	const {
-		rasterOf,
+		rasters,
 		isMounted,
 		isLive,
 		isParked,
 		invalidate: invalidateRaster,
-		notifyRendered,
 		runLive,
 		withCaptureLock,
 		refreshAll,
 		reloadAll,
 		storageChanged,
 		reloadNonceOf,
+		syncFrames,
+		setViewport: setRasterViewport,
+		setStamps,
+		versionOf: rasterVersionOf,
+		cachedHeightOf,
+		freshCachedHeight,
+		subscribeCoverage,
+		cachedImage,
 	} = useFrameRasters({
-		bridge,
 		cacheKey: session.vetdPath,
-		frameIds: orderedFrameIds,
 		activeFrameId: liveFrameId,
 		interacting: view.interacting,
-		offscreen: {
-			port,
-			onUnavailable: onEngineUnavailable,
-			// 显示尺寸：展开的 frame 按完整内容高度截（超过宿主上限时分块拼接）。
-			sizeOf: (frameId) => {
-				const frame = manifestRef.current.frames.find((candidate) => candidate.id === frameId);
-				return frame ? { width: frame.width, height: frame.height } : null;
-			},
-		},
+		suspended,
+		offscreen: { port, onUnavailable: onEngineUnavailable },
 	});
-	/** 渲染图工作台读画布位图用，见 openExport。 */
-	const rasterOfRef = useRef(rasterOf);
-	rasterOfRef.current = rasterOf;
+	rasterDemandRef.current = setRasterViewport;
+	const updateRasterInteraction = useCallback((moving: boolean): void => {
+		setRasterViewport(viewportRef.current, sizeRef.current, moving || view.isPanning());
+	}, [setRasterViewport, viewportRef, sizeRef, view.isPanning]);
+	useEffect(() => {
+		if (pressHoldOrphaned(pressHold, storedManifest.frames)) setPressHold(null);
+		const drag = dragRef.current;
+		if (!drag || storedManifest.frames.some((frame) => frame.id === drag.primaryId)) return;
+		dragRef.current = null;
+		moveDeltaRef.current = null;
+		resizeRectRef.current = null;
+		setMoveDelta(null);
+		setResizeRect(null);
+		setSnapView(null);
+		updateRasterInteraction(false);
+	}, [pressHold, storedManifest.frames, updateRasterInteraction]);
 
 	/** 要知道内容高度的 frame：单独选中的那个（决定显不显示展开按钮），以及展开着的。 */
 	const extentWanted = useMemo(() => {
@@ -603,33 +598,28 @@ export function DesignCanvas({
 			);
 		};
 	}, [port]);
+	// 位图块只更新自己那一帧。画布只订阅需要量高的帧的版本，而不是所有图片。
+	const extentVersions = useSyncExternalStore(subscribeCoverage, () =>
+		JSON.stringify(extentWanted.map((id) => rasterVersionOf(id))),
+	);
+	const extentVersionOf = useCallback((id: string) => rasterVersionOf(id), [rasterVersionOf, extentVersions]);
 	const fullHeightOf = useFrameExtents({
 		frames: storedManifest.frames,
 		wanted: extentWanted,
-		versionOf: rasterOf,
+		versionOf: extentVersionOf,
+		freshCachedHeight,
 		measure: measureExtent,
 	});
+	const unmeasured = useMemo(() => new Set(storedManifest.frames
+		.filter((frame) => frame.expanded && fullHeightOf(frame.id) === null).map((frame) => frame.id)),
+	[storedManifest.frames, fullHeightOf]);
+	const cachedHeights = useSyncExternalStore(subscribeCoverage, () => JSON.stringify([...unmeasured].map(cachedHeightOf)));
 	const manifest = useMemo(
-		() => ({ ...storedManifest, frames: displayFrames(storedManifest.frames, fullHeightOf) }),
-		[storedManifest, fullHeightOf],
+		() => ({ ...storedManifest, frames: displayFrames(storedManifest.frames, (id) => fullHeightOf(id) ?? cachedHeightOf(id)) }),
+		[storedManifest, fullHeightOf, cachedHeightOf, cachedHeights],
 	);
 	manifestRef.current = manifest;
-
-	// 显示尺寸变了（展开、收缩、改尺寸、撤销 / 重做）：旧位图是按旧尺寸截的，
-	// 放进新尺寸里就是被 object-cover 拉伸裁剪的图——重新排队截一张。
-	// 宽和高都要看：撤销 / 重做改的是 manifest，没有调用处替它手动失效。
-	const shownHeightsRef = useRef(new Map<string, string>());
-	useEffect(() => {
-		const previous = shownHeightsRef.current;
-		const next = new Map<string, string>();
-		for (const frame of manifest.frames) {
-			const size = `${frame.width}x${frame.height}`;
-			next.set(frame.id, size);
-			const before = previous.get(frame.id);
-			if (before !== undefined && before !== size) invalidateRaster(frame.id);
-		}
-		shownHeightsRef.current = next;
-	}, [manifest.frames, invalidateRaster]);
+	useEffect(() => syncFrames(manifest.frames, unmeasured), [manifest.frames, syncFrames, unmeasured]);
 
 	/** 单独选中的 frame 上该出现哪个按钮：展开着的给收缩，装不下的给展开。 */
 	const expandActionOf = (frameId: string): "expand" | "collapse" | null => {
@@ -647,23 +637,6 @@ export function DesignCanvas({
 		[session],
 	);
 
-
-	/**
-	 * 位图安静下来之后合成一次画廊封面。
-	 *
-	 * 不能只在画布卸载时合成：那与画廊的挂载是竞态——用户从画布切到画廊，合成还在
-	 * 解码 jpeg，画廊已经读过一次库了，于是「明明进过画布」却看不到封面。趁画布还
-	 * 开着先把封面写好，卸载时那次就只是补最后一版。
-	 *
-	 * 依赖 rasterOf 的引用：它随位图集合变化（useCallback over rasters），所以一批
-	 * frame 连续落定只会在末尾合成一次，而不是每张图合成一次。
-	 */
-	useEffect(() => {
-		const timer = window.setTimeout(() => {
-			void refreshCover(session.vetdPath, manifest.frames);
-		}, COVER_REFRESH_DEBOUNCE_MS);
-		return () => window.clearTimeout(timer);
-	}, [rasterOf, manifest.frames, session.vetdPath]);
 
 	/**
 	 * 备注锚定的元素查询：位图态的 frame 先经 runLive 拉回活体，再逐条问引擎 bridge。
@@ -776,74 +749,73 @@ export function DesignCanvas({
 		setOpenNoteId(null);
 	}, [session]);
 
-	/**
-	 * 位图化后 iframe 会被卸掉，也就收不到 HMR 了；agent 改完代码画布必须自己发现。
-	 *
-	 * 宿主的目录监听回调拿不到具体文件——它广播的是**被监听目录**的路径，而且所有
-	 * 监听共用同一个事件，所以既要按路径过滤，也没法直接知道是哪个 frame 变了。
-	 * 这里改成收到通知后比对各 frame 源码的 mtime，变了的才作废位图：它会重新
-	 * 挂载、加载新代码、渲染、重新截图。外部编辑器改的也一样能感知。
-	 */
-	const sourceMtimesRef = useRef<Map<string, number>>(new Map());
+	// iframe 卸载后收不到 HMR。按源文件清单（含增删）比较指纹，缓存匹配时不安排重截。
 	useEffect(() => {
 		const ctx = getPluginCtx();
 		const root = session.dirPath;
 		let disposed = false;
-		const handles: { dispose(): void }[] = [];
-
-		const rescan = async (seedOnly: boolean): Promise<void> => {
-			const files = await ctx.fs.listFilesRecursive(root).catch(() => []);
-			const changedFrames = new Set<string>();
-			let sharedChanged = false;
-
-			for (const file of files) {
-				if (disposed) return;
-				const rel = normalizeRelative(file.relPath);
-				const impact = classifySource(rel);
-				if (impact.kind === "none") continue;
-				const stat = await ctx.fs.stat(file.path).catch(() => null);
-				if (!stat) continue;
-				const previous = sourceMtimesRef.current.get(rel);
-				sourceMtimesRef.current.set(rel, stat.modifiedAt);
-				if (seedOnly || previous === undefined || previous === stat.modifiedAt) continue;
-				// 影响面判定与活动态浮层共用（vetd/bundle-paths），两边不能有两套说法。
-				if (impact.kind === "frame") changedFrames.add(impact.frameId);
-				else sharedChanged = true;
+		let running = false;
+		let pending = false;
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		let snapshot: ReadonlyMap<string, number> | null = null;
+		const handles = new Map<string, { dispose(): void }>();
+		const pathsForSources = (sources: ReadonlyMap<string, number>): Set<string> => {
+			const paths = new Set<string>([root]);
+			for (const path of sources.keys()) {
+				let at = path.lastIndexOf("/");
+				while (at > 0) {
+					paths.add(`${root}/${path.slice(0, at)}`);
+					at = path.lastIndexOf("/", at - 1);
+				}
 			}
-
-			if (disposed) return;
-			if (sharedChanged) refreshAll();
-			else for (const frameId of changedFrames) invalidateRaster(frameId);
+			return paths;
 		};
-
-		void (async () => {
-			// 先建立基线，否则第一次通知会把所有文件都判成「变了」。
-			await rescan(true);
-			if (disposed) return;
-			// fs.watch 没开 recursive，只能收到目录直属文件的变动：根目录管
-			// theme.css，子目录各自管自己的（frames/、components/、assets/…）。
-			const entries = await ctx.fs.readDir(root).catch(() => []);
-			const dirs = [
-				root,
-				...entries
-					.filter((entry) => entry.isDirectory && !isGeneratedPath(`${entry.name}/`))
-					.map((entry) => entry.path),
-			];
-			if (disposed) return;
-			for (const dir of dirs) {
-				// onDirChanged 是全局事件、所有监听共用，且宿主回传的是被监听目录
-				// 本身的绝对路径（不是变更文件），所以只能靠它筛掉别处的通知。
-				handles.push(ctx.fs.watchDirectory(dir, (changedDir) => {
-					if (dirs.some((watched) => watched === changedDir)) void rescan(false);
-				}));
+		const scan = async (): Promise<void> => {
+			if (running || disposed) return;
+			running = true;
+			try {
+				do {
+					pending = false;
+					const read = await scanSourceMtimes(ctx.fs, root, () => disposed);
+					if (disposed) return;
+					snapshot = adoptScan(snapshot, read) ?? snapshot;
+					setStamps(frameStamps(snapshot ?? new Map(), session.manifest.frames.map(({ id }) => id)));
+					if (read) {
+						const paths = pathsForSources(read);
+						const dirs = await ctx.fs.readDir(root).catch(() => []);
+						if (disposed) return;
+						for (const dir of dirs) if (dir.isDirectory && !isGeneratedPath(`${dir.name}/`)) paths.add(dir.path);
+						for (const [path, handle] of handles) if (!paths.has(path)) { handle.dispose(); handles.delete(path); }
+						for (const path of paths) watch(path);
+					}
+				} while (pending && !disposed);
+			} finally {
+				running = false;
 			}
-		})();
+		};
+		const queueScan = (): void => {
+			pending = true;
+			if (running || disposed || timer !== undefined) return;
+			timer = setTimeout(() => { timer = undefined; void scan(); }, 150);
+		};
+		const watch = (path: string): void => {
+			if (handles.has(path)) return;
+			handles.set(path, ctx.fs.watchDirectory(path, (changedDir) => { if (changedDir === path) queueScan(); }));
+		};
+		watch(root);
+		const offManifest = session.on((change) => {
+			if (change !== "frames") return;
+			if (snapshot) setStamps(frameStamps(snapshot, session.manifest.frames.map(({ id }) => id)));
+		});
+		void scan();
 
 		return () => {
 			disposed = true;
-			for (const handle of handles) handle.dispose();
+			clearTimeout(timer);
+			offManifest.dispose();
+			for (const handle of handles.values()) handle.dispose();
 		};
-	}, [session, invalidateRaster, refreshAll]);
+	}, [session, setStamps]);
 
 	/**
 	 * 元素选择跟着 inspectFrameId 走：开在新的那个上，同时关掉上一个。
@@ -899,11 +871,7 @@ export function DesignCanvas({
 				setSelection((current) => selectionAfterHmr(current, frameId, askOpenRef.current));
 			},
 			onRendered: (frameId) => {
-				// rendered 既是「可以截图了」的放行信号，也是「已截的图可能是渲染前
-				// 截的」的作废信号，两件事都在 notifyRendered 里。
-				notifyRendered(frameId);
-				// 同一条信号还负责位图→活体的交接：计数自增，FrameView 拿它判断
-				// 「这一次挂载之后画面已经出来了」。
+				// 离屏窗口自己确认就绪；可见 iframe 的提交只负责位图→活体的交接。
 				setPaintTicks((current) => new Map(current).set(frameId, (current.get(frameId) ?? 0) + 1));
 			},
 			onFrameError: setFrameError,
@@ -920,7 +888,7 @@ export function DesignCanvas({
 				if (changed && byUser) storageChanged(frameId);
 			},
 		}),
-		[invalidateRaster, notifyRendered, openFrameMenu, view.applyWheel, port, storageChanged],
+		[invalidateRaster, openFrameMenu, view.applyWheel, port, storageChanged],
 	);
 	useBridgeEvents(bridge, bridgeEvents);
 
@@ -1073,23 +1041,22 @@ export function DesignCanvas({
 			// 框选不吸附（它不产生几何，只是选东西），只有新建才需要候选。
 			targets: mode === "create" ? snapTargetsOf(new Set()) : [],
 		};
+		updateRasterInteraction(true);
 		const world = toWorld(event.clientX, event.clientY);
-		setMarquee({ x: world.x, y: world.y, width: 0, height: 0 });
+		marqueeLatest.current = { x: world.x, y: world.y, width: 0, height: 0 };
+		setMarquee(marqueeLatest.current);
 		// Select tool on empty canvas: drop the current selection unless extending it.
 		if (tool !== "frame" && !event.shiftKey) {
 			setSelection(null);
 		}
 	};
 
-	const onBackgroundPointerMove = (event: ReactPointerEvent<HTMLDivElement>): void => {
-		// 平移只改外层那一个 transform，不进 state（见 use-viewport）。
-		if (view.panMove(event.pointerId, event.clientX, event.clientY)) return;
+	const marqueeInput = useFrameInput(({ x, y, bypassSnap }: { x: number; y: number; bypassSnap: boolean }) => {
 		const mq = marqueeRef.current;
-		if (mq && event.pointerId === mq.pointerId) {
+		if (mq) {
 			const start = toWorld(mq.startX, mq.startY);
-			const now = toWorld(event.clientX, event.clientY);
+			const now = toWorld(x, y);
 			// 新建时吸的是跟着指针跑的那个角：把它当成 0×0 的矩形去求解，起手那个角不动。
-			const bypassSnap = event.metaKey || event.ctrlKey;
 			const snap =
 				mq.mode === "create" && !bypassSnap
 					? solveSnap({
@@ -1107,8 +1074,16 @@ export function DesignCanvas({
 				width: Math.abs(cornerX - start.x),
 				height: Math.abs(cornerY - start.y),
 			};
+			marqueeLatest.current = rect;
 			setMarquee(rect);
 			setSnapView(snap.x || snap.y ? describeSnap(rect, mq.targets, snap) : null);
+		}
+	});
+	const onBackgroundPointerMove = (event: ReactPointerEvent<HTMLDivElement>): void => {
+		// 平移只改外层那一个 transform，不进 state（见 use-viewport）。
+		if (view.panMove(event.pointerId, event.clientX, event.clientY)) return;
+		if (marqueeRef.current?.pointerId === event.pointerId) {
+			marqueeInput.push({ x: event.clientX, y: event.clientY, bypassSnap: event.metaKey || event.ctrlKey });
 		}
 	};
 
@@ -1116,8 +1091,11 @@ export function DesignCanvas({
 		if (view.endPan(event.pointerId)) return;
 		const mq = marqueeRef.current;
 		if (!mq || event.pointerId !== mq.pointerId) return;
+		marqueeInput.flush();
 		marqueeRef.current = null;
-		const rect = marquee;
+		updateRasterInteraction(false);
+		const rect = marqueeLatest.current;
+		marqueeLatest.current = null;
 		setMarquee(null);
 		setSnapView(null);
 		if (!rect) return;
@@ -1181,8 +1159,10 @@ export function DesignCanvas({
 				primaryId: frameId,
 				targets: snapTargetsOf(new Set(origins.keys())),
 			};
+			setPressHold({ frameId, liveFrameId: liveFrameIdRef.current });
+			updateRasterInteraction(true);
 		},
-		[selectFrame, snapTargetsOf],
+		[selectFrame, snapTargetsOf, updateRasterInteraction],
 	);
 
 	/**
@@ -1191,7 +1171,7 @@ export function DesignCanvas({
 	 * 没吸上的轴照旧取整（frame 坐标一向是整数），吸上的轴用精确值——中线对齐在宽度
 	 * 奇偶不同时就是 .5，取整回去等于差 1px 没对上，引导线会显得在撒谎。
 	 */
-	const handleDragDelta = useCallback((dx: number, dy: number, bypassSnap: boolean): void => {
+	const dragInput = useFrameInput(({ dx, dy, bypassSnap }: { dx: number; dy: number; bypassSnap: boolean }): void => {
 		const drag = dragRef.current;
 		if (!drag) return;
 		const threshold = snapThreshold();
@@ -1200,7 +1180,8 @@ export function DesignCanvas({
 			const snap = bypassSnap ? NO_SNAP : solveSnap({ moving: moved, targets: drag.targets, threshold });
 			const finalDx = snap.x ? dx + snap.x.offset : Math.round(dx);
 			const finalDy = snap.y ? dy + snap.y.offset : Math.round(dy);
-			setMoveDelta({ dx: finalDx, dy: finalDy });
+			moveDeltaRef.current = { dx: finalDx, dy: finalDy };
+			setMoveDelta(moveDeltaRef.current);
 			const snapped = { ...drag.originBounds, x: drag.originBounds.x + finalDx, y: drag.originBounds.y + finalDy };
 			setSnapView(snap.x || snap.y ? describeSnap(snapped, drag.targets, snap) : null);
 			return;
@@ -1211,15 +1192,24 @@ export function DesignCanvas({
 			? NO_SNAP
 			: solveSnap({ moving: raw, targets: drag.targets, threshold, edges: resizeSnapEdges(edge) });
 		const { rect, snap } = applyResizeSnap(raw, edge, solution);
-		setResizeRect({ frameId: drag.primaryId, rect });
+		resizeRectRef.current = { frameId: drag.primaryId, rect };
+		setResizeRect(resizeRectRef.current);
 		setSnapView(snap.x || snap.y ? describeSnap(rect, drag.targets, snap) : null);
-	}, [snapThreshold]);
+	});
+	const handleDragDelta = useCallback((dx: number, dy: number, bypassSnap: boolean): void => {
+		dragInput.push({ dx, dy, bypassSnap });
+	}, [dragInput]);
 
 	const commitDrag = useCallback((): void => {
+		dragInput.flush();
 		const drag = dragRef.current;
 		dragRef.current = null;
+		setPressHold(null);
+		updateRasterInteraction(false);
 		const delta = moveDeltaRef.current;
 		const resize = resizeRectRef.current;
+		moveDeltaRef.current = null;
+		resizeRectRef.current = null;
 		setMoveDelta(null);
 		setResizeRect(null);
 		setSnapView(null);
@@ -1241,7 +1231,7 @@ export function DesignCanvas({
 		// 位图是按旧尺寸截的，改完尺寸再显示就是被 object-cover 拉伸裁剪
 		// 的糊图——重新排队截一张。
 		invalidateRaster(resize.frameId);
-	}, [session, invalidateRaster]);
+	}, [session, invalidateRaster, updateRasterInteraction, dragInput]);
 
 	/** 圆角手柄松手：只落 manifest（圆角是画布显示，不改 tsx）。 */
 	const commitRadius = useCallback(
@@ -1291,6 +1281,15 @@ export function DesignCanvas({
 			}),
 		[bridge, runLive, withCaptureLock],
 	);
+	const captureDelivery = useCallback((frameId: string, pixelRatio: number, signal?: AbortSignal): Promise<string> => {
+		const frame = manifestRef.current.frames.find((entry) => entry.id === frameId);
+		if (!frame) return Promise.reject(new Error(`frame not on canvas: ${frameId}`));
+		const error = getFrameError(frameId);
+		if (error) return Promise.reject(new Error(error));
+		return captureDeliveryShot({ port, frame, pixelRatio, signal }, {
+			captureInCanvas: () => captureFaithfully(frameId, { pixelRatio, signal }),
+		});
+	}, [port, captureFaithfully]);
 
 	// vetd_screenshot 走的是 CanvasTab 注册的 controller，够不到这里的 runLive，
 	// 于是把入口挂出去。卸载时清空：画布不在了，工具应立刻报错而不是截空图。
@@ -1439,9 +1438,8 @@ export function DesignCanvas({
 		requestMockupExport({
 			session,
 			initialFrameIds: orderedSelection.map((frame) => frame.id),
-			// 经 ref 读：工作台开着期间位图还会更新，闭包住打开那一刻的 rasterOf 就读不到了。
-			cachedImage: (frameId) => rasterOfRef.current(frameId),
-			capture: (frameId, pixelRatio, signal) => captureFaithfully(frameId, { pixelRatio, signal }),
+			cachedImage,
+			capture: captureDelivery,
 		});
 	};
 
@@ -1495,12 +1493,16 @@ export function DesignCanvas({
 	};
 
 	/** 菜单「复制为图片」：按 2 倍截一张，走宿主原生剪贴板。 */
-	const copyFrameImage = (frameId: string): void => {
+	const copyFrameImage = (frameId: string, full = false): void => {
 		setMenuAnchor(null);
 		void (async () => {
 			try {
-				const dataUrl = await captureFaithfully(frameId, { pixelRatio: COPY_PIXEL_RATIO });
-				await getPluginCtx().ui.copyImage(dataUrl);
+				const frame = session.manifest.frames.find((entry) => entry.id === frameId);
+				if (!frame) throw new Error(`frame not on canvas: ${frameId}`);
+				await copyCapturedImage({
+					port, frame, pixelRatio: COPY_PIXEL_RATIO,
+					captureInCanvas: (id) => captureFaithfully(id, { pixelRatio: COPY_PIXEL_RATIO }),
+				}, full || frame.expanded ? "full" : "viewport");
 				notify({ message: t("canvas.frame.copyImage.done"), variant: "success", durationMs: 3000 });
 			} catch (error) {
 				notify({ message: t("canvas.frame.copyImage.failed"), error });
@@ -1740,6 +1742,15 @@ export function DesignCanvas({
 			onPointerDown={onBackgroundPointerDown}
 			onPointerMove={onBackgroundPointerMove}
 			onPointerUp={onBackgroundPointerUp}
+			onPointerCancel={(event) => {
+				if (view.endPan(event.pointerId) || marqueeRef.current?.pointerId !== event.pointerId) return;
+				marqueeInput.cancel();
+				marqueeRef.current = null;
+				marqueeLatest.current = null;
+				setMarquee(null);
+				setSnapView(null);
+				updateRasterInteraction(false);
+			}}
 		>
 			<CanvasDotGlow />
 			<div ref={worldRef} className="absolute left-0 top-0" style={worldStyle}>
@@ -1759,7 +1770,7 @@ export function DesignCanvas({
 						mounted={isMounted(frame.id)}
 						live={isLive(frame.id)}
 						parked={isParked(frame.id)}
-						raster={rasterOf(frame.id)}
+						rasters={rasters}
 						reloadNonce={reloadNonceOf(frame.id)}
 						paintTick={paintTicks.get(frame.id) ?? 0}
 						moveDelta={dragRef.current?.origins.has(frame.id) ? moveDelta : null}
@@ -1860,6 +1871,7 @@ export function DesignCanvas({
 					anchor={menuAnchor}
 					onRename={() => startRename(menuAnchor.frameId)}
 					onCopyImage={() => copyFrameImage(menuAnchor.frameId)}
+					onCopyFullImage={offscreenRasterSupported() ? () => copyFrameImage(menuAnchor.frameId, true) : undefined}
 					onExportMockup={() => {
 						setMenuAnchor(null);
 						openExport();

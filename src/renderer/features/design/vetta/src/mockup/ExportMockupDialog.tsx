@@ -12,7 +12,7 @@ import {
 } from "react";
 import { type MockupExportRequest, onMockupExport, requestMockupExport } from "../canvas/design-runtime";
 import { byCanvasOrder } from "../canvas/frame-order";
-import { loadRasters } from "../canvas/raster-cache";
+import { loadFrameThumbnails } from "../canvas/raster-cache";
 import { parseThemeTokens } from "../canvas/theme-tokens";
 import { fitViewport, inverseScale, useViewport, type ViewportController } from "../canvas/use-viewport";
 import { getPluginCtx, notify } from "../plugin-context";
@@ -187,8 +187,14 @@ export function ExportMockupDialog() {
 			setCaptures((current) => new Map(current).set(frameId, { image: null, error: null }));
 			try {
 				let image: HTMLImageElement | null = null;
-				const cached = active.cachedImage?.(frameId) ?? null;
-				if (cached) image = await loadImage(cached).catch(() => null);
+				const cached = await active.cachedImage?.(frameId);
+				if (superseded()) return;
+				if (cached instanceof Blob) {
+					const url = URL.createObjectURL(cached);
+					try { image = await loadImage(url).catch(() => null); }
+					finally { URL.revokeObjectURL(url); }
+				} else if (cached) image = await loadImage(cached).catch(() => null);
+				if (superseded()) return;
 				if (!image) {
 					const dataUrl = await withTimeout(
 						active.capture(frameId, PREVIEW_PIXEL_RATIO, controller.signal),
@@ -242,12 +248,22 @@ export function ExportMockupDialog() {
 			.then((css) => setPalette(parseThemeTokens(css).map((token) => token.value)))
 			.catch(() => setPalette([]));
 		// 缩略图直接用画布留下的缓存位图：为了一列小图再把每帧拉活体截一遍不值当。
-		void loadRasters(
+		const urls = new Map<string, string>();
+		let cancelled = false;
+		void loadFrameThumbnails(
 			request.session.vetdPath,
 			request.session.manifest.frames.map((frame) => frame.id),
 		)
-			.then(setThumbnails)
-			.catch(() => setThumbnails(new Map()));
+			.then((blobs) => {
+				if (cancelled) return;
+				for (const [id, blob] of blobs) urls.set(id, URL.createObjectURL(blob));
+				setThumbnails(urls);
+			})
+			.catch(() => undefined);
+		return () => {
+			cancelled = true;
+			for (const url of urls.values()) URL.revokeObjectURL(url);
+		};
 	}, [request]);
 
 	// 加入渲染区就去截图；已经有结果或正在截的跳过（移除再加回来不重截）。

@@ -15,7 +15,6 @@ import { DesignSession } from "../vetd/design-session";
 import { findVetdFiles } from "../vetd/discover";
 import { scaffoldDesign } from "../vetd/scaffold";
 import { BridgeHub, type ElementQuery, type SelectedElementPayload } from "./bridge-client";
-import { refreshCover } from "./cover-compose";
 import {
 	clearFrameActivity,
 	onPendingDesignPath,
@@ -232,12 +231,6 @@ export function CanvasTab() {
 			if (requestEngineRecoveryRef.current === recoverCurrent) {
 				requestEngineRecoveryRef.current = () => undefined;
 			}
-			// 离开这份设计（切设计稿、关面板、切会话）时留一张画廊封面。
-			// 放在拆卸时而不是每次截图后：位图落定是高频事件，而封面只要「最后那一版」。
-			// dispose 之前抄一份 frames——dispose 之后 manifest 不再更新，但读没问题；
-			// 这里先取值只是为了不依赖 dispose 的内部实现。
-			const framesSnapshot = [...nextSession.manifest.frames];
-			void refreshCover(nextSession.vetdPath, framesSnapshot);
 			nextSession.dispose();
 			nextNotes.dispose();
 			setCanvasController(null);

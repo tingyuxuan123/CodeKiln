@@ -16,6 +16,7 @@ import { createRoot } from "react-dom/client";
 import type { BridgeHub } from "../src/canvas/bridge-client";
 import type { FrameMenuItem } from "../src/canvas/FrameMenu";
 import { FrameView } from "../src/canvas/FrameView";
+import { frameRasterView } from "./frame-view-fakes";
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -60,7 +61,7 @@ function renderFrame(
 				mounted={false}
 				live={false}
 				parked={false}
-				raster={raster}
+				rasters={raster ? frameRasterView(raster, 390, 1046) : null}
 				reloadNonce={0}
 				paintTick={0}
 				moveDelta={null}

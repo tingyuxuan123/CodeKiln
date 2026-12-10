@@ -8,9 +8,16 @@
   ported; upstream's sandbox binaries, model weights and portable runtimes are not.
 - `engine/{index.html,vite.config.mjs,package.json,package-lock.json,src/**}`,
   `skills/vetta-ui-design/**`, and `agents/{designer.md,designer.webp}` are
-  copied without source changes. Engine package version: **0.1.0**.
+  vendored and adapted for CodeKiln. Engine package version: **0.1.0**.
 - The same upstream plugin's `icon.png` is vendored unchanged in
   `src/renderer/features/design/vetta/` for the command list and selected skill chip.
+
+The canvas performance refresh uses the supplied Open Vetta `0.6.47` desktop
+source snapshot (`open-vetta-main 2`, design plugin `0.7.8`, no Git metadata).
+The derived raster cache/scheduler, tiled and delivery capture, and renderer
+engine changes retain the same Apache-2.0 attribution. CodeKiln retains its
+typed capture IPC and Windows native capture path; the upstream plugin host and
+unrelated gallery, history, and tool interfaces are not substituted.
 
 ## Relocation checks
 

@@ -5,6 +5,10 @@ export interface PluginOffscreenCaptureOptions {
 	width: number;
 	/** 视口高度（CSS 像素）。 */
 	height: number;
+	/** 期望输出像素比，有限正数且不超过 4；默认保留显示器原生倍率。 */
+	pixelRatio?: number;
+	/** 允许缩小窗口但保持逻辑视口；分数缩放显示器仍按原生倍率出图。 */
+	exactPixelRatio?: boolean;
 	/**
 	 * 复用键。同 key 的请求串行执行并复用同一个离屏窗口：url 未变时跳过重新加载，
 	 * SPA 页面可用 `prepareScript` 做客户端路由切换，省掉整页加载。省略则本次
@@ -21,7 +25,7 @@ export interface PluginOffscreenCaptureOptions {
 	/** 就绪后的静置时间（毫秒），等图片解码、过渡动画落定。 */
 	settleMs?: number;
 	/**
-	 * 探针表达式。在**截图的同一时刻**（就绪 + 静置之后）对页面求值，结果经
+	 * 探针表达式。在就绪 + 静置并取得截图后对页面求值，使用独立的有界预算，结果经
 	 * `JSON.stringify` 回传到 `PluginOffscreenCaptureResult.probe`。
 	 *
 	 * 存在的理由：渲染是这条链上最贵的一步，而位图是它最难用的产物——「这段文字换了
@@ -42,8 +46,8 @@ export interface PluginOffscreenCaptureOptions {
 export interface PluginOffscreenCaptureResult {
 	dataUrl: string;
 	/**
-	 * 实际生效的设备像素比：位图物理像素 = CSS 尺寸 × 此值。离屏窗口跟随主显示器
-	 * 的缩放（Retina 为 2），插件不可指定——按需自行缩放位图。
+	 * 实际生效的设备像素比：位图物理像素 = CSS 尺寸 × 此值。
+	 * 受显示器倍率、窗口上限和取整影响，不保证等于请求的 pixelRatio。
 	 */
 	scaleFactor: number;
 	/**

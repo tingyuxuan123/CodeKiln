@@ -8,17 +8,15 @@
  *   （整份素材导出因此每帧白等 60s）。这时脚本得自己等一帧绘制后写回标记。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { FRAME_READY_EXPRESSION, framePrepareScript, tallFramePrepareScript } from "../src/canvas/offscreen-raster";
-import { scrollPrepareScript, scrollReadyExpression } from "../src/materials/scroll-probe";
+import {
+	FRAME_READY_EXPRESSION,
+	framePrepareScript,
+	rearmOnReload,
+	tilePrepareScript,
+	tileReadyExpression,
+} from "../src/canvas/offscreen-raster";
 
-type PageWindow = Window & {
-	__vetdPainted?: string | null;
-	__vetdBooted?: boolean;
-	__vetdNavFrom?: string | null;
-	__vetdPrepareToken?: object;
-	__vetdScrollAt?: number | null;
-};
-const page = window as PageWindow;
+type PageWindow = Window & { __vetdPainted?: string | null; __vetdLastPainted?: string | null; __vetdBooted?: boolean };
 
 let posted: unknown[];
 let frames: FrameRequestCallback[];
@@ -48,22 +46,18 @@ beforeEach(() => {
 		return frames.length;
 	});
 	Object.defineProperty(document, "fonts", { configurable: true, value: { ready: Promise.resolve() } });
-	page.__vetdBooted = true;
+	// 复用中的窗口：引擎早已落定。冷启动的用例自己把它关掉。
+	(window as PageWindow).__vetdBooted = true;
 });
 
 afterEach(() => {
 	vi.useRealTimers();
 	vi.restoreAllMocks();
-	delete page.__vetdPainted;
-	delete page.__vetdBooted;
-	delete page.__vetdNavFrom;
-	delete page.__vetdPrepareToken;
-	delete page.__vetdScrollAt;
-	document.getElementById("vetd-raster-tall")?.remove();
-	const scroller = document.scrollingElement || document.documentElement;
-	scroller.scrollTop = 0;
-	if (scroller instanceof HTMLElement) scroller.style.scrollBehavior = "";
-	document.documentElement.style.scrollBehavior = "";
+	(window as PageWindow).__vetdPainted = undefined;
+	(window as PageWindow).__vetdLastPainted = undefined;
+	(window as PageWindow).__vetdBooted = undefined;
+	(window as Window & { __vetdNavFrom?: string }).__vetdNavFrom = undefined;
+	document.getElementById("vetd-raster-tile")?.remove();
 });
 
 function run(script: string): void {
@@ -101,6 +95,7 @@ it("navigates and leaves the marker to the engine when the window shows another 
 it("re-arms by the address bar even when a timed-out capture left the marker cleared", async () => {
 	window.history.replaceState(null, "", "/login");
 	(window as PageWindow).__vetdPainted = null;
+	(window as PageWindow).__vetdLastPainted = "login";
 	run(framePrepareScript("login"));
 	expect(posted).toEqual([]);
 	await settle();
@@ -123,92 +118,118 @@ it("does not mistake the previous frame's late paint for the target before navig
 	expect(ready()).toBe(true);
 });
 
-describe("cold capture of a design with no index frame", () => {
-	function ready(expression = FRAME_READY_EXPRESSION): boolean {
-		return new Function(`return (${expression});`)() as boolean;
-	}
-
-	function paint(path: string): void {
-		window.history.replaceState({ key: path }, "", `/${path}`);
-		page.__vetdPainted = path;
-	}
+describe("cold capture window", () => {
+	/**
+	 * 新开的离屏窗口加载根地址后，宿主立刻执行准备脚本，引擎这时还没渲染。没有 index.tsx
+	 * 的设计稿，首页随后 `<Navigate replace>` 到第一帧。切帧若抢在前面发出，就会被这次
+	 * 重定向盖掉，而地址、历史 key、绘制标记都对得上——Frame3 的位图截成了 Frame1。
+	 */
+	const ready = (): boolean => new Function(`return (${FRAME_READY_EXPRESSION});`)() as boolean;
 
 	beforeEach(() => {
-		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
-		delete page.__vetdBooted;
+		// rAF 留给外层的手动驱动（settle），只接管等待引擎用的计时器。
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+		(window as PageWindow).__vetdBooted = undefined;
 		window.history.replaceState(null, "", "/");
 	});
 
-	it("does not accept the first frame's paint as the requested bitmap after the startup redirect", () => {
+	it("waits for the home redirect before switching frames, and never reports the redirect target as ready", () => {
 		run(framePrepareScript("Frame3"));
-		// The router's initial redirect can override an early show-frame to Frame3.
-		paint("Frame1");
-		expect(ready()).toBe(false);
 		expect(posted).toEqual([]);
 
-		page.__vetdBooted = true;
-		vi.advanceTimersByTime(20);
+		// 引擎渲染完首页、重定向到第一帧并画完：这一刻以前会被当成 Frame3 就绪。
+		window.history.replaceState({ key: "k-frame1" }, "", "/Frame1");
+		(window as PageWindow).__vetdPainted = "Frame1";
 		expect(ready()).toBe(false);
-		expect(posted).toEqual([{ vetd: true, type: "show-frame", id: "Frame3" }]);
 
-		paint("Frame3");
+		(window as PageWindow).__vetdBooted = true;
+		vi.advanceTimersByTime(20);
+		expect(posted).toEqual([{ vetd: true, type: "show-frame", id: "Frame3" }]);
+		expect(ready()).toBe(false);
+
+		window.history.pushState({ key: "k-frame3" }, "", "/Frame3");
+		(window as PageWindow).__vetdPainted = "Frame3";
 		expect(ready()).toBe(true);
 	});
 
-	it("re-arms the same-frame paint after the startup redirect lands on the requested frame", async () => {
+	it("re-arms instead of navigating when the home redirect lands on the requested frame", async () => {
 		run(framePrepareScript("Frame1"));
-		paint("Frame1");
-		page.__vetdBooted = true;
+		window.history.replaceState({ key: "k-frame1" }, "", "/Frame1");
+		(window as PageWindow).__vetdPainted = "Frame1";
+		(window as PageWindow).__vetdBooted = true;
 		vi.advanceTimersByTime(20);
+
 		expect(posted).toEqual([]);
-		expect(ready()).toBe(false);
+		expect((window as PageWindow).__vetdPainted).toBeNull();
 		await settle();
 		expect(ready()).toBe(true);
 	});
 
-	it("only lets the newest preparation navigate after the boot marker, including across capture modes", () => {
-		run(scrollPrepareScript("Frame2", 250));
-		vi.advanceTimersByTime(100);
-		run(framePrepareScript("Frame3"));
-		paint("Frame1");
-		page.__vetdBooted = true;
-		vi.advanceTimersByTime(100);
-		expect(posted).toEqual([{ vetd: true, type: "show-frame", id: "Frame3" }]);
-		paint("Frame3");
-		vi.advanceTimersByTime(100);
-		expect(ready()).toBe(true);
-		expect(page.__vetdScrollAt).toBeNull();
-	});
-
-	it("bounds the wait for an older engine without a boot marker, using only the latest request's deadline", () => {
-		run(framePrepareScript("Frame2"));
-		vi.advanceTimersByTime(100);
+	it("falls back to switching anyway on an engine that never raises the boot marker", () => {
 		run(framePrepareScript("Frame3"));
 		vi.advanceTimersByTime(2_900);
 		expect(posted).toEqual([]);
-		vi.advanceTimersByTime(100);
+		vi.advanceTimersByTime(200);
 		expect(posted).toEqual([{ vetd: true, type: "show-frame", id: "Frame3" }]);
 	});
 
-	it.each([
-		["material tile", scrollPrepareScript("Frame3", 250)],
-		["tall bitmap tile", tallFramePrepareScript("Frame3", 6_200, 250)],
-	])("does not scroll or accept a %s of the startup frame", async (_label, script) => {
-		run(script);
-		paint("Frame1");
-		vi.advanceTimersByTime(100);
+	it("never fabricates a first paint for a blank index after the boot wait expires", async () => {
+		run(framePrepareScript("index"));
+		vi.advanceTimersByTime(3_100);
 		await settle();
-		expect(ready(scrollReadyExpression(250))).toBe(false);
-		expect(page.__vetdScrollAt).toBeNull();
-		expect(posted).toEqual([]);
+		expect(ready()).toBe(false);
+		(window as PageWindow).__vetdBooted = true;
+		(window as PageWindow).__vetdPainted = "index";
+		expect(ready()).toBe(true);
+	});
 
-		page.__vetdBooted = true;
+	it("drops a wait left over from an earlier timed-out capture so two switches never interleave", () => {
+		run(framePrepareScript("Frame2"));
+		run(framePrepareScript("Frame3"));
+		(window as PageWindow).__vetdBooted = true;
 		vi.advanceTimersByTime(20);
 		expect(posted).toEqual([{ vetd: true, type: "show-frame", id: "Frame3" }]);
-		paint("Frame3");
-		vi.advanceTimersByTime(100);
-		await settle();
-		expect(ready(scrollReadyExpression(250))).toBe(true);
+	});
+});
+
+describe("page reloaded while waiting", () => {
+	/**
+	 * 截图等就绪的过程中页面整页重载（引擎首次加载时 Vite 预构建出新依赖会 reload），
+	 * 准备脚本留在 window 上的状态全没了，首页又重定向到第一帧并画完。就绪表达式只比对
+	 * 「地址 = 标记」，于是把第一帧当成目标帧放行——复制到的是另一张画面。
+	 */
+	function reload(path: string, painted: string): void {
+		const page = window as PageWindow & { __vetdNavFrom?: string | null; __vetdPrepareToken?: unknown };
+		page.__vetdNavFrom = undefined;
+		page.__vetdPrepareToken = undefined;
+		window.history.replaceState({ key: `k-${painted}` }, "", path);
+		page.__vetdPainted = painted;
+	}
+
+	afterEach(() => {
+		(window as Window & { __vetdPrepareToken?: unknown }).__vetdPrepareToken = undefined;
+	});
+
+	it("re-runs the switch instead of accepting the frame the reload landed on", () => {
+		const prepare = framePrepareScript("Frame3");
+		const ready = (): boolean => new Function(`return (${rearmOnReload(prepare, FRAME_READY_EXPRESSION)});`)() as boolean;
+		window.history.replaceState({ key: "k-frame1" }, "", "/Frame1");
+		(window as PageWindow).__vetdPainted = "Frame1";
+		run(prepare);
+		expect(posted).toEqual([{ vetd: true, type: "show-frame", id: "Frame3" }]);
+
+		reload("/Frame1", "Frame1");
+		expect(ready()).toBe(false);
+		// 重载后的页面重新收到切帧。
+		expect(posted).toEqual([
+			{ vetd: true, type: "show-frame", id: "Frame3" },
+			{ vetd: true, type: "show-frame", id: "Frame3" },
+		]);
+		expect(ready()).toBe(false);
+
+		window.history.pushState({ key: "k-frame3" }, "", "/Frame3");
+		(window as PageWindow).__vetdPainted = "Frame3";
+		expect(ready()).toBe(true);
 	});
 });
 
@@ -254,5 +275,76 @@ describe("frame ready expression", () => {
 		document.body.appendChild(image);
 		expect(ready()).toBe(false);
 		image.remove();
+	});
+});
+
+describe("canvas tile", () => {
+	const frame = { width: 1440, height: 38_800 };
+	const tile = { x: 0, y: 19_400, width: 1440, height: 3880 };
+	const ready = (): boolean => new Function(`return (${tileReadyExpression(tile)});`)() as boolean;
+	const showTall = () => {
+		window.history.replaceState(null, "", "/tall");
+		(window as PageWindow).__vetdPainted = "tall";
+	};
+
+	it("moves the tile into view by translating a root sized to the frame, never by scrolling", async () => {
+		const scrolls: unknown[] = [];
+		vi.spyOn(window, "scrollTo").mockImplementation((...args: unknown[]) => {
+			scrolls.push(args);
+		});
+		showTall();
+		run(tilePrepareScript("tall", frame, tile));
+		const css = document.getElementById("vetd-raster-tile")?.textContent ?? "";
+		// 确切的尺寸（h-full 按 frame 高度解析），不是只给下限。
+		expect(css).toContain("width:1440px !important");
+		expect(css).toContain("height:38800px !important");
+		expect(css).toContain("transform:translate(0px,-19400px) !important");
+		expect(css).toContain("scrollbar-width:none");
+		expect(ready()).toBe(false);
+
+		await settle();
+		expect(ready()).toBe(true);
+		// 滚动停在原点：sticky 留在文档流里，fixed 落在 frame 坐标上，每块不再各画一遍。
+		expect(scrolls).toEqual([]);
+		expect(window.scrollY).toBe(0);
+	});
+
+	it("is not ready for another tile of the same frame", async () => {
+		showTall();
+		run(tilePrepareScript("tall", frame, { ...tile, y: 0 }));
+		await settle();
+		expect(ready()).toBe(false);
+	});
+
+	it("moves on to the next tile of an already painted frame after one paint, without re-painting the frame", async () => {
+		showTall();
+		run(tilePrepareScript("tall", frame, { ...tile, y: 0 }));
+		await settle();
+		run(tilePrepareScript("tall", frame, tile, true));
+		expect(ready()).toBe(false);
+		await Promise.resolve();
+		flushFrames();
+		expect(ready()).toBe(true);
+		expect(posted).toEqual([]);
+	});
+
+	it("hands the window back unpositioned to a whole-frame capture that cuts in between two tiles", async () => {
+		showTall();
+		run(tilePrepareScript("tall", frame, tile));
+		await settle();
+		expect(document.getElementById("vetd-raster-tile")).not.toBeNull();
+
+		run(framePrepareScript("login"));
+		expect(document.getElementById("vetd-raster-tile")).toBeNull();
+		expect(ready()).toBe(false);
+	});
+
+	it("still switches frames for a continued tile when the window shows another frame", async () => {
+		window.history.replaceState(null, "", "/other");
+		(window as PageWindow).__vetdPainted = "other";
+		run(tilePrepareScript("tall", frame, tile, true));
+		await settle();
+		expect(posted).toEqual([{ vetd: true, type: "show-frame", id: "tall" }]);
+		expect(ready()).toBe(false);
 	});
 });

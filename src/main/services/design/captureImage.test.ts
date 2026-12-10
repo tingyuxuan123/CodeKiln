@@ -1,5 +1,10 @@
-import { expect, it } from 'vitest';
-import { encodeCapturedImage, prefersNativeCapture } from './captureImage';
+import { expect, it, vi } from 'vitest';
+import {
+  encodeCapturedImage,
+  encodeCapturedPng,
+  jpegWidth,
+  prefersNativeCapture,
+} from './captureImage';
 
 function fakeImage(scaleFactors: number[], empty = false) {
   const calls: unknown[] = [];
@@ -7,6 +12,8 @@ function fakeImage(scaleFactors: number[], empty = false) {
     calls,
     isEmpty: () => empty,
     getScaleFactors: () => scaleFactors,
+    getSize: () => ({ width: 100, height: 100 }),
+    toBitmap: () => Buffer.alloc(40000, 255),
     toPNG: (options?: { scaleFactor?: number }) => {
       calls.push(['png', options?.scaleFactor]);
       return Buffer.from(`png@${options?.scaleFactor}`);
@@ -46,4 +53,41 @@ it('空图视为截图失败，不返回空 dataUrl', () => {
   expect(() => encodeCapturedImage(fakeImage([1], true), 'png')).toThrow(
     expect.objectContaining({ code: 'FAILED' })
   );
+});
+
+it('PNG sends native pixels and representation size to worker without toPNG', async () => {
+  const image = fakeImage([1, 2]);
+  const encode = vi.fn(async () => 'worker-png');
+  expect(await encodeCapturedPng(image, { encode }, () => true)).toEqual({
+    data: 'worker-png',
+    width: 100,
+  });
+  expect(encode).toHaveBeenCalledWith(expect.any(Buffer), 100, 100);
+  expect(image.calls).toEqual([]);
+});
+
+it('PNG worker failure or unsupported channel order falls back to highest-DPR native image', async () => {
+  const image = fakeImage([1, 1.5]);
+  const encode = vi.fn(async (): Promise<string> => {
+    throw new Error('worker gone');
+  });
+  await encodeCapturedPng(image, { encode }, () => true);
+  await encodeCapturedPng(image, { encode }, () => false);
+  expect(encode).toHaveBeenCalledOnce();
+  expect(image.calls).toEqual([
+    ['png', 1.5],
+    ['png', 1.5],
+  ]);
+});
+
+it('JPEG dimensions come from bounded marker parsing, not a full image decoder', () => {
+  const sof = Buffer.from([255, 216, 255, 192, 0, 7, 8, 0, 100, 0, 200]);
+  expect(jpegWidth(sof)).toBe(200);
+  for (const bytes of [
+    Buffer.alloc(0),
+    Buffer.from('not jpeg'),
+    sof.subarray(0, 8),
+    Buffer.from([255, 216, 255, 224, 0, 0]),
+  ])
+    expect(() => jpegWidth(bytes)).toThrow();
 });

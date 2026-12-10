@@ -207,11 +207,19 @@ export function parseCapture(v: unknown): DesignCaptureRequest | null {
       'timeoutMs',
       'format',
       'quality',
+      'pixelRatio',
+      'exactPixelRatio',
     ])
   )
     return null;
   if (
     (v.sessionKey !== undefined && !token(v.sessionKey)) ||
+    (v.pixelRatio !== undefined &&
+      (typeof v.pixelRatio !== 'number' ||
+        !Number.isFinite(v.pixelRatio) ||
+        v.pixelRatio <= 0 ||
+        v.pixelRatio > 4)) ||
+    (v.exactPixelRatio !== undefined && typeof v.exactPixelRatio !== 'boolean') ||
     ['prepareScript', 'readyExpression', 'probeScript'].some(
       (k) => v[k] !== undefined && !text(v[k], 256000)
     ) ||
@@ -239,6 +247,8 @@ export function parseCapture(v: unknown): DesignCaptureRequest | null {
     ...(typeof v.timeoutMs === 'number' ? { timeoutMs: v.timeoutMs } : {}),
     ...(v.format === 'png' || v.format === 'jpeg' ? { format: v.format } : {}),
     ...(typeof v.quality === 'number' ? { quality: v.quality } : {}),
+    ...(typeof v.pixelRatio === 'number' ? { pixelRatio: v.pixelRatio } : {}),
+    ...(typeof v.exactPixelRatio === 'boolean' ? { exactPixelRatio: v.exactPixelRatio } : {}),
   };
 }
 const historyCommands = new Set([
