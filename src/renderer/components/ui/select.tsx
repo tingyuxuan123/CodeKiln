@@ -49,7 +49,8 @@ function SelectPopup({
   className,
   children,
   sideOffset = 4,
-  alignItemWithTrigger = true,
+  // 选中项对齐会在窗口底部压缩短列表，滚动箭头再遮住末项；默认交给碰撞检测翻转。
+  alignItemWithTrigger = false,
   zIndex,
   ...props
 }: SelectPrimitive.Popup.Props & {
