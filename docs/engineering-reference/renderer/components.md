@@ -188,14 +188,17 @@ Code 聊天 HTTP(S) 链接可按设备本地偏好在所属会话的新浏览器
 
 ## 工作区入口
 
-本机 Code 入口在 `AppRail`，位于图片工作台和设计画廊之前。点击可从画廊、生图或扩展页回到对话；远程节点接管时不渲染本机工作区入口。图标轨选中态使用 `bg-selection` / `text-brand`，以 `aria-pressed` 和 `data-rail-view` 做回归断言。
+本机 Code 入口在 `AppRail`，位于图片工作台和设计画廊之前。点击可从画廊、生图或扩展页回到对话。
+图标轨选中态使用 `bg-selection` / `text-brand`，以 `aria-pressed` 和 `data-rail-view` 做回归断言。
+它只在经典布局单独占一列（`src/renderer/App.tsx` 的 `!splitWorkspace && appRail`），分栏下同一个
+组件换 `sidebar-links` / `sidebar-footer` 形态，不再有别的渲染条件。
 回归：`App.mode-entry.test.tsx`、`AppRail.test.tsx`。
 
 ## 工作区底部入口与全局状态
 
-Code 侧栏底部固定一行：`NodeSwitcher` 占可伸缩区域，归档入口只显示图标与非零数量，
-名称和完整数量保留在可访问标签及悬停提示中；设置继续使用 `AppRail` 的现有入口。
-本机数据说明收进节点菜单，不再常驻显示全宽的本地工作区 / 空闲 / 数据提示栏。
+Code 侧栏底部固定一行：归档入口靠左（图标 + 名称 + 非零计数徽标，完整数量保留在可访问标签与
+悬停提示），全局入口靠右，分栏时由 `AppRail` 的 `sidebar-footer` 形态承载；上沿收口线两端淡出，
+不把卡片边缘切成两段。
 `StatsLine` 仍属于当前会话，保留在输入框下方，不与全局摘要混用。
 
 会话统计默认只显示 Token 输入 / 输出、缓存命中率、上下文占用；模型已在选择器展示，
@@ -204,11 +207,11 @@ Code 侧栏底部固定一行：`NodeSwitcher` 占可伸缩区域，归档入口
 点击仍打开现有上下文检查器。设置 v19 仅将同序的旧默认升级为三项，其它自定义及全关保留。
 回归：`StatsLine.test.tsx`、`ContextMeter.test.tsx`、`statusLine.test.ts`、`migrate.test.ts`。
 
-`StatusBar` 仅由经典布局的图标轨承载，在有本机运行 / 待处理会话或当前远程节点不可用时显示。
-沿用 `summarizeWorkbench` 的去重口径，远程模式下计数也明确标记属于本机；经典布局下不能因侧栏
-折叠或切到画廊而丢失后台摘要。分栏布局不显示底部会话计数，远程健康状态仍由节点入口展示。
-分栏布局的 `UpdateRailItem` 挂在顶栏，不随侧栏折叠卸载；经典布局仍由图标轨承载。
-回归：`StatusBar.test.tsx`、`NodeSwitcher.test.tsx`、`UpdateRailItem.test.tsx`、`App.gallery-layout.test.tsx`。
+`StatusBar` 只在 `AppRail` 的 `rail` 形态挂载（`showLabels` 与 `compactFooter` 都为假时），
+在有本机运行或待处理会话时显示，两者都为零即不渲染。沿用 `summarizeWorkbench` 的去重口径，
+计数明确标记属于本机；经典布局下不能因侧栏折叠或切到画廊而丢失后台摘要。分栏布局不显示底部
+会话计数。分栏布局的 `UpdateRailItem` 挂在顶栏，不随侧栏折叠卸载；经典布局仍由图标轨承载。
+回归：`StatusBar.test.tsx`、`UpdateRailItem.test.tsx`、`App.gallery-layout.test.tsx`。
 
 ## 插件管理入口分工
 

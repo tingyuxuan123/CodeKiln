@@ -161,7 +161,7 @@ sessions 依赖带进设计窗口。插件主题数据经 `extensionPlugins.list
 `[data-workbench-sidebar]` 共享同一上下留缝、圆角与描边。图标轨、标题栏、壁纸层留在外壳上
 保持直角；卡片裁切由各内容区自己的 `overflow-hidden` 完成。聊天页签条与右侧面板页签条共用
 `--workbench-header-height` 与 `bg-background` 胶囊样式，确保横向底线对齐。**新加工作区模式
-（Code / 远程节点 / 图片工作台之外的入口）时必须同时挂 `data-workbench-card` 与
+（Code / 图片工作台之外的入口）时必须同时挂 `data-workbench-card` 与
 `overflow-hidden`**，否则那块内容区四角会退回直角。回归见 `styles/workbenchCard.test.ts`。
 
 `html.dark` 只切换语义色变量，不会自动把 Chromium 原生控件（`<select>` 弹出层、滚动条）切到深色。
