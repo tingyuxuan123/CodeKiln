@@ -143,7 +143,7 @@ export const ALLOWED_LITERALS = [
 const normalizeSelector = (selector) => selector.replace(/\s+/g, ' ').trim();
 
 /** 仓库相对路径统一成 posix：豁免清单与 vendored 前缀都按 `/` 书写。 */
-export const toRepoPath = (relative) => relative.split(path.sep).join('/');
+export const toRepoPath = (relative) => relative.replaceAll('\\', '/');
 
 const allowedFor = (file, selector, prop) =>
   ALLOWED_LITERALS.some(
