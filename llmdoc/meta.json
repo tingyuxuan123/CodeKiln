@@ -6,44 +6,52 @@
   },
   "documents": {
     "releases/personal-mac.mdx": {
-      "validatedRevision": "5e6199d3f61b43a4b65e1681a454447d07f4a42d"
+      "validatedRevision": "219a783de4b1d410b9c984394e24aa3e2480026f",
+      "verifiedAt": "2026-12-10T00:50:07.224Z"
     },
     "sessions/message-projection.mdx": {
-      "validatedRevision": "355c2c71f5240f945c27ad628c6d717accdaf305"
+      "validatedRevision": "219a783de4b1d410b9c984394e24aa3e2480026f",
+      "verifiedAt": "2026-12-10T00:50:07.224Z"
     },
     "plugins/background-agent-runs.mdx": {
-      "validatedRevision": "355c2c71f5240f945c27ad628c6d717accdaf305"
+      "validatedRevision": "219a783de4b1d410b9c984394e24aa3e2480026f",
+      "verifiedAt": "2026-12-10T00:50:07.224Z"
     },
     "plugins/ui-workspace-scope.mdx": {
-      "validatedRevision": "355c2c71f5240f945c27ad628c6d717accdaf305"
+      "validatedRevision": "219a783de4b1d410b9c984394e24aa3e2480026f",
+      "verifiedAt": "2026-12-10T00:50:07.224Z"
     },
     "plugins/session-injection.mdx": {
-      "validatedRevision": "355c2c71f5240f945c27ad628c6d717accdaf305"
+      "validatedRevision": "219a783de4b1d410b9c984394e24aa3e2480026f",
+      "verifiedAt": "2026-12-10T00:50:07.224Z"
     },
     "releases/windows-x64.mdx": {
-      "validatedRevision": "d9ef0a1341a6209ec32504fde44201d1208dca51",
-      "verifiedAt": "2026-12-01T01:45:25.930Z"
+      "validatedRevision": "219a783de4b1d410b9c984394e24aa3e2480026f",
+      "verifiedAt": "2026-12-10T00:50:07.224Z"
     },
     "workspace/layout.mdx": {
-      "validatedRevision": "139ee28d10733507a0f0e9a960f33c8056e5bf97",
-      "verifiedAt": "2026-12-03T06:09:33.953Z"
+      "validatedRevision": "219a783de4b1d410b9c984394e24aa3e2480026f",
+      "verifiedAt": "2026-12-10T00:50:07.224Z"
     },
     "design/packages.mdx": {
-      "validatedRevision": null
+      "validatedRevision": "219a783de4b1d410b9c984394e24aa3e2480026f",
+      "verifiedAt": "2026-12-10T00:50:07.224Z"
     },
     "desktop/computer-control.mdx": {
-      "validatedRevision": null
+      "validatedRevision": "219a783de4b1d410b9c984394e24aa3e2480026f",
+      "verifiedAt": "2026-12-10T00:50:07.224Z"
     },
     "desktop/browser-native-messaging.mdx": {
-      "validatedRevision": "231e8af8d58a9722b4e8477c870a377063b25e04",
-      "verifiedAt": "2026-12-08T08:55:27.022Z"
+      "validatedRevision": "219a783de4b1d410b9c984394e24aa3e2480026f",
+      "verifiedAt": "2026-12-10T00:50:07.224Z"
     },
     "remote/host-protocol.mdx": {
-      "validatedRevision": null
+      "validatedRevision": "219a783de4b1d410b9c984394e24aa3e2480026f",
+      "verifiedAt": "2026-12-10T00:50:07.224Z"
     },
     "sessions/model-reasoning.mdx": {
-      "validatedRevision": "60fe15c7be2c097bbd2a201c86e46a3ff400008c",
-      "verifiedAt": "2026-12-08T01:27:09.550Z"
+      "validatedRevision": "219a783de4b1d410b9c984394e24aa3e2480026f",
+      "verifiedAt": "2026-12-10T00:50:07.224Z"
     }
   },
   "convergence": {
