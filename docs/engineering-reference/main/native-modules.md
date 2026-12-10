@@ -74,3 +74,29 @@ allowBuilds:
 ```bash
 pnpm rebuild && npx electron-builder install-app-deps
 ```
+
+## 安装拓扑与恢复验收
+
+补**仅作类型使用**的直接依赖时，用 `packageManager` 指定的 pnpm 并复用锁图里的精确版本，
+确认 `pnpm-lock.yaml` 只多出所需 importer 的条目；顺手删掉无关 lockfile 字段属于噪声变更，不要提交。
+
+最小 lockfile 不保证既存 `node_modules` 的符号链接已经同步，`--frozen-lockfile` 也不保证
+Electron 与原生产物完整。所以局部类型链接冲突**不要**升级为全工作区 `--force` 重装：
+`--force` 会重建整个安装、把 Electron dist 一起删掉，而 `--ignore-scripts` 恰好跳过恢复它们的脚本
+（项目的 `postinstall` 负责 Electron 安装与 node-pty helper 权限修复）。已运行的旧 dev 进程还能跑，
+不代表磁盘安装还能再次启动。
+
+确需重建安装时按以下顺序：确认用的是同一个 pnpm 版本 → 非 force、offline、frozen、
+`side-effects-cache=false` 干净导入 → 只有需要跑安装脚本才能恢复产物时才不加 `--ignore-scripts`。
+
+恢复验收分四层，模块能 `require`、旧进程存活都不算证据：
+
+1. 依赖解析正确：`pnpm why` 只解析出一份版本。
+2. 安装拓扑一致：符号链接指向的 pnpm store 条目存在且内容一致。
+3. 运行时产物可用：Electron 可执行文件存在（`dist/Electron.app` 等）、node-pty helper 为 755、
+   Node 下与 `ELECTRON_RUN_AS_NODE=1` 下 better-sqlite3 / node-pty / koffi / level / esbuild 的最小行为通过。
+4. 补丁与工具真实行为：`patchedDependencies` 的实际补丁断言通过（不能只看功能开关存在），
+   被校验替换的 binary（如 ripgrep）能真实执行并返回预期输出。
+
+最后与此前全绿的完整测试基线比对；未通过前只写「局部修复、整体待验证」，
+不要用 pnpm 命令成功或旧进程存活替代恢复结论。
