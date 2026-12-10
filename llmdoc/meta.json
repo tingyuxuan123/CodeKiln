@@ -52,6 +52,12 @@
     "sessions/model-reasoning.mdx": {
       "validatedRevision": "d16b6b7c4bac4ca4d91f6c9e90041038858c070c",
       "verifiedAt": "2026-12-10T00:50:23.348Z"
+    },
+    "design/canvas-raster.mdx": {
+      "validatedRevision": null
+    },
+    "design/offscreen-capture.mdx": {
+      "validatedRevision": null
     }
   },
   "convergence": {

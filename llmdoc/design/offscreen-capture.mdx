@@ -1,0 +1,37 @@
+---
+description: "Vetta Main 离屏捕获：sender 与登记引擎的授权、4 窗口预算、CDP DPR 与原生倍率分离、Windows 原生截图、PNG Worker 与截图后探针。"
+kind: architecture
+code:
+  paths:
+    - src/main/ipc/design.ts
+    - src/main/services/design/engine.ts
+    - src/main/services/design/parsers.ts
+    - src/main/services/design/capture.ts
+    - src/main/services/design/captureGeometry.ts
+    - src/main/services/design/captureImage.ts
+    - src/main/services/design/pngEncodeClient.ts
+    - src/main/services/design/pngEncodeWorker.ts
+    - src/main/services/design/pngEncode.ts
+    - src/shared/types/design.ts
+    - src/renderer/features/design/host/engine.ts
+    - src/renderer/features/design/vetta/sdk/capture.ts
+    - src/renderer/features/design/vetta/src/canvas/offscreen-raster.ts
+relations:
+  related:
+    - design/canvas-raster.mdx
+---
+
+# Vetta Main 离屏捕获
+
+## 授权与隔离窗口
+
+- **引擎归属由 Main 核实。** IPC 只接收受信 sender 的 `engineId` 和同源路径，不接收任意 URL。Main 仅为该 sender 已登记且仍存活的引擎从权威端口构造回环地址，排队后执行前再查一次。离屏窗用独立、无 preload 的沙箱会话，拒绝权限、弹窗和跨源文档导航，不复用可交互窗口。
+- **最多 4 个窗口是全局预算，不是每个 sender 或引擎的配额。** 同 sender、同会话键串行复用；满额优先回收空闲窗，不挤掉进行中的请求。画布队列只用 3 槽，Delivery 使用独立会话键，避免后台块占尽预算。sender 销毁、会话释放或抓图失败时清理，不让旧窗口继续出图。
+
+## 几何、出图与探针顺序
+
+- **CDP JPEG 与原生捕获分别校准。** 只有 CDP JPEG 用离屏页面的 DPR ÷ 当前 zoom 校准 `cdpScale`，再定视口和执行准备脚本；测不到就沿用估值。原生 PNG 和 Windows JPEG 首次按主显示器物理倍率估算，之后用实际像素宽 ÷ 窗口内容宽校准独立的 `nativeScale`。同一 macOS 隐藏窗的 DOM DPR 可能小于原生位图倍率，混用会让 PNG 超出目标倍率。响应 `scaleFactor` 始终是实际像素宽 ÷ 请求的 CSS 宽，供消费方裁切与重采样。
+- 精确倍率模式在分数缩放下仍用该后端的原生倍率，避免取整改变排版。大幅改变 zoom 时重建同一槽的窗口，而不是另留窗口，避免复用旧字形。
+- **Windows 隐藏窗直接走原生 `capturePage`。** CDP surface 截图会因没有合成帧挂住，不要先试 CDP 等超时；非 Windows 的 JPEG 可留在 CDP。PNG 在各平台取原生位图，已确认的 opaque BGRA 交给 Worker 编码，通道/透明度不符或编码 Worker 不可用时退回原生 PNG，避免优化使交付失败。
+- **先拿到像素，再执行可选 JSON probe。** Main 根据调用方的就绪表达式等待，不把加载成功当首绘。最后一块的探针可能撤掉交付图的裁切布局，提早执行就会截错区域。探针单独限时，失败不丢已完成图，超时窗口不再复用。顺序和会话生命周期以 `src/main/services/design/capture.ts`（`DesignCaptureService`）为准。
+
