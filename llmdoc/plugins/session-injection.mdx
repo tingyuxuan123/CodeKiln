@@ -43,7 +43,7 @@ relations:
 - Main 为每次投递分配 `requestId` 并捕获实际 `SessionIdentity`，只有匹配请求和活代次的 worker ACK 才算接收成功。ACK 证明准入，不等待模型整轮结束；后续启动/执行失败仍通过目标会话的正常错误路径可见，但前提是把原始 session 发送器直接绑给注入路径——经 `ExtensionAPI.sendMessage` 转手时 Promise 拒收会被吞成 `extension_error`，启动失败看起来就像成功。接收结果只在 Main 消费，不广播给 renderer。
 - worker 按投递 ID 缓存接收结果，同一 ID 不再执行；旧代命令不能投到新代。只清理已失效代次的回执，活代回执达到硬容量时拒绝新投递，不能用 LRU 淘汰把已执行 ID 重新变成可执行。
 - 压缩期间明确拒绝注入，同时检查宿主压缩状态与 SDK 的 `isCompacting`，不静默延后重放；压缩结束后需要新请求。
-- 尚未投递的注入遇到在途工作区切换时，与其它会话命令一样延后到切换结束再执行，不丢弃；已投递未确认的请求仍不许重试，两者不能混为一谈。
+- 注入遇到在途工作区操作时分两段，别合并成「延后重放」：已进入 worker 命令通道、尚未准入的注入由 worker 的工作区锁延后，锁释放后重试准入；尚未下发到 worker 的注入，Main 在投递前就判定该会话有在途 worktree 操作，直接以 `Workspace operation in progress.` 失败，不进通用积压、不自动重投。Main 的通用工作区命令门禁不覆盖 `plugin-inject`，不能拿其它会话命令的延后语义类比。已投递未确认的请求仍不许重试，两者不能混为一谈。
 - worker 退出、会话换代、取消或 ACK 超时都不能触发自动重试：未确认不等于未执行。注入不进入通用重启/未就绪命令积压队列；只有明确尚未运行、尚未准入的目标可先唤醒再尝试。结果未知时先查目标历史，由用户决定是否重新发起。
 
 `src/main/services/extensionPlugins/injectionRequests.ts`（`PluginInjectionRequests`）拥有确认边界；`src/agent/pluginInjection.ts`（`PluginInjectionReceiver`）拥有 worker 准入与防重放边界。

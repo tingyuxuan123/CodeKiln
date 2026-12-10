@@ -3,11 +3,18 @@ description: "设计包（.vetd）落点与画廊扫描契约：新建默认进 
 kind: architecture
 code:
   paths:
+    - src/shared/types/design.ts
+    - src/main/ipc/design.ts
+    - src/main/services/design/security.ts
+    - src/main/services/design/fs.ts
+    - src/main/services/design/roots.ts
     - src/renderer/features/design/vetta/src/vetd/scaffold.ts
     - src/renderer/features/design/vetta/src/vetd/manifest-types.ts
     - src/renderer/features/design/vetta/src/vetd/migrate.ts
+    - src/renderer/features/design/vetta/src/vetd/tool-gate.ts
     - src/renderer/features/design/vetta/src/canvas/CanvasTab.tsx
     - src/renderer/features/design/vetta/src/tools.ts
+    - src/renderer/features/design/vetta/src/export/import-design.ts
     - src/renderer/features/design/vetta/src/gallery/gallery-model.ts
     - src/renderer/features/design/vetta/src/gallery/gallery-store.ts
     - src/renderer/features/design/vetta/src/gallery/gallery-actions.ts

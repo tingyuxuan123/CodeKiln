@@ -3,20 +3,25 @@ description: "Android ↔ Electron 远程 Host：Noise 配对、RPC 序号与断
 kind: architecture
 code:
   paths:
+    - packages/remote/PROTOCOL.md
     - src/main/services/remoteHost/server.ts
     - src/main/services/remoteHost/rpc.ts
     - src/main/services/remoteHost/store.ts
     - src/main/services/remoteHost/catalog.ts
     - src/main/services/remoteHost/index.ts
     - src/main/services/pairSessionHost.ts
+    - src/main/services/pairFiles.ts
     - src/main/ipc/agent.ts
     - src/main/ipc/remote.ts
     - packages/remote/src/channel.ts
     - packages/remote/src/noise.ts
+    - packages/remote/src/outbox.ts
     - packages/remote/src/protocol.ts
     - packages/remote/src/direct.ts
     - packages/remote/src/relay.ts
     - packages/remote/src/pairing.ts
+    - packages/remote/src/standby.ts
+    - packages/remote/vectors/protocol-v1.json
     - android/kit/src/main/kotlin/io/codekiln/kit/SessionConnection.kt
     - android/kit/src/main/kotlin/io/codekiln/kit/RequestReceipts.kt
     - android/kit/src/main/kotlin/io/codekiln/kit/Channel.kt
@@ -26,10 +31,15 @@ code:
     - android/kit/src/main/kotlin/io/codekiln/kit/Transport.kt
     - android/kit/src/main/kotlin/io/codekiln/kit/Pairing.kt
     - android/kit/src/main/kotlin/io/codekiln/kit/CodeKilnClient.kt
+    - android/kit/src/test/kotlin/io/codekiln/kit/GoldenVectorsTest.kt
+    - android/kit/src/interop/kotlin/io/codekiln/kit/RemoteHostInteropTest.kt
     - android/app/src/main/java/io/github/tingyuxuan123/codekiln/NewConversations.kt
+    - android/app/src/main/java/io/github/tingyuxuan123/codekiln/RemoteController.kt
+    - android/app/src/main/java/io/github/tingyuxuan123/codekiln/ui/conversation/ConversationScreen.kt
     - src/renderer/components/settings/DevicesSettings.tsx
     - src/renderer/stores/pairCatalog.ts
     - src/shared/types/remote.ts
+    - .github/workflows/build-android.yml
 relations:
   related:
     - sessions/message-projection.mdx
@@ -40,9 +50,9 @@ relations:
 ## 身份、顺序与恢复
 
 - **配对授权绑定本次 Noise 握手。** 邀请码携带 Host X25519 静态公钥和一次性 PSK（配对用 IKpsk1，已配对连接用 IK）。核验码来自本次握手摘要，不能用设备名代替；桌面确认的是有效的 pending id，不是邀请码的 pairing id。仅在已授权的 Noise 连接上接受应用 RPC；中继 TLS 及配置的 SPKI pin 不替代 Host 身份验证。
-- **写入不能沿用入场时的权限。** RPC 从 `unknown` 校验入参；只有当前 active 传输接收业务请求和上传。静态 scope 校验之外，跨异步边界后在副作用前重新检查当前设备的 operate 权限和逻辑会话。文件和图片只接受受约束的引用，路径由 Main 权威记录推导；只传字节不写工作区，完成文件上传也不投递消息。若文件可能已写入却无法确认授权或结果，返回 `OUTCOME_UNKNOWN`，不泄漏路径或诱导重写。
+- **写入不能沿用入场时的权限。** RPC 从 `unknown` 校验入参；只有当前 active 传输接收业务请求和上传，直连链路成为 active 时原 active 降为 standby，standby 不能执行应用请求。静态 scope 校验之外，跨异步边界后在副作用前重新检查当前设备的 operate 权限和逻辑会话。文件和图片只接受受约束的引用，路径由 Main 权威记录推导；上传落在该会话工作区的 `.codekiln/uploads/`，以唯一文件名独占创建，不覆盖同名文件、不跟随符号链接，返回的引用是工作区相对路径且由 Main 决定而不是手机给的路径；**上传成功不等于投递消息**。若文件可能已写入却无法确认授权或结果，返回 `OUTCOME_UNKNOWN`，不泄漏路径或诱导重写。
 - **带 `seq` 的信封共用一个 FIFO 队列，实时发送和重放一致。** 只有无序号的控制帧（如握手、心跳）可插队。不能让小 RPC 回执越过较大的 `catalog.updated`：Android 遇到序号缺口会关闭链路，成功的创建也会看起来像超时。二进制响应先发 `response.stream` 元数据；恢复时须配对重放仍保留的字节，不能只重放 JSON。
-- **断线重试只重放原请求，不产生新操作。** Host 在同一设备逻辑会话内按请求 ID 与方法／参数指纹有界去重；同 ID 换参数直接拒绝。Android 的保留期限短于 Host 去重窗口，只在该逻辑会话续接或切换备用链路时原样重放；手动重连只重建传输，不清回执状态。逻辑会话丢失、回执过期或可能已发送但未确认都是结果未知；只有明确未发送消费 RPC 才算未发，不把断线或超时当拒绝。
+- **断线重试只重放原请求，不产生新操作。** Host 在同一设备逻辑会话内按请求 ID 与方法／参数指纹有界去重；同 ID 换参数直接拒绝。缓存条数达上限即拒绝并要求换新逻辑会话重连，不做 LRU 淘汰——淘汰会把已执行过的 ID 变回可执行。Android 的保留期限短于 Host 去重窗口，只在该逻辑会话续接或切换备用链路时原样重放；手动重连只重建传输，不清回执状态。逻辑会话丢失、回执过期或可能已发送但未确认都是结果未知；只有明确未发送消费 RPC 才算未发，不把断线或超时当拒绝。
 
 ## 新建会话与首条消息
 

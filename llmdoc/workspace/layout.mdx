@@ -1,5 +1,5 @@
 ---
-description: "工作台 classic/panes 布局的导航归属与远程节点降级，以及 macOS 分栏会话顶栏拖动和红绿灯对齐的边界。"
+description: "工作台 classic/panes 布局的取值校验、导航归属与派生单点，以及 macOS 分栏会话顶栏拖动和红绿灯对齐的边界。"
 kind: architecture
 code:
   paths:
@@ -7,9 +7,13 @@ code:
     - src/renderer/App.tsx
     - src/renderer/components/app/AppRail.tsx
     - src/renderer/components/app/TitleBar.tsx
+    - src/renderer/components/chat/ChatView.tsx
     - src/renderer/components/chat/CoworkerTabs.tsx
     - src/renderer/components/chat/Sidebar.tsx
     - src/renderer/components/settings/AppearanceSettings.tsx
+    - src/renderer/stores/settings/migrate.ts
+    - src/renderer/stores/sidebar/index.ts
+    - src/main/services/configSync/codec.ts
     - src/main/ipc/window.ts
 ---
 
@@ -21,15 +25,12 @@ code:
 
 - 默认 `classic`，取值只经 `src/shared/workspaceLayout.ts`（`parseWorkspaceLayout`）解析。Main 写设置遇到未知值直接拒收该次写入，配置同步的载荷校验也报错，迁移期读到脏值才回落 `classic`。不要在两处对同一个字符串各写一套判定。
 - 它是可移植设置，随配置同步传播；不要再往别处存一份布局状态，否则多窗口会分裂。
+- 布局派生也集中在一处：`src/renderer/App.tsx` 的 `splitWorkspace`、`integratedNavigation`、`macSplitWorkspace`、`sidebarTitleBar`、`inlineTitleBar` 都由同一次 `workspaceLayout` 读取得出。新增布局分支时把派生和降级条件加进这个块，别散到各子面板。
 
 ## 分栏要求「导航不换轨」
 
 - 分栏下图标轨不再单独占一列（不渲染 `AppRail` 的 rail 形态），导航并入展开的会话侧栏；图片工作台、设计画廊、扩展与插件页只换内容区，侧栏与导航保持原位。这就是分栏存在的理由，改回「整块替换内容区」等于退回经典。
 - 折叠仍沿用侧栏自己的折叠状态，不另存分栏专用开关。
-
-## 远程节点一律经典
-
-- `splitWorkspace` 要求 `!remoteNodeActive`：远程节点整块换成对方的目录与会话，本机没有窗口外壳，因此无论偏好如何都按经典渲染。新增布局分支时把这条降级放在同一处判断，别散到各子面板。
 
 ## macOS 分栏的会话顶栏仅留白可拖动
 

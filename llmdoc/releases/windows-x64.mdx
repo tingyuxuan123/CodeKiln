@@ -4,6 +4,7 @@ kind: guide
 code:
   paths:
     - .github/workflows/build-windows.yml
+    - scripts/release.mjs
     - scripts/release.test.mjs
     - docs/engineering-reference/guides/releasing.md
 ---
@@ -20,7 +21,7 @@ prerelease 并设为 Latest（长期授权），不设人工安装前置。
 **三道门。**
 
 1. `build-app`（ubuntu）：tag 必须是 main 祖先、与 `package.json` 版本一致、且无同名已公开版本；跑 `pnpm release:check` 与 `pnpm build`。
-2. `build-windows`（windows-2022）：x64 NSIS 打包，冒烟原生依赖与内置设计引擎，`scripts/release.mjs verify` 核对资产清单。
+2. `build-windows`（windows-2022）：先备原生依赖与内置 Slipwing 桌面后端，跑 Windows 设计路径三项测试；x64 NSIS 打包后冒烟原生依赖、内置设计引擎与内置 Slipwing 后端，最后 `scripts/release.mjs verify` 核对资产清单。
 3. `publish-windows`（串行 group）：防倒退门 → 上传草稿 → 重下草稿比对 `SHA256SUMS` → 公开 → 无凭据下载再校验 → `gh release edit --latest=true` → 断言 `releases/latest` 指向本 tag。
 
 任一环失败即止；已公开资产不可覆盖，修复只能发新版本。
@@ -31,7 +32,8 @@ prerelease 并设为 Latest（长期授权），不设人工安装前置。
 `scripts/release.test.mjs` 的「Windows Latest 防倒退执行真实 shell」用例，真实 bash + gh 桩
 覆盖 ok/404/500 三支。
 
-**验收边界。** CI 证明的是分发状态与资产完整性；Windows 安装、旧数据保留、自动升级和 UAC
+**验收边界。** CI 证明的是分发状态与资产完整性；打包内的 Slipwing 后端只验证到启动冒烟，
+没在真实 Windows 会话里跑过。Windows 安装、旧数据保留、自动升级和 UAC
 表现均未做实机验收，汇报时必须如实说明，不能用 CI 通过替代安装结论。命令与完整检查项以
 `docs/engineering-reference/guides/releasing.md` 为准。
 
