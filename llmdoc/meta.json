@@ -60,6 +60,9 @@
     "design/offscreen-capture.mdx": {
       "validatedRevision": "442b60628740669c50bd0d0f7d01eca45320f12a",
       "verifiedAt": "2026-12-10T06:21:39.822Z"
+    },
+    "design/authoring-context.mdx": {
+      "validatedRevision": null
     }
   },
   "convergence": {

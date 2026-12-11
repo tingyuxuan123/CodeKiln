@@ -1,0 +1,30 @@
+---
+description: "Vetta 生成上下文：Worker 设计提示与 .vetd 路由、Renderer 新会话风格库接线、设计参考包如何进入首轮，以及视觉验收为何不能只看截图检查。"
+kind: architecture
+code:
+  paths:
+    - src/agent/designGate.ts
+    - src/agent/designRouting.ts
+    - src/shared/types/assets.ts
+    - src/renderer/features/design/host/context.ts
+    - src/renderer/features/design/host/registry.ts
+    - src/renderer/features/design/vetta/src/index.tsx
+    - src/renderer/features/design/vetta/src/new-session/DesignStyleLibrary.tsx
+    - src/renderer/features/design/vetta/src/gallery/open-project.ts
+    - src/renderer/features/design/vetta/src/gallery/start-from-system.ts
+    - src/renderer/features/design/vetta/src/design-systems/apply.ts
+    - resources/design/skills/vetta-ui-design/SKILL.md
+relations:
+  related:
+    - design/canvas-raster.mdx
+    - design/offscreen-capture.mdx
+---
+
+# Vetta 生成上下文
+
+画布渲染与离屏捕获负责把稿子画出来，不决定生成审美。画面能渲染但风格不对，先查模型在写首帧前实际收到了什么。
+
+- **Worker 拥有默认设计提示。** `src/agent/designGate.ts` 只在本地会话启用设计、且发现已有设计或挂载画布时注入短规则。`src/agent/designRouting.ts` 区分生产代码与 `.vetd` 草稿：显式选技能或要求画布稿时，原代码只作参考。显式 `/skill:vetta-ui-design` 经 SDK 展开正文，其中要求画布失败也不回退改源码。内置 `designer` 的角色提示不绑定模型。
+- **Renderer 注册不等于提示已生效。** `src/renderer/features/design/host/context.ts` 只登记 `designPromptProviders`，不参与 Worker 的提示组装。`new-session-context` 的风格库也没有宿主消费端；实际挂载插槽并把选择带入首轮前，不能认为新会话已接通风格选择。
+- **从风格开工传参考包，不预建设计稿。** “设计 → 从一套风格开始 → 使用「名称」”把规范、主题和示例等落到项目级 `design-resources/<id>/`，`INDEX.md` 只列实际写入的资料；草稿预填 skill 和风格意图，读包协议由 skill 持有。让首轮按实际需求建稿，避免宿主预建一份、模型另建一份。已有稿可在画布里应用设计体系，不依赖新会话插槽。
+- **自动检查不替代看图。** 没有参考包或稿内规范可承接时，先定方向，把用到的字体和素材落地再写首帧。完成时用 `vetd_screenshot` 并 `Read` 返回图；`issues` 为空并不证明审美合格。截图失败或目标不对时，先按 `src/renderer/features/design/host/canvas-target.ts`（`prepareDesignCanvas`）核对会话与画布目标。
