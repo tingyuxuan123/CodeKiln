@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from "vite
 /**
  * 设计开稿页的风格选择器：
  * - 受控：点卡只回调 `onSelect`，组件自己不留选中态、不写盘、不发送；
- * - 有界：默认只列 4 套，其余靠搜索和翻页；同一屏最多挂一个隔离样稿；
+ * - 有界：默认只列 6 套，其余靠搜索和翻页；同一屏最多挂一个隔离样稿；
  * - 搜索 / 翻页 / 视口变化不得偷偷改选择；
  * - 加载中、无结果、失败+强制重试各有真实状态。
  */
@@ -49,7 +49,7 @@ function system(id: string, name: string): DesignSystem {
 	};
 }
 
-/** 8 套 = 两页，够验证「默认 4 张 + 翻页」，又不至于假装有 62 套。 */
+/** 8 套 = 两页，够验证「默认 6 张 + 翻页」，又不至于假装有 62 套。 */
 const SYSTEMS: DesignSystem[] = [
 	system("linear", "Linear"),
 	system("stripe", "Stripe"),
@@ -124,12 +124,12 @@ function type(value: string): void {
 }
 
 describe("DesignDraftStarter", () => {
-	it("默认只列 4 套，点一项只上报一次选择", () => {
+	it("默认只列 6 套，点一项只上报一次选择", () => {
 		render(null);
 
 		expect(picker()).not.toBeNull();
-		expect(tiles()).toHaveLength(4);
-		expect(tileNames()).toEqual(["Linear", "Stripe", "Notion", "Vercel"]);
+		expect(tiles()).toHaveLength(6);
+		expect(tileNames()).toEqual(["Linear", "Stripe", "Notion", "Vercel", "Raycast", "Framer"]);
 		// 没有样稿的体系不挂空白 iframe。
 		expect(document.querySelectorAll("iframe")).toHaveLength(0);
 
@@ -205,7 +205,7 @@ describe("DesignDraftStarter", () => {
 		expect(buttonByLabel("newSession.styles.clear").textContent).toContain("newSession.styles.selected:Linear");
 
 		type("");
-		expect(tiles()).toHaveLength(4);
+		expect(tiles()).toHaveLength(6);
 		expect(onSelect).not.toHaveBeenCalled();
 	});
 
@@ -227,13 +227,13 @@ describe("DesignDraftStarter", () => {
 		expect(picker().textContent).toContain("newSession.styles.page:1,2");
 
 		act(() => next.click());
-		expect(tileNames()).toEqual(["Raycast", "Framer", "Supabase", "Resend"]);
+		expect(tileNames()).toEqual(["Supabase", "Resend"]);
 		expect(picker().textContent).toContain("newSession.styles.page:2,2");
 		expect(buttonByLabel("newSession.styles.next").disabled).toBe(true);
 		expect(onSelect).not.toHaveBeenCalled();
 
 		act(() => buttonByLabel("newSession.styles.prev").click());
-		expect(tileNames()).toEqual(["Linear", "Stripe", "Notion", "Vercel"]);
+		expect(tileNames()).toEqual(["Linear", "Stripe", "Notion", "Vercel", "Raycast", "Framer"]);
 		expect(buttonByLabel("newSession.styles.prev").disabled).toBe(true);
 		expect(onSelect).not.toHaveBeenCalled();
 	});
