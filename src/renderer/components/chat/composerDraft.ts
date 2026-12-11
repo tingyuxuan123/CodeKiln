@@ -1,6 +1,9 @@
 import type { AttachedImage } from '@shared/types/agent';
 import { type AgentTypeMentionCandidate, parseMentionCandidate } from '@shared/types/mentions';
 import type { MentionSegment } from './mentionComposer';
+import { slashChain } from './slashChain';
+
+export const DESIGN_STYLE_SKILL = '/skill:vetta-ui-design';
 
 export interface ComposerDraft {
   segments: MentionSegment[];
@@ -8,6 +11,7 @@ export interface ComposerDraft {
   /** Existing v1 string wire: one command or ordered space-separated /skill: commands, never bodies. */
   slash: string | null;
   recipient?: AgentTypeMentionCandidate;
+  designStyleId?: string;
 }
 
 type DraftStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
@@ -15,6 +19,14 @@ const key = (focusKey: string) => `enso-composer-draft:${focusKey}`;
 const record = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
 const nonempty = (value: unknown): value is string => typeof value === 'string' && value.length > 0;
+
+function styleId(slash: string | null, value: unknown): string | undefined {
+  return typeof value === 'string' &&
+    /^[a-z0-9][a-z0-9-]{0,63}$/.test(value) &&
+    slashChain(slash).includes(DESIGN_STYLE_SKILL)
+    ? value
+    : undefined;
+}
 
 /** Rebuild only known fields; localStorage is untrusted and never contains image bodies. */
 function segment(value: unknown): MentionSegment | null {
@@ -53,11 +65,14 @@ function persistentDraft(value: unknown): ComposerDraft | undefined {
     .map(segment)
     .filter((item): item is MentionSegment => item !== null);
   const recipient = parseMentionCandidate(value.recipient);
+  const slash = nonempty(value.slash) ? value.slash : null;
+  const designStyleId = styleId(slash, value.designStyleId);
   return {
     segments,
     images: [],
-    slash: nonempty(value.slash) ? value.slash : null,
+    slash,
     ...(recipient?.kind === 'agent-type' ? { recipient } : {}),
+    ...(designStyleId ? { designStyleId } : {}),
   };
 }
 
@@ -76,7 +91,10 @@ export function createComposerDrafts(storage: () => DraftStorage) {
         return undefined;
       }
     },
-    set(focusKey: string, draft: ComposerDraft) {
+    set(focusKey: string, input: ComposerDraft) {
+      const { designStyleId: picked, ...base } = input;
+      const designStyleId = styleId(base.slash, picked);
+      const draft = designStyleId ? { ...base, designStyleId } : base;
       const empty =
         !draft.segments.some((item) => item.type !== 'text' || item.text.length > 0) &&
         !draft.images.length &&
@@ -90,6 +108,7 @@ export function createComposerDrafts(storage: () => DraftStorage) {
           segments: draft.segments,
           slash: draft.slash,
           recipient: draft.recipient,
+          designStyleId,
         });
         if (!saved || (!saved.segments.length && !saved.slash && !saved.recipient))
           storage().removeItem(key(focusKey));
@@ -101,6 +120,7 @@ export function createComposerDrafts(storage: () => DraftStorage) {
               segments: saved.segments,
               slash: saved.slash,
               recipient: saved.recipient,
+              designStyleId: saved.designStyleId,
             })
           );
       } catch {

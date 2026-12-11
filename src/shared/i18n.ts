@@ -1122,6 +1122,9 @@ export const zhTranslations: Record<string, string> = {
   'Pick several elements or regions, then add them together.':
     '连续选取多个元素或框选区域，写好备注后一起加入对话。',
   'Selected UI element': '圈选的界面元素',
+  'Preparing style reference…': '正在准备风格参考…',
+  'Could not prepare the design style. Retry or clear the selection.':
+    '没能准备好风格参考。请重试，或清除选择后发送。',
   'No Composer for this selection': '没有可接收圈选的输入框',
   'Add to conversation': '添加到对话',
   'Browser data': '浏览器数据',

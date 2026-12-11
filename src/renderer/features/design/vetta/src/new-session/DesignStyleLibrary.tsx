@@ -1,156 +1,217 @@
 /**
- * 新会话页输入框下方的风格库。
+ * 新会话页输入框下方的风格选择器。
  *
  * 选画幅、写需求用户自己会做，选风格不会——多数人根本不知道有这一步，于是每份设计都长成
- * 模型的默认审美。把整套风格库摆在开工前最后一屏，是这条链路上性价比最高的一次干预。
+ * 模型的默认审美。把风格库摆在开工前最后一屏，是这条链路上性价比最高的一次干预。
  *
- * 点一张卡：挂到输入框上（用户看得见自己选了什么，也能反悔），**发送之后**才把这套体系
- * 的资料落进当前项目。放到发送后是因为挑挑拣拣很正常，没发就落盘会在项目里留下一堆
- * 没用上的参考资料。
+ * 这里只负责「让用户选」，不负责选中之后发生什么：组件是**受控**的，点卡只回调
+ * `onSelect`，选中态由调用方的草稿持有。于是它不写项目文件、不发送、也不记得
+ * 上一次选了什么——用户反悔（再点一次同一张、点「清除」）时状态必须真的回到没选。
  *
- * 向下无限铺开，不横向翻页：横滑要用户先知道「右边还有」，而风格库正是用户不知道自己
- * 该看的东西——铺开才看得见全貌。高度不设限，由整页滚动承担。
+ * 高度是这一块的主要约束：它在输入框下面，铺开几十张就会把输入框顶出首屏。所以默认只
+ * 铺 4 张（窄容器两列两行），60 多套靠搜索和翻页看，不靠往下滚。
  *
- * 两处为滚动流畅做的取舍：
- * - **按行窗口化**，只渲染视口附近的几行；滚动回调用 rAF 合帧，窗口没变就不 setState，
- *   否则每个滚动事件都要把整面墙重渲一次。
- * - **静态只铺色板**，悬停到哪张才把那一张换成真 demo：一张 demo 是一个 iframe + 一份
- *   完整文档，几十张连排光解析就能把这一屏拖住。
+ * 只铺静态封面（`demo={false}`）：一张 demo 是一份完整文档，4 张同时挂就会和输入框
+ * 抢主线程；这一屏要的是「一眼认出风格」，看细节属于详情页。
+ *
+ * 搜索、翻页、视口变化都只影响「看得见哪些卡」，一律不回调 `onSelect`：用户改搜索词
+ * 不等于改主意。
  */
-import type { PluginNewSessionContext } from "@vetta-org/plugin-sdk";
 import { useTranslation } from "@vetta-org/plugin-sdk";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { DesignSystemTileContent } from "../cards/DesignSystemTileContent";
-import { useCatalogState } from "../design-systems/index";
+import {
+	designSystemCategoryLabel,
+	designSystemTagline,
+	refreshDesignCatalog,
+	useCatalogState,
+} from "../design-systems/index";
 import type { DesignSystem } from "../design-systems/types";
-import { rememberPickedSystem } from "./picked-system";
-import { STYLE_GRID_MAX_COLUMNS, styleGridMetrics, styleGridWindow } from "./style-grid-layout";
+import { getPluginCtx } from "../plugin-context";
 
-export function DesignStyleLibrary({ context }: { context: PluginNewSessionContext }): JSX.Element | null {
-	const { t } = useTranslation();
+/** 一屏 4 张：输入框下只占一块，看全 60 多套靠搜索和翻页。 */
+const PAGE_SIZE = 4;
+/** 宫格：窄容器两列（2×2），够宽时一行 4 张。 */
+const GRID_CLASS = "grid grid-cols-2 gap-2.5 @min-[520px]:grid-cols-4";
+
+export interface DesignStyleLibraryProps {
+	/** 当前选中的体系 id；`null` 表示没选（交给模型自己定）。 */
+	selectedId: string | null;
+	/** 正在忙（发送中 / 引擎未就绪）时整块不可操作，但选择仍要看得见。 */
+	disabled?: boolean;
+	onSelect: (id: string | null) => void;
+}
+
+/** 搜索命中：名称、标语、类目、摘要都算，用户记得哪一部分是随机的。 */
+function matches(system: DesignSystem, needle: string, locale: string | undefined, t: (key: string) => string): boolean {
+	const haystack = [
+		system.name,
+		designSystemTagline(system, locale, t),
+		designSystemCategoryLabel(system, t),
+		system.blurb,
+	]
+		.join(" ")
+		.toLowerCase();
+	return haystack.includes(needle);
+}
+
+export function DesignStyleLibrary({ selectedId, disabled = false, onSelect }: DesignStyleLibraryProps): JSX.Element {
+	const { t, locale } = useTranslation();
 	const { systems, status } = useCatalogState();
-	const grid = useRef<HTMLDivElement | null>(null);
-	const [picked, setPicked] = useState<string | null>(null);
-	const [hovered, setHovered] = useState<string | null>(null);
-	const [width, setWidth] = useState(0);
-	const [range, setRange] = useState({ start: 0, end: STYLE_GRID_MAX_COLUMNS * 3 });
-	/** 上一次算出的窗口：窗口没变就不进 React，滚动才不会每帧重渲。 */
-	const rangeRef = useRef(range);
-	const frameRef = useRef(0);
+	const [query, setQuery] = useState("");
+	const [page, setPage] = useState(0);
 
-	// 列数与行高都从实测宽度换算：这一区跟着窗口伸缩，用错的行高做窗口换算会让卡片在
-	// 滚动中错位。
-	const metrics = useMemo(() => styleGridMetrics(width), [width]);
+	const keyword = query.trim().toLowerCase();
+	const filtered = useMemo(
+		() => (keyword ? systems.filter((system) => matches(system, keyword, locale, t)) : systems),
+		[keyword, systems, locale, t],
+	);
 
-	useLayoutEffect(() => {
-		const node = grid.current;
-		if (!node) return;
-		const measure = () => setWidth(node.clientWidth);
-		measure();
-		const observer = new ResizeObserver(measure);
-		observer.observe(node);
-		return () => observer.disconnect();
+	// 清单可能变短（远端删了条目 / 换了清单），页码跟着收窄，绝不停在一页空白上。
+	const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+	const currentPage = Math.min(page, pageCount - 1);
+	const visible = filtered.slice(currentPage * PAGE_SIZE, currentPage * PAGE_SIZE + PAGE_SIZE);
+	const selected = selectedId === null ? null : (systems.find((system) => system.id === selectedId) ?? null);
+	// 只有一页时搜索框就是噪音：这时整份都在眼前，找什么直接看。
+	const searchable = systems.length > PAGE_SIZE;
+
+	const retry = useCallback(() => {
+		// 用户主动要「现在去拉一次」，不能再用 TTL 挡住他。
+		void refreshDesignCatalog(getPluginCtx(), Date.now(), { force: true });
 	}, []);
 
-	const syncRange = useCallback(() => {
-		const node = grid.current;
-		if (!node || metrics.rowHeight <= 0) return;
-		const next = styleGridWindow({
-			scrolledPast: -node.getBoundingClientRect().top,
-			viewportHeight: window.innerHeight,
-			metrics,
-			total: systems.length,
-		});
-		const current = rangeRef.current;
-		if (next.start === current.start && next.end === current.end) return;
-		rangeRef.current = next;
-		setRange(next);
-	}, [metrics, systems.length]);
-
-	// 滚动的是宿主页面那个容器，插件够不着它，所以在 window 上用捕获阶段收所有祖先的
-	// 滚动事件——不必知道是谁在滚，位置一律用 rect 相对视口重新算。事件本身合到下一帧
-	// 处理：滚动事件的密度远高于帧率，逐个算等于白算。
-	useEffect(() => {
-		const onScroll = () => {
-			if (frameRef.current) return;
-			frameRef.current = requestAnimationFrame(() => {
-				frameRef.current = 0;
-				syncRange();
-			});
-		};
-		syncRange();
-		window.addEventListener("scroll", onScroll, { capture: true, passive: true });
-		window.addEventListener("resize", onScroll, { passive: true });
-		return () => {
-			window.removeEventListener("scroll", onScroll, { capture: true });
-			window.removeEventListener("resize", onScroll);
-			if (frameRef.current) cancelAnimationFrame(frameRef.current);
-			frameRef.current = 0;
-		};
-	}, [syncRange]);
-
-	const pick = (system: DesignSystem) => {
-		setPicked(system.id);
-		// 记下来等发送；真正落盘由 turn-start 触发，见 picked-system。
-		rememberPickedSystem(system);
-		context.composer.attach({
-			id: `vetta-ui-design:style:${system.id}`,
-			label: system.name,
-			metadata: { designSystemId: system.id },
-		});
+	const changeKeyword = (value: string): void => {
+		setQuery(value);
+		// 换搜索词回到第一页：否则用户看到「第 3 页」，而结果集只剩一页。
+		setPage(0);
 	};
 
-	if (status !== "ready" && systems.length === 0) return null;
-
-	const { columns, rowHeight } = metrics;
-	const rowCount = Math.ceil(systems.length / columns);
-	// 还没量出行高时先整份铺上：这一帧算不出窗口，宁可多画也不能留白一屏。
-	const windowed = rowHeight > 0;
-	const start = windowed ? Math.min(range.start, Math.max(0, (rowCount - 1) * columns)) : 0;
-	const end = windowed ? Math.max(range.end, start + columns) : systems.length;
-	const leadingRows = Math.floor(start / columns);
-	const trailingRows = Math.max(0, rowCount - Math.ceil(end / columns));
+	const toggle = (system: DesignSystem): void => {
+		// 再点同一张就是反悔——收在同一个控件里，键盘用户也能取消。
+		onSelect(selectedId === system.id ? null : system.id);
+	};
 
 	return (
-		<div className="w-full">
-			<div className="flex items-center gap-2">
-				<span className="vetd-style-title-mark h-4 w-[3px] shrink-0 rounded-full" aria-hidden="true" />
-				<h2 className="vetd-style-title text-[15px] font-semibold leading-none tracking-tight">
-					{t("newSession.styles.title")}
-				</h2>
+		<section
+			data-design-style-picker=""
+			aria-busy={status === "loading" && systems.length === 0}
+			className="flex w-full flex-col gap-2"
+		>
+			<div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+				<h2 className="shrink-0 text-[13px] font-semibold text-foreground">{t("newSession.styles.title")}</h2>
+				<span className="min-w-0 flex-1 truncate text-[11px] text-muted-foreground">
+					{t("newSession.styles.hint")}
+				</span>
+				{selectedId !== null ? (
+					<button
+						type="button"
+						disabled={disabled}
+						onClick={() => onSelect(null)}
+						aria-label={t("newSession.styles.clear")}
+						title={t("newSession.styles.clear")}
+						className="flex max-w-[220px] shrink-0 items-center gap-1 rounded-full bg-accent px-2 py-0.5 text-[11px] text-foreground outline-none hover:bg-accent/70 focus-visible:ring-2 focus-visible:ring-primary/60 disabled:opacity-40"
+					>
+						<span className="truncate">{t("newSession.styles.selected", { name: selected?.name ?? selectedId })}</span>
+						<span aria-hidden="true" className="shrink-0 text-muted-foreground">
+							×
+						</span>
+					</button>
+				) : null}
 			</div>
 
-			<div
-				ref={grid}
-				className="mt-3"
-				// 撑开的空行用 padding 而不是占位元素：网格里插占位会把后面的卡挤错列。
-				style={{ paddingTop: leadingRows * rowHeight, paddingBottom: trailingRows * rowHeight }}
-			>
-				<div className="grid gap-3" style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}>
-					{systems.slice(start, end).map((system) => (
-						<button
-							key={system.id}
-							type="button"
-							onClick={() => pick(system)}
-							onPointerEnter={() => setHovered(system.id)}
-							onPointerLeave={() => setHovered((current) => (current === system.id ? null : current))}
-							onFocus={() => setHovered(system.id)}
-							aria-pressed={picked === system.id}
-							aria-label={t("newSession.styles.pick", { name: system.name })}
-							title={t("newSession.styles.pick", { name: system.name })}
-							className={`vetd-style-card flex aspect-[4/3] w-full flex-col gap-2 overflow-hidden rounded-xl p-2.5 text-left outline-none ${
-								picked === system.id ? "vetd-style-card-picked" : ""
-							}`}
-						>
-							<DesignSystemTileContent
-								system={system}
-								demo={hovered === system.id}
-								demoActive={hovered === system.id}
-							/>
-						</button>
-					))}
+			{searchable ? (
+				<div className="flex items-center gap-2">
+					<input
+						type="search"
+						value={query}
+						disabled={disabled}
+						onChange={(event) => changeKeyword(event.target.value)}
+						placeholder={t("newSession.styles.search")}
+						aria-label={t("newSession.styles.search")}
+						className="h-7 min-w-0 flex-1 rounded-lg border border-border bg-card px-2 text-[11px] text-foreground outline-none placeholder:text-muted-foreground focus-visible:border-primary disabled:opacity-40"
+					/>
+					{pageCount > 1 ? (
+						<div className="flex shrink-0 items-center gap-1">
+							<button
+								type="button"
+								disabled={disabled || currentPage <= 0}
+								onClick={() => setPage(currentPage - 1)}
+								aria-label={t("newSession.styles.prev")}
+								title={t("newSession.styles.prev")}
+								className="flex size-6 items-center justify-center rounded-md text-[11px] text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-primary/60 disabled:opacity-30 disabled:hover:bg-transparent"
+							>
+								<span aria-hidden="true">‹</span>
+							</button>
+							<span className="text-[11px] tabular-nums text-muted-foreground">
+								{t("newSession.styles.page", { page: String(currentPage + 1), pages: String(pageCount) })}
+							</span>
+							<button
+								type="button"
+								disabled={disabled || currentPage >= pageCount - 1}
+								onClick={() => setPage(currentPage + 1)}
+								aria-label={t("newSession.styles.next")}
+								title={t("newSession.styles.next")}
+								className="flex size-6 items-center justify-center rounded-md text-[11px] text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-primary/60 disabled:opacity-30 disabled:hover:bg-transparent"
+							>
+								<span aria-hidden="true">›</span>
+							</button>
+						</div>
+					) : null}
 				</div>
-			</div>
-		</div>
+			) : null}
+
+			{systems.length === 0 && status === "loading" ? (
+				<div className="flex flex-col gap-2">
+					<p className="text-[11px] text-muted-foreground">{t("newSession.styles.loading")}</p>
+					<div className={GRID_CLASS} aria-hidden="true">
+						{Array.from({ length: PAGE_SIZE }, (_, index) => (
+							<div key={`skeleton-${index}`} className="aspect-[4/3] rounded-xl bg-accent/40 motion-safe:animate-pulse" />
+						))}
+					</div>
+				</div>
+			) : systems.length === 0 && status === "failed" ? (
+				<div className="flex flex-col items-start gap-1.5 rounded-xl border border-dashed border-border px-3 py-2.5">
+					<p className="text-[11px] text-foreground">{t("newSession.styles.failed.title")}</p>
+					<p className="text-[11px] leading-relaxed text-muted-foreground">
+						{t("newSession.styles.failed.description")}
+					</p>
+					<button
+						type="button"
+						disabled={disabled}
+						onClick={retry}
+						aria-label={t("newSession.styles.retry")}
+						className="rounded-md border border-border px-2 py-0.5 text-[11px] text-foreground outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-primary/60 disabled:opacity-40"
+					>
+						{t("newSession.styles.retry")}
+					</button>
+				</div>
+			) : visible.length === 0 ? (
+				<p className="rounded-xl border border-dashed border-border px-3 py-2.5 text-[11px] text-muted-foreground">
+					{t("newSession.styles.empty")}
+				</p>
+			) : (
+				// 容器查询要有一层「量宽度的父级」：网格自身既当容器又当被查询元素是不成立的。
+				<div className="@container">
+					<div className={GRID_CLASS}>
+						{visible.map((system) => (
+							<button
+								key={system.id}
+								type="button"
+								disabled={disabled}
+								onClick={() => toggle(system)}
+								aria-pressed={selectedId === system.id}
+								aria-label={t("newSession.styles.pick", { name: system.name })}
+								title={t("newSession.styles.pick", { name: system.name })}
+								className={`vetd-style-card flex aspect-[4/3] w-full min-w-0 flex-col gap-1.5 overflow-hidden rounded-xl p-2 text-left outline-none disabled:opacity-40 ${
+									selectedId === system.id ? "vetd-style-card-picked" : ""
+								}`}
+							>
+								<DesignSystemTileContent system={system} demo={false} />
+							</button>
+						))}
+					</div>
+				</div>
+			)}
+		</section>
 	);
 }

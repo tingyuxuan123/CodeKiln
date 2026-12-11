@@ -5,6 +5,7 @@ import {
   type PastedTextFileResult,
   pastedTextFileContent,
 } from '@shared/pastedText';
+import { parseLeadingSkillCommands } from '@shared/skillCommands';
 import { filterSlashSubcommands, slashSubcommandQuery } from '@shared/slashSubcommands';
 import type { AttachedImage } from '@shared/types/agent';
 import type {
@@ -57,7 +58,7 @@ import {
   type ComposerCommandPrompt,
   desktopComposerCommands,
 } from './composerCommands';
-import { composerDrafts as drafts } from './composerDraft';
+import { DESIGN_STYLE_SKILL, composerDrafts as drafts } from './composerDraft';
 import {
   registerComposerFocus,
   registerComposerInsert,
@@ -95,6 +96,16 @@ const MENTION_FLYOUT_GAP = 1;
 const MENTION_FLYOUT_WIDTH = 316;
 const MENTION_FLYOUT_MIN_WIDTH = 180;
 
+interface DraftDesignStyle {
+  canSend?: boolean;
+  render(props: {
+    selectedId: string | null;
+    disabled: boolean;
+    onSelect(id: string | null): void;
+  }): React.ReactNode;
+  prepare(id: string, isCurrent: () => boolean): Promise<string>;
+}
+
 interface ComposerProps {
   /** Phone keeps the shared draft/command pipeline, with a separate round send action. */
   appearance?: 'default' | 'phone';
@@ -119,6 +130,8 @@ interface ComposerProps {
   locked?: boolean;
   /** Host-owned, single prompt reference; sent only after the normal composer gate. */
   attachment?: { label: string; text: string; onRemove(): void; onConsumed(): void };
+  /** Desktop first prompt only; files must exist before the store can echo or dispatch the turn. */
+  designStyle?: DraftDesignStyle;
   injectedDraft?: string;
   injectedImages?: AttachedImage[];
   injectedDraftAppend?: boolean;
@@ -164,6 +177,7 @@ export function Composer({
   toolbar,
   locked: approvalLocked = false,
   attachment,
+  designStyle,
   injectedDraft,
   injectedImages,
   injectedDraftAppend,
@@ -189,8 +203,8 @@ export function Composer({
   // Each unlocked interval belongs to one draft. Retained callbacks (file reads,
   // plugin picks) must not write after a lock or session switch.
   const scope = useMemo(
-    () => ({ focusKey, deviceAccessSessionId, pendingAccess }),
-    [focusKey, deviceAccessSessionId, pendingAccess]
+    () => ({ focusKey, deviceAccessSessionId, pendingAccess, cwd }),
+    [focusKey, deviceAccessSessionId, pendingAccess, cwd]
   );
   const activeScope = useRef<typeof scope | null>(scope);
   useLayoutEffect(() => {
@@ -215,7 +229,27 @@ export function Composer({
   const mentionPickerId = useId();
   const commandPickerId = useId();
   const [images, setImages] = useState<AttachedImage[]>([]);
-  const [slash, setSlash] = useState<string | null>(null);
+  // Restoring a draft must restore this pair together. A post-render cleanup
+  // based on the initial empty slash would erase the restored selection.
+  const [{ slash, styleId }, setDraftCommand] = useState<{
+    slash: string | null;
+    styleId: string | null;
+  }>({ slash: null, styleId: null });
+  const setSlash = useCallback(
+    (next: string | null | ((current: string | null) => string | null)) => {
+      setDraftCommand((current) => {
+        const slash = typeof next === 'function' ? next(current.slash) : next;
+        if (slash === current.slash) return current;
+        return {
+          slash,
+          styleId: slashChain(slash).includes(DESIGN_STYLE_SKILL) ? current.styleId : null,
+        };
+      });
+    },
+    []
+  );
+  const [preparingStyle, setPreparingStyle] = useState(false);
+  const designSkillSelected = slashChain(slash).includes(DESIGN_STYLE_SKILL);
   const draftStateRef = useRef({ images, slash });
   draftStateRef.current = { images, slash };
   const [recipient, setRecipient] = useState<AgentTypeMentionCandidate>();
@@ -280,8 +314,19 @@ export function Composer({
   const composerRef = useRef<HTMLDivElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
   const composingRef = useRef(false);
-  const pluginStateRef = useRef({ busy, locked, images, slash, recipient, focusKey, attachment });
-  pluginStateRef.current = { busy, locked, images, slash, recipient, focusKey, attachment };
+  const pluginState = {
+    busy,
+    locked,
+    images,
+    slash,
+    recipient,
+    focusKey,
+    attachment,
+    styleId,
+    designStyle,
+  };
+  const pluginStateRef = useRef(pluginState);
+  pluginStateRef.current = pluginState;
   const pluginEditRevision = useRef(0);
   useEffect(() => {
     if (isolated || !focusKey) return;
@@ -374,6 +419,7 @@ export function Composer({
           images: current.images,
           slash: current.slash,
           recipient: current.recipient,
+          designStyleId: current.styleId ?? undefined,
         });
       }
       if (state.plainText.trim() || state.hasMentions) onActivate?.();
@@ -403,7 +449,7 @@ export function Composer({
       setPluginQuery(state.pluginQuery);
       setManualCommandDraft((snapshot) => (snapshot === state.plainText ? snapshot : null));
     },
-    [onActivate, focusKey]
+    [onActivate, focusKey, setSlash]
   );
 
   // Metadata changes also write through; text is saved synchronously by handleEditorState.
@@ -414,8 +460,9 @@ export function Composer({
       images,
       slash,
       recipient,
+      designStyleId: styleId ?? undefined,
     });
-  }, [images, slash, recipient, focusKey]);
+  }, [images, slash, recipient, focusKey, styleId]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: focusKey is a switch signal; values are captured at switch time.
   useLayoutEffect(() => {
@@ -432,7 +479,7 @@ export function Composer({
           .map((segment) => (segment.type === 'ui-element' ? segment.imageId : ''))
       );
       setImages(draft?.images ?? []);
-      setSlash(draft?.slash ?? null);
+      setDraftCommand({ slash: draft?.slash ?? null, styleId: draft?.designStyleId ?? null });
       setRecipient(draft?.recipient);
       setMentionQuery(null);
       setSlashQuery(null);
@@ -468,7 +515,7 @@ export function Composer({
     editorRef.current?.setSegments(draft.segments);
     onDraftConsumed?.();
     window.setTimeout(() => editorRef.current?.focus(), 0);
-  }, [injectedDraft, injectedImages, injectedDraftAppend, editBlocked, onDraftConsumed]);
+  }, [injectedDraft, injectedImages, injectedDraftAppend, editBlocked, onDraftConsumed, setSlash]);
 
   const subQuery = slashSubcommandQuery(slash, editorPlain.replaceAll('\uFFFC', ''));
   const pluginSlash = usePluginSlashCommands();
@@ -712,7 +759,7 @@ export function Composer({
       setSlashQuery(null);
       setSkillQuery(null);
     },
-    [editBlocked, images, onSend, recipient, slash, focusKey]
+    [editBlocked, images, onSend, recipient, slash, focusKey, setSlash]
   );
 
   const pickActive = useCallback(
@@ -780,6 +827,7 @@ export function Composer({
       editBlocked,
       focusKey,
       isolated,
+      setSlash,
     ]
   );
 
@@ -812,13 +860,52 @@ export function Composer({
       !recipient && !/^\/(?:compact|goal|plan)(?:\s|$)/.test(payload.text.trimStart())
         ? attachment
         : undefined;
-    const outgoing = attached
+    let outgoing = attached
       ? { ...payload, text: [payload.text, attached.text].filter(Boolean).join('\n\n') }
       : payload;
     sendingRef.current = true;
     setSending(true);
     let accepted = false;
     try {
+      if (
+        designStyle &&
+        styleId &&
+        !recipient &&
+        parseLeadingSkillCommands(payload.text).commands.includes(DESIGN_STYLE_SKILL)
+      ) {
+        if (designStyle.canSend === false) return;
+        const originalSegments = JSON.stringify(segments);
+        const current = () => {
+          const latest = pluginStateRef.current;
+          return (
+            !editBlocked() &&
+            latest.designStyle !== undefined &&
+            latest.designStyle.canSend !== false &&
+            !latest.locked &&
+            latest.styleId === styleId &&
+            latest.slash === slash &&
+            !latest.recipient &&
+            latest.images === images &&
+            JSON.stringify(editorRef.current?.getSegments() ?? []) === originalSegments
+          );
+        };
+        setPreparingStyle(true);
+        try {
+          const instruction = await designStyle.prepare(styleId, current);
+          if (!current()) return;
+          if (!outgoing.text.trimEnd().endsWith(instruction))
+            outgoing = { ...outgoing, text: `${outgoing.text}\n\n${instruction}` };
+        } catch {
+          if (current())
+            addToast({
+              type: 'error',
+              title: t('Could not prepare the design style. Retry or clear the selection.'),
+            });
+          return;
+        } finally {
+          setPreparingStyle(false);
+        }
+      }
       accepted = (await onSend(outgoing)) !== false;
     } catch {
       /* Keep the draft for retry. */
@@ -1417,6 +1504,31 @@ export function Composer({
           )}
         </div>
       </div>
+      {designStyle &&
+        designSkillSelected &&
+        !recipient &&
+        appearance === 'default' &&
+        !isolated && (
+          <div className="mt-3" aria-busy={preparingStyle}>
+            {designStyle.render({
+              selectedId: styleId,
+              disabled: locked || sending,
+              onSelect: (id) => {
+                if (!editBlocked() && !sendingRef.current)
+                  setDraftCommand((current) =>
+                    slashChain(current.slash).includes(DESIGN_STYLE_SKILL)
+                      ? { ...current, styleId: id }
+                      : current
+                  );
+              },
+            })}
+            {preparingStyle && (
+              <p role="status" className="mt-2 text-xs text-muted-foreground">
+                {t('Preparing style reference…')}
+              </p>
+            )}
+          </div>
+        )}
       <Dialog open={preview !== null} onOpenChange={(open) => !open && setPreview(null)}>
         <DialogContent className="max-w-md">
           <DialogHeader>

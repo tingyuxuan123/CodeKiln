@@ -281,13 +281,13 @@ The eight prides and shames (the tools repeat them) outrank every default below;
 
 **New document**: pick the product type → `vetd_create` with it → set the
 direction → start building. Do NOT offer the user a menu of styles: design
-systems are a thing the user opts into from the Design sidebar, not something you
+systems are a thing the user picks in the Design sidebar or a new design conversation, not something you
 propose. Just design well for what they asked for; the direction step below
 decides the look.
 
-If the **project root** has a `design-resources/<slug>/` directory, the user
-started this project from that style in the Design sidebar; it is the style
-reference pack for this project and following it is the default:
+If the **project root** has a `design-resources/<slug>/` directory, it contains a
+style reference pack the user picked. Follow the pack explicitly selected for
+this request; if there is just one pack and no pick, it is the default:
 
 - Read its `INDEX.md` (the file inventory), then its `DESIGN.md` — that spec
   is the style contract for what you are about to design.

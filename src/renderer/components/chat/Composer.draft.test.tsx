@@ -61,7 +61,7 @@ afterEach(async () => {
 
 const render = (
   focusKey: string,
-  onSend: (payload: ComposerPayload) => boolean = vi.fn(() => true),
+  onSend: NonNullable<ComponentProps<typeof Composer>['onSend']> = vi.fn(() => true),
   props: Partial<ComponentProps<typeof Composer>> = {}
 ) =>
   act(async () => {
@@ -90,6 +90,110 @@ async function type(text: string, placeCaret = false) {
     editor.dispatchEvent(new InputEvent('input', { bubbles: true }));
   });
 }
+
+describe('design style on the first prompt', () => {
+  type Style = NonNullable<ComponentProps<typeof Composer>['designStyle']>;
+  const stylePicker = (prepare: Style['prepare']): Style => ({
+    prepare,
+    render: ({ selectedId, onSelect, disabled }) => (
+      <button
+        type="button"
+        data-test-style
+        aria-pressed={selectedId === 'linear'}
+        disabled={disabled}
+        onClick={() => onSelect('linear')}
+      >
+        Linear
+      </button>
+    ),
+  });
+  const pick = () =>
+    act(async () => container.querySelector<HTMLButtonElement>('[data-test-style]')?.click());
+  const send = () =>
+    act(async () =>
+      container.querySelector<HTMLButtonElement>('[data-composer-action-button="send"]')?.click()
+    );
+
+  it('unlocks the opt-in picker with the design skill and attaches only the prepared pack', async () => {
+    let finish!: (instruction: string) => void;
+    const prepare = vi.fn(
+      () =>
+        new Promise<string>((resolve) => {
+          finish = resolve;
+        })
+    );
+    const onSend = vi.fn(() => true);
+    await render('draft-a', onSend, { designStyle: stylePicker(prepare) });
+    expect(container.querySelector('[data-test-style]')).toBeNull();
+    await type('/skill:vetta-ui-design Make a calendar', true);
+    expect(container.querySelector('[data-test-style]')).not.toBeNull();
+    await pick();
+    expect(prepare).not.toHaveBeenCalled();
+    await send();
+    expect(prepare).toHaveBeenCalledWith('linear', expect.any(Function));
+    expect(onSend).not.toHaveBeenCalled();
+    await act(async () => finish('Read design-resources/linear/INDEX.md first.'));
+    expect(onSend).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        text: '/skill:vetta-ui-design Make a calendar\n\nRead design-resources/linear/INDEX.md first.',
+      })
+    );
+    expect(container.querySelector('[data-test-style]')).toBeNull();
+  });
+
+  it('keeps the selection on failure, but never sends after switching drafts mid-preparation', async () => {
+    let finish!: (instruction: string) => void;
+    let stillCurrent!: () => boolean;
+    const prepare = vi
+      .fn<Style['prepare']>()
+      .mockRejectedValueOnce(new Error('write failed'))
+      .mockImplementationOnce(
+        (_, current) =>
+          new Promise((resolve) => {
+            finish = resolve;
+            stillCurrent = current;
+          })
+      );
+    const onSend = vi.fn(() => true);
+    const props = { designStyle: stylePicker(prepare) };
+    await render('draft-a', onSend, props);
+    await type('/skill:vetta-ui-design A calendar', true);
+    await pick();
+    await send();
+    expect(onSend).not.toHaveBeenCalled();
+    expect(container.querySelector('[contenteditable]')?.textContent).toContain('A calendar');
+    expect(container.querySelector('[data-test-style]')?.getAttribute('aria-pressed')).toBe('true');
+    await send();
+    expect(stillCurrent()).toBe(true);
+    await render('draft-b', onSend, props);
+    await type('Different draft');
+    expect(stillCurrent()).toBe(false);
+    await act(async () => finish('Old reference'));
+    expect(onSend).not.toHaveBeenCalled();
+    await send();
+    expect(onSend).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ text: 'Different draft' })
+    );
+  });
+
+  it('restores the selected style on first mount and uses it upon send', async () => {
+    composerDrafts.set('draft-a', {
+      segments: [{ type: 'text', text: 'Restored request' }],
+      images: [],
+      slash: '/skill:vetta-ui-design',
+      designStyleId: 'linear',
+    });
+    const prepare = vi.fn(async () => 'Restored style reference.');
+    const onSend = vi.fn(() => true);
+    await render('draft-a', onSend, { designStyle: stylePicker(prepare) });
+    expect(container.querySelector('[data-test-style]')?.getAttribute('aria-pressed')).toBe('true');
+    await send();
+    expect(prepare).toHaveBeenCalledWith('linear', expect.any(Function));
+    expect(onSend).toHaveBeenCalledWith(
+      expect.objectContaining({ text: expect.stringContaining('Restored style reference.') })
+    );
+  });
+});
 
 describe('desktop slash command tray', () => {
   const commands: NonNullable<ComponentProps<typeof Composer>['commands']> = [

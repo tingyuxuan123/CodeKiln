@@ -12,7 +12,16 @@ import { isBuiltinToolEnabledForProject } from '@shared/types/builtinTools';
 import type { AgentTypeMentionCandidate } from '@shared/types/mentions';
 import { isVirtualRef, modelDisplayName } from '@shared/virtualModels';
 import { Loader2 } from 'lucide-react';
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  lazy,
+  type ReactNode,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { AgentChildOauthHost } from '@/components/agent/AgentChildOauthHost';
 import { SidePanelRail } from '@/components/sidepanel/SidePanelRail';
@@ -23,6 +32,8 @@ import {
   setDesignPromptAttachment,
   useDesignComposer,
 } from '@/features/design/host/composer';
+import { canPickDraftStyle, prepareDraftDesignStyle } from '@/features/design/host/draft-style';
+import { DesignRoot } from '@/features/design/mounts/DesignRoot';
 import { DeviceRequest } from '@/features/devices/device-request';
 import { toChatMentionCandidates } from '@/hooks/useMentionSearch';
 import { useI18n } from '@/i18n';
@@ -61,6 +72,12 @@ import { usePinnedTodos } from './TodoBar';
 import { WorktreeMissingDialog } from './WorktreeMissingDialog';
 import { WorktreePicker } from './WorktreePicker';
 
+const DraftStyleLibrary = lazy(() =>
+  import('@/features/design/vetta/src/new-session/DesignStyleLibrary').then(
+    ({ DesignStyleLibrary }) => ({ default: DesignStyleLibrary })
+  )
+);
+
 /** 虚拟模型最近一次实际路由到的真实模型：取最后一条成功回复记录的 model */
 function lastReplyModel(
   messages: readonly { role: string; model?: string; stopReason?: string }[] | undefined
@@ -95,6 +112,9 @@ export function ChatView({
   const projects = useSettingsStore((state) => state.projects);
   const projectGroups = useSettingsStore((state) => state.projectGroups);
   const chrome = useSessionsStore(useShallow(selectChatChrome));
+  const newDesignDraft = useSessionsStore((state) =>
+    canPickDraftStyle(state.conversations[chrome?.id ?? ''])
+  );
   const designAttachment = useDesignComposer((state) => state.bySession[chrome?.id ?? '']);
   const pinnedTodos = usePinnedTodos(chrome?.id ?? '');
   const oauthSnapshot = useOauthCredentialStore((state) => state.snapshot);
@@ -520,6 +540,21 @@ export function ChatView({
               </div>
             )}
             <Composer
+              designStyle={
+                designEnabled && project?.kind !== 'ssh' && toolCwd && newDesignDraft
+                  ? {
+                      canSend: Boolean(selectedProviderId && effectiveModelId),
+                      render: (props) => (
+                        <DesignRoot>
+                          <Suspense>
+                            <DraftStyleLibrary key={chrome.id} {...props} />
+                          </Suspense>
+                        </DesignRoot>
+                      ),
+                      prepare: (id, current) => prepareDraftDesignStyle(chrome.id, id, current),
+                    }
+                  : undefined
+              }
               attachment={
                 designAttachment
                   ? {
@@ -739,7 +774,8 @@ export function ChatView({
                           modelId: effectiveModelId,
                           cwd: project.path,
                         },
-                        images
+                        images,
+                        chrome.id
                       )
                       .then((error) => !error);
                   },

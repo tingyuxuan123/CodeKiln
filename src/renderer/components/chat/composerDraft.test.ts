@@ -41,6 +41,19 @@ describe('composer drafts (not session history)', () => {
     expect(createComposerDrafts(() => disk).get('b')?.segments).not.toEqual(draft.segments);
   });
 
+  it('restores only the style id, and only on the draft that chose the design skill', () => {
+    const disk = storage();
+    const drafts = createComposerDrafts(() => disk);
+    const draft = { segments: [], images: [], slash: '/skill:vetta-ui-design' };
+    drafts.set('a', { ...draft, designStyleId: 'linear' });
+    drafts.set('b', { ...draft, designStyleId: '../other' });
+    drafts.set('c', { ...draft, slash: '/skill:review', designStyleId: 'linear' });
+    const restored = createComposerDrafts(() => disk);
+    expect(restored.get('a')?.designStyleId).toBe('linear');
+    expect(restored.get('b')?.designStyleId).toBeUndefined();
+    expect(restored.get('c')?.designStyleId).toBeUndefined();
+  });
+
   it('keeps images only in memory, removes dangling screenshot bindings on reload', () => {
     const disk = storage();
     const drafts = createComposerDrafts(() => disk);
