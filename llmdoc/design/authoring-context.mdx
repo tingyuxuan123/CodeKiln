@@ -1,19 +1,21 @@
 ---
-description: "Vetta 生成上下文：Worker 设计提示与 .vetd 路由、桌面新会话风格选择、首发前按会话写入 design-resources 参考包，以及视觉验收为何不能只看截图检查。"
+description: "Vetta 生成上下文：Worker 设计提示与 .vetd 路由、桌面设计开稿空态（内联样稿沙箱预览与风格选择）、首发前按会话写入 design-resources 参考包，以及视觉验收为何不能只看截图检查。"
 kind: architecture
 code:
   paths:
     - src/agent/designGate.ts
     - src/agent/designRouting.ts
     - src/shared/types/assets.ts
+    - src/renderer/components/chat/ChatSessionTimeline.tsx
     - src/renderer/components/chat/ChatView.tsx
     - src/renderer/components/chat/Composer.tsx
+    - src/renderer/components/chat/MessageTimeline.tsx
     - src/renderer/components/chat/composerDraft.ts
     - src/renderer/features/design/host/context.ts
     - src/renderer/features/design/host/draft-style.ts
     - src/renderer/features/design/host/registry.ts
+    - src/renderer/features/design/mounts/DesignDraftStarter.tsx
     - src/renderer/features/design/vetta/src/index.tsx
-    - src/renderer/features/design/vetta/src/new-session/DesignStyleLibrary.tsx
     - src/renderer/features/design/vetta/src/new-session/style-reference.ts
     - src/renderer/features/design/vetta/src/gallery/open-project.ts
     - src/renderer/features/design/vetta/src/gallery/start-from-system.ts
@@ -30,7 +32,9 @@ relations:
 画布渲染与离屏捕获负责把稿子画出来，不决定生成审美。画面能渲染但风格不对，先查模型在写首帧前实际收到了什么。
 
 - **Worker 拥有默认设计提示。** `src/agent/designGate.ts` 只在本地会话启用设计、且发现已有设计或挂载画布时注入短规则。`src/agent/designRouting.ts` 区分生产代码与 `.vetd` 草稿：显式选技能或要求画布稿时，原代码只作参考。显式 `/skill:vetta-ui-design` 经 SDK 展开正文，其中要求画布失败也不回退改源码。内置 `designer` 的角色提示不绑定模型。
-- **风格选择属于桌面草稿。** 启用设计的本地空白父会话显式选择 `/skill:vetta-ui-design` 时，`ChatView` 经共享 `Composer` 的可选插槽挂载受控分页风格卡。选卡只保存该草稿的合法风格 ID，不写工作区；搜索、翻页不改变选择。未选该技能的普通会话和 `@agent` 定向发送不走此路。通用 `new-session-context` 没有宿主消费端，`designPromptProviders` 注册也不参与 Worker 提示组装。
+- **开稿替换欢迎空态，不接管草稿。** 启用设计的本地空白父会话显式选 `/skill:vetta-ui-design` 后，`ChatView` 通过可选 portal 将宿主开稿区挂到空闲且无错误的时间线空态。移除技能或 `@agent` 定向发送时不挂开稿内容，空插槽不改变普通欢迎页布局。`Composer` 继续持有命令与风格 ID；浏览和悬停、焦点预览都不算选中，显式选中只改草稿，不写工作区。通用 `new-session-context` 没有宿主消费端，`designPromptProviders` 注册也不参与 Worker 提示组装。
+
+  主样稿用目录内联 demo（已有缓存即可展示），不依赖远端封面；没有 demo 才回落到封面或配色。仅当前样稿挂一个 iframe，沿用禁止脚本和联网的沙箱与 CSP。开稿布局样式由宿主编译，复用的图库组件仍保留 `DesignRoot` 样式作用域。
 - **参考包先于首发和乐观回显，不在 `turn-start` 后补写。** 已选风格用 `{ kind: 'session', sessionId }` 让 Main 解析权威根，经现有 `design.fs` 写相对目录 `design-resources/<id>/`，不新增协议或写权限。每次写入前和发送前核对仍是同一草稿、有效工作目录和 Main 根。`DESIGN.md`、`theme.css` 和只列本次写成资料的 `INDEX.md` 就绪后，才把清单的相对路径附到消息；示例和缓存封面可缺，首发不等网络。准备失败不发送，保留草稿供重试或清除选择。
 - **画廊开工仍是项目级入口，不预建设计稿。** 「从一套风格开始」先写项目级参考包再预填 skill 和风格意图，读包协议由 skill 持有。让首轮按实际需求建稿，避免宿主预建一份、模型另建一份。已有稿仍可在画布里应用设计体系，不依赖草稿风格选择。
 - **自动检查不替代看图。** 没有参考包或稿内规范可承接时，先定方向，把用到的字体和素材落地再写首帧。完成时用 `vetd_screenshot` 并 `Read` 返回图；`issues` 为空并不证明审美合格。截图失败或目标不对时，先按 `src/renderer/features/design/host/canvas-target.ts`（`prepareDesignCanvas`）核对会话与画布目标。
