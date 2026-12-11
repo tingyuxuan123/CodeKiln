@@ -30,8 +30,8 @@
       "verifiedAt": "2026-12-10T00:50:23.348Z"
     },
     "workspace/layout.mdx": {
-      "validatedRevision": "d16b6b7c4bac4ca4d91f6c9e90041038858c070c",
-      "verifiedAt": "2026-12-10T00:50:23.348Z"
+      "validatedRevision": "ca0110fb9767dad77d6078a85652ed65fb900229",
+      "verifiedAt": "2026-12-11T06:15:55.106Z"
     },
     "design/packages.mdx": {
       "validatedRevision": "442b60628740669c50bd0d0f7d01eca45320f12a",
@@ -50,8 +50,8 @@
       "verifiedAt": "2026-12-10T00:50:23.348Z"
     },
     "sessions/model-reasoning.mdx": {
-      "validatedRevision": "d16b6b7c4bac4ca4d91f6c9e90041038858c070c",
-      "verifiedAt": "2026-12-10T00:50:23.348Z"
+      "validatedRevision": "ca0110fb9767dad77d6078a85652ed65fb900229",
+      "verifiedAt": "2026-12-11T06:15:55.106Z"
     },
     "design/canvas-raster.mdx": {
       "validatedRevision": "442b60628740669c50bd0d0f7d01eca45320f12a",
@@ -62,8 +62,8 @@
       "verifiedAt": "2026-12-10T06:21:39.822Z"
     },
     "design/authoring-context.mdx": {
-      "validatedRevision": "a680486290de5f7ce60cc23d37f64c700325bf3d",
-      "verifiedAt": "2026-12-11T03:40:52.701Z"
+      "validatedRevision": "ca0110fb9767dad77d6078a85652ed65fb900229",
+      "verifiedAt": "2026-12-11T06:15:55.106Z"
     }
   },
   "convergence": {
