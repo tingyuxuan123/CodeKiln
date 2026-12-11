@@ -1,28 +1,28 @@
-version: 0.3.26
+version: 0.3.27
 files:
-  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.26/CodeKiln-0.3.26-arm64-mac.zip
-    sha512: fT7m4IMqT2KBleJlTJeRDdsOVaSLP99ovtpR53KapQeKx3yHssuiCGpMg2k3UnI4H/ISVjpdSKCn5GyxO3mmcA==
-    size: 188547272
-  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.26/CodeKiln-0.3.26-arm64.dmg
-    sha512: JnWc2+v3F3EwKMy0zi2Yo/3JYsP470IgaxSqumL74N2rmQSn/uIqbeO5Ud9DeHTfJDXcgBi15RynFt65lRsTPQ==
-    size: 182822240
-path: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.26/CodeKiln-0.3.26-arm64-mac.zip
-sha512: fT7m4IMqT2KBleJlTJeRDdsOVaSLP99ovtpR53KapQeKx3yHssuiCGpMg2k3UnI4H/ISVjpdSKCn5GyxO3mmcA==
-releaseDate: 2026-12-11T01:20:23.216Z
-releaseName: CodeKiln 0.3.26 — 个人测试
+  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.27/CodeKiln-0.3.27-arm64-mac.zip
+    sha512: qxS91LDewuZdHXBXnBziryHxVlzA2hWi/NL6Q7VIThxnkEWoN6xT2mPi4gfWv3UjcwwvBDPZhzT/6OyJry4THA==
+    size: 188558200
+  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.27/CodeKiln-0.3.27-arm64.dmg
+    sha512: dmpJpuGFNSLiXnfH080XdxJ02RRZMjWPHL2LT9xjjRzZ4/dSS3WJZwaz9mGnOhCkPzeUsB58yI7vni8xOXjKbQ==
+    size: 182853085
+path: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.27/CodeKiln-0.3.27-arm64-mac.zip
+sha512: qxS91LDewuZdHXBXnBziryHxVlzA2hWi/NL6Q7VIThxnkEWoN6xT2mPi4gfWv3UjcwwvBDPZhzT/6OyJry4THA==
+releaseDate: 2026-12-11T06:37:43.552Z
+releaseName: CodeKiln 0.3.27 — 个人测试
 releaseNotes: >
-  # CodeKiln 0.3.26
+  # CodeKiln 0.3.27
 
 
-  - 打开大型设计稿时，画布优先渲染视口内的画板；再次打开未改动的设计稿会直接复用位图，不再把所有画板排队重截。升级后首次打开会重新生成旧格式缓存。
+  - 新增独立的设计开稿页，新会话可先浏览和选择 Vetta 设计风格，再发送设计需求；选定风格会随首条消息交给模型参考。
 
-  - 缩放、平移、拖动和框选时减少画布卡顿。放大长图后，画布按需补齐可见区域的高清图块，不必先生成整张高清图。
+  - 风格卡片支持直接点选与取消，每页展示 6 套，并显示风格分类、明暗标记和主题色板。
 
-  - 截图、复制和导出使用离屏渲染，长图拼接和 PNG 编码移到后台处理。右键画板可选择「复制完整内容为图片」，保留首屏之外的内容。
+  - 悬浮风格卡片可预览样稿，按需加载预览以减少同时渲染；加载时显示骨架屏，失败后可重新加载。
 
 
   ---
 
 
-  个人测试通道 0.3.26：仅供信任 EnsoCode Local Signing 证书的 Mac arm64
+  个人测试通道 0.3.27：仅供信任 EnsoCode Local Signing 证书的 Mac arm64
   使用。不是正式发布（latest），未公证。安装与重启由用户操作。
