@@ -193,6 +193,8 @@ interface MessageTimelineProps {
   emptyTitle: string;
   /** 空态副标题；默认「Ask the agent…」，传 '' 隐藏（如委派排队中） */
   emptyDescription?: string;
+  /** An optional portal host. Only occupied in an idle, empty timeline. */
+  emptyViewRef?: Ref<HTMLDivElement>;
   /** 空会话建议卡片的点击回调；不传则不显示建议 */
   onSuggestion?: (prompt: string) => void;
   /** 空时间线且 resume 失败时：再走一遍 jsonl 回放 */
@@ -234,6 +236,7 @@ export function MessageTimeline({
   error,
   emptyTitle,
   emptyDescription,
+  emptyViewRef,
   onSuggestion,
   onRetryResume,
   virtualize = true,
@@ -1001,10 +1004,19 @@ export function MessageTimeline({
           <NavRail items={navItems} activeKey={activeNavKey} onJump={jumpTo} />
           {items.length === 0 && !busy ? (
             <EmptyReveal className="h-full overflow-y-auto">
+              {emptyViewRef && !error && (
+                <div
+                  ref={emptyViewRef}
+                  data-slot="empty-timeline-alternative"
+                  className="peer flex min-h-full flex-col empty:hidden"
+                />
+              )}
               <div
                 className={cn(
                   CHAT_COL,
-                  'flex min-h-full items-center pt-[calc(24rem/14)] pb-[calc(44rem/14)]'
+                  'flex min-h-full items-center pt-[calc(24rem/14)] pb-[calc(44rem/14)]',
+                  // An empty portal host must not change the normal welcome layout.
+                  emptyViewRef && 'peer-[:not(:empty)]:hidden'
                 )}
               >
                 <section

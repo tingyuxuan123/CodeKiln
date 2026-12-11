@@ -1,10 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from "vitest";
 
 /**
- * 新会话页输入框下方的风格选择器：
+ * 设计开稿页的风格选择器：
  * - 受控：点卡只回调 `onSelect`，组件自己不留选中态、不写盘、不发送；
- * - 有界：默认只铺 4 张，其余靠搜索和翻页，输入框下不多占高度；
- * - 只铺真实封面（`demo={false}`），不挂 iframe；
+ * - 有界：默认只列 4 套，其余靠搜索和翻页；同一屏最多挂一个隔离样稿；
  * - 搜索 / 翻页 / 视口变化不得偷偷改选择；
  * - 加载中、无结果、失败+强制重试各有真实状态。
  */
@@ -26,6 +25,7 @@ vi.mock("../src/plugin-context", () => ({ getPluginCtx: () => ({}) }));
 
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { DesignDraftStarter } from "../../mounts/DesignDraftStarter";
 import type { DesignSystem } from "../src/design-systems/types";
 import {
 	markCatalogFailed,
@@ -33,7 +33,6 @@ import {
 	resetDesignSystems,
 	setDesignSystems,
 } from "../src/design-systems/registry";
-import { DesignStyleLibrary } from "../src/new-session/DesignStyleLibrary";
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -80,10 +79,12 @@ afterEach(() => {
 	host.remove();
 	document.body.innerHTML = "";
 	resetDesignSystems();
+	vi.unstubAllGlobals();
+	vi.useRealTimers();
 });
 
 function render(selectedId: string | null, disabled?: boolean): void {
-	act(() => root.render(<DesignStyleLibrary selectedId={selectedId} disabled={disabled} onSelect={onSelect} />));
+	act(() => root.render(<DesignDraftStarter selectedId={selectedId} disabled={disabled} onSelect={onSelect} />));
 }
 
 function picker(): HTMLElement {
@@ -122,20 +123,56 @@ function type(value: string): void {
 	});
 }
 
-describe("DesignStyleLibrary", () => {
-	it("默认只铺 4 张真实封面卡，点卡只上报一次选择", () => {
+describe("DesignDraftStarter", () => {
+	it("默认只列 4 套，点一项只上报一次选择", () => {
 		render(null);
 
 		expect(picker()).not.toBeNull();
 		expect(tiles()).toHaveLength(4);
 		expect(tileNames()).toEqual(["Linear", "Stripe", "Notion", "Vercel"]);
-		// 静态封面卡：不挂 demo iframe（一张 demo 是一份完整文档）。
+		// 没有样稿的体系不挂空白 iframe。
 		expect(document.querySelectorAll("iframe")).toHaveLength(0);
 
 		act(() => tiles()[1]?.click());
 		expect(onSelect).toHaveBeenCalledExactlyOnceWith("stripe");
 		// 受控：自身的 aria-pressed 由 selectedId 决定，不因点击自说自话地变化。
 		expect(tiles()[1]?.getAttribute("aria-pressed")).toBe("false");
+	});
+
+	it("浏览时用清单内的真实样稿，不依赖封面下载，也不改变选择", () => {
+		vi.useFakeTimers();
+		vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+		vi.stubGlobal("IntersectionObserver", class {
+			constructor(private readonly visible: (entries: Array<{ isIntersecting: boolean }>) => void) {}
+			observe() { this.visible([{ isIntersecting: true }]); }
+			disconnect() {}
+		});
+		setDesignSystems(SYSTEMS.map((entry) => ({
+			...entry,
+			resources: [{ path: "demo.html", role: "demo", encoding: "text", bytes: 80,
+				content: `<h1>${entry.name} actual sample</h1><script>never executed</script>` }],
+		})));
+		render(null);
+		const frames = () => [...picker().querySelectorAll("iframe")];
+		expect(frames()).toHaveLength(1);
+		expect(frames()[0]?.srcdoc).toContain("Linear actual sample");
+		expect(frames()[0]?.srcdoc).not.toContain("<script>");
+		expect(frames()[0]?.getAttribute("sandbox")).toBe("allow-same-origin");
+		expect(onSelect).not.toHaveBeenCalled();
+
+		act(() => tiles()[1]?.dispatchEvent(new PointerEvent("pointerover", { bubbles: true })));
+		act(() => vi.advanceTimersByTime(260));
+		expect(frames()).toHaveLength(1);
+		expect(frames()[0]?.srcdoc).toContain("Stripe actual sample");
+		expect(onSelect).not.toHaveBeenCalled();
+		act(() => tiles()[0]?.dispatchEvent(new PointerEvent("pointerover", { bubbles: true })));
+		act(() => tiles()[2]?.focus());
+		act(() => vi.advanceTimersByTime(260));
+		expect(frames()[0]?.srcdoc).toContain("Notion actual sample");
+		expect(onSelect).not.toHaveBeenCalled();
+
+		act(() => tiles()[1]?.click());
+		expect(onSelect).toHaveBeenCalledExactlyOnceWith("stripe");
 	});
 
 	it("aria-pressed 跟随 selectedId，再点已选中的卡就是清除", () => {

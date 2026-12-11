@@ -106,6 +106,24 @@ describe('MessageTimeline empty welcome state', () => {
     expect(panel?.textContent).not.toContain('Ask the agent…');
   });
 
+  it('offers an alternate start surface only in a quiet empty timeline', async () => {
+    const emptyViewRef = vi.fn();
+    const props = { items: [], busy: false, running: false, emptyTitle: 'EnsoCode', emptyViewRef };
+    await act(async () => root.render(createElement(MessageTimeline, props)));
+    const slot = container.querySelector('[data-slot="empty-timeline-alternative"]');
+    expect(slot).not.toBeNull();
+    expect(emptyViewRef).toHaveBeenCalledWith(slot);
+    expect(container.querySelector('[data-slot="welcome-panel"]')).not.toBeNull();
+
+    await act(async () =>
+      root.render(createElement(MessageTimeline, { ...props, error: 'Cannot open session' }))
+    );
+    expect(container.querySelector('[data-slot="empty-timeline-alternative"]')).toBeNull();
+    expect(container.querySelector('[data-slot="welcome-panel"]')?.textContent).toContain(
+      'Cannot open session'
+    );
+  });
+
   it('空会话恢复失败时展示错误与重试按钮', async () => {
     const onRetryResume = vi.fn();
     await act(async () =>

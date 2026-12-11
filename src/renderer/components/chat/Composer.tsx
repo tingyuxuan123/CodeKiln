@@ -1508,27 +1508,24 @@ export function Composer({
         designSkillSelected &&
         !recipient &&
         appearance === 'default' &&
-        !isolated && (
-          <div className="mt-3" aria-busy={preparingStyle}>
-            {designStyle.render({
-              selectedId: styleId,
-              disabled: locked || sending,
-              onSelect: (id) => {
-                if (!editBlocked() && !sendingRef.current)
-                  setDraftCommand((current) =>
-                    slashChain(current.slash).includes(DESIGN_STYLE_SKILL)
-                      ? { ...current, styleId: id }
-                      : current
-                  );
-              },
-            })}
-            {preparingStyle && (
-              <p role="status" className="mt-2 text-xs text-muted-foreground">
-                {t('Preparing style reference…')}
-              </p>
-            )}
-          </div>
-        )}
+        !isolated &&
+        designStyle.render({
+          selectedId: styleId,
+          disabled: locked || sending,
+          onSelect: (id) => {
+            if (!editBlocked() && !sendingRef.current)
+              setDraftCommand((current) =>
+                slashChain(current.slash).includes(DESIGN_STYLE_SKILL)
+                  ? { ...current, styleId: id }
+                  : current
+              );
+          },
+        })}
+      {preparingStyle && (
+        <p role="status" className="mt-2 text-xs text-muted-foreground">
+          {t('Preparing style reference…')}
+        </p>
+      )}
       <Dialog open={preview !== null} onOpenChange={(open) => !open && setPreview(null)}>
         <DialogContent className="max-w-md">
           <DialogHeader>

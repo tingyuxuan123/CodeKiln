@@ -1,5 +1,5 @@
 import type { AgentSessionCustomEntry, ProjectedMessage } from '@shared/types/agent';
-import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { type Ref, type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { applyPendingDesignCards } from '@/features/design/host/cards';
 import { useDesignRegistry } from '@/features/design/host/registry';
 import type { PluginCardRendererContribution } from '@/features/design/vetta/sdk/ui';
@@ -29,12 +29,14 @@ export function ChatSessionTimeline({
   conversationId,
   cwd,
   emptyTitle,
+  emptyViewRef,
   onSuggestion,
   timelineRef,
 }: {
   conversationId: string;
   cwd?: string;
   emptyTitle: string;
+  emptyViewRef?: Ref<HTMLDivElement>;
   onSuggestion?: (prompt: string) => void;
   timelineRef: RefObject<MessageTimelineHandle | null>;
 }) {
@@ -272,6 +274,7 @@ export function ChatSessionTimeline({
             lastOutputAt={lastOutputAt}
             error={terminalErrorText(messages, error)}
             emptyTitle={emptyTitle}
+            emptyViewRef={emptyViewRef}
             onSuggestion={onSuggestion}
             onRetryResume={
               !started && sessionFile && status === 'failed'

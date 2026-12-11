@@ -22,6 +22,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import { createPortal } from 'react-dom';
 import { useShallow } from 'zustand/react/shallow';
 import { AgentChildOauthHost } from '@/components/agent/AgentChildOauthHost';
 import { SidePanelRail } from '@/components/sidepanel/SidePanelRail';
@@ -72,10 +73,10 @@ import { usePinnedTodos } from './TodoBar';
 import { WorktreeMissingDialog } from './WorktreeMissingDialog';
 import { WorktreePicker } from './WorktreePicker';
 
-const DraftStyleLibrary = lazy(() =>
-  import('@/features/design/vetta/src/new-session/DesignStyleLibrary').then(
-    ({ DesignStyleLibrary }) => ({ default: DesignStyleLibrary })
-  )
+const DesignDraftStarter = lazy(() =>
+  import('@/features/design/mounts/DesignDraftStarter').then(({ DesignDraftStarter }) => ({
+    default: DesignDraftStarter,
+  }))
 );
 
 /** 虚拟模型最近一次实际路由到的真实模型：取最后一条成功回复记录的 model */
@@ -112,6 +113,7 @@ export function ChatView({
   const projects = useSettingsStore((state) => state.projects);
   const projectGroups = useSettingsStore((state) => state.projectGroups);
   const chrome = useSessionsStore(useShallow(selectChatChrome));
+  const [draftStyleHost, setDraftStyleHost] = useState<HTMLDivElement | null>(null);
   const newDesignDraft = useSessionsStore((state) =>
     canPickDraftStyle(state.conversations[chrome?.id ?? ''])
   );
@@ -358,6 +360,8 @@ export function ChatView({
           worktreePath: chrome.parentWorktreePath,
         }) ?? undefined)
       : undefined;
+  const designStarterAvailable =
+    designEnabled && project?.kind !== 'ssh' && toolCwd && newDesignDraft;
   const capabilityApprovals = useMemo(
     () =>
       (chrome?.pendingCapabilityAsks ?? []).map((request) => ({
@@ -434,6 +438,7 @@ export function ChatView({
         <ChatSessionTimeline
           conversationId={chrome.id}
           cwd={toolCwd}
+          emptyViewRef={designStarterAvailable ? setDraftStyleHost : undefined}
           emptyTitle={
             project?.kind === 'scratch'
               ? t('Temporary chats')
@@ -541,16 +546,19 @@ export function ChatView({
             )}
             <Composer
               designStyle={
-                designEnabled && project?.kind !== 'ssh' && toolCwd && newDesignDraft
+                designStarterAvailable
                   ? {
                       canSend: Boolean(selectedProviderId && effectiveModelId),
-                      render: (props) => (
-                        <DesignRoot>
-                          <Suspense>
-                            <DraftStyleLibrary key={chrome.id} {...props} />
-                          </Suspense>
-                        </DesignRoot>
-                      ),
+                      render: (props) =>
+                        draftStyleHost &&
+                        createPortal(
+                          <DesignRoot>
+                            <Suspense>
+                              <DesignDraftStarter key={chrome.id} {...props} />
+                            </Suspense>
+                          </DesignRoot>,
+                          draftStyleHost
+                        ),
                       prepare: (id, current) => prepareDraftDesignStyle(chrome.id, id, current),
                     }
                   : undefined
