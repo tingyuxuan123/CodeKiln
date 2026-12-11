@@ -1,24 +1,28 @@
-version: 0.3.25
+version: 0.3.26
 files:
-  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.25/CodeKiln-0.3.25-arm64-mac.zip
-    sha512: jTZDHM9PMYcUtm1h7dG05ueXDTG9pzGTl5fylFzCjU8wcZXzFDJBQilG5q8hdJEVH643p0XzJSZDH5WD0JfD+Q==
-    size: 188525206
-  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.25/CodeKiln-0.3.25-arm64.dmg
-    sha512: McTZHnwmjfFJU/Y/4DbuVLp/JFo2sdQU92QhRUXKGUDLUrw4Y8jlMjgvwi6eARDZwnDerkwhttFuECsTqAuAfw==
-    size: 182819003
-path: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.25/CodeKiln-0.3.25-arm64-mac.zip
-sha512: jTZDHM9PMYcUtm1h7dG05ueXDTG9pzGTl5fylFzCjU8wcZXzFDJBQilG5q8hdJEVH643p0XzJSZDH5WD0JfD+Q==
-releaseDate: 2026-12-10T01:51:25.248Z
-releaseName: CodeKiln 0.3.25 — 个人测试
-releaseNotes: |
-  # CodeKiln 0.3.25
+  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.26/CodeKiln-0.3.26-arm64-mac.zip
+    sha512: fT7m4IMqT2KBleJlTJeRDdsOVaSLP99ovtpR53KapQeKx3yHssuiCGpMg2k3UnI4H/ISVjpdSKCn5GyxO3mmcA==
+    size: 188547272
+  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.26/CodeKiln-0.3.26-arm64.dmg
+    sha512: JnWc2+v3F3EwKMy0zi2Yo/3JYsP470IgaxSqumL74N2rmQSn/uIqbeO5Ud9DeHTfJDXcgBi15RynFt65lRsTPQ==
+    size: 182822240
+path: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.26/CodeKiln-0.3.26-arm64-mac.zip
+sha512: fT7m4IMqT2KBleJlTJeRDdsOVaSLP99ovtpR53KapQeKx3yHssuiCGpMg2k3UnI4H/ISVjpdSKCn5GyxO3mmcA==
+releaseDate: 2026-12-11T01:20:23.216Z
+releaseName: CodeKiln 0.3.26 — 个人测试
+releaseNotes: >
+  # CodeKiln 0.3.26
 
-  - 修复 Mac 上部分下拉菜单显示不全：大字号或按钮靠近窗口底部时，代理模式、画图模型、输出格式等列表会选择空间充足的方向展开，末项不再被底部滚动提示遮住；长列表仍可滚动选择。
-  - 输入框的能力命令改为就地 chip，选中即插入，发送时还原为原来的提示词模板；已发送消息中的能力提示词也显示为同名 chip，技能 chip 显示可读名称。
-  - 更新入口使用成套状态图标，下载中显示一体化圆形进度环，尺寸与标题栏图标轨对齐。
-  - 终端输出默认折叠，切换筛选或任务变化时不再自动展开。
-  - 附件按钮统一为回形针图标，调整设置页、用量图表和欢迎页的配色、间距与文案。
+
+  - 打开大型设计稿时，画布优先渲染视口内的画板；再次打开未改动的设计稿会直接复用位图，不再把所有画板排队重截。升级后首次打开会重新生成旧格式缓存。
+
+  - 缩放、平移、拖动和框选时减少画布卡顿。放大长图后，画布按需补齐可见区域的高清图块，不必先生成整张高清图。
+
+  - 截图、复制和导出使用离屏渲染，长图拼接和 PNG 编码移到后台处理。右键画板可选择「复制完整内容为图片」，保留首屏之外的内容。
+
 
   ---
 
-  个人测试通道 0.3.25：仅供信任 EnsoCode Local Signing 证书的 Mac arm64 使用。不是正式发布（latest），未公证。安装与重启由用户操作。
+
+  个人测试通道 0.3.26：仅供信任 EnsoCode Local Signing 证书的 Mac arm64
+  使用。不是正式发布（latest），未公证。安装与重启由用户操作。
