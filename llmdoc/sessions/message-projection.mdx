@@ -1,19 +1,22 @@
 ---
-description: 桌面会话正文的权威与投影边界；冷会话历史恢复、乐观回显和越界消息为何需要快照补回。
+description: 桌面会话正文的权威与投影边界；冷会话历史恢复、乐观回显与越界消息的快照补回，折叠工作日志如何区分工具异常、检查发现问题和复查通过。
 kind: architecture
 code:
   paths:
+    - src/agent/backgroundTasks.ts
     - src/renderer/stores/sessions/index.ts
     - src/renderer/stores/sessions/messageCache.ts
     - src/renderer/stores/sessions/persistSnapshot.ts
     - src/renderer/stores/sessions/reducer.ts
     - src/renderer/stores/sessions/settle.ts
     - src/renderer/stores/sessions/timeline.ts
+    - src/shared/shellOutcome.ts
 ---
 
 # 会话正文与历史恢复
 
 - **权威源是 worker / JSONL，桌面正文只是可丢弃投影。** 本地状态只持久化会话元数据，不持久化一份正文副本；补回正文要走快照或已有的历史读取路径。
+- **折叠工作日志不逐条累加 `isError`，也不改写原始回执。** Shell 结果分类不参与授权。worker 只把明确的搜索无匹配转为有效结果；检查发现问题仍保留失败回执，但日志将其与工具异常分开。只有同轮后续独立的前台调用重跑同一原始命令、且同类报告明确通过，才算该项复查通过；后台启动、并行调用或无关成功都不能解除告警。
 - **乐观回显不证明已有权威正文。** 只有用户刚发出的本地消息时，冷会话仍需补水。不能用消息数组非空替代权威判定，否则用户的一条新消息就能挡住整段历史恢复。任何不会真正发给 worker 的发送都要在乐观回显前拒绝。
 - **丢弃越界消息要有恢复路径。** reducer 以事件序号防止回退，按索引替换整条消息。索引无法适配当前投影时，丢弃正文以避免空洞；store 识别脱节并请求快照。被丢弃的正文不算可见输出，不能延长无输出计时。
 - **「worker 已经不在了」只有一个收口清单。** worker-exited 事件、快照没列出该会话（targeted 回空或全量快照缺项）、落盘三条入口共用 `settle.ts`（`settledRunFields` / `failRunningWork`）；落盘只是不写进持久化切片，不是显式清空。各清一半的后果是界面上留着假审批、假运行工具和永远不会结束的「压缩中」；`status`、`error`、正文与草稿不进清单，由调用点按各自语义决定。计时字段必须先并入 `activeMs` 再清空，只置空会把已跑的时长算丢。
