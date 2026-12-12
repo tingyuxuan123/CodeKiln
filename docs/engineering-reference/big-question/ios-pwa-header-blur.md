@@ -1,5 +1,10 @@
 # iOS 独立 PWA 顶部模糊
 
+> **已过期（2026-12-12）**：手机端 PWA 包 `packages/phone` 已移除，现存的手机客户端是
+> `android/` 原生 Kotlin 工程，本文描述的 `.phone-chat-root` / `statusBarOverlap.ts` 代码不再存在于仓库。
+> 保留症状、根因与真机对照证据，用于同类「WebView 顶部安全区 / 状态栏取色」问题的排查参考；
+> 不要在 Android 原生客户端直接套用 PWA 的 `viewport-fit` 修法。
+
 ## 症状
 
 iOS 27 真机上，同一页面在 Safari 中正常，添加到主屏幕后聊天标题被顶部模糊覆盖。
@@ -55,7 +60,9 @@ header 改 sticky / fixed 贴顶实色条都无效。切后台再回来会恢复
 
 ## 相关代码
 
-- [ChatScreen.tsx](../../../packages/phone/src/ChatScreen.tsx)
-- [styles.css](../../../packages/phone/src/styles.css)
-- [SessionDrawer.tsx](../../../packages/phone/src/SessionDrawer.tsx)
-- [statusBarOverlap.ts](../../../packages/phone/src/statusBarOverlap.ts)
+已随 `packages/phone` 一起删除（删除提交 `0cd839e39`），原路径仅供参考：
+
+- `packages/phone/src/ChatScreen.tsx`
+- `packages/phone/src/styles.css`
+- `packages/phone/src/SessionDrawer.tsx`
+- `packages/phone/src/statusBarOverlap.ts`
