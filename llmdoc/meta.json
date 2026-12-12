@@ -1,73 +1,73 @@
 {
   "schema": "llmdoc.meta/v3",
   "baseline": {
-    "revision": "316ca14184360e9704ae563a745bb1015d0b04bc",
-    "verifiedAt": "2026-12-12T02:20:20.675Z"
+    "revision": "19861c553eb534c158ee77ad33c705022e8d65a6",
+    "verifiedAt": "2026-12-12T02:22:22.053Z"
   },
   "documents": {
     "releases/personal-mac.mdx": {
-      "validatedRevision": "316ca14184360e9704ae563a745bb1015d0b04bc",
-      "verifiedAt": "2026-12-12T02:20:20.675Z"
+      "validatedRevision": "19861c553eb534c158ee77ad33c705022e8d65a6",
+      "verifiedAt": "2026-12-12T02:22:22.053Z"
     },
     "sessions/message-projection.mdx": {
-      "validatedRevision": "316ca14184360e9704ae563a745bb1015d0b04bc",
-      "verifiedAt": "2026-12-12T02:20:20.675Z"
+      "validatedRevision": "19861c553eb534c158ee77ad33c705022e8d65a6",
+      "verifiedAt": "2026-12-12T02:22:22.053Z"
     },
     "plugins/background-agent-runs.mdx": {
-      "validatedRevision": "316ca14184360e9704ae563a745bb1015d0b04bc",
-      "verifiedAt": "2026-12-12T02:20:20.675Z"
+      "validatedRevision": "19861c553eb534c158ee77ad33c705022e8d65a6",
+      "verifiedAt": "2026-12-12T02:22:22.053Z"
     },
     "plugins/ui-workspace-scope.mdx": {
-      "validatedRevision": "316ca14184360e9704ae563a745bb1015d0b04bc",
-      "verifiedAt": "2026-12-12T02:20:20.675Z"
+      "validatedRevision": "19861c553eb534c158ee77ad33c705022e8d65a6",
+      "verifiedAt": "2026-12-12T02:22:22.053Z"
     },
     "plugins/session-injection.mdx": {
-      "validatedRevision": "316ca14184360e9704ae563a745bb1015d0b04bc",
-      "verifiedAt": "2026-12-12T02:20:20.675Z"
+      "validatedRevision": "19861c553eb534c158ee77ad33c705022e8d65a6",
+      "verifiedAt": "2026-12-12T02:22:22.053Z"
     },
     "releases/windows-x64.mdx": {
-      "validatedRevision": "316ca14184360e9704ae563a745bb1015d0b04bc",
-      "verifiedAt": "2026-12-12T02:20:20.675Z"
+      "validatedRevision": "19861c553eb534c158ee77ad33c705022e8d65a6",
+      "verifiedAt": "2026-12-12T02:22:22.053Z"
     },
     "workspace/layout.mdx": {
-      "validatedRevision": "316ca14184360e9704ae563a745bb1015d0b04bc",
-      "verifiedAt": "2026-12-12T02:20:20.675Z"
+      "validatedRevision": "19861c553eb534c158ee77ad33c705022e8d65a6",
+      "verifiedAt": "2026-12-12T02:22:22.053Z"
     },
     "design/packages.mdx": {
-      "validatedRevision": "316ca14184360e9704ae563a745bb1015d0b04bc",
-      "verifiedAt": "2026-12-12T02:20:20.675Z"
+      "validatedRevision": "19861c553eb534c158ee77ad33c705022e8d65a6",
+      "verifiedAt": "2026-12-12T02:22:22.053Z"
     },
     "desktop/computer-control.mdx": {
-      "validatedRevision": "316ca14184360e9704ae563a745bb1015d0b04bc",
-      "verifiedAt": "2026-12-12T02:20:20.675Z"
+      "validatedRevision": "19861c553eb534c158ee77ad33c705022e8d65a6",
+      "verifiedAt": "2026-12-12T02:22:22.053Z"
     },
     "desktop/browser-native-messaging.mdx": {
-      "validatedRevision": "316ca14184360e9704ae563a745bb1015d0b04bc",
-      "verifiedAt": "2026-12-12T02:20:20.675Z"
+      "validatedRevision": "19861c553eb534c158ee77ad33c705022e8d65a6",
+      "verifiedAt": "2026-12-12T02:22:22.053Z"
     },
     "remote/host-protocol.mdx": {
-      "validatedRevision": "316ca14184360e9704ae563a745bb1015d0b04bc",
-      "verifiedAt": "2026-12-12T02:20:20.675Z"
+      "validatedRevision": "19861c553eb534c158ee77ad33c705022e8d65a6",
+      "verifiedAt": "2026-12-12T02:22:22.053Z"
     },
     "sessions/model-reasoning.mdx": {
-      "validatedRevision": "316ca14184360e9704ae563a745bb1015d0b04bc",
-      "verifiedAt": "2026-12-12T02:20:20.675Z"
+      "validatedRevision": "19861c553eb534c158ee77ad33c705022e8d65a6",
+      "verifiedAt": "2026-12-12T02:22:22.053Z"
     },
     "design/canvas-raster.mdx": {
-      "validatedRevision": "316ca14184360e9704ae563a745bb1015d0b04bc",
-      "verifiedAt": "2026-12-12T02:20:20.675Z"
+      "validatedRevision": "19861c553eb534c158ee77ad33c705022e8d65a6",
+      "verifiedAt": "2026-12-12T02:22:22.053Z"
     },
     "design/offscreen-capture.mdx": {
-      "validatedRevision": "316ca14184360e9704ae563a745bb1015d0b04bc",
-      "verifiedAt": "2026-12-12T02:20:20.675Z"
+      "validatedRevision": "19861c553eb534c158ee77ad33c705022e8d65a6",
+      "verifiedAt": "2026-12-12T02:22:22.053Z"
     },
     "design/authoring-context.mdx": {
-      "validatedRevision": "316ca14184360e9704ae563a745bb1015d0b04bc",
-      "verifiedAt": "2026-12-12T02:20:20.675Z"
+      "validatedRevision": "19861c553eb534c158ee77ad33c705022e8d65a6",
+      "verifiedAt": "2026-12-12T02:22:22.053Z"
     },
     "git/workbench.mdx": {
-      "validatedRevision": "316ca14184360e9704ae563a745bb1015d0b04bc",
-      "verifiedAt": "2026-12-12T02:20:20.675Z"
+      "validatedRevision": "19861c553eb534c158ee77ad33c705022e8d65a6",
+      "verifiedAt": "2026-12-12T02:22:22.053Z"
     }
   },
   "convergence": {
