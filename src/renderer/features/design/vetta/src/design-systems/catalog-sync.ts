@@ -1,11 +1,12 @@
 import { readJsonFile, type PluginContext } from "@vetta-org/plugin-sdk";
+import { loadLocalDesignSystems } from "./local-catalog";
 import { parseRemoteCatalog } from "./remote-catalog";
-import { markCatalogFailed, markCatalogLoading, setDesignSystems } from "./registry";
+import { beginCatalogRefresh, hasRemoteSystems, markCatalogFailed, markCatalogLoading, setDesignSystems, setLocalDesignSystems } from "./registry";
 
 /**
  * 远端设计资源清单的同步。
  *
- * 数据只来自这里——插件不随包内置任何一套设计体系。所以失败**不能**再静默吞掉：手上
+ * 远端与本地目录独立同步，插件不随包内置设计体系。失败**不能**静默吞掉：手上
  * 已经有内容时（缓存命中）继续用旧的、不打扰用户；一套都没有时必须把状态标成 failed，
  * 让 UI 给出解释和重试入口，否则用户看到的就是一块无缘无故的空白。
  *
@@ -102,8 +103,14 @@ function headerValue(headers: Record<string, string> | undefined, name: string):
 }
 
 /** 依次尝试候选源；成功则替换列表并写缓存。 */
-async function applyRemote(ctx: PluginContext, cached: CachedCatalog | null, now: number): Promise<boolean> {
+async function applyRemote(
+	ctx: PluginContext,
+	cached: CachedCatalog | null,
+	now: number,
+	isCurrent: () => boolean,
+): Promise<boolean> {
 	for (const url of DESIGN_CATALOG_SOURCES) {
+		if (!isCurrent()) return false;
 		try {
 			// ETag 只在同源之间有意义：换了源，服务端不认识上一个源发的标识。
 			const conditional = cached?.sourceUrl === url && cached.etag ? { "if-none-match": cached.etag } : null;
@@ -117,6 +124,7 @@ async function applyRemote(ctx: PluginContext, cached: CachedCatalog | null, now
 				...(conditional ? { headers: conditional } : {}),
 			});
 
+			if (!isCurrent()) return false;
 			// 内容没变：不重新解析，只把「刚查过」记下来，下一个 TTL 周期前不再打扰。
 			if (response.status === 304 && cached) {
 				await ctx.storage
@@ -126,7 +134,7 @@ async function applyRemote(ctx: PluginContext, cached: CachedCatalog | null, now
 			}
 			if (!response.ok) continue;
 
-				const parsed = parseRemoteCatalog(response.body, repoRootUrl(url));
+			const parsed = parseRemoteCatalog(response.body, repoRootUrl(url));
 			if (!parsed) continue;
 			if (!setDesignSystems(parsed.systems)) continue;
 			await ctx.storage
@@ -160,32 +168,42 @@ export interface RefreshOptions {
 	force?: boolean;
 }
 
+async function scanLocal(ctx: PluginContext): Promise<void> {
+	const isCurrent = beginCatalogRefresh("local");
+	const local = await loadLocalDesignSystems(ctx);
+	if (isCurrent()) setLocalDesignSystems(local);
+}
+
+/** Disk is a cold-start fallback, never a replacement for a newer in-memory response. */
+async function hydrateCache(ctx: PluginContext, isCurrent: () => boolean): Promise<CachedCatalog | null> {
+	const cached = await readJsonFile<CachedCatalog>(ctx.storage, CACHE_KEY).then(asCache, () => null);
+	if (!cached || !isCurrent()) return null;
+	const parsed = parseRemoteCatalog(cached.catalog, repoRootUrl(cached.sourceUrl ?? DESIGN_CATALOG_SOURCES[0]));
+	if (!parsed) return null;
+	if (!hasRemoteSystems()) setDesignSystems(parsed.systems);
+	return cached;
+}
+
+export async function refreshLocalDesignSystems(ctx: PluginContext): Promise<void> {
+	if (!ctx?.official?.projects?.list) return;
+	await Promise.all([
+		scanLocal(ctx),
+		!hasRemoteSystems() && typeof ctx.storage?.readFile === "function" ? hydrateCache(ctx, () => !hasRemoteSystems()) : null,
+	]);
+}
+
 export async function refreshDesignCatalog(
 	ctx: PluginContext,
 	now: number = Date.now(),
 	options: RefreshOptions = {},
 ): Promise<void> {
+	await Promise.all([scanLocal(ctx), refreshRemote(ctx, now, options)]);
+}
+
+async function refreshRemote(ctx: PluginContext, now: number, options: RefreshOptions): Promise<void> {
+	const isCurrent = beginCatalogRefresh("remote");
 	markCatalogLoading();
-	let cached: CachedCatalog | null = null;
-	try {
-		cached = asCache(await readJsonFile<CachedCatalog>(ctx.storage, CACHE_KEY));
-	} catch {
-		cached = null;
-	}
-
-	if (cached) {
-		// 二进制资源的地址按当初拿到这份清单的源来拼；缓存里记了 sourceUrl 就用它。
-		const parsed = parseRemoteCatalog(cached.catalog, repoRootUrl(cached.sourceUrl ?? DESIGN_CATALOG_SOURCES[0]));
-		if (parsed) {
-			setDesignSystems(parsed.systems);
-			// 缓存还新鲜就到此为止：这是把请求量从「每次启动」压到「每 TTL 一次」的关键。
-			// 用户主动刷新时例外——先用缓存渲染避免白屏，但一定要去问一次最新的。
-			if (!options.force && isCacheFresh(cached.fetchedAt, now)) return;
-		} else {
-			// 缓存内容已经不可用（格式变了/坏了），别拿它的 ETag 去做条件请求。
-			cached = null;
-		}
-	}
-
-	if (!(await applyRemote(ctx, cached, now))) markCatalogFailed();
+	const cached = await hydrateCache(ctx, isCurrent);
+	if (!isCurrent() || (cached && !options.force && isCacheFresh(cached.fetchedAt, now))) return;
+	if (!(await applyRemote(ctx, cached, now, isCurrent)) && isCurrent()) markCatalogFailed();
 }

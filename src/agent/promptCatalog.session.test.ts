@@ -28,8 +28,7 @@ import { promptCatalogExtension } from './promptCatalog';
 import { createCodeSearchTool } from './tools/codeSearch';
 import { createImageGenerationTools } from './tools/imageGeneration';
 
-const model = getModel('openai', 'gpt-4o-mini');
-if (!model) throw new Error('Test model is not available in the bundled Pi catalog.');
+const models = [getModel('openai', 'gpt-4o-mini'), getModel('anthropic', 'claude-sonnet-4-6')];
 const cleanups: Array<() => void> = [];
 afterEach(() => {
   for (const cleanup of cleanups.splice(0)) cleanup();
@@ -47,9 +46,10 @@ function tool(name: string): ToolDefinition {
   };
 }
 
-it.each([false, true])(
-  '真 SDK 最终提示词保留完整技能、schema、选型指南与合同，persona=%s',
-  async (persona) => {
+it.each(models.flatMap((model) => [false, true].map((persona) => ({ model, persona }))))(
+  '真 SDK 最终提示词保留技能、工具授权与合同，模型=$model.id，persona=$persona',
+  async ({ model, persona }) => {
+    if (!model) throw new Error('Test model is not available in the bundled Pi catalog.');
     const root = mkdtempSync(path.join(tmpdir(), 'enso-prompt-catalog-'));
     const cwd = path.join(root, 'workspace');
     const agentDir = path.join(root, 'agent');
@@ -123,6 +123,7 @@ it.each([false, true])(
           factory: (pi) => {
             api = pi;
             pi.registerTool(tool('mcp__docs__get'));
+            pi.registerTool({ ...tool('vetd_create'), namespace: undefined });
             pi.on('before_agent_start', (event) => {
               Object.assign(event.systemPromptOptions.sections, extras);
               event.systemPromptOptions.promptGuidelines.push('MODEL-PROMPT-GUIDELINE');
@@ -172,12 +173,14 @@ it.each([false, true])(
       'code_search',
       'mcp__docs__get',
       'generate_image',
+      'vetd_create',
     ]);
     await session.prompt('First turn');
     const prompt = getCurrentSystemPrompt(requests[0]!.messages);
     expect(prompt).toContain('<tool_catalog>');
     expect(prompt).toContain('<image_generation_routing>');
     expect(prompt).toContain('not vetd_create');
+    expect(prompt).toContain('without a separate confirmation');
     expect(getCurrentTools(requests[0]!.messages).map((tool) => tool.name)).toContain(
       'generate_image'
     );
@@ -200,13 +203,21 @@ it.each([false, true])(
     ).toEqual(JSON.parse(JSON.stringify(tool('mcp__docs__get').parameters)));
 
     api!.registerTool(tool('mcp__docs__search'));
-    session.setActiveToolsByName(['read', 'grep', 'code_search', 'mcp__docs__search']);
+    session.setActiveToolsByName([
+      'read',
+      'grep',
+      'code_search',
+      'mcp__docs__search',
+      'vetd_create',
+    ]);
     await session.prompt('Added and switched');
     const second = getCurrentSystemPrompt(requests[1]!.messages);
     expect(second).not.toContain('<image_generation_routing>');
+    expect(second).not.toContain('without a separate confirmation');
     expect(second).toContain('- mcp__docs__search:');
     expect(second).not.toContain('- mcp__docs__get:');
     api!.registerTool({ ...tool('mcp__docs__search'), exposure: 'hidden' });
+    session.setActiveToolsByName(['read', 'grep', 'code_search']);
     await session.prompt('Removed');
     expect(getCurrentSystemPrompt(requests[2]!.messages)).not.toContain('<tool_catalog>');
   }

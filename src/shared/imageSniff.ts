@@ -10,9 +10,7 @@ const SVG_SNIFF_WINDOW = 512;
  */
 export function looksLikeSvg(bytes: Uint8Array): boolean {
   if (bytes.length === 0) return false;
-  const text = Buffer.from(bytes.subarray(0, Math.min(bytes.length, SVG_SNIFF_WINDOW))).toString(
-    'utf8'
-  );
+  const text = new TextDecoder().decode(bytes.subarray(0, SVG_SNIFF_WINDOW));
   return /^\uFEFF?\s*(<\?xml[^>]*\?>\s*)?(<!--[\s\S]*?-->\s*)*<svg[\s>]/i.test(text);
 }
 

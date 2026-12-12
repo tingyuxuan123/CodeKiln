@@ -111,12 +111,22 @@ export function parseFs(v: unknown): DesignFsRequest | null {
       : null;
   if (!isRelativePath(v.rel)) return null;
   const base = { root, rel: v.rel };
-  if (v.op === 'writeFile')
-    return text(v.content) &&
-      encoding(v.encoding) &&
-      keys(v, ['root', 'op', 'rel', 'content', 'encoding'])
-      ? { ...base, op: v.op, content: v.content, encoding: v.encoding }
-      : null;
+  if (v.op === 'writeFile') {
+    if (
+      !text(v.content) ||
+      !encoding(v.encoding) ||
+      (v.createOnly !== undefined && v.createOnly !== true) ||
+      !keys(v, ['root', 'op', 'rel', 'content', 'encoding', 'createOnly'])
+    )
+      return null;
+    return {
+      ...base,
+      op: v.op,
+      content: v.content,
+      encoding: v.encoding,
+      ...(v.createOnly ? { createOnly: true } : {}),
+    };
+  }
   if (v.op === 'listFilesRecursive') {
     if (
       !keys(v, ['root', 'op', 'rel', 'names', 'ignoredDirectories']) ||

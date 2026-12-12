@@ -554,7 +554,7 @@ export function ChatView({
                         createPortal(
                           <DesignRoot>
                             <Suspense>
-                              <DesignDraftStarter key={chrome.id} {...props} />
+                              <DesignDraftStarter key={chrome.id} cwd={toolCwd} {...props} />
                             </Suspense>
                           </DesignRoot>,
                           draftStyleHost

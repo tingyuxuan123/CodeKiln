@@ -1,0 +1,451 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ink Mist — 露白茶舍</title>
+<style>
+	:root {
+		--color-primary: #1c1b19;
+		--color-primary-foreground: #f6f5f1;
+		--color-surface: #f6f5f1;
+		--color-surface-foreground: #1c1b19;
+		--color-surface-raised: #fbfaf7;
+		--color-muted: #6b6a66;
+		--color-accent: #c8302c;
+		--color-danger: #a62b25;
+		--color-border: rgb(28 27 25 / 14%);
+		--color-ink: #1c1b19;
+		--color-ink-thick: #3a3936;
+		--color-ink-mid: #6b6a66;
+		--color-ink-light: #a3a29e;
+		--color-ink-faint: #d9d8d4;
+		--color-mist-far: #ebeae6;
+		--color-mist: #d6d5d1;
+		--color-mist-near: #bdbcb8;
+		--color-mist-deep: #9e9d99;
+		--color-ochre: #cbc1b0;
+		--color-sun: #ee8c87;
+		--color-sun-glow: #f6c4c0;
+		--color-seal: #c8302c;
+		--color-seal-foreground: #fbfaf7;
+		--radius-seal: 2px;
+		--shadow-focus: 0 0 0 2px #f6f5f1, 0 0 0 3px #c8302c;
+		--font-brush: "Ma Shan Zheng", "Xingkai SC", "STXingkai", "STKaiti", "KaiTi", serif;
+		--font-serif: "Noto Serif SC", "Songti SC", "STSong", "SimSun", serif;
+		--font-sans: "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+		--tracking-vertical: 0.32em;
+		--leading-prose: 1.9;
+	}
+
+	*, *::before, *::after { box-sizing: border-box; }
+	html, body { margin: 0; background: var(--color-surface); color: var(--color-surface-foreground); }
+	body { font-family: var(--font-serif); font-size: 16px; line-height: var(--leading-prose); -webkit-font-smoothing: antialiased; }
+	h1, h2, h3, p, ul { margin: 0; padding: 0; font-weight: 400; }
+	ul { list-style: none; }
+	svg { display: block; }
+
+	/* ---------- shared pieces ---------- */
+	.seal {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		background: var(--color-seal);
+		color: var(--color-seal-foreground);
+		border-radius: var(--radius-seal);
+		font-family: var(--font-serif);
+		font-weight: 600;
+		line-height: 1.05;
+	}
+	.seal-v { writing-mode: vertical-rl; padding: 5px 3px; font-size: 12px; letter-spacing: 0.08em; }
+	.seal-sq { width: 30px; height: 30px; font-size: 11px; flex-wrap: wrap; padding: 3px; text-align: center; }
+	.brush { font-family: var(--font-brush); font-weight: 400; color: var(--color-ink); line-height: 1; }
+	.btn-ink {
+		height: 46px;
+		padding: 0 26px;
+		border: 0;
+		border-radius: 0;
+		background: var(--color-primary);
+		color: var(--color-primary-foreground);
+		font-family: var(--font-serif);
+		font-size: 15px;
+		letter-spacing: 0.2em;
+	}
+	.btn-quiet {
+		border: 0;
+		background: none;
+		padding: 0 0 2px;
+		color: var(--color-ink);
+		font-family: var(--font-serif);
+		font-size: 15px;
+		letter-spacing: 0.12em;
+		text-decoration: underline;
+		text-decoration-thickness: 1px;
+		text-underline-offset: 6px;
+	}
+
+	/* ---------- hero ---------- */
+	.hero {
+		position: relative;
+		height: 900px;
+		overflow: hidden;
+		background: linear-gradient(180deg, #fbfaf7 0%, #f6f5f1 38%, #e6e5e1 62%, #d3d2ce 100%);
+	}
+	.scene { position: absolute; inset: 0; width: 100%; height: 100%; }
+	.sun {
+		position: absolute;
+		left: 120px;
+		top: 104px;
+		width: 190px;
+		height: 190px;
+		border-radius: 50%;
+		background: radial-gradient(circle at 50% 50%, var(--color-sun) 0%, #f19e99 46%, var(--color-sun-glow) 64%, rgb(246 196 192 / 0%) 72%);
+	}
+	.nav {
+		position: absolute;
+		top: 28px;
+		left: 56px;
+		right: 56px;
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		font-size: 13px;
+		letter-spacing: 0.22em;
+		color: var(--color-muted);
+	}
+	.brand { display: flex; align-items: center; gap: 12px; color: var(--color-ink); font-size: 15px; }
+	.links { display: flex; gap: 28px; }
+	.link-current { color: var(--color-ink); position: relative; }
+	.link-current::after {
+		content: "";
+		position: absolute;
+		left: 50%;
+		bottom: -8px;
+		width: 4px;
+		height: 4px;
+		margin-left: -4px;
+		border-radius: 50%;
+		background: var(--color-seal);
+	}
+	.title {
+		position: absolute;
+		left: 400px;
+		top: 128px;
+		writing-mode: vertical-rl;
+		font-size: 172px;
+		letter-spacing: 0.04em;
+	}
+	.title-seal { position: absolute; left: 372px; top: 312px; transform: rotate(-2deg); }
+	.mark-seal { position: absolute; left: 560px; top: 470px; transform: rotate(3deg); }
+	.poem {
+		position: absolute;
+		left: 610px;
+		top: 132px;
+		display: flex;
+		flex-direction: row-reverse;
+		gap: 22px;
+	}
+	.poem-col {
+		writing-mode: vertical-rl;
+		font-size: 20px;
+		letter-spacing: var(--tracking-vertical);
+		line-height: 1;
+		color: var(--color-ink-thick);
+		padding-left: 14px;
+		border-left: 1px solid var(--color-border);
+		height: 360px;
+	}
+	.intro {
+		position: absolute;
+		left: 900px;
+		top: 300px;
+		width: 300px;
+	}
+	.kicker { display: flex; align-items: center; gap: 10px; font-size: 13px; letter-spacing: 0.22em; color: var(--color-muted); }
+	.kicker-dot { width: 6px; height: 6px; background: var(--color-seal); }
+	.intro-text { margin-top: 18px; font-size: 16px; color: var(--color-ink-thick); }
+	.actions { margin-top: 28px; display: flex; align-items: center; gap: 26px; }
+
+	/* ---------- sections ---------- */
+	.section { max-width: 1120px; margin: 0 auto; padding: 140px 56px 0; }
+	.section-head { display: flex; align-items: flex-end; gap: 16px; }
+	.section-title { font-size: 52px; }
+	.section-sub { margin-left: auto; max-width: 28em; font-size: 15px; color: var(--color-muted); }
+
+	.hou { margin-top: 64px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 72px; }
+	.hou-num { font-size: 68px; color: var(--color-ink); }
+	.hou-title { margin-top: 18px; font-size: 22px; letter-spacing: 0.16em; }
+	.hou-body { margin-top: 10px; font-size: 15px; color: var(--color-muted); max-width: 18em; }
+
+	.menu { margin-top: 56px; display: grid; grid-template-columns: 1fr 1fr; column-gap: 96px; }
+	.menu-row {
+		display: grid;
+		grid-template-columns: 1fr auto;
+		align-items: baseline;
+		gap: 4px 24px;
+		padding: 22px 0;
+		border-top: 1px solid var(--color-border);
+	}
+	.menu-name { font-size: 18px; letter-spacing: 0.1em; }
+	.menu-price { font-size: 16px; font-variant-numeric: tabular-nums; color: var(--color-ink-thick); }
+	.menu-desc { grid-column: 1 / -1; font-size: 14px; color: var(--color-muted); }
+
+	/* ---------- guide ---------- */
+	.guide { max-width: 1120px; margin: 0 auto; padding: 160px 56px 140px; }
+	.guide-intro { margin-top: 18px; max-width: 36em; color: var(--color-muted); font-size: 15px; }
+	.guide-grid { margin-top: 56px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 56px 64px; }
+	.guide-label { font-size: 13px; letter-spacing: 0.22em; color: var(--color-muted); padding-bottom: 12px; border-bottom: 1px solid var(--color-border); }
+	.swatches { margin-top: 18px; display: grid; gap: 10px; }
+	.swatch { display: flex; align-items: center; gap: 12px; font-size: 13px; }
+	.chip { width: 34px; height: 22px; border: 1px solid var(--color-border); flex-shrink: 0; }
+	.hex { margin-left: auto; font-family: var(--font-sans); font-size: 12px; color: var(--color-muted); }
+	.specimen { margin-top: 18px; display: grid; gap: 14px; }
+	.spec-brush { font-size: 56px; }
+	.spec-serif { font-size: 20px; letter-spacing: 0.16em; }
+	.spec-note { font-size: 13px; color: var(--color-muted); }
+	.comps { margin-top: 22px; display: flex; flex-wrap: wrap; align-items: center; gap: 22px; }
+
+	.donts { margin-top: 88px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 40px; }
+	.dont-sample { height: 120px; display: flex; align-items: center; justify-content: center; background: var(--color-surface-raised); border: 1px solid var(--color-border); }
+	.dont-cap { margin-top: 12px; font-size: 14px; color: var(--color-ink-thick); }
+	.dont-cap strong { color: var(--color-danger); font-weight: 600; margin-right: 6px; }
+	.bad-card { width: 150px; height: 70px; border-radius: 16px; background: #ffffff; box-shadow: 0 12px 28px rgb(0 0 0 / 18%); }
+	.bad-grad { width: 180px; height: 70px; background: linear-gradient(90deg, #4f7cff, #b04fff, #ff9a3c); }
+	.bad-seals { display: flex; gap: 6px; }
+
+	.foot { border-top: 1px solid var(--color-border); padding: 36px 56px; display: flex; justify-content: space-between; font-size: 13px; letter-spacing: 0.16em; color: var(--color-muted); }
+
+	@media (prefers-reduced-motion: no-preference) {
+		.drift { animation: drift 24s ease-in-out infinite alternate; }
+		@keyframes drift { from { transform: translateX(0); } to { transform: translateX(-32px); } }
+	}
+</style>
+</head>
+<body>
+	<section class="hero" aria-label="露白茶舍 · 白露">
+		<svg class="scene" viewBox="0 0 1280 900" preserveAspectRatio="xMidYMax slice" aria-hidden="true">
+			<defs>
+				<filter id="soft" x="-10%" y="-20%" width="120%" height="140%"><feGaussianBlur stdDeviation="6"/></filter>
+				<filter id="softer" x="-10%" y="-20%" width="120%" height="140%"><feGaussianBlur stdDeviation="2.5"/></filter>
+				<linearGradient id="band" x1="0" y1="0" x2="0" y2="1">
+					<stop offset="0" stop-color="#f6f5f1" stop-opacity="0"/>
+					<stop offset="0.55" stop-color="#f6f5f1" stop-opacity="0.85"/>
+					<stop offset="1" stop-color="#f6f5f1" stop-opacity="0"/>
+				</linearGradient>
+				<path id="bird" d="M0 0 Q9 -7 18 1 Q27 -9 40 -5" fill="none" stroke="#1c1b19" stroke-width="2.4" stroke-linecap="round"/>
+				<path id="leaf" d="M0 0 C40 -11 112 -9 176 5 C112 11 40 11 0 0Z" fill="#1c1b19"/>
+				<path id="plume" d="M0 0 C-12 -34 -6 -78 12 -112 C16 -78 12 -34 0 0Z" fill="#1c1b19"/>
+			</defs>
+
+			<!-- diagonal scroll rulings -->
+			<line x1="250" y1="250" x2="560" y2="560" stroke="#1c1b19" stroke-opacity="0.12"/>
+			<line x1="980" y1="230" x2="700" y2="510" stroke="#1c1b19" stroke-opacity="0.12"/>
+
+			<!-- geese -->
+			<g opacity="0.85">
+				<use href="#bird" transform="translate(300 250) scale(1.4)"/>
+				<use href="#bird" transform="translate(360 290) scale(1.1)"/>
+				<use href="#bird" transform="translate(80 330) scale(0.9)"/>
+				<use href="#bird" transform="translate(170 210) scale(0.7)"/>
+				<use href="#bird" transform="translate(820 90) scale(1.6) rotate(-8)"/>
+			</g>
+			<g opacity="0.45">
+				<use href="#bird" transform="translate(60 470) scale(0.6)"/>
+				<use href="#bird" transform="translate(110 455) scale(0.5)"/>
+				<use href="#bird" transform="translate(150 470) scale(0.55)"/>
+				<use href="#bird" transform="translate(200 540) scale(0.6)"/>
+			</g>
+
+			<!-- bamboo spray from the top-right corner -->
+			<g transform="translate(1290 30)">
+				<path d="M0 0 C-120 40 -260 70 -420 80" stroke="#3a3936" stroke-width="3" fill="none" stroke-linecap="round"/>
+				<use href="#leaf" transform="translate(-160 52) rotate(150) scale(0.9)" opacity="0.92"/>
+				<use href="#leaf" transform="translate(-200 60) rotate(118) scale(0.8)" opacity="0.8"/>
+				<use href="#leaf" transform="translate(-250 66) rotate(165) scale(1)" opacity="0.95"/>
+				<use href="#leaf" transform="translate(-300 72) rotate(130) scale(0.75)" opacity="0.6"/>
+				<use href="#leaf" transform="translate(-360 78) rotate(158) scale(0.85)" opacity="0.85"/>
+				<use href="#leaf" transform="translate(-90 36) rotate(108) scale(0.7)" opacity="0.5"/>
+				<use href="#leaf" transform="translate(-60 24) rotate(140) scale(0.95)" opacity="0.9"/>
+			</g>
+
+			<!-- distant ochre peaks -->
+			<path d="M0 600 L150 560 L250 470 L310 520 L380 440 L470 540 L560 500 L700 560 L1280 540 L1280 900 L0 900Z" fill="#cbc1b0" opacity="0.6" filter="url(#soft)"/>
+			<rect x="0" y="540" width="1280" height="90" fill="url(#band)"/>
+
+			<g class="drift">
+				<path d="M-40 640 C180 600 300 615 430 630 C580 648 720 590 880 612 C1030 632 1140 600 1320 610 L1320 900 L-40 900Z" fill="#d6d5d1" filter="url(#softer)"/>
+				<rect x="-40" y="630" width="1360" height="70" fill="url(#band)"/>
+			</g>
+			<path d="M0 710 C160 680 320 700 480 718 C650 738 820 684 1000 706 C1120 720 1200 708 1280 698 L1280 900 L0 900Z" fill="#bdbcb8"/>
+			<rect x="0" y="716" width="1280" height="56" fill="url(#band)" opacity="0.7"/>
+			<path d="M0 800 C190 770 370 790 560 816 C760 842 980 784 1280 806 L1280 900 L0 900Z" fill="#9e9d99"/>
+
+			<!-- river -->
+			<path d="M1290 660 C1150 680 1190 740 1060 760 C930 780 1000 836 860 856 C770 870 720 890 660 910" stroke="#fbfaf7" stroke-width="44" fill="none" stroke-linecap="round" opacity="0.9"/>
+			<path d="M1290 660 C1150 680 1190 740 1060 760 C930 780 1000 836 860 856 C770 870 720 890 660 910" stroke="#ffffff" stroke-width="30" stroke-dasharray="1 9" fill="none" stroke-linecap="round"/>
+
+			<!-- reeds -->
+			<g transform="translate(40 900)" opacity="0.8">
+				<path d="M0 0 C6 -60 18 -120 40 -170" stroke="#3a3936" stroke-width="2" fill="none"/>
+				<path d="M30 0 C40 -70 60 -130 100 -180" stroke="#3a3936" stroke-width="2" fill="none"/>
+				<path d="M70 0 C76 -50 90 -100 120 -140" stroke="#3a3936" stroke-width="2" fill="none"/>
+				<use href="#plume" transform="translate(40 -168) rotate(28)" opacity="0.75"/>
+				<use href="#plume" transform="translate(100 -178) rotate(40)" opacity="0.6"/>
+				<use href="#plume" transform="translate(120 -138) rotate(52) scale(0.8)" opacity="0.5"/>
+				<use href="#plume" transform="translate(10 -110) rotate(10) scale(0.7)" opacity="0.45"/>
+			</g>
+		</svg>
+
+		<div class="sun" aria-hidden="true"></div>
+
+		<header class="nav">
+			<span class="brand"><span class="seal seal-sq">露白</span>露白茶舍</span>
+			<span class="links">
+				<span class="link-current">节气</span>
+				<span>茶单</span>
+				<span>雅集</span>
+				<span>寻我</span>
+			</span>
+		</header>
+
+		<h1 class="title brush">白露</h1>
+		<span class="seal seal-v title-seal">节气</span>
+		<span class="seal seal-sq mark-seal">茶舍</span>
+
+		<div class="poem">
+			<p class="poem-col">蒹葭苍苍，白露为霜。</p>
+			<p class="poem-col">所谓伊人，在水一方。</p>
+		</div>
+
+		<div class="intro">
+			<p class="kicker"><span class="kicker-dot"></span>二十四节气 · 第十五</p>
+			<p class="intro-text">露凝而白，秋意始深。白露当日，茶舍以一壶寿眉、一碟龙眼，邀你临窗听雁。</p>
+			<div class="actions">
+				<button class="btn-ink" type="button">预约雅集</button>
+				<button class="btn-quiet" type="button">看茶单 ──→</button>
+			</div>
+		</div>
+	</section>
+
+	<section class="section" aria-label="白露三候">
+		<div class="section-head">
+			<h2 class="section-title brush">三候</h2>
+			<span class="seal seal-v">物候</span>
+			<p class="section-sub">古人以五日为一候。白露十五日，鸟先知秋：一候来，二候归，三候藏食过冬。</p>
+		</div>
+		<ul class="hou">
+			<li>
+				<p class="hou-num brush">一</p>
+				<h3 class="hou-title">鸿雁来</h3>
+				<p class="hou-body">北方的雁群开始南飞，天上人字成行，秋声自此可闻。</p>
+			</li>
+			<li>
+				<p class="hou-num brush">二</p>
+				<h3 class="hou-title">玄鸟归</h3>
+				<p class="hou-body">燕子辞巢南归。檐下空了，院里的桂花却将开。</p>
+			</li>
+			<li>
+				<p class="hou-num brush">三</p>
+				<h3 class="hou-title">群鸟养羞</h3>
+				<p class="hou-body">百鸟储食备冬。人亦宜收敛，饮温茶，早睡早起。</p>
+			</li>
+		</ul>
+	</section>
+
+	<section class="section" aria-label="白露茶单">
+		<div class="section-head">
+			<h2 class="section-title brush">茶单</h2>
+			<p class="section-sub">白露宜饮白茶。秋分之前，每日限二十席。</p>
+		</div>
+		<ul class="menu">
+			<li class="menu-row"><span class="menu-name">福鼎寿眉</span><span class="menu-price">¥ 68</span><span class="menu-desc">陈三年，枣香与药香，配龙眼最好。</span></li>
+			<li class="menu-row"><span class="menu-name">白毫银针</span><span class="menu-price">¥ 98</span><span class="menu-desc">头采单芽，汤色杏黄，清甜如露。</span></li>
+			<li class="menu-row"><span class="menu-name">桂花米酒</span><span class="menu-price">¥ 42</span><span class="menu-desc">自酿糯米酒，温至四十度，入口即化。</span></li>
+			<li class="menu-row"><span class="menu-name">煨番薯 · 龙眼</span><span class="menu-price">¥ 28</span><span class="menu-desc">节气茶点，一碟两味，随茶附赠一枚。</span></li>
+		</ul>
+	</section>
+
+	<section class="guide" aria-label="Ink Mist 风格规范">
+		<div class="section-head">
+			<h2 class="section-title brush">墨岚</h2>
+			<span class="seal seal-v">规范</span>
+		</div>
+		<p class="guide-intro">纸占八成五，墨占一成四，朱砂只留一分。层次靠雾不靠影，标题用笔写而不是排出来。</p>
+
+		<div class="guide-grid">
+			<div>
+				<p class="guide-label">墨与纸</p>
+				<div class="swatches">
+					<div class="swatch"><span class="chip" style="background:#f6f5f1"></span>宣纸 surface<span class="hex">#f6f5f1</span></div>
+					<div class="swatch"><span class="chip" style="background:#1c1b19"></span>焦墨 ink<span class="hex">#1c1b19</span></div>
+					<div class="swatch"><span class="chip" style="background:#6b6a66"></span>淡墨 muted<span class="hex">#6b6a66</span></div>
+					<div class="swatch"><span class="chip" style="background:#d6d5d1"></span>山岚 mist<span class="hex">#d6d5d1</span></div>
+					<div class="swatch"><span class="chip" style="background:#9e9d99"></span>近山 mist-deep<span class="hex">#9e9d99</span></div>
+				</div>
+			</div>
+			<div>
+				<p class="guide-label">暖色仅三处</p>
+				<div class="swatches">
+					<div class="swatch"><span class="chip" style="background:#c8302c"></span>朱砂 seal<span class="hex">#c8302c</span></div>
+					<div class="swatch"><span class="chip" style="background:#ee8c87"></span>日 sun<span class="hex">#ee8c87</span></div>
+					<div class="swatch"><span class="chip" style="background:#cbc1b0"></span>赭石 ochre<span class="hex">#cbc1b0</span></div>
+				</div>
+			</div>
+			<div>
+				<p class="guide-label">字</p>
+				<div class="specimen">
+					<p class="spec-brush brush">秋水</p>
+					<p class="spec-serif">蒹葭苍苍，白露为霜</p>
+					<p class="spec-note">笔体只写二至四字的大标题；其余一律宋体。</p>
+				</div>
+			</div>
+			<div>
+				<p class="guide-label">印章</p>
+				<div class="comps">
+					<span class="seal seal-v">节气</span>
+					<span class="seal seal-sq">茶舍</span>
+					<span class="seal seal-sq">露白</span>
+				</div>
+			</div>
+			<div>
+				<p class="guide-label">按钮</p>
+				<div class="comps">
+					<button class="btn-ink" type="button">预约雅集</button>
+					<button class="btn-quiet" type="button">看茶单 ──→</button>
+				</div>
+			</div>
+			<div>
+				<p class="guide-label">竖排诗句</p>
+				<div class="comps">
+					<p class="poem-col" style="height:180px">溯洄从之，道阻且长。</p>
+					<p class="poem-col" style="height:180px">溯游从之，宛在水中央。</p>
+				</div>
+			</div>
+		</div>
+
+		<div class="donts">
+			<div>
+				<div class="dont-sample"><span class="bad-card"></span></div>
+				<p class="dont-cap"><strong>不要</strong>圆角白卡片加投影——纸是平的，深度靠雾。</p>
+			</div>
+			<div>
+				<div class="dont-sample"><span class="bad-grad"></span></div>
+				<p class="dont-cap"><strong>不要</strong>高饱和渐变或第二种彩色——只有朱砂与一轮淡日。</p>
+			</div>
+			<div>
+				<div class="dont-sample">
+					<span class="bad-seals">
+						<span class="seal seal-sq">一</span><span class="seal seal-sq">二</span><span class="seal seal-sq">三</span><span class="seal seal-sq">四</span>
+					</span>
+				</div>
+				<p class="dont-cap"><strong>不要</strong>一屏盖满印章——每屏至多两枚。</p>
+			</div>
+		</div>
+	</section>
+
+	<footer class="foot">
+		<span>露白茶舍 · 虚构示例</span>
+		<span>Ink Mist style reference</span>
+	</footer>
+</body>
+</html>

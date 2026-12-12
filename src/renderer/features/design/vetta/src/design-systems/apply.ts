@@ -27,6 +27,13 @@ export interface ApplyResult {
 
 /** DESIGN.md 带 frontmatter 的完整产物（`system:` 同时是「当前已应用体系」的状态源）。 */
 export function designMdWithFrontmatter(system: DesignSystem): string {
+	if (system.local) {
+		// Only the applied copy needs a system key. Never attribute local work to the remote catalog.
+		const raw = system.local.designMdRaw.replaceAll("\r\n", "\n");
+		const header = /^---\n([\s\S]*?)\n---(?:\n|$)/.exec(raw);
+		const fields = header ? header[1].split("\n").filter((line) => !/^system\s*:/i.test(line)) : [];
+		return ["---", `system: ${system.id}`, ...fields, "---", header ? raw.slice(header[0].length) : raw].join("\n");
+	}
 	return [
 		"---",
 		`system: ${system.id}`,

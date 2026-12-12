@@ -27,3 +27,54 @@ export async function ownedDesignContextPath(
   assertDesignArchivePath(rel);
   return { root: pin.root.ref, rel };
 }
+
+/** A file-picker result may only write to its original canvas's live session root. */
+export async function writeOwnedDesignAsset(
+  target: { sessionId: string; cwd: string; designDir: string },
+  asset: string,
+  content: string,
+  isCurrent: () => boolean
+): Promise<boolean | 'conflict'> {
+  if (!isCurrent()) return false;
+  if (!/\.vetd$/i.test(target.designDir) || !asset.startsWith('assets/')) {
+    throw new Error('Frame image must go under the design assets directory');
+  }
+  const rel = `${target.designDir}/${asset}`;
+  assertDesignArchivePath(rel);
+  const root = { kind: 'session', sessionId: target.sessionId } as const;
+  const design = window.electronAPI.design;
+  const stillOwned = async () => {
+    const resolved = await design.resolveRoot(root);
+    if (!resolved.ok) throw new Error(resolved.error);
+    return (
+      isCurrent() &&
+      resolved.root.path === target.cwd &&
+      resolved.root.ref.kind === 'session' &&
+      resolved.root.ref.sessionId === target.sessionId
+    );
+  };
+  if (!(await stillOwned())) return false;
+  const info = await design.fs({ op: 'stat', root, rel });
+  if (!info.ok) throw new Error(info.error);
+  if (!('stat' in info)) throw new Error('Missing design asset stat');
+  if (!isCurrent()) return false;
+  if (info.stat) {
+    if (Math.ceil(info.stat.size / 3) * 4 !== content.length) return 'conflict';
+    const file = await design.fs({ op: 'readBinaryFile', root, rel });
+    if (!file.ok) throw new Error(file.error);
+    if (!('data' in file)) throw new Error('Missing design asset bytes');
+    if (!(await stillOwned())) return false;
+    return file.data === content ? true : 'conflict';
+  }
+  if (!(await stillOwned())) return false;
+  const written = await design.fs({
+    op: 'writeFile',
+    root,
+    rel,
+    content,
+    encoding: 'base64',
+    createOnly: true,
+  });
+  if (!written.ok) throw new Error(written.error);
+  return true;
+}

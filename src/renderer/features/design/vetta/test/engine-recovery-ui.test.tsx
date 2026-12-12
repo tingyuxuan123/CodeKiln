@@ -51,6 +51,9 @@ vi.mock("../src/vetd/design-session", () => ({
 		open(): Promise<void> {
 			return Promise.resolve();
 		}
+		on() {
+			return { dispose: () => {} };
+		}
 		dispose(): void {}
 	},
 }));

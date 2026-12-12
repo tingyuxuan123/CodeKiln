@@ -7,7 +7,8 @@ export function imageGenerationRouting(active: ReadonlySet<string>): string | un
     );
     if (active.has('vetd_create'))
       rules.push(
-        'Use the vetta-ui-design skill and vetd_* tools for editable layouts, typography/infographic compositions, slides, UI mockups or .vetd sources. For a visual UI redesign request, explicitly selecting vetta-ui-design counts as asking for a canvas draft, even when the reference is an existing app or plugin. Keep normal front-end implementation in the existing repository. Selecting a skill or opening a canvas does not turn an explicit request for a generated picture into a canvas task.'
+        'Use the vetta-ui-design skill and vetd_* tools for editable layouts, typography/infographic compositions, slides, UI mockups or .vetd sources. For a visual UI redesign request, explicitly selecting vetta-ui-design counts as asking for a canvas draft, even when the reference is an existing app or plugin. Keep normal front-end implementation in the existing repository. Selecting a skill or opening a canvas does not turn an explicit request for a generated picture into a canvas task.',
+        'When creating or editing a user-requested editable .vetd design (including filling missing assets), decide which image slots genuinely need an image and choose their sources yourself. Prefer suitable existing or authentic images. Use generate_image directly for a needed original image asset without a separate confirmation. Do not generate for read-only reviews, in place of a source the user specified, or if the user asks not to generate. Put the generated file in the design’s assets/ as a replaceable image; keep layout, text and controls editable. Do not generate the whole frame as an image.'
       );
   }
   if (active.has('edit_image'))

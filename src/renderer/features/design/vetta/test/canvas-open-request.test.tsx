@@ -12,6 +12,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
 	designs: [] as string[],
 	startDesignServer: vi.fn(),
+	replaceFrames: (_ids: readonly string[]) => {},
 	// 必须是稳定引用：t 在开设计那个 effect 的依赖里，每次渲染换新函数会无限重开。
 	t: (key: string) => key,
 	notesVisibility: { visible: true, show: () => undefined, toggle: () => undefined },
@@ -31,10 +32,19 @@ vi.mock("../src/vetd/design-session", () => ({
 	DesignSession: class {
 		dirPath: string;
 		vetdPath: string;
-		manifest = { frames: [] };
+		manifest = { frames: [] as { id: string }[] };
+		listeners = new Set<(change: "frames") => void>();
 		constructor(_ctx: unknown, path: string) {
 			this.dirPath = path;
 			this.vetdPath = path;
+			mocks.replaceFrames = (ids) => {
+				this.manifest = { frames: ids.map((id) => ({ id })) };
+				for (const listener of this.listeners) listener("frames");
+			};
+		}
+		on(listener: (change: "frames") => void) {
+			this.listeners.add(listener);
+			return { dispose: () => { this.listeners.delete(listener); } };
 		}
 		open(): Promise<void> {
 			return Promise.resolve();
@@ -67,9 +77,13 @@ vi.mock("../src/export/export-design", () => ({ exportDesign: vi.fn() }));
 vi.mock("../src/canvas/cover-compose", () => ({ refreshCover: () => Promise.resolve() }));
 vi.mock("../src/canvas/bridge-client", () => ({ BridgeHub: class {} }));
 vi.mock("../src/canvas/DesignCanvas", () => ({
-	DesignCanvas: ({ titleSlot }: { titleSlot: ReactNode }) => <div data-testid="design-canvas">{titleSlot}</div>,
+	DesignCanvas: ({ titleSlot, modeToggle }: { titleSlot: ReactNode; modeToggle: ReactNode }) => (
+		<div data-testid="design-canvas">{titleSlot}{modeToggle}</div>
+	),
 }));
-vi.mock("../src/interaction/InteractionView", () => ({ InteractionView: () => null }));
+vi.mock("../src/interaction/InteractionView", () => ({
+	InteractionView: ({ active }: { active: boolean }) => active ? <div data-testid="interaction-view" /> : null,
+}));
 
 import { CanvasTab } from "../src/canvas/CanvasTab";
 import { setPendingDesignPath } from "../src/canvas/design-runtime";
@@ -147,5 +161,19 @@ it("leaves a request for another project's cwd for that project's canvas", async
 	await flush();
 
 	expect(picker().value).toBe(FIRST);
+	expect(mocks.startDesignServer).toHaveBeenCalledTimes(1);
+});
+
+it("空画布收到首个画框后能直接进入交互，不用重开画布", async () => {
+	await act(async () => root.render(<CanvasTab />));
+	await flush();
+	const interactionButton = () => [...host.querySelectorAll<HTMLButtonElement>('button[role="radio"]')]
+		.find((button) => button.textContent === "interaction.toggle.interaction");
+	expect(interactionButton()?.disabled).toBe(true);
+
+	await act(async () => mocks.replaceFrames(["home"]));
+	expect(interactionButton()?.disabled).toBe(false);
+	await act(async () => interactionButton()?.click());
+	expect(host.querySelector('[data-testid="interaction-view"]')).not.toBeNull();
 	expect(mocks.startDesignServer).toHaveBeenCalledTimes(1);
 });

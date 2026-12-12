@@ -37,7 +37,11 @@ export function contained(root: string, target: string): boolean {
   return rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
 }
 /** Check the nearest existing ancestor too: a missing leaf must not bypass symlink checks. */
-export async function checkedPath(root: string, rel: string, write = false): Promise<string> {
+export async function checkedPath(
+  root: string,
+  rel: string,
+  write: boolean | 'createOnly' = false
+): Promise<string> {
   if (!isRelativePath(rel))
     throw new DesignServiceError('OUT_OF_ROOT', 'Expected a POSIX relative path');
   const canonicalRoot = await realpath(root);
@@ -62,6 +66,10 @@ export async function checkedPath(root: string, rel: string, write = false): Pro
     throw new DesignServiceError('OUT_OF_ROOT', 'Symlink escapes design root');
   // A package symlink to another part of the same project must not grant write access there.
   const canonicalTarget = path.join(canonicalParent, path.relative(ancestor, target));
+  // Reference packs and uploaded assets must be stored at the requested location, not in
+  // a different writable package reached through a symlink (share exports skip symlinks).
+  if (write === 'createOnly' && path.relative(target, canonicalTarget) !== '')
+    throw new DesignServiceError('PERMISSION_DENIED', 'Cannot create through a design alias');
   if (
     write &&
     !isDesignWritePath(

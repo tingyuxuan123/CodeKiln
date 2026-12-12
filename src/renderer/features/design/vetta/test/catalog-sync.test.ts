@@ -1,7 +1,13 @@
 import type { PluginContext } from "@vetta-org/plugin-sdk";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { DESIGN_CATALOG_SOURCES, isCacheFresh, refreshDesignCatalog, repoRootUrl } from "../src/design-systems/catalog-sync";
-import { catalogState, designSystems, resetDesignSystems } from "../src/design-systems/registry";
+import {
+	DESIGN_CATALOG_SOURCES,
+	isCacheFresh,
+	refreshDesignCatalog,
+	refreshLocalDesignSystems,
+	repoRootUrl,
+} from "../src/design-systems/catalog-sync";
+import { catalogState, designSystemById, designSystems, resetDesignSystems } from "../src/design-systems/registry";
 
 const NOW = Date.parse("2026-08-11T12:00:00.000Z");
 const MINUTE = 60 * 1000;
@@ -35,6 +41,9 @@ interface FakeOptions {
 	cached?: unknown;
 	/** 按调用顺序返回；返回 null 表示这一次抛错（模拟离线）。 */
 	responses?: Array<{ ok: boolean; status: number; body: unknown; headers?: Record<string, string> } | null>;
+	localFiles?: Record<string, string>;
+	localDirs?: Record<string, Array<{ name: string; isDirectory: boolean }>>;
+	projects?: Array<{ name: string; path: string }>;
 }
 
 /** 复刻宿主 capability 层的入参约束：不接受值为 undefined 的键。 */
@@ -72,6 +81,31 @@ function fakeCtx(options: FakeOptions) {
 				return next;
 			},
 		},
+		...(options.projects
+			? {
+					official: {
+						projects: {
+							list: async () => ({
+								workspacePath: options.projects?.[0]?.path ?? "/repo",
+								projects: options.projects ?? [],
+								archivedProjects: [],
+							}),
+						},
+					},
+					fs: {
+						readDir: async (path: string) => {
+							const entries = options.localDirs?.[path];
+							if (!entries) throw new Error(`ENOENT: ${path}`);
+							return entries.map((e) => ({ ...e, path: `${path}/${e.name}`, isFile: !e.isDirectory }));
+						},
+						readFile: async (path: string) => {
+							const content = options.localFiles?.[path];
+							if (content === undefined) throw new Error(`ENOENT: ${path}`);
+							return { content, encoding: "utf8" as const };
+						},
+					},
+				}
+			: {}),
 	} as unknown as PluginContext;
 	return { ctx, writes, requests, sent };
 }
@@ -289,5 +323,120 @@ describe("repoRootUrl", () => {
 
 	it("地址形状不认识时回落到清单所在目录", () => {
 		expect(repoRootUrl("https://example.com/a/b/catalog.json")).toBe("https://example.com/a/b/");
+	});
+});
+
+describe("本地 design-resources 风格包合入", () => {
+	const localOpts = {
+		projects: [{ name: "EnsoCode", path: "/repo" }],
+		localDirs: {
+			"/repo/design-resources": [{ name: "codekiln", isDirectory: true }],
+		},
+		localFiles: {
+			"/repo/design-resources/codekiln/DESIGN.md": "---\nsystem: codekiln\nname: CodeKiln\ncategory: dev\nvibe: light\n---\n\n# CodeKiln\n\nWorkbench.",
+			"/repo/design-resources/codekiln/theme.css": "@theme { --color-primary: #1f1f1f; --color-surface: #ffffff; }",
+		},
+	};
+
+	it("离线且无缓存时，本地风格包仍使状态 ready 并可展示", async () => {
+		const { ctx } = fakeCtx(localOpts);
+		await refreshDesignCatalog(ctx, NOW);
+		expect(designSystems().map((s) => s.id)).toEqual(["codekiln"]);
+		expect(catalogState().status).toBe("ready");
+	});
+
+	it("缓存新鲜时仍重扫本地目录并合并到清单前部", async () => {
+		const { ctx, requests } = fakeCtx({
+			...localOpts,
+			cached: cacheOf(["remote-a"]),
+		});
+		await refreshDesignCatalog(ctx, NOW + MINUTE);
+		expect(requests).toHaveLength(0);
+		expect(designSystems().map((s) => s.id)).toEqual(["codekiln", "remote-a"]);
+	});
+
+	it("联网成功时合并本地与远端，但缓存只写远端原始清单", async () => {
+		const { ctx, writes } = fakeCtx({
+			...localOpts,
+			responses: [{ ok: true, status: 200, body: catalogOf(["codekiln", "remote-b"]) }],
+		});
+		await refreshDesignCatalog(ctx, NOW);
+		expect(designSystems().map((s) => s.id)).toEqual(["codekiln", "remote-b"]);
+		expect(designSystems()[0].name).toBe("CodeKiln");
+		expect(writes).toHaveLength(1);
+		expect((writes[0] as { catalog: { templates: Array<{ slug: string }> } }).catalog.templates.map((t) => t.slug)).toEqual([
+			"codekiln",
+			"remote-b",
+		]);
+	});
+
+	it("refreshLocalDesignSystems 不发网络请求即可把新增本地风格包合并到缓存清单前部", async () => {
+		const { ctx, requests } = fakeCtx({
+			...localOpts,
+			cached: cacheOf(["remote-a"]),
+		});
+		await refreshLocalDesignSystems(ctx);
+		expect(requests).toHaveLength(0);
+		expect(designSystems().map((s) => s.id)).toEqual(["codekiln", "remote-a"]);
+	});
+
+	it("开稿和发送按当前项目解析同名风格，不受登记顺序影响", async () => {
+		const { ctx } = fakeCtx({
+			projects: [...localOpts.projects, { name: "Second", path: "/b" }],
+			localDirs: { ...localOpts.localDirs, "/b/design-resources": [{ name: "codekiln", isDirectory: true }] },
+			localFiles: { ...localOpts.localFiles,
+				"/b/design-resources/codekiln/DESIGN.md": "# Second",
+				"/b/design-resources/codekiln/theme.css": "@theme { --test: second; }",
+			},
+		});
+		await refreshLocalDesignSystems(ctx);
+		expect(designSystems()).toHaveLength(1);
+		expect(designSystems("/b/").map((s) => s.name)).toEqual(["Second"]);
+		expect(designSystemById("codekiln", "/b")?.themeCss).toContain("second");
+		expect(designSystemById("codekiln", "/repo")?.name).toBe("CodeKiln");
+	});
+
+	it("最后一套本地风格移除后恢复同名远端，不能依赖磁盘缓存写入成功", async () => {
+		const { ctx } = fakeCtx({ ...localOpts, responses: [{ status: 200, ok: true, body: catalogOf(["codekiln", "remote-b"]) }] });
+		await refreshDesignCatalog(ctx, NOW);
+		expect(designSystemById("codekiln")?.name).toBe("CodeKiln");
+		await refreshLocalDesignSystems(fakeCtx({ projects: [] }).ctx);
+		expect(designSystemById("codekiln")?.name).toBe("codekiln");
+		expect(designSystems().map((s) => s.id)).toEqual(["codekiln", "remote-b"]);
+	});
+
+	it("离线且本地包被删除时允许清空，不留可再次写回的旧条目", async () => {
+		await refreshDesignCatalog(fakeCtx(localOpts).ctx, NOW);
+		await refreshLocalDesignSystems(fakeCtx({ projects: [] }).ctx);
+		expect(catalogState()).toMatchObject({ status: "failed", systems: [] });
+	});
+
+	it("较晚结束的启动联网保留最新本地扫描", async () => {
+		const { ctx } = fakeCtx({ projects: [] });
+		const started = Promise.withResolvers<void>();
+		const release = Promise.withResolvers<void>();
+		vi.spyOn(ctx.network, "request").mockImplementation(async () => {
+			started.resolve();
+			await release.promise;
+			return { status: 200, statusText: "OK", ok: true, body: catalogOf(["remote"]), headers: {} };
+		});
+		const boot = refreshDesignCatalog(ctx, NOW);
+		await started.promise;
+		await refreshLocalDesignSystems(fakeCtx(localOpts).ctx);
+		release.resolve();
+		await boot;
+		expect(designSystems().map((s) => s.id)).toEqual(["codekiln", "remote"]);
+	});
+
+	it("过期扫描的本地包和旧缓存都不能覆盖后发刷新的结果", async () => {
+		const { ctx } = fakeCtx({ ...localOpts, cached: cacheOf(["old"]) });
+		const release = Promise.withResolvers<void>();
+		const readDir = ctx.fs.readDir;
+		vi.spyOn(ctx.fs, "readDir").mockImplementation(async (dir) => { await release.promise; return readDir(dir); });
+		const slow = refreshLocalDesignSystems(ctx);
+		await refreshDesignCatalog(fakeCtx({ projects: [], responses: [{ status: 200, ok: true, body: catalogOf(["new"]) }] }).ctx, NOW);
+		release.resolve();
+		await slow;
+		expect(designSystems().map((s) => s.id)).toEqual(["new"]);
 	});
 });

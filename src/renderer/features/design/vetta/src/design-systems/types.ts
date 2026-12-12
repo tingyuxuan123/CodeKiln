@@ -1,3 +1,5 @@
+export const DESIGN_RESOURCES_DIR = "design-resources";
+
 /** 资源在一套体系里承担的角色；没有角色的就是普通参考素材（截图、参考 HTML…）。 */
 export type DesignResourceRole = "spec" | "theme" | "demo" | "cover" | "preview" | "package";
 
@@ -37,6 +39,8 @@ export interface DesignSystem {
 	themeCss: string;
 	/** Vetta 定制版 DESIGN.md 内容（不含 frontmatter，写入时由 apply 拼接）。 */
 	designMd: string;
+	/** 仅本地目录使用。保留原文而非从展示字段回拼；路径只用于选择，不作写入授权。 */
+	local?: { projectPath?: string; designMdRaw: string };
 	/** 内容出处，写进 DESIGN.md frontmatter 的 `source:`；缺省用内置的上游地址。 */
 	source?: string;
 	/** 条目版本：封面缓存据此判断是否过期。 */

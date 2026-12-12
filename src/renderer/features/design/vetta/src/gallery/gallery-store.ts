@@ -6,6 +6,7 @@
  */
 import { loadCover, saveCover } from "../canvas/raster-cache";
 import { getPluginCtx } from "../plugin-context";
+import { mapPool } from "../shared/map-pool";
 import { manifestPathOf, type VetdManifest } from "../vetd/manifest-types";
 import {
 	type GalleryProject,
@@ -39,25 +40,6 @@ export function isGalleryAbortError(error: unknown): boolean {
 
 function throwIfAborted(signal?: AbortSignal): void {
 	if (signal?.aborted) throw new DOMException("Gallery load aborted", "AbortError");
-}
-
-async function mapPool<T, R>(
-	items: readonly T[],
-	mapper: (item: T) => Promise<R>,
-	signal?: AbortSignal,
-): Promise<R[]> {
-	const results: R[] = new Array(items.length);
-	let cursor = 0;
-	const worker = async (): Promise<void> => {
-		while (cursor < items.length) {
-			throwIfAborted(signal);
-			const index = cursor++;
-			results[index] = await mapper(items[index] as T);
-		}
-	};
-	await Promise.all(Array.from({ length: Math.min(GALLERY_COVER_CONCURRENCY, items.length) }, worker));
-	throwIfAborted(signal);
-	return results;
 }
 
 export function getCachedSnapshot(): GallerySnapshot | null {
@@ -135,6 +117,7 @@ export async function loadGallery(signal?: AbortSignal): Promise<GallerySnapshot
 	throwIfAborted(signal);
 	const cards = await mapPool(
 		scanned.filter((card): card is GalleryProject => card !== null),
+		GALLERY_COVER_CONCURRENCY,
 		async (card) => {
 			const [coverDataUrl, accent] = await Promise.all([
 				resolveCover(card.cover.vetdPath, signal),

@@ -14,6 +14,41 @@ async function temp() {
 afterEach(async () => {
   await Promise.all(temps.splice(0).map((p) => rm(p, { recursive: true, force: true })));
 });
+it('并发新建同一风格只能成功一次，普通编辑仍可覆盖', async () => {
+  const dir = await temp();
+  const rel = 'design-resources/sample/theme.css';
+  const create = { root, op: 'writeFile', rel, encoding: 'utf8', createOnly: true } as const;
+  const bodies = ['A', 'B'];
+  const results = await Promise.allSettled(
+    bodies.map((content) => designFsAtRoot(dir, { ...create, content }))
+  );
+  expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
+  const content = bodies[results.findIndex((result) => result.status === 'fulfilled')];
+  expect(await designFsAtRoot(dir, { root, op: 'readFile', rel })).toMatchObject({ content });
+  await designFsAtRoot(dir, { root, op: 'writeFile', rel, encoding: 'utf8', content: 'edited' });
+  expect(await designFsAtRoot(dir, { root, op: 'readFile', rel })).toMatchObject({
+    content: 'edited',
+  });
+});
+it('只新建素材不能经软链接写入另一个设计包', async () => {
+  const dir = await temp();
+  await mkdir(path.join(dir, 'a.vetd'));
+  const other = path.join(dir, 'b.vetd', 'assets');
+  await mkdir(other, { recursive: true });
+  await symlink(other, path.join(dir, 'a.vetd', 'assets'), 'junction');
+  const request = {
+    root,
+    op: 'writeFile',
+    rel: 'a.vetd/assets/new.png',
+    content: 'QQ==',
+    encoding: 'base64',
+    createOnly: true,
+  } as const;
+  await expect(designFsAtRoot(dir, request)).rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
+  expect(
+    await designFsAtRoot(dir, { root, op: 'stat', rel: 'b.vetd/assets/new.png' })
+  ).toMatchObject({ stat: null });
+});
 it('UTF-8 保持文本，坏 UTF-8 保持二进制，stat 不存在返回 null', async () => {
   const dir = await temp();
   await writeFile(path.join(dir, 'a'), '你好');

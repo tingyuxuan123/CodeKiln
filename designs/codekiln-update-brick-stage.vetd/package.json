@@ -1,0 +1,12 @@
+{
+	"name": "codekiln-update-brick-stage",
+	"private": true,
+	"type": "module",
+	"dependencies": {
+		"@fontsource/fusion-pixel-12px-proportional-sc": "^5.3.1",
+		"@fontsource/press-start-2p": "^5.3.1",
+		"react": "19.1.1",
+		"react-dom": "19.1.1",
+		"react-router": "^7.9.1"
+	}
+}

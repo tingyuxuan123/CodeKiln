@@ -14,6 +14,8 @@ interface FrameContextMenuProps {
 	onCopyImage(): void;
 	onCopyFullImage?(): void;
 	onExportMockup(): void;
+	assetActions?: { onFill(): void; onUpload(): void; disabled: boolean };
+	requiredAction?: { marked: boolean; onToggle(): void };
 	onDelete(): void;
 	onClose(): void;
 }
@@ -22,6 +24,11 @@ interface FrameContextMenuProps {
 const EDGE_GAP = 8;
 
 const icons = {
+	required: (
+		<svg viewBox="0 0 24 24" className="size-3.5" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
+			<rect x="3" y="3" width="18" height="18" rx="2" /><path d="m8 12 3 3 5-6" strokeLinecap="round" strokeLinejoin="round" />
+		</svg>
+	),
 	rename: (
 		<svg viewBox="0 0 24 24" className="size-3.5" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
 			<path d="M4 20h16M5.5 15.5L15 6a2.1 2.1 0 013 3l-9.5 9.5-4 1 1-4z" strokeLinecap="round" strokeLinejoin="round" />
@@ -39,6 +46,18 @@ const icons = {
 			<rect x="14" y="6" width="7" height="16" rx="2" />
 		</svg>
 	),
+	image: (
+		<svg viewBox="0 0 24 24" className="size-3.5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+			<rect x="3" y="3" width="18" height="18" rx="2" />
+			<circle cx="8.5" cy="8.5" r="1.5" />
+			<path d="m21 15-4-4L7 21" />
+		</svg>
+	),
+	upload: (
+		<svg viewBox="0 0 24 24" className="size-3.5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+			<path d="M12 16V4m-4 4 4-4 4 4M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3" />
+		</svg>
+	),
 	remove: (
 		<svg viewBox="0 0 24 24" className="size-3.5" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
 			<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3" strokeLinecap="round" strokeLinejoin="round" />
@@ -49,19 +68,25 @@ const icons = {
 function MenuItem({
 	icon,
 	label,
+	title,
 	danger,
+	disabled,
 	onClick,
 }: {
 	icon: JSX.Element;
 	label: string;
+	title?: string;
 	danger?: boolean;
+	disabled?: boolean;
 	onClick(): void;
 }) {
 	return (
 		<button
 			type="button"
+			title={title}
+			disabled={disabled}
 			onClick={onClick}
-			className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors ${
+			className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors disabled:opacity-50 disabled:hover:bg-transparent ${
 				danger ? "text-red-500 hover:bg-red-500/10" : "text-foreground hover:bg-accent"
 			}`}
 		>
@@ -81,6 +106,8 @@ export function FrameContextMenu({
 	onCopyImage,
 	onCopyFullImage,
 	onExportMockup,
+	assetActions,
+	requiredAction,
 	onDelete,
 	onClose,
 }: FrameContextMenuProps) {
@@ -140,6 +167,16 @@ export function FrameContextMenu({
 			<MenuItem icon={icons.copy} label={t("canvas.frame.menu.copyImage")} onClick={onCopyImage} />
 			{onCopyFullImage ? <MenuItem icon={icons.copy} label={t("canvas.frame.menu.copyFullImage")} onClick={onCopyFullImage} /> : null}
 			<MenuItem icon={icons.mockup} label={t("canvas.frame.menu.exportMockup")} onClick={onExportMockup} />
+			{assetActions ? (
+				<>
+					<div className="my-1 h-px bg-border" />
+					<MenuItem icon={icons.image} label={t("canvas.assets.fill")} title={t("canvas.assets.fillHint")} disabled={assetActions.disabled} onClick={assetActions.onFill} />
+					<MenuItem icon={icons.upload} label={t("canvas.assets.upload")} disabled={assetActions.disabled} onClick={assetActions.onUpload} />
+				</>
+			) : null}
+			{requiredAction ? (
+				<MenuItem icon={icons.required} label={t(requiredAction.marked ? "responsiveCheck.unmark" : "responsiveCheck.mark")} onClick={requiredAction.onToggle} />
+			) : null}
 			<div className="my-1 h-px bg-border" />
 			<MenuItem icon={icons.remove} label={t("canvas.frame.menu.delete")} danger onClick={onDelete} />
 		</div>

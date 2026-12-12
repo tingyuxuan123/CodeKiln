@@ -34,13 +34,14 @@ export async function designFsAtRoot(
   }
   const writing =
     request.op === 'writeFile' || request.op === 'delete' || request.op === 'createDirectory';
-  const file = await checkedPath(root, request.rel, writing);
+  const exclusive = request.op === 'writeFile' && request.createOnly;
+  const file = await checkedPath(root, request.rel, exclusive ? 'createOnly' : writing);
   switch (request.op) {
     case 'writeFile': {
       const bytes = Buffer.from(request.content, request.encoding);
       if (bytes.length > MAX_FILE_BYTES) tooLarge();
       await mkdir(path.dirname(file), { recursive: true });
-      await writeFile(file, bytes);
+      await writeFile(file, bytes, { flag: exclusive ? 'wx' : 'w' });
       return { ok: true };
     }
     case 'createDirectory':

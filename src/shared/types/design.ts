@@ -62,7 +62,7 @@ export type DesignFsRequest = { root: DesignRootRef } & (
   | { op: 'readDir'; rel: string }
   | { op: 'readFile'; rel: string }
   | { op: 'readBinaryFile'; rel: string }
-  | { op: 'writeFile'; rel: string; content: string; encoding: DesignFsEncoding }
+  | { op: 'writeFile'; rel: string; content: string; encoding: DesignFsEncoding; createOnly?: true }
   | { op: 'stat'; rel: string }
   | { op: 'rename'; from: string; to: string }
   | { op: 'delete'; rel: string }

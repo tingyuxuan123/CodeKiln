@@ -1,0 +1,60 @@
+/* Ink Mist — Chinese ink-wash (水墨) on rice paper. Layered grey mist and
+   distant ochre peaks, one soft vermilion sun, brush calligraphy set
+   vertically, and a single cinnabar seal as the only saturated mark.
+   Fonts: vetd_install @fontsource/ma-shan-zheng and @fontsource/noto-serif-sc,
+   then add their @import lines above this block. */
+@theme {
+	/* Core Vetta contract tokens */
+	--color-primary: #1c1b19;
+	--color-primary-foreground: #f6f5f1;
+	--color-surface: #f6f5f1;
+	--color-surface-foreground: #1c1b19;
+	--color-surface-raised: #fbfaf7;
+	--color-muted: #6b6a66;
+	--color-accent: #c8302c;
+	--color-accent-foreground: #fbfaf7;
+	--color-danger: #a62b25;
+	--color-border: rgb(28 27 25 / 14%);
+
+	/* Ink tones: 焦 / 浓 / 重 / 淡 / 清 */
+	--color-ink: #1c1b19;
+	--color-ink-thick: #3a3936;
+	--color-ink-mid: #6b6a66;
+	--color-ink-light: #a3a29e;
+	--color-ink-faint: #d9d8d4;
+
+	/* Mist layers, far to near */
+	--color-mist-far: #ebeae6;
+	--color-mist: #d6d5d1;
+	--color-mist-near: #bdbcb8;
+	--color-mist-deep: #9e9d99;
+
+	/* The few warm notes */
+	--color-ochre: #cbc1b0;
+	--color-sun: #ee8c87;
+	--color-sun-glow: #f6c4c0;
+	--color-seal: #c8302c;
+	--color-seal-foreground: #fbfaf7;
+
+	/* Paper is never a rounded card */
+	--radius-none: 0px;
+	--radius-seal: 2px;
+	--radius-sm: 0px;
+	--radius-md: 0px;
+	--radius-lg: 0px;
+	--radius-full: 9999px;
+
+	/* No drop shadows; depth comes from mist. Focus is a seal-red ring. */
+	--shadow-focus: 0 0 0 2px #f6f5f1, 0 0 0 3px #c8302c;
+
+	--font-brush: "Ma Shan Zheng", "Xingkai SC", "STXingkai", "STKaiti", "KaiTi", serif;
+	--font-serif: "Noto Serif SC", "Songti SC", "STSong", "SimSun", serif;
+	--font-sans: "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+
+	--tracking-vertical: 0.32em;
+	--leading-prose: 1.9;
+
+	--duration-mist: 1200ms;
+	--duration-ink: 600ms;
+	--ease-ink: cubic-bezier(0.25, 0.1, 0.25, 1);
+}

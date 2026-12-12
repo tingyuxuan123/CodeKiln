@@ -1,5 +1,5 @@
 import { designMdWithFrontmatter } from "../design-systems/apply";
-import type { DesignResource, DesignResourceRole, DesignSystem } from "../design-systems/types";
+import { DESIGN_RESOURCES_DIR, type DesignResource, type DesignResourceRole, type DesignSystem } from "../design-systems/types";
 import { getPluginCtx } from "../plugin-context";
 import { createDesignProject } from "./gallery-actions";
 import { DESIGN_SKILL_DRAFT } from "./open-project";
@@ -14,7 +14,7 @@ import { DESIGN_SKILL_DRAFT } from "./open-project";
  */
 
 /** 参考资料在项目里的落点。放项目根而不是设计包内：它是资料，不是设计的一部分。 */
-export const DESIGN_RESOURCES_DIR = "design-resources";
+export { DESIGN_RESOURCES_DIR };
 
 export interface StartedFromSystem {
 	cwd: string;
@@ -95,7 +95,7 @@ async function writeResources(system: DesignSystem, targetRoot: string): Promise
 			if (slash > 0) await ctx.fs.createDirectory(target.slice(0, slash));
 			if (resource.encoding === "text") {
 				// spec 落盘时补上 frontmatter：出处和许可跟着资料走，agent 把它拷进设计时一并带过去。
-				const content = resource.role === "spec" ? designMdWithFrontmatter(system) : resource.content;
+				const content = resource.role === "spec" ? system.local?.designMdRaw ?? designMdWithFrontmatter(system) : resource.content;
 				await ctx.fs.writeFile(target, content);
 			} else {
 				const response = await ctx.network.request<string>({

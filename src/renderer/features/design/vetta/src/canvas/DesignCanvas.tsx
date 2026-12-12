@@ -11,6 +11,8 @@ import {
 	useState,
 	useSyncExternalStore,
 } from "react";
+import { FRAME_ASSET_ACCEPT } from "../assets/frame-assets";
+import { homeFrameId } from "@design-engine/src/routes";
 import { useNotesAutoDispatch, useNotesHandoff } from "../notes/handoff";
 import type { NotesStore } from "../notes/notes-store";
 import { noteWorldPosition, pendingNotes } from "../notes/types";
@@ -20,6 +22,9 @@ import { copyFrameImage as copyCapturedImage } from "../materials/copy-frame-ima
 import { loadImage } from "../mockup/load-image";
 import { exportMaterials, type MaterialFrame } from "../materials/export-materials";
 import { getPluginCtx, notify } from "../plugin-context";
+import { MAX_REQUIRED, parseRequiredElement, type CheckViewport } from "../responsive-check/model";
+import { ResponsiveCheckDialog } from "../responsive-check/ResponsiveCheckDialog";
+import { useRequiredElements } from "../responsive-check/use-required-elements";
 import { type DesignSession, FRAME_GAP } from "../vetd/design-session";
 import { entryKind, type UndoKind } from "../vetd/undo-history";
 import { isGeneratedPath } from "../vetd/bundle-paths";
@@ -97,6 +102,7 @@ import {
 import { inverseScale, useViewport, type Viewport } from "./use-viewport";
 import { SelectionAskBadge } from "./SelectionAskBadge";
 import { SnapGuides } from "./SnapGuides";
+import { useFrameAssets } from "./use-frame-assets";
 
 export type CanvasSelection =
 	| { kind: "frames"; ids: string[] }
@@ -147,6 +153,7 @@ interface DesignCanvasProps {
 	titleSlot: ReactNode;
 	/** 右上角最右端的「设计 / 交互」开关（挂在角落按钮组的末尾）。 */
 	modeToggle?: ReactNode;
+	onPreviewViewport?(frameId: string, size: CheckViewport): void;
 }
 
 interface Rect {
@@ -313,6 +320,7 @@ export function DesignCanvas({
 	onToggleNotes,
 	titleSlot,
 	modeToggle,
+	onPreviewViewport,
 }: DesignCanvasProps) {
 	const { t } = useTranslation();
 	/**
@@ -336,6 +344,9 @@ export function DesignCanvas({
 	const openNoteIdRef = useRef(openNoteId);
 	openNoteIdRef.current = openNoteId;
 	const [selection, setSelection] = useState<CanvasSelection>(null);
+	const [check, setCheck] = useState<{ owner: DesignSession; frameId: string; open: boolean } | null>(null);
+	const checkFrame = check?.owner === session ? storedManifest.frames.find(({ id }) => id === check.frameId) : undefined;
+	const required = useRequiredElements(session.dirPath, checkFrame?.id ?? null);
 	const selectionRef = useRef(selection);
 	selectionRef.current = selection;
 	/** 追问 popover 开着。开着期间选中被钉住（见 onHmrUpdated），不能被热更新清掉。 */
@@ -1303,6 +1314,12 @@ export function DesignCanvas({
 	const selectedIds = useMemo(() => selectedFrameIds(selection), [selection]);
 	/** Export / ask act on canvas order, not on click order. */
 	const orderedSelection = manifest.frames.filter((frame) => selectedIds.includes(frame.id)).sort(byCanvasOrder);
+	const canCheck = !peek && storedManifest.frames.length > 0 && offscreenRasterSupported() && !!onPreviewViewport;
+	const openCheck = (frameId: string): void => setCheck({ owner: session, frameId, open: true });
+	const closeCheck = (): void => setCheck((current) => current ? { ...current, open: false } : null);
+	const mark = !peek && selection?.kind === "dom" && selection.frameId === menuAnchor?.frameId ? parseRequiredElement(selection.payload) : null;
+	const marksForMenu = mark && menuAnchor ? required.get(menuAnchor.frameId) : [];
+	const markIndex = mark ? marksForMenu.findIndex((item) => item.domPath === mark.domPath && item.tag === mark.tag && item.text === mark.text) : -1;
 
 	/**
 	 * 选中集的矩形，拖 gap 期间取预览位置——工具条与手柄都靠它定位，用 manifest 里
@@ -1410,6 +1427,7 @@ export function DesignCanvas({
 	 */
 	const { blockedReason } = useNotesHandoff(cwd);
 	const sendImplementToCodebase = useImplementHandoff(cwd);
+	const frameAssets = useFrameAssets(session, cwd, !blockedReason && !peek && !suspended);
 
 	/**
 	 * 备注自动派活：只要会话空闲，落下的备注就自己交给 agent。用户不必再去点「让
@@ -1719,7 +1737,7 @@ export function DesignCanvas({
 		[view.worldTransform, viewport.zoom],
 	);
 
-	return (
+	const canvas = (
 		<div
 			ref={containerRef}
 			// select-none：画布外壳（frame 标题、尺寸标注等）不参与文本选择，
@@ -1866,6 +1884,14 @@ export function DesignCanvas({
 			    frame 内起手也只平移、不选中。 */}
 			{panActive ? <div className="absolute inset-0 z-10" style={{ cursor: "grab" }} /> : null}
 
+			<input
+				ref={frameAssets.fileInput}
+				type="file"
+				hidden
+				aria-label={t("canvas.assets.upload")}
+				accept={FRAME_ASSET_ACCEPT}
+				onChange={(event) => frameAssets.useFile(event.currentTarget.files?.[0])}
+			/>
 			{menuAnchor ? (
 				<FrameContextMenu
 					anchor={menuAnchor}
@@ -1876,6 +1902,27 @@ export function DesignCanvas({
 						setMenuAnchor(null);
 						openExport();
 					}}
+					assetActions={!peek && !suspended ? {
+						disabled: frameAssets.disabled,
+						onFill: () => {
+							setMenuAnchor(null);
+							frameAssets.fill(menuAnchor.frameId);
+						},
+						onUpload: () => {
+							setMenuAnchor(null);
+							frameAssets.pickFile(menuAnchor.frameId);
+						},
+					} : undefined}
+					requiredAction={mark && !suspended ? {
+						marked: markIndex >= 0,
+						onToggle: () => {
+							setMenuAnchor(null);
+							if (markIndex >= 0) required.set(menuAnchor.frameId, marksForMenu.filter((_, index) => index !== markIndex));
+							else if (marksForMenu.length < MAX_REQUIRED) required.set(menuAnchor.frameId, [...marksForMenu, mark]);
+							else { notify({ message: t("responsiveCheck.markLimit", { count: MAX_REQUIRED }) }); return; }
+							notify({ variant: "success", message: t(markIndex >= 0 ? "responsiveCheck.unmarked" : "responsiveCheck.marked") });
+						},
+					} : undefined}
 					onDelete={() => {
 						setDeletingId(menuAnchor.frameId);
 						setMenuAnchor(null);
@@ -1928,7 +1975,7 @@ export function DesignCanvas({
 				style={{
 					top: 12 + (peek ? PEEK_BANNER_HEIGHT : 0),
 					// 给右上角按钮组留出位置（它在窄档会收成图标），标题在剩下的空间里截断，不与它打架。
-					maxWidth: `calc(100% - ${CORNER_RESERVE[density.corner] + 36}px)`,
+					maxWidth: `calc(100% - ${CORNER_RESERVE[density.corner] + 36 + (canCheck ? density.corner === "full" ? 112 : 40 : 0)}px)`,
 				}}
 				className="pointer-events-auto absolute left-3 z-40 flex min-w-0 items-center gap-1"
 				onPointerDown={(event) => event.stopPropagation()}
@@ -1968,6 +2015,13 @@ export function DesignCanvas({
 						),
 				}}
 				trailing={modeToggle}
+				responsiveCheck={canCheck ? {
+					open: check?.owner === session && check.open,
+					onOpen: () => {
+						const id = orderedSelection.length === 1 ? orderedSelection[0]?.id : checkFrame?.id ?? homeFrameId(storedManifest.frames.map((frame) => frame.id).sort());
+						if (id) openCheck(id);
+					},
+				} : undefined}
 				onToggleHistory={() => setHistoryOpen((open) => !open)}
 			/>
 
@@ -2063,5 +2117,28 @@ export function DesignCanvas({
 				onClose={() => setDesignDialogOpen(false)}
 			/>
 		</div>
+	);
+
+	// The portalled workbench must not bubble pointer events through the canvas's React tree.
+	return (
+		<>
+			{canvas}
+			{checkFrame && onPreviewViewport ? (
+				<ResponsiveCheckDialog
+					key={`${port}:${checkFrame.id}`}
+					open={Boolean(check?.open && !peek && !suspended)}
+					port={port}
+					frame={checkFrame}
+					frames={storedManifest.frames}
+					marks={required.marks}
+					onRemoveMark={(index) => required.set(checkFrame.id, required.marks.filter((_, i) => i !== index))}
+					getRevision={() => rasterVersionOf(checkFrame.id)}
+					subscribe={subscribeCoverage}
+					onPickFrame={openCheck}
+					onClose={closeCheck}
+					onPreview={(size) => { closeCheck(); onPreviewViewport(checkFrame.id, size); }}
+				/>
+			) : null}
+		</>
 	);
 }

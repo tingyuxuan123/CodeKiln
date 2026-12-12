@@ -23,6 +23,7 @@ interface CanvasCornerActionsProps {
 		onImplement(): void;
 	};
 	onToggleHistory(): void;
+	responsiveCheck?: { open: boolean; onOpen(): void };
 	/** 画布变窄时的档位（见 responsive.ts）；缺省 full。 */
 	density?: CornerDensity;
 	/** 按钮组最右端的内容（设计 / 交互开关）。 */
@@ -30,6 +31,11 @@ interface CanvasCornerActionsProps {
 }
 
 const icons = {
+	responsive: (
+		<svg viewBox="0 0 24 24" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden>
+			<rect x="3" y="4" width="18" height="16" rx="2" /><path d="M3 8h18m-14 7h10m-8-2-2 2 2 2m6-4 2 2-2 2" strokeLinecap="round" strokeLinejoin="round" />
+		</svg>
+	),
 	history: (
 		<svg viewBox="0 0 24 24" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden>
 			<path d="M3 12a9 9 0 1 0 3-6.7L3 8" strokeLinecap="round" strokeLinejoin="round" />
@@ -102,6 +108,7 @@ export function CanvasCornerActions({
 	materials,
 	implement,
 	onToggleHistory,
+	responsiveCheck,
 	density = "full",
 	trailing,
 }: CanvasCornerActionsProps) {
@@ -150,6 +157,11 @@ export function CanvasCornerActions({
 				onMakeMockup={onExport}
 				iconOnly={density !== "full"}
 			/>
+			{responsiveCheck ? (
+				<Action label={t("responsiveCheck.title")} showLabel={density === "full"} active={responsiveCheck.open} onClick={responsiveCheck.onOpen}>
+					{icons.responsive}
+				</Action>
+			) : null}
 			{trailing}
 		</div>
 	);

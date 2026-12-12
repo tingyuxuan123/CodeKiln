@@ -1,5 +1,5 @@
 import { useActivityTab, useTranslation } from "@vetta-org/plugin-sdk";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
 	type EngineProgress,
 	startDesignServer,
@@ -11,6 +11,7 @@ import { NotesStore } from "../notes/notes-store";
 import { useNotesVisibility } from "../notes/notes-visibility";
 import { getPluginCtx, notify } from "../plugin-context";
 import { InteractionView } from "../interaction/InteractionView";
+import type { CheckViewport } from "../responsive-check/model";
 import { DesignSession } from "../vetd/design-session";
 import { findVetdFiles } from "../vetd/discover";
 import { scaffoldDesign } from "../vetd/scaffold";
@@ -46,6 +47,16 @@ export function CanvasTab() {
 	const [selectedPath, setSelectedPath] = useState<string | null>(null);
 	const [phase, setPhase] = useState<Phase>({ kind: "idle" });
 	const [session, setSession] = useState<DesignSession | null>(null);
+	// The first frame can arrive after this tab mounts. DesignCanvas only re-renders itself.
+	const hasFrames = useSyncExternalStore(
+		useCallback((onStoreChange: () => void) => {
+			const handle = session?.on((change) => {
+				if (change === "frames") onStoreChange();
+			});
+			return () => handle?.dispose();
+		}, [session]),
+		useCallback(() => (session?.manifest.frames.length ?? 0) > 0, [session]),
+	);
 	const [notesStore, setNotesStore] = useState<NotesStore | null>(null);
 	/** 画布备注气泡的显隐。开关在顶栏，自动规则（切工具/建备注/定位）只往显示推。 */
 	const notesVisibility = useNotesVisibility();
@@ -68,6 +79,7 @@ export function CanvasTab() {
 	 */
 	const [interacting, setInteracting] = useState(false);
 	const [interactionMounted, setInteractionMounted] = useState(false);
+	const [checkedPreview, setCheckedPreview] = useState<{ generation: number; frameId: string; size: CheckViewport } | null>(null);
 	const enterInteraction = (): void => {
 		setInteractionMounted(true);
 		setInteracting(true);
@@ -82,6 +94,7 @@ export function CanvasTab() {
 		void session;
 		setInteracting(false);
 		setInteractionMounted(false);
+		setCheckedPreview(null);
 	}, [session]);
 
 	// 画布很吃宽度：每次激活本标签卡（切走会卸载，故每次都触发）把活动面板拉满，
@@ -334,7 +347,7 @@ export function CanvasTab() {
 							type="button"
 							role="radio"
 							aria-checked={selected}
-							disabled={entry === "interaction" && session.manifest.frames.length === 0}
+							disabled={entry === "interaction" && !hasFrames}
 							onClick={() => (entry === "interaction" ? enterInteraction() : setInteracting(false))}
 							className={`h-7 rounded-full px-3 text-xs font-medium transition-colors disabled:opacity-40 ${
 								selected
@@ -441,10 +454,14 @@ export function CanvasTab() {
 								onToggleNotes={notesVisibility.toggle}
 								titleSlot={titleSlot}
 								modeToggle={modeToggle}
+								onPreviewViewport={(frameId, size) => {
+									setCheckedPreview((previous) => ({ generation: (previous?.generation ?? 0) + 1, frameId, size }));
+									enterInteraction();
+								}}
 							/>
 						</div>
 						{interactionMounted ? (
-							<InteractionView port={phase.port} session={session} active={interacting} trailingSlot={modeToggle} />
+							<InteractionView key={checkedPreview?.generation ?? 0} port={phase.port} session={session} active={interacting} trailingSlot={modeToggle} initialCheck={checkedPreview ?? undefined} />
 						) : null}
 					</>
 				) : null}

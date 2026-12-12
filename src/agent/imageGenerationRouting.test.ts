@@ -19,6 +19,21 @@ describe('图片与设计画布的模型路由提示', () => {
     expect(text).toMatch(/explicitly selecting vetta-ui-design.*counts/);
     expect(text).toContain('Keep normal front-end implementation in the existing repository');
   });
+  it('生图与画布都可用时，允许创作任务按需生成单张素材，但不授权只读评审', () => {
+    const text = imageGenerationRouting(new Set(['vetd_create', 'generate_image']))!;
+    expect(text).toContain('without a separate confirmation');
+    expect(text).toContain('read-only reviews');
+    expect(text).toContain('asks not to generate');
+    expect(text).toContain('Respect approval and planning restrictions');
+    expect(text).toContain('assets/');
+  });
+  it('普通聊天或仅能改图时，不获得画布自主生图的授权', () => {
+    for (const tools of [['generate_image'], ['vetd_create', 'edit_image']]) {
+      expect(imageGenerationRouting(new Set(tools))).not.toContain(
+        'without a separate confirmation'
+      );
+    }
+  });
   it('只暴露已启用的改图能力，不暗示未授权的生图能力', () => {
     const text = imageGenerationRouting(new Set(['edit_image']))!;
     expect(text).toContain('Use edit_image');

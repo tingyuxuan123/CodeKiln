@@ -1,0 +1,33 @@
+{
+	"version": 1,
+	"type": "vetta-design",
+	"canvas": {
+		"zoom": 0.27492758078570545,
+		"x": 339.2567830918519,
+		"y": 309.08885399512326
+	},
+	"frames": [
+		{
+			"id": "update",
+			"file": "frames/update.tsx",
+			"x": 0,
+			"y": 0,
+			"width": 1080,
+			"height": 1440,
+			"title": "CodeKiln · 三版更新，创作再进阶",
+			"meta": {
+				"width": 1080,
+				"height": 1440,
+				"title": "CodeKiln · 三版更新，创作再进阶",
+				"radius": 0
+			},
+			"radius": 0
+		}
+	],
+	"defaultFrameSize": {
+		"width": 1080,
+		"height": 1440
+	},
+	"statusBar": "none",
+	"interactionMode": "other"
+}

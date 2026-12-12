@@ -49,8 +49,7 @@ export async function prepareDraftDesignStyle(
     return sessionWorkspaceCwd(project, sessionId, sessions.conversations);
   };
   const cwd = currentCwd();
-  const style = designSystemById(styleId);
-  if (!cwd || !style) throw new Error('Design style or workspace is unavailable');
+  if (!cwd) throw new Error('Design workspace is unavailable');
   const isCurrent = () => currentCwd() === cwd;
   const ref = { kind: 'session' as const, sessionId };
   const api = window.electronAPI.design;
@@ -58,6 +57,8 @@ export async function prepareDraftDesignStyle(
   const root = await resolve();
   if (root.ref.kind !== 'session' || root.ref.sessionId !== sessionId)
     throw new Error('Mismatched design root identity');
+  const style = designSystemById(styleId, root.path);
+  if (!style) throw new Error('Design style is unavailable');
   const verify = async () => {
     if (!isCurrent()) throw new Error('Design draft changed');
     const actual = await resolve();
@@ -71,14 +72,31 @@ export async function prepareDraftDesignStyle(
   };
   const cover = styleCoverRef(style);
   const webp = cover ? cachedStyleCover(cover)?.split(',', 2)[1] : undefined;
+  const exists = async (rel: string) => {
+    const result = unwrap(await api.fs({ root: ref, rel, op: 'stat' }));
+    if (!('stat' in result)) throw new Error('Missing design reference stat');
+    return result.stat !== null;
+  };
   const instruction = await prepareStyleReference(
     style,
     async (rel, content, encoding) => {
       await verify();
-      unwrap(await api.fs({ root: ref, rel, content, encoding, op: 'writeFile' }));
+      unwrap(
+        await api.fs({ root: ref, rel, content, encoding, op: 'writeFile', createOnly: true })
+      );
     },
     isCurrent,
-    webp
+    webp,
+    {
+      cwd: root.path,
+      async read(rel) {
+        if (!(await exists(rel))) return null;
+        const result = unwrap(await api.fs({ root: ref, rel, op: 'readFile' }));
+        if (!('content' in result) || result.encoding !== 'utf8')
+          throw new Error(`Invalid style reference: ${rel}`);
+        return result.content;
+      },
+    }
   );
   await verify();
   return instruction;

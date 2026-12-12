@@ -15,6 +15,7 @@ import {
   designSystemCategoryLabel,
   designSystemTagline,
   refreshDesignCatalog,
+  refreshLocalDesignSystems,
   useCatalogState,
 } from '../vetta/src/design-systems/index';
 import { parsePreviewTokens } from '../vetta/src/design-systems/preview-tokens';
@@ -45,6 +46,7 @@ const PALETTE_KEYS = [
 const SKELETON_SLOTS = Array.from({ length: PAGE_SIZE }, (_, index) => `skeleton-${index}`);
 
 interface DesignDraftStarterProps {
+  cwd?: string;
   selectedId: string | null;
   disabled?: boolean;
   onSelect(id: string | null): void;
@@ -233,12 +235,13 @@ function StyleSample({
 
 /** Browsing and picking are separate: only a click/activation updates the Composer's draft. */
 export function DesignDraftStarter({
+  cwd,
   selectedId,
   disabled = false,
   onSelect,
 }: DesignDraftStarterProps) {
   const { t, locale } = useTranslation();
-  const { systems, status } = useCatalogState();
+  const { systems, status } = useCatalogState(cwd);
   const headingId = useId();
   const [query, setQuery] = useState('');
   const [page, setPage] = useState(0);
@@ -259,6 +262,10 @@ export function DesignDraftStarter({
     visible[0];
   const searchable = systems.length > PAGE_SIZE;
   const loading = systems.length === 0 && status === 'loading';
+
+  useEffect(() => {
+    void refreshLocalDesignSystems(getPluginCtx()).catch(() => {});
+  }, []);
 
   useEffect(() => {
     if (!hoverId || disabled) return;

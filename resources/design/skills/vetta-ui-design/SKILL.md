@@ -103,6 +103,7 @@ same way. The templates below are already correct on all of it:
   never a locally redefined `Link`/`useNavigate`/`useLocation`.
 - No remote image URLs (`<img>`, `background-image`) — they break screenshots.
   Import from `assets/`; `vetd_assets` finds real pictures and downloads them there.
+  For missing assets (补素材), read [asset-fill.md](references/asset-fill.md).
 - Normal formatting, one element per line for nested markup. Everything on one
   line destroys element→source mapping, and the user's "Ask Vetta" edits then
   point every element at the same line.
@@ -356,7 +357,7 @@ by you — three directions of your own, which the tool checks.
    describes their own look, deal again with it as `intent.mood` (an app then
    proposes again with it). Landing slots `redraw` only for a stated reason.
 5. **Apply it before any frame**: `vetd_install` the sheet's fonts, write its
-   `theme.css`, get its pictures with `vetd_assets`, and state the direction —
+   `theme.css`, [source needed assets](references/asset-fill.md), and state the direction —
    `Direction: <direction> · <type> · <palette>`. The user redirects from there.
 6. **Write the words before the markup** (`references/taste/copy.md`): the whole
    content of every section the brief asks for, at full density. Sample details

@@ -2,6 +2,7 @@ import { useTranslation } from "@vetta-org/plugin-sdk";
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { homeFrameId, pathOfFrame } from "@design-engine/src/routes";
 import { getPluginCtx, notify } from "../plugin-context";
+import { CHECK_PRESETS, type CheckViewport } from "../responsive-check/model";
 import { effectiveInteractionMode, type InteractionMode } from "../vetd/interaction-mode";
 import type { DesignSession } from "../vetd/design-session";
 import { frameRadius } from "../vetd/manifest-types";
@@ -20,6 +21,7 @@ import {
 } from "./device-shell";
 import { useNavBridge } from "./nav-bridge";
 import { fitScale, stageGlow, themeStagePrimary, toolbarLevel } from "./stage";
+import { ViewportMenu } from "./ViewportMenu";
 
 interface InteractionViewProps {
 	port: number;
@@ -28,6 +30,8 @@ interface InteractionViewProps {
 	active: boolean;
 	/** 右上角最右端的「设计 / 交互」开关；交互里没有设计稿切换。 */
 	trailingSlot: ReactNode;
+	/** Opening a comparison result starts a fresh preview on its own route and CSS size. */
+	initialCheck?: { frameId: string; size: CheckViewport };
 }
 
 /** 订阅会话的变化（画框增删、尺寸、设备类别）。 */
@@ -74,16 +78,17 @@ function useThemePrimary(session: DesignSession, revision: number): string | nul
  * 交互模式：把设计稿当成真实产品来点，是活动面板里与画布并列的整页视图。
  *
  * 与画布上的 frame 的区别是不开元素选择——那边的点击语义是「选中这个元素」。跨帧跳转
- * 由 frame 源码里的 `<Link to>` 完成，走引擎的真实路由。视口始终是首页画框的设计尺寸，
- * 放不下就整体等比缩小，页面布局不会因面板窄而变形。
+ * 由 frame 源码里的 `<Link to>` 完成，走引擎的真实路由。检查视口只改 iframe 的 CSS 尺寸，
+ * 不保存画稿；舞台上的缩放只负责把这个已排版的窗口显示完整。
  */
-export function InteractionView({ port, session, active, trailingSlot }: InteractionViewProps) {
+export function InteractionView({ port, session, active, trailingSlot, initialCheck }: InteractionViewProps) {
 	const { t } = useTranslation();
 	const revision = useSessionRevision(session);
 	const iframeRef = useRef<HTMLIFrameElement | null>(null);
 	const { nav, navigateTo, go, reload, configure, setRadius, customStatusBar } = useNavBridge(iframeRef);
 	/** 设备预设：只在本次会话里生效，不写进设计稿（设计稿的真实尺寸才是依据）。 */
 	const [device, setDevice] = useState<DeviceChoice | null>(null);
+	const [checkedSize, setCheckedSize] = useState<CheckViewport | null>(initialCheck?.size ?? null);
 	const [stageRef, stage] = useStageSize();
 	const themePrimary = useThemePrimary(session, revision);
 
@@ -95,7 +100,7 @@ export function InteractionView({ port, session, active, trailingSlot }: Interac
 
 	const resolved = resolveChoice(device);
 	const choice = resolved && resolved.mode === mode ? resolved : null;
-	const chromeKind = chromeKindOf({
+	const chromeKind = checkedSize ? "desktop" : chromeKindOf({
 		choice,
 		mode,
 		homeCategory: home ? categoryOf({ width: home.width, height: home.height }) : null,
@@ -104,7 +109,7 @@ export function InteractionView({ port, session, active, trailingSlot }: Interac
 	 * iframe 的 src 不能随换页变：换页走客户端路由，重设 src 会整页重载。它只在外观类别
 	 * 切换（外壳换了一棵树，iframe 必然重挂）时按当前路径重算，这样切换后停在原页面。
 	 */
-	const pathRef = useRef("/");
+	const pathRef = useRef(initialCheck ? pathOfFrame(initialCheck.frameId) : "/");
 	pathRef.current = nav?.path ?? pathRef.current;
 	const hasFrames = homeId !== null;
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 只在外观类别变化时重算，路径读 ref
@@ -120,17 +125,15 @@ export function InteractionView({ port, session, active, trailingSlot }: Interac
 					statusBar: session.manifest.statusBar,
 				})
 			: null;
-	const viewport = phone
-		? phone.viewport
-		: choice
-			? choice.size
-			: home
-				? { width: home.width, height: home.height }
-				: { width: 390, height: 844 };
+	// 桌面长页用可滚动的首屏，不能因为高度改变宽度断点或截短正常横屏稿。
+	const longPage = mode === "desktop" && home && home.height > Math.max(home.width, CHECK_PRESETS.desktop.height);
+	const viewport = checkedSize ?? phone?.viewport ?? choice?.size ?? (home
+		? { width: home.width, height: longPage ? CHECK_PRESETS.desktop.height : home.height }
+		: CHECK_PRESETS.phone);
 	// 有机身的外观（手机 / iPad / 手表）；桌面和纸张只有一圈边框。
 	const shellKind: ShellKind | null = phone ? phone.kind : chromeKind === "ipad" || chromeKind === "watch" ? chromeKind : null;
 	const edge = chromeKind === "desktop" || chromeKind === "paper" ? BARE_EDGES[chromeKind] : null;
-	const radius = shellKind ? SHELLS[shellKind].screenRadius : choice ? choice.radius : home ? frameRadius(home) : 0;
+	const radius = checkedSize ? 0 : shellKind ? SHELLS[shellKind].screenRadius : choice ? choice.radius : home ? frameRadius(home) : 0;
 	const touch = isTouchChrome(chromeKind);
 	const hideCutout = chromeKind === "phone";
 	const outer = shellKind
@@ -146,8 +149,8 @@ export function InteractionView({ port, session, active, trailingSlot }: Interac
 		setRadius(radius);
 	}, [configure, setRadius, touch, hideCutout, radius, pathKey]);
 
-	const currentFrameId = nav ? nav.frameId : homeId;
-	const path = nav?.path ?? "/";
+	const currentFrameId = nav ? nav.frameId : initialCheck?.frameId ?? homeId;
+	const path = nav?.path ?? pathRef.current;
 
 	const openExternal = useCallback((): void => {
 		void getPluginCtx()
@@ -198,6 +201,7 @@ export function InteractionView({ port, session, active, trailingSlot }: Interac
 						// 选了别的类别的预设，设备类型跟着走（桌面预设 → 桌面端），这样视口和外壳一致。
 						const target = resolveChoice(next)?.mode;
 						if (target && target !== mode) session.setInteractionMode(target);
+						setCheckedSize(null);
 						setDevice(next);
 					}}
 					onBack={() => go(-1)}
@@ -207,6 +211,7 @@ export function InteractionView({ port, session, active, trailingSlot }: Interac
 					onPickFrame={(frameId) => navigateTo(pathOfFrame(frameId))}
 					onOpenExternal={openExternal}
 				/>
+				<ViewportMenu size={viewport} custom={checkedSize !== null} iconOnly={toolbarLevel(stage.width).iconOnly} onChange={setCheckedSize} />
 				<div className="flex shrink-0 items-center">{trailingSlot}</div>
 			</div>
 			<div ref={stageRef} className="relative min-h-0 flex-1 overflow-hidden">

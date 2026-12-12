@@ -3,6 +3,26 @@ import { parseDesignRequest } from './parsers';
 
 const root = { kind: 'session', sessionId: 'session-1' };
 describe('设计 IPC unknown 收窄', () => {
+  it('仅在写文件时接受显式的只新建标记，不接受自定义文件打开参数', () => {
+    const write = {
+      root,
+      op: 'writeFile',
+      rel: 'a.vetd/assets/a.png',
+      encoding: 'base64',
+      content: 'QQ==',
+    };
+    const exclusive = { ...write, createOnly: true };
+    expect(parseDesignRequest('fs', exclusive)).toEqual(exclusive);
+    expect(parseDesignRequest('fs', write)).toEqual(write);
+    for (const createOnly of [false, 'true', 1, null, {}]) {
+      expect(parseDesignRequest('fs', { ...write, createOnly })).toBeNull();
+    }
+    expect(parseDesignRequest('fs', { ...write, flag: 'w' })).toBeNull();
+    expect(
+      parseDesignRequest('fs', { root, op: 'readFile', rel: write.rel, createOnly: true })
+    ).toBeNull();
+  });
+
   it.each([
     'fs',
     'engine',
