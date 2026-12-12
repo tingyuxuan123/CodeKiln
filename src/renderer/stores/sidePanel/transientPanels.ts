@@ -16,6 +16,8 @@ function isTransientPanel(id: string, panel: SerializedDockview['panels'][string
   return (
     isSubagentPanel(id) ||
     isFileCitationPanel(id) ||
+    id.startsWith('git:') ||
+    panel.contentComponent === 'git-view' ||
     id === PLUGIN_AUTHORING_PANEL ||
     panel.contentComponent === PLUGIN_AUTHORING_PANEL ||
     panel.contentComponent === FILE_CITATION_PANEL ||

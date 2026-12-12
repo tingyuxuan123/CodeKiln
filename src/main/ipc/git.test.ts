@@ -134,6 +134,31 @@ beforeEach(async () => {
 afterEach(() => rmSync(mocks.root, { recursive: true, force: true }));
 
 describe('Git IPC 授权和工作区操作门', () => {
+  it('rejects malformed Git actions before acquiring the workspace, and gates valid mutations', async () => {
+    const expected = { head: 'a'.repeat(40), branch: 'main' };
+    for (const action of [
+      { kind: 'exec' },
+      { kind: 'merge', hash: '--help' },
+      { kind: 'branch', name: '-x', hash: expected.head },
+      { kind: 'addRemote', name: 'up', url: 'ext::bin' },
+      { kind: 'lines', mode: 'stage', path: '../x', lines: [1], snapshot: 'x' },
+    ]) {
+      expect(await invoke('git:action', { ...request, expected, action })).toMatchObject({
+        ok: false,
+        code: 'invalid-request',
+      });
+    }
+    expect(mocks.open).not.toHaveBeenCalled();
+    mocks.running.mockReturnValue(true);
+    expect(
+      await invoke('git:action', { ...request, expected, action: { kind: 'undo' } })
+    ).toMatchObject({ ok: false, code: 'workspace-running' });
+    expect(await invoke('git:log', { ...request, filter: { skip: -1 } })).toMatchObject({
+      ok: false,
+      code: 'invalid-request',
+    });
+    expect(await invoke('git:refs', request, 2)).toMatchObject({ ok: false, code: 'unavailable' });
+  });
   it('提交并推送验证确认的目标，复用一个写门并保留局部成功状态', async () => {
     const selection = { head: 'a'.repeat(40), branch: 'main', paths: ['picked.ts'] };
     const input = { ...request, selection, message: 'message', upstream: 'origin/main' };

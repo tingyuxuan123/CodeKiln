@@ -30,6 +30,7 @@ export interface GitHistoryRequest extends GitRequest {
 
 export interface GitCommitRequest extends GitRequest {
   hash: string;
+  base?: string;
 }
 
 export interface GitCommitDiffRequest extends GitCommitRequest {
@@ -117,6 +118,9 @@ export type GitStatusResult =
       worktreeChanges?: GitFile[];
       headMessage?: string;
       worktrees?: GitWorktreeInfo[];
+      operation?: import('./gitTools').GitOperation;
+      repository?: string;
+      indexSnapshot?: string;
     }
   | GitFailure;
 

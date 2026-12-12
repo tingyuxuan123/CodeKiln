@@ -361,6 +361,11 @@ export const IPC_CHANNELS = {
 
   GIT_DIFF_HEAD: 'git:diff-head',
   GIT_STATUS: 'git:status',
+  GIT_REFS: 'git:refs',
+  GIT_LOG: 'git:log',
+  GIT_BLAME: 'git:blame',
+  GIT_INSPECT: 'git:inspect',
+  GIT_ACTION: 'git:action',
   GIT_FILE_DIFF: 'git:file-diff',
   GIT_HISTORY: 'git:history',
   GIT_COMMIT_FILES: 'git:commit-files',

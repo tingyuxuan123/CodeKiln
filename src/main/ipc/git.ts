@@ -1,4 +1,5 @@
 import { statSync } from 'node:fs';
+import { createRedactor } from '@shared/log/redact';
 import type { GitDiffResult } from '@shared/types';
 import { IPC_CHANNELS } from '@shared/types';
 import type {
@@ -16,9 +17,17 @@ import type {
   GitRequest,
   GitStatusRequest,
 } from '@shared/types/git';
+import {
+  gitActionSchema,
+  gitBlameSchema,
+  gitInspectSchema,
+  gitLogSchema,
+} from '@shared/types/gitTools';
 import { ipcMain } from 'electron';
+import { Value } from 'typebox/value';
 import { completeText, readSettingsState } from '../services/agentHost';
 import { diffHead, localGitDiffHost } from '../services/gitDiff';
+import { GitTools } from '../services/gitTools';
 import {
   GitOperationError,
   GitPreviewUnavailable,
@@ -130,9 +139,10 @@ function toHistoryRequest(value: unknown): GitHistoryRequest | null {
 
 function toCommitRequest(value: unknown): GitCommitRequest | null {
   const base = toGitRequest(value);
-  return base && isObject(value) && 'hash' in value && typeof value.hash === 'string'
-    ? { ...base, hash: value.hash }
-    : null;
+  if (!base || !isObject(value) || !('hash' in value) || !isGitCommitHash(value.hash)) return null;
+  if ('base' in value && value.base !== undefined)
+    return isGitCommitHash(value.base) ? { ...base, hash: value.hash, base: value.base } : null;
+  return { ...base, hash: value.hash };
 }
 
 function toCommitDiffRequest(value: unknown): GitCommitDiffRequest | null {
@@ -267,6 +277,7 @@ async function generateCommitMessage(
   };
 }
 
+const redactGitError = createRedactor();
 function register<T extends GitRequest, R>(
   channel: string,
   parse: (value: unknown) => T | null,
@@ -290,7 +301,7 @@ function register<T extends GitRequest, R>(
       return {
         ok: false,
         code: error instanceof GitOperationError ? error.code : 'git-error',
-        error: error instanceof Error ? error.message : String(error),
+        error: redactGitError(error instanceof Error ? error.message : String(error)),
         ...(error instanceof GitPreviewUnavailable ? { unavailable: true } : {}),
       };
     }
@@ -303,6 +314,31 @@ const completed = async (operation: Promise<unknown>): Promise<{ ok: true }> => 
 };
 
 export function registerGitHandlers(): void {
+  register(IPC_CHANNELS.GIT_REFS, toGitRequest, false, (git) => new GitTools(git).refs());
+  register(
+    IPC_CHANNELS.GIT_LOG,
+    (value) => (Value.Check(gitLogSchema, value) ? value : null),
+    false,
+    (git, r) => new GitTools(git).log(r.filter)
+  );
+  register(
+    IPC_CHANNELS.GIT_INSPECT,
+    (value) => (Value.Check(gitInspectSchema, value) ? value : null),
+    false,
+    (git, r) => new GitTools(git).inspect(r.path, r.scope)
+  );
+  register(
+    IPC_CHANNELS.GIT_BLAME,
+    (value) => (Value.Check(gitBlameSchema, value) ? value : null),
+    false,
+    (git, r) => new GitTools(git).blame(r.path, r.hash)
+  );
+  register(
+    IPC_CHANNELS.GIT_ACTION,
+    (value) => (Value.Check(gitActionSchema, value) ? value : null),
+    true,
+    (git, r) => completed(new GitTools(git).act(r.expected, r.action))
+  );
   register(IPC_CHANNELS.GIT_STATUS, toStatusRequest, false, (git, request) =>
     request.includePanelDetails ? git.panelStatus() : git.status()
   );
@@ -313,10 +349,10 @@ export function registerGitHandlers(): void {
     git.history(request.skip, request.limit, request.head)
   );
   register(IPC_CHANNELS.GIT_COMMIT_FILES, toCommitRequest, false, (git, request) =>
-    git.commitFiles(request.hash)
+    git.commitFiles(request.hash, request.base)
   );
   register(IPC_CHANNELS.GIT_COMMIT_DIFF, toCommitDiffRequest, false, (git, request) =>
-    git.commitDiff(request.hash, request.path)
+    git.commitDiff(request.hash, request.path, request.base)
   );
   register(IPC_CHANNELS.GIT_STAGE, toGitPathsRequest, true, (git, request) =>
     completed(git.stage(request.paths))

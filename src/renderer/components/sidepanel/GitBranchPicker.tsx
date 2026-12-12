@@ -11,11 +11,13 @@ export function GitBranchPicker({
   label,
   disabled,
   onSwitch,
+  onManage,
 }: {
   conversationId: string;
   label: string;
   disabled: boolean;
   onSwitch: (branch: string) => void;
+  onManage?: () => void;
 }) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
@@ -60,7 +62,7 @@ export function GitBranchPicker({
         disabled={disabled}
         aria-label={t('Switch branch')}
         title={label}
-        className="flex min-w-0 items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-[calc(12rem/14)] font-medium outline-none hover:enabled:bg-muted focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+        className="flex min-w-0 items-center gap-2 rounded-md px-1.5 py-1 text-left text-[calc(13rem/14)] outline-none hover:enabled:bg-muted focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
       >
         <GitBranch className="size-3.5 shrink-0 text-muted-foreground" />
         <span className="min-w-0 truncate">{label}</span>
@@ -80,6 +82,14 @@ export function GitBranchPicker({
           searchRef={search}
           allowOpenWorktree={false}
           onQueryChange={setQuery}
+          onCreate={
+            onManage
+              ? () => {
+                  setOpen(false);
+                  onManage();
+                }
+              : undefined
+          }
           onSelect={(branch) => {
             if (!read?.ok || read.value.blockedReason || branch.occupied || disabled) return;
             setOpen(false);

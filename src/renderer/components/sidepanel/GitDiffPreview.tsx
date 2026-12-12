@@ -20,12 +20,21 @@ const EXPANDED = new Set<string>();
 export function GitDiffPreview({
   result,
   loading,
+  results,
+  unified = false,
 }: {
   result: GitFileDiffResult | null;
   loading: boolean;
+  results?: Extract<GitFileDiffResult, { ok: true }>[];
+  unified?: boolean;
 }) {
   const { t } = useI18n();
-  const options = useCodeHighlightOptions(OPTIONS);
+  const options = useCodeHighlightOptions(
+    useMemo(
+      () => ({ ...OPTIONS, diffStyle: unified ? ('unified' as const) : ('split' as const) }),
+      [unified]
+    )
+  );
   const [ready, setReady] = useState(false);
   const [failed, setFailed] = useState(false);
   const memo = useRef<ChangeItemMemo>(new Map());
@@ -45,10 +54,10 @@ export function GitDiffPreview({
   }, []);
   const items = useMemo(
     () =>
-      buildChangeItems(result?.ok ? [result] : [], EXPANDED, memo.current, {
+      buildChangeItems(results ?? (result?.ok ? [result] : []), EXPANDED, memo.current, {
         ignoreLineEndings: true,
       }),
-    [result]
+    [result, results]
   );
   const message = loading
     ? t('Loading...')
@@ -60,9 +69,9 @@ export function GitDiffPreview({
           ? t(result.error)
           : !ready
             ? t('Loading...')
-            : result.oldText === result.newText
+            : !results && result.oldText === result.newText
               ? t('No text changes to display.')
-              : items[0]?.fileDiff.hunks.length === 0
+              : items.every((item) => item.fileDiff.hunks.length === 0)
                 ? t('Only line endings changed.')
                 : null;
   return (

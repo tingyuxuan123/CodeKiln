@@ -213,6 +213,7 @@ function isTerminalPanel(panel: { id: string }): boolean {
     !isFileCitationPanel(panel.id) &&
     panel.id !== PLUGIN_AUTHORING_PANEL &&
     panel.id !== 'changes' &&
+    !panel.id.startsWith('git:') &&
     panel.id !== 'files' &&
     panel.id !== 'design' &&
     panel.id !== 'mobile-devices' &&
@@ -773,7 +774,8 @@ export function disposeConversationResources(conversationId: string): void {
   );
   if (api) {
     for (const panel of [...api.panels]) {
-      if (isSubagentPanel(panel.id) || isFileCitationPanel(panel.id)) continue;
+      if (isSubagentPanel(panel.id) || isFileCitationPanel(panel.id) || panel.id.startsWith('git:'))
+        continue;
       if (['changes', 'files', 'design', 'mobile-devices'].includes(panel.id)) continue;
       if (panel.id === 'browser' || panel.id.startsWith('browser:')) continue;
       releaseTerminal(panel.id);

@@ -81,6 +81,7 @@ import { ChangesView } from './ChangesView';
 import { FileCitationView } from './FileCitationView';
 import { FilesView } from './FilesView';
 import { FileTypeIcon } from './fileIcons';
+import { GitWorkbench, useOpenGitTab } from './GitWorkbench';
 import { pluginViewLabel } from './pluginViewLabel';
 import { SubagentSessionView } from './SubagentSessionView';
 import { shouldSkipSidePanelWidthAnim, sidePanelWidthTransition } from './sidePanelWidthAnim';
@@ -168,8 +169,9 @@ function TerminalPanel(
 
 function ChangesPanel(props: IDockviewPanelProps<{ conversationId?: string; projectId?: string }>) {
   const { conversationId, projectId } = props.params;
+  const open = useOpenGitTab(props.containerApi, conversationId, projectId);
   if (!conversationId || !projectId) return null;
-  return <ChangesView conversationId={conversationId} projectId={projectId} />;
+  return <ChangesView conversationId={conversationId} projectId={projectId} onOpen={open} />;
 }
 
 function addFilesPanel(
@@ -447,7 +449,7 @@ function SidePanelTab(
           : 'text-muted-foreground hover:bg-secondary/50 hover:text-foreground'
       )}
     >
-      {props.api.id === 'changes' ? (
+      {props.api.id === 'changes' || props.api.id.startsWith('git:') ? (
         <GitCompare className="h-3 w-3 shrink-0" />
       ) : props.api.id === 'files' ? (
         <FolderOpen className="h-3 w-3 shrink-0" />
@@ -778,6 +780,7 @@ function GroupRightActions(props: IDockviewHeaderActionsProps) {
 const DOCK_COMPONENTS = {
   terminal: TerminalPanel,
   changes: ChangesPanel,
+  'git-view': GitWorkbench,
   files: FilesPanel,
   [FILE_CITATION_PANEL]: FileCitationView,
   [PLUGIN_AUTHORING_PANEL]: PluginAuthoringPanel,
@@ -874,6 +877,7 @@ function ConversationDock({
         return;
       if (
         panel.id === 'changes' ||
+        panel.id.startsWith('git:') ||
         panel.id === 'files' ||
         panel.id === 'mobile-devices' ||
         panel.id === 'design' ||

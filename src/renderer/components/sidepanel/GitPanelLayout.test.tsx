@@ -69,6 +69,17 @@ function expectListWidth(width: number) {
 }
 
 describe('GitPanelLayout', () => {
+  it('uses the full dock width until quick preview is opened', () => {
+    act(() =>
+      root.render(
+        <GitPanelLayout title="Changes" navigation="List" listWidth={320} setListWidth={() => {}}>
+          Placeholder
+        </GitPanelLayout>
+      )
+    );
+    expect(host.querySelector('[role="separator"]')).toBeNull();
+    expect(host.textContent).not.toContain('Placeholder');
+  });
   it('widens the file list when dragging its right edge and supports keyboard adjustment', () => {
     expectListWidth(320);
     act(() => {

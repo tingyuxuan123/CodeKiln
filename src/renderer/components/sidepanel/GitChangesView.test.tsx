@@ -153,6 +153,47 @@ async function confirmAction(label: string) {
 }
 
 describe('Git changes panel', () => {
+  it('keeps index-only differences visible even if the working file equals HEAD', async () => {
+    const file = { path: 'cancelled.txt', status: 'modified' };
+    h.status.mockResolvedValue({
+      ...status,
+      worktreeChanges: [],
+      staged: [file],
+      unstaged: [file],
+    });
+    await render();
+    expect(container.textContent).toContain('cancelled.txt');
+    expect(container.textContent).not.toContain('Working tree clean.');
+    expect(rowCheckbox(file.path)).toBeNull();
+    await click('[data-git-file="cancelled.txt"] button[aria-pressed]');
+    expect(h.fileDiff).toHaveBeenCalledWith({
+      conversationId: 'c',
+      projectId: 'p',
+      path: file.path,
+      staged: true,
+    });
+  });
+  it('shows the repository and upstream relationship instead of a commit form on a clean tree', async () => {
+    h.status.mockResolvedValue({
+      ...status,
+      repository: 'Kiln',
+      upstream: 'origin/main',
+      worktreeChanges: [],
+    });
+    await render();
+    expect(container.textContent).toContain('Kiln');
+    expect(container.textContent).toContain('No changes to commit');
+    expect(container.textContent).toContain('Up to date with upstream');
+    expect(container.textContent).toContain('origin/main');
+    expect(container.querySelector('textarea')).toBeNull();
+    expect(container.querySelector('input[type="search"]')).toBeNull();
+  });
+  it('collapses a group without changing the checked files', async () => {
+    await render();
+    await click('[data-git-group="changes"] button[aria-expanded]');
+    expect(rowCheckbox('alpha.ts')).toBeNull();
+    expect(commitButton().textContent).toBe('Commit 3 files');
+  });
   it('asks for a restart when the older preload lacks the new actions, but keeps local commit available', async () => {
     Object.defineProperty(window, 'electronAPI', {
       configurable: true,

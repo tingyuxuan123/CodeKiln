@@ -6,13 +6,17 @@ import type {
 } from '@shared/types/git';
 import { IPC_CHANNELS } from '@shared/types/ipc';
 import {
-  ArrowDown,
-  ArrowUp,
+  Archive,
+  ArrowDownUp,
+  ChevronDown,
   CircleAlert,
-  Download,
+  Ellipsis,
+  ExternalLink,
   FileDiff,
   History,
   Loader2,
+  Minus,
+  Plus,
   RefreshCw,
   Sparkles,
   Undo2,
@@ -32,6 +36,7 @@ import { workspaceBranchFeedback } from '@/components/chat/workspaceBranchFeedba
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group';
+import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from '@/components/ui/menu';
 import { Textarea } from '@/components/ui/textarea';
 import { useI18n } from '@/i18n';
 import { cn } from '@/lib/utils';
@@ -40,9 +45,10 @@ import { GitBranchPicker } from './GitBranchPicker';
 import { GitDiffPreview } from './GitDiffPreview';
 import { GitFileList, GitFileViewToggle } from './GitFileList';
 import { GitFileRow, GitLineDelta } from './GitFileRow';
-import { GitHistoryView } from './GitHistoryView';
+import { GitManageDialog, type GitSection } from './GitManageDialog';
 import { DEFAULT_GIT_LIST_WIDTH, GitPanelLayout } from './GitPanelLayout';
 import { GitWorktreeSection } from './GitWorktreeSection';
+import { notifyGit, type OpenGitTab, useGitAction, useGitRefresh } from './gitWorkspace';
 
 type Status = Extract<GitStatusResult, { ok: true }>;
 const COMMIT_EXTRA_CHANNELS = [
@@ -59,6 +65,9 @@ export function GitChangesView({
   unavailable,
   editWriteKey,
   workspaceRevision,
+  onOpen,
+  workspacePicker,
+  projectItems,
 }: {
   conversationId: string;
   projectId: string;
@@ -66,6 +75,9 @@ export function GitChangesView({
   unavailable: boolean;
   editWriteKey: string;
   workspaceRevision: number;
+  onOpen?: OpenGitTab;
+  workspacePicker?: ReactNode;
+  projectItems?: ReactNode;
 }) {
   const { t, locale } = useI18n();
   const request = useMemo(() => ({ conversationId, projectId }), [conversationId, projectId]);
@@ -74,7 +86,9 @@ export function GitChangesView({
   const [readError, setReadError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  const [view, setView] = useState<'changes' | 'history'>('changes');
+  const [manage, setManage] = useState<GitSection | null>(null);
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  const [showEditor, setShowEditor] = useState(false);
   const [listWidth, setListWidth] = useState(DEFAULT_GIT_LIST_WIDTH);
   const [tree, setTree] = useState(false);
   const [message, setMessage] = useState('');
@@ -123,7 +137,7 @@ export function GitChangesView({
       try {
         const result = await window.electronAPI.git.status({
           ...request,
-          includePanelDetails: view === 'changes',
+          includePanelDetails: true,
         });
         if (!alive.current || sequence !== readSequence.current) return;
         if (result.ok) {
@@ -148,8 +162,24 @@ export function GitChangesView({
         if (alive.current && sequence === readSequence.current) setLoading(false);
       }
     },
-    [disabled, unavailable, request, view]
+    [disabled, unavailable, request]
   );
+  const log = useGitRefresh(request, refresh);
+  const {
+    ask,
+    feedback,
+    busy: actionBusy,
+  } = useGitAction(request, status, (action) => {
+    if (action.kind === 'commitIndex') {
+      setMessage('');
+      setShowEditor(false);
+    }
+    if (action.kind === 'undo') {
+      setMessage(status?.headMessage ?? '');
+      setAmend(null);
+      setShowEditor(true);
+    }
+  });
 
   useEffect(() => {
     alive.current = true;
@@ -189,6 +219,9 @@ export function GitChangesView({
   }, [workspaceRevision, closePreview]);
 
   const worktreeChanges = status?.worktreeChanges;
+  const netPaths = new Set(worktreeChanges?.map((file) => file.path));
+  const indexOnly = status?.staged.filter((file) => !netPaths.has(file.path)) ?? [];
+  const previewIndex = indexOnly.some((file) => file.path === selected);
 
   // 轮询时清掉已经消失的文件，保留仍在列表里的显式勾选。
   useEffect(() => {
@@ -208,14 +241,14 @@ export function GitChangesView({
 
   useEffect(() => {
     if (!selected || !status) return;
-    if (!status.worktreeChanges?.some((file) => file.path === selected)) {
+    if (!previewIndex && !status.worktreeChanges?.some((file) => file.path === selected)) {
       closePreview();
     }
-  }, [selected, status, closePreview]);
+  }, [selected, status, closePreview, previewIndex]);
 
   useEffect(() => {
     void historyVersion;
-    if (!selected || disabled || unavailable || busy !== null || view !== 'changes') return;
+    if (!selected || disabled || unavailable || busy !== null) return;
     let active = true;
     let inFlight = false;
     const load = async () => {
@@ -225,7 +258,7 @@ export function GitChangesView({
         const result = await window.electronAPI.git.fileDiff({
           ...request,
           path: selected,
-          comparison: 'worktree',
+          ...(previewIndex ? { staged: true } : { comparison: 'worktree' as const }),
         });
         if (active) setDiff(result);
       } catch {
@@ -248,7 +281,7 @@ export function GitChangesView({
       window.clearInterval(timer);
       window.removeEventListener('focus', onFocus);
     };
-  }, [request, selected, historyVersion, disabled, unavailable, view, busy]);
+  }, [request, selected, historyVersion, disabled, unavailable, busy, previewIndex]);
 
   // During dev HMR, the renderer, preload and Main may still be on different builds.
   const gitApi = window.electronAPI?.git;
@@ -277,6 +310,7 @@ export function GitChangesView({
     setError(null);
     try {
       const result = await action();
+      notifyGit(request, label, result.ok ? undefined : result.error);
       if (!alive.current) return;
       if (result.ok) {
         onSuccess?.();
@@ -301,12 +335,28 @@ export function GitChangesView({
     }
   };
 
-  const blocked = disabled || unavailable || loading || busy !== null || !status;
+  const blocked = disabled || unavailable || loading || busy !== null || actionBusy || !status;
   const amendOutdated =
     amend !== null && (amend.head !== status?.head || amend.branch !== status?.branch);
   const commitMessage = amend?.message ?? message;
   const commitLabel = t(amend ? 'Amend commit' : 'Commit');
   const files = worktreeChanges ?? [];
+  const staged = new Set(status?.staged.map((f) => f.path));
+  const unstaged = new Set(status?.unstaged.map((f) => f.path));
+  const clean = !files.length && !status?.staged.length && !status?.unstaged.length;
+  const repository = status?.repository ?? status?.worktrees?.find((w) => w.current)?.name ?? 'Git';
+  const syncLabel = !status?.upstream
+    ? t('This branch has not been published')
+    : status.ahead && status.behind
+      ? t('{{ahead}} ahead, {{behind}} behind upstream', {
+          ahead: status.ahead,
+          behind: status.behind,
+        })
+      : status.ahead
+        ? t('{{count}} commits ahead of upstream', { count: status.ahead })
+        : status.behind
+          ? t('{{count}} commits behind upstream', { count: status.behind })
+          : t('Up to date with upstream');
   const trackedFiles = files.filter(
     (file) => file.status !== 'untracked' && file.status !== 'conflicted'
   );
@@ -319,6 +369,7 @@ export function GitChangesView({
     .sort();
   const canCommit =
     !blocked &&
+    !status?.operation &&
     conflictFiles.length === 0 &&
     Boolean(commitMessage.trim()) &&
     (amend ? !amendOutdated : commitPaths.length > 0);
@@ -350,7 +401,6 @@ export function GitChangesView({
     request,
     workspaceRevision,
     selection,
-    view,
     status?.upstream,
     status?.ahead,
     status?.behind,
@@ -384,6 +434,7 @@ export function GitChangesView({
     setSelected(file.path);
   };
   const groups = [
+    { id: 'index', selectable: false, title: t('Staged'), files: indexOnly },
     { id: 'changes', selectable: true, title: t('Changes'), files: trackedFiles },
     { id: 'untracked', selectable: true, title: t('Untracked files'), files: untrackedFiles },
     { id: 'conflicts', selectable: false, title: t('Conflicts'), files: conflictFiles },
@@ -421,6 +472,7 @@ export function GitChangesView({
       () => {
         if (amend) setAmend(null);
         else setMessage('');
+        setShowEditor(false);
       }
     );
   };
@@ -522,8 +574,7 @@ export function GitChangesView({
     });
   };
 
-  const detailsMissing =
-    view === 'changes' && status !== null && status.worktreeChanges === undefined;
+  const detailsMissing = status !== null && status.worktreeChanges === undefined;
   const confirmingPush = commitAction?.kind === 'push';
   const pushDescription = status?.upstream
     ? [
@@ -558,89 +609,210 @@ export function GitChangesView({
 
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-col">
-      <div className="flex shrink-0 flex-col gap-0.5 border-b px-2 py-1">
+      <div className="flex shrink-0 flex-col gap-1 px-2 pb-1 pt-2 text-[calc(13rem/14)]">
+        <div className="flex min-w-0 items-center gap-1 text-muted-foreground">
+          <Menu>
+            <MenuTrigger
+              className="mr-auto flex min-w-0 items-center gap-2 rounded px-1 py-0.5 text-foreground hover:bg-accent"
+              title={repository}
+            >
+              <span className="inline-grid size-5 shrink-0 place-items-center rounded-sm bg-info/20 font-mono text-[calc(10rem/14)] font-semibold text-info">
+                {repository.slice(0, 2).toUpperCase()}
+              </span>
+              <span className="truncate">{repository}</span>
+              <ChevronDown className="size-3 shrink-0" />
+            </MenuTrigger>
+            <MenuPopup align="start">
+              <MenuItem disabled>
+                {repository} · {t('Current')}
+              </MenuItem>
+              {projectItems}
+              <MenuSeparator />
+              {(['Branches', 'Tags', 'Remotes'] as const).map((section) => (
+                <MenuItem disabled={blocked} key={section} onClick={() => setManage(section)}>
+                  {t(section)}
+                </MenuItem>
+              ))}
+            </MenuPopup>
+          </Menu>
+          <GitAction
+            title={t('Git history')}
+            disabled={blocked}
+            onClick={() => onOpen?.({ kind: 'history' })}
+          >
+            <History />
+          </GitAction>
+          <GitAction
+            title={t('Refresh')}
+            disabled={disabled || unavailable || !!busy || loading}
+            onClick={() => {
+              setHistoryVersion((v) => v + 1);
+              void refresh(true);
+            }}
+          >
+            <RefreshCw className={cn(loading && !disabled && !unavailable && 'animate-spin')} />
+          </GitAction>
+          <GitAction title={t('Stashes')} disabled={blocked} onClick={() => setManage('Stashes')}>
+            <Archive />
+          </GitAction>
+          <Menu>
+            <MenuTrigger
+              disabled={blocked}
+              aria-label={t('More Git actions')}
+              className="grid size-6 shrink-0 place-items-center rounded hover:bg-accent"
+            >
+              <Ellipsis className="size-4" />
+            </MenuTrigger>
+            <MenuPopup align="end">
+              <MenuItem onClick={() => onOpen?.({ kind: 'review' })}>
+                {t('Review all changes')}
+              </MenuItem>
+              <MenuItem
+                onClick={() => void perform('Fetch', () => window.electronAPI.git.fetch(request))}
+              >
+                {t('Fetch')}
+              </MenuItem>
+              <MenuItem
+                disabled={!status?.upstream}
+                onClick={() => void perform('Pull', () => window.electronAPI.git.pull(request))}
+              >
+                {t('Pull')}
+              </MenuItem>
+              <MenuItem
+                disabled={!status?.upstream}
+                onClick={() => {
+                  if (status?.upstream)
+                    ask(
+                      { kind: 'push', upstream: status.upstream },
+                      'Push',
+                      `${status.branch} → ${status.upstream} · ↑${status.ahead}`
+                    );
+                }}
+              >
+                {t('Push')}
+              </MenuItem>
+              {(['Sync', 'Branches', 'Tags', 'Remotes', 'Git output'] as const).map((section) => (
+                <MenuItem key={section} onClick={() => setManage(section)}>
+                  {t(section)}
+                </MenuItem>
+              ))}
+              <MenuSeparator />
+              <MenuItem
+                disabled={!status?.head || status.headMessage === undefined}
+                onClick={() => {
+                  if (status?.head) {
+                    setShowEditor(true);
+                    setAmend({
+                      head: status.head,
+                      branch: status.branch,
+                      message: status.headMessage ?? '',
+                    });
+                  }
+                }}
+              >
+                {t('Amend last commit')}
+              </MenuItem>
+              <MenuItem
+                disabled={!status?.head || !!status.operation}
+                onClick={() =>
+                  ask(
+                    { kind: 'undo' },
+                    'Undo last commit',
+                    t('Move the branch back one commit and keep changes staged. {{subject}}', {
+                      subject: status?.headMessage?.split('\n')[0] ?? '',
+                    }),
+                    true
+                  )
+                }
+              >
+                {t('Undo last commit')}
+              </MenuItem>
+              <MenuItem
+                disabled={!status?.worktrees?.some((w) => w.missing)}
+                onClick={() =>
+                  ask(
+                    { kind: 'prune' },
+                    'Prune missing worktrees',
+                    t('Remove stale Git worktree records for missing directories?'),
+                    true
+                  )
+                }
+              >
+                {t('Prune missing worktrees')}
+              </MenuItem>
+            </MenuPopup>
+          </Menu>
+        </div>
         <div className="flex min-w-0 items-center justify-between gap-2">
           <GitBranchPicker
             conversationId={conversationId}
             label={status?.branch ?? (status ? t('Detached HEAD') : t('Git'))}
             disabled={blocked || !canSwitch || !status?.head}
             onSwitch={switchBranch}
+            onManage={() => setManage('Branches')}
           />
           {status && (
-            <span
-              className="shrink-0 truncate text-[calc(11rem/14)] tabular-nums text-muted-foreground"
-              title={status.upstream ?? t('No upstream branch configured.')}
-            >
-              {status.upstream ? `↓${status.behind} ↑${status.ahead}` : t('No upstream')}
-            </span>
-          )}
-        </div>
-        <div className="flex flex-wrap items-center justify-between gap-1">
-          {status && !disabled && !unavailable && !readError && (
-            <div
-              className="flex shrink-0 items-center gap-1"
-              role="tablist"
-              aria-label={t('Git views')}
-            >
-              <Button
-                role="tab"
-                aria-selected={view === 'changes'}
-                variant={view === 'changes' ? 'secondary' : 'ghost'}
-                size="xs"
-                onClick={() => setView('changes')}
-              >
-                <FileDiff className="size-3.5" />
-                {t('Changes')}
-              </Button>
-              <Button
-                role="tab"
-                aria-selected={view === 'history'}
-                variant={view === 'history' ? 'secondary' : 'ghost'}
-                size="xs"
-                onClick={() => setView('history')}
-              >
-                <History className="size-3.5" />
-                {t('History')}
-              </Button>
-            </div>
-          )}
-          <div className="ml-auto flex shrink-0 items-center gap-0.5">
-            <GitAction
-              title={t('Fetch')}
+            <Button
+              variant="ghost"
+              size="xs"
+              className="shrink-0 tabular-nums text-muted-foreground"
+              title={syncLabel}
+              aria-label={t('Sync')}
               disabled={blocked}
-              onClick={() => void perform('Fetch', () => window.electronAPI.git.fetch(request))}
+              onClick={() =>
+                status.upstream && !status.ahead && !status.behind
+                  ? void perform('Fetch', () => window.electronAPI.git.fetch(request))
+                  : setManage('Sync')
+              }
             >
-              <Download className="size-3.5" />
-            </GitAction>
-            <GitAction
-              title={t('Pull')}
-              disabled={blocked || !status?.upstream}
-              onClick={() => void perform('Pull', () => window.electronAPI.git.pull(request))}
-            >
-              <ArrowDown className="size-3.5" />
-            </GitAction>
-            <GitAction
-              title={t('Push')}
-              disabled={blocked || !status?.upstream}
-              onClick={() => void perform('Push', () => window.electronAPI.git.push(request))}
-            >
-              <ArrowUp className="size-3.5" />
-            </GitAction>
-            <GitAction
-              title={t('Refresh')}
-              disabled={disabled || unavailable || busy !== null || loading}
-              onClick={() => {
-                setHistoryVersion((version) => version + 1);
-                void refresh(true);
-              }}
-            >
-              <RefreshCw
-                className={cn('size-3.5', loading && !unavailable && !disabled && 'animate-spin')}
-              />
-            </GitAction>
-          </div>
+              {status.ahead > 0 && `↑${status.ahead}`} {status.behind > 0 && `↓${status.behind}`}
+              <ArrowDownUp className="size-3.5" />
+            </Button>
+          )}
         </div>
       </div>
+      {feedback}
+      {status && manage && (
+        <GitManageDialog
+          initial={manage}
+          request={request}
+          status={status}
+          paths={commitPaths}
+          onOpen={(tab) => onOpen?.(tab)}
+          onClose={() => setManage(null)}
+          log={log}
+        />
+      )}
+      {status?.operation && (
+        <div className="flex flex-wrap items-center gap-1 bg-warning/10 px-3 py-1.5 text-xs">
+          <span className="mr-auto">
+            {t('In progress')}: {status.operation}
+          </span>
+          {(['continue', 'skip', 'abort'] as const).map((kind) =>
+            kind === 'skip' && status.operation === 'merge' ? null : (
+              <Button
+                key={kind}
+                size="xs"
+                variant="ghost"
+                disabled={blocked || (kind === 'continue' && !!conflictFiles.length)}
+                onClick={() => {
+                  if (status.operation)
+                    ask(
+                      { kind, operation: status.operation },
+                      kind === 'continue' ? 'Continue' : kind === 'skip' ? 'Skip' : 'Abort',
+                      kind === 'continue'
+                        ? status.operation
+                        : t('Discard conflict resolutions for this operation?'),
+                      kind !== 'continue'
+                    );
+                }}
+              >
+                {t(kind === 'continue' ? 'Continue' : kind === 'skip' ? 'Skip' : 'Abort')}
+              </Button>
+            )
+          )}
+        </div>
+      )}
       {busy && (
         <p
           role="status"
@@ -661,7 +833,7 @@ export function GitChangesView({
       {unavailable || disabled || readError || !status || detailsMissing ? (
         <div
           role="status"
-          className="m-3 flex min-h-0 flex-1 items-center justify-center rounded-md border border-dashed p-4 text-center text-[calc(11rem/14)] text-muted-foreground"
+          className="flex min-h-0 flex-1 items-center justify-center p-4 text-center text-[calc(12rem/14)] text-muted-foreground"
         >
           {t(
             unavailable
@@ -671,27 +843,48 @@ export function GitChangesView({
                 : (readError ?? 'Loading...')
           )}
         </div>
-      ) : view === 'history' ? (
-        <GitHistoryView
-          key={`${status.head}:${historyVersion}`}
-          request={request}
-          head={status.head}
-          tree={tree}
-          onToggleTree={() => setTree((value) => !value)}
-          listWidth={listWidth}
-          setListWidth={setListWidth}
-        />
+      ) : clean && !showEditor && !amend && !message ? (
+        <div
+          role="status"
+          className="flex min-h-0 flex-1 flex-col items-center justify-center gap-1.5 px-5 text-center text-[calc(13rem/14)] text-muted-foreground"
+        >
+          <span>{t('No changes to commit')}</span>
+          <span className="text-[calc(12rem/14)]">{syncLabel}</span>
+          {status.upstream && (
+            <span
+              className="max-w-full truncate text-[calc(12rem/14)] opacity-75"
+              title={status.upstream}
+            >
+              {status.upstream}
+            </span>
+          )}
+        </div>
       ) : (
         <GitPanelLayout
           title={t('Changed files')}
           preview={
             selected
-              ? { label: `${t('Changes')} · ${selected}`, title: selected, onClose: closePreview }
+              ? {
+                  label: `${t(previewIndex ? 'Staged' : 'Changes')} · ${selected}`,
+                  title: selected,
+                  onClose: closePreview,
+                }
               : undefined
           }
           listWidth={listWidth}
           setListWidth={setListWidth}
-          actions={<GitFileViewToggle tree={tree} onToggle={() => setTree((value) => !value)} />}
+          actions={
+            <>
+              <GitAction
+                title={t('Review all changes')}
+                disabled={blocked}
+                onClick={() => onOpen?.({ kind: 'review' })}
+              >
+                <FileDiff />
+              </GitAction>
+              <GitFileViewToggle tree={tree} onToggle={() => setTree((value) => !value)} />
+            </>
+          }
           navigation={
             <>
               <div className="shrink-0 px-2 pb-1.5">
@@ -729,6 +922,18 @@ export function GitChangesView({
                   group.visibleFiles.length === 0 ? null : (
                     <section key={group.id} data-git-group={group.id} className="mb-2 last:mb-0">
                       <div className="flex min-w-0 items-center gap-1.5 px-2 py-1 text-[calc(12rem/14)] font-medium text-muted-foreground">
+                        <button
+                          type="button"
+                          aria-label={group.title}
+                          aria-expanded={!collapsed[group.id]}
+                          onClick={() =>
+                            setCollapsed((prev) => ({ ...prev, [group.id]: !prev[group.id] }))
+                          }
+                        >
+                          <ChevronDown
+                            className={cn('size-3.5', collapsed[group.id] && '-rotate-90')}
+                          />
+                        </button>
                         {group.selectable ? (
                           <Checkbox
                             checked={group.allChecked}
@@ -741,68 +946,114 @@ export function GitChangesView({
                               )
                             }
                           />
-                        ) : (
+                        ) : group.id === 'conflicts' ? (
                           <CircleAlert
                             className="size-3.5 shrink-0 text-warning"
                             aria-hidden="true"
                           />
-                        )}
+                        ) : null}
                         <span className="min-w-0 flex-1 truncate">
                           {group.title}{' '}
                           <span className="ml-1 font-normal">{group.visibleFiles.length}</span>
                         </span>
                         <GitLineDelta counts={group.totals} />
                       </div>
-                      <GitFileList
-                        key={`${group.id}:${filter}`}
-                        files={group.visibleFiles}
-                        tree={tree}
-                      >
-                        {(file) => (
-                          <GitFileRow
-                            file={file}
-                            showDirectory={!tree}
-                            selected={selected === file.path}
-                            onSelect={() => select(file)}
-                            checked={group.selectable ? isChecked(file) : undefined}
-                            checkLabel={
-                              group.selectable
-                                ? t('Select {{path}}', { path: file.path })
-                                : undefined
-                            }
-                            onCheckedChange={
-                              group.selectable
-                                ? (checked) => toggleChecked([file.path], checked)
-                                : undefined
-                            }
-                            actions={
-                              file.status === 'conflicted' ? undefined : (
-                                <GitAction
-                                  title={t(
-                                    file.status === 'untracked'
-                                      ? 'Delete untracked file'
-                                      : 'Discard changes'
-                                  )}
-                                  disabled={blocked}
-                                  onClick={() => setDiscard(file)}
-                                >
-                                  <Undo2 className="size-3.5" />
-                                </GitAction>
-                              )
-                            }
-                          />
-                        )}
-                      </GitFileList>
+                      {!collapsed[group.id] && (
+                        <GitFileList
+                          key={`${group.id}:${filter}`}
+                          files={group.visibleFiles}
+                          tree={tree}
+                        >
+                          {(file) => (
+                            <GitFileRow
+                              file={file}
+                              showDirectory={!tree}
+                              selected={selected === file.path}
+                              onSelect={() =>
+                                onOpen && group.id !== 'index'
+                                  ? onOpen({ kind: 'review', path: file.path })
+                                  : select(file)
+                              }
+                              checked={group.selectable ? isChecked(file) : undefined}
+                              checkLabel={
+                                group.selectable
+                                  ? t('Select {{path}}', { path: file.path })
+                                  : undefined
+                              }
+                              onCheckedChange={
+                                group.selectable
+                                  ? (checked) => toggleChecked([file.path], checked)
+                                  : undefined
+                              }
+                              actions={
+                                file.status === 'conflicted' ? undefined : (
+                                  <>
+                                    <GitAction
+                                      title={t('Quick diff')}
+                                      disabled={blocked}
+                                      onClick={() => select(file)}
+                                    >
+                                      <ExternalLink />
+                                    </GitAction>
+                                    {staged.has(file.path) && (
+                                      <GitAction
+                                        title={t('Unstage')}
+                                        disabled={blocked}
+                                        onClick={() =>
+                                          void perform('Unstage', () =>
+                                            window.electronAPI.git.unstage({
+                                              ...request,
+                                              paths: [file.path],
+                                            })
+                                          )
+                                        }
+                                      >
+                                        <Minus />
+                                      </GitAction>
+                                    )}
+                                    {unstaged.has(file.path) && (
+                                      <GitAction
+                                        title={t('Stage')}
+                                        disabled={blocked}
+                                        onClick={() =>
+                                          void perform('Stage', () =>
+                                            window.electronAPI.git.stage({
+                                              ...request,
+                                              paths: [file.path],
+                                            })
+                                          )
+                                        }
+                                      >
+                                        <Plus />
+                                      </GitAction>
+                                    )}
+                                    {!staged.has(file.path) || unstaged.has(file.path) ? (
+                                      <GitAction
+                                        title={t(
+                                          file.status === 'untracked'
+                                            ? 'Delete untracked file'
+                                            : 'Discard changes'
+                                        )}
+                                        disabled={blocked}
+                                        onClick={() => setDiscard(file)}
+                                      >
+                                        <Undo2 className="size-3.5" />
+                                      </GitAction>
+                                    ) : null}
+                                  </>
+                                )
+                              }
+                            />
+                          )}
+                        </GitFileList>
+                      )}
                     </section>
                   )
                 )}
                 {visibleCount === 0 && (
                   <p className="m-1 rounded-md border border-dashed px-2 py-5 text-center text-[calc(13rem/14)] text-muted-foreground">
-                    {t(files.length === 0 ? 'Working tree clean.' : 'No matching files.')}
+                    {t(clean ? 'Working tree clean.' : 'No matching files.')}
                   </p>
-                )}
-                {status.worktrees && status.worktrees.length > 1 && (
-                  <GitWorktreeSection worktrees={status.worktrees} />
                 )}
               </div>
               <div className="flex min-w-0 shrink-0 flex-col gap-1.5 border-t p-2">
@@ -816,30 +1067,63 @@ export function GitChangesView({
                     {t('Resolve Git conflicts before committing.')}
                   </p>
                 )}
-                <label
-                  className="flex w-fit items-center gap-1.5 text-[calc(13rem/14)] text-muted-foreground has-data-checked:text-foreground has-data-disabled:opacity-60"
-                  title={!status.head ? t('No commits yet') : undefined}
-                >
-                  <Checkbox
-                    checked={amend !== null}
-                    onCheckedChange={(checked) => {
-                      if (!checked) {
-                        setAmend(null);
-                        setConfirmAmend(false);
-                      } else if (status.head && status.headMessage !== undefined) {
-                        setAmend({
-                          head: status.head,
-                          branch: status.branch,
-                          message: status.headMessage,
-                        });
+                <div className="flex flex-wrap items-center justify-between gap-1">
+                  <label
+                    className="flex w-fit items-center gap-1.5 text-[calc(13rem/14)] text-muted-foreground has-data-checked:text-foreground has-data-disabled:opacity-60"
+                    title={!status.head ? t('No commits yet') : undefined}
+                  >
+                    <Checkbox
+                      checked={amend !== null}
+                      onCheckedChange={(checked) => {
+                        if (!checked) {
+                          setAmend(null);
+                          setShowEditor(false);
+                          setConfirmAmend(false);
+                        } else if (status.head && status.headMessage !== undefined) {
+                          setAmend({
+                            head: status.head,
+                            branch: status.branch,
+                            message: status.headMessage,
+                          });
+                        }
+                      }}
+                      disabled={
+                        blocked || (!amend && (!status.head || status.headMessage === undefined))
                       }
-                    }}
-                    disabled={
-                      blocked || (!amend && (!status.head || status.headMessage === undefined))
-                    }
-                  />
-                  {t('Amend last commit')}
-                </label>
+                    />
+                    {t('Amend last commit')}
+                  </label>
+                  {!amend && !!status.staged.length && !status.operation && (
+                    <Button
+                      variant="ghost"
+                      size="xs"
+                      disabled={
+                        blocked ||
+                        !message.trim() ||
+                        !status.indexSnapshot ||
+                        !!conflictFiles.length
+                      }
+                      onClick={() => {
+                        if (status.indexSnapshot)
+                          ask(
+                            { kind: 'commitIndex', snapshot: status.indexSnapshot, message },
+                            'Commit staged only',
+                            `${message} · ${status.staged.map((f) => f.path).join(', ')}`
+                          );
+                      }}
+                    >
+                      {t('Commit staged only')} · {status.staged.length}
+                    </Button>
+                  )}
+                </div>
+                {!!status.staged.length &&
+                  status.staged.some(
+                    (f) => unstaged.has(f.path) && commitPaths.includes(f.path)
+                  ) && (
+                    <p className="text-xs text-warning">
+                      {t('Committing checked files includes unstaged lines.')}
+                    </p>
+                  )}
                 {amendOutdated && (
                   <p role="status" className="text-[calc(12rem/14)] text-warning">
                     {t('HEAD changed. Turn off Amend and select it again.')}
@@ -873,7 +1157,7 @@ export function GitChangesView({
                   <Button
                     size="sm"
                     variant={amend ? 'outline' : 'default'}
-                    className="px-2 tabular-nums"
+                    className="flex-1 px-2 tabular-nums"
                     title={t('{{count}} selected files', { count })}
                     aria-label={commitLabel}
                     disabled={!canCommit}
@@ -923,6 +1207,9 @@ export function GitChangesView({
             loading={selected !== null && diffLoading}
           />
         </GitPanelLayout>
+      )}
+      {status?.worktrees && status.worktrees.length > 1 && (
+        <GitWorktreeSection worktrees={status.worktrees} picker={workspacePicker} />
       )}
       <ConfirmDialog
         open={Boolean(

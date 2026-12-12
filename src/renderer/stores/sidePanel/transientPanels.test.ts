@@ -23,6 +23,18 @@ const layout = (panels: Record<string, unknown>, leaves: string[][]) =>
   }) as SerializedDockview;
 
 describe('transient observer panels', () => {
+  it('keeps the Git sidebar but not file paths or revisions of transient Git tabs', () => {
+    const source = layout(
+      {
+        changes: { contentComponent: 'changes' },
+        'git:review': { contentComponent: 'git-view', params: { path: 'temp.ts' } },
+      },
+      [['git:review', 'changes']]
+    );
+    expect(Object.keys(stripTransientSidePanelLayouts({ p: source }).p?.panels ?? {})).toEqual([
+      'changes',
+    ]);
+  });
   it('recognizes detail and directory close branches without treating other resources as observers', () => {
     expect(isSubagentPanel('subagent:child')).toBe(true);
     expect(isSubagentPanel('subagents:parent')).toBe(true);

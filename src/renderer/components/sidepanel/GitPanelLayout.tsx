@@ -83,10 +83,14 @@ export function GitPanelLayout({
         <div
           style={widthStyle}
           className={cn(
-            'flex min-h-0 min-w-0 flex-col overflow-hidden border-b @min-[720px]/git:h-full @min-[720px]/git:max-h-none @min-[720px]/git:flex-none @min-[720px]/git:border-b-0',
-            expanded
-              ? 'flex-1 @min-[720px]/git:w-(--git-list-width)'
-              : 'shrink-0 @min-[720px]/git:w-8 @min-[720px]/git:border-r',
+            'flex min-h-0 min-w-0 flex-col overflow-hidden',
+            hasSelection &&
+              'border-b @min-[720px]/git:h-full @min-[720px]/git:max-h-none @min-[720px]/git:flex-none @min-[720px]/git:border-b-0',
+            !hasSelection
+              ? 'flex-1'
+              : expanded
+                ? 'flex-1 @min-[720px]/git:w-(--git-list-width)'
+                : 'shrink-0 @min-[720px]/git:w-8 @min-[720px]/git:border-r',
             expanded && hasSelection && 'max-h-[45%] basis-[45%] shrink-0'
           )}
         >
@@ -100,7 +104,9 @@ export function GitPanelLayout({
               title={t(expanded ? 'Collapse list' : 'Expand list')}
               onClick={() => setOpen(!expanded)}
             >
-              <ChevronDown className={cn('size-3.5 shrink-0', !expanded && '-rotate-90')} />
+              {hasSelection && (
+                <ChevronDown className={cn('size-3.5 shrink-0', !expanded && '-rotate-90')} />
+              )}
               <span className={cn('truncate', !expanded && '@min-[720px]/git:hidden')}>
                 {title}
               </span>
@@ -116,7 +122,7 @@ export function GitPanelLayout({
             {navigation}
           </div>
         </div>
-        {expanded && (
+        {expanded && hasSelection && (
           <div
             role="separator"
             tabIndex={0}
@@ -151,30 +157,27 @@ export function GitPanelLayout({
             <ResizeHandle onResize={resizeList} />
           </div>
         )}
-        <div
-          className={cn(
-            'min-h-0 min-w-0 flex-1 flex-col overflow-hidden @min-[720px]/git:flex',
-            hasSelection ? 'flex' : 'hidden'
-          )}
-        >
-          {preview && (
-            <div className="flex min-w-0 shrink-0 items-center gap-2 border-b py-0.5 pr-1 pl-3 text-[calc(11rem/14)] text-muted-foreground">
-              <span className="min-w-0 flex-1 truncate" title={preview.title}>
-                {preview.label}
-              </span>
-              <Button
-                variant="ghost"
-                size="icon-xs"
-                aria-label={t('Close diff preview')}
-                title={t('Close diff preview')}
-                onClick={preview.onClose}
-              >
-                <X aria-hidden />
-              </Button>
-            </div>
-          )}
-          {children}
-        </div>
+        {hasSelection && (
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+            {preview && (
+              <div className="flex min-w-0 shrink-0 items-center gap-2 border-b py-0.5 pr-1 pl-3 text-[calc(11rem/14)] text-muted-foreground">
+                <span className="min-w-0 flex-1 truncate" title={preview.title}>
+                  {preview.label}
+                </span>
+                <Button
+                  variant="ghost"
+                  size="icon-xs"
+                  aria-label={t('Close diff preview')}
+                  title={t('Close diff preview')}
+                  onClick={preview.onClose}
+                >
+                  <X aria-hidden />
+                </Button>
+              </div>
+            )}
+            {children}
+          </div>
+        )}
       </div>
     </div>
   );

@@ -618,6 +618,11 @@ export const IPC_PRODUCT_COVERAGE = {
   FILES_READ: excluded('Internal bounded file reader used by reviewed UI flows.'),
   GIT_DIFF_HEAD: excluded('Internal git working-tree reader for the Changes panel.'),
   GIT_STATUS: excluded('Desktop Changes panel Git status; no Enso capability.'),
+  GIT_REFS: excluded('Desktop Git branch, tag, stash and remote picker.'),
+  GIT_LOG: excluded('Desktop Git topology and history search.'),
+  GIT_BLAME: excluded('Desktop Git line attribution viewer.'),
+  GIT_INSPECT: excluded('Desktop Git hunk and conflict preview.'),
+  GIT_ACTION: excluded('User initiated Git operations in desktop review tabs only.'),
   GIT_FILE_DIFF: excluded(
     'Desktop Changes panel staged/unstaged file preview; no Enso capability.'
   ),

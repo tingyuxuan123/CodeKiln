@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { constants, existsSync, lstatSync, readFileSync, realpathSync, unlinkSync } from 'node:fs';
 import {
   copyFile,
@@ -26,6 +27,7 @@ import type {
   GitStatusResult,
   GitWorktreeInfo,
 } from '@shared/types/git';
+import type { GitOperation } from '@shared/types/gitTools';
 
 const MAX_TEXT_BYTES = 2_000_000;
 const MAX_OUTPUT_BYTES = 8_000_000;
@@ -73,12 +75,15 @@ function run(
   args: string[],
   maxBuffer = MAX_OUTPUT_BYTES,
   timeout = 120_000,
-  privateIndex?: string
+  privateIndex?: string,
+  input?: string
 ): Promise<Buffer> {
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     GIT_TERMINAL_PROMPT: '0',
     GCM_INTERACTIVE: 'Never',
+    GIT_EDITOR: 'true',
+    GIT_SEQUENCE_EDITOR: 'true',
   };
   for (const key of [
     'GIT_DIR',
@@ -115,7 +120,10 @@ function run(
         else resolve(stdout);
       }
     );
-    child.stdin?.end();
+    child.stdin?.on('error', () => {
+      /* Git reports early exits through the callback. */
+    });
+    child.stdin?.end(input);
   });
 }
 
@@ -304,9 +312,23 @@ export class GitRepository {
     return new GitRepository(realpathSync(root), authorize);
   }
 
-  private write(args: string[], privateIndex?: string): Promise<Buffer> {
+  write(args: string[], privateIndex?: string, input?: string): Promise<Buffer> {
     this.authorize();
-    return run(this.cwd, args, MAX_OUTPUT_BYTES, 120_000, privateIndex);
+    return run(this.cwd, args, MAX_OUTPUT_BYTES, 120_000, privateIndex, input);
+  }
+
+  async operation(): Promise<GitOperation | undefined> {
+    const dir = await this.gitDir();
+    for (const [marker, kind] of [
+      ['rebase-merge', 'rebase'],
+      ['rebase-apply', 'rebase'],
+      ['MERGE_HEAD', 'merge'],
+      ['CHERRY_PICK_HEAD', 'cherry-pick'],
+      ['REVERT_HEAD', 'revert'],
+    ] as const) {
+      if (existsSync(path.join(dir, marker))) return kind;
+    }
+    return undefined;
   }
 
   status(): Promise<Extract<GitStatusResult, { ok: true }>> {
@@ -326,9 +348,11 @@ export class GitRepository {
 
   async panelStatus(): Promise<Extract<GitStatusResult, { ok: true }>> {
     const status = await this.status();
-    const [worktreeChanges, worktrees, headMessage] = await Promise.all([
+    const [worktreeChanges, worktrees, operation, indexSnapshot, headMessage] = await Promise.all([
       this.worktreeChanges(status),
       this.worktrees(status.head).catch(() => undefined),
+      this.operation(),
+      status.staged.length ? this.indexSnapshot().catch(() => undefined) : undefined,
       status.head
         ? this.panelText([
             'log',
@@ -342,7 +366,15 @@ export class GitRepository {
             .catch(() => undefined)
         : undefined,
     ]);
-    return { ...status, worktreeChanges, worktrees, headMessage };
+    return {
+      ...status,
+      worktreeChanges,
+      worktrees,
+      headMessage,
+      operation,
+      indexSnapshot,
+      repository: path.basename(this.cwd),
+    };
   }
 
   private async panelText(args: string[]): Promise<string> {
@@ -474,7 +506,7 @@ export class GitRepository {
     );
   }
 
-  private checkPath(file: string): string {
+  checkPath(file: string): string {
     validateGitPath(file);
     const segments = file.split('/');
     let current = this.cwd;
@@ -505,7 +537,7 @@ export class GitRepository {
     return withoutNewline(await text(this.cwd, ['rev-parse', '--absolute-git-dir']));
   }
 
-  private async assertWritable(gitDir?: string): Promise<Extract<GitStatusResult, { ok: true }>> {
+  async assertWritable(gitDir?: string): Promise<Extract<GitStatusResult, { ok: true }>> {
     const directory = gitDir ?? (await this.gitDir());
     if (
       [
@@ -651,6 +683,88 @@ export class GitRepository {
     if (selection.paths.length === 0 && !amend)
       throw new GitOperationError('empty-selection', 'Select at least one file to commit.');
     if (selection.head !== null) validateHash(selection.head);
+    return this.withLockedIndex(async (gitDir, directory, privateIndex) => {
+      const status = await this.assertWritable(gitDir);
+      if (amend && !status.head)
+        throw new GitOperationError('invalid-request', '仓库还没有提交，无法修改上次提交。');
+      verifySelectionHead(status, selection);
+      const files = this.select([...worktreeCandidates(status).values()], selection.paths);
+      for (const file of files) this.rejectDirectoryTarget(file.path);
+      const writePaths = async (name: string, paths: string[]) => {
+        const manifest = path.join(directory, name);
+        await writeFile(manifest, `${paths.join('\0')}\0`, { mode: 0o600 });
+        return [`--pathspec-from-file=${manifest}`, '--pathspec-file-nul'];
+      };
+      const untracked = files
+        .filter((file) => file.status === 'untracked')
+        .map((file) => file.path);
+      if (untracked.length)
+        await this.write(
+          ['add', '--intent-to-add', ...(await writePaths('new-paths', untracked))],
+          privateIndex
+        );
+      if (files.length)
+        args.push(
+          ...(await writePaths(
+            'selected-paths',
+            files.map((file) => file.path)
+          ))
+        );
+      await this.write(args, privateIndex);
+    });
+  }
+
+  private async indexSnapshot() {
+    const raw = await run(
+      this.cwd,
+      ['diff', '--cached', '--raw', '--no-abbrev', '--no-renames', '-z', '--'],
+      MAX_OUTPUT_BYTES,
+      PANEL_TIMEOUT_MS
+    );
+    return createHash('sha256').update(raw).digest('hex');
+  }
+
+  async commitIndex(
+    message: string,
+    expected: { head: string | null; branch: string | null },
+    snapshot: string
+  ) {
+    const args = commitArgs(message, false);
+    return this.withLockedIndex(async (gitDir, _directory, index) => {
+      const status = await this.assertWritable(gitDir);
+      verifySelectionHead(status, { ...expected, paths: [] });
+      if (!status.staged.length || (await this.indexSnapshot()) !== snapshot)
+        throw new GitOperationError('stale-file', 'The index changed. Review staged files again.');
+      await this.write(args, index);
+    });
+  }
+
+  async commitLines(
+    message: string,
+    expected: { head: string | null; branch: string | null },
+    file: string,
+    cacheEntry: string
+  ) {
+    const args = commitArgs(message, false);
+    return this.withLockedIndex(async (gitDir, directory, privateIndex) => {
+      const status = await this.assertWritable(gitDir);
+      verifySelectionHead(status, { ...expected, paths: [file] });
+      if (!status.head || status.staged.some((item) => item.path === file))
+        throw new GitOperationError(
+          'stale-file',
+          'Unstage this file before committing individual lines.'
+        );
+      const selected = path.join(directory, 'lines');
+      await this.write(['read-tree', status.head], selected);
+      for (const index of [selected, privateIndex])
+        await this.write(['update-index', '--add', '--cacheinfo', cacheEntry], index);
+      await this.write(args, selected);
+    });
+  }
+
+  private async withLockedIndex(
+    prepare: (gitDir: string, directory: string, index: string) => Promise<void>
+  ): Promise<string | null> {
     const gitDir = await this.gitDir();
     const index = path.join(gitDir, 'index');
     const lockPath = `${index}.lock`;
@@ -665,13 +779,6 @@ export class GitRepository {
     });
     let temporary: string | undefined;
     try {
-      const status = await this.assertWritable(gitDir);
-      if (amend && !status.head)
-        throw new GitOperationError('invalid-request', '仓库还没有提交，无法修改上次提交。');
-      verifySelectionHead(status, selection);
-      const files = this.select([...worktreeCandidates(status).values()], selection.paths);
-      for (const file of files) this.rejectDirectoryTarget(file.path);
-
       // Git's partial commit refreshes only the chosen paths in this private copy.
       // Prepare new paths there too, so a failed commit cannot change the real index.
       const directory = await mkdtemp(path.join(gitDir, 'codekiln-pick-'));
@@ -684,28 +791,7 @@ export class GitRepository {
       } catch (error) {
         if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error;
       }
-      const writePaths = async (name: string, paths: string[]) => {
-        const manifest = path.join(directory, name);
-        await writeFile(manifest, `${paths.join('\0')}\0`, { mode: 0o600 });
-        return [`--pathspec-from-file=${manifest}`, '--pathspec-file-nul'];
-      };
-      const untracked = files
-        .filter((file) => file.status === 'untracked')
-        .map((file) => file.path);
-      if (untracked.length) {
-        await this.write(
-          ['add', '--intent-to-add', ...(await writePaths('new-paths', untracked))],
-          privateIndex
-        );
-      }
-      if (files.length)
-        args.push(
-          ...(await writePaths(
-            'selected-paths',
-            files.map((file) => file.path)
-          ))
-        );
-      await this.write(args, privateIndex);
+      await prepare(gitDir, directory, privateIndex);
       try {
         await rename(privateIndex, index);
       } catch {
@@ -871,7 +957,11 @@ export class GitRepository {
     return decode(await run(this.cwd, ['cat-file', 'blob', oid], MAX_TEXT_BYTES + 1));
   }
 
-  private workingText(file: string): string {
+  authorizeWrite(): void {
+    this.authorize();
+  }
+
+  workingText(file: string): string {
     const target = this.checkPath(file);
     let stat: ReturnType<typeof lstatSync>;
     try {
@@ -961,8 +1051,13 @@ export class GitRepository {
     return parents[1] ?? null;
   }
 
-  async commitFiles(hash: string): Promise<Extract<GitCommitFilesResult, { ok: true }>> {
-    const base = await this.commitBase(hash);
+  async commitFiles(
+    hash: string,
+    compare?: string
+  ): Promise<Extract<GitCommitFilesResult, { ok: true }>> {
+    validateHash(hash);
+    if (compare !== undefined) validateHash(compare);
+    const base = compare ?? (await this.commitBase(hash));
     const output = await text(
       this.cwd,
       base
@@ -998,18 +1093,22 @@ export class GitRepository {
     return { ok: true, files };
   }
 
-  async commitDiff(hash: string, file: string): Promise<Extract<GitFileDiffResult, { ok: true }>> {
+  async commitDiff(
+    hash: string,
+    file: string,
+    compare?: string
+  ): Promise<Extract<GitFileDiffResult, { ok: true }>> {
     this.checkPath(file);
-    const files = await this.commitFiles(hash);
+    const files = await this.commitFiles(hash, compare);
     if (!files.files.some((entry) => entry.path === file))
       throw new GitOperationError('stale-file', '文件不属于该提交。');
-    const base = await this.commitBase(hash);
+    const base = compare ?? (await this.commitBase(hash));
     const oldText = base ? await this.blob(base, file) : '';
     const newText = await this.blob(hash, file);
     return { ok: true, path: file, oldText, newText };
   }
 
-  private async confirmedUpstream(
+  async confirmedUpstream(
     status: { branch: string | null; upstream: string | null },
     expected: string
   ): Promise<{ remote: string; merge: string }> {

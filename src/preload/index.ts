@@ -215,6 +215,17 @@ import type {
 } from '@shared/types/design';
 import type { SessionChangeSnapshots } from '@shared/types/fileChanges';
 import type {
+  GitActionRequest,
+  GitAttribution,
+  GitBlameRequest,
+  GitInspection,
+  GitInspectRequest,
+  GitLogRequest,
+  GitLogRow,
+  GitReadResult,
+  GitRefs,
+} from '@shared/types/gitTools';
+import type {
   AgentComposerPrefillEvent,
   AgentDispatchRequest,
   AgentDispatchResult,
@@ -589,6 +600,18 @@ const electronAPI = {
   },
 
   git: {
+    refs: (request: GitRequest): Promise<GitReadResult<GitRefs>> =>
+      ipcRenderer.invoke(IPC_CHANNELS.GIT_REFS, request),
+    log: (
+      request: GitLogRequest
+    ): Promise<GitReadResult<{ commits: GitLogRow[]; hasMore: boolean }>> =>
+      ipcRenderer.invoke(IPC_CHANNELS.GIT_LOG, request),
+    blame: (request: GitBlameRequest): Promise<GitReadResult<{ lines: GitAttribution[] }>> =>
+      ipcRenderer.invoke(IPC_CHANNELS.GIT_BLAME, request),
+    inspect: (request: GitInspectRequest): Promise<GitReadResult<GitInspection>> =>
+      ipcRenderer.invoke(IPC_CHANNELS.GIT_INSPECT, request),
+    action: (request: GitActionRequest): Promise<GitOperationResult> =>
+      ipcRenderer.invoke(IPC_CHANNELS.GIT_ACTION, request),
     diffHead: (request: { conversationId: string; projectId: string }): Promise<GitDiffResult> =>
       ipcRenderer.invoke(IPC_CHANNELS.GIT_DIFF_HEAD, request),
     status: (request: GitStatusRequest): Promise<GitStatusResult> =>
