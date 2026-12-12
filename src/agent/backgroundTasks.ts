@@ -4,6 +4,7 @@ import path from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 import { getPowerShellConfig, type ToolDefinition } from '@earendil-works/pi-coding-agent';
 import { SHELL_FAILURE_DISPLAY } from '@shared/shellFailure';
+import { shellObservation } from '@shared/shellOutcome';
 import { type BackgroundTaskInfo, parseShellFailure } from '@shared/types/agent';
 import {
   bindForegroundCommand,
@@ -785,7 +786,8 @@ export function withBackground(
     parameters,
     promptSnippet:
       `${definition.name}: run shell commands; pass background=true for long-running commands ` +
-      '(dev servers, watchers, long builds). Foreground yields after 10s/180s/45s by command; timeout is an explicit kill deadline.',
+      '(dev servers, watchers, long builds). Foreground yields after 10s/180s/45s by command; timeout is an explicit kill deadline. ' +
+      'Verify unfamiliar paths and project scripts before use. Prefer dedicated search tools. Fix the cause before retrying; re-run the same check to verify the fix.',
     async execute(toolCallId, params, signal, onUpdate, ctx) {
       const record = withForegroundBashTimeout(params);
       if (record.timeout !== undefined && !hasExplicitTimeout(record))
@@ -893,12 +895,23 @@ export function withBackground(
           .join('\n');
         const code = text.match(/(?:^|\n)Command exited with code (-?\d+)\s*$/)?.[1];
         const failure = classifyShellFailure(text, code === undefined ? undefined : Number(code));
+        const observation = definition.name === 'bash' && shellObservation(command, text, failure);
+        if (observation === 'no-match') {
+          return {
+            ...result,
+            isError: false,
+            content: [
+              ...result.content,
+              { type: 'text', text: '\nNo matches. This is a valid search result.' },
+            ],
+          };
+        }
+        const next = observation
+          ? 'The check ran and reported issues. Inspect the diagnostics, fix the cause, then repeat the same check.'
+          : SHELL_FAILURE_DISPLAY[failure.kind].next;
         return {
           ...result,
-          content: [
-            ...result.content,
-            { type: 'text', text: `Next: ${SHELL_FAILURE_DISPLAY[failure.kind].next}` },
-          ],
+          content: [...result.content, { type: 'text', text: `\nNext: ${next}` }],
           details: shellDetails(result.details, { shellFailure: failure }),
         };
       } catch (error) {

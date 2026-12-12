@@ -5,6 +5,7 @@ import { generatedImageFromOutput, isImageToolName } from '@shared/imageGenerati
 import { IMAGE_EXTENSIONS, mediaExtension } from '@shared/localImage';
 import { firstProgram, isReadOnlyCommand, isSingleShellPipeline } from '@shared/readOnlyCommand';
 import type { RtkToolStats } from '@shared/rtk';
+import { checkReport, shellObservation } from '@shared/shellOutcome';
 import { nestedToolCallParent } from '@shared/toolCallId';
 import type {
   AgentSessionCustomEntry,
@@ -176,6 +177,8 @@ export type TimelineItem =
         thinking: number;
         /** 过程内失败的工具调用数：收起时也要能看见 */
         failed: number;
+        checkFailures?: number;
+        rechecked?: boolean;
       };
       /** 成对的 explore_mark → explore_fold 探索组：组头展开只给目标与结果，steps 时才平铺过程；其它组缺省 */
       explore?: { goal: string; report: string; steps: boolean };
@@ -1975,6 +1978,59 @@ function mergeAdjacentThinking(items: readonly TimelineItem[]): TimelineItem[] {
 }
 
 const EXPLORE_TOOLS = new Set(['explore_mark', 'explore_fold']);
+
+export function toolObservation(row: Extract<TimelineItem, { kind: 'tool' }>) {
+  if (row.state !== 'error' || row.name !== 'bash' || !row.shellFailure || row.backgroundTaskId)
+    return;
+  return shellObservation(row.command ?? row.summary, row.output ?? '', row.shellFailure);
+}
+
+/** 仅汇总本轮（或当前工具组）。原始错误行不改写，不能用“下一条成功”推断已恢复。 */
+export function summarizeToolOutcomes(rows: readonly TimelineItem[]) {
+  let failed = 0;
+  let notFound = 0;
+  let checkFailures = 0;
+  let rechecked = false;
+  const pending = new Map<string, { count: number; index: number }>();
+  for (const row of rows) {
+    if (row.kind !== 'tool' || EXPLORE_TOOLS.has(row.name)) continue;
+    const command = row.command ?? row.summary;
+    if (row.state === 'error') {
+      if (isMissingFileRead(row)) {
+        notFound++;
+        continue;
+      }
+      const observation = toolObservation(row);
+      if (observation === 'no-match') continue;
+      if (observation) {
+        checkFailures++;
+        const key = `${observation}:${command}`;
+        pending.set(key, {
+          count: (pending.get(key)?.count ?? 0) + 1,
+          index: messageItemIndex(row),
+        });
+      } else failed++;
+    } else if (
+      pending.size &&
+      row.name === 'bash' &&
+      row.state === 'ok' &&
+      row.output &&
+      !row.backgroundTaskId
+    ) {
+      const report = checkReport(command, row.output);
+      if (!report || report.failed) continue;
+      const key = `${report.kind}:${command}`;
+      const previous = pending.get(key);
+      // 同一条 assistant 消息里的并行调用不是复查；后台启动回执也不是通过证明。
+      if (!previous || previous.index < 0 || messageItemIndex(row) <= previous.index) continue;
+      checkFailures -= previous.count;
+      pending.delete(key);
+      rechecked = true;
+    }
+  }
+  return { failed, notFound, checkFailures, rechecked };
+}
+
 const EXPLORE_FOLD_HEAD = /^Explore folded\.[^\n]*\n*/;
 
 /** 探索组「过程」展开态的 key：须与组头同时展开才平铺原始行 */
@@ -2372,7 +2428,6 @@ function foldTurnRows(
 
   const stats: ToolGroupStats = { commands: 0, reads: 0, searches: 0, others: 0 };
   let count = 0;
-  let failed = 0;
   let thinking = 0;
   const flat = mergeAdjacentThinking(
     history.flatMap((row) => (row.kind === 'tool-group' ? row.children : [row]))
@@ -2382,8 +2437,8 @@ function foldTurnRows(
     if (row.kind === 'thinking') thinking += 1;
     if (row.kind !== 'tool' || EXPLORE_TOOLS.has(row.name)) continue;
     count += 1;
-    if (row.state === 'error' && !isMissingFileRead(row)) failed += 1;
   }
+  const { failed, checkFailures, rechecked } = summarizeToolOutcomes(flat);
 
   const status: WorklogStatus = turnRunning ? 'running' : (user.turnStatus ?? 'completed');
   const forced = status !== 'completed' || !answer;
@@ -2403,6 +2458,7 @@ function foldTurnRows(
       forced,
       thinking,
       failed,
+      ...(checkFailures ? { checkFailures } : rechecked ? { rechecked } : {}),
       ...(status !== 'running' && typeof user.turnDurationMs === 'number'
         ? { durationMs: user.turnDurationMs }
         : {}),

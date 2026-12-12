@@ -3603,6 +3603,108 @@ describe('foldTimeline 回合工作日志（collapseCompletedActivity）', () =>
     ({ ...userItem(key), ...extra }) as TimelineItem;
   const error = (key: string): TimelineItem => ({ kind: 'error', key, text: 'boom' });
 
+  const commandRows = (
+    id: string,
+    command: string,
+    output: string,
+    ok = false,
+    background = false
+  ): TimelineMessage[] => [
+    {
+      role: 'assistant',
+      content: [
+        { type: 'toolCall', id, name: 'bash', arguments: { command, description: 'check' } },
+      ],
+    },
+    {
+      role: 'toolResult',
+      toolName: 'bash',
+      toolCallId: id,
+      isError: !ok,
+      content: [{ type: 'text', text: output }],
+      ...(!ok ? { shellFailure: { kind: 'exit_nonzero' as const, exitCode: 1 } } : {}),
+      ...(background ? { backgroundTaskId: 'pending' } : {}),
+    },
+  ];
+  const logs = (messages: TimelineMessage[]) =>
+    foldTimeline(buildTimeline([user('task'), ...messages], false), false, new Set(), on)
+      .filter((row): row is Group => row.kind === 'tool-group' && !!row.worklog)
+      .map((row) => row.worklog);
+
+  it('旧的空搜索回执不计错；测试和格式检查单列，普通退出 1 仍计错', () => {
+    const messages = [
+      ...commandRows(
+        'a',
+        'rg foo',
+        '(no output)\n\nCommand exited with code 1\nNext: Read the error output and fix the cause before running again.'
+      ),
+      ...commandRows('b', 'pnpm exec vitest run a', 'Test Files  1 failed | 2 passed'),
+      ...commandRows(
+        'c',
+        'pnpm lint',
+        'Checked 3 files in 30ms. No fixes applied.\nFound 1 error.'
+      ),
+      ...commandRows('d', 'node x.js', 'Tests  1 failed'),
+      ...commandRows('e', 'pnpm test', 'Cannot find module'),
+    ];
+    expect(logs(messages)[0]).toMatchObject({ failed: 2, checkFailures: 2 });
+    expect(
+      buildTimeline(messages, false)
+        .filter((r) => r.kind === 'tool')
+        .map((r) => r.state)
+    ).toEqual(Array(5).fill('error'));
+  });
+
+  it('仅同轮、同一条命令、明确通过的前台复查能解除告警，保留原始记录', () => {
+    const red = commandRows('a', 'pnpm test a', 'Tests  1 failed');
+    const green = commandRows('b', 'pnpm test a', 'Tests  1 passed', true);
+    expect(logs([...red, ...green])[0]).toMatchObject({ failed: 0, rechecked: true });
+    for (const other of [
+      commandRows('b', 'pnpm test b', 'Tests  1 passed', true),
+      commandRows('b', 'pnpm test a', 'Tests  1 passed', true, true),
+      commandRows('b', 'pnpm test a', '(no output)', true),
+      commandRows('b', 'pnpm test a', 'Checked 2 files in 9ms. No fixes applied.', true),
+      [user('next'), ...green],
+    ]) {
+      expect(logs([...red, ...other])[0]).toMatchObject({ failed: 0, checkFailures: 1 });
+    }
+    expect(
+      logs([...red, ...green, ...commandRows('c', 'pnpm test a', 'Tests  1 failed')])[0]
+    ).toMatchObject({ failed: 0, checkFailures: 1 });
+  });
+
+  it('同一脚本先后报告多类问题，复查一种不能清除另一种', () => {
+    const messages = [
+      ...commandRows('a', 'pnpm test', 'Tests  1 failed'),
+      ...commandRows(
+        'b',
+        'pnpm test',
+        'Checked 4 files in 2ms. No fixes applied.\nFound 2 errors.'
+      ),
+      ...commandRows('c', 'pnpm test', 'Checked 4 files in 3ms. No fixes applied.', true),
+    ];
+    expect(logs(messages)[0]).toMatchObject({ failed: 0, checkFailures: 1 });
+  });
+
+  it('兼容历史工具多段正文拼接，颜色不影响检查结果，同时发出的同名命令不算复查', () => {
+    const [search, result] = commandRows('search', 'grep foo a', '');
+    result.content = [
+      { type: 'text', text: '(no output)\n\nCommand exited with code 1' },
+      { type: 'text', text: 'Next: Read the error output and fix the cause before running again.' },
+    ];
+    const [a, red] = commandRows('a', 'pnpm test', 'Tests  \x1b[38:2::120:80:40m1 failed\x1b[0m');
+    const [b, green] = commandRows('b', 'pnpm test', 'Tests  1 passed', true);
+    expect(
+      logs([
+        search,
+        result,
+        { role: 'assistant', content: [...a.content, ...b.content] },
+        red,
+        green,
+      ])[0]
+    ).toMatchObject({ failed: 0, checkFailures: 1 });
+  });
+
   it('最后一行正文是最终答案；之前的思考、工具与中间叙述全部收进一个组头', () => {
     const items = [
       turnUser('u'),

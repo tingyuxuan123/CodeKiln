@@ -257,6 +257,11 @@ function splitShellSegments(command: string): string[] | null {
   return segments;
 }
 
+/** 仅用于解释命令结果，不用于授权。拒绝管道、重定向、变量和命令替换。 */
+export function isSimpleShellCommand(command: string): boolean {
+  return !/[<>$`\r\n]/.test(command) && splitShellSegments(command)?.length === 1;
+}
+
 export function firstProgram(segment: string): string {
   const head = splitEnvPrefix(segment).tokens[0] ?? '';
   return head.slice(head.lastIndexOf('/') + 1);

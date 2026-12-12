@@ -307,6 +307,45 @@ describe('Shell 调度贯穿 SDK 包装', () => {
 });
 
 describe('withBackground promptSnippet 跟随工具名', () => {
+  it.each([
+    ['rg -n "a|b" src', 1, '(no output)', true],
+    ['git grep missing', 1, '', true],
+    ['grep -r missing src', 1, '', true],
+    ['rg foo | head', 1, '', false],
+    ['rg foo && pnpm test', 1, '', false],
+    ['rg foo 2>/dev/null', 1, '', false],
+    ['rg "$(echo foo)"', 1, '', false],
+    ['rg foo', 1, 'Permission denied', false],
+    ['rg foo', 2, '', false],
+    ['pnpm test', 1, 'Tests  1 failed', false],
+  ] as const)('只把明确的空搜索视为有效结果：%s (%s, %s)', async (command, code, output, empty) => {
+    const { manager } = makeManager();
+    const execute = vi.fn(async () => ({
+      isError: true,
+      content: [{ type: 'text', text: `${output}\n\nCommand exited with code ${code}` }],
+      details: { custom: 'kept' },
+    }));
+    const tool = withBackground(
+      {
+        name: 'bash',
+        parameters: { type: 'object', properties: {} },
+        execute,
+      } as unknown as ToolDefinition,
+      manager,
+      's1',
+      '/tmp'
+    );
+    const result = await tool.execute('id', { command }, undefined, undefined, undefined as never);
+    expect(execute).toHaveBeenCalledTimes(1);
+    expect(result.isError).toBe(!empty);
+    expect(result.details).toMatchObject({ custom: 'kept' });
+    if (empty) {
+      expect(result.details).not.toHaveProperty('shellFailure');
+      expect(JSON.stringify(result.content)).toContain('No matches');
+      expect(JSON.stringify(result.content)).not.toContain('fix the cause');
+    } else expect(result.details).toMatchObject({ shellFailure: { exitCode: code } });
+  });
+
   it.each([0, 1, 126, 127])(
     '分类只在失败结果触发，成功中的示例错误不改变状态（exit %s）',
     async (exitCode) => {

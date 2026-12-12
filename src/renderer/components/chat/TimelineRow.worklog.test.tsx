@@ -147,4 +147,37 @@ describe('回合工作日志头', () => {
   it('过程里有失败调用时，收起态也显示失败数', () => {
     expect(render(worklog({ failed: 1 }))).toContain('1 calls failed');
   });
+
+  it('检查单独提示，复查通过不掩盖真正失败', () => {
+    const pending = render(worklog({ checkFailures: 2 }));
+    expect(pending).toContain('2 checks failed');
+    expect(pending).not.toContain('calls failed');
+    const done = render(worklog({ failed: 1, rechecked: true }));
+    expect(done).toContain('1 calls failed');
+    expect(done).not.toContain('checks failed');
+    expect(render(worklog({ rechecked: true }))).toContain('Recheck passed');
+  });
+
+  it('检查的单行和普通工具组也不显示工具失败', () => {
+    const check: Extract<TimelineItem, { kind: 'tool' }> = {
+      kind: 'tool',
+      key: 't1',
+      name: 'bash',
+      summary: 'pnpm test',
+      output: 'Tests  1 failed',
+      state: 'error',
+      shellFailure: { kind: 'exit_nonzero', exitCode: 1 },
+      edits: null,
+      writeContent: null,
+      todos: null,
+      durationMs: 4,
+      agentMeta: null,
+    };
+    const row = render(check);
+    expect(row).toContain('Check failed');
+    expect(row).not.toContain('Command failed');
+    const group = render(worklog({}, { worklog: undefined, children: [check] }));
+    expect(group).toContain('1 check failed');
+    expect(group).not.toContain('bg-destructive');
+  });
 });

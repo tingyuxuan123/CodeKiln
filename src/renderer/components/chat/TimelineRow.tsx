@@ -99,8 +99,10 @@ import {
   shouldAutoExpandAppliedFileChanges,
   shouldShowToolOutputAfterFileChanges,
   summarizeSandboxCalls,
+  summarizeToolOutcomes,
   type TimelineItem,
   thinkingRowExpanded,
+  toolObservation,
 } from '@/stores/sessions/timeline';
 import { sameTurnWaterfall } from '@/stores/sessions/turnWaterfall';
 import { useSettingsStore } from '@/stores/settings';
@@ -284,6 +286,9 @@ function itemEqual(prev: TimelineRowProps, next: TimelineRowProps): boolean {
         a.worklog?.startedAt === b.worklog?.startedAt &&
         a.worklog?.thinking === b.worklog?.thinking &&
         a.worklog?.failed === b.worklog?.failed &&
+        a.worklog?.checkFailures === b.worklog?.checkFailures &&
+        a.worklog?.rechecked === b.worklog?.rechecked &&
+        (!!a.worklog || !!a.browser || sameGroupOutcomes(a.children, b.children)) &&
         a.explore?.goal === b.explore?.goal &&
         a.explore?.report === b.explore?.report &&
         a.explore?.steps === b.explore?.steps
@@ -1933,6 +1938,44 @@ function CompactionRow({
   );
 }
 
+function sameGroupOutcomes(a: TimelineItem[], b: TimelineItem[]) {
+  if (a === b) return true;
+  // 流式刷新只比较分类输入，避免在 memo 比较器内反复解析终端报告。
+  return (
+    a.length === b.length &&
+    a.every((row, i) => {
+      const next = b[i];
+      if (row === next || (row.kind !== 'tool' && next.kind !== 'tool')) return true;
+      return (
+        row.kind === 'tool' &&
+        next.kind === 'tool' &&
+        row.key === next.key &&
+        row.state === next.state &&
+        row.name === next.name &&
+        row.output === next.output &&
+        (row.command ?? row.summary) === (next.command ?? next.summary) &&
+        row.backgroundTaskId === next.backgroundTaskId &&
+        row.shellFailure?.kind === next.shellFailure?.kind &&
+        row.shellFailure?.exitCode === next.shellFailure?.exitCode
+      );
+    })
+  );
+}
+
+function CheckStatus({ count = 0, rechecked }: { count?: number; rechecked?: boolean }) {
+  const { t } = useI18n();
+  if (!count && !rechecked) return null;
+  return (
+    <span className="shrink-0 whitespace-nowrap text-[calc(11rem/14)] font-medium text-muted-foreground tabular-nums">
+      {count === 0
+        ? t('Recheck passed')
+        : count === 1
+          ? t('1 check failed')
+          : t('{{count}} checks failed', { count })}
+    </span>
+  );
+}
+
 /** 回合工作日志头文案：时长未知时不编造 0 秒 */
 function worklogLabel(
   worklog: NonNullable<Extract<TimelineItem, { kind: 'tool-group' }>['worklog']>,
@@ -2088,6 +2131,7 @@ function WorklogHead({
 }) {
   const { t } = useI18n();
   const hasTally = hasStepTally(item.stats);
+  const hasOutcome = !!(worklog.failed || worklog.checkFailures || worklog.rechecked);
   const fallbackDetail: string[] = [];
   if (!hasTally) {
     if (worklog.thinking > 0)
@@ -2118,7 +2162,10 @@ function WorklogHead({
     <div
       data-worklog-head=""
       data-worklog-status={worklog.status}
-      className="flex w-full items-center gap-[8px] text-[calc(12rem/14)] text-muted-foreground"
+      className={cn(
+        'flex w-full items-center gap-2 text-[calc(12rem/14)] text-muted-foreground',
+        hasOutcome && '@max-[28rem]:flex-wrap'
+      )}
     >
       {worklog.status === 'running' ? (
         <span
@@ -2154,30 +2201,32 @@ function WorklogHead({
           {label}
         </button>
       )}
-      {!item.expanded &&
-        (hasTally ? (
-          <>
-            <span aria-hidden="true" className="shrink-0 text-muted-foreground/40">
-              ·
-            </span>
-            <span className="min-w-0 truncate text-muted-foreground/80">
+      {!item.expanded && (hasTally || fallbackDetail.length > 0) && (
+        <span className={hasOutcome ? 'hidden @min-[28rem]:contents' : 'contents'}>
+          <span aria-hidden="true" className="shrink-0 text-muted-foreground/40">
+            ·
+          </span>
+          <span className="min-w-0 truncate text-muted-foreground/80">
+            {hasTally ? (
               <StepTallyInline stats={item.stats} t={t} subtle />
-            </span>
-          </>
-        ) : fallbackDetail.length > 0 ? (
-          <>
-            <span aria-hidden="true" className="shrink-0 text-muted-foreground/40">
-              ·
-            </span>
-            <span className="min-w-0 truncate text-muted-foreground/75">
-              {fallbackDetail.join(' · ')}
-            </span>
-          </>
-        ) : null)}
+            ) : (
+              fallbackDetail.join(' · ')
+            )}
+          </span>
+        </span>
+      )}
       <span aria-hidden="true" className="hidden h-px flex-1 bg-border/50 @min-[28rem]:block" />
-      {worklog.failed > 0 && (
-        <span className="ml-auto shrink-0 rounded-full bg-destructive/12 px-2 py-0.5 text-[calc(11rem/14)] font-medium text-destructive">
-          {t('{{count}} calls failed', { count: worklog.failed })}
+      {hasOutcome && (
+        <span className="ml-auto inline-flex flex-wrap items-center justify-end gap-2">
+          <CheckStatus
+            count={worklog.checkFailures}
+            rechecked={worklog.failed === 0 && worklog.rechecked}
+          />
+          {worklog.failed > 0 && (
+            <span className="shrink-0 rounded-full bg-destructive/12 px-2 py-0.5 text-[calc(11rem/14)] font-medium text-destructive">
+              {t('{{count}} calls failed', { count: worklog.failed })}
+            </span>
+          )}
         </span>
       )}
     </div>
@@ -2207,13 +2256,12 @@ function ToolGroupRow({
   if (item.stats.fetches && item.stats.fetches > 0)
     parts.push(t('Fetched {{count}} pages', { count: item.stats.fetches }));
   if (item.stats.others > 0) parts.push(t('{{count}} other calls', { count: item.stats.others }));
-  // 组内失败数：折叠时也要能看见，否则失败被埋在展开体里；read 未找到是探路常态，单独弱化计数
-  const notFoundCount = item.children.filter(
-    (child) => child.kind === 'tool' && isMissingFileRead(child)
-  ).length;
-  const failedCount =
-    item.children.filter((child) => child.kind === 'tool' && child.state === 'error').length -
-    notFoundCount;
+  const {
+    failed: failedCount,
+    notFound: notFoundCount,
+    checkFailures,
+    rechecked,
+  } = summarizeToolOutcomes(item.children);
   const explore = item.explore;
   const running = item.exploring;
   const unifiedCompact = compact && !explore && !item.terminal;
@@ -2245,8 +2293,9 @@ function ToolGroupRow({
         summary={summaryNode}
         animate={false}
         status={
-          failedCount > 0 || notFoundCount > 0 ? (
+          failedCount > 0 || notFoundCount > 0 || checkFailures > 0 || rechecked ? (
             <span className="inline-flex shrink-0 items-center gap-1.5">
+              <CheckStatus count={checkFailures} rechecked={failedCount === 0 && rechecked} />
               {failedCount > 0 && (
                 <span className="shrink-0 whitespace-nowrap rounded-full bg-destructive/10 px-1.5 py-px text-[calc(11rem/14)] font-medium text-destructive tabular-nums">
                   {t('{{count}} failed', { count: failedCount })}
@@ -2744,7 +2793,8 @@ function ToolRow({ item }: { item: Extract<TimelineItem, { kind: 'tool' }> }) {
   const busy = item.state === 'running' || item.state === 'reviewing';
   // read 未找到：弱化为「路径 · 文件不存在」，不当失败标红
   const missingFile = isMissingFileRead(item);
-  const failed = item.state === 'error' && !missingFile;
+  const observation = toolObservation(item);
+  const failed = item.state === 'error' && !missingFile && !observation;
   const delta = toolLineDelta(item);
   const status = (
     <>
@@ -2758,13 +2808,19 @@ function ToolRow({ item }: { item: Extract<TimelineItem, { kind: 'tool' }> }) {
           {t('Moved to background')}
         </span>
       )}
-      {item.shellFailure && (
-        <span
-          className="shrink-0 whitespace-nowrap"
-          title={t(SHELL_FAILURE_DISPLAY[item.shellFailure.kind].next)}
-        >
-          {t(SHELL_FAILURE_DISPLAY[item.shellFailure.kind].label)}
+      {observation ? (
+        <span className="shrink-0 whitespace-nowrap text-muted-foreground">
+          {observation === 'no-match' ? t('No matches') : t('Check failed')}
         </span>
+      ) : (
+        item.shellFailure && (
+          <span
+            className="shrink-0 whitespace-nowrap"
+            title={t(SHELL_FAILURE_DISPLAY[item.shellFailure.kind].next)}
+          >
+            {t(SHELL_FAILURE_DISPLAY[item.shellFailure.kind].label)}
+          </span>
+        )
       )}
       {item.state === 'reviewing' && (
         <span
@@ -2941,7 +2997,7 @@ function ToolRow({ item }: { item: Extract<TimelineItem, { kind: 'tool' }> }) {
                 <TerminalOutput
                   command={item.command ?? item.summary}
                   output={item.output ?? ''}
-                  failure={item.shellFailure}
+                  failure={observation ? undefined : item.shellFailure}
                 />
               ) : item.name === 'read' && hasImage && item.imagePath ? (
                 <ReadImagePreview
