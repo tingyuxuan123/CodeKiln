@@ -31,8 +31,8 @@ const sidebar = '#0e0e10';
 const surface = '#212124';
 const text = '#e6e6e7';
 
-describe('Kettu dark palette', () => {
-  it('uses the Kettu dark desk, sheets, text and hairlines', () => {
+describe('Kiln dark palette', () => {
+  it('uses the Kiln dark desk, sheets, text and hairlines', () => {
     const expected = {
       '--background': app,
       '--foreground': text,
@@ -59,7 +59,7 @@ describe('Kettu dark palette', () => {
     }
   });
 
-  it('uses the Kettu dark status colours and its raised-sheet shadow', () => {
+  it('uses the Kiln dark status colours and its raised-sheet shadow', () => {
     expect(dark).toMatchObject({
       '--destructive': '#ea8a7d',
       '--destructive-foreground': '#121213',
@@ -86,7 +86,7 @@ describe('Kettu dark palette', () => {
   });
 
   it('keeps desktop dark overrides separate from light and custom accent presets', () => {
-    expect(declarations(desktop, ':root')['--background']).toBe('rgb(245 248 250)');
+    expect(declarations(desktop, ':root')['--background']).toBe('#ffffff');
     expect(declarations(shared, "html.dark[data-accent='teal']")['--brand']).toBe(
       'rgb(69 190 186)'
     );
@@ -116,7 +116,7 @@ describe('Kettu dark palette', () => {
     const track = declarations(desktop, `${sidebar} [data-slot='tabs-list']`);
     const indicator = declarations(desktop, `${sidebar} [data-slot='tab-indicator']`);
     const active = declarations(desktop, `${sidebar} [data-slot='tabs-trigger'][data-active]`);
-    // All default tabs now use selection tokens; the Cloud Light exception is kept separately.
+    // All default tabs now use selection tokens.
     expect(track).toEqual({});
     expect(indicator).toEqual({});
     expect(active).toEqual({});

@@ -259,7 +259,12 @@ const STATIC_CATALOG: SettingsSearchEntry[] = [
       'Move conversations that have been idle this long into Archived. Does not delete them.',
   },
   { id: 'shortcuts.root', category: 'shortcuts', title: 'Shortcuts' },
-  { id: 'appearance.theme', category: 'appearance', title: 'Theme mode' },
+  {
+    id: 'appearance.theme',
+    category: 'appearance',
+    title: 'Appearance mode',
+    description: 'Choose a light or dark theme, or follow the system',
+  },
   { id: 'appearance.workspaceLayout', category: 'appearance', title: 'Workspace layout' },
   {
     id: 'appearance.chatTypography',

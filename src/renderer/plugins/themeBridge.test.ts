@@ -6,7 +6,7 @@ afterEach(() => {
   document.documentElement.removeAttribute('style');
   document.documentElement.removeAttribute('class');
   delete document.documentElement.dataset.accent;
-  delete document.documentElement.dataset.lightPalette;
+  delete document.documentElement.dataset.builtinTheme;
   vi.restoreAllMocks();
 });
 

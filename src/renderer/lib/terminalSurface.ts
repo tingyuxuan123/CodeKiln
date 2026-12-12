@@ -6,8 +6,7 @@ import { isColorParsable, isDarkColor, type XtermTheme } from './ghosttyTheme';
  * 色差明显的矩形。聊天流的命令输出保留终端前景，只在明暗匹配时用应用面板色铺底。
  *
  * 明暗不一致（浅色界面配深色终端配色）时保持终端配色底色：文字与 16 色都来自终端配色，
- * 换成浅色底会直接掉对比度。`theme === 'sync-terminal'` 时应用配色本来就等于终端配色，
- * 传入的面板色与终端底色相同，结果一致。
+ * 换成浅色底会直接掉对比度。
  */
 export function matchTerminalBackground(terminalBg: string, panelBg?: string | null): string {
   if (!panelBg || !isColorParsable(panelBg) || !isColorParsable(terminalBg)) return terminalBg;
@@ -25,14 +24,9 @@ export function readAppPanelColor(): string | undefined {
 /** 应用提供交互终端的表面与默认文字，终端预设仍提供 ANSI 调色板。 */
 export function resolveInteractiveTerminalAppearance(
   preset: XtermTheme,
-  { background, foreground }: { background?: string; foreground?: string },
-  syncTerminal = false
+  { background, foreground }: { background?: string; foreground?: string }
 ) {
-  if (
-    !background ||
-    !foreground ||
-    (syncTerminal && background === preset.background && foreground === preset.foreground)
-  ) {
+  if (!background || !foreground) {
     return { theme: preset, minimumContrastRatio: 1 };
   }
 

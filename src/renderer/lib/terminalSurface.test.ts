@@ -43,21 +43,13 @@ describe('resolveInteractiveTerminalAppearance', () => {
     }
   );
 
-  it('preserves the whole preset when the application is following its terminal colors', () => {
-    const { background, foreground } = defaultDarkTheme;
-    expect(
-      resolveInteractiveTerminalAppearance(defaultDarkTheme, { background, foreground }, true)
-    ).toEqual({ theme: defaultDarkTheme, minimumContrastRatio: 1 });
-  });
-
-  it('follows the visible plugin palette if it overrides the synced application colors', () => {
+  it('follows the visible plugin palette', () => {
     const background = 'oklch(0.97 0.01 185)';
     const foreground = '#123535';
-    const appearance = resolveInteractiveTerminalAppearance(
-      defaultDarkTheme,
-      { background, foreground },
-      true
-    );
+    const appearance = resolveInteractiveTerminalAppearance(defaultDarkTheme, {
+      background,
+      foreground,
+    });
     expect(appearance.theme).toMatchObject({ background, foreground, cursor: foreground });
   });
 

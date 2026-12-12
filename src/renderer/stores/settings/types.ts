@@ -63,7 +63,7 @@ export type DefaultModelRevalidation =
       notice: DefaultModelNotice;
     };
 
-export type Theme = 'light' | 'dark' | 'system' | 'sync-terminal';
+export type Theme = 'light' | 'dark' | 'system';
 
 export { ACCENT_COLORS, type AccentColor } from '@shared/accentColor';
 
@@ -89,11 +89,10 @@ export type BackgroundSizeMode = 'cover' | 'contain' | 'repeat' | 'center';
 export interface SettingsState {
   // UI
   theme: Theme;
-  /** Explicit plugin palette; empty preserves the local CodeKiln light palettes. */
+  /** Explicit plugin palette; empty uses Kiln. */
   pluginTheme: string;
   /** Device-local; expanded permissions still require explicit approval. */
   pluginAutoUpdate: boolean;
-  lightPalette: import('@shared/lightPalette').LightPalette;
   /** 界面强调色；写入 `html[data-accent]`，缺省 violet */
   accentColor: import('@shared/accentColor').AccentColor;
   /** 聊天正文/标题/表格/块代码/行内代码的完整排版偏好；不影响文件预览与shell。 */
@@ -343,7 +342,6 @@ export interface SettingsState {
   setWorkspaceLayout: (layout: WorkspaceLayout) => void;
   setPluginTheme: (theme: string) => void;
   setPluginAutoUpdate: (enabled: boolean) => void;
-  setLightPalette: (palette: import('@shared/lightPalette').LightPalette) => void;
   setAccentColor: (accent: import('@shared/accentColor').AccentColor) => void;
   setChatTypography: (typography: import('@shared/chatTypography').ChatTypography) => void;
   setLanguage: (language: Locale) => void;

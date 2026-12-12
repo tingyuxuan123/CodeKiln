@@ -7,7 +7,6 @@ import { describe, expect, it, vi } from 'vitest';
 
 const state = vi.hoisted(() => ({
   theme: 'light',
-  lightPalette: 'mint-light',
   accentColor: 'ocean',
   pluginTheme: '',
   terminalTheme: 'Dracula',
@@ -30,18 +29,26 @@ vi.mock('./ChatTypographySettings', () => ({ ChatTypographySettings: () => null 
 
 import { AppearanceSettings } from './AppearanceSettings';
 
-describe('light palette accent selection', () => {
-  it.each(['kettu-light', 'ocean', 'mint-light', 'cloud-light'])(
-    '%s keeps every accent choice interactive',
-    (palette) => {
-      state.lightPalette = palette;
+describe('Kiln appearance settings', () => {
+  it.each(['light', 'dark', 'system'])(
+    'shows only three modes, selects %s and keeps accents enabled',
+    (mode) => {
+      state.theme = mode;
       const doc = parseHTML(renderToStaticMarkup(createElement(AppearanceSettings))).document;
+      const modes = [
+        ...doc.querySelectorAll('[role="group"][aria-label="Appearance mode"] button'),
+      ];
+      expect(modes.map((button) => button.textContent)).toEqual(['Light', 'Dark', 'Follow system']);
+      expect(modes.map((button) => button.getAttribute('aria-pressed'))).toEqual(
+        ['light', 'dark', 'system'].map((value) => String(value === mode))
+      );
+      expect(doc.querySelector('[data-theme-card]')).toBeNull();
       for (const label of ['Fox', 'Ocean', 'Indigo', 'Violet', 'Teal', 'Amber', 'Graphite']) {
-        const button = doc.querySelector(`button[aria-label="${label}"]`);
-        expect(button, label).not.toBeNull();
-        expect(button?.hasAttribute('disabled'), `${palette}/${label}`).toBe(false);
+        expect(
+          doc.querySelector(`button[aria-label="${label}"]`)?.hasAttribute('disabled'),
+          label
+        ).toBe(false);
       }
-      expect(doc.body.textContent).not.toContain('uses its own');
     }
   );
 });

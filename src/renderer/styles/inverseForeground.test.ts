@@ -1,8 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { compile } from 'tailwindcss';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { buttonVariants } from '@/components/ui/button';
-import { applyTerminalThemeToApp } from '@/lib/ghosttyTheme';
 
 const shared = readFileSync(new URL('./shared.css', import.meta.url), 'utf8');
 const desktop = readFileSync(new URL('./globals.css', import.meta.url), 'utf8');
@@ -74,26 +73,6 @@ async function utility(classes: string, property: string, css = desktop): Promis
   return declarations(rule.body)[property];
 }
 
-function terminalVariables(name: string): Record<string, string> {
-  const tokens: Record<string, string> = {};
-  vi.stubGlobal('document', {
-    documentElement: {
-      classList: { toggle: () => undefined },
-      style: {
-        setProperty: (key: string, value: string) => {
-          tokens[key] = value;
-        },
-      },
-    },
-  });
-  try {
-    applyTerminalThemeToApp(name);
-    return tokens;
-  } finally {
-    vi.unstubAllGlobals();
-  }
-}
-
 function luminance(color: string): number {
   let rgb: number[];
   if (color.startsWith('#')) {
@@ -138,8 +117,6 @@ describe('opaque inverse control foreground', () => {
           desktop,
           { ...variables(desktop, ':root'), ...variables(desktop, '.dark') },
         ],
-        ['sync-terminal dark', desktop, terminalVariables('Dracula')],
-        ['sync-terminal light', desktop, terminalVariables('GitHub Light Default')],
       ] as const) {
         const foreground = await utility(classes, 'color', css);
         const background = await utility(classes, 'background-color', css);

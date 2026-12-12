@@ -85,7 +85,7 @@ await rpc.send('Page.reload');
 await ready(previousTimeOrigin);
 const original = await evaluate(`(()=>{
   const s=window.__stores.settings.getState();
-  return Object.fromEntries(['theme','accentColor','lightPalette','terminalTheme',
+  return Object.fromEntries(['theme','accentColor','terminalTheme',
     'designEnabled','backgroundImageEnabled','backgroundImagePath','backgroundOpacity'].map(k=>[k,s[k]]));
 })()`);
 const temp = mkdtempSync(path.join(tmpdir(), 'enso-theme-selection-'));
@@ -126,8 +126,8 @@ try {
     ['dark', null, true],
     ['light', null, false],
     ['system', null, null],
-    ['sync-terminal', 'Dracula', true],
-    ['sync-terminal', 'GitHub Light Default', false],
+    ['light', 'Dracula', false],
+    ['dark', 'GitHub Light Default', true],
   ]) {
     for (const osTheme of ['light', 'dark']) {
       await rpc.send('Emulation.setEmulatedMedia', {
@@ -271,14 +271,15 @@ try {
     amber: 'rgb(180, 116, 12)',
     graphite: 'rgb(60, 66, 80)',
   };
-  for (const palette of ['ocean', 'mint-light', 'cloud-light']) {
+  {
+    const palette = 'kiln-light';
     await evaluate(
-      `(()=>{const s=window.__stores.settings.getState();s.setBackgroundImageEnabled(false);s.setTheme('light');s.setLightPalette(${JSON.stringify(palette)});})()`
+      `(()=>{const s=window.__stores.settings.getState();s.setBackgroundImageEnabled(false);s.setTheme('light');})()`
     );
     await waitUntil(
       () =>
         evaluate(
-          `(document.documentElement.dataset.lightPalette||'ocean')===${JSON.stringify(palette)} && !document.documentElement.classList.contains('dark')`,
+          `document.documentElement.dataset.builtinTheme===${JSON.stringify(palette)} && !document.documentElement.classList.contains('dark')`,
           settingsRpc
         ),
       { timeout: 10000 }
@@ -302,8 +303,7 @@ try {
       );
       assert.equal(data.enabled, true, `${palette}/${accent}: interactive`);
       assert.equal(data.selected, 'true', `${palette}/${accent}: selected`);
-      // Code / Bot 分段不再用强调色。图标轨的 brand 图标在 cloud-light 被方案改成
-      // foreground，不能用来验证强调色，这里直接在主窗口渲染一个 `text-brand`
+      // 在主窗口渲染一个 `text-brand`
       // 工具类节点：它验证的是编译后的 brand 工具类跟随设置窗口写入的强调色。
       const brandProbe =
         "(()=>{const p=document.createElement('span');p.className='text-brand';document.body.append(p);const v=getComputedStyle(p).color;p.remove();return v})()";
@@ -324,7 +324,7 @@ try {
     await waitUntil(
       () =>
         evaluate(
-          `window.__stores.settings.getState().accentColor==='graphite' && window.__stores.settings.getState().lightPalette===${JSON.stringify(palette)}`
+          `window.__stores.settings.getState().accentColor==='graphite' && document.documentElement.dataset.builtinTheme===${JSON.stringify(palette)}`
         ),
       { timeout: 10000 }
     );
@@ -359,7 +359,7 @@ try {
   await evaluate(`(()=>{
     window.__themeSelectionFixture?.dispose();
     const s=window.__stores.settings.getState(), o=${JSON.stringify(original)};
-    for(const key of ['backgroundImageEnabled','backgroundImagePath','backgroundOpacity','terminalTheme','lightPalette','accentColor','designEnabled','theme']) {
+    for(const key of ['backgroundImageEnabled','backgroundImagePath','backgroundOpacity','terminalTheme','accentColor','designEnabled','theme']) {
       const setter='set'+key[0].toUpperCase()+key.slice(1);s[setter](o[key]);
     }
   })()`).catch((error) => {

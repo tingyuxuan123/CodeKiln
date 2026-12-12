@@ -2,9 +2,9 @@ import { readFileSync } from 'node:fs';
 import postcss from 'postcss';
 import { describe, expect, it } from 'vitest';
 
-const css = readFileSync(new URL('./kettuLight.css', import.meta.url), 'utf8');
+const css = readFileSync(new URL('./kilnLight.css', import.meta.url), 'utf8');
 const root = postcss.parse(css);
-const scope = "html[data-light-palette='kettu-light']";
+const scope = "html[data-builtin-theme='kiln-light']";
 
 function declarations(selector: string): Record<string, string> {
   const result: Record<string, string> = {};
@@ -17,17 +17,24 @@ function declarations(selector: string): Record<string, string> {
 }
 
 const tokens = declarations(scope);
+postcss
+  .parse(readFileSync(new URL('./globals.css', import.meta.url), 'utf8'))
+  .walkRules(':root', (rule) => {
+    rule.walkDecls((decl) => {
+      tokens[decl.prop] ??= decl.value;
+    });
+  });
 
 function resolve(value: string): string {
   return value.replace(/var\((--[\w-]+)\)/g, (_, name: string) => {
     const token = tokens[name] ?? tokens[name.replace('--color-', '--')];
-    if (!token) throw new Error(`Missing kettu token: ${name}`);
+    if (!token) throw new Error(`Missing kiln token: ${name}`);
     return resolve(token);
   });
 }
 
-describe('Kettu 浅色（默认方案）', () => {
-  it('uses the Kettu light desk, sheets and hairlines', () => {
+describe('Kiln 浅色（默认方案）', () => {
+  it('uses the Kiln light desk, sheets and hairlines', () => {
     // 本地期望值：回归测试不读 Kettu 检出目录。
     expect(tokens).toMatchObject({
       '--shell': '#f8f8f8',
@@ -80,7 +87,7 @@ describe('Kettu 浅色（默认方案）', () => {
     });
   });
 
-  it('keeps the tight Kettu radius scale and its two-layer shadows', () => {
+  it('keeps the tight Kiln radius scale and its two-layer shadows', () => {
     expect(tokens['--radius']).toBe('5px');
     expect(tokens['--radius-xl']).toBe('8px');
     expect(tokens['--radius-2xl']).toBe('10px');
@@ -90,7 +97,7 @@ describe('Kettu 浅色（默认方案）', () => {
     );
   });
 
-  it('scopes every override to the opt-in palette and preserves wallpaper navigation', () => {
+  it('scopes every override to the light palette and preserves wallpaper navigation', () => {
     root.walkRules((rule) => {
       expect(rule.selector.startsWith(scope), rule.selector).toBe(true);
       if (rule.nodes.some((node) => node.type === 'decl' && node.prop === '--color-nav')) {

@@ -45,91 +45,40 @@ beforeAll(async () => {
   settings = await import('./index');
 });
 
-describe('desktop light palette', () => {
-  it('新安装默认使用 Kettu 浅色，不依赖系统外观', () => {
+describe('Kiln desktop appearance', () => {
+  it('defaults to Kiln Light and follows the OS only in system mode', () => {
     const store = settings.useSettingsStore.getState();
+    const notify = mediaChange.mock.calls.find(([event]) => event === 'change')?.[1];
     expect(store.theme).toBe('light');
-    expect(store.lightPalette).toBe('kettu-light');
-    expect(documentElement.dataset.lightPalette).toBe('kettu-light');
-    const notifySystemChange = mediaChange.mock.calls.find(([event]) => event === 'change')?.[1];
-    expect(notifySystemChange).toBeTypeOf('function');
+    expect(documentElement.dataset.builtinTheme).toBe('kiln-light');
     systemDark = true;
-    notifySystemChange?.();
-    expect(documentElement.dataset.lightPalette).toBe('kettu-light');
-    expect(documentElement.classList.contains('dark')).toBe(false);
-    systemDark = false;
-  });
-
-  it('restores the selected palette only for non-terminal light appearance', () => {
-    const store = settings.useSettingsStore.getState();
-    store.setTheme('light');
-    store.setLightPalette('mint-light');
-    expect(documentElement.dataset.lightPalette).toBe('mint-light');
-    store.setTheme('dark');
-    expect(documentElement.dataset.lightPalette).toBeUndefined();
-    expect(settings.useSettingsStore.getState().lightPalette).toBe('mint-light');
-    store.setTerminalTheme('GitHub Light Default');
-    store.setTheme('sync-terminal');
-    expect(documentElement.dataset.lightPalette).toBeUndefined();
+    notify();
+    expect(documentElement.dataset.builtinTheme).toBe('kiln-light');
     store.setTheme('system');
-    expect(documentElement.dataset.lightPalette).toBe('mint-light');
-    const notifySystemChange = mediaChange.mock.calls.find(([event]) => event === 'change')?.[1];
-    expect(notifySystemChange).toBeTypeOf('function');
-    systemDark = true;
-    notifySystemChange?.();
-    expect(documentElement.dataset.lightPalette).toBeUndefined();
+    expect(documentElement.dataset.builtinTheme).toBe('kiln-dark');
+    expect(rootClasses.has('dark')).toBe(true);
     systemDark = false;
-    notifySystemChange?.();
-    expect(documentElement.dataset.lightPalette).toBe('mint-light');
-    store.setLightPalette('ocean');
-    expect(documentElement.dataset.lightPalette).toBeUndefined();
-  });
-
-  it('applies Cloud Light with the same light-only rule', () => {
-    const store = settings.useSettingsStore.getState();
-    store.setTheme('light');
-    store.setLightPalette('cloud-light');
-    expect(settings.useSettingsStore.getState().lightPalette).toBe('cloud-light');
-    expect(documentElement.dataset.lightPalette).toBe('cloud-light');
+    notify();
+    expect(documentElement.dataset.builtinTheme).toBe('kiln-light');
+    expect(rootClasses.has('dark')).toBe(false);
     store.setTheme('dark');
-    expect(documentElement.dataset.lightPalette).toBeUndefined();
-    store.setTheme('light');
-    expect(documentElement.dataset.lightPalette).toBe('cloud-light');
-    store.setLightPalette('ocean');
-    expect(documentElement.dataset.lightPalette).toBeUndefined();
+    store.setTerminalTheme('GitHub Light Default');
+    expect(documentElement.dataset.builtinTheme).toBe('kiln-dark');
+    expect(rootClasses.has('dark')).toBe(true);
   });
 
-  it('保留已保存的配色，缺失或非法浅色方案回退 Kettu 浅色', async () => {
-    const store = settings.useSettingsStore;
-    for (const [saved, expected] of [
-      [{ lightPalette: 'kettu-light' }, 'kettu-light'],
-      [{ lightPalette: 'mint-light' }, 'mint-light'],
-      [{ lightPalette: { palette: 'mint-light' } }, 'kettu-light'],
-      [{ lightPalette: 'cloud-light' }, 'cloud-light'],
-      [{ lightPalette: 'cloud' }, 'kettu-light'],
-      [{ lightPalette: 'ocean' }, 'ocean'],
-      [{}, 'kettu-light'],
-    ] as const) {
+  it.each(['kettu-light', 'mint-light', 'cloud-light', 'ocean'])(
+    'retires %s on hydration',
+    async (lightPalette) => {
+      const store = settings.useSettingsStore;
       settingsRead.mockResolvedValueOnce({
-        'enso-settings': { version: 18, state: { theme: 'light', ...saved } },
+        'enso-settings': { version: 24, state: { theme: 'light', lightPalette } },
       });
       await store.persist.rehydrate();
-      expect(store.getState().lightPalette).toBe(expected);
-      expect(documentElement.dataset.lightPalette).toBe(
-        expected === 'ocean' ? undefined : expected
-      );
+      expect(store.getState()).not.toHaveProperty('lightPalette');
+      expect(documentElement.dataset.builtinTheme).toBe('kiln-light');
     }
-  });
-
-  it('设置入口收到非法浅色方案时同样回退 Kettu 浅色', () => {
-    const store = settings.useSettingsStore.getState();
-    store.setTheme('light');
-    store.setLightPalette('mint-light');
-    // @ts-expect-error 外部调用可能绕过静态类型，验证运行时回退。
-    store.setLightPalette('unknown');
-    expect(settings.useSettingsStore.getState().lightPalette).toBe('kettu-light');
-    expect(documentElement.dataset.lightPalette).toBe('kettu-light');
-  });
+  );
 });
 
 describe('accent color setting', () => {

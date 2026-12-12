@@ -15,7 +15,7 @@ input: {
 `src/main/windows/<Name>Window.ts`。
 
 跟随应用外观的入口（`index` / `settings` / `design`）还要在自己的组件树里挂
-`plugins/PluginThemeHost`：窗口之间不共享 `html` 主题类，漏挂就永远停在云白。
+`plugins/PluginThemeHost`：窗口之间不共享 `html` 主题类，漏挂就只显示内置 Kiln 配色。
 宿主只带调色板与插件 CSS；壁纸和插件素材槽仍只认主窗口的 `data-enso` 挂点，不要为了“外观一致”
 把它们铺到设置或设计窗口。沙箱与预览入口（`plugin-view.html`、配对预览、设计画布 iframe、
 系统 PDF 预览）不是应用 UI，不挂宿主。
@@ -88,7 +88,7 @@ Windows 的标题栏内容为原生按钮预留区域，优先使用 `titlebar-a
 只同步不透明的窗口兜底色和按钮符号色，并且只允许该窗口的工作区 renderer 更新。
 
 标题栏默认透明，计算窗口兜底色时必须先铺原始不透明 `--shell`，再叠加标题栏底色；
-直接丢弃透明像素的 alpha 会得到黑色。主题监听须覆盖 `data-light-palette`，不能只观察
+直接丢弃透明像素的 alpha 会得到黑色。主题监听须覆盖 `data-builtin-theme`，不能只观察
 明暗模式 class。回归：`windowChrome.test.ts`、`ipc/window.test.ts`、`useNativeWindowControls.test.tsx`。
 
 明显压暗全窗口的浮层（例如看图放大）仍用 `useNativeCaptionScrim` 登记遮罩色，

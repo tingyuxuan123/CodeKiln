@@ -12,7 +12,7 @@ import { describe, expect, it } from 'vitest';
  */
 
 const STYLE_DIR = new URL('./', import.meta.url);
-const FILES = ['globals.css', 'shared.css', 'kettuLight.css', 'mintLight.css', 'cloudLight.css'];
+const FILES = ['globals.css', 'shared.css'];
 
 /** 每个选择器直接声明的 token（不下钻嵌套规则，作用域内的后代规则不算主题定义）。 */
 function tokenDeclarations(): Map<string, Record<string, string>> {
@@ -53,15 +53,6 @@ function themeScopes(): Scope[] {
   ];
 
   for (const selector of bySelector.keys()) {
-    const palette = /^html\[data-light-palette='(.+)'\]$/.exec(selector)?.[1];
-    if (palette) {
-      scopes.push({
-        name: `浅色方案 ${palette}`,
-        tokens: merged(':root', selector),
-        overrides: new Set(Object.keys(bySelector.get(selector) ?? {})),
-      });
-      continue;
-    }
     const lightAccent = /^html:not\(\.dark\)\[data-accent='(.+)'\]$/.exec(selector)?.[1];
     if (lightAccent) {
       scopes.push({

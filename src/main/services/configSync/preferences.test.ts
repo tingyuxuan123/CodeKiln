@@ -195,7 +195,6 @@ describe('config sync portable preference contract', () => {
   it('将安全的通用偏好列为 portable，并明确保留本机背景资源与设备策略', () => {
     const portable = [
       'theme',
-      'lightPalette',
       'accentColor',
       'language',
       'terminalTheme',
@@ -274,8 +273,7 @@ describe('config sync portable preference contract', () => {
 
   it('接受所有可移植偏好的合法域值', () => {
     const input = bundle({
-      theme: 'sync-terminal',
-      lightPalette: 'mint-light',
+      theme: 'system',
       accentColor: 'teal',
       language: 'zh',
       terminalTheme: 'Dracula',
@@ -320,9 +318,14 @@ describe('config sync portable preference contract', () => {
     expect(validateBundle(input).state).toMatchObject(input.state);
   });
 
-  it('accepts every desktop light palette', () => {
+  it('accepts legacy bundles without restoring retired palettes or terminal sync', () => {
     for (const lightPalette of ['kettu-light', 'ocean', 'mint-light', 'cloud-light'] as const) {
-      expect(validateBundle(bundle({ lightPalette })).state).toMatchObject({ lightPalette });
+      const { state } = validateBundle({
+        ...bundle({}),
+        state: { ...baseState(), lightPalette, theme: 'sync-terminal', terminalTheme: 'Dracula' },
+      });
+      expect(state).not.toHaveProperty('lightPalette');
+      expect(state).toMatchObject({ theme: 'system', terminalTheme: 'Dracula' });
     }
   });
 
@@ -380,13 +383,16 @@ describe('config sync portable preference contract', () => {
     }
   });
 
-  it('imports the light palette without changing the local theme mode', () => {
+  it('ignores legacy palette without changing the local theme mode', () => {
     const current = { ...baseState(), theme: 'dark' };
-    const imported = bundle({ lightPalette: 'mint-light' });
-    expect(planImport(current, imported, 'merge').state).toMatchObject({
-      theme: 'dark',
-      lightPalette: 'mint-light',
+    const imported = validateBundle({
+      ...bundle({}),
+      state: { ...baseState(), lightPalette: 'mint-light' },
     });
+    expect(SYNC_FIELDS).not.toContain('lightPalette');
+    const result = planImport(current, imported, 'merge').state;
+    expect(result.theme).toBe('dark');
+    expect(result).not.toHaveProperty('lightPalette');
   });
 
   it('合并智能压缩档位并计入设置摘要，丢弃已移除的 bash 拦截开关', () => {

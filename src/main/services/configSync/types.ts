@@ -3,7 +3,6 @@ import type { ChatTypography } from '@shared/chatTypography';
 import type { CompactStrategy } from '@shared/compactStrategy';
 import type { DefaultModelRef } from '@shared/defaultModel';
 import type { Locale } from '@shared/i18n';
-import type { LightPalette } from '@shared/lightPalette';
 import type { SmartCompactMode } from '@shared/smartCompactMode';
 import type { StatusLineSegmentId } from '@shared/statusLine';
 import type {
@@ -92,8 +91,7 @@ export interface ConfigSyncState {
   disabledBuiltinAgentTypes?: string[];
   disabledBuiltinTools?: string[];
   subagentAllowedModes?: ('task' | 'coworker')[];
-  theme?: 'light' | 'dark' | 'system' | 'sync-terminal';
-  lightPalette?: LightPalette;
+  theme?: 'light' | 'dark' | 'system';
   workspaceLayout?: WorkspaceLayout;
   accentColor?: AccentColor;
   chatTypography?: ChatTypography;

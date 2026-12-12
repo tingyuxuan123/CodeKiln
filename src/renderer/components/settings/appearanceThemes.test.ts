@@ -1,16 +1,8 @@
 import { readFileSync } from 'node:fs';
-import { LIGHT_PALETTES, type LightPalette } from '@shared/lightPalette';
 import type { ThemeDefinition } from '@shared/theme/types';
 import postcss from 'postcss';
 import { describe, expect, it } from 'vitest';
-import {
-  BUILTIN_DARK_PREVIEW,
-  BUILTIN_THEME_NAMES,
-  BUILTIN_THEME_PREVIEW,
-  buildThemeEntries,
-  themeEntryId,
-  themeSelectionPatch,
-} from './appearanceThemes';
+import { BUILTIN_DARK_PREVIEW, BUILTIN_LIGHT_PREVIEW, buildThemeEntries } from './appearanceThemes';
 
 function pluginTheme(id: string, name: string, pluginName = 'Demo plugin'): ThemeDefinition {
   return {
@@ -43,16 +35,10 @@ function pluginTheme(id: string, name: string, pluginName = 'Demo plugin'): Them
 }
 
 describe('buildThemeEntries', () => {
-  it('lists every built-in palette first, in palette order', () => {
-    const entries = buildThemeEntries({ pluginThemes: [], pluginTheme: '', mode: 'light' });
-    expect(entries.map((entry) => (entry.kind === 'builtin' ? entry.palette : entry.kind))).toEqual(
-      [...LIGHT_PALETTES]
-    );
-    for (const entry of entries) {
-      if (entry.kind !== 'builtin') throw new Error(`unexpected entry: ${entry.kind}`);
-      expect(entry.nameKey).toBe(BUILTIN_THEME_NAMES[entry.palette]);
-      expect(entry.preview).toEqual(BUILTIN_THEME_PREVIEW[entry.palette]);
-    }
+  it('offers a single default to restore Kiln when a plugin is installed', () => {
+    expect(buildThemeEntries({ pluginThemes: [], pluginTheme: '', mode: 'light' })).toEqual([
+      { kind: 'builtin', id: 'builtin:kiln', preview: BUILTIN_LIGHT_PREVIEW },
+    ]);
   });
 
   it('appends plugin themes after the built-ins with the preview of the current mode', () => {
@@ -60,7 +46,7 @@ describe('buildThemeEntries', () => {
     const light = buildThemeEntries({ pluginThemes: [theme], pluginTheme: '', mode: 'light' });
     const dark = buildThemeEntries({ pluginThemes: [theme], pluginTheme: '', mode: 'dark' });
 
-    expect(light).toHaveLength(LIGHT_PALETTES.length + 1);
+    expect(light).toHaveLength(2);
     expect(light.at(-1)).toEqual({
       kind: 'plugin',
       id: 'local.demo/mint',
@@ -77,9 +63,9 @@ describe('buildThemeEntries', () => {
     expect(dark.at(-1)?.preview).toMatchObject({ canvas: '#111113', accent: '#a78bfa' });
   });
 
-  it('四张内置卡在深色外观下都用共享的 Kettu dark 预览', () => {
+  it('深色外观预览 Kiln Dark', () => {
     const entries = buildThemeEntries({ pluginThemes: [], pluginTheme: '', mode: 'dark' });
-    expect(entries).toHaveLength(LIGHT_PALETTES.length);
+    expect(entries).toHaveLength(1);
     for (const entry of entries) expect(entry.preview).toEqual(BUILTIN_DARK_PREVIEW);
     expect(BUILTIN_DARK_PREVIEW).toMatchObject({
       canvas: '#0e0e10',
@@ -112,65 +98,7 @@ describe('buildThemeEntries', () => {
   });
 });
 
-describe('themeEntryId', () => {
-  it('marks the explicitly selected plugin theme', () => {
-    expect(themeEntryId('local.demo/mint', 'cloud-light')).toBe('local.demo/mint');
-  });
-
-  it('falls back to the saved built-in palette', () => {
-    expect(themeEntryId('', 'mint-light')).toBe('builtin:mint-light');
-  });
-});
-
-describe('themeSelectionPatch', () => {
-  const [builtinEntry, , ...rest] = buildThemeEntries({
-    pluginThemes: [pluginTheme('local.demo/mint', 'Demo Mint')],
-    pluginTheme: '',
-    mode: 'light',
-  });
-  const pluginEntry = rest.at(-1);
-
-  it('switching to a built-in theme clears the plugin override', () => {
-    expect(themeSelectionPatch(builtinEntry)).toEqual({
-      pluginTheme: '',
-      lightPalette: 'kettu-light',
-    });
-  });
-
-  it('selecting a plugin theme leaves the saved built-in palette alone', () => {
-    if (!pluginEntry) throw new Error('missing plugin entry');
-    const patch = themeSelectionPatch(pluginEntry);
-    expect(patch).toEqual({ pluginTheme: 'local.demo/mint' });
-    expect('lightPalette' in patch).toBe(false);
-  });
-
-  it('the unavailable placeholder never rewrites settings', () => {
-    expect(
-      themeSelectionPatch({ kind: 'plugin-unavailable', id: 'local.gone/x', preview: null })
-    ).toEqual({});
-  });
-});
-
-/** 卡片预览色必须跟浅色方案的 CSS 保持一份来源，避免改色后卡片继续显示旧配色。 */
 describe('built-in preview palettes', () => {
-  const cases: Array<{ palette: LightPalette; file: string; selector: string }> = [
-    { palette: 'ocean', file: './../../styles/globals.css', selector: ':root' },
-    {
-      palette: 'kettu-light',
-      file: './../../styles/kettuLight.css',
-      selector: "html[data-light-palette='kettu-light']",
-    },
-    {
-      palette: 'mint-light',
-      file: './../../styles/mintLight.css',
-      selector: "html[data-light-palette='mint-light']",
-    },
-    {
-      palette: 'cloud-light',
-      file: './../../styles/cloudLight.css',
-      selector: "html[data-light-palette='cloud-light']",
-    },
-  ];
   /** 预览槽位 → 浅色方案里的 CSS 变量 */
   const TOKENS = {
     canvas: '--shell',
@@ -196,34 +124,19 @@ describe('built-in preview palettes', () => {
     return value.trim().toLowerCase().replace(/\s+/g, ' ');
   }
 
-  it.each(cases)('$palette cards match the CSS palette', ({ palette, file, selector }) => {
-    const vars = declarations(file, selector);
+  it.each([
+    [':root', BUILTIN_LIGHT_PREVIEW],
+    ['.dark', BUILTIN_DARK_PREVIEW],
+  ] as const)('%s matches the CSS palette', (selector, preview) => {
+    const vars = declarations('./../../styles/globals.css', selector);
     const resolve = (value: string): string =>
       value.replace(/var\((--[\w-]+)\)/g, (_, name: string) => {
         const token = vars[name];
-        if (!token) throw new Error(`${palette}: missing ${name}`);
-        return resolve(token);
-      });
-
-    for (const [slot, token] of Object.entries(TOKENS)) {
-      const css = vars[token];
-      expect(css, `${palette}/${token}`).toBeDefined();
-      expect(normalize(BUILTIN_THEME_PREVIEW[palette][slot as keyof typeof TOKENS]), slot).toBe(
-        normalize(resolve(css))
-      );
-    }
-  });
-
-  it('深色卡片预览与 globals.css 的 .dark 同源', () => {
-    const vars = declarations('./../../styles/globals.css', '.dark');
-    const resolve = (value: string): string =>
-      value.replace(/var\((--[\w-]+)\)/g, (_, name: string) => {
-        const token = vars[name];
-        if (!token) throw new Error(`dark: missing ${name}`);
+        if (!token) throw new Error(`${selector}: missing ${name}`);
         return resolve(token);
       });
     for (const [slot, token] of Object.entries(TOKENS)) {
-      expect(normalize(BUILTIN_DARK_PREVIEW[slot as keyof typeof TOKENS]), slot).toBe(
+      expect(normalize(preview[slot as keyof typeof TOKENS]), slot).toBe(
         normalize(resolve(vars[token]))
       );
     }

@@ -9,7 +9,6 @@ import { isReservedAgentTypeName } from '@shared/builtinAgents';
 import { parseChatTypography } from '@shared/chatTypography';
 import { parseCompactStrategy } from '@shared/compactStrategy';
 import { isPluginPresetId } from '@shared/extensionPlugins/preset';
-import { parseLightPalette } from '@shared/lightPalette';
 import { parseOauthAccountPool } from '@shared/oauthAccountPool';
 import { parseSmartCompactMode } from '@shared/smartCompactMode';
 import { STATUS_LINE_SEGMENT_IDS } from '@shared/statusLine';
@@ -967,10 +966,15 @@ export function validateBundle(value: unknown): ConfigSyncBundle {
   if (state.defaultPresetId !== undefined) stringField(state, 'defaultPresetId', 'state', false);
   if (
     state.theme !== undefined &&
-    !['light', 'dark', 'system', 'sync-terminal'].includes(String(state.theme))
+    (typeof state.theme !== 'string' ||
+      !['light', 'dark', 'system', 'sync-terminal'].includes(state.theme))
   )
     throw new Error('Invalid state.theme');
-  if (state.lightPalette !== undefined && parseLightPalette(state.lightPalette) === null)
+  if (
+    state.lightPalette !== undefined &&
+    (typeof state.lightPalette !== 'string' ||
+      !['kettu-light', 'ocean', 'mint-light', 'cloud-light'].includes(state.lightPalette))
+  )
     throw new Error('Invalid state.lightPalette');
   if (state.workspaceLayout !== undefined && parseWorkspaceLayout(state.workspaceLayout) === null)
     throw new Error('Invalid state.workspaceLayout');
@@ -1105,6 +1109,9 @@ export function validateBundle(value: unknown): ConfigSyncBundle {
     canonicalState.editMode = resolveEditMode(state.editMode, state.hashlineEditEnabled);
     delete canonicalState.hashlineEditEnabled;
   }
+  // Accept older bundles, but never export a retired desktop palette or terminal sync mode.
+  delete canonicalState.lightPalette;
+  if (canonicalState.theme === 'sync-terminal') canonicalState.theme = 'system';
   delete canonicalState.bashInterceptEnabled;
   return {
     format: ENVELOPE_FORMAT,

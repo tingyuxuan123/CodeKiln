@@ -41,7 +41,6 @@ export function TerminalView({ termId, conversationId, projectId, onTitle }: Ter
   const onTitleRef = useRef(onTitle);
   onTitleRef.current = onTitle;
   const terminalTheme = useSettingsStore((s) => s.terminalTheme);
-  const appTheme = useSettingsStore((s) => s.theme);
   const fontFamily = useSettingsStore((s) => s.terminalFontFamily);
   const fontSize = useSettingsStore((s) => s.terminalFontSize);
   const [{ variables }, setAppColors] = useState(() => readPluginTheme(document));
@@ -49,15 +48,14 @@ export function TerminalView({ termId, conversationId, projectId, onTitle }: Ter
   const foreground = variables['--foreground'];
   const appearance = useMemo(
     () => ({
-      ...resolveInteractiveTerminalAppearance(
-        getXtermTheme(terminalTheme) ?? defaultDarkTheme,
-        { background, foreground },
-        appTheme === 'sync-terminal'
-      ),
+      ...resolveInteractiveTerminalAppearance(getXtermTheme(terminalTheme) ?? defaultDarkTheme, {
+        background,
+        foreground,
+      }),
       fontFamily,
       fontSize,
     }),
-    [appTheme, background, foreground, terminalTheme, fontFamily, fontSize]
+    [background, foreground, terminalTheme, fontFamily, fontSize]
   );
   const appearanceRef = useRef(appearance);
   appearanceRef.current = appearance;

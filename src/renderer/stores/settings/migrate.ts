@@ -7,7 +7,6 @@ import {
 import { resolveCompactStrategy } from '@shared/compactStrategy';
 import { normalizeContextMenuOpen, normalizeFileOpenRules } from '@shared/fileOpening';
 import { parseImageGenerationSettings } from '@shared/imageGeneration';
-import { DEFAULT_LIGHT_PALETTE, parseLightPalette } from '@shared/lightPalette';
 import { extractModelOverrides, referencedModelIds } from '@shared/modelDirectory';
 import { STATUS_LINE_PRESETS, STATUS_LINE_SEGMENT_IDS } from '@shared/statusLine';
 import { type EditMode, type ModelEntry, resolveEditMode } from '@shared/types';
@@ -34,14 +33,14 @@ import { normalizeModelReasoningPreferences } from './modelReasoningPreferences'
  */
 
 /** 当前持久化数据版本；改数据形状时 +1 并在 `migrateSettings` 里加一段 */
-export const SETTINGS_VERSION = 24;
+export const SETTINGS_VERSION = 25;
 
 export function mergeSettingsState<T extends { editMode: EditMode; accentColor: AccentColor }>(
   persisted: unknown,
   current: T
 ): T {
   if (!persisted || typeof persisted !== 'object' || Array.isArray(persisted)) return current;
-  const source = stripLegacyMemorySettings(persisted as Record<string, unknown>);
+  const source = normalizePersistedSettings(persisted as Record<string, unknown>);
   const { hashlineEditEnabled, bashInterceptEnabled, lcuEnabled, ...rest } = source;
   const editMode =
     'editMode' in source || 'hashlineEditEnabled' in source
@@ -50,10 +49,6 @@ export function mergeSettingsState<T extends { editMode: EditMode; accentColor: 
   // 外部手改 settings.json 可能写进未知强调色，非法值落回默认
   const accentColor =
     'accentColor' in source ? resolveAccentColor(source.accentColor) : current.accentColor;
-  const lightAppearance =
-    'lightPalette' in source || 'lightPalette' in current
-      ? { lightPalette: parseLightPalette(source.lightPalette) ?? DEFAULT_LIGHT_PALETTE }
-      : {};
   const search =
     'webSearchChain' in source
       ? { webSearchChain: parseWebSearchChain(source.webSearchChain) }
@@ -114,7 +109,6 @@ export function mergeSettingsState<T extends { editMode: EditMode; accentColor: 
               : '',
         }
       : {}),
-    ...lightAppearance,
     ...('chatTypography' in source || 'chatTypography' in current
       ? { chatTypography: normalizeDesktopChatTypography(source.chatTypography) }
       : {}),
@@ -144,12 +138,13 @@ export function mergeSettingsState<T extends { editMode: EditMode; accentColor: 
  * v19 → v20：桌面采用 Kettu 默认字体与字号；只迁移完整旧默认，保留自定义排版与字体。
  * v22 → v23：移除内置 Wiki 设置（包括更早的项目记忆设置），保留本地模型空闲设置。不读写用户笔记文件。
  * v23 → v24: 移除语音输入设置。
+ * v24 → v25：Kiln 替代多套浅色方案，旧终端同步模式改为跟随系统。
  */
 export function migrateSettings(persisted: unknown, version: number): unknown {
   if (version >= SETTINGS_VERSION) return persisted;
   if (!persisted || typeof persisted !== 'object' || Array.isArray(persisted)) return persisted;
 
-  let state = stripLegacyMemorySettings(persisted as Record<string, unknown>);
+  let state = normalizePersistedSettings(persisted as Record<string, unknown>);
   if (version < 1 && Array.isArray(state.providers)) {
     state = {
       ...state,
@@ -309,8 +304,13 @@ const LEGACY_MEMORY_SETTINGS = [
   'memoryLanguage',
 ] as const;
 
-function stripLegacyMemorySettings(state: Record<string, unknown>): Record<string, unknown> {
+function normalizePersistedSettings(state: Record<string, unknown>): Record<string, unknown> {
   const migrated = { ...state };
+  delete migrated.lightPalette;
+  if (migrated.theme === 'sync-terminal') migrated.theme = 'system';
+  if (migrated.theme !== 'light' && migrated.theme !== 'dark' && migrated.theme !== 'system') {
+    delete migrated.theme;
+  }
   for (const key of LEGACY_MEMORY_SETTINGS) delete migrated[key];
   for (const key of [
     'voiceInputEnabled',

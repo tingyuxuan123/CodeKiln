@@ -17,7 +17,7 @@ afterEach(() => {
   act(() => root?.unmount());
   root = undefined;
   document.body.replaceChildren();
-  document.documentElement.removeAttribute('data-light-palette');
+  document.documentElement.removeAttribute('data-builtin-theme');
   resetNativeCaptionScrim();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -75,7 +75,7 @@ function mountHeader(backgroundColor: string) {
   const style = document.createElement('style');
   style.textContent = `
     :root { --shell: rgb(234, 241, 245); }
-    :root[data-light-palette='mint-light'] { --shell: rgb(243, 246, 244); }
+    :root[data-builtin-theme='kiln-light'] { --shell: rgb(243, 246, 244); }
   `;
   const container = document.createElement('div');
   document.body.append(style, container);
@@ -93,7 +93,7 @@ it('透明标题栏使用主题外壳色，且只切换浅色方案时也会同�
     symbolColor: '#17211a',
   });
 
-  document.documentElement.dataset.lightPalette = 'mint-light';
+  document.documentElement.dataset.builtinTheme = 'kiln-light';
   await vi.waitFor(() => expect(frames).toHaveLength(1));
   frames.shift()?.(1);
   expect(setTitleBarAppearance).toHaveBeenLastCalledWith({

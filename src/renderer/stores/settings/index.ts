@@ -16,7 +16,6 @@ import {
 import type { Locale } from '@shared/i18n';
 import { normalizeLocale } from '@shared/i18n';
 import { parseImageGenerationSettings } from '@shared/imageGeneration';
-import { DEFAULT_LIGHT_PALETTE, type LightPalette, parseLightPalette } from '@shared/lightPalette';
 import {
   DEFAULT_MEMORY_MODEL_IDLE_MINUTES,
   normalizeMemoryModelIdleMinutes,
@@ -60,11 +59,6 @@ import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
 import { resolveColorScheme } from '@/lib/colorScheme';
 import { DEFAULT_MONO_FONT_FAMILY, normalizeDesktopChatTypography } from '@/lib/desktopTypography';
-import {
-  applyTerminalThemeToApp,
-  clearTerminalThemeFromApp,
-  isTerminalThemeDark,
-} from '@/lib/ghosttyTheme';
 import { useModelDirectoryStore } from '@/stores/modelDirectory';
 import {
   type OauthCredentialSnapshot,
@@ -111,39 +105,27 @@ function applyChatTypography(value: unknown): void {
   }
 }
 
-// Keep the desktop light palette independent of dark/system/terminal mode.
-function applyAppTheme(theme: Theme, terminalTheme: string, lightPalette: LightPalette): void {
+function applyAppTheme(theme: Theme): void {
   const root = document.documentElement;
-  if (theme === 'sync-terminal') {
-    delete root.dataset.lightPalette;
-    applyTerminalThemeToApp(terminalTheme, true);
-    return;
-  }
-
-  clearTerminalThemeFromApp();
-  const isDark =
-    resolveColorScheme(theme, {
-      prefersDark: window.matchMedia('(prefers-color-scheme: dark)').matches,
-      terminalIsDark: isTerminalThemeDark(terminalTheme),
-    }) === 'dark';
-  root.classList.toggle('dark', isDark);
-  if (!isDark && lightPalette !== 'ocean') root.dataset.lightPalette = lightPalette;
-  else delete root.dataset.lightPalette;
+  const scheme = resolveColorScheme(
+    theme,
+    window.matchMedia('(prefers-color-scheme: dark)').matches
+  );
+  root.classList.toggle('dark', scheme === 'dark');
+  root.dataset.builtinTheme = `kiln-${scheme}`;
 }
 
 // Apply settings side effects (theme / font / lang) — 初次加载与多窗口同步时调用
 function applySettings(state: {
   theme: Theme;
-  lightPalette: LightPalette;
   accentColor?: AccentColor;
   chatTypography?: unknown;
-  terminalTheme: string;
   terminalFontFamily: string;
   terminalFontSize: number;
   language: Locale;
   chatWide?: boolean;
 }): void {
-  applyAppTheme(state.theme, state.terminalTheme, state.lightPalette);
+  applyAppTheme(state.theme);
   applyTerminalFont(state.terminalFontFamily, state.terminalFontSize);
   applyChatTypography(state.chatTypography);
   document.documentElement.lang = normalizeLocale(state.language) === 'zh' ? 'zh-CN' : 'en';
@@ -165,7 +147,6 @@ const initialState = {
   theme: 'light' as Theme,
   pluginTheme: '',
   pluginAutoUpdate: true,
-  lightPalette: DEFAULT_LIGHT_PALETTE,
   accentColor: DEFAULT_ACCENT_COLOR,
   chatTypography: normalizeDesktopChatTypography(undefined),
   language: getDefaultLocale(),
@@ -296,16 +277,8 @@ export const useSettingsStore = create<SettingsState>()(
       setWorkspaceLayout: (workspaceLayout) => set({ workspaceLayout }),
 
       setTheme: (theme) => {
-        const { terminalTheme, lightPalette } = get();
-        applyAppTheme(theme, terminalTheme, lightPalette);
+        applyAppTheme(theme);
         set({ theme });
-      },
-
-      setLightPalette: (value) => {
-        const lightPalette = parseLightPalette(value) ?? DEFAULT_LIGHT_PALETTE;
-        const { theme, terminalTheme } = get();
-        applyAppTheme(theme, terminalTheme, lightPalette);
-        set({ lightPalette });
       },
 
       setAccentColor: (accentColor) => {
@@ -324,12 +297,7 @@ export const useSettingsStore = create<SettingsState>()(
         set({ language });
       },
 
-      setTerminalTheme: (terminalTheme) => {
-        if (get().theme === 'sync-terminal') {
-          applyTerminalThemeToApp(terminalTheme, true);
-        }
-        set({ terminalTheme });
-      },
+      setTerminalTheme: (terminalTheme) => set({ terminalTheme }),
 
       setTerminalFontSize: (terminalFontSize) => {
         applyTerminalFont(get().terminalFontFamily, terminalFontSize);
@@ -1294,7 +1262,7 @@ void refreshProjectAuthorityProjection();
 window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
   const state = useSettingsStore.getState();
   if (state.theme === 'system') {
-    applyAppTheme('system', state.terminalTheme, state.lightPalette);
+    applyAppTheme('system');
   }
 });
 

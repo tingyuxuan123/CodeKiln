@@ -11,7 +11,7 @@
 // 正确
 className="bg-background text-muted-foreground border-border"
 className="text-destructive"
-// 错误：暗色模式和终端主题同步都会失效
+// 错误：暗色模式和插件主题都会失效
 className="bg-white text-gray-500 border-gray-200"
 className="text-red-500"
 ```
@@ -36,7 +36,7 @@ className="text-red-500"
   发送、开关/复选/单选与焦点环。active 时不要让通用 `hover:bg-accent` 覆盖它（把 hover 放到
   inactive 分支，或 active 显式 `hover:bg-selection`）。
 - 不按 `[aria-pressed=true]` 全局刷色：侧栏展开、工具开启、当前工作区是不同的状态；在所属组件
-  显式选择样式。云白/薄荷的中性表面和状态色由主题文件管理，不能强行覆盖用户选择的强调色。
+  显式选择样式。内置主题的中性表面和状态色不能覆盖用户选择的强调色。
 
 桌面/手机共用 `shared.css` 的 `@custom-variant dark (&:where(.dark, .dark *))`，让所有
 `dark:` 工具类与 settings store 的 `html.dark` 一致，不能另跟随系统媒体查询。
@@ -96,35 +96,24 @@ className={cn('text-sm font-medium', !enabled && 'text-muted-foreground line-thr
 
 ## 主题系统
 
-四种模式由 `theme` 字段驱动（`light` / `dark` / `system` / `sync-terminal`），
-新安装默认 `light`（浅色 Kettu 白），保留已保存的主题模式；实现在
-`stores/settings/index.ts` 的 `applyAppTheme` 与 `applySettings`：
+桌面只有 **Kiln** 一套内置主题。持久化的 `theme` 是 `light`（新安装默认）、`dark` 或 `system`，
+不是色板 ID。`stores/settings/index.ts` 的 `applyAppTheme` 根据系统明暗解析偏好，统一更新
+`html.dark` 和 `data-builtin-theme`（`kiln-light` / `kiln-dark`）。`useColorScheme` 用同一解析函数。
 
-- 前三种：切换 `<html>` 的 `dark` 类。
-- 桌面深色是 **Kettu dark**（对齐其 `src/renderer/src/styles/tokens.css` 的
-  `[data-theme='dark']`），集中在 `styles/globals.css` 的 `.dark`：侧栏 `#0e0e10` 比页面
-  `#141416` 暗一档，浮层/卡片 `#212124` 比页面亮一档（靠明度分层而不是投影），描边是白色
-  12%（细线）/ 18%（控件）的 alpha，文字 `#e6e6e7` / `#ababad`。状态色取 Kettu 的浅色版本，填充偏亮，
-  所以 `--destructive-foreground` / `--success-foreground` 用深墨 `#121213`。
-  共享控件及业务选择项按上述颜色职责适配，不能只在 `project-sidebar` 作用域局部补色。
-  色值回归见 `kettuDark.test.ts`，主题驱动/选择契约见 `selection.test.ts`。
-- `sync-terminal`：调 `applyTerminalThemeToApp()`，把 ghostty 终端主题的配色
-  写进全局 CSS 变量，让整个界面跟随终端配色。
-- 桌面浅色方案独立保存在 `lightPalette`，默认为 `kettu-light`（`shared/lightPalette.ts` 的 `DEFAULT_LIGHT_PALETTE`）；旧配置缺字段或非法值也回退 Kettu 白，已有合法选择不变。四个浅色方案均支持已保存的强调色：不禁用设置按钮；`shared.css` 的 `html:not(.dark)[data-accent=...]` 比浅色方案默认 `brand` 更具体，包含 ocean，深色默认是狐狸橙。方案只在显式浅色或系统浅色时生效，不影响深色/终端同步。回归：`lightAccent.test.ts`、`AppearanceSettings.accent.test.tsx`。
-  - `kettu-light`（Kettu 白，默认）对齐 Kettu 的浅色令牌：纸白工作区 `#ffffff` 坐在 `#f8f8f8` 的图标轨上，导航面（侧栏 / 设置导航 / Bot 侧栏）取 `#fcfcfc`——比图标轨亮一档、比工作区暗一档，`bg-shell` 与 `bg-nav` 之间靠这级明度差分层，不额外加描边；卡片与浮层同为白、只靠黑 10% 细线分层；文字 `#1f1f1f` / `#5c5c5c` / `#686868`；`--primary` 取墨色 `#1f1f1f`（Kettu 的控件蓝只给控件，而宿主拿 `text-primary` 标建议卡图标、模型选择器与思考档位，照搬蓝色会散满整屏；实心主按钮本来就是 `bg-foreground` 的黑/白）；圆角按 Kettu 的 Scale B（5 控件 / 8 卡片与菜单 / 10 输入框与对话框）；投影只给浮层与输入框。方案自己不留 `--brand`，强调色完全交给 `html[data-accent]`。实现集中在 `styles/kettuLight.css`，回归见 `kettuLight.test.ts`。
-  - 强调色默认是 `fox`（狐狸橙 `#f2581b`，Kettu 的发送/进行中色）：浅色与深色都取这一支；深色里填充偏亮，压在上面的字用白色，其他深色预设（ocean/violet/indigo/teal/amber/graphite）各自给 `--brand-foreground` 深墨，不要靠继承。
-  - 薄荷白全部样式在 `styles/mintLight.css`，只换肤不改尺寸：灰阶与绿色同色相，`--accent` 保持中性；发送/选择/聚焦跟随用户强调色，运行/完成仍用绿色状态语义；圆角 8 / 12 / 16（行与控件 / 浮层与气泡 / 输入框与对话框）。组件覆盖优先挂 `data-slot`、`data-model-picker`、`aria-pressed` 等稳定属性。
-  - 该文件的组件规则不在 `@layer` 内，会压过 Tailwind 工具类（包括 `hover:`、`disabled:`），写覆盖时要显式处理这些状态。改浮层圆角要连 `::before` 一起改：命令面板的 `::before` 带底色，只改外框会在角上露出旧圆角。代码视图选中色用宿主 `diffs-container` 上的 `--diffs-selection-base`（文档侧声明压过 shadow `:host`），不要改 `--diffs-modified-*`，那会连带 diff 的修改色。
-  - `cloud-light`（云白）配色参考 Open Vetta 的 **mono 浅色**（不是 Classic 靛蓝）：纸白工作区 `#faf9f9`、近白图标轨与卡片 `#f8f8f8`、纯白导航面与输入框/浮层、中性普通主操作、浅灰用户消息；发送/当前选中/聚焦跟随用户强调色，不给外壳或用户气泡染色。实现集中在 `styles/cloudLight.css`，保留现有布局与 10 / 14 / 18 圆角；回归见 `cloudLight.test.ts`。
-  - 云白的 `--muted`（`#fafafa`）与 `--background`（`#faf9f9`）几乎同色，可见中性面是 `--secondary` / `--accent`。需要「中性浅色选中块或分段轨道」时用 `bg-secondary`（常驻选中仍优先 `bg-selection`），不要照搬上游的 `bg-muted`——胶囊和轨道会在云白下整体消失。标题栏 Code/Bot 分段与聊天页签按上游结构（淡轨道 + 独立内容色胶囊、圆角浅色胶囊页签），令牌走 fork 语义；回归见 `ModeSwitch.test.tsx`、`CoworkerTabs.test.tsx`。背景图模式下 `bg-background` 胶囊会被面板 alpha 重映射，探针要比 `var(--color-background)` 而不是 `var(--background)`。
+- 浅色：`styles/globals.css` 的 `:root` 直接提供纸白工作区 `#ffffff`、图标轨 `#f8f8f8`、墨色主操作
+  `#1f1f1f`，首帧不等设置加载。`styles/kilnLight.css` 限定浅色的导航面、圆角和投影，非壁纸导航面
+  为 `#fcfcfc`，壁纸模式使用面板透明度。回归见 `kilnLight.test.ts`。
+- 深色：`styles/globals.css` 的 `.dark` 让侧栏 `#0e0e10` 比页面 `#141416` 暗一档，浮层/卡片
+  `#212124` 比页面亮一档。描边用白色 12% / 18%，亮色状态填充上的文字用深墨。回归见 `kilnDark.test.ts`。
+- 强调色独立于模式，默认 `fox`（狐狸橙 `#f2581b`）。只由 `shared.css` 的 `html[data-accent]` 系列
+  规则设置，常驻选择仍用中性叠色。回归见 `lightAccent.test.ts`、`AppearanceSettings.accent.test.tsx`。
+- v25 迁移和多窗口水合都丢弃旧 `lightPalette`，把 `sync-terminal` 转为 `system`；配置包导入仅为兼容
+  校验旧字段，规范化后不再同步它。终端预设、收藏、强调色及本机 `pluginTheme` 不因迁移改变。
 
-设置 → 外观 的「主题」卡片网格是内置方案与插件主题的统一入口：四张内置浅色卡 + 已启用插件的
-主题卡（插件卡按当前浅/深外观取自带 `light`/`dark` 调色板预览；四张内置卡在深色外观下共用
-`BUILTIN_DARK_PREVIEW` 的 Kettu dark 预览，不能继续摆浅色缩略图）。选内置卡写入 `lightPalette`
-并清空 `pluginTheme`；选插件主题只写 `pluginTheme`，不改既有浅色方案；已选主题被停用或卸载时
-保留一张不可选占位卡（覆盖规则见 `docs/plugins.md`）。内置卡预览色与浅色方案 CSS 同源，改配色
-要同时改 `components/settings/appearanceThemes.ts` 的 `BUILTIN_THEME_PREVIEW`，漂移回归见
-`appearanceThemes.test.ts` 与 `AppearanceThemeCards.test.tsx`。
+设置 → 外观默认只显示浅色、深色、跟随系统三个模式，不展示多余的内置主题卡。有可用插件主题或
+已选插件不可用时才展示主题区。选择「默认」清空 `pluginTheme`，选择插件只改插件 ID，不改明暗模式；
+已选插件被停用或卸载时保留不可选占位卡，允许用户切回默认。卡片预览随当前明暗变化，改色同步更新
+`components/settings/appearanceThemes.ts`，回归见 `appearanceThemes.test.ts` 与 `AppearanceThemeCards.test.tsx`。
 
 插件调色板的 `sunken` 同时映射中性控件底色 `secondary` / hover 色 `accent`（不是品牌强调色），
 对应文字取 `text`；导航 `--color-nav` 引用 `--color-shell`，覆盖内置浅色方案的固定导航色并保留
@@ -133,7 +122,7 @@ className={cn('text-sm font-medium', !enabled && 'text-muted-foreground line-thr
 回归见 `stores/pluginThemes.test.ts`。
 
 跟随应用外观的入口（主窗口、设置、独立设计窗口）都在自己的组件树里挂
-`plugins/PluginThemeHost`：窗口之间不共享 `html` 主题类，漏挂的窗口会一直停在云白。宿主只加载
+`plugins/PluginThemeHost`：窗口之间不共享 `html` 主题类，漏挂的窗口只显示内置配色。宿主只加载
 light/dark 调色板与插件 CSS，样式标签清空即恢复内置配色；插件素材槽与背景图规则只认主窗口的
 `data-enso` 挂点，所以设置和设计窗口不会跟着铺壁纸或装饰。会话活动属性
 （`data-enso-session` / `data-enso-activity`，素材槽的 running/waiting/error 状态）依赖 sessions
@@ -143,12 +132,9 @@ sessions 依赖带进设计窗口。插件主题数据经 `extensionPlugins.list
 通道额外放行 Main 权威登记的设计窗口，写与管理通道仍限主窗口与设置窗口（见
 `main/windows.md`）。
 
-**配色方案选择器只在 `sync-terminal` 模式下影响界面外观**。
-在 `system`/`light`/`dark` 下改配色方案看不到界面变化，这是设计如此，不是 bug。
-
-右侧交互终端从当前应用的 `--panel` 和 `--foreground` 读取底色与默认文字，并匹配光标和选区。
-终端配色方案仍提供 ANSI 色；xterm 对应用底色上对比不足的文字做补偿。`sync-terminal` 下，
-应用配色确实来自终端预设时，终端沿用该预设的完整配色。切换只更新已有 xterm 的选项，不重建 PTY。
+终端配色选择器、搜索与收藏独立于桌面外观。右侧交互终端从当前应用的 `--panel` 和 `--foreground`
+读取底色与默认文字，并匹配光标和选区。终端预设提供 ANSI 色；xterm 对应用底色上对比不足的文字做补偿。
+切换只更新已有 xterm 的选项，不重建 PTY。
 `TerminalView` 用 `themeBridge` 观察实际根令牌及异步插件样式；不要只订阅 `settings.theme`，
 也不要把必须送达的通知绑到动画帧，设置窗口遮住主窗口时 Chromium 可以暂停这些帧。
 
@@ -199,7 +185,7 @@ style={{ backgroundColor: theme.background }}
 
 深色填充按钮、停止图标或反色标签的文字使用 `text-inverse-foreground`，不要使用
 `text-background`：后者也会经过背景 alpha 重映射，可见度 100% 时文字会完全透明。
-inverse 令牌取原始 `--background`，仍跟随 light/dark/sync-terminal，但不随面板透明。
+inverse 令牌取原始 `--background`，仍跟随 light/dark，但不随面板透明。
 回归见 `src/renderer/styles/inverseForeground.test.ts`。
 
 处理办法按情况选：

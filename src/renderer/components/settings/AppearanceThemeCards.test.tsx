@@ -12,9 +12,7 @@ const { AppearanceThemeCards } = await import('./AppearanceThemeCards');
 const ENTRIES: ThemeEntry[] = [
   {
     kind: 'builtin',
-    id: 'builtin:ocean',
-    palette: 'ocean',
-    nameKey: 'Ocean Light',
+    id: 'builtin:kiln',
     preview: {
       canvas: '#111111',
       surface: '#222222',
@@ -74,9 +72,9 @@ function card(kind: string): HTMLElement {
 
 describe('AppearanceThemeCards', () => {
   it('renders built-in and plugin themes side by side with source labels', () => {
-    render('builtin:ocean');
+    render('builtin:kiln');
     expect(container.querySelectorAll('[data-theme-card]')).toHaveLength(3);
-    expect(card('builtin').textContent).toContain('Ocean Light');
+    expect(card('builtin').textContent).toContain('Default');
     expect(card('builtin').textContent).toContain('Built-in');
     expect(card('plugin').textContent).toContain('Demo Mint');
     expect(card('plugin').textContent).toContain('Plugin');
@@ -90,7 +88,7 @@ describe('AppearanceThemeCards', () => {
   });
 
   it('selects whichever card is clicked', () => {
-    const onSelect = render('builtin:ocean');
+    const onSelect = render('builtin:kiln');
     act(() => card('plugin').click());
     expect(onSelect).toHaveBeenCalledWith(ENTRIES[1]);
   });

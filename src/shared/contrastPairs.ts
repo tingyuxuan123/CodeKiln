@@ -74,19 +74,6 @@ export interface ContrastDeviation {
 
 export const KNOWN_TOKEN_PAIR_DEVIATIONS: readonly ContrastDeviation[] = [
   {
-    fg: '--primary-foreground',
-    bg: '--primary',
-    floor: 3.7,
-    reason:
-      '白字压海洋蓝填充是 3.75:1，只够大字与非文本底线；主按钮里的 13px 小字仍不足 4.5:1，需调 --primary 深度',
-  },
-  {
-    fg: '--warning-foreground',
-    bg: '--warning',
-    floor: 4,
-    reason: '白字压琥珀填充 4.04:1，差 0.46；调深 --warning 会牵动警示条的观感，待单独确认',
-  },
-  {
     fg: '--brand-foreground',
     bg: '--brand',
     floor: 3.3,

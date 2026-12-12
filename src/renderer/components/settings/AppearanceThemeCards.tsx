@@ -72,7 +72,7 @@ export function AppearanceThemeCards({
         const unavailable = entry.kind === 'plugin-unavailable';
         const label =
           entry.kind === 'builtin'
-            ? t(entry.nameKey)
+            ? t('Default')
             : entry.kind === 'plugin'
               ? entry.name
               : t('Plugin theme unavailable');

@@ -51,7 +51,7 @@ const STRING_VALUE_INPUT_SCHEMA = {
 const THEME_VALUE_INPUT_SCHEMA = {
   type: 'object',
   properties: {
-    value: { type: 'string', enum: ['light', 'dark', 'system', 'sync-terminal'] },
+    value: { type: 'string', enum: ['light', 'dark', 'system'] },
   },
   required: ['value'],
   additionalProperties: false,

@@ -76,7 +76,7 @@ export function observePluginTheme(
   const root = new win.MutationObserver(schedule);
   root.observe(doc.documentElement, {
     attributes: true,
-    attributeFilter: ['class', 'style', 'data-light-palette', 'data-accent'],
+    attributeFilter: ['class', 'style', 'data-builtin-theme', 'data-accent'],
   });
   const styles = new win.MutationObserver(schedule);
   styles.observe(doc.head, {

@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
 import { resolveColorScheme } from '@/lib/colorScheme';
-import { isTerminalThemeDark } from '@/lib/ghosttyTheme';
 import { useSettingsStore } from '@/stores/settings';
 
 function prefersDarkScheme(): boolean {
@@ -10,7 +9,6 @@ function prefersDarkScheme(): boolean {
 /** 跟 html.dark 同一套判定，给 pierre diffs 的 themeType（它默认只跟 OS） */
 export function useColorScheme() {
   const theme = useSettingsStore((s) => s.theme);
-  const terminalTheme = useSettingsStore((s) => s.terminalTheme);
   const [prefersDark, setPrefersDark] = useState(prefersDarkScheme);
 
   useEffect(() => {
@@ -21,10 +19,7 @@ export function useColorScheme() {
     return () => mq.removeEventListener('change', onChange);
   }, []);
 
-  return resolveColorScheme(theme, {
-    prefersDark,
-    terminalIsDark: isTerminalThemeDark(terminalTheme),
-  });
+  return resolveColorScheme(theme, prefersDark);
 }
 
 export function useCodeHighlightOptions<T extends object>(

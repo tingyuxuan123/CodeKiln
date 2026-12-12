@@ -296,10 +296,12 @@ describe('dangerous capability i18n keys', () => {
 });
 
 describe('getTranslation', () => {
-  it('浅色方案仅将 Kettu 浅色标为默认', () => {
-    expect(getTranslation('zh', 'Kettu Light')).toBe('Kettu 白（默认）');
-    expect(getTranslation('zh', 'Cloud Light')).toBe('云白');
-    expect(getTranslation('zh', 'Ocean Light')).toBe('晴空碧海');
+  it('外观模式使用明暗和跟随系统的名称', () => {
+    expect(['Light', 'Dark', 'Follow system'].map((key) => getTranslation('zh', key))).toEqual([
+      '浅色',
+      '深色',
+      '跟随系统',
+    ]);
   });
 
   it('中文返回译文', () => {

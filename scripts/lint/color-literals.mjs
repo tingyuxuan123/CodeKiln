@@ -118,25 +118,11 @@ export const ALLOWED_LITERALS = [
     reason: '同上，棋盘格的两条渐变',
   },
   {
-    file: 'src/renderer/styles/cloudLight.css',
+    file: 'src/renderer/styles/kilnLight.css',
     selector:
-      "html[data-light-palette='cloud-light'] [data-slot='chat-view'] .group\\/user > .bg-muted ::selection",
+      "html[data-builtin-theme='kiln-light'] [data-slot='composer'] button.bg-brand:disabled",
     prop: 'background-color',
-    reason: '用户消息气泡内的选区叠色，需要压在 --muted 上而不是画布上',
-  },
-  {
-    file: 'src/renderer/styles/cloudLight.css',
-    selector:
-      "html[data-light-palette='cloud-light'] [data-slot='composer'] button.bg-brand:disabled",
-    prop: 'background-color',
-    reason: '发送键禁用态的中性灰，方案内已有对应的 --cloud-send-inactive 文字色，待一并提令牌',
-  },
-  {
-    file: 'src/renderer/styles/kettuLight.css',
-    selector:
-      "html[data-light-palette='kettu-light'] [data-slot='composer'] button.bg-brand:disabled",
-    prop: 'background-color',
-    reason: '同 cloud-light：禁用态中性叠色，待与 --kettu-send-inactive 一起提令牌',
+    reason: '禁用态中性叠色，待与 --kiln-send-inactive 一起提令牌',
   },
 ];
 

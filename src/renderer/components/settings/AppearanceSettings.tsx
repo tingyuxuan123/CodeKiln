@@ -1,6 +1,5 @@
 import { IMAGE_EXTENSIONS, VIDEO_EXTENSIONS } from '@shared/localImage';
 import {
-  ArrowUpRight,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -11,7 +10,6 @@ import {
   Moon,
   RefreshCw,
   Sun,
-  Terminal,
 } from 'lucide-react';
 import * as React from 'react';
 import { Button } from '@/components/ui/button';
@@ -54,12 +52,7 @@ import {
   useSettingsStore,
 } from '@/stores/settings';
 import { AppearanceThemeCards } from './AppearanceThemeCards';
-import {
-  buildThemeEntries,
-  type ThemeEntry,
-  themeEntryId,
-  themeSelectionPatch,
-} from './appearanceThemes';
+import { BUILTIN_THEME_ID, buildThemeEntries } from './appearanceThemes';
 import { ChatTypographySettings } from './ChatTypographySettings';
 import { fontWeightOptions } from './constants';
 import {
@@ -666,8 +659,6 @@ export function AppearanceSettings({
   const {
     theme,
     setTheme,
-    lightPalette,
-    setLightPalette,
     accentColor,
     setAccentColor,
     terminalTheme,
@@ -693,8 +684,7 @@ export function AppearanceSettings({
   }[] = [
     { value: 'light', icon: Sun, label: t('Light') },
     { value: 'dark', icon: Moon, label: t('Dark') },
-    { value: 'system', icon: Monitor, label: t('System') },
-    { value: 'sync-terminal', icon: Terminal, label: t('Sync terminal theme') },
+    { value: 'system', icon: Monitor, label: t('Follow system') },
   ];
 
   const accentOptions = ACCENT_COLORS.map((value) => ({
@@ -755,14 +745,6 @@ export function AppearanceSettings({
     () => buildThemeEntries({ pluginThemes, pluginTheme, mode: colorScheme }),
     [pluginThemes, pluginTheme, colorScheme]
   );
-  const selectedThemeId = themeEntryId(pluginTheme, lightPalette);
-
-  const handleThemeEntrySelect = (entry: ThemeEntry) => {
-    const patch = themeSelectionPatch(entry);
-    if (patch.pluginTheme !== undefined) setPluginTheme(patch.pluginTheme);
-    if (patch.lightPalette !== undefined) setLightPalette(patch.lightPalette);
-  };
-
   const previewTheme = React.useMemo(() => {
     return getXtermTheme(terminalTheme) ?? defaultDarkTheme;
   }, [terminalTheme]);
@@ -888,61 +870,16 @@ export function AppearanceSettings({
               })}
             </div>
           </section>
-          <section className="space-y-[12px]" data-settings-row="appearance.themes">
-            <div>
-              <h4 className="text-[calc(14rem/14)] font-medium">{t('Themes')}</h4>
-              <p className="mt-[2px] text-[calc(12rem/14)] leading-[calc(18rem/14)] text-muted-foreground">
-                {t(
-                  'Built-in light themes apply in light mode. A plugin theme overrides light and dark until you pick a built-in theme again.'
-                )}
-              </p>
-            </div>
-
-            <AppearanceThemeCards
-              entries={themeEntries}
-              selectedId={selectedThemeId}
-              onSelect={handleThemeEntrySelect}
-            />
-
-            <div>
-              <Button
-                variant="link"
-                size="sm"
-                data-slot="appearance-more-themes"
-                className="gap-[4px] px-0 text-[calc(12rem/14)]"
-                onClick={() =>
-                  void window.electronAPI.window.openSettings({
-                    category: 'plugins',
-                    rowId: 'plugins.enso',
-                  })
-                }
-              >
-                {t('Get more themes')}
-                <ArrowUpRight className="size-[calc(12rem/14)]" />
-              </Button>
-            </div>
-          </section>
-
-          <div className="border-t border-line pt-[20px]">
-            <h4 className="text-[calc(14rem/14)] font-medium">{t('Personalization')}</h4>
-            <p className="mt-[2px] text-[calc(12rem/14)] leading-[calc(18rem/14)] text-muted-foreground">
-              {t('Mode, accent, typography and surfaces for the selected theme.')}
-            </p>
-          </div>
-
           {/* Theme Mode Section */}
           <section className="space-y-[12px]">
             <div data-settings-row="appearance.theme">
-              <h4 className="text-[calc(14rem/14)] font-medium">{t('Theme mode')}</h4>
-              <p className="mt-[2px] text-[calc(12rem/14)] leading-[calc(18rem/14)] text-muted-foreground">
-                {t('Choose interface theme')}
-              </p>
+              <h4 className="text-[calc(14rem/14)] font-medium">{t('Appearance mode')}</h4>
             </div>
 
             <div
-              className="grid grid-cols-4 gap-[12px] max-sm:grid-cols-2"
+              className="grid grid-cols-3 gap-[12px]"
               role="group"
-              aria-label={t('Theme mode')}
+              aria-label={t('Appearance mode')}
             >
               {themeModeOptions.map((option) => (
                 <button
@@ -964,6 +901,20 @@ export function AppearanceSettings({
               ))}
             </div>
           </section>
+
+          {themeEntries.length > 1 && (
+            <section className="space-y-[12px]" data-settings-row="appearance.themes">
+              <h4 className="text-[calc(14rem/14)] font-medium">{t('Themes')}</h4>
+              <AppearanceThemeCards
+                entries={themeEntries}
+                selectedId={pluginTheme || BUILTIN_THEME_ID}
+                onSelect={(entry) => {
+                  if (entry.kind !== 'plugin-unavailable')
+                    setPluginTheme(entry.kind === 'plugin' ? entry.id : '');
+                }}
+              />
+            </section>
+          )}
 
           <section className="space-y-[12px] border-t border-line pt-[20px]">
             <div data-settings-row="appearance.accent">

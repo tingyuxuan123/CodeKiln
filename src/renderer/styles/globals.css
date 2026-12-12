@@ -3,9 +3,7 @@
 @import "@fontsource-variable/inter/opsz-italic.css";
 @import "@fontsource-variable/jetbrains-mono/wght.css";
 @import "./shared.css";
-@import "./kettuLight.css";
-@import "./mintLight.css";
-@import "./cloudLight.css";
+@import "./kilnLight.css";
 /* The plugin owns a separately compiled, scoped utilities/theme sheet. */
 @source not "../features/design/vetta";
 
@@ -58,7 +56,7 @@
   /* 两级表面：外壳（窗口底色）与面板（侧栏 / 工作区） */
   --color-shell: var(--shell);
   --color-panel: var(--panel);
-  /* 项目/会话导航面：介于外壳与内容区之间，sync-terminal 写入 shell/panel 后自动跟随 */
+  /* 项目/会话导航面：介于外壳与内容区之间 */
   --color-nav: color-mix(in srgb, var(--color-shell) 33%, var(--color-panel));
   --color-control: var(--color-secondary);
   --color-line: color-mix(in srgb, var(--color-border) 55%, var(--color-panel));
@@ -95,10 +93,7 @@
 }
 
 @layer base {
-  /*
-   * 浅色：晴空碧海（ocean-light）。低饱和蓝灰，外壳/侧栏 = 背景 94%，内容区 97%，
-   * 平铺分栏只靠明度与 1px 细线分层，强调蓝只留给主操作、选中与状态。
-   */
+  /* Kiln Light 是首次渲染的默认色，深色由 .dark 覆盖。 */
   :root {
     color-scheme: light;
     --font-family-sans: "Inter Variable", "Platform Chinese", "PingFang SC", "Microsoft YaHei",
@@ -107,39 +102,43 @@
       Consolas, monospace;
     --font-size-base: 14px;
     --composer-font-size: calc(15rem / 14);
-    --background: rgb(245 248 250);
-    --foreground: rgb(27 38 50);
-    --card: rgb(245 248 250);
-    --card-foreground: rgb(27 38 50);
-    --popover: rgb(255 255 255);
-    --popover-foreground: rgb(27 38 50);
-    --primary: rgb(64 138 191);
-    --primary-foreground: rgb(255 255 255);
-    --secondary: rgb(221 231 238);
-    --secondary-foreground: rgb(36 51 66);
-    --muted: rgb(228 236 241);
-    --muted-foreground: rgb(87 102 117);
-    --accent: rgb(223 231 236);
-    --accent-foreground: rgb(27 38 50);
-    --destructive: rgb(173 75 83);
-    --destructive-foreground: rgb(255 255 255);
-    --success: rgb(54 120 90);
-    --success-foreground: rgb(255 255 255);
-    --warning: rgb(166 117 37);
-    --warning-foreground: rgb(255 255 255);
-    --info: rgb(57 124 172);
-    --info-foreground: rgb(255 255 255);
-    --border: rgb(205 219 228);
-    --input: rgb(205 219 228);
-    --ring: rgb(64 138 191);
-    /* 外壳（标题栏/图标轨/侧栏）与内容区两级：外壳暗一档，平铺不加卡片外框 */
-    --shell: rgb(234 241 245);
-    --panel: rgb(245 248 250);
+    --shell: #f8f8f8;
+    --panel: #ffffff;
+    --background: #ffffff;
+    --card: #ffffff;
+    --popover: #ffffff;
+    --foreground: #1f1f1f;
+    --card-foreground: var(--foreground);
+    --popover-foreground: var(--foreground);
+
+    /* 中性控件与悬停：Kettu 的中性面是 #f4f4f5，hover 只有 4% 黑 */
+    --secondary: #f4f4f5;
+    --secondary-foreground: var(--foreground);
+    --muted: #f4f4f5;
+    --muted-foreground: #5c5c5c;
+    --accent: rgb(0 0 0 / 4%);
+    --accent-foreground: var(--foreground);
+    --border: rgb(0 0 0 / 10%);
+    --input: rgb(0 0 0 / 16%);
+
+    /* 强调图标与实心主操作取墨色：Kettu 把蓝色只留给控件，宿主控件已走强调色，
+       留着控件蓝会让建议卡图标、模型选择器、思考档位整屏发蓝。 */
+    --primary: #1f1f1f;
+    --primary-foreground: #ffffff;
+    --ring: var(--brand);
+    --success: #2e7550;
+    --success-foreground: #ffffff;
+    --destructive: #ac3b2d;
+    --destructive-foreground: #ffffff;
+    --warning: #936600;
+    --warning-foreground: #ffffff;
+    --info: #48525f;
+    --info-foreground: #ffffff;
     /* modern 几何：卡片/面板/控件统一 6px，胶囊与圆形仍走 rounded-full */
     --radius: 6px;
   }
 
-  /* 深色：Kettu 的深色令牌（其 [data-theme='dark']）。侧栏比页面暗一档、浮层比页面亮一档，
+  /* Kiln Dark：侧栏比页面暗一档、浮层比页面亮一档，
    * 靠明度分层而不是投影；描边是白色细线；默认强调色（狐狸橙）在 shared.css 的 .dark。
    */
   .dark {
@@ -460,7 +459,7 @@
 /**
  * 背景图模式（useBackgroundImage 挂类 + 写 alpha 变量）：
  * 用 CSS 相对颜色把面板类令牌重映射为半透明，保留原色相只改 alpha，
- * 因此兼容 light / dark / sync-terminal（ghostty 主题写入的任意颜色）。
+ * 因此兼容 light / dark 与插件主题。
  * 注意只改 --color-*（Tailwind 工具类引用层），不动 --background 等原始令牌，
  * 避免循环引用，也让 body 能继续拿到实心底色。
  */

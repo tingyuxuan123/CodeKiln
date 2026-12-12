@@ -29,13 +29,10 @@ describe('light palette accent overrides', () => {
     ).toBe(color);
   });
 
-  it.each([
-    ['kettu-light', './kettuLight.css'],
-    ['mint-light', './mintLight.css'],
-    ['cloud-light', './cloudLight.css'],
-  ])('%s persistent selection and focus use the chosen accent', (palette, file) => {
-    const scope = `html[data-light-palette='${palette}']`;
-    expect(declarations(file, scope)['--ring']).toBe('var(--brand)');
+  it('Kiln persistent selection and focus use the chosen accent', () => {
+    const file = './kilnLight.css';
+    const scope = "html[data-builtin-theme='kiln-light']";
+    expect(declarations('./globals.css', ':root')['--ring']).toBe('var(--brand)');
     expect(
       declarations(file, `${scope} [data-slot='conversation-row'][data-active='true']`)[
         'background-color'

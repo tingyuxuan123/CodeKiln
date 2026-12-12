@@ -55,7 +55,6 @@ export const SETTINGS_STATE_FIELDS = [
   'theme',
   'pluginAutoUpdate',
   'pluginTheme',
-  'lightPalette',
   'workspaceLayout',
   'accentColor',
   'chatTypography',
