@@ -7,10 +7,11 @@ import {
 	isOffscreenServerUnavailable,
 	OFFSCREEN_RASTER_SLOTS,
 	offscreenRasterSupported,
+	onVerificationPreview,
 	releaseOffscreenRasterSession,
 } from "./offscreen-raster";
 import { deleteTiles, loadTiles, pruneRasters, readTileBlobs, saveFrameIndex } from "./raster-cache";
-import { createIngest } from "./raster/ingest";
+import { createIngest, decodeDataUrl } from "./raster/ingest";
 import { type CaptureScheduler, createCaptureScheduler } from "./raster/scheduler";
 import { createRasterStore, type RasterStore } from "./raster/store";
 import { BASE_RATIO } from "./raster/types";
@@ -185,9 +186,20 @@ export function useFrameRasters({ cacheKey, activeFrameId, interacting, suspende
 		if (stampsRef.current) store.setStamps(scopedStamps(stampsRef.current, storageScope.current));
 		pushDemand(target);
 		const offErrors = onFrameErrors(() => scheduler.poke());
+		const offPreview = onVerificationPreview(port, ({ frameId, width, height }) => {
+			const before = store.snapshot(frameId);
+			if (!before || before.width !== width || before.height !== height || store.hasImage(frameId)) return;
+			return (dataUrl) => {
+				// 截图跨越了改稿、改尺寸、换画布或正式块到达，旧图都不能再接管显示。
+				if (disposed || store.snapshot(frameId) !== before || getFrameError(frameId)) return;
+				scheduler.retryMissing(frameId);
+				store.preview(frameId, decodeDataUrl(dataUrl));
+			};
+		});
 		return () => {
 			disposed = true;
 			systemRef.current = null;
+			offPreview();
 			offErrors();
 			scheduler.dispose();
 			ingest.dispose();
@@ -231,6 +243,19 @@ export function useFrameRasters({ cacheKey, activeFrameId, interacting, suspende
 		refreshAll();
 		setReloadNonce((value) => value + 1);
 	}, [offscreenActive, port, refreshAll]);
+
+	// 失败记录比一次截图活得久。正式图恢复或画框被删后要把有限的兜底名额让给下一帧。
+	useEffect(() => {
+		if (!system || !failures.size) return;
+		const prune = (): void => {
+			setFailures((current) => {
+				const missing = new Set([...current].filter((id) => system.store.snapshot(id)?.covered === false));
+				return missing.size === current.size ? current : missing;
+			});
+		};
+		prune();
+		return system.store.subscribeCoverage(prune);
+	}, [system, failures]);
 
 	const mounted = useMemo(() => {
 		const ids = new Set(forced);

@@ -42,8 +42,8 @@ export interface FrameRaster {
 	/** 基础层每一块都有图（不论是否过期）。 */
 	covered: boolean;
 	/**
-	 * 上一次改尺寸之前的画面，按旧尺寸贴左上角显示，直到新尺寸的基础层截齐：均分的网格
-	 * 一改高度每一块都对不上，没有它的话 agent 每改一次展开帧的内容高度，画面就闪成加载点。
+	 * 过渡画面：改尺寸之前的旧图，或缺图时收到的整帧验收图。按原尺寸贴左上角显示，
+	 * 直到基础层截齐。它不参与缓存新鲜度和覆盖判定。
 	 */
 	previous: { width: number; height: number; layers: readonly RasterLayer[] } | null;
 }

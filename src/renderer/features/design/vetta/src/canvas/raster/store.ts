@@ -75,6 +75,8 @@ export interface RasterStore {
 	/** frame 尺寸变了：重排网格，丢掉对不上的块。 */
 	resize(frameId: string, size: { width: number; height: number }): void;
 	invalidate(frameId: string): void;
+	/** 整帧验收图只作过渡，不算基础块、不落库。 */
+	preview(frameId: string, blob: Blob): void;
 	commit(commit: TileCommit): void;
 	/** 最清晰的、单块就是整帧的那一层的图（渲染图工作台的预览）。 */
 	bestImage(frameId: string): Promise<Blob | null>;
@@ -119,7 +121,7 @@ interface Entry {
 	generation: number;
 	stamp: string | null;
 	layers: LayerState[];
-	/** 改尺寸之前的画面（见 FrameRaster.previous）；新尺寸的基础层截齐就丢掉。 */
+	/** 旧尺寸画面或临时验收图（见 FrameRaster.previous）；基础层截齐就丢掉。 */
 	previous: { width: number; height: number; layers: LayerState[] } | null;
 	/** 基础层内容换过几次（封面输入版本）。 */
 	baseVersion: number;
@@ -543,6 +545,21 @@ export function createRasterStore(options: RasterStoreOptions): RasterStore {
 			notify(frameId, entry);
 			notifyCoverage();
 		},
+		preview(frameId, blob) {
+			const entry = entries.get(frameId);
+			if (!entry || !retained(frameId) || hasSlots(entry.layers) || entry.previous) return;
+			// 复用改尺寸时的过渡层及其 URL 生命周期，不能把交付图的倍率当成某一档正式块。
+			const { width, height } = entry;
+			entry.previous = {
+				width, height,
+				layers: [{
+					ratio: BASE_RATIO,
+					grid: [{ x: 0, y: 0, width, height }],
+					slots: [{ blob, persisted: false, generation: entry.generation, stamp: null, usedAt: now(), bytes: blob.size, url: null }],
+				}],
+			};
+			materialize(frameId, entry);
+		},
 		commit(commit) {
 			const entry = entries.get(commit.frameId);
 			const layer = entry?.layers.find((candidate) => candidate.ratio === commit.ratio);
@@ -562,6 +579,7 @@ export function createRasterStore(options: RasterStoreOptions): RasterStore {
 				bytes: commit.blob.size,
 				url: retained(commit.frameId) ? URL.createObjectURL(commit.blob) : null,
 			};
+			if (commit.ratio === BASE_RATIO && isCovered(entry)) dropPrevious(entry);
 			notify(commit.frameId, entry);
 			if (commit.ratio > BASE_RATIO) {
 				evict();
@@ -570,7 +588,6 @@ export function createRasterStore(options: RasterStoreOptions): RasterStore {
 			if (commit.ratio !== BASE_RATIO) return;
 			entry.baseVersion += 1;
 			const covered = isCovered(entry);
-			if (covered) dropPrevious(entry);
 			if (covered && cacheKey !== null) {
 				persistence.saveIndex(cacheKey, commit.frameId, {
 					v: 2,

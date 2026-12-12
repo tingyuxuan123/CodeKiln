@@ -12,8 +12,9 @@ import type { PluginContext } from "@vetta-org/plugin-sdk";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearFrameErrors, setFrameError } from "../src/canvas/design-runtime";
 import { type FrameRasterState, useFrameRasters } from "../src/canvas/frame-raster";
-import { OFFSCREEN_RASTER_SLOTS } from "../src/canvas/offscreen-raster";
+import { captureFrameOffscreen, OFFSCREEN_RASTER_SLOTS } from "../src/canvas/offscreen-raster";
 import { IDLE_MS, MAX_CAPTURE_ATTEMPTS, RETRY_BACKOFF_MS } from "../src/canvas/raster/scheduler";
+import { selectTiles } from "../src/canvas/raster/view";
 import type { TileRecord } from "../src/canvas/raster-cache";
 import type { VetdFrameEntry } from "../src/vetd/manifest-types";
 import { setPluginCtx } from "../src/plugin-context";
@@ -267,6 +268,93 @@ describe("useFrameRasters", () => {
 		expect(latest.rasters?.store.snapshot("a")?.covered).toBe(false);
 		expect(latest.isMounted("a")).toBe(true);
 		expect(latest.isLive("a")).toBe(true);
+	});
+
+	it("三帧重试耗尽后，交付截图立即垫住没有兜底 iframe 的帧，只恢复这一帧的基础块", async () => {
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+		let recovered = false;
+		const captures: string[] = [];
+		installOffscreen(async (options) => {
+			if (options.sessionKey?.endsWith(":delivery")) return { dataUrl: CAPTURED, scaleFactor: 2 };
+			if (!recovered) throw new Error("Design capture timed out");
+			captures.push(options.prepareScript ?? "");
+			return { dataUrl: RECAPTURED, scaleFactor: 1 };
+		});
+		await mount();
+		const ids = ["index", "projects", "task"];
+		await attach(ids.map((id) => frame(id)), stampsOf(...ids));
+		const store = latest.rasters!.store;
+		latest.setViewport({ x: 0, y: 0, zoom: 1 }, { width: 1200, height: 900 }, false);
+		await advance(100);
+		warn.mockRestore();
+		// 兜底按失败先后分配，不一定是画布上排在最后的那一帧没分到。
+		const missing = ids.filter((id) => !latest.isMounted(id));
+		expect(missing).toHaveLength(1);
+		const [id] = missing;
+		const release = store.retain(id);
+		const image = () => selectTiles(store.snapshot(id), null, { x: 0, y: 0 }, 1).under?.tiles[0]?.url;
+		expect(image()).toBeUndefined();
+		recovered = true;
+		const request = { port: 5173, frameId: id, width: 390, height: 844, quality: 0.9, probeLayout: true };
+		await captureFrameOffscreen({ ...request, port: 5174 });
+		await captureFrameOffscreen({ ...request, height: 700 });
+		expect(image()).toBeUndefined();
+		await captureFrameOffscreen(request);
+		const preview = image();
+		expect(preview).toBeTruthy();
+		expect(store.snapshot(id)?.covered).toBe(false);
+		expect(store.coverVersionOf(id)).toBeNull();
+		await advance(100);
+		expect(captures).toHaveLength(1);
+		expect(store.snapshot(id)?.covered).toBe(true);
+		expect(image()).toBeTruthy();
+		expect(image()).not.toBe(preview);
+		const actual = image();
+		await captureFrameOffscreen(request);
+		await advance(100);
+		expect(image()).toBe(actual);
+		expect(captures).toHaveLength(1);
+		release();
+	});
+
+	it("恢复或移除的帧释放兜底名额，剩下的缺图帧不用等下一次改稿", async () => {
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+		let recovered = false;
+		installOffscreen(async () => {
+			if (!recovered) throw new Error("Design capture timed out");
+			return { dataUrl: CAPTURED, scaleFactor: 1 };
+		});
+		await mount();
+		const ids = ["a", "b", "c", "d"];
+		await attach(ids.map((id) => frame(id)), stampsOf(...ids));
+		latest.setViewport({ x: 0, y: 0, zoom: 1 }, { width: 1200, height: 900 }, false);
+		await advance(100);
+		warn.mockRestore();
+		const live = ids.filter(latest.isLive);
+		const waiting = ids.filter((id) => !latest.isLive(id));
+		expect(live).toHaveLength(2);
+		recovered = true;
+		latest.invalidate(live[0]);
+		await advance(100);
+		expect(latest.rasters?.store.snapshot(live[0])?.covered).toBe(true);
+		expect(waiting.filter(latest.isLive)).toHaveLength(1);
+		await attach(ids.filter((id) => id !== live[1]).map((id) => frame(id)));
+		expect(ids.filter(latest.isLive)).toEqual(waiting);
+	});
+
+	it("交付截图期间源码变了，不把上一版截图垫到新帧上", async () => {
+		let finish!: (outcome: OffscreenResult) => void;
+		installOffscreen(() => new Promise((resolve) => { finish = resolve; }));
+		await mount();
+		await attach([frame("task")], stampsOf("task"));
+		const store = latest.rasters!.store;
+		const release = store.retain("task");
+		const pending = captureFrameOffscreen({ port: 5173, frameId: "task", width: 390, height: 844, quality: 0.9, probeLayout: true });
+		latest.setStamps(new Map([["task", "s2"]]));
+		finish({ dataUrl: CAPTURED, scaleFactor: 2 });
+		await pending;
+		expect(selectTiles(store.snapshot("task"), null, { x: 0, y: 0 }, 1).under).toBeNull();
+		release();
 	});
 
 	it("构建失败的帧不截，错误清空后重新进队列", async () => {

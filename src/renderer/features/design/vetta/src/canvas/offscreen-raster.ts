@@ -103,6 +103,17 @@ const MAX_STORAGE_SEED_CHARS = 256 * 1024;
 /** 引擎端口 → 画布那侧 localStorage 的快照（已序列化）。null 表示不同步。 */
 const storageSeeds = new Map<number, string | null>();
 
+/** 验收图可以暂时垫住缺图的画框。开截时绑定当前画布，结束时不能再按端口找新画布。 */
+type PreviewReceiver = (request: OffscreenRasterRequest) => ((dataUrl: string) => void) | undefined;
+const previewReceivers = new Map<number, PreviewReceiver>();
+
+export function onVerificationPreview(port: number, receive: PreviewReceiver): () => void {
+	previewReceivers.set(port, receive);
+	return () => {
+		if (previewReceivers.get(port) === receive) previewReceivers.delete(port);
+	};
+}
+
 /**
  * 记下画布那侧的 localStorage 快照，之后这个引擎的离屏截图都按它的状态出图
  * （为什么需要见 engine/src/storage-sync.ts）。返回快照是否与上次不同。
@@ -329,11 +340,17 @@ export async function captureFrameOffscreen(
 			}),
 		);
 	const probe = request.probeLayout === true ? { probeScript: DELIVERY_PROBE_SCRIPT } : {};
-	if (request.height <= OFFSCREEN_MAX_VIEWPORT_PX) {
-		const result = await shoot(probe);
-		return { dataUrl: result.dataUrl, probe: result.probe };
+	const preview = request.probeLayout && request.slot === undefined ? previewReceivers.get(request.port)?.(request) : undefined;
+	const result = request.height <= OFFSCREEN_MAX_VIEWPORT_PX
+		? await shoot(probe)
+		: await stitchTallFrame(request, viewportHeight, shoot, probe);
+	try {
+		preview?.(result.dataUrl);
+	} catch (error) {
+		// 画布补图失败不能吞掉已经成功的交付图。
+		console.warn("[vetd] 验收图预览失败", error);
 	}
-	return stitchTallFrame(request, viewportHeight, shoot, probe);
+	return { dataUrl: result.dataUrl, probe: result.probe };
 }
 
 /**

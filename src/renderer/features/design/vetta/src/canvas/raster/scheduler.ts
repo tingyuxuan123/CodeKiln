@@ -86,6 +86,8 @@ export interface CaptureScheduler {
 	setDemand(demand: CaptureDemand): void;
 	invalidate(frameId: string): void;
 	invalidateAll(): void;
+	/** 验收已成功，允许缺失的基础块从失败中恢复。不改变源码代数，不重复派发在途任务。 */
+	retryMissing(frameId: string): void;
 	/** 外部条件变了（构建错误清掉、iframe 渲染完）：重新看一遍能不能开工。 */
 	poke(): void;
 	dispose(): void;
@@ -520,6 +522,12 @@ export function createCaptureScheduler(options: CaptureSchedulerOptions): Captur
 			failed.clear();
 			for (const frame of frames) store.invalidate(frame.id);
 			schedule(0);
+		},
+		retryMissing(frameId) {
+			const base = store.snapshot(frameId)?.layers.find((layer) => layer.ratio === BASE_RATIO);
+			base?.tiles.forEach((tile, index) => {
+				if (!tile && failed.delete(keyOf(frameId, BASE_RATIO, index))) schedule(0);
+			});
 		},
 		poke() {
 			schedule(0);
