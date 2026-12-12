@@ -247,7 +247,16 @@ test('send picker really dispatches to the chosen session and shows confirmed do
   assert.equal(f.injections[0].sessionId, 'target');
   assert.equal(f.injections[0].sameWorkspace, true);
   assert.match(f.$('notice').textContent, /确认接收/);
-  assert.match(f.$('items').querySelector('.todo__flag').textContent, /进行中/);
+  // 插件先写 notice 再 await load() 重绘列表，标志位断言必须等重绘，否则慢机器上读到 null。
+  assert.ok(
+    await f.until(() =>
+      f
+        .$('items')
+        .querySelector('.todo__flag')
+        ?.textContent.match(/进行中/)
+    ),
+    '发送成功后待办应显示进行中'
+  );
 });
 
 test('restoring many hidden sidebar instances does not call the host until one becomes visible', async (t) => {
