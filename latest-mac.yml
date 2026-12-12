@@ -1,37 +1,30 @@
-version: 0.3.28
+version: 0.3.29
 files:
-  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.28/CodeKiln-0.3.28-arm64-mac.zip
-    sha512: OYC6wFGCpPZ/TQstfdRHUm+IPntV0/zoKfMj1cJJAWp5PHQtUubh4tFwqqZQWVezwCNIAhkZhXpl/BLmBdychA==
-    size: 188596588
-  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.28/CodeKiln-0.3.28-arm64.dmg
-    sha512: ke3Cs08Jhgcz5W5pwPatBPtbR4cHsoeDlnZgw6PA2COsOHeX7r4JjG61GrCS1sBBQDbt82S5Ow3955oOdAavKw==
-    size: 182865988
-path: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.28/CodeKiln-0.3.28-arm64-mac.zip
-sha512: OYC6wFGCpPZ/TQstfdRHUm+IPntV0/zoKfMj1cJJAWp5PHQtUubh4tFwqqZQWVezwCNIAhkZhXpl/BLmBdychA==
-releaseDate: 2026-12-12T02:06:03.117Z
-releaseName: CodeKiln 0.3.28 — 个人测试
+  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.29/CodeKiln-0.3.29-arm64-mac.zip
+    sha512: oVewl1Mg0gRwpCX7+ix0+RJcwu6cfSkscuBXcJUHteiaMH0GleLURazsuqaCKHybbSly3YSycJlNMrdGU8xX5A==
+    size: 188840355
+  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.29/CodeKiln-0.3.29-arm64.dmg
+    sha512: DmefA7odcNqIgBuRoD37EGYmfl7PifWlhOyMEAcRLn40gfYFiOMBQy27oHaeGhDtX01hubnuD1M7NyNZA2ylmg==
+    size: 183130776
+path: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.29/CodeKiln-0.3.29-arm64-mac.zip
+sha512: oVewl1Mg0gRwpCX7+ix0+RJcwu6cfSkscuBXcJUHteiaMH0GleLURazsuqaCKHybbSly3YSycJlNMrdGU8xX5A==
+releaseDate: 2026-12-12T06:22:51.182Z
+releaseName: CodeKiln 0.3.29 — 个人测试
 releaseNotes: >
-  # CodeKiln 0.3.28
+  # CodeKiln 0.3.29
 
 
-  - Git 面板新增「历史」「审查」和「管理」工作台：可按仓库查看提交图谱、逐条查看改动与
-  blame，并按勾选的改动行提交，提交前校验索引快照，仓库状态变化会提示重新读取。
+  - 首次启动时，新的狐狸欢迎页提供「开始设置」和「稍后设置」两个入口。已完成引导的用户升级后无需重新设置。
 
-  - Git 管理对话框可切换分支、新建或删除本地分支，变更视图也能切换同一仓库的其他项目及其工作区，不用离开当前窗口。
+  - 可按需选择模型中心、技能、MCP 服务器、指令文件和子代理类型。引导只显示选中的步骤，支持返回改选或跳过；勾选不会自动导入任何配置。
 
-  - 设计稿支持复用当前项目的本地风格包，也可单独刷新远端风格清单，重新开稿时不会覆盖已有风格文件。
+  - 内置外观统一为 Kiln 浅色、深色和跟随系统三种模式。原先跟随终端的外观改为跟随系统，保留终端配色、强调色和插件主题偏好。
 
-  - 新增响应式检查：在多个视口下预览并截图（首屏或整页），检查必检元素；设计改动后对应检查会标记为待复查。
-
-  - 画框右键菜单可直接按需生成图片或导入本地图片补齐素材，并校验素材归属，不会覆盖已有文件。
-
-  - 内置 codekiln、ink-mist、brick-stage 三套风格资源，可在设计开稿页直接选用。
-
-  - 聊天工作日志会区分「搜索无结果」「检查未通过」和「工具执行异常」，同一轮的复查按结果汇总显示，不再把空搜索误报为失败。
+  - 调整聊天侧栏间距，将项目折叠和添加操作移到视图切换栏，并优化输入框焦点、发送按钮禁用状态和文件卡片分隔线。
 
 
   ---
 
 
-  个人测试通道 0.3.28：仅供信任 EnsoCode Local Signing 证书的 Mac arm64
+  个人测试通道 0.3.29：仅供信任 EnsoCode Local Signing 证书的 Mac arm64
   使用。不是正式发布（latest），未公证。安装与重启由用户操作。
