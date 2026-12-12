@@ -44,6 +44,7 @@ node scripts/cdp.mjs click '[data-session-id="ID"]' --button right
 脚本先尝试 `Page.bringToFront`；若仍未聚焦，macOS 仅通过 `/json/version` 的 **browser target** 调 `SystemInfo.getProcessInfo` 确认唯一 browser PID，再按 **unix id** 激活该实例。禁止按 Electron 进程名选第一个（可能误激活用户另一实例）。PID/权限/实际焦点不能可靠确认时返回 `MANUAL_FOCUS_REQUIRED`，请人工聚焦；不伪报成功，不自动重放点击/输入。
 
 其它要点：
+- 判“功能没加载”前先核实**截图对应的进程和 renderer**：比对回环端口监听进程的 PID、工作目录与目标 renderer 的模块加载记录。安装包 `Info.plist`、磁盘上的包或远端分支都不是目标窗口实际加载内容的证据，不能据此推断需要发布或重启。
 - dnd-kit 等 PointerSensor 库必须走真实指针管线；eval 里合成 PointerEvent/HTML5 drag 事件无效。
 - 拖拽需要 press 后**分段** move（越过 activation 距离阈值），落点前悬停 ~150ms 让 droppable 识别。
 - 拖到“拖动中才出现的落点”（如临时 drop bar）：先 press+小幅 move 激活拖拽，再 query 落点坐标继续 move。

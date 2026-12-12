@@ -44,9 +44,11 @@
 pnpm typecheck && pnpm lint && pnpm test
 ```
 
-修改桌面/手机共享聊天或 UI 组件时，另跑
-`pnpm --filter @enso/phone typecheck && pnpm --filter @enso/phone build`。
-根 TypeScript 配置不覆盖手机包；桌面导出、props 和 store 字段变化不能只靠根检查验收。
+手机端 PWA 包（原 `@enso/phone`）已移除，不要再按 `pnpm --filter @enso/phone` 验收：pnpm 匹配不到包时
+不会失败，过滤命令退出 0 不代表目标包跑过脚本。现存客户端是 `android/` 原生 Kotlin 工程（自带配对实现），
+修改 `android/` 时按 [`AGENTS.md`](../AGENTS.md) 在该目录运行 `./gradlew check`。桌面侧与远程/配对协议相关的
+代码在 `packages/remote`（`@enso/remote`），已由根 `typecheck` 覆盖（`tsconfig.json` 的别名与 include）；
+桌面导出、props 和 store 字段变化不能只靠根检查验收。
 
 一个可独立描述的修复、功能或重构使用一个独立提交，不把无关改动混在一起。
 
