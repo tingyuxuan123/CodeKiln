@@ -10,7 +10,11 @@ import {
 import { BUILTIN_TOOLS } from './types/builtinTools';
 
 it('translates CodeKiln branding without falling back to English keys', () => {
-  expect(translate('zh', 'Welcome to CodeKiln')).toBe('欢迎使用CodeKiln');
+  expect(translate('zh', 'Welcome to CodeKiln')).toBe('欢迎使用 CodeKiln');
+  expect(translate('zh', 'Start setup')).toBe('开始设置');
+  expect(translate('zh', 'Set up later')).toBe('稍后设置');
+  expect(translate('zh', 'Choose what to set up')).toBe('选择设置项');
+  expect(translate('zh', 'Open workbench')).toBe('进入工作台');
   expect(translate('zh', 'Open inside CodeKiln')).toBe('在CodeKiln内打开');
   expect(translate('zh', 'That is not a CodeKiln pairing link.')).toBe('这不是CodeKiln配对链接。');
   expect(translate('zh', 'Ask CodeKiln')).toBe('询问 CodeKiln');

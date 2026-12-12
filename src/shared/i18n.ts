@@ -1526,9 +1526,16 @@ export const zhTranslations: Record<string, string> = {
   'Preset is locked after the conversation starts': '对话开始后预设已锁定，不能中途替换',
   Path: '路径',
   // Onboarding
-  'Welcome to CodeKiln': '欢迎使用CodeKiln',
-  'Import your providers and assets from local AI apps to get started. You can skip any step.':
-    '从本地 AI 应用导入模型服务与资源即可开始，每一步都可跳过。',
+  'Welcome to CodeKiln': '欢迎使用 CodeKiln',
+  'Connect a model or import your settings from local AI apps.':
+    '接入常用的模型，或从本地 AI 应用导入已有配置。',
+  'Start setup': '开始设置',
+  'Set up later': '稍后设置',
+  'Choose what to set up': '选择设置项',
+  'Choose what you need now. You can add the rest in Settings later.':
+    '勾选现在需要的项目，其他项目可以稍后在设置中添加。',
+  'Open workbench': '进入工作台',
+  'Setup progress': '引导进度',
   'Sign in with a provider subscription, or import API providers from local AI apps':
     '使用订阅账号登录，或从本地 AI 应用导入 API 服务',
   'Import skills from Claude Code, Codex or Cursor': '从 Claude Code、Codex 或 Cursor 导入技能',
@@ -1539,7 +1546,6 @@ export const zhTranslations: Record<string, string> = {
   Back: '上一步',
   Skip: '跳过',
   Next: '下一步',
-  'Get started': '开始',
   Close: '关闭',
   Minimize: '最小化',
   Maximize: '最大化',

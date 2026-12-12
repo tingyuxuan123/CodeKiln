@@ -1,9 +1,22 @@
 import { ENSO_AGENT_TYPE_KEY } from '@shared/builtinAgents';
 import { resolveChatModel } from '@shared/defaultModel';
-import { Bot, Check, Layers, Plug, Server, Sparkles, Wand2, X } from 'lucide-react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  Bot,
+  Box,
+  ChevronRight,
+  FileText,
+  type LucideIcon,
+  Plug,
+  Sparkles,
+  X,
+} from 'lucide-react';
 import * as React from 'react';
 import { AskCodeKilnIcon } from '@/components/app/NavIcons';
+import { EnsoMark } from '@/components/chat/EnsoMark';
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
 import { useOverlayGuard } from '@/hooks/useOverlayGuard';
 import { useI18n } from '@/i18n';
 import { cn } from '@/lib/utils';
@@ -14,11 +27,13 @@ import { AgentTypeList } from '../settings/AgentTypesSettings';
 import { LocalAssetImportDialog } from '../settings/LocalAssetImportDialog';
 import { LocalImportDialog } from '../settings/LocalImportDialog';
 import { ProviderSetupWizard } from '../settings/ProviderSetupWizard';
+import fox from './fox-at-work.webp';
 
-type StepId = 'welcome' | 'provider' | 'skill' | 'mcp' | 'instruction' | 'agentType' | 'done';
-const STEPS: StepId[] = ['welcome', 'provider', 'skill', 'mcp', 'instruction', 'agentType', 'done'];
+const SETUP_ORDER = ['provider', 'skill', 'mcp', 'instruction', 'agentType'] as const;
+type SetupId = (typeof SETUP_ORDER)[number];
+type SetupItem = { icon: LucideIcon; title: string; desc: string; content: React.ReactNode };
 
-/** 首次运行引导：欢迎 → 四类导入 → 完成；每步可跳过，随时可关闭 */
+/** 勾选只决定本次引导的路径，实际配置仍由各自的弹窗完成。 */
 export function Onboarding() {
   const { t } = useI18n();
   useOverlayGuard();
@@ -41,7 +56,11 @@ export function Onboarding() {
       virtualModels,
     }).source !== 'none';
 
+  const [selected, setSelected] = React.useState<readonly SetupId[]>(SETUP_ORDER);
+  const steps: (SetupId | 'welcome' | 'choose' | 'done')[] = ['welcome', 'choose', ...selected];
+  if (selected.length) steps.push('done');
   const [stepIndex, setStepIndex] = React.useState(0);
+  const step = steps[stepIndex];
   const [importKind, setImportKind] = React.useState<'skill' | 'mcp' | 'instruction' | null>(null);
   const [providerOpen, setProviderOpen] = React.useState(false);
   const [setupOpen, setSetupOpen] = React.useState(false);
@@ -102,67 +121,90 @@ export function Onboarding() {
       });
     };
   }, []);
-  const step = STEPS[stepIndex];
+
+  React.useLayoutEffect(() => {
+    const panel = dialogRef.current?.querySelector<HTMLElement>('[data-slot="onboarding-step"]');
+    panel?.querySelector<HTMLElement>(step === 'welcome' ? 'button' : 'h2')?.focus();
+  }, [step]);
 
   const finish = () => setOnboarded(true);
   const summonEnso = () => {
     finish();
     void window.electronAPI.window.summonAgent({ typeKey: ENSO_AGENT_TYPE_KEY });
   };
-  const next = () => setStepIndex((i) => Math.min(STEPS.length - 1, i + 1));
+  const next = () => setStepIndex((i) => Math.min(steps.length - 1, i + 1));
   const prev = () => setStepIndex((i) => Math.max(0, i - 1));
 
-  const importStep: Record<
-    'provider' | 'skill' | 'mcp' | 'instruction',
-    {
-      icon: React.ElementType;
-      title: string;
-      desc: string;
-      count: number;
-      onImport: () => void;
-      importLabel: string;
-      /** 可选的第二入口，目前只有 provider 步骤用：订阅登录与本地导入并列 */
-      secondary?: { label: string; onClick: () => void };
-    }
-  > = {
+  const items: Record<SetupId, SetupItem> = {
     provider: {
-      icon: Server,
+      icon: Box,
       title: t('Model Providers'),
       desc: t('Add a provider subscription or API Key, or import providers from local AI apps'),
-      count: providers.length,
-      onImport: () => setSetupOpen(true),
-      importLabel: t('Add model or provider'),
-      secondary: { label: t('Import from local apps'), onClick: () => setProviderOpen(true) },
+      content: (
+        <ImportActions count={providers.length}>
+          <ImportAction onClick={() => setSetupOpen(true)}>
+            {t('Add model or provider')}
+          </ImportAction>
+          <ImportAction onClick={() => setProviderOpen(true)}>
+            {t('Import from local apps')}
+          </ImportAction>
+        </ImportActions>
+      ),
     },
     skill: {
       icon: Sparkles,
       title: t('Skills'),
       desc: t('Import skills from Claude Code, Codex or Cursor'),
-      count: skills.length,
-      onImport: () => setImportKind('skill'),
-      importLabel: t('Scan and import'),
+      content: <AssetImport count={skills.length} onClick={() => setImportKind('skill')} />,
     },
     mcp: {
       icon: Plug,
       title: t('MCP Servers'),
       desc: t('Import MCP servers configured in local AI apps'),
-      count: mcpServers.length,
-      onImport: () => setImportKind('mcp'),
-      importLabel: t('Scan and import'),
+      content: <AssetImport count={mcpServers.length} onClick={() => setImportKind('mcp')} />,
     },
     instruction: {
-      icon: Layers,
+      icon: FileText,
       title: t('Instruction Files'),
       desc: t('Import global instruction files configured in local AI tools'),
-      count: instructions.length,
-      onImport: () => setImportKind('instruction'),
-      importLabel: t('Scan and import'),
+      content: (
+        <AssetImport count={instructions.length} onClick={() => setImportKind('instruction')} />
+      ),
+    },
+    agentType: {
+      icon: Bot,
+      title: t('Agent types'),
+      desc: t('Give subagents their own model, skills and MCP servers (optional)'),
+      content: (
+        <div className="max-h-[36vh] overflow-y-auto pr-1">
+          <AgentTypeList />
+        </div>
+      ),
     },
   };
+  const active = step === 'choose' || step === 'welcome' || step === 'done' ? null : items[step];
+  const welcome = step === 'welcome';
+  const exit = step === 'done' || (step === 'choose' && !selected.length);
+  const forward = (
+    <Button
+      size="xl"
+      className={cn('gap-[12px] px-[24px]', welcome && 'min-w-[192px]')}
+      onClick={exit ? finish : next}
+    >
+      {welcome ? t('Start setup') : exit ? t('Open workbench') : t('Next')}
+      <ArrowRight className="size-[16px]" />
+    </Button>
+  );
+  const back = (
+    <Button variant="ghost" size="lg" className="text-muted-foreground" onClick={prev}>
+      <ArrowLeft />
+      {t('Back')}
+    </Button>
+  );
 
   return (
     <div
-      className="fixed inset-0 z-[45] flex items-center justify-center bg-shell px-[24px]"
+      className="fixed inset-0 z-[45] bg-[var(--background)] text-foreground"
       data-enso-float=""
       data-slot="onboarding"
     >
@@ -172,127 +214,141 @@ export function Onboarding() {
         aria-modal="true"
         aria-label={t('Welcome to CodeKiln')}
         tabIndex={-1}
-        className="relative flex w-[620px] max-w-full flex-col overflow-hidden rounded-[6px] border border-border bg-popover"
+        className="flex h-full flex-col"
       >
-        <button
-          type="button"
-          onClick={finish}
-          className="absolute right-[12px] top-[8px] flex size-[calc(24rem/14)] items-center justify-center rounded-[6px] text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-          aria-label={t('Close')}
+        <div className="drag-region h-[44px] shrink-0" />
+        <div
+          key={step}
+          className="flex min-h-0 flex-1 overflow-y-auto px-[24px] py-[12px]"
+          data-slot="onboarding-step"
         >
-          <X className="h-4 w-4" />
-        </button>
-
-        {/* 进度点 */}
-        <div className="flex items-center gap-[6px] border-b border-line px-[16px] py-[12px] pr-[48px]">
-          {STEPS.map((s, i) => (
+          <div className="m-auto w-full max-w-[584px]">
+            {welcome || step === 'done' ? (
+              <div className="flex flex-col items-center text-center">
+                <img
+                  src={fox}
+                  alt=""
+                  draggable={false}
+                  width={1200}
+                  height={649}
+                  className={cn(
+                    'h-auto max-h-[26vh] max-w-full object-contain',
+                    welcome ? 'w-[360px]' : 'w-[224px]'
+                  )}
+                />
+                <h2
+                  tabIndex={-1}
+                  className={cn(
+                    'mt-[32px] font-semibold leading-tight tracking-[-0.035em] outline-none',
+                    welcome ? 'text-[calc(40rem/14)]' : 'text-[calc(32rem/14)]'
+                  )}
+                >
+                  {welcome ? t('Welcome to CodeKiln') : t('All set')}
+                </h2>
+                <p className="mt-[16px] text-balance text-[calc(16rem/14)] leading-relaxed text-muted-foreground">
+                  {welcome
+                    ? t('Connect a model or import your settings from local AI apps.')
+                    : t('You can always import more from Settings later.')}
+                </p>
+                <div className="mt-[36px] flex flex-col items-center gap-[8px]">
+                  {forward}
+                  {welcome ? (
+                    <Button
+                      variant="ghost"
+                      size="lg"
+                      className="text-[1rem] text-muted-foreground"
+                      onClick={finish}
+                    >
+                      {t('Set up later')}
+                    </Button>
+                  ) : (
+                    back
+                  )}
+                </div>
+              </div>
+            ) : (
+              <>
+                <div className="mb-[28px] flex items-start gap-[20px]">
+                  {active ? (
+                    <active.icon className="mt-[4px] size-[32px] shrink-0" />
+                  ) : (
+                    <EnsoMark className="size-[64px] shrink-0" />
+                  )}
+                  <div className="flex-1">
+                    <h2
+                      tabIndex={-1}
+                      className="text-[calc(30rem/14)] font-semibold leading-tight tracking-tight outline-none"
+                    >
+                      {active?.title ?? t('Choose what to set up')}
+                    </h2>
+                    <p className="mt-[8px] text-[1rem] leading-relaxed text-muted-foreground">
+                      {active?.desc ??
+                        t('Choose what you need now. You can add the rest in Settings later.')}
+                    </p>
+                  </div>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    aria-label={t('Close')}
+                    className="-mr-[8px] text-muted-foreground"
+                    onClick={finish}
+                  >
+                    <X />
+                  </Button>
+                </div>
+                {active ? (
+                  active.content
+                ) : (
+                  <SetupChoices items={items} selected={selected} onChange={setSelected} />
+                )}
+                <div className="mt-[28px] -ml-[12px] flex items-center justify-between gap-[8px]">
+                  {back}
+                  <div className="flex items-center gap-[8px]">
+                    {active && (
+                      <Button
+                        variant="ghost"
+                        size="lg"
+                        className="text-muted-foreground"
+                        onClick={next}
+                      >
+                        {t('Skip')}
+                      </Button>
+                    )}
+                    {forward}
+                  </div>
+                </div>
+              </>
+            )}
+            {modelReady && (
+              <div className="mt-[20px] flex flex-wrap items-center justify-center gap-[8px] text-[calc(13rem/14)] text-muted-foreground">
+                {t('Need help choosing a setup? Ask CodeKiln.')}
+                <Button variant="ghost" size="sm" onClick={summonEnso}>
+                  <AskCodeKilnIcon className="size-3.5" />
+                  {t('Ask CodeKiln')}
+                </Button>
+              </div>
+            )}
+          </div>
+        </div>
+        <div
+          role="progressbar"
+          aria-label={t('Setup progress')}
+          aria-valuemin={1}
+          aria-valuenow={stepIndex + 1}
+          aria-valuemax={steps.length}
+          className="flex shrink-0 items-center justify-center gap-[8px] pt-[16px] pb-[min(5vh,48px)]"
+        >
+          {steps.map((id, i) => (
             <span
-              key={s}
+              key={id}
               className={cn(
-                'h-[calc(4rem/14)] flex-1 rounded-full transition-colors',
-                i <= stepIndex ? 'bg-primary' : 'bg-muted'
+                'h-[6px] rounded-full',
+                i === stepIndex ? 'w-[20px] bg-brand' : 'w-[6px]',
+                i < stepIndex && 'bg-foreground',
+                i > stepIndex && 'bg-foreground/15'
               )}
             />
           ))}
-          <span className="ml-[8px] shrink-0 text-[calc(11rem/14)] tabular-nums text-muted-foreground">
-            {stepIndex + 1}/{STEPS.length}
-          </span>
-        </div>
-
-        <div
-          className="max-h-[65vh] min-h-[calc(240rem/14)] overflow-y-auto px-[24px] py-[24px]"
-          data-slot="onboarding-step"
-        >
-          {step === 'welcome' && (
-            <div className="flex flex-col items-start gap-[8px]">
-              <div className="flex items-center gap-[8px]">
-                <Wand2 className="size-[calc(20rem/14)] text-primary" />
-                <h2 className="text-[calc(18rem/14)] font-semibold leading-[calc(26rem/14)]">
-                  {t('Welcome to CodeKiln')}
-                </h2>
-              </div>
-              <p className="text-[calc(13rem/14)] leading-[calc(24rem/14)] text-muted-foreground">
-                {t(
-                  'Import your providers and assets from local AI apps to get started. You can skip any step.'
-                )}
-              </p>
-            </div>
-          )}
-
-          {step !== 'welcome' && step !== 'done' && step !== 'agentType' && (
-            <ImportStepView
-              {...importStep[step]}
-              importedLabel={t('{{count}} imported', { count: importStep[step].count })}
-            />
-          )}
-
-          {step === 'agentType' && (
-            <div className="flex flex-col gap-[16px]">
-              <div className="space-y-[6px]">
-                <div className="flex items-center gap-[8px]">
-                  <Bot className="size-[calc(20rem/14)] text-primary" />
-                  <h2 className="text-[calc(18rem/14)] font-semibold leading-[calc(26rem/14)]">
-                    {t('Agent types')}
-                  </h2>
-                </div>
-                <p className="text-[calc(13rem/14)] leading-[calc(24rem/14)] text-muted-foreground">
-                  {t('Give subagents their own model, skills and MCP servers (optional)')}
-                </p>
-              </div>
-              <div className="max-h-64 overflow-y-auto pr-1">
-                <AgentTypeList />
-              </div>
-            </div>
-          )}
-
-          {step === 'done' && (
-            <div className="flex flex-col items-center gap-[8px] py-[24px] text-center">
-              <div className="flex size-[calc(32rem/14)] items-center justify-center rounded-full bg-success/10">
-                <Check className="size-[calc(24rem/14)] text-success" />
-              </div>
-              <h2 className="text-[calc(18rem/14)] font-semibold leading-[calc(26rem/14)]">
-                {t('All set')}
-              </h2>
-              <p className="text-[calc(13rem/14)] leading-[calc(24rem/14)] text-muted-foreground">
-                {t('You can always import more from Settings later.')}
-              </p>
-            </div>
-          )}
-
-          {modelReady && (
-            <div className="mt-[16px] flex items-center justify-between gap-[12px] rounded-[6px] border border-line px-[12px] py-[8px]">
-              <p className="text-[calc(11rem/14)] text-muted-foreground">
-                {t('Need help choosing a setup? Ask CodeKiln.')}
-              </p>
-              <Button variant="ghost" size="sm" onClick={summonEnso}>
-                <AskCodeKilnIcon className="size-3.5" />
-                {t('Ask CodeKiln')}
-              </Button>
-            </div>
-          )}
-        </div>
-
-        {/* 导航 */}
-        <div className="flex items-center justify-between gap-[12px] border-t border-line px-[16px] py-[12px]">
-          <Button variant="ghost" size="sm" onClick={prev} disabled={stepIndex === 0}>
-            {t('Back')}
-          </Button>
-          <div className="flex items-center gap-2">
-            {step !== 'done' && step !== 'welcome' && (
-              <Button variant="ghost" size="sm" onClick={next}>
-                {t('Skip')}
-              </Button>
-            )}
-            {step === 'done' ? (
-              <Button size="sm" onClick={finish}>
-                {t('Done')}
-              </Button>
-            ) : (
-              <Button size="sm" onClick={next}>
-                {step === 'welcome' ? t('Get started') : t('Next')}
-              </Button>
-            )}
-          </div>
         </div>
       </div>
 
@@ -310,43 +366,102 @@ export function Onboarding() {
   );
 }
 
-function ImportStepView({
-  icon: Icon,
-  title,
-  desc,
-  count,
-  onImport,
-  importedLabel,
-  importLabel,
-  secondary,
+function SetupChoices({
+  items,
+  selected,
+  onChange,
 }: {
-  icon: React.ElementType;
-  title: string;
-  desc: string;
-  count: number;
-  onImport: () => void;
-  importedLabel: string;
-  importLabel: string;
-  secondary?: { label: string; onClick: () => void };
+  items: Record<SetupId, SetupItem>;
+  selected: readonly SetupId[];
+  onChange: (ids: readonly SetupId[]) => void;
 }) {
+  const { t } = useI18n();
+  const all = selected.length === SETUP_ORDER.length;
+  const groupId = React.useId();
   return (
-    <div className="flex flex-col items-start gap-[8px]">
-      <div className="flex items-center gap-[8px]">
-        <Icon className="size-[calc(20rem/14)] text-primary" />
-        <h2 className="text-[calc(18rem/14)] font-semibold leading-[calc(26rem/14)]">{title}</h2>
-      </div>
-      <p className="text-[calc(13rem/14)] leading-[calc(24rem/14)] text-muted-foreground">{desc}</p>
-      <div className="mt-[8px] flex flex-wrap items-center gap-[8px]">
-        <Button variant="outline" size="sm" onClick={onImport}>
-          {importLabel}
+    <>
+      <div className="mb-[6px] flex items-center justify-between text-[calc(13rem/14)] text-muted-foreground">
+        <span aria-live="polite" className="tabular-nums">
+          {t('{{count}} selected', { count: selected.length })}
+        </span>
+        <Button
+          variant="ghost"
+          size="sm"
+          className="-mr-[10px]"
+          onClick={() => onChange(all ? [] : SETUP_ORDER)}
+        >
+          {all ? t('Deselect all') : t('Select all')}
         </Button>
-        {secondary && (
-          <Button variant="ghost" size="sm" onClick={secondary.onClick}>
-            {secondary.label}
-          </Button>
-        )}
       </div>
-      {count > 0 && <p className="text-[calc(11rem/14)] text-success">{importedLabel}</p>}
+      <ul className="divide-y divide-line border-y border-line">
+        {SETUP_ORDER.map((id) => {
+          const { icon: Icon, title, desc } = items[id];
+          return (
+            <li key={id}>
+              <div className="relative -mx-[12px] flex items-center rounded-[8px] hover:bg-accent">
+                <label
+                  htmlFor={`${groupId}-${id}`}
+                  className="flex min-h-[clamp(60px,9vh,76px)] w-full cursor-pointer items-center gap-[16px] py-[10px] pr-[48px] pl-[12px]"
+                >
+                  <Icon className="size-[20px] shrink-0 text-muted-foreground" />
+                  <span className="flex flex-1 flex-col gap-[4px]">
+                    <span className="text-[calc(15rem/14)] font-medium">{title}</span>
+                    <span className="text-[calc(13rem/14)] leading-normal text-muted-foreground">
+                      {desc}
+                    </span>
+                  </span>
+                </label>
+                <Checkbox
+                  id={`${groupId}-${id}`}
+                  aria-label={title}
+                  className="absolute right-[12px] size-[18px]"
+                  checked={selected.includes(id)}
+                  onCheckedChange={(checked) =>
+                    onChange(
+                      SETUP_ORDER.filter((key) => (key === id ? checked : selected.includes(key)))
+                    )
+                  }
+                />
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+    </>
+  );
+}
+
+function AssetImport({ count, onClick }: { count: number; onClick: () => void }) {
+  const { t } = useI18n();
+  return (
+    <ImportActions count={count}>
+      <ImportAction onClick={onClick}>{t('Scan and import')}</ImportAction>
+    </ImportActions>
+  );
+}
+
+function ImportActions({ count, children }: { count: number; children: React.ReactNode }) {
+  const { t } = useI18n();
+  return (
+    <div className="flex flex-col gap-[12px]">
+      {children}
+      {count > 0 && (
+        <p className="text-[calc(13rem/14)] text-success">{t('{{count}} imported', { count })}</p>
+      )}
     </div>
+  );
+}
+
+function ImportAction({ children, onClick }: { children: React.ReactNode; onClick: () => void }) {
+  return (
+    <Button
+      variant="outline"
+      size="xl"
+      className="h-auto min-h-[56px] justify-between gap-[12px] rounded-[8px] py-[10px] text-left whitespace-normal"
+      onClick={onClick}
+    >
+      {children}
+      <ChevronRight className="size-[16px] text-muted-foreground" />
+    </Button>
   );
 }
