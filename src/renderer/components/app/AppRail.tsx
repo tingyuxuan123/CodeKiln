@@ -68,7 +68,7 @@ export function AppRail({
     cn(
       RAIL_BUTTON,
       showLabels &&
-        'h-8 w-full shrink-0 justify-start gap-2 px-2 text-left text-sm text-foreground',
+        'h-[calc(32rem/14)] w-full shrink-0 justify-start gap-2 rounded-[7px] px-2 text-left text-[calc(13rem/14)] text-foreground [&>svg]:size-[calc(17rem/14)]',
       selected && RAIL_SELECTED
     );
 
@@ -81,7 +81,8 @@ export function AppRail({
       className={cn(
         'flex shrink-0 items-center',
         placement === 'rail' && 'w-[56px] flex-col gap-[8px] bg-shell pt-[4px] pb-[12px]',
-        placement === 'sidebar-links' && 'mx-3 mt-1 max-h-32 flex-col gap-0.5 overflow-y-auto',
+        placement === 'sidebar-links' &&
+          'mx-[12px] mt-0.5 max-h-32 flex-col gap-0.5 overflow-y-auto',
         compactFooter && 'gap-0.5'
       )}
     >

@@ -768,7 +768,7 @@ export function Sidebar({
     workspaceLinks ? 'text-foreground' : 'text-brand'
   );
   const viewSwitcher = (
-    <div className="flex shrink-0 items-center gap-2 px-[12px] pt-[12px]">
+    <div className="flex shrink-0 flex-wrap items-center gap-1 px-[12px] pt-[10px]">
       <Tabs
         value={view}
         onValueChange={(value) => {
@@ -776,22 +776,74 @@ export function Sidebar({
           onViewChange(value);
           setListQuery('');
         }}
-        className="min-w-0 flex-1"
+        className="min-w-0 flex-auto"
       >
-        <TabsList className="h-[calc(36rem/14)] w-full">
-          <TabsTab value="projects" className="h-full flex-1 text-[calc(13rem/14)]">
+        <TabsList className="h-[calc(32rem/14)] w-full rounded-[8px]">
+          <TabsTab value="projects" className="h-full flex-auto px-1.5 text-[calc(12rem/14)]">
             {t('Projects')}
           </TabsTab>
-          <TabsTab value="conversations" className="h-full flex-1 text-[calc(13rem/14)]">
+          <TabsTab value="conversations" className="h-full flex-auto px-1.5 text-[calc(12rem/14)]">
             {t('Conversations')}
           </TabsTab>
         </TabsList>
       </Tabs>
+      {!temporaryView && (
+        <div className="ml-auto flex items-center gap-0.5 text-muted-foreground">
+          <button
+            type="button"
+            onClick={toggleAllProjects}
+            className="flex size-[calc(26rem/14)] items-center justify-center rounded-md transition-colors hover:bg-accent hover:text-foreground"
+            title={allProjectsFolded ? t('Expand all') : t('Collapse all')}
+            aria-label={allProjectsFolded ? t('Expand all') : t('Collapse all')}
+          >
+            <ChevronsUpDown className="size-3.5" />
+          </button>
+          <Popover open={addMenuOpen} onOpenChange={setAddMenuOpen}>
+            <PopoverTrigger
+              className="flex size-[calc(26rem/14)] items-center justify-center rounded-md transition-colors hover:bg-accent hover:text-foreground data-popup-open:bg-accent data-popup-open:text-foreground"
+              title={t('Add project or group')}
+              aria-label={t('Add project or group')}
+            >
+              <Plus className="size-4" />
+            </PopoverTrigger>
+            <PopoverPopup
+              side="bottom"
+              align="end"
+              className="w-44 [&_[data-slot=popover-viewport]]:p-1"
+            >
+              {[
+                { icon: FolderPlus, label: t('Add project'), run: () => setAddOpen(true) },
+                {
+                  icon: Layers,
+                  label: t('New group'),
+                  run: () => setGroupEditor({ mode: 'create' }),
+                },
+              ].map(({ icon: Icon, label, run }) => (
+                <button
+                  key={label}
+                  type="button"
+                  onClick={() => {
+                    setAddMenuOpen(false);
+                    run();
+                  }}
+                  className={cn(
+                    POPOVER_ROW_CLASS,
+                    'text-muted-foreground hover:bg-accent hover:text-foreground'
+                  )}
+                >
+                  <Icon className="size-3.5 shrink-0" />
+                  <span className="min-w-0 flex-1 truncate">{label}</span>
+                </button>
+              ))}
+            </PopoverPopup>
+          </Popover>
+        </div>
+      )}
       {onOpenSearch && (
         <button
           type="button"
           onClick={onOpenSearch}
-          className="flex size-[calc(36rem/14)] shrink-0 items-center justify-center rounded-md bg-secondary text-muted-foreground transition-colors hover:bg-secondary/80 hover:text-foreground"
+          className="flex size-[calc(26rem/14)] shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
           title={
             searchShortcut ? `${t('Search anything')} (${searchShortcut})` : t('Search anything')
           }
@@ -830,12 +882,12 @@ export function Sidebar({
               if (!newTaskProjectId) return;
               void newConversation(newTaskProjectId);
             }}
-            className="mx-[12px] mt-[12px] flex h-[calc(36rem/14)] shrink-0 items-center gap-2 rounded-md px-1.5 text-left transition-colors hover:bg-accent disabled:opacity-50"
+            className="mx-[12px] mt-[5px] flex h-[calc(32rem/14)] shrink-0 items-center gap-2 rounded-[7px] px-2 text-left transition-colors hover:bg-accent disabled:opacity-50"
           >
             <NewTaskIcon className={newConversationIconClass} />
-            <span className="text-[calc(14rem/14)]">{t('New task')}</span>
+            <span className="text-[calc(13rem/14)] font-medium">{t('New task')}</span>
             {newTaskShortcut && (
-              <span className="ml-auto rounded border border-border px-1 text-[calc(11rem/14)] text-muted-foreground">
+              <span className="ml-auto px-1 text-[calc(11rem/14)] text-muted-foreground">
                 {newTaskShortcut}
               </span>
             )}
@@ -848,12 +900,12 @@ export function Sidebar({
             onClick={() => {
               void startTemporaryChat();
             }}
-            className="mx-[12px] mt-[12px] flex h-[calc(36rem/14)] shrink-0 items-center gap-2 rounded-md px-1.5 text-left transition-colors hover:bg-accent disabled:opacity-50"
+            className="mx-[12px] mt-[5px] flex h-[calc(32rem/14)] shrink-0 items-center gap-2 rounded-[7px] px-2 text-left transition-colors hover:bg-accent disabled:opacity-50"
           >
             <NewTemporaryChatIcon className={newConversationIconClass} />
-            <span className="text-[calc(14rem/14)]">{t('Start a temporary chat')}</span>
+            <span className="text-[calc(13rem/14)] font-medium">{t('Start a temporary chat')}</span>
             {newTaskShortcut && (
-              <span className="ml-auto rounded border border-border px-1 text-[calc(11rem/14)] text-muted-foreground">
+              <span className="ml-auto px-1 text-[calc(11rem/14)] text-muted-foreground">
                 {newTaskShortcut}
               </span>
             )}
@@ -866,7 +918,7 @@ export function Sidebar({
           aria-pressed={extensionsActive}
           onClick={onToggleExtensions}
           className={cn(
-            'mx-[12px] mt-1 flex h-[calc(36rem/14)] shrink-0 items-center gap-2 rounded-md px-1.5 text-left text-[calc(14rem/14)] transition-colors',
+            'mx-[12px] mt-0.5 flex h-[calc(32rem/14)] shrink-0 items-center gap-2 rounded-[7px] px-2 text-left text-[calc(13rem/14)] transition-colors',
             extensionsActive
               ? 'bg-selection font-medium text-selection-foreground'
               : 'hover:bg-accent'
@@ -876,102 +928,44 @@ export function Sidebar({
           {t('Extensions')}
         </button>
         {workspaceLinks && viewSwitcher}
-        {/* 项目标题行：全部折叠/展开 + 添加项目或分组 */}
         {!temporaryView && (
-          <>
-            <div className="mt-[16px] flex shrink-0 items-center gap-1 px-4 text-[calc(12rem/14)] text-muted-foreground">
-              <span className="min-w-0 flex-1 truncate">{t('Projects')}</span>
-              <button
-                type="button"
-                onClick={toggleAllProjects}
-                className="flex size-6 items-center justify-center rounded-md hover:bg-accent hover:text-foreground"
-                title={allProjectsFolded ? t('Expand all') : t('Collapse all')}
-                aria-label={allProjectsFolded ? t('Expand all') : t('Collapse all')}
-              >
-                <ChevronsUpDown className="size-3.5" />
-              </button>
-              <Popover open={addMenuOpen} onOpenChange={setAddMenuOpen}>
-                <PopoverTrigger
-                  className="flex size-6 items-center justify-center rounded-md hover:bg-accent hover:text-foreground data-popup-open:bg-accent data-popup-open:text-foreground"
-                  title={t('Add project or group')}
-                  aria-label={t('Add project or group')}
-                >
-                  <Plus className="size-4" />
-                </PopoverTrigger>
-                <PopoverPopup
-                  side="bottom"
-                  align="end"
-                  className="w-44 [&_[data-slot=popover-viewport]]:p-1"
-                >
-                  {[
-                    { icon: FolderPlus, label: t('Add project'), run: () => setAddOpen(true) },
-                    {
-                      icon: Layers,
-                      label: t('New group'),
-                      run: () => setGroupEditor({ mode: 'create' }),
-                    },
-                  ].map(({ icon: Icon, label, run }) => (
-                    <button
-                      key={label}
-                      type="button"
-                      onClick={() => {
-                        setAddMenuOpen(false);
-                        run();
-                      }}
-                      className={cn(
-                        POPOVER_ROW_CLASS,
-                        'text-muted-foreground hover:bg-accent hover:text-foreground'
-                      )}
-                    >
-                      <Icon className="size-3.5 shrink-0" />
-                      <span className="min-w-0 flex-1 truncate">{label}</span>
-                    </button>
-                  ))}
-                </PopoverPopup>
-              </Popover>
-            </div>
-            <GroupChips
-              groups={projectGroups}
-              selectedId={resolvedGroupId}
-              counts={Object.fromEntries(
-                projectGroups.map((group) => [
-                  group.id,
-                  filterProjectsByGroup(
-                    orderedProjects,
-                    projectGroups,
-                    archivedProjectIds,
-                    group.id
-                  ).length,
-                ])
-              )}
-              totalCount={
-                filterProjectsByGroup(
-                  orderedProjects,
-                  projectGroups,
-                  archivedProjectIds,
-                  ALL_GROUP_ID
-                ).length
-              }
-              ungroupedCount={
-                filterProjectsByGroup(
-                  orderedProjects,
-                  projectGroups,
-                  archivedProjectIds,
-                  UNGROUPED_GROUP_ID
-                ).length
-              }
-              query={listQuery}
-              onQueryChange={setListQuery}
-              onSelect={selectGroup}
-              onAddGroup={() => setGroupEditor({ mode: 'create' })}
-              onEditGroup={(id) => setGroupEditor({ mode: 'edit', id })}
-            />
-          </>
+          <GroupChips
+            groups={projectGroups}
+            selectedId={resolvedGroupId}
+            counts={Object.fromEntries(
+              projectGroups.map((group) => [
+                group.id,
+                filterProjectsByGroup(orderedProjects, projectGroups, archivedProjectIds, group.id)
+                  .length,
+              ])
+            )}
+            totalCount={
+              filterProjectsByGroup(
+                orderedProjects,
+                projectGroups,
+                archivedProjectIds,
+                ALL_GROUP_ID
+              ).length
+            }
+            ungroupedCount={
+              filterProjectsByGroup(
+                orderedProjects,
+                projectGroups,
+                archivedProjectIds,
+                UNGROUPED_GROUP_ID
+              ).length
+            }
+            query={listQuery}
+            onQueryChange={setListQuery}
+            onSelect={selectGroup}
+            onAddGroup={() => setGroupEditor({ mode: 'create' })}
+            onEditGroup={(id) => setGroupEditor({ mode: 'edit', id })}
+          />
         )}
 
         <div
           className={cn(
-            'min-h-0 flex-1 space-y-2 overflow-y-auto px-[12px] pt-1 pb-2',
+            'sidebar-directory min-h-0 flex-1 space-y-2 overflow-y-auto px-[12px] pt-1 pb-2',
             temporaryView && 'mt-[16px]'
           )}
         >
@@ -1269,7 +1263,7 @@ export function Sidebar({
                               <div ref={drag.setNodeRef} style={drag.style}>
                                 {/* 项目行：图标列（折叠态文件夹/hover 折叠箭头）+ 名称 + 悬停操作；整行可拖拽排序 */}
                                 <div
-                                  className="group flex h-[calc(36rem/14)] w-full items-center gap-1 rounded-md px-2 transition-colors hover:bg-accent/70"
+                                  className="group flex h-[calc(32rem/14)] w-full items-center gap-1 rounded-[7px] px-2 transition-colors hover:bg-accent/70"
                                   {...drag.handleProps}
                                 >
                                   <button
@@ -1280,7 +1274,7 @@ export function Sidebar({
                                   >
                                     <IconSlot>{folded ? <FolderGit2 /> : <FolderOpen />}</IconSlot>
                                     <span
-                                      className="min-w-0 flex-1 truncate text-sm font-medium"
+                                      className="min-w-0 flex-1 truncate text-[calc(13rem/14)] font-semibold"
                                       title={
                                         project.kind === 'ssh'
                                           ? `${project.sshHost}:${project.path}`
@@ -2355,7 +2349,7 @@ function ConversationRow({
       data-muted={muted ? 'true' : undefined}
       className={cn(
         // 会话行与项目行共用图标/文字基准，worktree 与浏览器/终端计数在第二行
-        'group grid min-h-[calc(36rem/14)] cursor-pointer grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2 gap-y-0.5 rounded-md py-1.5 pr-2 pl-2 text-[calc(13rem/14)] transition-colors',
+        'group grid min-h-[calc(32rem/14)] cursor-pointer grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2 gap-y-0.5 rounded-[7px] px-2 py-1 text-[calc(13rem/14)] transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none',
         active
           ? 'bg-selection font-medium text-selection-foreground'
           : 'text-muted-foreground hover:bg-accent/70 hover:text-foreground'

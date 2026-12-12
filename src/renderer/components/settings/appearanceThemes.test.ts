@@ -68,8 +68,8 @@ describe('buildThemeEntries', () => {
     expect(entries).toHaveLength(1);
     for (const entry of entries) expect(entry.preview).toEqual(BUILTIN_DARK_PREVIEW);
     expect(BUILTIN_DARK_PREVIEW).toMatchObject({
-      canvas: '#0e0e10',
-      surface: '#141416',
+      canvas: '#121214',
+      surface: '#1b1b1d',
       sunken: '#2a2a2d',
       border: 'rgb(255 255 255 / 12%)',
     });

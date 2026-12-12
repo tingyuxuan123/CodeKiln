@@ -37,7 +37,7 @@ describe('Kiln 浅色（默认方案）', () => {
   it('uses the Kiln light desk, sheets and hairlines', () => {
     // 本地期望值：回归测试不读 Kettu 检出目录。
     expect(tokens).toMatchObject({
-      '--shell': '#f8f8f8',
+      '--shell': '#f4f4f4',
       '--panel': '#ffffff',
       '--background': '#ffffff',
       '--card': '#ffffff',
@@ -52,7 +52,7 @@ describe('Kiln 浅色（默认方案）', () => {
     });
     // 导航面比外壳（图标轨）亮一档，两者之间才看得出分栏。
     const nav = declarations(`${scope}:not(.bg-image-enabled)`)['--color-nav'];
-    expect(nav).toBe('#fcfcfc');
+    expect(nav).toBe('#f8f8f8');
     expect(nav).not.toBe(tokens['--shell']);
   });
 

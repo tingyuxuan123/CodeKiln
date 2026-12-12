@@ -1167,7 +1167,7 @@ export function Composer({
         data-slot="composer"
         data-composer-appearance={appearance}
         className={cn(
-          'rounded-[14px] border border-border bg-card shadow-xs transition-[border-color,box-shadow] duration-[var(--duration-fast)] ease-[var(--ease-smooth-out)] hover:border-foreground/15 focus-within:border-brand/60 focus-within:shadow-sm',
+          'rounded-[14px] border border-border bg-card shadow-[var(--kiln-composer-shadow)] transition-[border-color,box-shadow] duration-[var(--duration-quick)] ease-[var(--ease-smooth-out)] focus-within:border-brand/40 hover:not-focus-within:border-foreground/15 focus-within:ring-2 focus-within:ring-foreground/5 motion-reduce:transition-none',
           locked && 'border-line opacity-80',
           (dragging || dndOver) && 'border-brand/50 bg-brand/5',
           (agentRecipient || planMode) && 'border-brand/35 shadow-brand/5'
@@ -1398,7 +1398,7 @@ export function Composer({
         {agentRecipient && <p className="sr-only">{t('Send only to the selected Agent')}</p>}
         <div
           data-composer-toolbar=""
-          className="flex items-end justify-between gap-[4px] px-[8px] pt-[5px] pb-[8px]"
+          className="flex items-end justify-between gap-[4px] px-[10px] pt-[5px] pb-[10px]"
         >
           <div
             data-composer-tools=""
@@ -1471,7 +1471,7 @@ export function Composer({
             <Button
               size="icon"
               data-composer-action-button="send"
-              className="size-[calc(32rem/14)] shrink-0 rounded-full border-brand bg-brand text-brand-foreground shadow-none hover:bg-brand/90 disabled:opacity-35"
+              className="size-[calc(32rem/14)] shrink-0 rounded-full border-brand bg-brand text-brand-foreground shadow-none hover:bg-brand/90 disabled:border-transparent disabled:bg-selection disabled:text-muted-foreground disabled:opacity-100"
               onMouseDown={(event) => {
                 if (commandTrayOpen) event.preventDefault();
               }}

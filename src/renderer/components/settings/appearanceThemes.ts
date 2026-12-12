@@ -15,7 +15,7 @@ export interface ThemePreviewPalette {
 export const BUILTIN_THEME_ID = 'builtin:kiln';
 
 export const BUILTIN_LIGHT_PREVIEW: ThemePreviewPalette = {
-  canvas: '#f8f8f8',
+  canvas: '#f4f4f4',
   surface: '#ffffff',
   sunken: '#f4f4f5',
   border: 'rgb(0 0 0 / 10%)',
@@ -23,8 +23,8 @@ export const BUILTIN_LIGHT_PREVIEW: ThemePreviewPalette = {
 };
 
 export const BUILTIN_DARK_PREVIEW: ThemePreviewPalette = {
-  canvas: '#0e0e10',
-  surface: '#141416',
+  canvas: '#121214',
+  surface: '#1b1b1d',
   sunken: '#2a2a2d',
   border: 'rgb(255 255 255 / 12%)',
   accent: '#e6e6e7',

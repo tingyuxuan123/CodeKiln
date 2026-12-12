@@ -100,11 +100,11 @@ className={cn('text-sm font-medium', !enabled && 'text-muted-foreground line-thr
 不是色板 ID。`stores/settings/index.ts` 的 `applyAppTheme` 根据系统明暗解析偏好，统一更新
 `html.dark` 和 `data-builtin-theme`（`kiln-light` / `kiln-dark`）。`useColorScheme` 用同一解析函数。
 
-- 浅色：`styles/globals.css` 的 `:root` 直接提供纸白工作区 `#ffffff`、图标轨 `#f8f8f8`、墨色主操作
+- 浅色：`styles/globals.css` 的 `:root` 直接提供纸白工作区 `#ffffff`、图标轨 `#f4f4f4`、墨色主操作
   `#1f1f1f`，首帧不等设置加载。`styles/kilnLight.css` 限定浅色的导航面、圆角和投影，非壁纸导航面
-  为 `#fcfcfc`，壁纸模式使用面板透明度。回归见 `kilnLight.test.ts`。
-- 深色：`styles/globals.css` 的 `.dark` 让侧栏 `#0e0e10` 比页面 `#141416` 暗一档，浮层/卡片
-  `#212124` 比页面亮一档。描边用白色 12% / 18%，亮色状态填充上的文字用深墨。回归见 `kilnDark.test.ts`。
+  为 `#f8f8f8`，壁纸模式使用面板透明度。回归见 `kilnLight.test.ts`。
+- 深色：`styles/globals.css` 的 `.dark` 让侧栏 `#121214` 比页面 `#1b1b1d` 暗一档，浮层/卡片
+  `#242426` 比页面亮一档。描边用白色 12% / 18%，亮色状态填充上的文字用深墨。回归见 `kilnDark.test.ts`。
 - 强调色独立于模式，默认 `fox`（狐狸橙 `#f2581b`）。只由 `shared.css` 的 `html[data-accent]` 系列
   规则设置，常驻选择仍用中性叠色。回归见 `lightAccent.test.ts`、`AppearanceSettings.accent.test.tsx`。
 - v25 迁移和多窗口水合都丢弃旧 `lightPalette`，把 `sync-terminal` 转为 `system`；配置包导入仅为兼容

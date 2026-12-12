@@ -135,7 +135,7 @@ export function GroupChips({
       : undefined;
 
   return (
-    <div className="flex shrink-0 items-center gap-1 px-3 pt-2 pb-1">
+    <div className="flex shrink-0 items-center gap-1 px-[12px] pt-2 pb-1">
       {showSearch && (
         <label className="flex h-6.5 min-w-0 flex-1 cursor-text items-center gap-2 rounded-full border border-transparent bg-muted/60 pr-0.5 pl-2.5 text-[calc(11rem/14)] text-muted-foreground transition-colors focus-within:border-brand/45">
           <TextSearch className="size-3.5 shrink-0" />
@@ -176,7 +176,7 @@ export function GroupChips({
           style={{ maskImage }}
           className="relative -my-1 min-w-0 flex-1 overflow-x-auto py-1 [scrollbar-width:none]"
         >
-          <div className="flex w-max gap-1">
+          <div className="flex w-max gap-1.5">
             <button
               type="button"
               data-selected={selectedId === ALL_GROUP_ID || undefined}
@@ -239,10 +239,10 @@ export function GroupChips({
 
 function chipClass(selected: boolean, dropping: boolean) {
   return cn(
-    'flex h-7 shrink-0 items-center gap-1 rounded-full px-2.5 text-[calc(12rem/14)] transition-colors',
+    'flex h-7 shrink-0 items-center gap-1 rounded-[6px] px-2 text-[calc(12rem/14)] transition-colors',
     selected
       ? 'bg-selection font-medium text-selection-foreground'
-      : 'bg-control/50 text-muted-foreground hover:bg-control hover:text-foreground',
+      : 'text-muted-foreground hover:bg-accent hover:text-foreground',
     dropping && 'bg-brand/10 text-foreground ring-1 ring-brand/40 ring-inset'
   );
 }

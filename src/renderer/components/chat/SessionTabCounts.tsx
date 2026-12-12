@@ -21,7 +21,7 @@ export function SessionTabCounts({
   const counts = (
     <span
       data-slot="session-tab-counts"
-      className="flex shrink-0 items-center gap-1.5 text-[10px] tabular-nums text-muted-foreground/70"
+      className="flex shrink-0 items-center gap-1.5 text-[calc(10rem/14)] leading-[calc(12rem/14)] tabular-nums text-muted-foreground"
     >
       {browsers > 0 && (
         <span

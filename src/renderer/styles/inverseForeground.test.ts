@@ -148,7 +148,9 @@ describe('opaque inverse control foreground', () => {
   );
 
   it('Composer send and focus still resolve the selected accent rather than primary', async () => {
-    const send = composer.match(/className="([^"]*disabled:opacity-35[^"]*)"/)?.[1] ?? '';
+    const send =
+      composer.match(/className="([^"]*border-brand bg-brand text-brand-foreground[^"]*)"/)?.[1] ??
+      '';
     const value = await utility(send, 'background-color');
     const tokens = {
       '--color-brand': 'var(--brand)',

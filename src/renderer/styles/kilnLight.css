@@ -1,17 +1,17 @@
 /*
  * Kiln Light：基础色在 globals.css 的 :root，这里只定义浅色专用的几何、投影与控件。
- * - 纸白工作区 #ffffff 坐在 #f8f8f8 的桌面上；卡片与浮层同为白，层次靠 1px 细黑线，不叠色块。
+ * - 纸白工作区 #ffffff 坐在 #f4f4f4 的桌面上；卡片与浮层同为白，层次靠 1px 细黑线，不叠色块。
  * - 三档墨色文字 #1f1f1f / #5c5c5c / #686868；描边只有黑 10%（细线）与黑 16%（控件）。
  * - text-primary / bg-primary 取墨色而不是 Kettu 的控件蓝：宿主用它标建议卡图标、模型选择器、
  *   思考档位，蓝色会散满整屏；Kettu 的蓝色只给控件，而宿主控件已经走强调色。
  * - 强调色（发送、开关与聚焦环）仍归用户选择，方案自己不留 --brand，避免和 html[data-accent]
  *   抢；常驻选中块走 shared.css 的中性叠色，不随强调色染。
- * - 圆角按 Kettu 的 Scale B：5 控件 / 8 卡片与菜单 / 10 输入框与对话框。
+ * - 圆角按 Kettu 的 Scale B：5 控件 / 8 卡片与菜单 / 10 对话框 / 14 输入框。
  * - 投影很轻，只用于浮层和输入框；卡片靠细线，不靠阴影。
  */
 @layer base {
   html[data-builtin-theme='kiln-light'] {
-    /* Scale B：3.5 复选与行内码 / 4 菜单项 / 5 控件 / 6 选项块 / 8 卡片与菜单 / 10 对话框与输入框 */
+    /* Scale B：3.5 复选与行内码 / 4 菜单项 / 5 控件 / 6 选项块 / 8 卡片与菜单 / 10 对话框 */
     --radius: 5px;
     --radius-xl: 8px;
     --radius-2xl: 10px;
@@ -19,25 +19,23 @@
 
     --elevation-float: 0 0 0 0.5px rgb(0 0 0 / 6%), 0 10px 24px -10px rgb(0 0 0 / 14%);
     --kiln-card-shadow: 0 0 0 0.5px rgb(0 0 0 / 6%), 0 1px 2px rgb(0 0 0 / 5%);
-    --kiln-composer-shadow: 0 1px 2px rgb(0 0 0 / 4%), 0 10px 24px -10px rgb(0 0 0 / 14%);
-    --kiln-focus-halo: 0 0 0 3px color-mix(in oklch, var(--brand) 10%, transparent);
     --kiln-dialog-shadow: 0 1px 3px rgb(0 0 0 / 6%), 0 24px 56px -16px rgb(0 0 0 / 22%);
     --kiln-tip-shadow: 0 1px 2px rgb(0 0 0 / 5%), 0 12px 28px -10px rgb(0 0 0 / 16%);
     --kiln-action-hover: color-mix(in srgb, var(--brand) 88%, black);
     --kiln-send-inactive: #949494;
   }
 
-  /* 导航面比外壳（图标轨 #f8f8f8）亮一档、比工作区纸白暗一档：
+  /* 导航面比外壳（图标轨 #f4f4f4）亮一档、比工作区纸白暗一档：
      侧栏与图标轨之间靠这 4 级明度差分层，不再依赖额外描边。
      壁纸模式下交回 surface alpha。 */
   html[data-builtin-theme='kiln-light']:not(.bg-image-enabled) {
-    --color-nav: #fcfcfc;
+    --color-nav: #f8f8f8;
   }
 }
 
-/* ── 侧栏：灰轨 + 白胶囊选中，当前会话用强调色淡染（与 Kettu 的分段与选中一致） ── */
+/* ── 侧栏：浅灰轨道与白色滑块，当前会话保持中性灰 ── */
 html[data-builtin-theme='kiln-light'] [data-slot='project-sidebar'] [data-slot='tabs-list'] {
-  background-color: var(--color-secondary);
+  background-color: var(--selection);
 }
 
 html[data-builtin-theme='kiln-light'] [data-slot='project-sidebar'] [data-slot='tab-indicator'] {
@@ -47,18 +45,6 @@ html[data-builtin-theme='kiln-light'] [data-slot='project-sidebar'] [data-slot='
 
 html[data-builtin-theme='kiln-light'] [data-slot='conversation-row'][data-active='true'] {
   background-color: var(--selection);
-}
-
-/* ── 输入框：白卡 + 细线 + 很轻的投影；聚焦描边与光晕跟随强调色 ── */
-html[data-builtin-theme='kiln-light'] [data-slot='composer'] {
-  border-radius: 10px;
-  border-color: var(--color-border);
-  background-color: var(--color-card);
-  box-shadow: var(--kiln-composer-shadow);
-}
-
-html[data-builtin-theme='kiln-light'] [data-slot='composer']:focus-within {
-  box-shadow: var(--kiln-composer-shadow), var(--kiln-focus-halo);
 }
 
 /* 没有内容可发时，发送键退回中性灰，不靠降低不透明度。 */

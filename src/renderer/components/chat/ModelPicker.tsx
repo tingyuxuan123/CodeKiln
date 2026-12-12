@@ -1149,7 +1149,7 @@ export function ModelPicker({
             // 常态是一枚安静的胶囊：淡底 + 前景色文字，而不是一行悬在输入条上的灰字
             formTrigger
               ? 'text-muted-foreground hover:bg-muted hover:text-foreground'
-              : 'bg-muted/45 text-foreground hover:bg-muted',
+              : 'text-foreground hover:bg-accent',
             // 展开态与浮层同开同关：胶囊被点亮，浮层才有「从这里长出来」的锚点
             !formTrigger && open && 'bg-muted',
             triggerClassName

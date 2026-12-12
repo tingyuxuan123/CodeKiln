@@ -102,7 +102,8 @@
       Consolas, monospace;
     --font-size-base: 14px;
     --composer-font-size: calc(15rem / 14);
-    --shell: #f8f8f8;
+    --kiln-composer-shadow: 0 1px 3px rgb(0 0 0 / 4%), 0 8px 20px -10px rgb(0 0 0 / 12%);
+    --shell: #f4f4f4;
     --panel: #ffffff;
     --background: #ffffff;
     --card: #ffffff;
@@ -143,11 +144,12 @@
    */
   .dark {
     color-scheme: dark;
-    --background: #141416;
+    --background: #1b1b1d;
+    --kiln-composer-shadow: 0 2px 4px rgb(0 0 0 / 10%), 0 10px 22px -12px rgb(0 0 0 / 30%);
     --foreground: #e6e6e7;
-    --card: #212124;
+    --card: #242426;
     --card-foreground: var(--foreground);
-    --popover: #212124;
+    --popover: #242426;
     --popover-foreground: var(--foreground);
     --primary: var(--foreground);
     --primary-foreground: var(--background);
@@ -170,11 +172,11 @@
     --ring: color-mix(in oklch, var(--brand) 50%, transparent);
     --elevation-float: 0 0 0 0.5px rgb(255 255 255 / 10%), 0 16px 36px -16px rgb(0 0 0 / 70%);
     /* fork 表面映射：外壳/导航用 Kettu 的侧栏底，内容用页面底色。 */
-    --shell: #0e0e10;
+    --shell: #121214;
     --panel: var(--background);
     --color-nav: var(--color-shell);
     --color-line: var(--color-border);
-    --color-faint: #6e6e72;
+    --color-faint: #929296;
   }
 }
 
@@ -221,7 +223,7 @@
     --workbench-card-gap: 6px;
     --workbench-card-radius: calc(var(--workbench-card-gap) + 6px);
     --workbench-header-height: calc(40rem / 14);
-    --workbench-card-border: color-mix(in srgb, var(--color-border) 85%, transparent);
+    --workbench-card-border: color-mix(in srgb, var(--color-border) 70%, transparent);
   }
 
   .dark [data-enso='canvas'],
@@ -356,6 +358,13 @@
   [data-slot="menu-item"] * {
     -webkit-app-region: no-drag !important;
     pointer-events: auto !important;
+  }
+
+  /* 保留滚动槽和拖动热区，鼠标或键盘进入列表时再显出滑块。 */
+  @media (hover: hover) and (forced-colors: none) {
+    [data-slot='project-sidebar']:not(:hover, :focus-within) .sidebar-directory::-webkit-scrollbar-thumb {
+      background-color: transparent;
+    }
   }
 
   /* Scrollbar styling */

@@ -26,9 +26,9 @@ function resolve(value: string): string {
 
 // Kettu 的深色令牌（src/renderer/src/styles/tokens.css 的 [data-theme='dark']）。本地写死期望值：
 // 回归测试不读 Kettu 检出目录，也不联网。
-const app = '#141416';
-const sidebar = '#0e0e10';
-const surface = '#212124';
+const app = '#1b1b1d';
+const sidebar = '#121214';
+const surface = '#242426';
 const text = '#e6e6e7';
 
 describe('Kiln dark palette', () => {
@@ -78,7 +78,7 @@ describe('Kiln dark palette', () => {
     expect(resolve(dark['--panel'])).toBe(app);
     expect(dark['--color-nav']).toBe('var(--color-shell)');
     expect(dark['--color-line']).toBe('var(--color-border)');
-    expect(dark['--color-faint']).toBe('#6e6e72');
+    expect(dark['--color-faint']).toBe('#929296');
     // Use the remapped tokens so wallpaper mode still controls opacity.
     const wallpaper = declarations(desktop, 'html.bg-image-enabled');
     expect(wallpaper['--color-shell']).toContain('var(--bg-panel-alpha');

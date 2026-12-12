@@ -47,7 +47,7 @@ export function TurnFilesCard({
   return (
     <section
       data-turn-files=""
-      className="my-[16px] overflow-hidden rounded-[6px] border border-line text-[calc(12rem/14)]"
+      className="my-[16px] overflow-hidden rounded-[9px] border border-line text-[calc(12rem/14)]"
     >
       <header className="flex h-[calc(36rem/14)] items-center gap-[8px] bg-muted/60 px-[12px]">
         <Files className="size-[calc(14rem/14)] shrink-0 text-muted-foreground" aria-hidden />
@@ -75,7 +75,7 @@ export function TurnFilesCard({
           )}
         </span>
       </header>
-      <ul className="divide-y divide-line border-t border-line">
+      <ul className="space-y-px p-1">
         {shown.map((file) => {
           const { dir, name } = splitPath(file.path);
           return (
@@ -85,7 +85,7 @@ export function TurnFilesCard({
                 data-turn-file={file.path}
                 title={file.path}
                 onClick={() => openSidePanelFile(conversationId, file.path)}
-                className="flex h-[calc(36rem/14)] w-full min-w-0 items-center gap-[8px] px-[12px] text-left transition-colors hover:bg-accent"
+                className="flex h-[calc(32rem/14)] w-full min-w-0 items-center gap-[8px] rounded-[5px] px-[8px] text-left transition-colors hover:bg-accent"
               >
                 <FileTypeIcon name={file.path} className="size-[calc(14rem/14)]" />
                 <span className="min-w-0 flex-1 truncate">
@@ -109,7 +109,7 @@ export function TurnFilesCard({
           aria-expanded={expanded}
           data-turn-files-more=""
           onClick={() => setExpanded((value) => !value)}
-          className="flex w-full items-center gap-1 border-t px-3 py-1.5 text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground"
+          className="flex w-full items-center gap-1 border-t border-line px-[12px] py-1.5 text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground"
         >
           {expanded ? t('Show less') : t('{{count}} more files', { count: hidden })}
           <ChevronDown
