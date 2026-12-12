@@ -33,17 +33,16 @@ const MAPPED_I18N_KEYS = [
   'Chinese, English, Japanese, Korean and Cantonese.',
   'Hanbao',
   'Runs fully offline. Chinese and English.',
-  // ModelPicker.LEVEL_LABEL_KEYS + StatsLine.THINKING_LEVEL_SHORT_KEYS
+  // ModelPicker.LEVEL_LABEL_KEYS
   'Min',
   'Low',
   'Med',
   'High',
   'Extra',
   'Max',
-  // StatsLine.THINKING_LEVEL_FULL_KEYS（medium 档用 'Medium'，xhigh 用 'Extra High'）
   'Medium',
   'Extra High',
-  // StatsLine.SEGMENT_LABEL_KEYS
+  // Session labels
   'Model',
   'Approval mode',
   'Working directory',
@@ -57,7 +56,7 @@ const MAPPED_I18N_KEYS = [
   'Duration',
   'Session time',
   'Subscription usage',
-  // StatsLine.APPROVAL_LABEL_KEYS + ApprovalModePicker.MODE_META.labelKey
+  // ApprovalModePicker.MODE_META.labelKey
   'Supervised',
   'Auto-accept edits',
   'Full access',
@@ -69,7 +68,7 @@ const MAPPED_I18N_KEYS = [
   'Run everything without asking',
   'A configured model reviews each action first',
   'Select an assistant approval model in Settings first',
-  // StatusLineSettings.PRESET_LABEL_KEYS
+  // Level labels
   'Minimal',
   'Default',
   'Full',

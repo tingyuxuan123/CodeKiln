@@ -167,9 +167,9 @@ export function SshSettings() {
         }
       />
       {testHint && <p className="text-[calc(13rem/14)] text-muted-foreground">{testHint}</p>}
-      <ul className="divide-y divide-line overflow-hidden rounded-[6px] border border-line">
+      <ul className="divide-y divide-border/60 overflow-hidden rounded-[10px] bg-muted/50">
         {connections.length === 0 && (
-          <li className="px-3 py-6 text-[calc(13rem/14)] text-muted-foreground">
+          <li className="px-3 py-10 text-center text-[calc(13rem/14)] text-muted-foreground">
             {t('No SSH connections yet')}
           </li>
         )}
@@ -204,7 +204,12 @@ export function SshSettings() {
                 t('Test')
               )}
             </Button>
-            <Button size="icon-sm" variant="ghost" onClick={() => void remove(connection.id)}>
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              aria-label={`${t('Remove')} ${connection.name}`}
+              onClick={() => void remove(connection.id)}
+            >
               <Trash2 className="h-4 w-4" />
             </Button>
           </li>
@@ -306,10 +311,7 @@ function SshTimeoutRow() {
   const sshTimeoutSeconds = useSettingsStore((state) => state.sshTimeoutSeconds);
   const setSshTimeoutSeconds = useSettingsStore((state) => state.setSshTimeoutSeconds);
   return (
-    <div
-      className="flex items-center justify-between gap-3 rounded-[6px] border px-3 py-2.5"
-      data-settings-row="ssh.timeout"
-    >
+    <div className="flex items-center justify-between gap-4 py-2.5" data-settings-row="ssh.timeout">
       <div className="min-w-0">
         <p className="text-[calc(13rem/14)]">{t('SSH timeout')}</p>
         <p className="text-[calc(12rem/14)] text-muted-foreground">
@@ -323,7 +325,7 @@ function SshTimeoutRow() {
         value={String(sshTimeoutSeconds)}
         onValueChange={(value) => setSshTimeoutSeconds(Number(value))}
       >
-        <SelectTrigger className="w-24">
+        <SelectTrigger aria-label={t('SSH timeout')} className="w-24">
           <SelectValue />
         </SelectTrigger>
         <SelectPopup>

@@ -16,7 +16,7 @@ import {
   OccupancyMark,
   useOccupancyRows,
 } from './OccupancyMark';
-import { SettingsPageHeader } from './SettingsLayout';
+import { SETTINGS_CARD_CLASS, SettingsPageHeader } from './SettingsLayout';
 
 const formatBytes = (bytes: number): string =>
   bytes < 1024 ? `${bytes} B` : `${(bytes / 1024).toFixed(1)} KB`;
@@ -71,7 +71,7 @@ export function InstructionsSettings() {
       />
 
       {instructions.length === 0 ? (
-        <div className="rounded-[6px] border border-dashed px-3 py-8 text-center">
+        <div className="rounded-[10px] bg-muted/60 px-4 py-10 text-center">
           <FileText className="mx-auto h-5 w-5 text-muted-foreground" />
           <p className="mt-3 font-medium text-[calc(13rem/14)]">{t('No instruction files yet')}</p>
           <p className="mt-1 text-muted-foreground text-[calc(12rem/14)]">
@@ -79,15 +79,15 @@ export function InstructionsSettings() {
           </p>
         </div>
       ) : (
-        <div className="divide-y divide-line/80 overflow-hidden rounded-[12px] border border-line/85 bg-card shadow-xs">
+        <div className={SETTINGS_CARD_CLASS}>
           {instructions.map((instruction) => (
             <div
               key={instruction.id}
-              className="group flex items-center justify-between gap-[12px] px-[12px] py-[10px] transition-colors hover:bg-accent/50"
+              className="group flex items-center justify-between gap-[12px] rounded-[6px] px-[8px] py-[10px] transition-colors hover:bg-accent/50"
               data-settings-row={`instructions.${instruction.id}`}
             >
               <div className="min-w-0 flex-1">
-                <div className="flex min-w-0 items-center gap-[8px]">
+                <div className="flex min-w-0 flex-wrap items-center gap-[8px]">
                   <span
                     className={cn(
                       'truncate font-medium text-[calc(13rem/14)]',
@@ -106,7 +106,7 @@ export function InstructionsSettings() {
                     </Badge>
                   )}
                 </div>
-                <p className="mt-[2px] truncate text-muted-foreground text-[calc(12rem/14)]">
+                <p className="mt-[2px] [overflow-wrap:anywhere] text-muted-foreground text-[calc(12rem/14)]">
                   {instruction.local
                     ? `${t('Local copy')} · ${formatBytes(instruction.bytes)}`
                     : `${instruction.sourcePath} · ${formatBytes(instruction.bytes)}`}
@@ -118,6 +118,7 @@ export function InstructionsSettings() {
                   pending={occupancy.pending && !occupancy.rows[instruction.id]}
                 />
                 <Switch
+                  aria-label={instruction.name}
                   checked={instruction.enabled}
                   onCheckedChange={(enabled) => updateInstruction(instruction.id, { enabled })}
                 />

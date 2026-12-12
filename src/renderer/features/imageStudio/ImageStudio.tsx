@@ -216,7 +216,7 @@ export function ImageStudio({
     .toReversed();
   const configure = () =>
     void window.electronAPI.window.openSettings({
-      category: 'tools',
+      category: 'images',
       rowId: 'tools.imageGeneration',
     });
   const visible = summaries.filter((item) =>
@@ -766,6 +766,7 @@ export function ImageStudio({
       </div>
       <StudioSettings
         open={settingsOpen}
+        onConfigure={configure}
         onClose={() => setSettingsOpen(false)}
         options={effectiveOptions}
         models={models}

@@ -30,6 +30,7 @@ import { diffFoldMotion, EMPTY_FOLD_MOTION } from './foldMotion';
 import { ChatSearchHighlightContext } from './highlightQuery';
 import { NavRail } from './NavRail';
 import { collectLiveEnteredKeys, processRowGap, shouldShowProcessRail } from './processTrail';
+import type { RunUsage } from './runUsage';
 import {
   findSuppressedEnterKeys,
   isUserScrollUp,
@@ -111,6 +112,7 @@ interface TimelineChromeValue {
   compacting: boolean;
   waitingForApproval: boolean;
   since?: number;
+  usage?: RunUsage;
   error?: string;
   onRetryResume?: () => void;
 }
@@ -139,6 +141,7 @@ function TimelineFooter() {
           compacting={compacting}
           waitingForApproval={waitingForApproval}
           since={since}
+          usage={chrome.usage}
         />
       )}
       {error && (
@@ -186,6 +189,7 @@ interface MessageTimelineProps {
   running: boolean;
   /** 本次 running 的起点，无任何返回时作计时兜底起点 */
   runStartedAt?: number;
+  usage?: RunUsage;
   /** 最近一次返回落地时间：运行中计时显示「距上次返回」 */
   lastOutputAt?: number;
   error?: string;
@@ -232,6 +236,7 @@ export function MessageTimeline({
   loading = false,
   running,
   runStartedAt,
+  usage,
   lastOutputAt,
   error,
   emptyTitle,
@@ -979,6 +984,7 @@ export function MessageTimeline({
       compacting,
       waitingForApproval,
       since,
+      usage,
       error,
       onRetryResume,
     }),
@@ -992,6 +998,7 @@ export function MessageTimeline({
       compacting,
       waitingForApproval,
       since,
+      usage,
       error,
       onRetryResume,
     ]

@@ -62,7 +62,7 @@ export function AppearanceThemeCards({
 
   return (
     <div
-      className="grid grid-cols-3 gap-[12px] max-sm:grid-cols-2"
+      className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,12rem),1fr))] gap-[12px]"
       role="group"
       aria-label={t('Themes')}
       data-slot="appearance-theme-cards"
@@ -102,7 +102,7 @@ export function AppearanceThemeCards({
             ) : (
               <div className="h-[calc(58rem/14)] rounded-[5px] border border-dashed" />
             )}
-            <div className="flex items-center justify-between gap-[6px]">
+            <div className="flex w-full min-w-0 items-center justify-between gap-[6px]">
               <span className="truncate text-[calc(12rem/14)] font-medium" title={label}>
                 {label}
               </span>

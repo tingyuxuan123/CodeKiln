@@ -92,11 +92,6 @@ export const PRODUCT_SURFACE_INVENTORY = {
     kind: 'setting',
     label: 'Favorite terminal themes',
   },
-  'appearance.status-line-segments': {
-    domain: 'appearance',
-    kind: 'setting',
-    label: 'Status line segments',
-  },
 
   'providers.list': { domain: 'providers', kind: 'action', label: 'List model providers' },
   'providers.import-local': {

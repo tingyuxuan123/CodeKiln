@@ -1,13 +1,6 @@
 import type { SettingsCategory } from './constants';
 
-/**
- * 依赖某个内置工具才显示的分页：功能没开就不该占一个入口。
- *
- * 关掉后仍能重新打开——「内置工具」页会遍历 BUILTIN_TOOLS，开关都在那里，
- * 所以隐藏入口不会造成没法再启用的死锁。
- */
-
-/** 依赖某个内置工具才显示的分页 */
+// 独立页承载工具自身的开关，关闭工具也不能隐藏入口。
 const TOOL_GATED: Partial<Record<SettingsCategory, string>> = {};
 
 export function isCategoryVisible(
@@ -56,6 +49,11 @@ const APPEARANCE_BACKGROUND_ROWS = new Set(['appearance.background']);
  * 没有子 Tab 的分页返回 null。
  */
 export function resolveSettingsSubTab(category: SettingsCategory, rowId: string): string | null {
+  if (category === 'images') {
+    if (rowId === 'tools.imageModels') return 'models';
+    if (rowId === 'tools.imageOutput') return 'output';
+    return 'connection';
+  }
   if (category === 'providers') {
     return PROVIDER_ROUTING_ROWS.has(rowId) ? 'routing' : 'providers';
   }
@@ -81,4 +79,15 @@ export function resolveActiveCategory(
   if (!known.includes(active)) return 'general';
   if (isCategoryVisible(active, disabledBuiltinTools)) return active;
   return 'tools';
+}
+
+/** 旧图片工作台、插件和已打开窗口仍可能发送早期内置工具行号。 */
+export function resolveSettingsDestination(
+  category: SettingsCategory,
+  rowId: string
+): SettingsCategory {
+  if (category !== 'tools') return category;
+  if (rowId === 'tools.imageGeneration') return 'images';
+  if (rowId === 'tools.computer' || rowId === 'tools.computerApps') return 'computer';
+  return category;
 }

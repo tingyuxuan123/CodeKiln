@@ -23,6 +23,7 @@ import {
 import { browserHost } from './services/browserHost';
 import { computerHost } from './services/computerHost';
 import { deviceHost } from './services/deviceHost';
+import { watchDevLauncher } from './services/devLauncher';
 import { releaseLocalChatSlot, syncLocalChatFromSettings } from './services/llama/chat';
 import { disposeLlamaRuntime, llamaRuntimeActive } from './services/llama/runtime';
 import {
@@ -217,6 +218,7 @@ if (!gotTheLock) {
       wait: () => stopAgentWorkerForQuit(3_000),
     },
   ]);
+  watchDevLauncher(app);
 }
 
 /** 打包环境下启动自动更新(dev 无 app-update.yml,electron-updater 会报错;Linux deb 由 IPC 层守卫) */

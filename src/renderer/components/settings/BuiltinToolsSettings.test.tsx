@@ -1,6 +1,8 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { BuiltinToolsSettings } from './BuiltinToolsSettings';
+import { ComputerSettings } from './ComputerSettings';
+import { ImageGenerationSettings } from './ImageGenerationSettings';
 
 const controls = vi.hoisted(() => ({
   designEnabled: true,
@@ -110,14 +112,15 @@ it('聊天链接偏好独立于 browser 工具开关，并解释 Ctrl/Cmd 外部
   expect(controls.toggleBuiltinTool).not.toHaveBeenCalled();
 });
 
-it('移除 LCU 设置入口，保留内置 Computer 开关', () => {
+it('只保留独立设置入口，不再重复提供电脑和图片工具开关', () => {
   const html = renderToStaticMarkup(<BuiltinToolsSettings />);
   expect(html).not.toContain('data-settings-row="tools.lcuEnabled"');
   expect(html).not.toContain('LCU computer control');
-  const computer = controls.switches.find((control) => control['aria-label'] === 'Computer');
-  expect(computer?.checked).toBe(false);
-  computer?.onCheckedChange?.(true);
-  expect(controls.toggleBuiltinTool).toHaveBeenCalledWith('computer', true);
+  expect(html).toContain('Computer control');
+  expect(html).toContain('Image generation');
+  expect(controls.switches.map((s) => s['aria-label'])).not.toContain('Computer');
+  expect(controls.switches.map((s) => s['aria-label'])).not.toContain('Image generation');
+  expect(controls.switches.map((s) => s['aria-label'])).not.toContain('Computer control');
 });
 
 it('design has one independent device setting row, with no duplicate generic builtin toggle', () => {
@@ -132,4 +135,16 @@ it('design has one independent device setting row, with no duplicate generic bui
   expect(controls.setDesignEnabled).toHaveBeenCalledWith(false);
   expect(controls.switches.filter((control) => control['aria-label'] === 'Design')).toHaveLength(0);
   expect(controls.toggleBuiltinTool).not.toHaveBeenCalled();
+});
+
+it('独立页面使用原工具 ID，电脑默认关闭，图片服务加载时也能管理开关', () => {
+  renderToStaticMarkup(<ComputerSettings />);
+  renderToStaticMarkup(<ImageGenerationSettings />);
+  expect(controls.switches.map((s) => s.checked)).toEqual([false, true]);
+  controls.switches[0].onCheckedChange?.(true);
+  controls.switches[1].onCheckedChange?.(false);
+  expect(controls.toggleBuiltinTool.mock.calls).toEqual([
+    ['computer', true],
+    ['image_generation', false],
+  ]);
 });

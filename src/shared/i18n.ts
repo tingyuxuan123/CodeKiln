@@ -556,7 +556,34 @@ export const zhTranslations: Record<string, string> = {
   Connection: '连接',
   'Connection successful': '连接成功',
   'Add selected models': '添加所选模型',
-  'Image generation': '图像生成',
+  'Image generation': '图片生成',
+  'Agent tool': 'Agent 工具',
+  'Tools & permissions': '工具与权限',
+  'Computer control': '电脑控制',
+  'System permissions': '系统权限',
+  'Screen Recording and Accessibility': '屏幕录制与辅助功能',
+  'Control desktop apps with the mouse and keyboard': '通过鼠标和键盘操控桌面应用',
+  'OpenAI-compatible image service, API address and API key':
+    'OpenAI 兼容图像生成服务、API 地址与密钥',
+  'Image models': '图片模型',
+  'Text to image and image to image models': '文生图与图生图模型',
+  'Image dimensions, quality and extra parameters': '图片尺寸、质量与额外参数',
+  'Allow agents to generate and edit images': '允许 Agent 生成和编辑图片',
+  'Allow agents to control this computer': '允许 Agent 控制这台电脑',
+  'Allow agents to capture windows and operate approved desktop apps.':
+    '允许 Agent 截取窗口画面，并操作你授权的桌面应用。',
+  'Turn on computer control to check system permissions.': '开启电脑控制后可检查系统权限。',
+  'Permission granted': '已授权',
+  'Not granted': '未授权',
+  'Status unknown': '状态未知',
+  'Unable to check system permissions.': '无法检查系统权限。',
+  'Unable to open system settings.': '无法打开系统设置。',
+  'Capture app windows': '获取应用窗口画面',
+  'Inspect controls and send mouse and keyboard input': '读取界面控件并使用鼠标和键盘',
+  'Mouse and keyboard': '鼠标与键盘',
+  'Unable to load allowed apps.': '未能加载已授权应用。',
+  'Could not revoke app access.': '撤销应用授权失败。',
+  'Save the connection before testing or fetching models.': '请先保存连接，再测试或拉取模型。',
   'Generate and edit images with an OpenAI-compatible image service.':
     '通过 OpenAI 兼容的图像服务生图和改图。',
   'Generate image': '生成图片',
@@ -823,6 +850,11 @@ export const zhTranslations: Record<string, string> = {
   'Add to favorites': '添加收藏',
   Appearance: '外观',
   'Workspace layout': '工作台布局',
+  'Workspace preview': '工作台预览',
+  'Review these changes': '帮我检查这次改动',
+  'The layout now adapts to the window width.': '布局已适配不同的窗口宽度。',
+  'Previous color scheme': '上一个配色方案',
+  'Next color scheme': '下一个配色方案',
   'Classic layout': '经典布局',
   'Split layout': '分栏布局',
   'Activity bar, sidebar and editor': '图标栏、侧栏与编辑区',
@@ -1629,9 +1661,16 @@ export const zhTranslations: Record<string, string> = {
   'Chat tables': '聊天表格',
   'Code blocks': '代码块',
   'Inline code': '行内代码',
-  'Restore default typography': '恢复默认排版',
-  'Adjust chat text proportionally in chats. File previews and the interface are unchanged.':
-    '在聊天中等比调整文字，不影响文件预览与界面。',
+  'Text size': '文字大小',
+  'Code font size': '代码字号',
+  'Advanced typography': '高级排版设置',
+  'Table preview': '表格预览',
+  'Only affects chats, not the interface or file previews.':
+    '仅调整聊天内容，不影响界面和文件预览。',
+  'Start the development server': '启动开发服务器',
+  'Dependencies are installed. Run the `dev` script from the **project root**:':
+    '依赖已安装。请在**项目根目录**运行 `dev` 脚本：',
+  'Build for production': '构建生产版本',
   'Refresh all models': '拉取全部模型',
   'Waiting to refresh models': '等待拉取模型',
   'Refreshing provider models...': '正在拉取供应商模型…',
@@ -2738,8 +2777,8 @@ export const zhTranslations: Record<string, string> = {
   'Must be picked by main agent': '必须由主 Agent 选择',
   'Picked by main agent': '由主 Agent 选择',
   'Fixed model': '自选固定模型',
-  'Subagent models not configured warning':
-    '未在【模型服务】中配置【允许子代理指定模型】。设为【必须由主 Agent 选择】的子代理类型将暂时回退为跟随会话。',
+  'No subagent models are configured. Agent types that require a model choice will use the conversation model instead.':
+    '尚未配置子代理模型。需要主 Agent 选择模型的子代理会暂时使用当前会话的模型。',
   'Custom subagent presets: system prompt, model and toolset. The agent picks one via the agent_type parameter.':
     '自定义子代理预设:系统提示、模型与工具集,主 agent 经 agent_type 参数选用。',
   'New agent type': '新建类型',
@@ -3169,16 +3208,14 @@ export const zhTranslations: Record<string, string> = {
   'Branched from {{title}}': '分支自 {{title}}',
   'Estimated context window (catalog fallback)': '上下文窗口为估算值（取自模型目录回退）',
   '{{model}} does not support reasoning': '{{model}} 不支持推理',
-  // Status line · 段位与预设
-  'Status line settings': '状态栏设置',
-  'Recent request body': '最近请求体',
-  'Serialized payload': '已序列化',
-  'Before send': '发送前',
-  'Blocked before send': '超限，未发送',
+  // Chat activity and usage
+  'This turn · Output and average speed': '本轮输出量和平均生成速度',
+  'This turn · Output tokens': '本轮输出 Token',
+  'Session total': '会话累计',
   'No data yet': '暂无数据',
   '{{count}} coworkers': '{{count}} 名队员',
   'Drag to reorder': '拖动排序',
-  // 状态栏段名（设置弹层行标签 + 状态栏 hover title 前缀）
+  // 会话统计
   Turns: '轮次',
   Duration: '耗时',
   Speed: '速度',
@@ -3190,10 +3227,10 @@ export const zhTranslations: Record<string, string> = {
   'Session time': '会话时长',
   'Subscription usage': '订阅额度',
   'resets in {{remaining}}': '{{remaining}} 后重置',
-  // 状态栏预设名（'Default' 已有译文「默认」，'Full access' 是审批档位、与 'Full' 不同 key）
+  // 级别名称
   Minimal: '简洁',
   Full: '完整',
-  // 思考档位（模型段的档位后缀；'Med' 是状态栏用的缩写形式）
+  // 思考档位
   Min: '极低',
   Low: '低',
   Medium: '中',

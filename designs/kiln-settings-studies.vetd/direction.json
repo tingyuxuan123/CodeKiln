@@ -1,0 +1,104 @@
+{
+	"version": 1,
+	"mode": "app",
+	"input": {
+		"brief": "Compare three layout studies for CodeKiln's macOS preferences, retaining its existing Kiln theme, 12 settings destinations, real settings, and appearance controls.",
+		"screens": [
+			"A · 原生双栏：固定侧栏和成组控件",
+			"B · 实时预览：工作台与检查器并排",
+			"C · 紧凑目录：分区索引和高密度参数表"
+		],
+		"keep": [
+			"palette",
+			"type"
+		],
+		"avoid": [],
+		"product": "desktop"
+	},
+	"seed": 1966242433,
+	"at": "2026-12-12T02:55:20.794Z",
+	"options": [
+		"native",
+		"live",
+		"index"
+	],
+	"choice": {
+		"proposalId": "native"
+	},
+	"allow": [
+		"tell-gradient",
+		"tell-gradient-text",
+		"tell-shadow",
+		"tell-glass",
+		"tell-font-count",
+		"tell-mono"
+	],
+	"intent": {
+		"stated": {
+			"mood": "黑白灰的 Kiln 桌面工作台，优化设置页面的布局、显示效果和色阶",
+			"colour": "黑白两色，保留强调色",
+			"emphasis": "先看 2–3 个设计方向",
+			"brand": "CodeKiln",
+			"boldness": "restrained",
+			"goAhead": true,
+			"preferences": [
+				{
+					"question": "设置页改版方式",
+					"answer": "先看 2–3 个设计方向（推荐）"
+				},
+				{
+					"question": "先看哪些方案？",
+					"answer": "先在画布看 2–3 个方向，再决定实现。"
+				}
+			]
+		},
+		"questions": [],
+		"answers": null
+	},
+	"obvious": "白色卡片在灰背景上逐层套叠，Inter 与苹方，橙色用于每个选中项，固定侧栏加重复的标题说明。",
+	"proposals": [
+		{
+			"id": "native",
+			"name": "原生双栏",
+			"idea": "CodeKiln 的经典和分栏布局变成两张可直接选择的工作台缩略图。",
+			"departs": "只让布局选择占据视觉中心，模式、强调色用对齐的行，固定导航保持熟悉位置。",
+			"theme": "light",
+			"colours": null,
+			"type": null,
+			"layout": "浅灰左侧四组导航，右侧外观页上方直接切换模式，双张真实小工作台比较布局。",
+			"radius": 8,
+			"shell": "sidebar",
+			"breaks": "",
+			"devices": []
+		},
+		{
+			"id": "live",
+			"name": "实时预览",
+			"idea": "CodeKiln 的对话、文件变更和终端组合成会响应外观更改的工作台样机。",
+			"departs": "用深色横向分区导航腾出横向空间，左侧放面板实景，右侧检查器修改当前属性。",
+			"theme": "dark",
+			"colours": null,
+			"type": null,
+			"layout": "顶栏在四个设置分区间切换，第二行展示对应分类；深色工作台大预览和右侧参数检查器并排。",
+			"radius": 8,
+			"shell": "topbar",
+			"breaks": "",
+			"devices": []
+		},
+		{
+			"id": "index",
+			"name": "紧凑目录",
+			"idea": "CodeKiln 工具调用、会话折叠、压缩与归档偏好成为一张按任务索引的紧凑参数表。",
+			"departs": "移除长说明和大图卡，细窄分区图标栏配文字目录，再给横向控制区留空间，切换项靠右对齐。",
+			"theme": "light",
+			"colours": null,
+			"type": null,
+			"layout": "窄图标轨、二级目录与紧凑参数表，外观可在一个页面直接调整布局、排版和背景。",
+			"radius": 6,
+			"shell": "rail",
+			"breaks": "",
+			"devices": []
+		}
+	],
+	"redraws": []
+}

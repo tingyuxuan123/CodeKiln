@@ -570,7 +570,7 @@ describe('Git changes panel', () => {
     expect(h.directSwitch).not.toHaveBeenCalled();
   });
 
-  it('the worktree section is useful only for multiple trees and collapses without hiding the commit editor', async () => {
+  it('shows multiple worktrees collapsed by default and toggles without hiding the commit editor', async () => {
     const main = {
       path: '/repo',
       name: 'repo',
@@ -601,6 +601,12 @@ describe('Git changes panel', () => {
       ],
     });
     await render({ workspaceRevision: 1 });
+    const toggle = container.querySelector('button[aria-label="Git worktrees"]');
+    expect(toggle?.getAttribute('aria-expanded')).toBe('false');
+    expect(toggle?.textContent).toContain('2');
+    expect(container.textContent).not.toContain('Directory no longer exists');
+    await click('button[aria-label="Git worktrees"]');
+    expect(toggle?.getAttribute('aria-expanded')).toBe('true');
     expect(container.textContent).toContain('Directory no longer exists');
     await click('button[aria-label="Git worktrees"]');
     expect(container.textContent).not.toContain('Directory no longer exists');

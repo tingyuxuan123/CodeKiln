@@ -23,6 +23,8 @@ afterEach(async () => {
 describe('画图数量选择', () => {
   it('数量提供 1–10 张，选中三张只更新草稿，完成后才提交参数', async () => {
     const save = vi.fn();
+    const configure = vi.fn();
+    const close = vi.fn();
     container = document.createElement('div');
     document.body.append(container);
     root = createRoot(container);
@@ -30,7 +32,8 @@ describe('画图数量选择', () => {
       root.render(
         <StudioSettings
           open
-          onClose={vi.fn()}
+          onClose={close}
+          onConfigure={configure}
           options={DEFAULT_IMAGE_STUDIO_OPTIONS}
           models={['gpt-image-1']}
           onSave={save}
@@ -45,6 +48,14 @@ describe('画图数量选择', () => {
       Array.from({ length: 10 }, (_, i) => (i === 0 ? '1 image' : `${i + 1} images`))
     );
     await act(async () => choices[2].click());
+    expect(quantity?.textContent).toContain('3 images');
+    const link = [...document.querySelectorAll('button')].find(
+      (b) => b.textContent === 'Configure image service' && !b.hasAttribute('aria-haspopup')
+    );
+    expect(link).toBeDefined();
+    await act(async () => link!.click());
+    expect(configure).toHaveBeenCalledTimes(1);
+    expect(close).not.toHaveBeenCalled();
     expect(quantity?.textContent).toContain('3 images');
     expect(save).not.toHaveBeenCalled();
     await act(async () =>

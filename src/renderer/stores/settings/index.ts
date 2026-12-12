@@ -416,16 +416,6 @@ export const useSettingsStore = create<SettingsState>()(
       bumpBackgroundRefresh: () =>
         set((state) => ({ backgroundRefreshNonce: (state.backgroundRefreshNonce ?? 0) + 1 })),
 
-      setStatusLineSegments: (statusLineSegments) => set({ statusLineSegments }),
-      toggleStatusLineSegment: (id, enabled) =>
-        set((state) => ({
-          statusLineSegments: enabled
-            ? state.statusLineSegments.includes(id)
-              ? state.statusLineSegments
-              : [...state.statusLineSegments, id]
-            : state.statusLineSegments.filter((segment) => segment !== id),
-        })),
-
       // Custom 与官方同 URL 不算同一条；撞车时合并模型而不是整条丢弃。
       addProviders: (providers) => {
         const { providers: next, added } = applyIncomingProviders(get().providers, providers);

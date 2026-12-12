@@ -39,7 +39,7 @@ import { useMaterializedProviders } from '@/stores/modelDirectory/useProviders';
 import { useSettingsStore } from '@/stores/settings';
 import { DetailRows, PickList, setFilteredIds } from './AssetPickList';
 import { NewSessionBadge } from './NewSessionBadge';
-import { SETTINGS_PANEL_CARD_CLASS, SettingsRow } from './SettingsLayout';
+import { SETTINGS_CARD_CLASS, SettingsPageHeader, SettingsRow } from './SettingsLayout';
 
 export function AgentTypesSettings() {
   const { t } = useI18n();
@@ -49,23 +49,26 @@ export function AgentTypesSettings() {
 
   return (
     <div className="space-y-[24px]" data-slot="settings-page">
-      <div data-settings-row="agents.root">
-        <h3 className="font-semibold text-[calc(20rem/14)] leading-[calc(28rem/14)] tracking-[-0.015em]">
-          {t('Agent types')}
-          <NewSessionBadge />
-        </h3>
-        <p className="text-muted-foreground text-[calc(13rem/14)]">
-          {t(
-            'Custom subagent presets: system prompt, model and toolset. The agent picks one via the agent_type parameter.'
-          )}
-        </p>
-      </div>
+      <SettingsPageHeader
+        rowId="agents.root"
+        title={
+          <>
+            {t('Agent types')}
+            <NewSessionBadge />
+          </>
+        }
+        description={t(
+          'Custom subagent presets: system prompt, model and toolset. The agent picks one via the agent_type parameter.'
+        )}
+      />
       <MaxActiveCoworkersRow />
       {!hasSubagentModels && (
         <Alert variant="warning" className="text-[calc(12rem/14)]">
           <AlertCircle className="h-4 w-4" />
           <AlertDescription className="text-[calc(12rem/14)] text-foreground/90">
-            {t('Subagent models not configured warning')}
+            {t(
+              'No subagent models are configured. Agent types that require a model choice will use the conversation model instead.'
+            )}
           </AlertDescription>
           <AlertAction>
             <div className="flex flex-wrap items-center gap-1.5">
@@ -117,35 +120,33 @@ function MaxActiveCoworkersRow() {
   const maxActiveCoworkers = useSettingsStore((state) => state.maxActiveCoworkers);
   const setMaxActiveCoworkers = useSettingsStore((state) => state.setMaxActiveCoworkers);
   return (
-    <div className={SETTINGS_PANEL_CARD_CLASS}>
-      <SettingsRow
-        rowId="agents.maxActiveCoworkers"
-        title={t('Max active coworkers')}
-        description={t(
-          'How many coworkers one conversation can keep at once. Existing ones stay if you lower the limit; hire more only after dismissing. Subagents are not counted.'
-        )}
-        control={
-          <Select
-            items={Object.fromEntries(
-              MAX_ACTIVE_COWORKER_OPTIONS.map((value) => [String(value), String(value)])
-            )}
-            value={String(maxActiveCoworkers)}
-            onValueChange={(value) => setMaxActiveCoworkers(Number(value))}
-          >
-            <SelectTrigger className="w-20">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectPopup>
-              {MAX_ACTIVE_COWORKER_OPTIONS.map((value) => (
-                <SelectItem key={value} value={String(value)}>
-                  {value}
-                </SelectItem>
-              ))}
-            </SelectPopup>
-          </Select>
-        }
-      />
-    </div>
+    <SettingsRow
+      rowId="agents.maxActiveCoworkers"
+      title={t('Max active coworkers')}
+      description={t(
+        'How many coworkers one conversation can keep at once. Existing ones stay if you lower the limit; hire more only after dismissing. Subagents are not counted.'
+      )}
+      control={
+        <Select
+          items={Object.fromEntries(
+            MAX_ACTIVE_COWORKER_OPTIONS.map((value) => [String(value), String(value)])
+          )}
+          value={String(maxActiveCoworkers)}
+          onValueChange={(value) => setMaxActiveCoworkers(Number(value))}
+        >
+          <SelectTrigger aria-label={t('Max active coworkers')} className="w-20">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectPopup>
+            {MAX_ACTIVE_COWORKER_OPTIONS.map((value) => (
+              <SelectItem key={value} value={String(value)}>
+                {value}
+              </SelectItem>
+            ))}
+          </SelectPopup>
+        </Select>
+      }
+    />
   );
 }
 
@@ -168,11 +169,11 @@ export function AgentTypeList({ hasSubagentModels = true }: { hasSubagentModels?
   );
 
   return (
-    <div className="divide-y divide-line/80 overflow-hidden rounded-[12px] border border-line/85 bg-card shadow-xs">
+    <div className={SETTINGS_CARD_CLASS}>
       <div className="flex min-h-[calc(48rem/14)] items-center gap-[12px] px-[12px] py-[10px]">
         <Bot className="h-4 w-4 shrink-0 text-primary" />
         <div className="min-w-0 flex-1">
-          <p className="flex items-center gap-2 text-[calc(13rem/14)] font-medium">
+          <p className="flex flex-wrap items-center gap-2 text-[calc(13rem/14)] font-medium">
             {SYSTEM_ASSISTANT_DISPLAY_NAME}
             <Badge variant="secondary">{t('System')}</Badge>
             <Badge variant="outline">{t('Locked')}</Badge>
@@ -186,7 +187,7 @@ export function AgentTypeList({ hasSubagentModels = true }: { hasSubagentModels?
       <div className="flex min-h-[calc(48rem/14)] items-center gap-[12px] px-[12px] py-[10px]">
         <Bot className="h-4 w-4 shrink-0 text-muted-foreground" />
         <div className="min-w-0 flex-1">
-          <p className="flex items-center gap-2 text-[calc(13rem/14)] font-medium">
+          <p className="flex flex-wrap items-center gap-2 text-[calc(13rem/14)] font-medium">
             general
             <Badge variant="secondary">{t('Built-in')}</Badge>
           </p>
@@ -203,12 +204,12 @@ export function AgentTypeList({ hasSubagentModels = true }: { hasSubagentModels?
         >
           <Bot className="h-4 w-4 shrink-0 text-muted-foreground" />
           <div className="min-w-0 flex-1">
-            <p className="flex items-center gap-2 text-[calc(13rem/14)] font-medium">
+            <p className="flex flex-wrap items-center gap-2 text-[calc(13rem/14)] font-medium">
               {type.name}
               <Badge variant="secondary">{t('Built-in')}</Badge>
               {type.tools === 'readonly' && <Badge variant="outline">{t('Read-only')}</Badge>}
             </p>
-            <p className="truncate text-muted-foreground text-[calc(12rem/14)]">
+            <p className="text-muted-foreground text-[calc(12rem/14)] [overflow-wrap:anywhere]">
               {type.description}
             </p>
             <p className="text-muted-foreground/80 text-[calc(11rem/14)] mt-0.5">
@@ -217,10 +218,16 @@ export function AgentTypeList({ hasSubagentModels = true }: { hasSubagentModels?
                 : `${t('Picked by main agent')} (${t('Follows the conversation model')})`}
             </p>
           </div>
-          <Button variant="ghost" size="icon" onClick={() => setEditing({ defaults: type })}>
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label={`${t('Edit')} ${type.name}`}
+            onClick={() => setEditing({ defaults: type })}
+          >
             <Pencil className="h-4 w-4" />
           </Button>
           <Switch
+            aria-label={type.name}
             checked={!disabledBuiltins.includes(type.name)}
             onCheckedChange={(checked) => toggleBuiltin(type.name, checked)}
           />
@@ -247,14 +254,14 @@ export function AgentTypeList({ hasSubagentModels = true }: { hasSubagentModels?
           >
             <Bot className="h-4 w-4 shrink-0 text-muted-foreground" />
             <div className="min-w-0 flex-1">
-              <p className="flex items-center gap-2 truncate text-[calc(13rem/14)] font-medium">
+              <p className="flex flex-wrap items-center gap-2 text-[calc(13rem/14)] font-medium [overflow-wrap:anywhere]">
                 {entry.name}
                 {BUILTIN_AGENT_TYPES.some(
                   (type) => type.name === entry.name.trim().toLowerCase()
                 ) && <Badge variant="secondary">{t('Overrides built-in')}</Badge>}
                 {entry.tools === 'readonly' && <Badge variant="outline">{t('Read-only')}</Badge>}
               </p>
-              <p className="truncate text-muted-foreground text-[calc(12rem/14)]">
+              <p className="text-muted-foreground text-[calc(12rem/14)] [overflow-wrap:anywhere]">
                 {modeLabel}
                 {thinkingChoice
                   ? ` · ${t('Thinking level')}: ${thinkingChoice === 'off' ? t('Off') : thinkingChoice}`
@@ -262,10 +269,20 @@ export function AgentTypeList({ hasSubagentModels = true }: { hasSubagentModels?
                 {entry.description ? ` · ${entry.description}` : ''}
               </p>
             </div>
-            <Button variant="ghost" size="icon" onClick={() => setEditing(entry)}>
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label={`${t('Edit')} ${entry.name}`}
+              onClick={() => setEditing(entry)}
+            >
               <Pencil className="h-4 w-4" />
             </Button>
-            <Button variant="ghost" size="icon" onClick={() => removeAgentType(entry.id)}>
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label={`${t('Remove')} ${entry.name}`}
+              onClick={() => removeAgentType(entry.id)}
+            >
               <Trash2 className="h-4 w-4" />
             </Button>
           </div>
@@ -446,7 +463,7 @@ export function AgentTypeEditDialog({
             </Select>
           </Field>
           {modelMode === 'fixed' && (
-            <div className="grid grid-cols-3 gap-3">
+            <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,11rem),1fr))] gap-3">
               <Field>
                 <FieldLabel>{t('Provider (optional)')}</FieldLabel>
                 <Select

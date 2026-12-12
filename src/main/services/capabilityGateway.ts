@@ -180,7 +180,6 @@ function resultSettingField(capabilityId: string): string | null {
     'appearance.terminal-font-weight': 'terminalFontWeight',
     'appearance.terminal-bold-weight': 'terminalFontWeightBold',
     'appearance.favorite-terminal-themes': 'favoriteTerminalThemes',
-    'appearance.status-line-segments': 'statusLineSegments',
     'providers.default-model': 'defaultModel',
     'providers.subagent-models.toggle': 'subagentModelsEnabled',
     'providers.subagent-models.add': 'subagentModels',
@@ -691,11 +690,6 @@ export function createCapabilityHandlers(
     'appearance.favorite-terminal-themes': settingValueHandler(
       services,
       'favoriteTerminalThemes',
-      stringArrayValue
-    ),
-    'appearance.status-line-segments': settingValueHandler(
-      services,
-      'statusLineSegments',
       stringArrayValue
     ),
     'providers.list': () =>

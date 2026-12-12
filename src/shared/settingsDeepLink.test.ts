@@ -50,6 +50,8 @@ describe('parseSettingsDeepLink', () => {
       'shortcuts',
       'appearance',
       'providers',
+      'images',
+      'computer',
       'skills',
       'plugins',
       'mcp',

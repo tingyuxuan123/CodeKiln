@@ -203,7 +203,7 @@ export function FileOpeningSettings() {
       {rules.map((rule) => (
         <div
           key={rule.extension}
-          className="flex min-h-[calc(56rem/14)] flex-wrap items-center gap-2 px-[16px] py-[11px]"
+          className="flex min-h-[calc(56rem/14)] flex-wrap items-center gap-2 py-[10px]"
         >
           <span className="w-20 shrink-0 font-mono text-[calc(13rem/14)]">{rule.extension}</span>
           <TargetPicker
@@ -244,7 +244,7 @@ export function FileOpeningSettings() {
           </Button>
         </div>
       ))}
-      <div className="space-y-2 px-[16px] py-[11px]">
+      <div className="space-y-2 py-[10px]">
         <div className="flex flex-wrap items-center gap-2">
           <Input
             className="w-24"

@@ -1,5 +1,4 @@
-import { computerPermissionGuideKind } from '@shared/computer/permissionGuide';
-import type { ComputerCapabilities } from '@shared/computer/types';
+import type { SettingsDeepLink } from '@shared/settingsDeepLink';
 import { BUILTIN_TOOLS, EDIT_MODES, type EditMode, isEditMode } from '@shared/types';
 import type { AgentMode } from '@shared/types/agent';
 import type { BrowserClearKind } from '@shared/types/browser';
@@ -11,6 +10,7 @@ import {
 import {
   Box,
   ChevronDown,
+  ChevronRight,
   ClipboardList,
   FilePenLine,
   Globe,
@@ -25,22 +25,12 @@ import {
   Smartphone,
   SquareTerminal,
   Trash2,
-  TriangleAlert,
   Users,
   Wrench,
 } from 'lucide-react';
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import { ModelPicker } from '@/components/chat/ModelPicker';
 import { Button } from '@/components/ui/button';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogPanel,
-  DialogTitle,
-} from '@/components/ui/dialog';
 import {
   Select,
   SelectItem,
@@ -54,8 +44,6 @@ import { cn } from '@/lib/utils';
 import { useMaterializedProviders } from '@/stores/modelDirectory/useProviders';
 import { useSettingsStore } from '@/stores/settings';
 import { CodeSearchSettings } from './CodeSearchSettings';
-import { ComputerAllowedApps } from './ComputerAllowedApps';
-import { ImageGenerationSettings } from './ImageGenerationSettings';
 import { NewSessionBadge } from './NewSessionBadge';
 import {
   enabledOccupancyTotal,
@@ -76,7 +64,7 @@ const CORE_TOOL_IDS = new Set([
 const CAPABILITY_TOOL_IDS = new Set(['web', 'code_search', 'browser', 'image_generation']);
 const DEVICE_TOOL_IDS = new Set(['computer', 'mobile_devices']);
 /** 重型子表单工具默认折叠，点击「配置」再展开，避免页面冗长；深链命中时自动展开。 */
-const COLLAPSIBLE_DETAIL_TOOLS = new Set(['web', 'code_search', 'image_generation']);
+const COLLAPSIBLE_DETAIL_TOOLS = new Set(['web', 'code_search']);
 
 const EDIT_MODE_LABEL: Record<EditMode, string> = {
   replace: 'Text replacement',
@@ -91,10 +79,8 @@ const TOOL_ICON: Record<string, LucideIcon> = {
   browser: Globe,
   web: Search,
   code_search: Search,
-  image_generation: ImagePlus,
   background_tasks: SquareTerminal,
   isolated_sandbox: Box,
-  computer: Monitor,
   mobile_devices: Smartphone,
 };
 
@@ -116,7 +102,7 @@ function ToolRow({
   newSession?: boolean | string;
 }) {
   return (
-    <div className="px-[16px] py-[12px]" data-settings-row={rowId}>
+    <div className="py-[10px]" data-settings-row={rowId}>
       <div className="flex items-center gap-3">
         <Icon className="h-4 w-4 shrink-0 text-muted-foreground" />
         <div className="min-w-0 flex-1">
@@ -130,7 +116,11 @@ function ToolRow({
         </div>
         {control}
       </div>
-      {children ? <div className="mt-2 space-y-2 pl-7">{children}</div> : null}
+      {children ? (
+        <div className="mt-2 ml-[calc(1.75rem)] space-y-2 rounded-[8px] bg-muted/50 p-[12px]">
+          {children}
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -243,7 +233,13 @@ function WebSearchChainEditor({ disabled }: { disabled: boolean }) {
   );
 }
 
-export function BuiltinToolsSettings({ focusRowId }: { focusRowId?: string | null } = {}) {
+export function BuiltinToolsSettings({
+  focusRowId,
+  onNavigate,
+}: {
+  focusRowId?: string | null;
+  onNavigate?: (link: SettingsDeepLink) => void;
+} = {}) {
   const { t } = useI18n();
   const disabled = useSettingsStore((state) => state.disabledBuiltinTools);
   const toggle = useSettingsStore((state) => state.toggleBuiltinTool);
@@ -266,8 +262,6 @@ export function BuiltinToolsSettings({ focusRowId }: { focusRowId?: string | nul
   useEffect(() => {
     if (focusRowId === 'tools.webSearchChain') {
       setExpandedTools((prev) => ({ ...prev, web: true }));
-    } else if (focusRowId === 'tools.imageGeneration') {
-      setExpandedTools((prev) => ({ ...prev, image_generation: true }));
     }
   }, [focusRowId]);
   const occupancy = useOccupancyRows(
@@ -292,38 +286,6 @@ export function BuiltinToolsSettings({ focusRowId }: { focusRowId?: string | nul
     setCleared(kind);
     setTimeout(() => setCleared(null), 2000);
   };
-  const computerEnabled = !disabled.includes('computer');
-  const [capabilities, setCapabilities] = useState<ComputerCapabilities | null>(null);
-  const [guideOpen, setGuideOpen] = useState(false);
-  useEffect(() => {
-    if (!computerEnabled) {
-      setCapabilities(null);
-      return;
-    }
-    let cancelled = false;
-    void window.electronAPI.computer.capabilities().then((result) => {
-      if (!cancelled && result.ok) setCapabilities(result.capabilities);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [computerEnabled]);
-  useEffect(() => {
-    if (!guideOpen) return;
-    let cancelled = false;
-    const load = () => {
-      void window.electronAPI.computer.capabilities().then((result) => {
-        if (!cancelled && result.ok) setCapabilities(result.capabilities);
-      });
-    };
-    load();
-    const id = window.setInterval(load, 2000);
-    return () => {
-      cancelled = true;
-      window.clearInterval(id);
-    };
-  }, [guideOpen]);
-
   const listedTools = BUILTIN_TOOLS.filter((tool) => tool.id !== 'design');
   const coreTools = listedTools.filter(
     (tool) =>
@@ -334,14 +296,43 @@ export function BuiltinToolsSettings({ focusRowId }: { focusRowId?: string | nul
   const deviceTools = listedTools.filter((tool) => DEVICE_TOOL_IDS.has(tool.id));
 
   const renderTool = (tool: (typeof BUILTIN_TOOLS)[number]) => {
+    if (tool.id === 'computer' || tool.id === 'image_generation') {
+      const computer = tool.id === 'computer';
+      const Icon = computer ? Monitor : ImagePlus;
+      const link: SettingsDeepLink = computer
+        ? { category: 'computer', rowId: 'tools.computer' }
+        : { category: 'images', rowId: 'tools.imageGeneration' };
+      return (
+        <button
+          key={tool.id}
+          type="button"
+          className="flex w-full items-center gap-3 rounded-md py-3 text-left transition-colors hover:bg-accent/60 focus-visible:outline-ring"
+          onClick={() => {
+            if (onNavigate) onNavigate(link);
+            else void window.electronAPI.window.openSettings(link);
+          }}
+        >
+          <Icon className="size-4 shrink-0 text-muted-foreground" />
+          <span className="flex-1 text-[calc(13rem/14)] font-medium">
+            {t(computer ? 'Computer control' : 'Image generation')}
+          </span>
+          <OccupancyMark
+            row={occupancy.rows[tool.id]}
+            pending={occupancy.pending && !occupancy.rows[tool.id]}
+          />
+          <span className="text-[calc(12rem/14)] text-muted-foreground">
+            {t(disabled.includes(tool.id) ? 'Disabled' : 'Enabled')}
+          </span>
+          <ChevronRight className="size-4 text-muted-foreground" />
+        </button>
+      );
+    }
     const isCollapsible = COLLAPSIBLE_DETAIL_TOOLS.has(tool.id);
     const isExpanded = !isCollapsible || Boolean(expandedTools[tool.id]);
     const hasDetail =
       tool.id === 'web' ||
       tool.id === 'code_search' ||
       tool.id === 'subagent' ||
-      tool.id === 'image_generation' ||
-      (tool.id === 'computer' && computerEnabled) ||
       tool.id === 'browser';
 
     return (
@@ -375,10 +366,7 @@ export function BuiltinToolsSettings({ focusRowId }: { focusRowId?: string | nul
             <Switch
               aria-label={t(tool.name)}
               checked={!disabled.includes(tool.id)}
-              onCheckedChange={(checked) => {
-                toggle(tool.id, checked);
-                if (tool.id === 'computer' && checked) setGuideOpen(true);
-              }}
+              onCheckedChange={(checked) => toggle(tool.id, checked)}
             />
           </div>
         }
@@ -400,6 +388,7 @@ export function BuiltinToolsSettings({ focusRowId }: { focusRowId?: string | nul
                   <div key={mode} className="flex items-center justify-between gap-4">
                     <span className="text-[calc(13rem/14)]">{t(label)}</span>
                     <Switch
+                      aria-label={t(label)}
                       checked={subagentAllowedModes.includes(mode)}
                       disabled={!subagentEnabled}
                       onCheckedChange={(checked) => setMode(mode, checked)}
@@ -412,73 +401,6 @@ export function BuiltinToolsSettings({ focusRowId }: { focusRowId?: string | nul
                       'The unified subagent tool is off. Re-enabling it keeps this mode selection.'
                     )}
                   </p>
-                )}
-              </div>
-            ) : null}
-            {tool.id === 'image_generation' ? <ImageGenerationSettings /> : null}
-            {tool.id === 'computer' && computerEnabled ? (
-              <div className="space-y-2" data-settings-row="tools.computer">
-                {capabilities && computerPermissionGuideKind(capabilities) === 'unsupported' ? (
-                  <p className="text-muted-foreground text-[calc(12rem/14)]">
-                    {t('This platform cannot operate the desktop yet.')}
-                  </p>
-                ) : (
-                  <>
-                    {capabilities?.platform === 'darwin' && (
-                      <p className="text-muted-foreground text-[calc(12rem/14)]">
-                        {t(
-                          'Computer needs Screen Recording to capture windows and Accessibility to inspect or click them. Grant both to CodeKiln, then restart the app.'
-                        )}
-                      </p>
-                    )}
-                    {capabilities && (
-                      <p className="text-muted-foreground text-[calc(12rem/14)]">
-                        {t(
-                          capabilities.capturePermission === 'granted'
-                            ? 'Capture: granted'
-                            : 'Capture: denied'
-                        )}
-                        {capabilities.axPermission !== 'unsupported' && (
-                          <>
-                            {' · '}
-                            {t(
-                              capabilities.axPermission === 'granted'
-                                ? 'Input/AX: granted'
-                                : 'Input/AX: denied'
-                            )}
-                          </>
-                        )}
-                      </p>
-                    )}
-                    {capabilities?.platform === 'darwin' && <ComputerAllowedApps />}
-                    <div className="flex flex-wrap gap-2">
-                      <Button variant="outline" size="sm" onClick={() => setGuideOpen(true)}>
-                        {t('Show permission guide')}
-                      </Button>
-                      {capabilities?.platform === 'darwin' && (
-                        <>
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() =>
-                              void window.electronAPI.computer.openPermissions('screen')
-                            }
-                          >
-                            {t('Open Screen Recording settings')}
-                          </Button>
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() =>
-                              void window.electronAPI.computer.openPermissions('accessibility')
-                            }
-                          >
-                            {t('Open Accessibility settings')}
-                          </Button>
-                        </>
-                      )}
-                    </div>
-                  </>
                 )}
               </div>
             ) : null}
@@ -594,7 +516,11 @@ export function BuiltinToolsSettings({ focusRowId }: { focusRowId?: string | nul
             'Even in full-access mode, ask before external sends, deletions, payments, deployments and secret-file access. Takes effect on new conversations.'
           )}
           control={
-            <Switch checked={protectedActionsInCode} onCheckedChange={setProtectedActionsInCode} />
+            <Switch
+              aria-label={t('Protected action confirmation')}
+              checked={protectedActionsInCode}
+              onCheckedChange={setProtectedActionsInCode}
+            />
           }
         />
 
@@ -628,96 +554,6 @@ export function BuiltinToolsSettings({ focusRowId }: { focusRowId?: string | nul
           }
         />
       </SettingsSection>
-
-      <ComputerPermissionGuideDialog
-        open={guideOpen}
-        capabilities={capabilities}
-        onOpenChange={setGuideOpen}
-      />
     </div>
-  );
-}
-
-function ComputerPermissionGuideDialog({
-  open,
-  capabilities,
-  onOpenChange,
-}: {
-  open: boolean;
-  capabilities: ComputerCapabilities | null;
-  onOpenChange: (open: boolean) => void;
-}) {
-  const { t } = useI18n();
-  const kind = capabilities ? computerPermissionGuideKind(capabilities) : null;
-
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-md" zIndexLevel="nested">
-        <DialogHeader>
-          <DialogTitle>{t('Grant Computer permissions')}</DialogTitle>
-          <DialogDescription>
-            {kind === 'unsupported'
-              ? t('This platform cannot operate the desktop yet.')
-              : kind === 'ready'
-                ? t('Computer is ready. Open sessions can use it after the current turn finishes.')
-                : t(
-                    'The agent can screenshot windows and control the mouse and keyboard. Grant Screen Recording and Accessibility to CodeKiln, then restart.'
-                  )}
-          </DialogDescription>
-        </DialogHeader>
-        <DialogPanel className="space-y-3">
-          {!capabilities && (
-            <p className="text-muted-foreground text-[calc(13rem/14)]">{t('Loading…')}</p>
-          )}
-          {kind === 'needs-permission' && (
-            <div className="flex gap-2 rounded-[6px] border border-destructive/32 bg-destructive/8 p-3 text-[calc(13rem/14)]">
-              <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0 text-destructive" />
-              <p>
-                {t(
-                  'Computer needs Screen Recording to capture windows and Accessibility to inspect or click them. Grant both to CodeKiln, then restart the app.'
-                )}
-              </p>
-            </div>
-          )}
-          {capabilities?.platform === 'darwin' && kind !== 'unsupported' && (
-            <div className="space-y-2">
-              <p className="text-muted-foreground text-[calc(12rem/14)]">
-                {t(
-                  capabilities.capturePermission === 'granted'
-                    ? 'Capture: granted'
-                    : 'Capture: denied'
-                )}
-                {' · '}
-                {t(
-                  capabilities.axPermission === 'granted' ? 'Input/AX: granted' : 'Input/AX: denied'
-                )}
-                {capabilities.detail ? ` · ${capabilities.detail}` : ''}
-              </p>
-              <div className="flex flex-wrap gap-2">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => void window.electronAPI.computer.openPermissions('screen')}
-                >
-                  {t('Open Screen Recording settings')}
-                </Button>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => void window.electronAPI.computer.openPermissions('accessibility')}
-                >
-                  {t('Open Accessibility settings')}
-                </Button>
-              </div>
-            </div>
-          )}
-        </DialogPanel>
-        <DialogFooter className="sm:justify-end">
-          <Button size="sm" onClick={() => onOpenChange(false)}>
-            {t('Done')}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
   );
 }

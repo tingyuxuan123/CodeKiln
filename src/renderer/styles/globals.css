@@ -101,6 +101,7 @@
     --font-family-mono: "JetBrains Mono Variable", ui-monospace, "SF Mono", "Cascadia Code", Menlo,
       Consolas, monospace;
     --font-size-base: 14px;
+    --scrollbar-size: 5px;
     --composer-font-size: calc(15rem / 14);
     --kiln-composer-shadow: 0 1px 3px rgb(0 0 0 / 4%), 0 8px 20px -10px rgb(0 0 0 / 12%);
     --shell: #f4f4f4;
@@ -369,8 +370,8 @@
 
   /* Scrollbar styling */
   ::-webkit-scrollbar {
-    width: 5px;
-    height: 5px;
+    width: var(--scrollbar-size);
+    height: var(--scrollbar-size);
   }
 
   ::-webkit-scrollbar-track {

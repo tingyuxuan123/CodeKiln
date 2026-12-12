@@ -176,10 +176,10 @@ describe('product capability coverage', () => {
         value: '950',
       })
     ).toBe(false);
-    const statusSchema = CAPABILITY_CATALOG['appearance.status-line-segments'].inputSchema;
-    expect(matchesJsonSchema(statusSchema, { value: ['model', 'tokens'] })).toBe(true);
-    expect(matchesJsonSchema(statusSchema, { value: ['model', 'model'] })).toBe(false);
-    expect(matchesJsonSchema(statusSchema, { value: ['unknown-segment'] })).toBe(false);
+  });
+
+  it('固定摘要不再提供状态栏配置能力', () => {
+    expect(Object.keys(CAPABILITY_CATALOG)).not.toContain('appearance.status-line-segments');
   });
 
   it('builtin tool/type 与 team hire/dismiss schemas closed 且字段最小', () => {

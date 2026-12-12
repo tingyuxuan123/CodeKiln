@@ -69,7 +69,7 @@ function PluginKeybindingsSection() {
         {rows.map((row) => (
           <div
             key={row.action}
-            className="flex items-center gap-2 px-[14px] py-[10px] text-[calc(12rem/14)]"
+            className="flex flex-wrap items-center gap-2 px-2 py-2 text-[calc(13rem/14)]"
           >
             <span className="mr-auto">
               {row.command.title} · {row.command.pluginName}
@@ -174,7 +174,10 @@ function KeybindingsSection() {
         const isCustom = keybindings[action] !== undefined;
         const binding = bindings[action];
         return (
-          <div key={action} className="group flex items-center gap-3 px-3 py-2">
+          <div
+            key={action}
+            className="group flex min-h-[calc(40rem/14)] items-center gap-3 rounded-[6px] px-2 py-1.5 transition-colors hover:bg-accent/60 focus-within:bg-accent/60"
+          >
             <div className="min-w-0 flex-1">
               <p className="text-[calc(13rem/14)]">{t(ACTION_LABEL_KEYS[action])}</p>
               {ACTION_HINT_KEYS[action] && (

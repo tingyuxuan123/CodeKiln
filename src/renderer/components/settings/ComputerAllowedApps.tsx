@@ -8,6 +8,7 @@ import { useI18n } from '@/i18n';
 export function ComputerAllowedApps() {
   const [apps, setApps] = useState<ComputerAllowedApp[] | null>(null);
   const [pending, setPending] = useState<string>();
+  const [error, setError] = useState<string>();
   useEffect(() => {
     let cancelled = false;
     void window.electronAPI.computer
@@ -16,7 +17,7 @@ export function ComputerAllowedApps() {
         if (!cancelled) setApps(list);
       })
       .catch(() => {
-        if (!cancelled) setApps([]);
+        if (!cancelled) setError('Unable to load allowed apps.');
       });
     return () => {
       cancelled = true;
@@ -24,9 +25,21 @@ export function ComputerAllowedApps() {
   }, []);
   const revoke = async (key: string) => {
     setPending(key);
+    setError(undefined);
     try {
       const result = await window.electronAPI.computer.revokeApp(key);
-      if (result.ok) setApps(await window.electronAPI.computer.allowedApps());
+      if (!result.ok) {
+        setError('Could not revoke app access.');
+        return;
+      }
+      setApps((current) => current?.filter((app) => appIdentityKey(app) !== key) ?? null);
+      try {
+        setApps(await window.electronAPI.computer.allowedApps());
+      } catch {
+        setError('Unable to load allowed apps.');
+      }
+    } catch {
+      setError('Could not revoke app access.');
     } finally {
       setPending(undefined);
     }
@@ -35,8 +48,9 @@ export function ComputerAllowedApps() {
     <ComputerAllowedAppsList
       apps={apps}
       pending={pending}
+      error={error}
       onRevoke={(key) => {
-        void revoke(key).catch(() => {});
+        void revoke(key);
       }}
     />
   );
@@ -45,23 +59,37 @@ export function ComputerAllowedApps() {
 export function ComputerAllowedAppsList({
   apps,
   pending,
+  error,
   onRevoke,
 }: {
   apps: ComputerAllowedApp[] | null;
   pending?: string;
+  error?: string;
   onRevoke(key: string): void;
 }) {
   const { t } = useI18n();
   return (
     <div className="space-y-2" data-settings-row="tools.computerApps">
-      <p className="font-medium text-sm">{t('Apps the AI may control')}</p>
+      <h4 className="font-semibold text-[calc(15rem/14)]">{t('Apps the AI may control')}</h4>
       <p className="text-muted-foreground text-xs">
         {t(
           'The first time the AI clicks or types in an app, CodeKiln asks you. Apps you always allow are listed here; it can then read everything in their windows.'
         )}
       </p>
-      {apps?.length === 0 && (
-        <p className="text-muted-foreground text-xs">{t('No apps are always allowed yet.')}</p>
+      {error && (
+        <p role="alert" className="text-xs text-destructive">
+          {t(error)}
+        </p>
+      )}
+      {!apps && !error && (
+        <p role="status" className="text-xs text-muted-foreground">
+          {t('Loading…')}
+        </p>
+      )}
+      {!error && apps?.length === 0 && (
+        <p className="rounded-[9px] bg-muted/60 p-4 text-[calc(13rem/14)] text-muted-foreground">
+          {t('No apps are always allowed yet.')}
+        </p>
       )}
       {apps && apps.length > 0 && (
         <ul className="divide-y rounded-md border">
@@ -79,6 +107,7 @@ export function ComputerAllowedAppsList({
               <Button
                 variant="outline"
                 size="sm"
+                aria-label={`${t('Revoke')} ${app.name}`}
                 disabled={pending !== undefined}
                 onClick={() => onRevoke(appIdentityKey(app))}
               >

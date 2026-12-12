@@ -1,0 +1,59 @@
+{
+	"version": 1,
+	"type": "vetta-design",
+	"canvas": {
+		"x": -1820.409315121516,
+		"y": 273.04480312470963,
+		"zoom": 0.9710394414793969
+	},
+	"frames": [
+		{
+			"id": "a-native",
+			"file": "frames/a-native.tsx",
+			"x": 0,
+			"y": 0,
+			"width": 960,
+			"height": 680,
+			"title": "A · 原生双栏",
+			"meta": {
+				"width": 960,
+				"height": 680,
+				"title": "A · 原生双栏"
+			}
+		},
+		{
+			"id": "b-live",
+			"file": "frames/b-live.tsx",
+			"x": 1040,
+			"y": 0,
+			"width": 960,
+			"height": 680,
+			"title": "B · 实时预览",
+			"meta": {
+				"width": 960,
+				"height": 680,
+				"title": "B · 实时预览"
+			}
+		},
+		{
+			"id": "c-index",
+			"file": "frames/c-index.tsx",
+			"x": 2080,
+			"y": 0,
+			"width": 960,
+			"height": 680,
+			"title": "C · 紧凑目录",
+			"meta": {
+				"width": 960,
+				"height": 680,
+				"title": "C · 紧凑目录"
+			}
+		}
+	],
+	"defaultFrameSize": {
+		"width": 960,
+		"height": 680
+	},
+	"statusBar": "none",
+	"interactionMode": "desktop"
+}

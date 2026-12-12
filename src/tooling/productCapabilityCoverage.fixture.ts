@@ -37,7 +37,7 @@ export const SETTINGS_DATA_COVERAGE = {
   terminalShell: surfaces('general.terminal-shell'),
   worktreeRoot: surfaces('general.worktree-root'),
   favoriteTerminalThemes: surfaces('appearance.favorite-terminal-themes'),
-  statusLineSegments: surfaces('appearance.status-line-segments'),
+  statusLineSegments: excluded('Legacy sync data; desktop usage indicators are fixed.'),
   loadLocalSkills: surfaces('general.load-local-skills'),
   loadHarnessAssets: surfaces('general.load-harness-assets'),
   windowsLocalShell: surfaces('general.windows-local-shell'),
@@ -252,8 +252,6 @@ export const SETTINGS_ACTION_COVERAGE = {
   setAutoDeleteArchivedDays: excluded(
     'Renderer sidebar archive preference; not an Enso capability.'
   ),
-  setStatusLineSegments: surfaces('appearance.status-line-segments'),
-  toggleStatusLineSegment: surfaces('appearance.status-line-segments'),
   setDefaultModel: surfaces('providers.default-model'),
   setDefaultModelFollowLast: surfaces('providers.default-model'),
   rememberDefaultModelFromSelection: excluded(

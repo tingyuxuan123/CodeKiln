@@ -1,0 +1,112 @@
+{
+	"version": 1,
+	"mode": "app",
+	"input": {
+		"brief": "Three alternative first-run welcome screens for CodeKiln, the desktop coding agent. Make the entry to optional model setup and local resource imports clear, with a way to enter the workbench without importing.",
+		"screens": [
+			"A · 狐狸迎新，插画居中，开始设置或稍后再说",
+			"B · 工作台预览，左右分区，切换真实的开发任务示例",
+			"C · 按需设置，挑选想配置的模型、技能、MCP、指令和子代理"
+		],
+		"keep": [
+			"palette",
+			"type"
+		],
+		"avoid": [],
+		"product": "desktop"
+	},
+	"seed": 176957078,
+	"at": "2026-12-12T05:15:49.450Z",
+	"options": [
+		"fox-at-work",
+		"workbench-demo",
+		"pick-steps"
+	],
+	"choice": {
+		"proposalId": "workbench-demo"
+	},
+	"allow": [
+		"tell-gradient",
+		"tell-gradient-text",
+		"tell-shadow",
+		"tell-glass",
+		"tell-font-count",
+		"tell-mono"
+	],
+	"intent": {
+		"stated": {
+			"mood": "沿用 CodeKiln 的纸白与狐狸橙",
+			"colour": "纸白与狐狸橙",
+			"emphasis": "这个欢迎引导页，我希望大改",
+			"brand": "CodeKiln",
+			"boldness": "restrained",
+			"preferences": [
+				{
+					"question": "这次大改你想怎么推进？",
+					"answer": "先在 Vetta 画布看 2–3 个方向（推荐）"
+				},
+				{
+					"question": "这次想受哪套约束？",
+					"answer": "沿用 CodeKiln 的纸白与狐狸橙"
+				}
+			]
+		},
+		"questions": [],
+		"answers": null
+	},
+	"obvious": "A tiny white setup modal on a pale grey background, small Inter heading with a wand icon, seven identical progress bars, a disabled back button and a small primary action parked at the opposite corner.",
+	"proposals": [
+		{
+			"id": "fox-at-work",
+			"name": "狐狸迎新",
+			"idea": "On these screens, the fox of CodeKiln’s Kettu theme becomes a small ink illustration of a fox tending the first glowing keystroke on a laptop; it greets the user before any setup controls appear.",
+			"departs": "An open page with a single, illustrated focal point replaces the oversized, mostly empty dialog. The primary action sits directly beside its explanation. A visible skip action replaces the ambiguous close icon.",
+			"theme": "light",
+			"colours": null,
+			"type": null,
+			"layout": "One centred column, original ink illustration at eye level, a strong welcome in the CodeKiln face, one plain line about local import, a primary setup action with a text alternative and quiet progress at the foot. No previous action until a previous screen exists.",
+			"radius": 6,
+			"shell": "full-bleed",
+			"breaks": "",
+			"devices": []
+		},
+		{
+			"id": "workbench-demo",
+			"name": "工作台预览",
+			"idea": "On these screens, the CodeKiln process rail, file edits and orange composer Send button become a live miniature of a coding task, with different examples selectable before setup.",
+			"departs": "The user can see the real product they are about to enter. Left-aligned brand, setup and skip replace a blank wizard, and the right plane is reserved for a working example rather than decorated marketing copy.",
+			"theme": "light",
+			"colours": null,
+			"type": null,
+			"layout": "A desktop split pairs left-hand welcome copy and grouped actions with a larger right-hand workbench preview. The example selector is part of its header, while the primary setup action stays fixed on the left.",
+			"radius": 12,
+			"shell": "split",
+			"breaks": "",
+			"devices": [
+				{
+					"device": "shadow",
+					"reason": "Only the floating message composer uses the reference pack’s shallow composer elevation."
+				},
+				{
+					"device": "mono",
+					"reason": "The code and paths in the example are set in JetBrains Mono per the workbench spec."
+				}
+			]
+		},
+		{
+			"id": "pick-steps",
+			"name": "按需设置",
+			"idea": "On these screens, the five optional configuration subjects between CodeKiln’s welcome and completion steps become an editable setup itinerary, from the model centre to subagent types.",
+			"departs": "Instead of demanding seven clicks through the wizard, the first screen lets people remove irrelevant steps and see which one comes next. No actual scan takes place in the welcome view.",
+			"theme": "light",
+			"colours": null,
+			"type": null,
+			"layout": "A compact, left-aligned single-column settings view centred in the paper workspace. A small real product mark and headline lead into five plain selectable rows, an all/none control and one bottom action row. Navigation follows only the enabled subjects.",
+			"radius": 6,
+			"shell": "topbar",
+			"breaks": "",
+			"devices": []
+		}
+	],
+	"redraws": []
+}

@@ -266,6 +266,7 @@ const STATIC_CATALOG: SettingsSearchEntry[] = [
     description: 'Choose a light or dark theme, or follow the system',
   },
   { id: 'appearance.workspaceLayout', category: 'appearance', title: 'Workspace layout' },
+  { id: 'appearance.accent', category: 'appearance', title: 'Accent color' },
   {
     id: 'appearance.chatTypography',
     category: 'appearance',
@@ -298,6 +299,37 @@ const STATIC_CATALOG: SettingsSearchEntry[] = [
     description:
       'How many coworkers one conversation can keep at once. Existing ones stay if you lower the limit; hire more only after dismissing. Subagents are not counted.',
   },
+  {
+    id: 'tools.imageGeneration',
+    category: 'images',
+    title: 'Image generation',
+    description: 'OpenAI-compatible image service, API address and API key',
+  },
+  {
+    id: 'tools.imageModels',
+    category: 'images',
+    title: 'Image models',
+    description: 'Text to image and image to image models',
+  },
+  {
+    id: 'tools.imageOutput',
+    category: 'images',
+    title: 'Output parameters',
+    description: 'Image dimensions, quality and extra parameters',
+  },
+  {
+    id: 'tools.computer',
+    category: 'computer',
+    title: 'Computer control',
+    description: 'Control desktop apps with the mouse and keyboard',
+  },
+  {
+    id: 'tools.computerPermissions',
+    category: 'computer',
+    title: 'System permissions',
+    description: 'Screen Recording and Accessibility',
+  },
+  { id: 'tools.computerApps', category: 'computer', title: 'Apps the AI may control' },
   { id: 'tools.root', category: 'tools', title: 'Built-in tools' },
   {
     id: 'tools.editMode',

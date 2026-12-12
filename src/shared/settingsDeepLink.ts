@@ -5,6 +5,8 @@ export const SETTINGS_CATEGORIES = [
   'shortcuts',
   'appearance',
   'providers',
+  'images',
+  'computer',
   'skills',
   'plugins',
   'mcp',

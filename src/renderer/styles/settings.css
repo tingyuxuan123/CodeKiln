@@ -1,0 +1,182 @@
+/* Only imported by settings.tsx. Menus are portaled to body, outside the window root. */
+[data-slot='settings-window'] {
+  --settings-nav-width: clamp(max(180px, min(12rem, 30vw)), 22vw, 244px);
+}
+
+[data-slot='settings-window'] > [data-slot='title-bar'] {
+  isolation: isolate;
+}
+
+[data-slot='settings-window'] > [data-slot='title-bar']::before {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: var(--settings-nav-width);
+  background: var(--color-nav);
+  border-right: 1px solid color-mix(in srgb, var(--color-border) 70%, transparent);
+  z-index: -1;
+  pointer-events: none;
+}
+
+[data-slot='settings-panel'] {
+  container: settings / inline-size;
+  scroll-padding-block: 18px;
+}
+
+.settings-field-grid {
+  display: grid;
+  grid-template-columns: minmax(100px, 8rem) minmax(0, 1fr);
+  align-items: center;
+  gap: 1rem;
+}
+
+.settings-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  max-width: 100%;
+  padding: 3px;
+  background: var(--color-muted);
+  border-radius: 8px;
+}
+
+.settings-options button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1 0 auto;
+  gap: 0.42rem;
+  padding: 0.3rem 0.85rem;
+  min-height: calc(30rem / 14);
+  font-size: calc(13rem / 14);
+  border-width: 1px;
+  border-radius: 6px;
+  transition: background-color var(--duration-quick), color var(--duration-quick);
+}
+
+.settings-options button:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+
+.settings-options svg {
+  width: calc(15rem / 14);
+  height: calc(15rem / 14);
+}
+
+[data-slot='settings-page']:has(> [data-slot='tabs']) > header {
+  margin-bottom: 12px;
+}
+
+[data-slot='settings-page'] > [data-slot='tabs'] > [data-slot='tabs-list'] {
+  justify-content: flex-start;
+  width: 100%;
+  gap: clamp(12px, 3cqi, 26px);
+  border-bottom: 1px solid var(--color-border);
+  padding: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+[data-slot='settings-page'] > [data-slot='tabs'] > [data-slot='tabs-list'] > [data-slot='tabs-trigger'] {
+  flex: none;
+  padding-inline: 2px;
+  height: calc(38rem / 14);
+  font-size: calc(13rem / 14);
+  border-radius: 0;
+  background: transparent;
+}
+
+[data-slot='settings-page'] > [data-slot='tabs'] > [data-slot='tabs-list'] > [data-slot='tabs-trigger']:is(:hover, [data-active]) {
+  color: var(--foreground);
+  background: transparent;
+}
+
+[data-slot='settings-page'] > [data-slot='tabs'] > [data-slot='tabs-list'] > [data-slot='tabs-trigger']:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -3px;
+}
+
+[data-slot='settings-page'] > [data-slot='tabs'] > [data-slot='tabs-list'] > [data-slot='tab-indicator'] {
+  background: var(--foreground);
+  height: 2px;
+  translate: var(--active-tab-left) 0;
+  border-radius: 2px;
+}
+
+[data-slot='settings-control'] > :where([data-slot='select-trigger'], [data-slot='input-control']) {
+  max-width: 100%;
+}
+
+[data-slot='settings-control'] [data-slot='select-trigger'] {
+  background: var(--color-background);
+  font-size: calc(13rem / 14);
+  transition: border-color var(--duration-quick), background-color var(--duration-quick);
+}
+
+[data-slot='settings-control'] [data-slot='select-trigger']:is(:hover, [data-popup-open]):not([data-disabled]) {
+  background: var(--color-accent);
+  border-color: var(--color-input);
+}
+
+[data-slot='select-list'] {
+  max-width: min(var(--available-width, 100vw), 92vw);
+}
+
+:is([data-slot='select-item'], [data-slot='menu-item'], [data-slot='menu-sub-trigger'], [data-slot='combobox-item']) {
+  min-height: calc(30rem / 14);
+  border-radius: 5px;
+  font-size: calc(13rem / 14);
+  overflow-wrap: anywhere;
+}
+
+[data-slot='select-item'][aria-selected='true']:not([data-highlighted]) {
+  background-color: var(--selection);
+  color: var(--selection-foreground);
+}
+
+[data-slot='settings-panel'] :where([data-settings-row], [data-slot='settings-section']) {
+  min-width: 0;
+}
+
+@container nav (width < 10rem) {
+  [data-slot='settings-navigation'] kbd {
+    display: none;
+  }
+
+  [data-slot='settings-navigation'] input:placeholder-shown {
+    padding-right: 6px;
+  }
+}
+
+@container settings (width < 40rem) {
+  [data-slot='settings-page'] > [data-slot='alert'] [data-slot='alert-action'] {
+    grid-area: 2 / 2 / auto / -1;
+    margin-top: 0.5rem;
+  }
+
+  [data-slot='settings-page'] > [data-slot='alert'] [data-slot='alert-description'] {
+    grid-column: 2 / -1;
+  }
+}
+
+@container settings (width < 36rem) {
+  [data-slot='settings-control']:not(:has([data-slot='switch'])) {
+    min-width: 0;
+  }
+}
+
+@container settings (width < 30rem) {
+  [data-slot='settings-page'] > [data-slot='tabs'] > [data-slot='tabs-list'] {
+    gap: 0.6rem;
+  }
+
+  [data-slot='settings-page'] > [data-slot='tabs'] > [data-slot='tabs-list'] > [data-slot='tabs-trigger'] {
+    font-size: calc(12rem / 14);
+  }
+
+  .settings-field-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.5rem;
+  }
+}

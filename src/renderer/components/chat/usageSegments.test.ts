@@ -51,16 +51,15 @@ describe('toSessionUsageStats', () => {
 });
 
 describe('buildUsageSegmentValues', () => {
-  it('无数据时四段均为空', () => {
+  it('无数据时摘要为空', () => {
     expect(buildUsageSegmentValues(t, undefined)).toEqual({
       tokens: undefined,
       cache: undefined,
       context: undefined,
-      speed: undefined,
     });
   });
 
-  it('与桌面状态栏同口径格式化四段', () => {
+  it('格式化会话用量和上下文，不把会话平均速度混入运行行', () => {
     const values = buildUsageSegmentValues(t, {
       inputTokens: 12_345,
       outputTokens: 678,
@@ -71,7 +70,8 @@ describe('buildUsageSegmentValues', () => {
       contextWindow: 200_000,
     });
     expect(values.tokens).toEqual({
-      compact: '↑12.3K ↓678',
+      input: '12.3K',
+      output: '678',
       full: 'Input 12.3K tok · Output 678 tok',
     });
     expect(values.cache).toEqual({ compact: '87%', full: 'Cache hit 87%' });
@@ -81,10 +81,7 @@ describe('buildUsageSegmentValues', () => {
       percent: 93,
       critical: true,
     });
-    expect(values.speed).toEqual({
-      compact: '1.2s · 45.3 tok/s',
-      full: 'First token avg 1.2s · 45.3 tok/s',
-    });
+    expect(values).not.toHaveProperty('speed');
   });
 
   it('窗口未知时上下文不编造百分比', () => {

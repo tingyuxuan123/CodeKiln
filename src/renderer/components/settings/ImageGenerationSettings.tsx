@@ -10,17 +10,7 @@ import {
   normalizeImageProviderBaseUrl,
   parseImageExtraParams,
 } from '@shared/imageProvider';
-import {
-  Activity,
-  Check,
-  Download,
-  ImagePlus,
-  Layers,
-  Link,
-  Plus,
-  SlidersHorizontal,
-  X,
-} from 'lucide-react';
+import { Activity, Check, Download, Plus, X } from 'lucide-react';
 import { type ReactNode, useEffect, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -43,10 +33,12 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
+import { Tabs, TabsList, TabsPanel, TabsTab } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
 import { useI18n } from '@/i18n';
 import { cn } from '@/lib/utils';
 import { useSettingsStore } from '@/stores/settings';
+import { SettingsPageHeader } from './SettingsLayout';
 import { useImageProviderSettings } from './useImageProviderSettings';
 
 const SIZE_LABELS = {
@@ -59,33 +51,35 @@ const SIZE_LABELS = {
 };
 const QUALITY = ['', 'auto', 'low', 'medium', 'high', 'standard', 'hd'];
 
+type ImageTab = 'connection' | 'models' | 'output';
+type TabRequest = { tab: string; seq: number };
+function imageTab(value: unknown): ImageTab {
+  return value === 'models' || value === 'output' ? value : 'connection';
+}
+
 function Section({
-  title,
+  tab,
+  rowId,
   description,
-  icon,
   action,
   children,
 }: {
-  title: string;
+  tab: ImageTab;
+  rowId: string;
   description: string;
-  icon: ReactNode;
   action?: ReactNode;
   children: ReactNode;
 }) {
   return (
-    <section className="space-y-4 rounded-xl border border-line bg-background/40 p-4">
-      <header className="flex items-start gap-3">
-        <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
-          {icon}
-        </span>
-        <div className="min-w-0 flex-1">
-          <h4 className="font-medium text-sm">{title}</h4>
-          <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">{description}</p>
-        </div>
+    <TabsPanel value={tab} data-settings-row={rowId} className="space-y-[18px] pt-[10px]">
+      <header className="flex flex-wrap items-center gap-3">
+        <p className="min-w-0 flex-[1_1_14rem] text-[calc(13rem/14)] leading-relaxed text-muted-foreground">
+          {description}
+        </p>
         {action}
       </header>
       {children}
-    </section>
+    </TabsPanel>
   );
 }
 
@@ -170,6 +164,7 @@ function ModelImport({
 }
 
 export interface ImageProviderFormProps {
+  requestedTab?: TabRequest;
   view: ImageProviderView;
   busy: boolean;
   error: string;
@@ -186,6 +181,7 @@ export function ImageProviderForm({
   busy,
   error,
   selections,
+  requestedTab,
   onSelect,
   update,
   saveConnection,
@@ -193,6 +189,10 @@ export function ImageProviderForm({
   listModels,
 }: ImageProviderFormProps) {
   const { t } = useI18n();
+  const [tab, setTab] = useState<ImageTab>(() => imageTab(requestedTab?.tab));
+  useEffect(() => {
+    if (requestedTab) setTab(imageTab(requestedTab.tab));
+  }, [requestedTab]);
   const config = view.config;
   const [baseUrl, setBaseUrl] = useState(config.baseUrl);
   const [key, setKey] = useState('');
@@ -209,6 +209,7 @@ export function ImageProviderForm({
   useEffect(() => setExtra(config.extraParams), [config.extraParams]);
   useEffect(() => setCustom(config.customSize), [config.customSize]);
   const extraValid = parseImageExtraParams(extra) !== null;
+  const pendingConnection = baseUrl !== config.baseUrl || !!key.trim();
   const baseValid = normalizeImageProviderBaseUrl(baseUrl) !== null;
   const previewConfig = { ...config, ...(extraValid ? { extraParams: extra } : {}) };
   const preview = imageOutputParams(previewConfig, '1536x1024');
@@ -226,18 +227,12 @@ export function ImageProviderForm({
     }
   };
   return (
-    <div className="space-y-4" data-settings-row="tools.imageGeneration">
-      <div className="flex items-start gap-3 py-1">
-        <ImagePlus className="mt-0.5 size-6 shrink-0 text-primary" />
-        <div>
-          <p className="font-semibold text-base">{t('OpenAI-compatible image generation')}</p>
-          <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-            {t(
-              'Configure an image endpoint independently from chat providers. Credentials stay encrypted on this device.'
-            )}
-          </p>
-        </div>
-      </div>
+    <Tabs value={tab} onValueChange={(value) => setTab(imageTab(value))}>
+      <TabsList variant="underline" aria-label={t('Image generation')}>
+        <TabsTab value="connection">{t('Connection')}</TabsTab>
+        <TabsTab value="models">{t('Models')}</TabsTab>
+        <TabsTab value="output">{t('Output parameters')}</TabsTab>
+      </TabsList>
       {!view.configured && (selections.textToImage || selections.imageToImage) && (
         <p className="rounded-lg bg-muted px-3 py-2 text-xs text-muted-foreground">
           {t(
@@ -250,16 +245,16 @@ export function ImageProviderForm({
           {error}
         </p>
       )}
-      <fieldset disabled={busy} className="min-w-0 space-y-4 disabled:opacity-70">
+      <fieldset disabled={busy} className="min-w-0 disabled:opacity-70">
         <Section
-          title={t('Connection')}
+          tab="connection"
+          rowId="tools.imageConnection"
           description={t(
             'API address and authentication. Changing the address clears the saved key.'
           )}
-          icon={<Link className="size-4" />}
         >
           <div className="space-y-2">
-            <label className="text-xs font-medium" htmlFor="image-base-url">
+            <label className="text-[calc(13rem/14)] font-medium" htmlFor="image-base-url">
               {t('API address')}
             </label>
             <Input
@@ -279,7 +274,7 @@ export function ImageProviderForm({
           </div>
           <div className="space-y-2">
             <div className="flex items-center gap-2">
-              <label htmlFor="image-api-key" className="text-xs font-medium">
+              <label htmlFor="image-api-key" className="text-[calc(13rem/14)] font-medium">
                 API Key
               </label>
               {view.hasApiKey && <Badge variant="success">{t('Saved')}</Badge>}
@@ -337,13 +332,15 @@ export function ImageProviderForm({
             </p>
           </div>
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-muted/60 px-3 py-2">
-            <p className="text-xs" role="status">
-              {probe ?? t('Not tested')}
+            <p className="min-w-0 text-xs [overflow-wrap:anywhere]" role="status">
+              {pendingConnection
+                ? t('Save the connection before testing or fetching models.')
+                : (probe ?? t('Not tested'))}
             </p>
             <Button
               variant="outline"
               size="sm"
-              disabled={!view.hasApiKey || baseUrl !== config.baseUrl}
+              disabled={!view.hasApiKey || pendingConnection}
               onClick={() => void discover(false)}
             >
               <Activity className="size-3.5" />
@@ -352,16 +349,16 @@ export function ImageProviderForm({
           </div>
         </Section>
         <Section
-          title={t('Models')}
+          tab="models"
+          rowId="tools.imageModels"
           description={t(
             'The first model is the default. Add model IDs manually or fetch them from the endpoint.'
           )}
-          icon={<Layers className="size-4" />}
           action={
             <Button
               size="sm"
               variant="outline"
-              disabled={!view.hasApiKey || baseUrl !== config.baseUrl}
+              disabled={!view.hasApiKey || pendingConnection}
               onClick={() => void discover(true)}
             >
               <Download className="size-3.5" />
@@ -369,6 +366,11 @@ export function ImageProviderForm({
             </Button>
           }
         >
+          {pendingConnection && (
+            <p role="status" className="text-xs text-muted-foreground">
+              {t('Save the connection before testing or fetching models.')}
+            </p>
+          )}
           <div className="space-y-2">
             {config.models.map((id, index) => (
               <div
@@ -434,7 +436,7 @@ export function ImageProviderForm({
           </div>
           <div className="flex items-center justify-between gap-3 border-t border-line pt-3">
             <div>
-              <p className="text-xs font-medium">{t('Supports image editing')}</p>
+              <p className="text-[calc(13rem/14)] font-medium">{t('Supports image editing')}</p>
               <p className="mt-1 text-xs text-muted-foreground">
                 {t(
                   'Use /images/edits for existing images. Turn this off if the endpoint does not support editing.'
@@ -447,7 +449,7 @@ export function ImageProviderForm({
               onCheckedChange={(imageToImage) => void update({ imageToImage })}
             />
           </div>
-          <div className="grid gap-3 sm:grid-cols-2">
+          <div className="grid gap-3 @min-[36rem]/settings:grid-cols-2">
             {(['textToImage', 'imageToImage'] as const).map((mode) => {
               const selection = selections[mode];
               const selected = selection?.providerId === IMAGE_PROVIDER_ID ? selection.modelId : '';
@@ -459,8 +461,8 @@ export function ImageProviderForm({
                   : []),
               ]);
               return (
-                <div className="space-y-1.5" key={mode}>
-                  <p className="text-xs font-medium">
+                <div className="min-w-0 space-y-1.5" key={mode}>
+                  <p className="text-[calc(13rem/14)] font-medium">
                     {t(mode === 'textToImage' ? 'Text to image' : 'Image to image')}
                   </p>
                   <Select
@@ -498,12 +500,12 @@ export function ImageProviderForm({
           </div>
         </Section>
         <Section
-          title={t('Output parameters')}
+          tab="output"
+          rowId="tools.imageOutput"
           description={t('These options apply to both image generation and editing.')}
-          icon={<SlidersHorizontal className="size-4" />}
         >
           <div className="space-y-2">
-            <p className="text-xs font-medium">{t('Image dimensions')}</p>
+            <p className="text-[calc(13rem/14)] font-medium">{t('Image dimensions')}</p>
             <div
               role="radiogroup"
               aria-label={t('Image dimensions')}
@@ -547,7 +549,7 @@ export function ImageProviderForm({
             )}
           </div>
           <div className="space-y-2">
-            <p className="text-xs font-medium">{t('Image quality')}</p>
+            <p className="text-[calc(13rem/14)] font-medium">{t('Image quality')}</p>
             <Select
               items={Object.fromEntries(
                 [...new Set([...QUALITY, config.quality])].map((quality) => [
@@ -578,7 +580,7 @@ export function ImageProviderForm({
             </p>
           </div>
           <div className="space-y-2">
-            <label htmlFor="image-extra-params" className="text-xs font-medium">
+            <label htmlFor="image-extra-params" className="text-[calc(13rem/14)] font-medium">
               {t('Extra parameters (JSON)')}
             </label>
             <Textarea
@@ -626,7 +628,7 @@ export function ImageProviderForm({
           </div>
         </Section>
       </fieldset>
-      <p className="text-xs leading-relaxed text-muted-foreground">
+      <p className="mt-3 border-t border-border/60 pt-3 text-[calc(12rem/14)] leading-relaxed text-muted-foreground">
         {t(
           'Image calls may be billed. Prompts and reference images go to the selected endpoint; requests are never retried automatically. Local Code sessions only.'
         )}
@@ -639,32 +641,54 @@ export function ImageProviderForm({
           onClose={() => setModels(null)}
         />
       )}
-    </div>
+    </Tabs>
   );
 }
 
-export function ImageGenerationSettings() {
+export function ImageGenerationSettings({ requestedTab }: { requestedTab?: TabRequest } = {}) {
   const { t } = useI18n();
   const state = useImageProviderSettings();
   const selections = useSettingsStore((s) => s.imageGeneration);
   const setSelections = useSettingsStore((s) => s.setImageGeneration);
-  if (!state.view)
-    return (
-      <p role={state.error ? 'alert' : 'status'} className="text-xs text-muted-foreground">
-        {state.error || t('Loading…')}
-      </p>
-    );
+  const enabled = useSettingsStore((s) => !s.disabledBuiltinTools.includes('image_generation'));
+  const toggle = useSettingsStore((s) => s.toggleBuiltinTool);
   return (
-    <ImageProviderForm
-      {...state}
-      view={state.view}
-      selections={selections}
-      onSelect={(mode, modelId) =>
-        setSelections({
-          ...selections,
-          [mode]: modelId ? { providerId: IMAGE_PROVIDER_ID, modelId } : null,
-        })
-      }
-    />
+    <div className="space-y-[24px]" data-slot="settings-page">
+      <SettingsPageHeader
+        rowId="tools.imageGeneration"
+        title={t('Image generation')}
+        description={t(
+          'Configure an image endpoint independently from chat providers. Credentials stay encrypted on this device.'
+        )}
+        actions={
+          <label className="flex items-center gap-2 text-[calc(12rem/14)] text-muted-foreground">
+            {t('Agent tool')}
+            <Switch
+              aria-label={t('Allow agents to generate and edit images')}
+              checked={enabled}
+              onCheckedChange={(checked) => toggle('image_generation', checked)}
+            />
+          </label>
+        }
+      />
+      {!state.view ? (
+        <p role={state.error ? 'alert' : 'status'} className="text-xs text-muted-foreground">
+          {state.error || t('Loading…')}
+        </p>
+      ) : (
+        <ImageProviderForm
+          {...state}
+          requestedTab={requestedTab}
+          view={state.view}
+          selections={selections}
+          onSelect={(mode, modelId) =>
+            setSelections({
+              ...selections,
+              [mode]: modelId ? { providerId: IMAGE_PROVIDER_ID, modelId } : null,
+            })
+          }
+        />
+      )}
+    </div>
   );
 }

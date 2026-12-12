@@ -82,6 +82,7 @@ function TimelineDisplaySection() {
         )}
         control={
           <Switch
+            aria-label={t('Open Changes when files are edited')}
             checked={openChangesOnFileEdit}
             onCheckedChange={(value) => setOpenChangesOnFileEdit(value === true)}
           />
@@ -95,6 +96,7 @@ function TimelineDisplaySection() {
         )}
         control={
           <Switch
+            aria-label={t('Compact read-only tool calls')}
             checked={compactReadOnlyTools}
             onCheckedChange={(value) => setCompactReadOnlyTools(value === true)}
           />
@@ -108,6 +110,7 @@ function TimelineDisplaySection() {
         )}
         control={
           <Switch
+            aria-label={t('Expand file edits while running')}
             checked={expandLiveEdits}
             onCheckedChange={(value) => setExpandLiveEdits(value === true)}
           />
@@ -121,6 +124,7 @@ function TimelineDisplaySection() {
         )}
         control={
           <Switch
+            aria-label={t('Expand reasoning while streaming')}
             checked={expandLiveReasoning}
             onCheckedChange={(value) => setExpandLiveReasoning(value === true)}
           />
@@ -134,6 +138,7 @@ function TimelineDisplaySection() {
         )}
         control={
           <Switch
+            aria-label={t('Auto-collapse previous turns')}
             checked={autoCollapseTurns}
             onCheckedChange={(value) => setAutoCollapseTurns(value === true)}
           />
@@ -147,6 +152,7 @@ function TimelineDisplaySection() {
         )}
         control={
           <Switch
+            aria-label={t('Collapse activity after reply')}
             checked={collapseCompletedActivity}
             onCheckedChange={(value) => setCollapseCompletedActivity(value === true)}
           />
@@ -160,6 +166,7 @@ function TimelineDisplaySection() {
         )}
         control={
           <Switch
+            aria-label={t('Pin unfinished todos')}
             checked={pinUnfinishedTodos}
             onCheckedChange={(value) => setPinUnfinishedTodos(value === true)}
           />
@@ -196,6 +203,7 @@ function ContextCompactionSection() {
           )}
           control={
             <Switch
+              aria-label={t('Explore fold')}
               checked={exploreFoldEnabled}
               onCheckedChange={(value) => setExploreFoldEnabled(value === true)}
             />
@@ -214,6 +222,7 @@ function ContextCompactionSection() {
           )}
           control={
             <Switch
+              aria-label={t('RTK command compression')}
               checked={rtkEnabled}
               onCheckedChange={(value) => setRtkEnabled(value === true)}
             />
@@ -261,7 +270,7 @@ function ExecutionResilienceSection() {
             value={String(generationStallTimeoutMin)}
             onValueChange={(value) => setGenerationStallTimeoutMin(Number(value))}
           >
-            <SelectTrigger className="w-28">
+            <SelectTrigger aria-label={t('Stop if no output')} className="w-28">
               <SelectValue />
             </SelectTrigger>
             <SelectPopup>
@@ -288,7 +297,7 @@ function ExecutionResilienceSection() {
             value={String(autoRetryLimit)}
             onValueChange={(value) => setAutoRetryLimit(Number(value))}
           >
-            <SelectTrigger className="w-28">
+            <SelectTrigger aria-label={t('Auto-retry on transient errors')} className="w-28">
               <SelectValue />
             </SelectTrigger>
             <SelectPopup>
@@ -330,7 +339,7 @@ function AutoArchiveSection() {
             value={String(autoArchiveIdleDays)}
             onValueChange={(value) => setAutoArchiveIdleDays(Number(value))}
           >
-            <SelectTrigger className="w-28">
+            <SelectTrigger aria-label={t('Archive idle conversations')} className="w-28">
               <SelectValue />
             </SelectTrigger>
             <SelectPopup>
@@ -351,6 +360,7 @@ function AutoArchiveSection() {
         )}
         control={
           <Switch
+            aria-label={t('Clean up merged worktrees')}
             checked={autoArchiveMergedWorktrees}
             onCheckedChange={(value) => setAutoArchiveMergedWorktrees(value === true)}
           />
@@ -370,7 +380,7 @@ function AutoArchiveSection() {
             value={String(autoDeleteArchivedDays)}
             onValueChange={(value) => setAutoDeleteArchivedDays(Number(value))}
           >
-            <SelectTrigger className="w-28">
+            <SelectTrigger aria-label={t('Delete archived conversations after')} className="w-28">
               <SelectValue />
             </SelectTrigger>
             <SelectPopup>

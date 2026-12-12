@@ -1,6 +1,5 @@
 import { ACCENT_COLORS } from '../accentColor';
 import { PRODUCT_SURFACE_INVENTORY, type ProductSurfaceId } from '../productSurfaces';
-import { STATUS_LINE_SEGMENT_IDS } from '../statusLine';
 import { TERMINAL_SHELLS } from '../terminalShell';
 import { BUILTIN_AGENT_TYPES, BUILTIN_TOOLS } from '../types';
 import type {
@@ -102,19 +101,6 @@ const FONT_SIZE_VALUE_INPUT_SCHEMA = {
 const STRING_ARRAY_VALUE_INPUT_SCHEMA = {
   type: 'object',
   properties: { value: { type: 'array', items: { type: 'string', minLength: 1 } } },
-  required: ['value'],
-  additionalProperties: false,
-} as const satisfies JsonSchema;
-
-const STATUS_LINE_VALUE_INPUT_SCHEMA = {
-  type: 'object',
-  properties: {
-    value: {
-      type: 'array',
-      items: { type: 'string', enum: STATUS_LINE_SEGMENT_IDS },
-      uniqueItems: true,
-    },
-  },
   required: ['value'],
   additionalProperties: false,
 } as const satisfies JsonSchema;
@@ -464,13 +450,6 @@ export const CAPABILITY_CATALOG = {
   'appearance.favorite-terminal-themes': executable(
     'appearance.favorite-terminal-themes',
     reversibleGlobal('Read or change favorite terminal themes.', STRING_ARRAY_VALUE_INPUT_SCHEMA)
-  ),
-  'appearance.status-line-segments': executable(
-    'appearance.status-line-segments',
-    reversibleGlobal(
-      'Read, reorder, enable, or disable status line segments.',
-      STATUS_LINE_VALUE_INPUT_SCHEMA
-    )
   ),
 
   'providers.list': executable(
@@ -1242,7 +1221,6 @@ export const CAPABILITY_HANDLER_CONTRACT: Readonly<Record<ExecutableCapabilityId
   'appearance.terminal-font-weight': true,
   'appearance.terminal-bold-weight': true,
   'appearance.favorite-terminal-themes': true,
-  'appearance.status-line-segments': true,
   'providers.list': true,
   'providers.remove': true,
   'providers.fetch-models': true,

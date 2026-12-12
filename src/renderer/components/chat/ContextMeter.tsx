@@ -11,9 +11,9 @@ const WARNING_PERCENT = 70;
  */
 const HALF_PERCENT = 50;
 
-/** 圆环的半径与线宽（viewBox 单位）：14px 显示时环宽约 1.75px，和图标笔画同量级。 */
-const RING_RADIUS = 5;
-const RING_STROKE = 1.75;
+/** 加粗弧线，同时为 12 × 12 的 viewBox 留出抗锯齿边缘。 */
+const RING_RADIUS = 4.8;
+const RING_STROKE = 2;
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 
 /** 把任意输入夹到 0–100，非有限值当 0，避免 NaN 写进 style。 */
@@ -59,17 +59,17 @@ export function ContextMeter({
               ? 'text-warning'
               : tone === 'half'
                 ? 'text-muted-foreground'
-                : 'text-muted-foreground/60'
+                : 'text-muted-foreground/80'
         )}
       >
-        <svg viewBox="0 0 12 12" aria-hidden className="size-[calc(12rem/14)] -rotate-90">
+        <svg viewBox="0 0 12 12" aria-hidden className="size-[calc(13rem/14)] -rotate-90">
           <circle
             cx="6"
             cy="6"
             r={RING_RADIUS}
             fill="none"
             stroke="currentColor"
-            strokeOpacity={0.18}
+            strokeOpacity={0.28}
             strokeWidth={RING_STROKE}
           />
           <circle
@@ -79,7 +79,7 @@ export function ContextMeter({
             fill="none"
             stroke="currentColor"
             strokeWidth={RING_STROKE}
-            strokeLinecap="round"
+            strokeLinecap={arc > 0 ? 'round' : 'butt'}
             strokeDasharray={`${arc} ${RING_CIRCUMFERENCE}`}
           />
         </svg>

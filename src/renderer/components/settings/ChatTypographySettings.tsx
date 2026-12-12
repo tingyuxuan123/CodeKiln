@@ -3,13 +3,16 @@ import {
   CHAT_FONT_SIZE_MIN,
   CHAT_FONT_WEIGHTS,
   CHAT_TYPOGRAPHY_PARTS,
+  type ChatTypography,
   type ChatTypographyEntry,
   type ChatTypographyPart,
   chatTypographyVariables,
 } from '@shared/chatTypography';
-import { useEffect, useState } from 'react';
+import { ChevronRight } from 'lucide-react';
+import { useEffect, useId, useState } from 'react';
 import { Markdown } from '@/components/chat/Markdown';
 import { Button } from '@/components/ui/button';
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { Input } from '@/components/ui/input';
 import {
   Select,
@@ -18,9 +21,14 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import { Slider } from '@/components/ui/slider';
 import { useI18n } from '@/i18n';
-import { normalizeDesktopChatTypography } from '@/lib/desktopTypography';
+import {
+  normalizeDesktopChatTypography,
+  resizeDesktopChatTypography,
+} from '@/lib/desktopTypography';
 import { useSettingsStore } from '@/stores/settings';
+import { SettingsSection } from './SettingsLayout';
 
 const LABELS: Record<ChatTypographyPart, string> = {
   body: 'Chat body',
@@ -48,8 +56,8 @@ function TypographyRow({
   useEffect(() => setDraft(String(value.fontSize)), [value.fontSize]);
   const label = t(LABELS[part]);
   return (
-    <div className="flex flex-wrap items-center justify-between gap-3">
-      <span className="text-sm font-medium">{label}</span>
+    <div className="settings-field-grid">
+      <span className="font-medium text-[calc(13rem/14)]">{label}</span>
       <div className="flex items-center gap-2">
         <Input
           type="number"
@@ -74,7 +82,7 @@ function TypographyRow({
             if (event.key === 'Enter') event.currentTarget.blur();
           }}
         />
-        <span className="text-xs text-muted-foreground">px</span>
+        <span className="w-6 text-xs text-muted-foreground">px</span>
         <Select
           items={WEIGHT_ITEMS}
           value={String(value.fontWeight)}
@@ -103,43 +111,107 @@ export function ChatTypographySettings() {
   const { t } = useI18n();
   const typography = useSettingsStore((state) => state.chatTypography);
   const setTypography = useSettingsStore((state) => state.setChatTypography);
+  const labelId = useId();
+  const [draft, setDraft] = useState<ChatTypography | null>(null);
+  const preview = draft ?? typography;
+  const variables = chatTypographyVariables(preview);
+  const sample = [
+    `## ${t('Start the development server')}`,
+    t('Dependencies are installed. Run the `dev` script from the **project root**:'),
+    '```sh\npnpm dev\n```',
+  ];
+
   return (
-    <section className="space-y-3" data-settings-row="appearance.chatTypography">
-      <div className="flex items-center justify-between gap-3">
-        <h4 className="font-medium text-[calc(14rem/14)]">{t('Chat typography')}</h4>
+    <SettingsSection
+      rowId="appearance.chatTypography"
+      title={t('Chat typography')}
+      description={t('Only affects chats, not the interface or file previews.')}
+      actions={
         <Button
-          variant="outline"
+          variant="ghost"
           size="sm"
+          className="text-muted-foreground hover:text-foreground"
           onClick={() => setTypography(normalizeDesktopChatTypography(undefined))}
         >
-          {t('Restore default typography')}
+          {t('Reset to default')}
         </Button>
+      }
+    >
+      <div className="space-y-1 py-1">
+        {(['body', 'codeBlock'] as const).map((part) => (
+          <div key={part} className="settings-field-grid">
+            <span id={`${labelId}-${part}`} className="font-medium text-[calc(13rem/14)]">
+              {part === 'body' ? t('Text size') : t('Code font size')}
+            </span>
+            <div className="flex min-w-0 items-center gap-3">
+              <Slider
+                aria-labelledby={`${labelId}-${part}`}
+                min={CHAT_FONT_SIZE_MIN}
+                max={CHAT_FONT_SIZE_MAX}
+                value={preview[part].fontSize}
+                className="h-8 items-center"
+                onValueChange={(v) => {
+                  setDraft(
+                    resizeDesktopChatTypography(typography, part, typeof v === 'number' ? v : v[0])
+                  );
+                }}
+                onValueCommitted={(v) => {
+                  setDraft(null);
+                  setTypography(
+                    resizeDesktopChatTypography(typography, part, typeof v === 'number' ? v : v[0])
+                  );
+                }}
+              />
+              <span className="w-12 shrink-0 text-right text-[calc(13rem/14)] tabular-nums">
+                {preview[part].fontSize} <span className="text-muted-foreground">px</span>
+              </span>
+            </div>
+          </div>
+        ))}
       </div>
-      <p className="text-[calc(12rem/14)] leading-relaxed text-muted-foreground">
-        {t(
-          'Adjust chat text proportionally in chats. File previews and the interface are unchanged.'
-        )}
-      </p>
-      {CHAT_TYPOGRAPHY_PARTS.map((part) => (
-        <TypographyRow
-          key={part}
-          part={part}
-          value={typography[part]}
-          onChange={(value) => setTypography({ ...typography, [part]: value })}
-        />
-      ))}
-      <div
+      <figure
         data-chat-typography-preview=""
-        style={chatTypographyVariables(typography)}
-        className="rounded-md border bg-muted/20 p-3"
+        style={variables}
+        className="min-w-0 rounded-[10px] border border-border/70 bg-muted/20 px-5 py-3"
       >
-        <p className="mb-2 text-xs text-muted-foreground">{t('Preview')}</p>
-        <div className="text-[calc(15rem/14)] [&_h1]:text-[calc(18rem/14)] [&_h2]:text-[calc(18rem/14)] [&_h3]:text-[calc(16rem/14)]">
-          <Markdown
-            text={`# ${t('Chat headings')}\n\n${t('Chat body')} · **${t('Font weight')}** · \`inline code\`\n\n| ${t('Chat tables')} | Value |\n| --- | --- |\n| text | 123 |\n\n\`\`\`js\nconst message = "Hello";\n\`\`\``}
-          />
+        <figcaption className="text-xs text-muted-foreground">{t('Preview')}</figcaption>
+        <div className="text-[calc(15rem/14)] leading-[calc(27rem/14)] [&_h1]:text-[calc(18rem/14)] [&_h2]:text-[calc(18rem/14)] [&_h3]:text-[calc(16rem/14)]">
+          <Markdown text={sample.join('\n\n')} />
         </div>
-      </div>
-    </section>
+      </figure>
+      <Collapsible>
+        <CollapsibleTrigger className="group flex items-center gap-1.5 rounded-md py-2 font-medium text-[calc(13rem/14)] text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
+          <ChevronRight className="size-4 transition-transform duration-(--duration-fast) ease-(--ease-smooth-out) group-aria-expanded:rotate-90 motion-reduce:transition-none" />
+          {t('Advanced typography')}
+        </CollapsibleTrigger>
+        <CollapsiblePanel className="duration-(--duration-fast) ease-(--ease-smooth-out) motion-reduce:transition-none">
+          <div className="space-y-2 py-2">
+            <div className="settings-field-grid text-xs text-muted-foreground" aria-hidden="true">
+              <span />
+              <div className="flex gap-2">
+                <span className="w-28">{t('Font size')}</span>
+                <span>{t('Font weight')}</span>
+              </div>
+            </div>
+            {CHAT_TYPOGRAPHY_PARTS.map((part) => (
+              <TypographyRow
+                key={part}
+                part={part}
+                value={typography[part]}
+                onChange={(value) => setTypography({ ...typography, [part]: value })}
+              />
+            ))}
+            <div className="settings-field-grid pt-2">
+              <span className="text-xs text-muted-foreground">{t('Table preview')}</span>
+              <div style={variables} className="min-w-0 text-[calc(15rem/14)]">
+                <Markdown
+                  text={`| ${t('Command')} | ${t('Description')} |\n| --- | --- |\n| pnpm build | ${t('Build for production')} |`}
+                />
+              </div>
+            </div>
+          </div>
+        </CollapsiblePanel>
+      </Collapsible>
+    </SettingsSection>
   );
 }

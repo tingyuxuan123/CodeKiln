@@ -92,6 +92,18 @@ className={cn('text-sm font-medium', !enabled && 'text-muted-foreground line-thr
 
 ## 设置页的数据布局
 
+`src/renderer/settings.tsx` 单独加载 `styles/settings.css`。设置菜单可能通过 Portal 挂到 `body`，
+不要要求它们必须位于 `[data-slot='settings-window']` 内，也不要把设置页特有的菜单样式移入全局入口。
+常规选项复用 `SettingsLayout.tsx` 的标题、分组和可换行设置行，按 `settings` 内容容器宽度调整排列。
+`WorkspacePreview.tsx` 只呈现示例工作台：布局来自 `workspaceLayout`，色彩继承窗口语义令牌，
+不挂载真实会话、终端或工作区 store。新增可搜索项时，搜索目录的 ID 要对应页面的 `data-settings-row`，
+子页签还需核对 `resolveSettingsSubTab` 的定位规则。
+
+「图片生成」(`images`) 和「电脑控制」(`computer`) 是工具自身开关的唯一设置入口，不能随工具禁用而隐藏。
+内置工具只保留带状态的跳转行；旧 `tools.imageGeneration`、`tools.computer` 和 `tools.computerApps`
+链接由 `resolveSettingsDestination` 兼容。电脑控制关闭时不查询系统权限；macOS 的已授权应用仍可撤销，
+设置页本身不能新增授权。
+
 设置窗口包含固定侧栏，多列统计和排行按内容区的 `@container` 宽度切换，不能只按整个窗口的 `sm`/`md` 断点。长模型名、项目名不能参与表格的最小内容宽度计算：表格使用固定列布局、名称省略并保留完整提示；字号放大后确需更宽时，仅在表格内部滚动，不撑宽页面或覆盖相邻排行。至少验收 720px 窗口、默认 960px 窗口、长名称和大字号。回归见 `usage/RankingTable.test.tsx` 与 `usage/UsageCharts.test.tsx`（相对 `src/renderer/components/settings/`）。
 
 ## 主题系统

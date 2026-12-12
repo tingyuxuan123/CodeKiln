@@ -47,6 +47,7 @@ import { addToast } from '@/components/ui/toast';
 import { useI18n } from '@/i18n';
 import { formatBytes } from '@/lib/formatBytes';
 import { cn } from '@/lib/utils';
+import { SettingsPageHeader } from './SettingsLayout';
 
 type Tab = 'cpu' | 'memory' | 'storage';
 type Metric = 'cpu' | 'memory';
@@ -124,16 +125,12 @@ export function ResourcesSettings() {
 
   return (
     <div className="space-y-[24px]" data-slot="settings-page">
-      <div>
-        <h3 className="text-[calc(18rem/14)] font-semibold leading-[calc(26rem/14)]">
-          {t('Resources')}
-        </h3>
-        <p className="text-[calc(13rem/14)] text-muted-foreground">
-          {t('CPU, memory and disk usage of CodeKiln and the processes it started.')}
-        </p>
-      </div>
+      <SettingsPageHeader
+        title={t('Resources')}
+        description={t('CPU, memory and disk usage of CodeKiln and the processes it started.')}
+      />
       <Tabs value={tab} onValueChange={(value) => setTab(value as Tab)}>
-        <TabsList>
+        <TabsList variant="underline">
           <TabsTab value="cpu">CPU</TabsTab>
           <TabsTab value="memory">{t('RAM')}</TabsTab>
           <TabsTab value="storage">{t('Storage')}</TabsTab>
@@ -203,23 +200,26 @@ function ProcessUsage({ metric }: { metric: Metric }) {
           .sort((a, b) => value(b) - value(a));
         if (rows.length === 0) return null;
         return (
-          <div key={group.id} className="rounded-[6px] border">
-            <div className="flex items-center justify-between border-b px-3 py-2 text-[calc(13rem/14)] font-medium">
+          <div key={group.id} className="overflow-hidden rounded-[9px] border border-border/70">
+            <div className="flex items-center justify-between border-b border-border/70 bg-muted/60 px-3 py-2 text-[calc(13rem/14)] font-medium">
               <span>{t(group.label)}</span>
               <span className="font-mono text-[calc(12rem/14)] text-muted-foreground">
                 {format(rows.reduce((sum, p) => sum + value(p), 0))}
               </span>
             </div>
-            <div className="divide-y">
+            <div className="divide-y divide-border/50">
               {rows.map((p) => (
                 <div
                   key={p.pid}
                   className="flex items-center gap-3 px-3 py-1.5 text-[calc(13rem/14)]"
                 >
-                  <span className="w-20 shrink-0 truncate text-[calc(12rem/14)] text-muted-foreground">
+                  <span className="w-[calc(84rem/14)] shrink-0 text-[calc(12rem/14)] text-muted-foreground [overflow-wrap:anywhere]">
                     {roleLabel(p.role, t)}
                   </span>
-                  <span className="min-w-0 flex-1 truncate" title={p.command ?? p.name}>
+                  <span
+                    className="min-w-0 flex-1 [overflow-wrap:anywhere]"
+                    title={p.command ?? p.name}
+                  >
                     {processName(p, t)}
                   </span>
                   <span className="w-16 text-right font-mono text-[calc(12rem/14)] text-muted-foreground">
@@ -252,11 +252,11 @@ function UsageMeter({
   const { t } = useI18n();
   const pct = (v: number) => `${total > 0 ? Math.min(100, (v / total) * 100) : 0}%`;
   return (
-    <div className="space-y-3 rounded-[6px] border p-4">
+    <div className="space-y-3 rounded-[10px] bg-muted/60 p-4">
       <div className="flex items-baseline justify-between gap-4">
         <div>
           <div className="text-[calc(12rem/14)] text-muted-foreground">CodeKiln</div>
-          <div className="font-mono text-2xl font-semibold">{format(app)}</div>
+          <div className="text-2xl font-semibold tabular-nums">{format(app)}</div>
         </div>
         <div className="text-right">
           <div className="text-[calc(12rem/14)] text-muted-foreground">{t('System')}</div>
@@ -420,7 +420,7 @@ function StorageUsage() {
                     format={formatBytes}
                   />
                 ) : (
-                  <div className="rounded-[6px] border p-4 font-mono text-2xl font-semibold">
+                  <div className="rounded-[6px] border p-4 text-2xl font-semibold tabular-nums">
                     {formatBytes(used)}
                   </div>
                 )}
@@ -530,6 +530,7 @@ function StorageRow({
         <button
           type="button"
           onClick={onToggle}
+          aria-expanded={expanded}
           className="flex min-w-0 flex-1 items-center gap-2 text-left"
         >
           <ChevronRight
@@ -540,7 +541,9 @@ function StorageRow({
               <span className="font-medium">{t(label)}</span>
               <span className="font-mono text-[calc(12rem/14)]">{formatBytes(category.bytes)}</span>
             </div>
-            <p className="truncate text-[calc(12rem/14)] text-muted-foreground">{t(description)}</p>
+            <p className="text-[calc(12rem/14)] text-muted-foreground [overflow-wrap:anywhere]">
+              {t(description)}
+            </p>
             <div className="mt-1 h-1 overflow-hidden rounded-full bg-muted">
               <div className="h-full bg-foreground/60" style={{ width: `${share * 100}%` }} />
             </div>
@@ -641,15 +644,15 @@ function SessionStorage({
         );
 
   return (
-    <div className="rounded-[6px] border">
-      <div className="flex items-center justify-between gap-3 border-b px-3 py-2">
+    <div className="overflow-hidden rounded-[9px] border border-border/70">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b px-3 py-2">
         <div className="shrink-0 text-[calc(13rem/14)] font-medium">
           {t('Conversations')}
           <span className="ml-2 font-mono text-[calc(12rem/14)] text-muted-foreground">
             {scoped.length} · {formatBytes(total)}
           </span>
         </div>
-        <div className="flex min-w-0 items-center gap-2">
+        <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
           <Select
             items={{
               [ALL_PROJECTS]: t('All projects'),
@@ -658,7 +661,7 @@ function SessionStorage({
             value={scope}
             onValueChange={(value) => setProjectId(value ?? ALL_PROJECTS)}
           >
-            <SelectTrigger size="sm" className="w-48 min-w-0">
+            <SelectTrigger size="sm" aria-label={t('Projects')} className="w-48 min-w-0 max-w-full">
               <SelectValue />
             </SelectTrigger>
             <SelectPopup>

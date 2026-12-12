@@ -34,7 +34,7 @@ describe('EnsoSafeJournal', () => {
     journal.append({
       type: 'enso-operation',
       operationId: 'op-1',
-      capabilityId: 'appearance.status-line-segments',
+      capabilityId: 'appearance.theme',
       toolCallId: 'tool-1',
       at: 1,
     });
@@ -46,9 +46,9 @@ describe('EnsoSafeJournal', () => {
         child,
         turnId: 'turn-1',
         requestId: 'request-1',
-        capabilityId: 'appearance.status-line-segments',
+        capabilityId: 'appearance.theme',
         risk: 'reversible',
-        subject: { kind: 'setting', id: 'statusLineSegments', label: 'Status line segments' },
+        subject: { kind: 'setting', id: 'theme', label: 'Theme' },
         outcome: 'succeeded',
         summary: 'Updated safely.',
         occurredAt: 1,

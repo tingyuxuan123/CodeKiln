@@ -450,7 +450,8 @@ export function ChatView({
           timelineRef={timelineRef}
         />
 
-        <div className="@container shrink-0 pt-[4px] pb-[12px]">
+        {/* 第二列对齐时间线的 scroll-stable 槽，容器查询仍按整栏宽度判断断点。 */}
+        <div className="@container grid shrink-0 grid-cols-[minmax(0,1fr)_var(--scrollbar-size)] pt-[4px] pb-[12px]">
           <div className={CHAT_COL}>
             {project &&
               project.kind !== 'ssh' &&

@@ -178,7 +178,7 @@ function StatGrid({ totals, previous }: { totals: UsageTotals; previous: UsageTo
   const formatDelta = (prev: number | null, cur: number | null) =>
     hasPrevious ? formatDeltaRaw(prev, cur) : null;
   return (
-    <div className="grid grid-cols-2 gap-x-[24px] gap-y-[16px] @min-[38rem]/usage:grid-cols-4">
+    <div className="grid grid-cols-2 gap-x-[18px] gap-y-[18px] rounded-[10px] bg-muted/50 p-[16px] @min-[38rem]/usage:grid-cols-4">
       <StatCard
         label={t('Estimated cost')}
         value={formatCost(totals.cost)}

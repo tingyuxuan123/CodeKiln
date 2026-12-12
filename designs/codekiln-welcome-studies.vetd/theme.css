@@ -1,0 +1,94 @@
+@import "@fontsource-variable/inter/opsz.css";
+@import "@fontsource-variable/jetbrains-mono";
+
+/* CodeKiln — default desktop workbench UI style (Kettu Light + Fox Orange accent).
+   Paper-white floating workbench panes sit inside a light neutral shell with
+   1px hairlines, 3-tier ink hierarchy, Scale B radii (5 / 8 / 10 / 12), and
+   Fox Orange strictly reserved for Send, toggles, and focus halos. */
+@theme {
+	/* Core Vetta contract tokens */
+	--color-primary: #1f1f1f;
+	--color-primary-foreground: #ffffff;
+	--color-surface: #ffffff;
+	--color-surface-foreground: #1f1f1f;
+	--color-surface-raised: #ffffff;
+	--color-muted: #5c5c5c;
+	--color-accent: #f2581b;
+	--color-accent-foreground: #ffffff;
+	--color-danger: #ac3b2d;
+	--color-danger-foreground: #ffffff;
+	--color-border: rgb(0 0 0 / 10%);
+
+	/* CodeKiln shell & surface layers */
+	--color-shell: #f8f8f8;
+	--color-nav: #fcfcfc;
+	--color-panel: #f4f4f5;
+	--color-subtle: #686868;
+	--color-faint: #949494;
+	--color-border-strong: rgb(0 0 0 / 16%);
+
+	/* Brand accent & neutral interaction states */
+	--color-brand: #f2581b;
+	--color-brand-foreground: #ffffff;
+	--color-hover: rgb(0 0 0 / 4%);
+	--color-selection: rgb(0 0 0 / 6%);
+	--color-selection-border: rgb(0 0 0 / 16%);
+	--color-window-close: #ff5f57;
+	--color-window-minimise: #febc2e;
+	--color-window-expand: #28c840;
+
+	/* Semantic status colors */
+	--color-success: #2e7550;
+	--color-success-foreground: #ffffff;
+	--color-warning: #936600;
+	--color-warning-foreground: #ffffff;
+	--color-info: #48525f;
+	--color-info-foreground: #ffffff;
+
+	/* Scale B radii + floating workbench card */
+	--radius-xs: 3.5px;
+	--radius-sm: 5px;
+	--radius-md: 6px;
+	--radius-lg: 8px;
+	--radius-xl: 10px;
+	--radius-2xl: 12px;
+	--radius-full: 9999px;
+
+	/* Shadows — reserved for floating overlays and composer */
+	--shadow-card: 0 0 0 0.5px rgb(0 0 0 / 6%), 0 1px 2px rgb(0 0 0 / 5%);
+	--shadow-composer: 0 1px 2px rgb(0 0 0 / 4%), 0 10px 24px -10px rgb(0 0 0 / 14%);
+	--shadow-float: 0 0 0 0.5px rgb(0 0 0 / 6%), 0 10px 24px -10px rgb(0 0 0 / 14%);
+	--shadow-tip: 0 1px 2px rgb(0 0 0 / 5%), 0 12px 28px -10px rgb(0 0 0 / 16%);
+	--shadow-dialog: 0 1px 3px rgb(0 0 0 / 6%), 0 24px 56px -16px rgb(0 0 0 / 22%);
+	--shadow-focus: 0 0 0 3px rgb(242 88 27 / 12%);
+
+	/* Layout geometry */
+	--workbench-gap: 6px;
+	--workbench-header: 40px;
+	--rail-width: 56px;
+
+	/* Typography */
+	--font-sans: "Inter Variable", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, -apple-system, sans-serif;
+	--font-mono: "JetBrains Mono Variable", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+	--radius-card: 12px;
+
+	/* Motion */
+	--duration-quick: 150ms;
+	--duration-fast: 250ms;
+	--ease-smooth-out: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.first-run {
+	font-feature-settings: "cv11";
+	-webkit-font-smoothing: antialiased;
+	text-rendering: optimizeLegibility;
+}
+.first-run button { cursor: pointer; white-space: nowrap; }
+.first-run button:focus-visible {
+	outline: 2px solid var(--color-brand);
+	outline-offset: 3px;
+}
+.first-run button:disabled { cursor: default; opacity: 0.45; }
+@media (prefers-reduced-motion: no-preference) {
+	.first-run button { transition: background-color 150ms var(--ease-smooth-out), color 150ms var(--ease-smooth-out); }
+}

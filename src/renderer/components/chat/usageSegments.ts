@@ -1,11 +1,10 @@
 import type { ContextUsage } from '@shared/types';
 import type { ContextOccupancy, SessionUsageTotals } from '@shared/types/agent';
 import type { TFunction } from '@/i18n';
-import { formatDuration, formatTokens } from '@/stores/sessions/stats';
+import { formatTokens } from '@/stores/sessions/stats';
 import { contextSegmentUsed } from './contextSegment';
 
-/** 段位当前值：`compact` 是状态栏内联展示（紧凑，可为空串走纯 icon），
- *  `full` 是设置弹层预览用的完整句子（不含段名前缀，行内已单独显示段名）。
+/** `compact` 用于底栏，`full` 用于悬停提示。
  *  `percent`：仅 `context` 段在窗口已知时设置，驱动图形环；`critical`：该段是否需要警示色。 */
 export interface SegmentValue {
   compact: string;
@@ -17,9 +16,13 @@ export interface SegmentValue {
 /** 状态栏对「资源即将耗尽」统一用的警戒阈值：占用/额度达到或超过此百分比即判定紧张，标红提示 */
 export const CRITICAL_PERCENT = 90;
 
-export type UsageSegmentId = 'tokens' | 'cache' | 'context' | 'speed';
+interface UsageSegmentValues {
+  tokens?: { input: string; output: string; full: string };
+  cache?: SegmentValue;
+  context?: SegmentValue;
+}
 
-/** 状态栏 token/缓存/速度/上下文四段的数据 */
+/** 会话用量和上下文占用 */
 export interface SessionUsageStats extends SessionUsageTotals {
   contextUsed?: number;
   contextWindow?: number;
@@ -41,7 +44,7 @@ export function resolveContextUsage(
   return window > 0 ? { used, window } : { used };
 }
 
-/** 桌面与手机状态栏共用的数据口径：用量与占用合成四段数据；全空时不产值 */
+/** 用量与占用合成摘要；全空时不产值 */
 export function toSessionUsageStats(
   totals: SessionUsageTotals | undefined,
   context?: ContextUsage
@@ -59,8 +62,6 @@ export function toSessionUsageStats(
     out.inputTokens === 0 &&
     out.outputTokens === 0 &&
     out.cacheHitPercent === undefined &&
-    out.ttftAvgMs === undefined &&
-    out.tokensPerSecond === undefined &&
     out.contextUsed === undefined;
   return empty ? undefined : out;
 }
@@ -68,13 +69,8 @@ export function toSessionUsageStats(
 export function buildUsageSegmentValues(
   t: TFunction,
   usage: SessionUsageStats | undefined
-): Record<UsageSegmentId, SegmentValue | undefined> {
-  const values: Record<UsageSegmentId, SegmentValue | undefined> = {
-    tokens: undefined,
-    cache: undefined,
-    context: undefined,
-    speed: undefined,
-  };
+): UsageSegmentValues {
+  const values: UsageSegmentValues = {};
   if (!usage) return values;
 
   if (usage.contextUsed !== undefined) {
@@ -97,29 +93,13 @@ export function buildUsageSegmentValues(
     }
   }
 
-  const speedCompact: string[] = [];
-  const speedFull: string[] = [];
-  if (usage.ttftAvgMs !== undefined) {
-    speedCompact.push(formatDuration(usage.ttftAvgMs));
-    speedFull.push(
-      t('First token avg {{duration}}', { duration: formatDuration(usage.ttftAvgMs) })
-    );
-  }
-  if (usage.tokensPerSecond !== undefined) {
-    speedCompact.push(`${usage.tokensPerSecond} tok/s`);
-    speedFull.push(t('{{speed}} tok/s', { speed: usage.tokensPerSecond }));
-  }
-  if (speedCompact.length > 0) {
-    values.speed = { compact: speedCompact.join(' · '), full: speedFull.join(' · ') };
-  }
-
   if (usage.inputTokens > 0 || usage.outputTokens > 0) {
+    const input = formatTokens(usage.inputTokens);
+    const output = formatTokens(usage.outputTokens);
     values.tokens = {
-      compact: `↑${formatTokens(usage.inputTokens)} ↓${formatTokens(usage.outputTokens)}`,
-      full: t('Input {{input}} tok · Output {{output}} tok', {
-        input: formatTokens(usage.inputTokens),
-        output: formatTokens(usage.outputTokens),
-      }),
+      input,
+      output,
+      full: t('Input {{input}} tok · Output {{output}} tok', { input, output }),
     };
   }
 

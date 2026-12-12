@@ -26,19 +26,10 @@ vi.mock('@/stores/sessions', () => ({
 vi.mock('@/stores/settings', () => ({
   useSettingsStore: (select: (state: object) => unknown) =>
     select({
-      virtualModels: [],
       projects: harness.projects,
-      statusLineSegments: [],
     }),
 }));
-vi.mock('@/stores/modelDirectory/useProviders', () => ({ useMaterializedProviders: () => [] }));
 vi.mock('./ContextInspector', () => ({ ContextInspector: () => null }));
-vi.mock('./StatusLineSettings', () => ({ StatusLineSettings: () => null }));
-vi.mock('@/hooks/useAccountUsage', () => ({
-  fetchAccountUsage: vi.fn(),
-  USAGE_CACHE_TTL_MS: 60_000,
-  usageCache: new Map(),
-}));
 
 // Menu 定位与 Portal 由 Base UI 测试覆盖；这里将弹出层就地挂载以验证菜单内容、方向 props 与动作。
 vi.mock('@/components/ui/menu', () => {

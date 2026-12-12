@@ -3,7 +3,7 @@ import {
   IMAGE_STUDIO_RATIOS,
   type ImageStudioOptions,
 } from '@shared/imageStudio';
-import { SlidersHorizontal } from 'lucide-react';
+import { ArrowUpRight, SlidersHorizontal } from 'lucide-react';
 import { type ReactNode, useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import {
@@ -75,12 +75,14 @@ function Choices<T extends string>({
 export function StudioSettings({
   open,
   onClose,
+  onConfigure,
   options,
   models,
   onSave,
 }: {
   open: boolean;
   onClose(): void;
+  onConfigure(): void;
   options: ImageStudioOptions;
   models: string[];
   onSave(options: ImageStudioOptions): void;
@@ -191,6 +193,16 @@ export function StudioSettings({
                 ))}
               </SelectPopup>
             </Select>
+            <Button
+              type="button"
+              variant="link"
+              size="sm"
+              className="mt-1 px-0"
+              onClick={onConfigure}
+            >
+              {t('Configure image service')}
+              <ArrowUpRight className="size-3.5" />
+            </Button>
           </Row>
           <Row label={t('Output format')}>
             <Select

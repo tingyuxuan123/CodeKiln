@@ -6,6 +6,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 
 const state = vi.hoisted(() => ({
+  workspaceLayout: 'classic',
   theme: 'light',
   accentColor: 'ocean',
   pluginTheme: '',
@@ -30,6 +31,21 @@ vi.mock('./ChatTypographySettings', () => ({ ChatTypographySettings: () => null 
 import { AppearanceSettings } from './AppearanceSettings';
 
 describe('Kiln appearance settings', () => {
+  it.each(['classic', 'panes'])(
+    'previews only the active %s layout alongside its controls',
+    (layout) => {
+      state.workspaceLayout = layout;
+      const doc = parseHTML(renderToStaticMarkup(createElement(AppearanceSettings))).document;
+      const previews = doc.querySelectorAll('[data-slot="workspace-preview"]');
+      expect(previews).toHaveLength(1);
+      expect(previews[0].getAttribute('data-layout')).toBe(layout);
+      expect(previews[0].querySelector('[data-preview-rail]') !== null).toBe(layout === 'classic');
+      expect(
+        doc.querySelector('[data-settings-row="appearance.workspaceLayout"] [aria-pressed="true"]')
+          ?.textContent
+      ).toBe(layout === 'classic' ? 'Classic layout' : 'Split layout');
+    }
+  );
   it.each(['light', 'dark', 'system'])(
     'shows only three modes, selects %s and keeps accents enabled',
     (mode) => {

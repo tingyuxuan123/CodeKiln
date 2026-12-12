@@ -202,7 +202,6 @@ export function ProvidersSettings({
             />
           </>
         }
-        description={t('Manage model API providers for this app')}
         actions={
           <>
             <Button
@@ -211,15 +210,15 @@ export function ProvidersSettings({
               disabled={providers.length === 0 || refreshingModels}
               onClick={() => void refreshAllModels()}
             >
-              <RefreshCw className={cn('mr-1.5 h-4 w-4', refreshingModels && 'animate-spin')} />
+              <RefreshCw className={cn('size-4', refreshingModels && 'animate-spin')} />
               {t('Refresh all models')}
             </Button>
             <Button variant="outline" size="sm" onClick={() => setImportOpen(true)}>
-              <HardDriveDownload className="mr-1.5 h-4 w-4" />
+              <HardDriveDownload className="size-4" />
               {t('Import from local apps')}
             </Button>
             <Button size="sm" onClick={() => setSetupOpen(true)}>
-              <Plus className="mr-1.5 h-4 w-4" />
+              <Plus className="size-4" />
               {t('Add model or provider')}
             </Button>
           </>
@@ -245,7 +244,7 @@ export function ProvidersSettings({
       )}
 
       <Tabs value={tab} onValueChange={(value) => setTab(value as ProvidersSettingsTab)}>
-        <TabsList>
+        <TabsList variant="underline">
           <TabsTab value="providers">{t('Providers & accounts')}</TabsTab>
           <TabsTab value="routing">{t('Model assignments')}</TabsTab>
         </TabsList>
@@ -290,16 +289,16 @@ export function ProvidersSettings({
                   const oauthInfo = oauthInfos.find((info) => info.id === group.vendorId);
                   const label = group.vendorId === CUSTOM_VENDOR_ID ? t('Custom') : group.label;
                   return (
-                    <div key={group.vendorId} className="px-[16px] py-[12px]">
-                      <div className="flex items-baseline gap-1.5">
-                        <span className="text-[calc(11rem/14)] font-semibold tracking-wide text-muted-foreground">
+                    <div key={group.vendorId} className="p-[6px]">
+                      <div className="flex items-baseline gap-1.5 px-[10px] py-1.5">
+                        <span className="text-[calc(12rem/14)] font-medium text-muted-foreground">
                           {label}
                         </span>
-                        <span className="text-[calc(11rem/14)] text-muted-foreground/60">
+                        <span className="text-[calc(12rem/14)] tabular-nums text-muted-foreground">
                           {group.providers.length}
                         </span>
                       </div>
-                      <div className="mt-1.5 space-y-1 border-l pl-3">
+                      <div className="divide-y divide-border/50">
                         {group.providers.map((provider) => {
                           const fetchStatus = fetchStatuses[provider.id];
                           const isSubscription = Boolean(provider.oauthAccountKey);
@@ -318,11 +317,11 @@ export function ProvidersSettings({
                           return (
                             <React.Fragment key={provider.id}>
                               <div
-                                className="group flex items-start justify-between gap-[12px] px-[12px] py-[10px] transition-colors hover:bg-accent/50"
+                                className="group flex items-center justify-between gap-[12px] rounded-[6px] px-[10px] py-[10px] transition-colors hover:bg-accent/60 focus-within:bg-accent/60"
                                 data-settings-row={`providers.${provider.id}`}
                               >
                                 <div className="min-w-0 flex-1 overflow-hidden">
-                                  <div className="flex min-w-0 items-center gap-2">
+                                  <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
                                     {isSubscription ? (
                                       <BadgeCheck className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
                                     ) : (
@@ -361,7 +360,7 @@ export function ProvidersSettings({
                                         {provider.importedFrom}
                                       </Badge>
                                     )}
-                                    <span className="min-w-0 truncate text-[calc(12rem/14)] text-muted-foreground">
+                                    <span className="min-w-0 basis-full pl-[calc(1.375rem)] text-[calc(12rem/14)] text-muted-foreground [overflow-wrap:anywhere]">
                                       {[
                                         isSubscription ? undefined : provider.baseUrl,
                                         provider.oauthAccountPool
@@ -398,6 +397,7 @@ export function ProvidersSettings({
                                 </div>
                                 <div className="flex shrink-0 items-center gap-1 pt-0.5">
                                   <Switch
+                                    aria-label={primaryLabel}
                                     checked={provider.enabled}
                                     onCheckedChange={(enabled) =>
                                       updateProvider(provider.id, { enabled })

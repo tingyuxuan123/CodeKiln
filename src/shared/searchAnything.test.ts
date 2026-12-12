@@ -341,6 +341,11 @@ describe('buildSettingsCatalog', () => {
     const ids = (query: string) =>
       searchSettingsEntries(catalog, query, { translate }).map((e) => e.id);
     expect(ids('主题')).toContain('appearance.theme');
+    expect(ids('强调色')).toContain('appearance.accent');
+    expect(ids('图片生成')).toContain('tools.imageGeneration');
+    expect(ids('电脑控制')).toContain('tools.computer');
+    expect(ids('屏幕录制')).toContain('tools.computerPermissions');
+    expect(ids('输出参数')).toContain('tools.imageOutput');
     expect(ids('代理')).toContain('general.proxy');
     expect(ids('proxy')).toContain('general.proxy');
   });

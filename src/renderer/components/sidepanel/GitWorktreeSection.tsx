@@ -13,7 +13,7 @@ export function GitWorktreeSection({
 }) {
   const { t } = useI18n();
   const id = useId();
-  const [expanded, setExpanded] = useState(true);
+  const [expanded, setExpanded] = useState(false);
   return (
     <section className="max-h-[30%] shrink-0 overflow-auto border-t px-1 pb-1 pt-0.5">
       <div className="flex items-center">

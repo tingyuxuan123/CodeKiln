@@ -22,19 +22,11 @@ vi.mock('@/stores/sessions', () => ({
 vi.mock('@/stores/settings', () => ({
   useSettingsStore: (select: (state: object) => unknown) =>
     select({
-      virtualModels: [],
       projects: harness.projects,
       statusLineSegments: harness.segments,
     }),
 }));
-vi.mock('@/stores/modelDirectory/useProviders', () => ({ useMaterializedProviders: () => [] }));
 vi.mock('./ContextInspector', () => ({ ContextInspector: () => null }));
-vi.mock('./StatusLineSettings', () => ({ StatusLineSettings: () => null }));
-vi.mock('@/hooks/useAccountUsage', () => ({
-  fetchAccountUsage: vi.fn(),
-  USAGE_CACHE_TTL_MS: 60_000,
-  usageCache: new Map(),
-}));
 
 const fixture = () => ({
   ...emptyProjection,
@@ -70,27 +62,47 @@ beforeEach(() => {
 });
 
 describe('输入框下方的会话用量摘要', () => {
-  it('默认三组展示真实用量、缓存和上下文，不重复模型名称', () => {
+  it('Token 和上下文之间常驻显示缓存图标和命中率，提示各自独立', () => {
     const document = render();
     expect(segments(document).map((e) => e.getAttribute('data-status-line-segment'))).toEqual([
       'tokens',
       'cache',
       'context',
     ]);
-    expect(document.querySelector('[data-slot="stats-line"]')?.textContent).toContain('↑4.9M ↓28K');
-    expect(document.querySelector('[data-slot="stats-line"]')?.textContent).toContain('84%');
+    const tokens = document.querySelector('[data-status-line-segment="tokens"]');
+    expect(tokens?.querySelector('svg')).toBeNull();
+    expect(tokens?.textContent).toContain('↑ 4.9M');
+    expect(tokens?.textContent).toContain('↓ 28K');
+    expect(tokens?.querySelector('[aria-label]')?.getAttribute('aria-label')).toContain(
+      'Session total'
+    );
+    const cache = document.querySelector('[data-status-line-segment="cache"]');
+    expect(cache?.textContent).toBe('84%');
+    expect(cache?.querySelector('svg')).not.toBeNull();
+    expect(cache?.querySelector('[aria-label]')?.getAttribute('aria-label')).toContain('Cache hit');
+    expect(
+      document
+        .querySelector('[data-status-line-segment="tokens"] [aria-label]')
+        ?.getAttribute('aria-label')
+    ).not.toContain('Cache hit');
+    expect(document.querySelector('[data-status-line-segment="context"] button')).not.toBeNull();
     expect(document.querySelector('[data-slot="stats-line"]')?.textContent).toContain('16%');
     expect(document.querySelector('[data-slot="stats-line"]')?.textContent).not.toContain(
       'test-model'
     );
   });
 
-  it('用户启用的项目保序且稳定显示，不随悬停增加或挤动其它项目', () => {
-    harness.segments = ['model', 'sessionTime', 'cache', 'tokens', 'context'];
-    const nodes = segments(render());
-    expect(nodes.map((e) => e.getAttribute('data-status-line-segment'))).toEqual(harness.segments);
-    expect(nodes.every((e) => !e.classList.contains('hidden'))).toBe(true);
-    expect(nodes.some((e) => /group-(hover|focus-within)/.test(e.className))).toBe(false);
+  it('旧自定义排序、全关和损坏配置均不能改变固定摘要或恢复设置按钮', () => {
+    for (const legacy of [['sessionTime', 'model', 'context', 'tokens'], [], 'bad']) {
+      harness.segments = legacy;
+      const document = render();
+      expect(segments(document).map((e) => e.getAttribute('data-status-line-segment'))).toEqual([
+        'tokens',
+        'cache',
+        'context',
+      ]);
+      expect(document.querySelector('[aria-label="Status line settings"]')).toBeNull();
+    }
   });
 
   it('缓存命中率高不是资源耗尽，不显示上下文的警示色', () => {
@@ -110,6 +122,26 @@ describe('输入框下方的会话用量摘要', () => {
     expect(cache?.querySelector('.text-destructive')).toBeNull();
   });
 
+  it('有输入但未命中时显示 0%，没有输入样本时隐藏缓存项', () => {
+    const conversation = fixture();
+    for (const input of [10, 0]) {
+      harness.conversation = {
+        ...conversation,
+        messages: [
+          {
+            ...conversation.messages[0],
+            usage: { input, output: 28, cacheRead: 0, cacheWrite: 0 },
+          },
+        ],
+      };
+      const document = render();
+      expect(document.querySelector('[data-status-line-segment="tokens"]')).not.toBeNull();
+      expect(document.querySelector('[data-status-line-segment="cache"]')?.textContent).toBe(
+        input ? '0%' : undefined
+      );
+    }
+  });
+
   it('上下文窗口未知时保留未知标记，不编造百分比或进度', () => {
     harness.conversation = { ...fixture(), occupancy: { used: 32_000 } };
     const document = render();
@@ -119,11 +151,11 @@ describe('输入框下方的会话用量摘要', () => {
     expect(document.querySelector('[data-slot="context-meter"]')).toBeNull();
   });
 
-  it('新会话无用量时不伪造数据，全关后仍能打开显示设置', () => {
+  it('新会话无用量时不伪造数据，也不显示设置', () => {
     harness.conversation = { ...fixture(), messages: [], occupancy: undefined };
     expect(segments(render())).toHaveLength(0);
     harness.segments = [];
-    expect(render().querySelector('[aria-label="Status line settings"]')).not.toBeNull();
+    expect(render().querySelector('[aria-label="Status line settings"]')).toBeNull();
   });
 });
 

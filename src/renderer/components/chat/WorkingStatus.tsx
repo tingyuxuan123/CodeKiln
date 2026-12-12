@@ -1,7 +1,9 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useI18n } from '@/i18n';
+import { formatTokens } from '@/stores/sessions/stats';
 import { type BusyPhase, formatElapsed } from './busyStatus';
 import { CodeKilnWorkingIcon, type WorkingIconPhase } from './CodeKilnWorkingIcon';
+import type { RunUsage } from './runUsage';
 import {
   buildTypeSchedule,
   computeCycleTimings,
@@ -58,7 +60,7 @@ const ElapsedTimer = memo(function ElapsedTimer({
     <span
       data-working-elapsed=""
       aria-hidden="true"
-      className="font-mono text-[calc(11.5rem/14)] text-muted-foreground/55 tabular-nums select-none"
+      className="shrink-0 whitespace-nowrap text-[calc(11.5rem/14)] text-muted-foreground tabular-nums select-none"
     >
       {formatElapsed(Date.now() - since, locale)}
     </span>
@@ -309,6 +311,7 @@ export function WorkingStatus({
   loading,
   phase,
   since,
+  usage,
   cue = null,
   compacting = false,
   waitingForApproval = false,
@@ -317,6 +320,7 @@ export function WorkingStatus({
   loading: boolean;
   phase: BusyPhase;
   since?: number;
+  usage?: RunUsage;
   cue?: MusingCue | null;
   compacting?: boolean;
   waitingForApproval?: boolean;
@@ -324,6 +328,9 @@ export function WorkingStatus({
 }) {
   const { t, locale } = useI18n();
   const activePhase: WorkingIconPhase = loading ? 'loading' : waitingForApproval ? 'tool' : phase;
+  const streaming = phase === 'thinking' || phase === 'writing';
+  const speed = usage?.tokensPerSecond;
+  const hasSpeed = speed != null && speed > 0;
 
   const srLabel = loading
     ? t('Loading…')
@@ -365,13 +372,13 @@ export function WorkingStatus({
       <div
         data-slot="working-status"
         data-phase={activePhase}
-        className="codekiln-working-row inline-flex max-w-full min-w-0 items-center gap-2"
+        className="codekiln-working-row flex w-full min-w-0 items-center gap-2"
       >
         <CodeKilnWorkingIcon phase={activePhase} />
         <span role="status" aria-live="polite" aria-atomic="true" className="sr-only">
           {srLabel}
         </span>
-        <span className="flex min-w-0 items-center gap-[calc(6rem/14)]">
+        <span className="flex min-w-0 flex-1 items-center gap-[calc(6rem/14)]">
           <MusingText
             modeKey={modeKey}
             general={general}
@@ -381,16 +388,44 @@ export function WorkingStatus({
           />
           {!loading && since !== undefined && (
             <>
-              <span
-                aria-hidden="true"
-                className="shrink-0 text-[calc(11rem/14)] text-muted-foreground/35 select-none"
-              >
+              <span aria-hidden="true" className="shrink-0 text-muted-foreground/60 select-none">
                 ·
               </span>
               <ElapsedTimer since={since} locale={locale} />
             </>
           )}
         </span>
+        {usage && !loading && !compacting && !waitingForApproval && (
+          <span
+            data-working-metrics=""
+            title={
+              hasSpeed ? t('This turn · Output and average speed') : t('This turn · Output tokens')
+            }
+            className="hidden shrink-0 items-center gap-[calc(16rem/14)] whitespace-nowrap pr-[calc(12rem/14)] text-[calc(12rem/14)] text-muted-foreground tabular-nums select-none @min-[26rem]:flex"
+          >
+            {hasSpeed && (
+              <span className="hidden items-center gap-[calc(6rem/14)] @min-[36rem]:flex">
+                <span
+                  data-speed-wave={streaming ? 'active' : 'idle'}
+                  aria-hidden="true"
+                  className="codekiln-speed-wave"
+                >
+                  <span />
+                  <span />
+                  <span />
+                  <span />
+                  <span />
+                </span>
+                <span>
+                  {speed} <span className="opacity-75">tok/s</span>
+                </span>
+              </span>
+            )}
+            <span>
+              <span className="opacity-70">↓</span> {formatTokens(usage.outputTokens)}
+            </span>
+          </span>
+        )}
       </div>
     </div>
   );

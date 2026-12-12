@@ -80,6 +80,8 @@ const SETTINGS_CATEGORY_LABELS: Record<SettingsCategory, string> = {
   instructions: 'Instruction Files',
   agents: 'Agent types',
   tools: 'Built-in tools',
+  images: 'Image generation',
+  computer: 'Computer control',
   phone: 'Devices',
   ssh: 'SSH',
   usage: 'Usage',

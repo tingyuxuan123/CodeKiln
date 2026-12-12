@@ -34,10 +34,10 @@ describe('上下文圆环', () => {
     ).document.querySelector('[data-slot="context-meter"]');
 
   it.each([
-    [0, false, 'text-muted-foreground/60'],
-    [16, false, 'text-muted-foreground/60'],
-    [49, false, 'text-muted-foreground/60'],
-    // 12px 的环上，弧长在 40–60% 之间几乎分不出，半程靠提亮一档补一个可读信号
+    [0, false, 'text-muted-foreground/80'],
+    [16, false, 'text-muted-foreground/80'],
+    [49, false, 'text-muted-foreground/80'],
+    // 小环上，弧长在 40–60% 之间几乎分不出，半程靠提亮一档补一个可读信号
     [50, false, 'text-muted-foreground'],
     [69, false, 'text-muted-foreground'],
     [70, false, 'text-warning'],
@@ -54,6 +54,16 @@ describe('上下文圆环', () => {
     const [arc, rest] = (circles[1]?.getAttribute('stroke-dasharray') ?? '').split(' ').map(Number);
     expect(arc).toBeCloseTo((percent / 100) * circumference);
     expect(rest).toBeCloseTo(circumference);
+  });
+
+  it('低占用时加粗弧线但不裁切，零占用不留下圆头亮点', () => {
+    const arc = ring(4)?.querySelectorAll('circle')[1];
+    const width = Number(arc?.getAttribute('stroke-width'));
+    expect(width).toBeGreaterThanOrEqual(2);
+    expect(Number(arc?.getAttribute('r')) + width / 2).toBeLessThanOrEqual(6);
+    expect(ring(0)?.querySelectorAll('circle')[1]?.getAttribute('stroke-linecap')).not.toBe(
+      'round'
+    );
   });
 
   it('critical 优先于占比：90% 以下但被判 critical 时仍用危险色', () => {

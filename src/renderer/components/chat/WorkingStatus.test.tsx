@@ -19,6 +19,66 @@ afterEach(() => {
 });
 
 describe('WorkingStatus', () => {
+  it('计时紧跟状态文字，右侧只显示本轮速度和输出，加载时不残留', () => {
+    const render = (loading: boolean) =>
+      parseHTML(
+        renderToStaticMarkup(
+          createElement(WorkingStatus, {
+            loading,
+            phase: 'tool',
+            since: Date.now() - 15000,
+            usage: { outputTokens: 1250, tokensPerSecond: 42.5 },
+          })
+        )
+      ).document;
+    const doc = render(false);
+    const metrics = doc.querySelector('[data-working-metrics]');
+    const labelGroup = doc.querySelector('[data-musing-phrase]')?.parentElement;
+    expect(labelGroup?.querySelector('[data-working-elapsed]')?.textContent).toBe('15s');
+    expect(metrics?.querySelector('[data-working-elapsed]')).toBeNull();
+    expect(metrics?.textContent).toContain('↓ 1.3K');
+    expect(metrics?.textContent).toContain('42.5 tok/s');
+    expect(metrics?.textContent).not.toContain('·');
+    expect(metrics?.getAttribute('title')).toContain('This turn');
+    expect(render(true).querySelector('[data-working-metrics]')).toBeNull();
+  });
+
+  it.each(['thinking', 'writing', 'tool', 'working'] as const)(
+    '速度波形只在流式思考或输出时跳动：%s',
+    (phase) => {
+      const doc = parseHTML(
+        renderToStaticMarkup(
+          createElement(WorkingStatus, {
+            loading: false,
+            phase,
+            since: Date.now(),
+            usage: { outputTokens: 20, tokensPerSecond: 12 },
+          })
+        )
+      ).document;
+      const wave = doc.querySelector('[data-speed-wave]');
+      expect(wave?.getAttribute('aria-hidden')).toBe('true');
+      expect(wave?.getAttribute('data-speed-wave')).toBe(
+        phase === 'thinking' || phase === 'writing' ? 'active' : 'idle'
+      );
+    }
+  );
+
+  it('缺少实测速度时保留输出量，不显示波形或速度单位', () => {
+    const doc = parseHTML(
+      renderToStaticMarkup(
+        createElement(WorkingStatus, {
+          loading: false,
+          phase: 'writing',
+          since: Date.now(),
+          usage: { outputTokens: 20, tokensPerSecond: null },
+        })
+      )
+    ).document;
+    expect(doc.querySelector('[data-working-metrics]')?.textContent).toBe('↓ 20');
+    expect(doc.querySelector('[data-speed-wave]')).toBeNull();
+  });
+
   it('renders a borderless inline status row with the blooming spark, musing text, screen-reader live region, and quiet timer', () => {
     const document = parseHTML(
       renderToStaticMarkup(

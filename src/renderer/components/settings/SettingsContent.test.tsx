@@ -49,6 +49,12 @@ vi.mock('./BuiltinToolsSettings', () => ({
     <div data-page="tools" data-focus-row={focusRowId ?? ''} />
   ),
 }));
+vi.mock('./ImageGenerationSettings', () => ({
+  ImageGenerationSettings: ({ requestedTab }: { requestedTab?: { tab: string } }) => (
+    <div data-page="images" data-tab={requestedTab?.tab} />
+  ),
+}));
+vi.mock('./ComputerSettings', () => ({ ComputerSettings: () => <div data-page="computer" /> }));
 vi.mock('./DevicesSettings', () => ({ DevicesSettings: () => <div data-page="phone" /> }));
 vi.mock('./SshSettings', () => ({ SshSettings: () => <div data-page="ssh" /> }));
 vi.mock('./UsageSettings', () => ({ UsageSettings: () => <div data-page="usage" /> }));
@@ -91,10 +97,51 @@ afterEach(async () => {
 });
 
 describe('SettingsContent', () => {
-  it('renders 4 grouped navigation sections and drops the categories moved to Extensions', async () => {
+  it('supports keyboard result browsing, Escape and Enter without intercepting IME confirmation', async () => {
+    await act(async () => root.render(<SettingsContent />));
+    const input = container.querySelector('input')!;
+    const key = (name: string, isComposing = false) =>
+      act(async () => {
+        document.activeElement?.dispatchEvent(
+          new KeyboardEvent('keydown', { key: name, bubbles: true, isComposing })
+        );
+      });
+    input.focus();
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(
+        input,
+        'model'
+      );
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const buttons = container.querySelectorAll('[data-slot="settings-search-results"] button');
+    expect(buttons.length).toBeGreaterThan(1);
+    await key('Enter', true);
+    expect(input.value).toBe('model');
+    await key('ArrowDown');
+    expect(document.activeElement).toBe(buttons[0]);
+    await key('ArrowDown');
+    expect(document.activeElement).toBe(buttons[1]);
+    await key('ArrowUp');
+    expect(document.activeElement).toBe(buttons[0]);
+    await key('Escape');
+    expect(document.activeElement).toBe(input);
+    expect(input.value).toBe('model');
+    await key('Enter');
+    expect(input.value).toBe('');
+    expect(container.querySelector('[data-slot="settings-search-results"]')).toBeNull();
+  });
+
+  it('renders 5 grouped navigation sections and drops the categories moved to Extensions', async () => {
     await act(async () => root.render(<SettingsContent />));
     const navText = container.querySelector('[data-slot="settings-navigation"]')?.textContent ?? '';
-    for (const heading of ['Preferences', 'Models & Agents', 'Remote & Devices', 'Insights']) {
+    for (const heading of [
+      'Preferences',
+      'Models & Agents',
+      'Tools & permissions',
+      'Remote & Devices',
+      'Insights',
+    ]) {
       expect(navText).toContain(heading);
     }
     expect(navText).not.toContain('Extensions');
@@ -104,6 +151,30 @@ describe('SettingsContent', () => {
     expect(navText).toContain('Conversations');
     expect(navText).toContain('Instruction Files');
     expect(container.querySelector('[data-page="general"]')).not.toBeNull();
+  });
+
+  it('keeps both pages reachable when disabled and redirects only the relocated tool rows', async () => {
+    h.state.disabledBuiltinTools = ['computer', 'image_generation'];
+    await act(async () => root.render(<SettingsContent />));
+    const labels = [...container.querySelectorAll('nav button')].map(
+      (button) => button.textContent
+    );
+    expect(labels).toHaveLength(14);
+    expect(labels).toContain('Image generation');
+    expect(labels).toContain('Computer control');
+    for (const [category, rowId, page, tab] of [
+      ['tools', 'tools.computer', 'computer'],
+      ['tools', 'tools.computerApps', 'computer'],
+      ['tools', 'tools.imageGeneration', 'images', 'connection'],
+      ['images', 'tools.imageModels', 'images', 'models'],
+      ['images', 'tools.imageOutput', 'images', 'output'],
+      ['tools', 'tools.webSearchChain', 'tools'],
+    ]) {
+      await act(async () => h.deepLinkListener?.({ category, rowId }));
+      const target = container.querySelector(`[data-page="${page}"]`);
+      expect(target, rowId).not.toBeNull();
+      if (tab) expect(target?.getAttribute('data-tab')).toBe(tab);
+    }
   });
 
   it('falls back to General when a deep link points at a category that moved to Extensions', async () => {

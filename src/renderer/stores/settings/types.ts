@@ -118,13 +118,7 @@ export interface SettingsState {
   terminalShell: TerminalShell;
   favoriteTerminalThemes: string[];
 
-  /**
-   * 状态栏开启的段位序列。⚠️ **数组顺序即渲染顺序**（段位支持用户拖拽排序）；
-   * 关闭的段位直接不在数组里，重新开启时追加到末尾。
-   * 权威 id 全集与预设见 `@shared/statusLine`；「当前是哪个预设」由 `statusLinePresetOf`
-   * 按序列反推，不额外持久化 preset 字段。
-   * ⚠️ 外部可能手改 settings.json，rehydrate 时会做归一化（见 index.ts 的 onRehydrateStorage）。
-   */
+  /** 仅兼容旧设备的设置同步与迁移；桌面摘要不再读取它。 */
   statusLineSegments: StatusLineSegmentId[];
 
   /** 是否让 agent 加载本机 skill（.agents/skills、.pi/skills）；缺省视为 true */
@@ -416,8 +410,6 @@ export interface SettingsState {
   setBackgroundSizeMode: (mode: BackgroundSizeMode) => void;
   /** 手动刷新：nonce +1，经多窗口同步触发主窗口重新取图 */
   bumpBackgroundRefresh: () => void;
-  setStatusLineSegments: (segments: StatusLineSegmentId[]) => void;
-  toggleStatusLineSegment: (id: StatusLineSegmentId, enabled: boolean) => void;
 
   // Provider actions
   /** 按端点指纹去重（Custom 单独计）；撞车合并模型。返回新增或合并成功的条数 */

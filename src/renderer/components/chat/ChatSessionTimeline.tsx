@@ -19,6 +19,7 @@ import { ChatSessionContext } from './chatHost';
 import { timelineSearchHits } from './chatSearch';
 import { MarkdownLinkContext } from './Markdown';
 import { MessageTimeline, type MessageTimelineHandle } from './MessageTimeline';
+import { runUsage } from './runUsage';
 import { TurnFilesContext } from './TurnFilesCard';
 import { turnFileChanges } from './turnFileChanges';
 
@@ -66,6 +67,10 @@ export function ChatSessionTimeline({
   );
   const runStartedAt = useSessionsStore(
     (state) => state.conversations[conversationId]?.runStartedAt
+  );
+  const usage = useMemo(
+    () => (running ? runUsage(messages, runStartedAt) : undefined),
+    [messages, running, runStartedAt]
   );
   const lastOutputAt = useSessionsStore(
     (state) => state.conversations[conversationId]?.lastOutputAt
@@ -271,6 +276,7 @@ export function ChatSessionTimeline({
             loading={timelineActivity === 'loading'}
             running={running}
             runStartedAt={runStartedAt}
+            usage={usage}
             lastOutputAt={lastOutputAt}
             error={terminalErrorText(messages, error)}
             emptyTitle={emptyTitle}

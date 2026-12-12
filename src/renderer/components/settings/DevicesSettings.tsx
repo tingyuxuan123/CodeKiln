@@ -119,7 +119,7 @@ export function DevicesSettings() {
         }
         card
       >
-        <div className="space-y-[10px] px-[16px] py-[12px]">
+        <div className="space-y-[10px] py-[8px]">
           <div className="flex gap-2">
             <Input
               type="password"
@@ -218,12 +218,12 @@ export function DevicesSettings() {
             </>
           }
         />
-        <div className="px-[16px] py-[11px]">
+        <div className="py-[10px]">
           <p className="font-medium text-[calc(13rem/14)] leading-[calc(19rem/14)] text-foreground">
             {t('Direct addresses')}
           </p>
           {status?.direct.addresses.length ? (
-            <ul className="mt-[2px] space-y-1 font-mono text-[calc(12rem/14)] text-muted-foreground">
+            <ul className="mt-[2px] space-y-1 [overflow-wrap:anywhere] font-mono text-[calc(12rem/14)] text-muted-foreground">
               {status.direct.addresses.map((address) => (
                 <li key={address}>{address}</li>
               ))}
@@ -376,7 +376,7 @@ function DeviceRow({
   const { t } = useI18n();
   const [name, setName] = React.useState<string | null>(null);
   return (
-    <div className="flex flex-wrap items-center gap-3 px-[16px] py-[11px]">
+    <div className="flex flex-wrap items-center gap-3 py-[10px]">
       <Smartphone className="h-5 w-5 shrink-0 text-muted-foreground" />
       <div className="min-w-0 flex-1">
         {name === null ? (

@@ -40,7 +40,7 @@ export function GeneralSettings() {
 
   return (
     <div className="space-y-[24px]" data-slot="settings-page">
-      <SettingsPageHeader title={t('General')} description={t('General application settings')} />
+      <SettingsPageHeader title={t('General')} />
 
       <SettingsSection title={t('Language & notifications')} card>
         <SettingsRow
@@ -52,7 +52,7 @@ export function GeneralSettings() {
               value={language}
               onValueChange={(v) => setLanguage(v as 'en' | 'zh')}
             >
-              <SelectTrigger className="w-48">
+              <SelectTrigger aria-label={t('Language')} className="w-[calc(244rem/14)] max-w-full">
                 <SelectValue />
               </SelectTrigger>
               <SelectPopup>
@@ -70,6 +70,7 @@ export function GeneralSettings() {
           )}
           control={
             <Switch
+              aria-label={t('Notify only for the main agent')}
               checked={notifyMainAgentOnly}
               onCheckedChange={(value) => setNotifyMainAgentOnly(value === true)}
             />
@@ -115,7 +116,10 @@ function TerminalShellRow() {
           value={terminalShell}
           onValueChange={(value) => setTerminalShell(value as TerminalShell)}
         >
-          <SelectTrigger className="w-56">
+          <SelectTrigger
+            aria-label={t('Terminal shell')}
+            className="w-[calc(244rem/14)] max-w-full"
+          >
             <SelectValue />
           </SelectTrigger>
           <SelectPopup>
@@ -168,7 +172,7 @@ function WorktreeRootRow() {
         'Where isolated session worktrees are created. Leave empty to use the app data directory. Existing worktrees stay where they are.'
       )}
       control={
-        <div className="w-72 space-y-1">
+        <div className="w-72 max-w-full space-y-1">
           <div className="flex items-center gap-2">
             <Input
               value={draft}
@@ -217,7 +221,10 @@ function WindowsLocalShellRow() {
           value={windowsLocalShell}
           onValueChange={(value) => setWindowsLocalShell(value as WindowsLocalShell)}
         >
-          <SelectTrigger className="w-56">
+          <SelectTrigger
+            aria-label={t('Windows local command shell')}
+            className="w-[calc(244rem/14)] max-w-full"
+          >
             <SelectValue />
           </SelectTrigger>
           <SelectPopup>
@@ -255,7 +262,11 @@ export function SwitchRow({
         <p className="text-[calc(13rem/14)]">{title}</p>
         <p className="text-[calc(12rem/14)] text-muted-foreground">{description}</p>
       </div>
-      <Switch checked={checked} onCheckedChange={(value) => onChange(value === true)} />
+      <Switch
+        aria-label={title}
+        checked={checked}
+        onCheckedChange={(value) => onChange(value === true)}
+      />
     </div>
   );
 }
@@ -312,7 +323,7 @@ function ProxySection() {
             value={proxyMode}
             onValueChange={(value) => changeMode(value as ProxyMode)}
           >
-            <SelectTrigger className="w-56">
+            <SelectTrigger aria-label={t('Proxy mode')} className="w-[calc(244rem/14)] max-w-full">
               <SelectValue />
             </SelectTrigger>
             <SelectPopup>
@@ -425,6 +436,7 @@ export function UpdateSection() {
         description={t('Download and install updates automatically')}
         control={
           <Switch
+            aria-label={t('Automatic updates')}
             checked={autoUpdate}
             onCheckedChange={(checked) => {
               setAutoUpdate(checked);
@@ -441,6 +453,7 @@ export function UpdateSection() {
         )}
         control={
           <Switch
+            aria-label={t('Restart and apply when idle')}
             checked={autoUpdate && autoRestartWhenIdle}
             disabled={!autoUpdate}
             onCheckedChange={(checked) => {

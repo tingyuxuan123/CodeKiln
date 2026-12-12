@@ -55,14 +55,14 @@ export function WorkspaceDirectoryMenu({
     <Menu onOpenChange={(next) => next && refreshApps()}>
       <MenuTrigger
         data-slot="workspace-directory-trigger"
-        className="group flex h-[calc(24rem/14)] shrink-0 items-center gap-[calc(6rem/14)] rounded-full px-[calc(8rem/14)] text-[calc(12rem/14)] text-muted-foreground tabular-nums outline-none transition-colors duration-(--duration-quick) ease-(--ease-out) hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-popup-open:bg-accent data-popup-open:text-foreground"
+        className="group flex h-[calc(24rem/14)] max-w-full shrink-0 items-center gap-[calc(6rem/14)] rounded-full px-[calc(8rem/14)] text-[calc(12rem/14)] text-muted-foreground tabular-nums outline-none transition-colors duration-(--duration-quick) ease-(--ease-out) hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-popup-open:bg-accent data-popup-open:text-foreground @max-[21rem]/tray:gap-0"
         title={path || (scratch ? label : '')}
         aria-label={label}
         onPointerEnter={refreshApps}
       >
         <Folder className="size-[calc(13rem/14)] shrink-0 opacity-75" />
-        <span className="max-w-[calc(160rem/14)] truncate">{label}</span>
-        <ChevronUp className="size-[calc(11rem/14)] shrink-0 opacity-45 transition-[opacity,transform] duration-(--duration-quick) ease-(--ease-out) group-hover:opacity-80 group-data-popup-open:rotate-180 group-data-popup-open:opacity-90" />
+        <span className="max-w-[calc(160rem/14)] truncate @max-[21rem]/tray:hidden">{label}</span>
+        <ChevronUp className="size-[calc(11rem/14)] shrink-0 opacity-45 transition-[opacity,transform] duration-(--duration-quick) ease-(--ease-out) group-hover:opacity-80 group-data-popup-open:rotate-180 group-data-popup-open:opacity-90 @max-[21rem]/tray:hidden" />
       </MenuTrigger>
       <MenuPopup side="top" align="start" sideOffset={6} className="min-w-48">
         {local && (

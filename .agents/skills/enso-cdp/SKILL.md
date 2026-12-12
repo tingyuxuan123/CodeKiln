@@ -62,6 +62,8 @@ curl -s http://127.0.0.1:8899/__requests   # 每个请求实际带的凭证尾�
 
 **隔离验证必须错开 CDP 端口**：用户自己的 dev 实例（真实 userData）常驻 9222，第二个实例绑不上端口也不报错，`cdp.mjs` 会静默连到用户实例，写操作直接落进真实数据。动手前先 `lsof -nP -iTCP:<port> -sTCP:LISTEN` 确认 PID 属于隔离实例（`ps -E -p <pid>` 能看到 `ENSO_USER_DATA_DIR`）。
 
+**隔离验证结束必须确认退出**：停止 `pnpm dev` 或后台任务可能只关闭 Vite，留下白窗和被 PID 1 接管的 Electron。记录本次测试主进程 PID、端口和临时目录；收尾时重新核对可执行路径、`ENSO_USER_DATA_DIR` 和 `ENSO_CDP_PORT`，只对仍匹配的自启测试主进程发送 `SIGTERM`，再停止启动器。确认主进程、子进程和端口监听均已消失后才报告已关闭。即使任务超时也要核验；禁止按应用名批量杀进程或仅凭端口结束进程。
+
 常用 store 入口（eval 里）：`window.__stores.sessions.getState()` / `window.__stores.settings.getState()`；`window.electronAPI.*` 是 preload API。
 
 ## Session helpers（优先于手写 store/send）

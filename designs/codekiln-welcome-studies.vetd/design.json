@@ -1,0 +1,59 @@
+{
+	"version": 1,
+	"type": "vetta-design",
+	"canvas": {
+		"zoom": 0.3012738381632413,
+		"x": 106.28233485866042,
+		"y": 226.15987089410845
+	},
+	"frames": [
+		{
+			"id": "a-fox",
+			"file": "frames/a-fox.tsx",
+			"x": 0,
+			"y": 0,
+			"width": 1400,
+			"height": 900,
+			"title": "A · 狐狸迎新",
+			"meta": {
+				"width": 1400,
+				"height": 900,
+				"title": "A · 狐狸迎新"
+			}
+		},
+		{
+			"id": "b-workbench",
+			"file": "frames/b-workbench.tsx",
+			"x": 1480,
+			"y": 0,
+			"width": 1400,
+			"height": 900,
+			"title": "B · 工作台预览",
+			"meta": {
+				"width": 1400,
+				"height": 900,
+				"title": "B · 工作台预览"
+			}
+		},
+		{
+			"id": "c-itinerary",
+			"file": "frames/c-itinerary.tsx",
+			"x": 2960,
+			"y": 0,
+			"width": 1400,
+			"height": 900,
+			"title": "C · 按需设置",
+			"meta": {
+				"width": 1400,
+				"height": 900,
+				"title": "C · 按需设置"
+			}
+		}
+	],
+	"defaultFrameSize": {
+		"width": 1400,
+		"height": 900
+	},
+	"statusBar": "none",
+	"interactionMode": "desktop"
+}

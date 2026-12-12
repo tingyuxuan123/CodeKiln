@@ -165,9 +165,12 @@ Tailwind 的 `h-11` 会算成 38.5px 而不是 44px，与 `trafficLightPosition:
 
 `src/main/index.ts` 的要点：
 
-- **单实例锁**：`requestSingleInstanceLock()`，第二个实例聚焦已有窗口后退出。
-  调试时若发现新起的实例秒退，先确认没有残留进程：
-  `pkill -f "electron-vite dev"`。
+- **单实例锁**：`requestSingleInstanceLock()`，第二个实例聚焦已有窗口后退出。调试时用独立的
+  `ENSO_USER_DATA_DIR` 和 `ENSO_CDP_PORT` 区分实例，不要按应用名或命令名批量结束进程。
+- **开发实例随启动器退出**：`electron-vite dev` 的 Vite 进程直接启动 Electron，启动器退出不保证
+  Electron 收到信号。`services/devLauncher.ts` 在开发模式且存在 renderer URL 时检查直接父进程，
+  被重新托管或确认父进程消失时调用本实例的 `app.quit()`，复用原有退出清理；正常退出时停止检查。
+  不依赖页面响应或固定端口，不影响打包版和 `pnpm preview`。验证时检查测试 PID 和 CDP 监听均已消失。
 - `app.on('browser-window-created')` 统一给所有新窗口挂状态事件，
   见 `ipc/index.ts` 的 `attachWindowStateEvents`。
 - 退出前 `flushSettings()` 落盘未写完的设置（见 [settings-persistence.md](settings-persistence.md)）。

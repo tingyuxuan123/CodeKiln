@@ -11,8 +11,10 @@ import {
   ExternalLink,
   FileText,
   Gauge,
+  ImagePlus,
   Keyboard,
   MessageSquare,
+  Monitor,
   Palette,
   Search,
   Server,
@@ -30,9 +32,11 @@ import { AgentTypesSettings } from './AgentTypesSettings';
 import { AppearanceSettings, type AppearanceSettingsTab } from './AppearanceSettings';
 import { BuiltinToolsSettings } from './BuiltinToolsSettings';
 import { ChatSettings } from './ChatSettings';
+import { ComputerSettings } from './ComputerSettings';
 import type { SettingsCategory } from './constants';
 import { DevicesSettings } from './DevicesSettings';
 import { GeneralSettings } from './GeneralSettings';
+import { ImageGenerationSettings } from './ImageGenerationSettings';
 import { InstructionsSettings } from './InstructionsSettings';
 import { KeybindingsSettings } from './KeybindingsSettings';
 import { ProvidersSettings, type ProvidersSettingsTab } from './ProvidersSettings';
@@ -42,6 +46,7 @@ import { SshSettings } from './SshSettings';
 import {
   isCategoryVisible,
   resolveActiveCategory,
+  resolveSettingsDestination,
   resolveSettingsSubTab,
   visibleCategoryGroups,
 } from './settingsCategories';
@@ -135,11 +140,13 @@ export function SettingsContent() {
 
   const navigateToLink = React.useCallback((link: SettingsDeepLink) => {
     setSearchQuery('');
-    setActiveCategory(link.category);
-    const subTab = resolveSettingsSubTab(link.category, link.rowId);
+    const category = resolveSettingsDestination(link.category, link.rowId);
+    if (panelRef.current) panelRef.current.scrollTop = 0;
+    setActiveCategory(category);
+    const subTab = resolveSettingsSubTab(category, link.rowId);
     if (subTab) {
       setSubTabRequest((prev) => ({
-        category: link.category,
+        category,
         tab: subTab,
         seq: (prev?.seq ?? 0) + 1,
       }));
@@ -190,9 +197,17 @@ export function SettingsContent() {
         label: t('Models & Agents'),
         items: [
           { id: 'providers', icon: Server, label: t('Model Providers') },
-          { id: 'tools', icon: Wrench, label: t('Built-in tools') },
+          { id: 'images', icon: ImagePlus, label: t('Image generation') },
           { id: 'agents', icon: Bot, label: t('Agent types') },
           { id: 'instructions', icon: FileText, label: t('Instruction Files') },
+        ],
+      },
+      {
+        id: 'tools-permissions',
+        label: t('Tools & permissions'),
+        items: [
+          { id: 'tools', icon: Wrench, label: t('Built-in tools') },
+          { id: 'computer', icon: Monitor, label: t('Computer control') },
         ],
       },
       {
@@ -283,30 +298,43 @@ export function SettingsContent() {
   }, []);
 
   return (
-    <div className="flex h-full w-full border-t border-line/80" data-slot="settings-content">
+    <div className="flex h-full w-full" data-slot="settings-content">
       {/* Left: Grouped Navigation + Elevated Search */}
       <nav
         aria-label={t('Settings')}
-        className="flex w-[236px] shrink-0 flex-col border-r border-line/80 bg-nav px-[10px] pt-[12px] pb-[12px] max-sm:w-[184px]"
+        className="@container/nav flex w-[var(--settings-nav-width)] shrink-0 flex-col border-r border-border/70 bg-nav px-[11px] pt-[6px] pb-[10px]"
         data-slot="settings-navigation"
       >
-        <div className="mb-[8px]">
-          <div className="relative flex h-[calc(32rem/14)] items-center rounded-[9px] border border-line/90 bg-card shadow-xs transition-shadow focus-within:border-ring/60 focus-within:ring-[3px] focus-within:ring-ring/15">
-            <Search className="pointer-events-none absolute left-[10px] size-[calc(14rem/14)] text-muted-foreground" />
+        <div className="mx-[2px] mb-[12px]">
+          <div className="relative flex h-[calc(32rem/14)] items-center rounded-[7px] border border-transparent bg-accent transition-colors focus-within:border-ring/60 focus-within:bg-background focus-within:ring-2 focus-within:ring-ring/10">
+            <Search className="pointer-events-none absolute left-[9px] size-[calc(15rem/14)] text-muted-foreground" />
             <input
               ref={searchInputRef}
               type="text"
               value={searchQuery}
-              onChange={(event) => setSearchQuery(event.target.value)}
+              onChange={(event) => {
+                setSearchQuery(event.target.value);
+                if (panelRef.current) panelRef.current.scrollTop = 0;
+              }}
               onKeyDown={(event) => {
-                if (event.key !== 'Escape' || event.nativeEvent.isComposing) return;
+                if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+                if (isSearching && (event.key === 'ArrowDown' || event.key === 'Enter')) {
+                  const first =
+                    panelRef.current?.querySelector<HTMLButtonElement>('[data-search-hit]');
+                  if (!first) return;
+                  event.preventDefault();
+                  if (event.key === 'Enter') first.click();
+                  else first.focus();
+                  return;
+                }
+                if (event.key !== 'Escape') return;
                 event.stopPropagation();
                 if (searchQuery) setSearchQuery('');
                 else event.currentTarget.blur();
               }}
-              placeholder={t('Search settings…')}
+              placeholder={t('Search')}
               aria-label={t('Search settings…')}
-              className="h-full w-full bg-transparent pr-[36px] pl-[30px] text-[calc(12.5rem/14)] text-foreground placeholder:text-muted-foreground/75 outline-none"
+              className="h-full w-full bg-transparent min-w-0 pr-[calc(38rem/14)] pl-[calc(31rem/14)] text-[calc(13rem/14)] text-foreground placeholder:text-muted-foreground outline-none"
             />
             {searchQuery ? (
               <button
@@ -323,7 +351,7 @@ export function SettingsContent() {
             ) : (
               <kbd
                 aria-hidden
-                className="pointer-events-none absolute right-[8px] font-sans text-[calc(11rem/14)] text-muted-foreground/65"
+                className="pointer-events-none absolute right-[8px] font-sans text-[calc(11rem/14)] text-muted-foreground"
               >
                 {isMac ? '⌘F' : 'Ctrl+F'}
               </kbd>
@@ -334,8 +362,11 @@ export function SettingsContent() {
         <div className="min-h-0 flex-1 overflow-y-auto px-[2px]">
           <div>
             {categoryGroups.map((group, groupIndex) => (
-              <div key={group.id} className={cn('space-y-[2px]', groupIndex > 0 && 'mt-[16px]')}>
-                <p className="px-[9px] pb-[4px] font-medium text-[calc(11rem/14)] leading-[calc(15rem/14)] text-muted-foreground/80">
+              <div
+                key={group.id}
+                className={cn('space-y-px', groupIndex > 0 && 'mt-[clamp(8px,1.55vh,16px)]')}
+              >
+                <p className="px-[10px] pb-[3px] font-medium text-[calc(12rem/14)] leading-[calc(16rem/14)] text-muted-foreground">
                   {group.label}
                 </p>
                 {group.items.map((category) => {
@@ -351,18 +382,20 @@ export function SettingsContent() {
                         !isSearching && activeCategory === category.id ? 'page' : undefined
                       }
                       className={cn(
-                        'flex min-h-[calc(30rem/14)] w-full items-center gap-[9px] rounded-[7px] px-[9px] py-[4px] text-left text-[calc(13rem/14)] outline-none transition-[background-color,color,opacity] focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-nav',
+                        'flex min-h-[clamp(2.07rem,4.3vh,2.43rem)] w-full items-center gap-[10px] rounded-[7px] px-[10px] py-[4px] text-left text-[calc(13rem/14)] outline-none transition-[background-color,color,opacity] focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-nav',
                         activeCategory === category.id
                           ? 'bg-selection font-medium text-selection-foreground'
-                          : 'text-muted-foreground hover:bg-accent/60 hover:text-foreground',
+                          : 'text-foreground/85 hover:bg-accent hover:text-foreground',
                         isSearching &&
                           activeCategory === category.id &&
                           'bg-transparent font-normal',
-                        isSearching && matchCount === 0 && 'opacity-45'
+                        isSearching && matchCount === 0 && 'text-muted-foreground'
                       )}
                     >
-                      <category.icon className="size-[calc(15rem/14)] shrink-0" />
-                      <span className="min-w-0 flex-1 truncate">{category.label}</span>
+                      <category.icon className="size-[calc(16rem/14)] shrink-0 opacity-80" />
+                      <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+                        {category.label}
+                      </span>
                       {matchCount !== null && matchCount > 0 && (
                         <span className="shrink-0 rounded-full bg-muted px-[6px] py-[1px] font-medium text-[calc(11rem/14)] text-muted-foreground tabular-nums">
                           {matchCount}
@@ -380,10 +413,10 @@ export function SettingsContent() {
       {/* Right: Soft Canvas + Centered Editorial Column */}
       <div
         ref={panelRef}
-        className="min-w-0 flex-1 overflow-y-auto bg-shell/55 px-[36px] pt-[36px] pb-[52px] max-sm:px-[20px] max-sm:pt-[24px]"
+        className="min-w-0 flex-1 overflow-y-auto bg-background px-[clamp(20px,4vw,56px)] pt-[10px] pb-[36px]"
         data-slot="settings-panel"
       >
-        <div className={cn('mx-auto w-full', isWidePage ? 'max-w-[980px]' : 'max-w-[660px]')}>
+        <div className={cn('mx-auto w-full', isWidePage ? 'max-w-[1100px]' : 'max-w-[790px]')}>
           {isSearching ? (
             <SettingsSearchResults
               query={trimmedQuery}
@@ -392,6 +425,20 @@ export function SettingsContent() {
               totalCount={searchHits.length}
               onSelect={navigateToLink}
               onOpenExternal={openInExtensions}
+              onResultKeyDown={(event) => {
+                if (!['ArrowDown', 'ArrowUp', 'Escape'].includes(event.key)) return;
+                const hits = Array.from(
+                  panelRef.current?.querySelectorAll<HTMLButtonElement>('[data-search-hit]') ?? []
+                );
+                const index = hits.indexOf(event.currentTarget);
+                event.preventDefault();
+                event.stopPropagation();
+                if (event.key === 'Escape' || (event.key === 'ArrowUp' && index === 0)) {
+                  searchInputRef.current?.focus();
+                } else {
+                  hits[index + (event.key === 'ArrowDown' ? 1 : -1)]?.focus();
+                }
+              }}
             />
           ) : (
             <>
@@ -424,7 +471,15 @@ export function SettingsContent() {
               )}
               {activeCategory === 'instructions' && <InstructionsSettings />}
               {activeCategory === 'agents' && <AgentTypesSettings />}
-              {activeCategory === 'tools' && <BuiltinToolsSettings focusRowId={flashRowId} />}
+              {activeCategory === 'images' && (
+                <ImageGenerationSettings
+                  requestedTab={subTabRequest?.category === 'images' ? subTabRequest : undefined}
+                />
+              )}
+              {activeCategory === 'computer' && <ComputerSettings />}
+              {activeCategory === 'tools' && (
+                <BuiltinToolsSettings focusRowId={flashRowId} onNavigate={navigateToLink} />
+              )}
               {activeCategory === 'phone' && <DevicesSettings />}
               {activeCategory === 'ssh' && <SshSettings />}
               {activeCategory === 'usage' && <UsageSettings />}
@@ -444,6 +499,7 @@ function SettingsSearchResults({
   totalCount,
   onSelect,
   onOpenExternal,
+  onResultKeyDown,
 }: {
   query: string;
   sections: SearchSection[];
@@ -451,6 +507,7 @@ function SettingsSearchResults({
   totalCount: number;
   onSelect: (link: SettingsDeepLink) => void;
   onOpenExternal: (link: SettingsDeepLink) => void;
+  onResultKeyDown: React.KeyboardEventHandler<HTMLButtonElement>;
 }) {
   const { t } = useI18n();
 
@@ -499,13 +556,15 @@ function SettingsSearchResults({
                   <button
                     key={row.id}
                     type="button"
+                    data-search-hit=""
+                    onKeyDown={onResultKeyDown}
                     data-external={section.external ? 'true' : undefined}
                     onClick={() => {
                       const link = { category: section.id, rowId: row.id };
                       if (section.external) onOpenExternal(link);
                       else onSelect(link);
                     }}
-                    className="flex min-h-[calc(54rem/14)] w-full items-center justify-between gap-[16px] px-[16px] py-[11px] text-left outline-none transition-colors hover:bg-accent/55 focus-visible:bg-accent/65"
+                    className="flex min-h-[calc(44rem/14)] w-full items-center justify-between gap-[12px] rounded-[6px] px-[10px] py-[9px] text-left outline-none transition-colors hover:bg-accent focus-visible:bg-selection focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                   >
                     <div className="min-w-0 flex-1">
                       <p className="font-medium text-[calc(13rem/14)] leading-[calc(19rem/14)] text-foreground">
