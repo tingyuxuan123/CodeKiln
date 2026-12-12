@@ -1,30 +1,35 @@
-version: 0.3.29
+version: 0.3.31
 files:
-  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.29/CodeKiln-0.3.29-arm64-mac.zip
-    sha512: oVewl1Mg0gRwpCX7+ix0+RJcwu6cfSkscuBXcJUHteiaMH0GleLURazsuqaCKHybbSly3YSycJlNMrdGU8xX5A==
-    size: 188840355
-  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.29/CodeKiln-0.3.29-arm64.dmg
-    sha512: DmefA7odcNqIgBuRoD37EGYmfl7PifWlhOyMEAcRLn40gfYFiOMBQy27oHaeGhDtX01hubnuD1M7NyNZA2ylmg==
-    size: 183130776
-path: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.29/CodeKiln-0.3.29-arm64-mac.zip
-sha512: oVewl1Mg0gRwpCX7+ix0+RJcwu6cfSkscuBXcJUHteiaMH0GleLURazsuqaCKHybbSly3YSycJlNMrdGU8xX5A==
-releaseDate: 2026-12-12T06:22:51.182Z
-releaseName: CodeKiln 0.3.29 — 个人测试
+  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.31/CodeKiln-0.3.31-arm64-mac.zip
+    sha512: bxbl40KTQ8JWdt4+gTF3ROIFYwRUvNU/X5VPDpmD8ezdHygBZ9+7QndUojF9uo6j02j+cJ9Arlm/t4tLx/nAxA==
+    size: 188842396
+  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.31/CodeKiln-0.3.31-arm64.dmg
+    sha512: GoKWX8f3FQCj/JusSNoLWIuql4vqd+tbUN9mSPSR7VaoR4sl60hyoCpeBfVx/twdrnR7e01C/RjJaOwrebIx/g==
+    size: 183114583
+path: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.31/CodeKiln-0.3.31-arm64-mac.zip
+sha512: bxbl40KTQ8JWdt4+gTF3ROIFYwRUvNU/X5VPDpmD8ezdHygBZ9+7QndUojF9uo6j02j+cJ9Arlm/t4tLx/nAxA==
+releaseDate: 2026-12-12T08:16:16.842Z
+releaseName: CodeKiln 0.3.31 — 个人测试
 releaseNotes: >
-  # CodeKiln 0.3.29
+  # CodeKiln 0.3.31
 
 
-  - 首次启动时，新的狐狸欢迎页提供「开始设置」和「稍后设置」两个入口。已完成引导的用户升级后无需重新设置。
+  - 聊天底部状态栏重构：左侧固定定位当前工作区，右侧固定显示本次会话的 token、缓存和上下文用量；原先齿轮里的状态栏预设、段位开关与拖拽排序已移除。
 
-  - 可按需选择模型中心、技能、MCP 服务器、指令文件和子代理类型。引导只显示选中的步骤，支持返回改选或跳过；勾选不会自动导入任何配置。
+  - 模型思考或输出时，运行状态行会显示本轮输出 token 和平均速度；窗口变窄时这些指标自动收起，不挤压提示文案。
 
-  - 内置外观统一为 Kiln 浅色、深色和跟随系统三种模式。原先跟随终端的外观改为跟随系统，保留终端配色、强调色和插件主题偏好。
+  - 上下文用量圆环加粗并提高常态可见度，用量为 0 时不再出现圆头残点。
 
-  - 调整聊天侧栏间距，将项目折叠和添加操作移到视图切换栏，并优化输入框焦点、发送按钮禁用状态和文件卡片分隔线。
+  - 设置窗口重排分类与搜索：图片设置拆成「连接 / 模型 /
+  输出」三个子页，新增独立的「电脑」分页承载电脑使用与应用授权；旧内置工具入口仍能跳转到对应新分页。
+
+  - 外观设置新增工作区布局预览，直接显示所选布局的侧栏、面板和底部状态位；强调色也纳入设置搜索。
+
+  - 新增仅开发模式生效的启动器看护：开发服务器退出后自动结束遗留 Electron 进程，打包版行为不变。
 
 
   ---
 
 
-  个人测试通道 0.3.29：仅供信任 EnsoCode Local Signing 证书的 Mac arm64
+  个人测试通道 0.3.31：仅供信任 EnsoCode Local Signing 证书的 Mac arm64
   使用。不是正式发布（latest），未公证。安装与重启由用户操作。
