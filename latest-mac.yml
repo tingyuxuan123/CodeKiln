@@ -1,28 +1,37 @@
-version: 0.3.27
+version: 0.3.28
 files:
-  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.27/CodeKiln-0.3.27-arm64-mac.zip
-    sha512: qxS91LDewuZdHXBXnBziryHxVlzA2hWi/NL6Q7VIThxnkEWoN6xT2mPi4gfWv3UjcwwvBDPZhzT/6OyJry4THA==
-    size: 188558200
-  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.27/CodeKiln-0.3.27-arm64.dmg
-    sha512: dmpJpuGFNSLiXnfH080XdxJ02RRZMjWPHL2LT9xjjRzZ4/dSS3WJZwaz9mGnOhCkPzeUsB58yI7vni8xOXjKbQ==
-    size: 182853085
-path: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.27/CodeKiln-0.3.27-arm64-mac.zip
-sha512: qxS91LDewuZdHXBXnBziryHxVlzA2hWi/NL6Q7VIThxnkEWoN6xT2mPi4gfWv3UjcwwvBDPZhzT/6OyJry4THA==
-releaseDate: 2026-12-11T06:37:43.552Z
-releaseName: CodeKiln 0.3.27 — 个人测试
+  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.28/CodeKiln-0.3.28-arm64-mac.zip
+    sha512: OYC6wFGCpPZ/TQstfdRHUm+IPntV0/zoKfMj1cJJAWp5PHQtUubh4tFwqqZQWVezwCNIAhkZhXpl/BLmBdychA==
+    size: 188596588
+  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.28/CodeKiln-0.3.28-arm64.dmg
+    sha512: ke3Cs08Jhgcz5W5pwPatBPtbR4cHsoeDlnZgw6PA2COsOHeX7r4JjG61GrCS1sBBQDbt82S5Ow3955oOdAavKw==
+    size: 182865988
+path: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.28/CodeKiln-0.3.28-arm64-mac.zip
+sha512: OYC6wFGCpPZ/TQstfdRHUm+IPntV0/zoKfMj1cJJAWp5PHQtUubh4tFwqqZQWVezwCNIAhkZhXpl/BLmBdychA==
+releaseDate: 2026-12-12T02:06:03.117Z
+releaseName: CodeKiln 0.3.28 — 个人测试
 releaseNotes: >
-  # CodeKiln 0.3.27
+  # CodeKiln 0.3.28
 
 
-  - 新增独立的设计开稿页，新会话可先浏览和选择 Vetta 设计风格，再发送设计需求；选定风格会随首条消息交给模型参考。
+  - Git 面板新增「历史」「审查」和「管理」工作台：可按仓库查看提交图谱、逐条查看改动与
+  blame，并按勾选的改动行提交，提交前校验索引快照，仓库状态变化会提示重新读取。
 
-  - 风格卡片支持直接点选与取消，每页展示 6 套，并显示风格分类、明暗标记和主题色板。
+  - Git 管理对话框可切换分支、新建或删除本地分支，变更视图也能切换同一仓库的其他项目及其工作区，不用离开当前窗口。
 
-  - 悬浮风格卡片可预览样稿，按需加载预览以减少同时渲染；加载时显示骨架屏，失败后可重新加载。
+  - 设计稿支持复用当前项目的本地风格包，也可单独刷新远端风格清单，重新开稿时不会覆盖已有风格文件。
+
+  - 新增响应式检查：在多个视口下预览并截图（首屏或整页），检查必检元素；设计改动后对应检查会标记为待复查。
+
+  - 画框右键菜单可直接按需生成图片或导入本地图片补齐素材，并校验素材归属，不会覆盖已有文件。
+
+  - 内置 codekiln、ink-mist、brick-stage 三套风格资源，可在设计开稿页直接选用。
+
+  - 聊天工作日志会区分「搜索无结果」「检查未通过」和「工具执行异常」，同一轮的复查按结果汇总显示，不再把空搜索误报为失败。
 
 
   ---
 
 
-  个人测试通道 0.3.27：仅供信任 EnsoCode Local Signing 证书的 Mac arm64
+  个人测试通道 0.3.28：仅供信任 EnsoCode Local Signing 证书的 Mac arm64
   使用。不是正式发布（latest），未公证。安装与重启由用户操作。
