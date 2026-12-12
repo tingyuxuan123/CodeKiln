@@ -1,0 +1,52 @@
+---
+description: "Git 工作台的授权与失败语义：Main 校验 sender 与 typebox、会话级 worktree 冻结与锁、stale-head / stale-file 的判据、行级选择不用 patch 文本、危险动作二次确认绑定快照，以及 Git tab 为何不持久化。"
+kind: architecture
+code:
+  paths:
+    - src/main/ipc/git.ts
+    - src/main/ipc/worktree.ts
+    - src/main/services/gitVersionControl.ts
+    - src/main/services/gitTools.ts
+    - src/main/services/gitLines.ts
+    - src/main/services/gitBranches.ts
+    - src/shared/types/git.ts
+    - src/shared/types/gitTools.ts
+    - src/renderer/components/sidepanel/GitWorkbench.tsx
+    - src/renderer/components/sidepanel/GitChangesView.tsx
+    - src/renderer/components/sidepanel/GitReviewView.tsx
+    - src/renderer/components/sidepanel/GitHistoryView.tsx
+    - src/renderer/components/sidepanel/GitManageDialog.tsx
+    - src/renderer/components/sidepanel/GitPanelLayout.tsx
+    - src/renderer/components/sidepanel/GitWorktreeSection.tsx
+    - src/renderer/components/sidepanel/gitWorkspace.tsx
+    - src/renderer/components/sidepanel/gitGraph.ts
+    - src/renderer/stores/sidePanel/transientPanels.ts
+relations:
+  related:
+    - workspace/layout.mdx
+---
+
+# Git 工作台
+
+Git 面板与 Git 工作台跑的是同一批 Main 侧动作，区别只在宿主：面板是侧栏里的 `changes`，工作台是以 `git:<tab>` 打开的可停靠视图。所有授权、冻结与陈旧判据都在 Main，渲染侧只负责选文件、选行和确认——**不要把「界面上还显示着」当成「Git 里还是这样」**。
+
+## 权威与授权边界
+
+- **只认 `conversationId` + `projectId`，不认路径。** 渲染侧从不传 cwd；Main 经 source authority 解析项目根与会话 worktree（`src/main/ipc/worktree.ts` 的 `workspaceContext`），ssh 与 scratch 项目直接没有可操作的仓库。因此在会话 worktree 里开面板，改的是那份 worktree，不是项目主树。
+- **IPC 三重门：sender、schema、脱敏。** `src/main/ipc/git.ts`（`register`）先要求 `isMainWebContents(sender.id)`，否则一律 `unavailable`；再用该通道自己的 typebox `Value.Check` 校验入参，失败给 `invalid-request`；异常统一经 `createRedactor` 脱敏后按 `GitErrorCode` 返回。提交信息生成失败只回一句「检查模型设置」，绝不回传 provider 原文——那里可能带请求细节或凭据。
+- **写动作要独占工作区。** `withSessionGitWorkspace`（mutate=true）先确认没有别的 worktree 操作在跑，再拒绝「使用该工作区的会话正在运行」（`workspace-running`，要求先停会话），然后加锁、对同 cwd 的所有会话 `freezeWorkspace`，冻结成功后**再核一次授权**才执行。解冻失败会重试一次，仍失败报 `workspace-blocked` 并提示重启刷新，不假装已解锁。只读动作前后各核一次授权。`assertCurrent` 比对会话生命周期、`projectId`、会话版本与 workspace root：异步途中换了目录或换了工作区，动作就作废。
+
+## 陈旧判据
+
+- **`stale-head` 保护「你看到的分支与提交」。** 渲染侧发起动作时把当时的 `head` 与 `branch` 一起带上（`gitWorkspace.tsx` 的 `useGitAction.ask`），Main 在动作前后与动作内部（`verifySelectionHead`）比对：amend 还要求 `expectedHead` 与当前 HEAD 一致，commit-and-push 还要求这次提交产出的 head 就是将要 push 的 ref。分支或 HEAD 一变就要求刷新复查，不做「尽量猜一个」的重试。
+- **`stale-file` 保护「你选中的那几行」。** 行级编辑不走 patch 文本：Main 自己跑 `diff --unified=0` 定位改动区间、要求两侧文本严格往返一致，才把行暴露为可选项；只接受常规 `100644/755` 单链接文件，符号链接与目录替换一律拒绝。回传的是文件摘要（sha256，覆盖 scope、索引行与两侧文本）+ 行号，不是内容；摘要不符即 `stale-file`。丢弃走「写临时文件 → 复核原文未变 → rename」，暂存走 `hash-object` + `update-index --cacheinfo`，提交所选行用私有索引从 HEAD 重放，不碰工作区索引。
+- **提交暂存区也认索引快照。** `commitIndex` 要求传入 `indexSnapshot` 与当前 `diff --cached --raw` 的摘要一致，否则 `stale-file` 要求重新复查暂存文件。进行中的 merge/rebase/cherry-pick 或残缺索引由 `assertWritable` 判为 `git-busy`，有冲突则 `conflict`——这两类必须先收尾，不是可以绕过的错误。
+
+## 渲染侧的确认与视图
+
+- **二次确认绑定发起时的快照。** `GitChangesView` 把 request、工作区版本、所选文件、upstream/ahead/behind、消息草稿、amend 与阻塞原因序列化成 `actionSnapshot`；确认框只在快照仍一致时保持可确认，选择或草稿一变即失效。工作台整体按 `workspaceRevision` 重挂，`workspaceMigrating` 期间整块 `inert`。危险动作（丢弃、硬重置、删分支、强推等）必须先过这道确认，不能直接调 `git.action`。
+- **Git tab 是临时面板。** 以 `git:` 开出的面板（`contentComponent: 'git-view'`）在持久化侧栏布局时被 `stripTransientSidePanelLayouts` 剔除：它们描述的是某次查看现场，重启后重开比恢复旧布局更可信。`changes` 面板本身照常持久化。视图三分类（review / history / blame）只决定读哪份数据，不改变任何授权。
+- **历史图与分支操作是纯读 + 显式动作。** 泳道布局由 `gitGraph.ts` 按父提交纯函数算出，不落状态；分支切换与 worktree 建删由 `checkWorkspaceBranchSwitch` / worktree registry 判定，前置条件是工作区干净、没有进行中的 Git 操作、目标分支没被别的 worktree 占用，阻塞原因（busy / running / dirty）由 Main 给出，渲染侧只展示不重算。
+
+失败码表与请求形状以 `src/shared/types/git.ts`（`GitErrorCode`）和 `src/shared/types/gitTools.ts`（`gitActionSchema`）为准；新增动作要同时改 schema、Main 分支和渲染侧确认路径。
+

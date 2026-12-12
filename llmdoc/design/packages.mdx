@@ -1,5 +1,5 @@
 ---
-description: "设计包（.vetd）落点与画廊扫描契约：新建默认进 designs/、宿主建目录但不放宽写权限、只浅扫工作区根与 designs/ 并兼容根目录旧稿。"
+description: "设计包（.vetd）落点与画廊扫描契约：新建默认进 designs/、宿主建目录但不放宽写权限、createOnly 独占创建且不经设计别名写穿、写画框素材须经 owner 复核、只浅扫工作区根与 designs/ 并兼容根目录旧稿。"
 kind: architecture
 code:
   paths:
@@ -18,6 +18,9 @@ code:
     - src/renderer/features/design/vetta/src/gallery/gallery-model.ts
     - src/renderer/features/design/vetta/src/gallery/gallery-store.ts
     - src/renderer/features/design/vetta/src/gallery/gallery-actions.ts
+    - src/renderer/features/design/host/owned-context.ts
+    - src/renderer/features/design/vetta/src/assets/frame-assets.ts
+    - src/renderer/features/design/vetta/src/canvas/use-frame-assets.ts
 relations:
   related:
     - design/canvas-raster.mdx
@@ -32,6 +35,8 @@ relations:
 - 画布新建（`canvas/CanvasTab.tsx`）与 `vetd_create` 工具（`tools.ts`）共用 `vetd/scaffold.ts`（`scaffoldDesign`）：脚手架是单写者，agent 只通过工具间接落包，不自己铺目录。
 - 新包默认落 `<workspace>/designs/<name>.vetd/`。`designs/` 由宿主在递归创建包内目录时一并建好，**因此不必、也不该为它放宽工作区普通目录的写权限**——放宽那条权限等于同时打开其它目录的写入。
 - 重名要在 `designs/` 与工作区根两处都避开：旧包留在原地继续可用，新建不能撞上它。
+- **写入是独占创建，且不认设计别名。** 参考包与素材写一律 `createOnly`：`design.fs` 用 `wx` 独占创建，`security.ts`（`checkedPath`）在 `createOnly` 下拒绝让父级符号链接（如 `x.vetd` 指向项目里另一处）改写父级真实路径。于是「同名包已存在」表现为写失败，而不是静默覆盖别人的稿。
+- **宿主写画框素材要经 owner 复核。** `host/owned-context.ts`（`writeOwnedDesignAsset`）只接受 `.vetd/` 目录下的 `assets/` 相对路径，写入前后各自用 `resolveRoot` 重核一次会话授权根与当前画布；目标已存在但内容不同返回 `conflict` 而不是覆盖。这条不走放宽写权限的捷径。
 
 ## 画廊只看两层
 

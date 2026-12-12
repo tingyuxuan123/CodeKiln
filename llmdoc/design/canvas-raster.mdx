@@ -1,5 +1,5 @@
 ---
-description: "Vetta 画布 tile cache 与交付（Delivery）：基础层指纹和尺寸、手势节流与可见长图、首绘验收及 Worker 像素处理。"
+description: "Vetta 画布 tile cache 与交付（Delivery）：基础层指纹和尺寸、setViewport 手势节流与可见长图、交付与响应式检查共用离屏出图、首绘验收及 Worker 像素处理。"
 kind: architecture
 code:
   paths:
@@ -20,6 +20,10 @@ code:
     - src/renderer/features/design/vetta/src/canvas/delivery-capture.ts
     - src/renderer/features/design/vetta/src/canvas/delivery-stitch.ts
     - src/renderer/features/design/vetta/src/canvas/cover-compose.ts
+    - src/renderer/features/design/vetta/src/gallery/gallery-store.ts
+    - src/renderer/features/design/vetta/src/responsive-check/capture.ts
+    - src/renderer/features/design/vetta/src/responsive-check/model.ts
+    - src/renderer/features/design/vetta/src/responsive-check/use-required-elements.ts
     - src/renderer/features/design/vetta/src/materials/capture-full-frame.ts
     - src/renderer/features/design/vetta/src/materials/capture-material.ts
     - src/renderer/features/design/vetta/src/materials/copy-frame-image.ts
@@ -43,13 +47,14 @@ Renderer 决定截哪块、位图是否新鲜，以及如何显示和拼接；Ma
 - **先读缓存并对指纹，再启动队列。** 帧尺寸、块网格和源码指纹都匹配的基础块无需重截；可显示不等于新鲜。帧自己的源码和共享源码都参与指纹。源码刚变就抢先截的块可暂时显示并落库，但不能把新指纹写入记录（派生块同理）：HMR 可能没到。安静后补截确认；此时若关了画布，重开也不能把抢先结果当新鲜。
 - **临时预览状态只属于本次开稿。** 离屏以画布的 `localStorage` 快照为准；用户交互改变快照后，位图的指纹必须带上本次开稿的 scope，重扫源码也保留它。不得用下一次开稿的默认源码指纹落盘，否则新会话会把临时状态的图当新鲜。
 - **手势热路径不逐事件提交视口状态。** 平移、缩放直接写 world 层 `transform`，按绘制帧合并；React 视口状态只在落定时提交。拖拽和框选也合并计算，松手先处理尚未消费的最后采样，再提交几何。
-- **按块而不是按帧排优先级。** 手势期间节流，只放行视口内缺失的基础块；停手后按缩放和 DPR 优先补可见长图的按需 2× 块，不必等这一帧的屏外基础层铺完。派生的缩略层垫住尚未解码或补齐的区域，旧清晰块不能盖住新底图。
+- **按块而不是按帧排优先级，入口只有一个。** 画布的 `onPaint` 把 `(viewport, size, moving)` 交给 `useFrameRasters` 的 `setViewport`，拖拽与框选额外把 `moving` 置真。手势期间节流，只放行视口内缺失的基础块；停手后按缩放和 DPR 优先补可见长图的按需 2× 块，不必等这一帧的屏外基础层铺完。派生的缩略层垫住尚未解码或补齐的区域，旧清晰块不能盖住新底图。
 - **像素处理默认留在 Worker，不放宽 CSP。** 摄入和交付拼接直接解截图 data URL 的 base64；封面直接读已落库的低倍层 Blob，不为封面启动引擎。不要改成 `fetch(data:)`：Blob Worker 仍受页面的 `connect-src` 限制。起不了 Worker 时，封面可不刷新；交付拼接仍可内联出图。
 
 ## 交付与首绘门槛
 
-- 交付优先走真实离屏渲染，只有宿主不提供该能力才退回画布内截图，不把截图失败当成无能力。按画框尺寸截超高帧时平移根元素而不滚动文档，避免 sticky/fixed 在每块重复绘制。
+- **单帧交付只有一个出口。** 复制帧图、素材导出、`vetd_screenshot` 退路都经 `canvas/delivery-capture.ts`（`captureDeliveryShot`），优先走真实离屏渲染，只有宿主不提供该能力才退回画布内截图，不把截图失败当成无能力。按画框尺寸截超高帧时平移根元素而不滚动文档，避免 sticky/fixed 在每块重复绘制。
 - **完整内容不等于当前画框截图。** 完整复制与素材导出共用全长图路径：先量隐藏的滚动空间并拉高视口，仍容纳不下才滚动分块。两条分块路径都按返回的实际 `scaleFactor` 拼接，不用请求倍率推断源图像素。
+- **响应式检查复用同一离屏路径，结果不落设计包。** 检查与全长图都用 delivery 会话键的请求，因此不额外占捕获窗口；结果与「必须可见」标记是带 `revision` 的 `localStorage` 投影（`responsive-check/use-required-elements.ts`），指纹一变即判 `stale` 要重跑，但既不写进 `.vetd`、也不参与位图新鲜度。画廊封面也在画布之外合成（`gallery/gallery-store.ts` → `canvas/cover-compose.ts`）。
 - **路由就绪不是引擎首绘。** 目标画面须有引擎给出的绘制证据；同帧复用只可基于已有绘制标记重置等待，不能在 `index` 地址吻合或启动等待到期时补造首绘。离屏重载须重新准备目标帧，不能拿重定向落点的图充数。契约两端见 `resources/design/engine/src/main.tsx`（`FramePainted`）和 `src/renderer/features/design/vetta/src/canvas/offscreen-raster.ts`（`framePrepareScript`）。
 - **冷开验收使用真实脚手架生成 fixture。** 若手搭样本，先在实际离屏帧预检 `/src/styles.css` 返回 HTTP 200 且目标画面已首绘：缺主题样式会让入口没执行，首页地址仍然能匹配。预检与正式冷开测次分开；本轮没有首绘证据就不计分，也不能把未绘制结果写入位图库。
 
