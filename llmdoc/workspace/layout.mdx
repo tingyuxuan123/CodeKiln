@@ -1,5 +1,5 @@
 ---
-description: "工作台 classic/panes 布局的取值校验、导航归属与派生单点，以及 macOS 分栏会话顶栏拖动和红绿灯对齐的边界。"
+description: "工作台 classic/panes 布局校验与导航归属，左右栏分隔条拖拽收展、最小宽度与会话隔离，以及 macOS 分栏顶栏拖动和红绿灯对齐。"
 kind: architecture
 code:
   paths:
@@ -7,13 +7,20 @@ code:
     - src/renderer/App.tsx
     - src/renderer/components/app/AppRail.tsx
     - src/renderer/components/app/TitleBar.tsx
+    - src/renderer/components/app/usePanelDrag.ts
     - src/renderer/components/chat/ChatView.tsx
     - src/renderer/components/chat/CoworkerTabs.tsx
+    - src/renderer/components/chat/ResizeHandle.tsx
     - src/renderer/components/chat/Sidebar.tsx
     - src/renderer/components/settings/AppearanceSettings.tsx
+    - src/renderer/components/sidepanel/SidePanel.tsx
+    - src/renderer/components/sidepanel/sidePanelWidthAnim.ts
     - src/renderer/stores/settings/migrate.ts
     - src/renderer/stores/sidebar/index.ts
+    - src/renderer/stores/sidePanel/index.ts
+    - src/renderer/stores/sidePanel/width.ts
     - src/main/services/configSync/codec.ts
+    - src/main/ipc/settings.ts
     - src/main/ipc/window.ts
 ---
 
@@ -23,14 +30,21 @@ code:
 
 ## 取值与校验边界
 
-- 默认 `classic`，取值只经 `src/shared/workspaceLayout.ts`（`parseWorkspaceLayout`）解析。Main 写设置遇到未知值直接拒收该次写入，配置同步的载荷校验也报错，迁移期读到脏值才回落 `classic`。不要在两处对同一个字符串各写一套判定。
+- 统一用 `src/shared/workspaceLayout.ts`（`parseWorkspaceLayout`）解析，但读写容错不同：未知值会让 Main 拒绝整次设置写入，配置同步也拒收该载荷。Renderer 每次水合设置时，`mergeSettingsState` 对缺失或非法值都回落 `classic`，不依赖版本迁移。
 - 它是可移植设置，随配置同步传播；不要再往别处存一份布局状态，否则多窗口会分裂。
-- 布局派生也集中在一处：`src/renderer/App.tsx` 的 `splitWorkspace`、`integratedNavigation`、`macSplitWorkspace`、`sidebarTitleBar`、`inlineTitleBar` 都由同一次 `workspaceLayout` 读取得出。新增布局分支时把派生和降级条件加进这个块，别散到各子面板。
+- 导航与标题栏的摆放由 `src/renderer/App.tsx` 根据同一次布局读取、平台与侧栏折叠状态统一派生。新增布局分支时把降级条件也留在这里，别散到各子面板。
 
 ## 分栏要求「导航不换轨」
 
 - 分栏下图标轨不再单独占一列（不渲染 `AppRail` 的 rail 形态），导航并入展开的会话侧栏；图片工作台、设计画廊、扩展与插件页只换内容区，侧栏与导航保持原位。这就是分栏存在的理由，改回「整块替换内容区」等于退回经典。
 - 折叠仍沿用侧栏自己的折叠状态，不另存分栏专用开关。
+
+## 左右栏分隔条：锁宽不锁手势
+
+- 左侧项目栏与右侧会话面板共用 `usePanelDrag`。拖窄到最小宽度后锁住显示宽度，指针对应的原始宽度**严格低于最小宽度的一半**才收起；按住回拉到最小宽度才展开。不能从截断后的宽度继续累加，否则会丢掉越界距离，稍一回拉就误展开。窄窗口优先保留聊天区，右栏按实际能容纳的最小宽度判定，不用窗口限制改写会话宽度偏好。
+- 收起只隐藏分隔条，保留监听到松手或失焦，让同一手势能反复收展。右栏收起不卸载会话 dock；切换会话则必须结束旧手势，否则后续移动会写入新会话。
+- 拖动中只给跨阈值的收展做过渡。普通调宽用 `flexBasis` 让目标宽度直接参与布局，不能靠 Motion 的 `duration: 0` 保证同帧跟手。验收时在 Electron 逐帧对比两侧各自的目标宽度与 `getBoundingClientRect().width`：连续调宽、快速回拉都应在目标更新的首帧对齐，松手后不回跳。
+- 直接拖收左栏是用户选择。右栏加宽越过上限时可临时收起左栏让位，只能自动恢复这种临时折叠。图片历史栏只复用上限联动，不参与会话面板的半宽收展。
 
 ## macOS 分栏的会话顶栏仅留白可拖动
 
