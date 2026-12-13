@@ -192,6 +192,8 @@ function pushCatalogNow(): void {
     clearTimeout(timer);
     timer = null;
   }
+  /** 防抖定时器可能晚于 window 消失（测试卸载、页面卸载后 HMR），此时无从下发给 main。 */
+  if (typeof window === 'undefined') return;
   if (!storesHydrated()) return;
   const payload = buildPayload();
   const fingerprint = catalogPushFingerprint(payload);
