@@ -3,10 +3,10 @@ import path from 'node:path';
 import { aggregateUsage } from '@shared/usage/aggregate';
 import { mergeUsageSources } from '@shared/usage/ledger';
 import { type ModelPricing, mergePricingTable, type PricingTable } from '@shared/usage/pricing';
-import type { UsageRangeDays, UsageSummaryResult } from '@shared/usage/types';
+import type { UsageQuery, UsageRangeDays, UsageSummaryResult } from '@shared/usage/types';
 import { app } from 'electron';
 import { getRuntime } from '../oauthProviders';
-import { loadUsageModelPricing, loadUsageProjectAliases } from './aliases';
+import { loadUsageModelPricing, loadUsageProjectAliases, loadUsageSessionTitles } from './aliases';
 import { loadLedger } from './ledgerStore';
 import { loadParsedSession, pruneParseCache, usageCacheDir } from './parseCache';
 import type { ParsedSession } from './parseSession';
@@ -138,8 +138,11 @@ function loadSessionsOnce(): Promise<ParsedSession[]> {
   return sessionsInflight;
 }
 
-export async function getUsageSummary(days: UsageRangeDays): Promise<UsageSummaryResult> {
+export async function getUsageSummary(
+  queryOrDays: UsageRangeDays | UsageQuery
+): Promise<UsageSummaryResult> {
   const now = Date.now();
+  const query: UsageQuery = typeof queryOrDays === 'number' ? { days: queryOrDays } : queryOrDays;
   try {
     const dir = sessionDir();
     const [sessions, ledger, pricing] = await Promise.all([
@@ -148,17 +151,25 @@ export async function getUsageSummary(days: UsageRangeDays): Promise<UsageSummar
       getPricingTable(now),
     ]);
     const aliases = loadUsageProjectAliases();
+    const sessionTitles = loadUsageSessionTitles();
     const { records, activity } = mergeUsageSources(
       sessions.map((session) => applyUsageProjectAliases(session, aliases)),
       ledger.map((session) => applyUsageProjectAliases(session, aliases))
     );
+    const enriched =
+      sessionTitles.size > 0
+        ? records.map((record) => {
+            const mapped = sessionTitles.get(record.sessionId);
+            return mapped ? { ...record, sessionTitle: mapped } : record;
+          })
+        : records;
     return {
       ok: true,
       summary: aggregateUsage(
-        records,
+        enriched,
         activity,
         mergePricingTable(pricing, loadUsageModelPricing()),
-        { days, now }
+        { ...query, now }
       ),
     };
   } catch (error) {

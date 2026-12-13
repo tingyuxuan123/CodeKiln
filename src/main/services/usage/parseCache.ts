@@ -3,7 +3,7 @@ import path from 'node:path';
 import { coerceParsedSession, type ParsedSession, parseSessionJsonl } from './parseSession';
 
 /** parser 输出语义变化时递增，旧缓存整体失效 */
-const CACHE_VERSION = 1;
+const CACHE_VERSION = 2;
 const CACHE_SUFFIX = '.json';
 
 interface CacheEntry {
@@ -76,7 +76,11 @@ export async function loadParsedSession(
     } catch {
       return null;
     }
-    entry = { mtimeMs, size, parsed: parseSessionJsonl(text) };
+    entry = {
+      mtimeMs,
+      size,
+      parsed: parseSessionJsonl(text, { isSubagent: path.basename(file).includes('__cw-') }),
+    };
     await writeDiskEntry(target, entry);
   }
   memory.set(file, entry);

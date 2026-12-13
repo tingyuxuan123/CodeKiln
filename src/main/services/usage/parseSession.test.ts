@@ -272,3 +272,60 @@ describe('parseSessionJsonl — activeMs 与 spans', () => {
     expect(parsed?.userMessages).toBe(2);
   });
 });
+
+describe('parseSessionJsonl — 扩展可观测字段', () => {
+  it('提取 durationMs / thinkingLevel / stopReason / errorMessage / sessionTitle 与 isSubagent', () => {
+    const text = jsonl([
+      sessionHeader(),
+      {
+        type: 'thinking_level_change',
+        id: 'tl1',
+        parentId: null,
+        timestamp: iso(10),
+        thinkingLevel: 'medium',
+      },
+      {
+        type: 'message',
+        id: 'u1',
+        parentId: 'tl1',
+        timestamp: iso(20),
+        message: {
+          role: 'user',
+          content: [{ type: 'text', text: 'Fix chart layout bug\nmore details' }],
+        },
+      },
+      assistantMessage('a1', 'u1', 1500, {
+        durationMs: 3420,
+        ttft: 450,
+        thinkingLevel: 'high',
+        stopReason: 'error',
+        errorMessage: 'Error at /Users/alice/secret/file.ts: rate limit',
+      }),
+      assistantMessage('a2', 'a1', 2500, {
+        duration: 1200,
+        stopReason: 'stop',
+      }),
+    ]);
+
+    const parsed = parseSessionJsonl(text, { isSubagent: true });
+    expect(parsed?.records).toHaveLength(2);
+    expect(parsed?.records[0]).toMatchObject({
+      durationMs: 3420,
+      ttftMs: 450,
+      thinkingLevel: 'high',
+      stopReason: 'error',
+      isSubagent: true,
+      sessionTitle: 'Fix chart layout bug',
+    });
+    expect(parsed?.records[0]?.errorMessage).not.toContain('/Users/alice');
+    expect(parsed?.records[0]?.errorMessage).toContain('rate limit');
+    // 第二条未自带 thinkingLevel 时沿用 thinking_level_change
+    expect(parsed?.records[1]).toMatchObject({
+      durationMs: 1200,
+      thinkingLevel: 'medium',
+      stopReason: 'stop',
+      isSubagent: true,
+      sessionTitle: 'Fix chart layout bug',
+    });
+  });
+});

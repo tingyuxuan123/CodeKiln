@@ -46,4 +46,36 @@ describe('usage:summary 参数校验', () => {
     expect(mocks.getUsageSummary).toHaveBeenCalledWith(7);
     expect(result).toEqual({ ok: true, summary: {} });
   });
+
+  it('合法 UsageQuery 对象收窄并透传给 service，非法字段被忽略或拒绝', async () => {
+    const result = await summaryHandler()(
+      {},
+      {
+        range: 'week',
+        filters: { model: 'claude-opus-5', source: 'subagent', extra: 123 },
+        selectedDay: '2026-10-28',
+        logFilter: 'error',
+        logSearch: 'timeout',
+        logPage: 2,
+        logPageSize: 50,
+      }
+    );
+    expect(mocks.getUsageSummary).toHaveBeenCalledWith({
+      range: 'week',
+      filters: { model: 'claude-opus-5', source: 'subagent' },
+      selectedDay: '2026-10-28',
+      logFilter: 'error',
+      logSearch: 'timeout',
+      logPage: 2,
+      logPageSize: 50,
+    });
+    expect(result).toEqual({ ok: true, summary: {} });
+
+    mocks.getUsageSummary.mockClear();
+    expect(await summaryHandler()({}, { range: 'all-time' })).toEqual({
+      ok: false,
+      error: 'Invalid range',
+    });
+    expect(mocks.getUsageSummary).not.toHaveBeenCalled();
+  });
 });

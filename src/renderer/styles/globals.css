@@ -136,6 +136,25 @@
     --warning-foreground: #ffffff;
     --info: #48525f;
     --info-foreground: #ffffff;
+    /* 用量分析图表调色板（Codex Blue 主轴 + 语义辅色 + 6 档热力图阶梯） */
+    --usage-accent: #3b6ff5;
+    --usage-accent-soft: rgb(59 111 245 / 11%);
+    --usage-accent-fg: #2b5be0;
+    --usage-bar-out: #eb7f34;
+    --usage-bar-in: #10a37f;
+    --usage-bar-cache: #8cb8fc;
+    --usage-series-1: #3b6ff5;
+    --usage-series-2: #10a37f;
+    --usage-series-3: #e8903c;
+    --usage-series-4: #8b6cf2;
+    --usage-series-5: #7bb0fb;
+    --usage-series-6: #cbd5e1;
+    --usage-hm-0: #f1f4f9;
+    --usage-hm-1: #dce7fe;
+    --usage-hm-2: #b6cefd;
+    --usage-hm-3: #87aefb;
+    --usage-hm-4: #5a8af7;
+    --usage-hm-5: #3b6ff5;
     /* modern 几何：卡片/面板/控件统一 6px，胶囊与圆形仍走 rounded-full */
     --radius: 6px;
   }
@@ -178,6 +197,24 @@
     --color-nav: var(--color-shell);
     --color-line: var(--color-border);
     --color-faint: #929296;
+    --usage-accent: #5b8cff;
+    --usage-accent-soft: rgb(91 140 255 / 16%);
+    --usage-accent-fg: #7ea8ff;
+    --usage-bar-out: #f59f56;
+    --usage-bar-in: #2ec597;
+    --usage-bar-cache: #3b66bf;
+    --usage-series-1: #5b8cff;
+    --usage-series-2: #2ec597;
+    --usage-series-3: #f09e54;
+    --usage-series-4: #a78bfa;
+    --usage-series-5: #3a63b8;
+    --usage-series-6: #3f4756;
+    --usage-hm-0: #1f232c;
+    --usage-hm-1: #1d2942;
+    --usage-hm-2: #243b6b;
+    --usage-hm-3: #2f529c;
+    --usage-hm-4: #4472d4;
+    --usage-hm-5: #5b8cff;
   }
 }
 

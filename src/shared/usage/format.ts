@@ -49,3 +49,10 @@ export function formatDelta(
   const sign = pct > 0 ? '+' : '-';
   return `${sign}${Math.abs(pct).toFixed(1)}%`;
 }
+
+/** 百分比格式化：>0 且 <0.1% 时显示 '<0.1%'，否则最多保留一位小数 */
+export function formatShare(pct: number): string {
+  const value = Number.isFinite(pct) ? pct : 0;
+  if (value > 0 && value < 0.1) return '<0.1%';
+  return `${trimOne(value)}%`;
+}

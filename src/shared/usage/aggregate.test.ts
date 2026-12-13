@@ -378,3 +378,129 @@ describe('aggregateUsage — 空输入', () => {
     expect(summary.daily).toHaveLength(30);
   });
 });
+
+describe('aggregateUsage — 扩展范围、筛选、分布与日志明细', () => {
+  it('支持 today / 24h 小时级桶、week / month 范围与多维筛选', () => {
+    const records = [
+      record({
+        ts: dayStart(0) + 9 * 3600_000,
+        id: 'r1',
+        model: 'claude-opus-5',
+        project: 'alpha',
+        sessionId: 's1',
+        input: 100,
+        output: 200,
+        cacheRead: 700,
+        reasoning: 80,
+        thinkingLevel: 'high',
+        durationMs: 2000,
+      }),
+      record({
+        ts: dayStart(0) + 10 * 3600_000,
+        id: 'r2',
+        model: 'gemini-3.8-flash',
+        project: 'beta',
+        sessionId: 's2',
+        input: 50,
+        output: 100,
+        cacheRead: 0,
+        thinkingLevel: 'low',
+        durationMs: 20_000,
+        isSubagent: true,
+        stopReason: 'error',
+        errorMessage: 'rate limit',
+      }),
+    ];
+
+    const hourly = aggregateUsage(records, [], PRICING, { range: 'today', now: NOW });
+    expect(hourly.range).toBe('today');
+    expect(hourly.isHourly).toBe(true);
+    expect(hourly.hourly).toHaveLength(24);
+    expect(hourly.hourly[9]?.calls).toBe(1);
+    expect(hourly.hourly[10]?.calls).toBe(1);
+    expect(hourly.filterOptions.models).toEqual(['claude-opus-5', 'gemini-3.8-flash']);
+    expect(hourly.filterOptions.projects).toEqual(['alpha', 'beta']);
+    expect(hourly.filterOptions.hasSubagent).toBe(true);
+
+    const filtered = aggregateUsage(records, [], PRICING, {
+      range: '7d',
+      now: NOW,
+      filters: { model: 'claude-opus-5', source: 'main' },
+    });
+    expect(filtered.totals.messages).toBe(1);
+    expect(filtered.kpis.reasoning).toBe(80);
+    expect(filtered.kpis.cacheHitRate).toBeCloseTo(87.5);
+    expect(filtered.kpis.avgTps).toBeCloseTo(100);
+    // 筛选状态下 filterOptions 仍保留全量可选值以便切换
+    expect(filtered.filterOptions.models).toEqual(['claude-opus-5', 'gemini-3.8-flash']);
+  });
+
+  it('产出 26 周日历活跃、4 组环形分布与分页日志（含异常/慢请求/搜索/单日钻取）', () => {
+    const records = [
+      record({
+        ts: dayStart(0) + 10_000,
+        id: 'ok-1',
+        model: 'claude-opus-5',
+        project: 'alpha',
+        sessionId: 's1',
+        sessionTitle: 'Fix chart rendering',
+        input: 100,
+        output: 200,
+        cacheRead: 700,
+        reasoning: 50,
+        thinkingLevel: 'high',
+        durationMs: 2_000,
+      }),
+      record({
+        ts: dayStart(1) + 10_000,
+        id: 'slow-err',
+        model: 'gpt-6',
+        project: 'beta',
+        sessionId: 's2',
+        sessionTitle: 'Run build',
+        input: 200,
+        output: 50,
+        cacheRead: 0,
+        thinkingLevel: 'low',
+        durationMs: 18_000,
+        stopReason: 'error',
+        errorMessage: '429 Too Many Requests',
+        isSubagent: true,
+      }),
+    ];
+
+    const summary = aggregateUsage(records, [], PRICING, {
+      range: '7d',
+      now: NOW,
+      logFilter: 'all',
+      logPage: 1,
+      logPageSize: 10,
+    });
+
+    expect(summary.calendar.days).toHaveLength(182);
+    expect(summary.calendar.activeDays).toBe(2);
+    expect(summary.calendar.currentStreak).toBe(2);
+    expect(summary.distributions.model.map((d) => d.key)).toEqual(['claude-opus-5', 'gpt-6']);
+    expect(summary.distributions.effort.map((d) => d.key)).toEqual(['high', 'low']);
+    expect(summary.distributions.tokenType.length).toBeGreaterThan(0);
+    expect(summary.distributions.source.map((d) => d.key)).toEqual(['main', 'subagent']);
+    expect(summary.logs.totalAll).toBe(2);
+    expect(summary.logs.errorCount).toBe(1);
+    expect(summary.logs.slowCount).toBe(1);
+    expect(summary.logs.items[0]?.id).toBe('ok-1');
+
+    const errOnly = aggregateUsage(records, [], PRICING, {
+      range: '7d',
+      now: NOW,
+      logFilter: 'error',
+    });
+    expect(errOnly.logs.items.map((x) => x.id)).toEqual(['slow-err']);
+
+    const searched = aggregateUsage(records, [], PRICING, {
+      range: '7d',
+      now: NOW,
+      logSearch: 'chart rendering',
+    });
+    expect(searched.logs.items.map((x) => x.id)).toEqual(['ok-1']);
+  });
+});

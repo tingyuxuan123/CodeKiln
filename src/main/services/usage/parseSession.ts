@@ -6,6 +6,7 @@ export interface ParsedSession {
   project: string;
   /** session 头 cwd，用量按项目归并时用来识别 worktree */
   cwd?: string;
+  sessionTitle?: string;
   records: UsageRecord[];
   /** 每轮 [user ts, 该轮最后一条 assistant/toolResult ts]，单轮上限 6h */
   spans: ActivitySpan[];
@@ -14,7 +15,12 @@ export interface ParsedSession {
   userMessages: number;
 }
 
+export interface ParseSessionOptions {
+  isSubagent?: boolean;
+}
+
 const TURN_CAP_MS = 6 * 60 * 60 * 1000;
+const UUID_LINE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function num(value: unknown): number {
   return typeof value === 'number' && Number.isFinite(value) ? value : 0;
@@ -28,6 +34,44 @@ function basename(cwd: unknown): string {
   if (typeof cwd !== 'string') return '';
   const parts = cwd.split(/[\\/]/).filter(Boolean);
   return parts[parts.length - 1] ?? '';
+}
+
+function sanitizeErrorMsg(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  const s = raw.trim();
+  if (!s) return '';
+  return s
+    .replace(/file:\/\/[^\s"'`<>)]+/gi, '<path>')
+    .replace(/(?:[A-Za-z]:\\|\/(?:Users|home|var|tmp|private|opt|etc)\/)[^\s"'`<>),;:]+/g, '<path>')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 160);
+}
+
+function extractUserLine(content: unknown): string {
+  let raw = '';
+  if (typeof content === 'string') {
+    raw = content;
+  } else if (Array.isArray(content)) {
+    for (const part of content) {
+      if (part && typeof part === 'object' && (part as { type?: unknown }).type === 'text') {
+        const text = (part as { text?: unknown }).text;
+        if (typeof text === 'string' && text.trim()) {
+          raw = text;
+          break;
+        }
+      }
+    }
+  }
+  const line = raw.split(/\r?\n/, 1)[0]?.trim() ?? '';
+  if (
+    !line ||
+    UUID_LINE.test(line) ||
+    /^(?:<identity\b|<context_summary\b|<system[_-]|file:\/\/)/i.test(line)
+  ) {
+    return '';
+  }
+  return [...line].slice(0, 80).join('');
 }
 
 function entryTs(entry: Record<string, unknown>, message: Record<string, unknown>): number | null {
@@ -50,6 +94,9 @@ export function coerceParsedSession(raw: unknown): ParsedSession | null {
     sessionId: value.sessionId,
     project: typeof value.project === 'string' ? value.project : '',
     ...(typeof value.cwd === 'string' && value.cwd ? { cwd: value.cwd } : {}),
+    ...(typeof value.sessionTitle === 'string' && value.sessionTitle
+      ? { sessionTitle: value.sessionTitle }
+      : {}),
     records: value.records,
     spans: Array.isArray(value.spans) ? value.spans : [],
     activeMs: typeof value.activeMs === 'number' ? value.activeMs : 0,
@@ -58,16 +105,22 @@ export function coerceParsedSession(raw: unknown): ParsedSession | null {
 }
 
 /** pi session v3 jsonl → 用量记录。坏行跳过；无 session 头返回 null。输出语义变化须递增 parseCache 的 CACHE_VERSION。 */
-export function parseSessionJsonl(text: string): ParsedSession | null {
+export function parseSessionJsonl(
+  text: string,
+  options: ParseSessionOptions = {}
+): ParsedSession | null {
   let sessionId: string | null = null;
   let project = '';
   let cwd = '';
+  let sessionTitle = '';
+  let currentThinkingLevel = '';
   const records = new Map<string, UsageRecord>();
   let userMessages = 0;
   const spans: ActivitySpan[] = [];
   let turnStart: number | null = null;
   let turnEnd: number | null = null;
   let anonymous = 0;
+  const isSubagent = Boolean(options.isSubagent);
 
   const closeTurn = () => {
     if (turnStart !== null && turnEnd !== null && turnEnd > turnStart) {
@@ -96,12 +149,22 @@ export function parseSessionJsonl(text: string): ParsedSession | null {
       }
       continue;
     }
+    if (e.type === 'thinking_level_change') {
+      if (typeof e.thinkingLevel === 'string' && e.thinkingLevel) {
+        currentThinkingLevel = e.thinkingLevel;
+      }
+      continue;
+    }
     if (e.type !== 'message' || !e.message || typeof e.message !== 'object') continue;
     const message = e.message as Record<string, unknown>;
     const ts = entryTs(e, message);
 
     if (message.role === 'user') {
       userMessages += 1;
+      if (!sessionTitle) {
+        const title = extractUserLine(message.content);
+        if (title) sessionTitle = title;
+      }
       closeTurn();
       turnStart = ts;
       continue;
@@ -114,6 +177,17 @@ export function parseSessionJsonl(text: string): ParsedSession | null {
     if (!usage || typeof usage !== 'object' || ts === null) continue;
     const u = usage as Record<string, unknown>;
     const key = typeof e.id === 'string' ? e.id : `#${anonymous++}`;
+
+    const durationMs = num(message.durationMs) || num(message.duration);
+    const ttftMs = num(message.ttft);
+    const thinkingLevel =
+      typeof message.thinkingLevel === 'string' && message.thinkingLevel
+        ? message.thinkingLevel
+        : currentThinkingLevel;
+    const stopReason =
+      typeof message.stopReason === 'string' && message.stopReason ? message.stopReason : '';
+    const errorMessage = sanitizeErrorMsg(message.errorMessage);
+
     records.set(key, {
       id: key,
       ts,
@@ -126,6 +200,13 @@ export function parseSessionJsonl(text: string): ParsedSession | null {
       cacheRead: num(u.cacheRead),
       cacheWrite: num(u.cacheWrite),
       reasoning: num(u.reasoning),
+      ...(thinkingLevel ? { thinkingLevel } : {}),
+      ...(durationMs > 0 ? { durationMs } : {}),
+      ...(ttftMs > 0 ? { ttftMs } : {}),
+      ...(stopReason ? { stopReason } : {}),
+      ...(errorMessage ? { errorMessage } : {}),
+      ...(isSubagent ? { isSubagent: true } : {}),
+      ...(sessionTitle ? { sessionTitle } : {}),
     });
   }
   closeTurn();
@@ -135,12 +216,14 @@ export function parseSessionJsonl(text: string): ParsedSession | null {
   for (const r of records.values()) {
     r.sessionId = sessionId;
     r.project = project;
+    if (sessionTitle && !r.sessionTitle) r.sessionTitle = sessionTitle;
   }
   const activeMs = spans.reduce((sum, span) => sum + (span.end - span.start), 0);
   return {
     sessionId,
     project,
     ...(cwd ? { cwd } : {}),
+    ...(sessionTitle ? { sessionTitle } : {}),
     records: [...records.values()],
     spans,
     activeMs,

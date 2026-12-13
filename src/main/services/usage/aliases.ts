@@ -46,3 +46,26 @@ export function loadUsageProjectAliases(): UsageProjectAliases {
 export function loadUsageModelPricing(): PricingTable {
   return parseUsageModelPricing(settingsState(readSettings())?.usageModelPricing);
 }
+
+/** 从 settings.json 的 enso-conversations 提取会话标题，按 sessionId 与 sessionFile basename 索引 */
+export function loadUsageSessionTitles(): Map<string, string> {
+  const titles = new Map<string, string>();
+  const settings = readSettings();
+  const store = settings?.['enso-conversations'];
+  if (!store || typeof store !== 'object') return titles;
+  const state = (store as Record<string, unknown>).state;
+  if (!state || typeof state !== 'object') return titles;
+  const conversations = (state as Record<string, unknown>).conversations;
+  if (!conversations || typeof conversations !== 'object') return titles;
+  for (const [id, raw] of Object.entries(conversations as Record<string, unknown>)) {
+    if (!raw || typeof raw !== 'object') continue;
+    const conv = raw as Record<string, unknown>;
+    const title = typeof conv.title === 'string' ? conv.title.trim() : '';
+    if (!title) continue;
+    titles.set(id, title);
+    if (typeof conv.sessionFile === 'string' && conv.sessionFile) {
+      titles.set(path.basename(conv.sessionFile, '.jsonl'), title);
+    }
+  }
+  return titles;
+}

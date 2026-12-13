@@ -267,7 +267,7 @@ import type {
   WorkspaceBranchSwitchResult,
   WorktreeStatus,
 } from '@shared/types/worktree';
-import type { UsageRangeDays, UsageSummaryResult } from '@shared/usage/types';
+import type { UsageQuery, UsageRangeDays, UsageSummaryResult } from '@shared/usage/types';
 import type { TitleBarAppearance } from '@shared/windowControls';
 import type {
   WorkspaceSearchQueryRequest,
@@ -401,8 +401,8 @@ const electronAPI = {
   },
 
   usage: {
-    summary: (days: UsageRangeDays): Promise<UsageSummaryResult> =>
-      ipcRenderer.invoke(IPC_CHANNELS.USAGE_SUMMARY, days),
+    summary: (query: UsageRangeDays | UsageQuery): Promise<UsageSummaryResult> =>
+      ipcRenderer.invoke(IPC_CHANNELS.USAGE_SUMMARY, query),
   },
 
   resources: {
