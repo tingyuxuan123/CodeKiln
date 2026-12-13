@@ -45,8 +45,12 @@ describe('shared selection controls', () => {
       [checkbox, 'checkbox'],
       [radio, 'radio'],
     ] as const) {
+      // 选中底色画在各自控件上：复选框在根节点，单选框在指示器上；勾/点用品牌前景色。
       const indicator = doc.querySelector(`[data-slot="${slot}-indicator"]`);
-      expect(indicator?.classList.contains('data-checked:bg-brand'), slot).toBe(true);
+      const surface =
+        doc.querySelector(`[data-slot="${slot}"].data-checked\\:bg-brand`) ??
+        doc.querySelector(`[data-slot="${slot}-indicator"].data-checked\\:bg-brand`);
+      expect(surface, slot).not.toBeNull();
       expect(indicator?.className, slot).toContain('brand-foreground');
     }
   });
