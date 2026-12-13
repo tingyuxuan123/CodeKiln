@@ -469,23 +469,32 @@ export class BrowserHost {
   /** 模态浮层开着：不等 rAF 上报矩形，直接不抬升任何 guest */
   private overlayActive = false;
   private pillView?: WebContentsView;
-  private readonly pill = new BrowserControlPill(({ tabId, conversationId, manual }) => {
-    const current = this.tabs.get(tabId);
-    if (
-      !current ||
-      current.ownerSessionId !== conversationId ||
-      this.shown?.sessionId !== conversationId ||
-      !this.isTabLiveVisible(current) ||
-      !this.pillView ||
-      this.overlayActive ||
-      (this.handoffs.get(tabId) === 'manual') !== manual
-    )
-      return;
-    this.setManual(tabId, conversationId, !manual);
-  },(tabId)=>{
-    const tab=this.tabs.get(tabId);
-    if(tab && this.isTabLiveVisible(tab) && this.pillView?.webContents.isFocused() && this.hostWindow()?.isFocused())tab.view.webContents.focus();
-  });
+  private readonly pill = new BrowserControlPill(
+    ({ tabId, conversationId, manual }) => {
+      const current = this.tabs.get(tabId);
+      if (
+        !current ||
+        current.ownerSessionId !== conversationId ||
+        this.shown?.sessionId !== conversationId ||
+        !this.isTabLiveVisible(current) ||
+        !this.pillView ||
+        this.overlayActive ||
+        (this.handoffs.get(tabId) === 'manual') !== manual
+      )
+        return;
+      this.setManual(tabId, conversationId, !manual);
+    },
+    (tabId) => {
+      const tab = this.tabs.get(tabId);
+      if (
+        tab &&
+        this.isTabLiveVisible(tab) &&
+        this.pillView?.webContents.isFocused() &&
+        this.hostWindow()?.isFocused()
+      )
+        tab.view.webContents.focus();
+    }
+  );
   private shown: {
     tabId: string;
     sessionId: string;

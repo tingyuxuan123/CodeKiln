@@ -68,24 +68,27 @@ describe('browser control pill', () => {
     pill.dispose();
     expect(view.webContents.close).toHaveBeenCalledOnce();
   });
-  it('does not hand control back with space after dragging, or after switching tabs during a focus check',async()=>{
-    const toggle=vi.fn();
-    const pill=new BrowserControlPill(toggle);
-    const view=pill.show(page,{...model,phase:'manual'})!;
-    await vi.waitFor(()=>expect(view.setVisible).toHaveBeenCalledWith(true));
-    const wc=view.webContents;
-    const space=()=>wc.emit('before-input-event',{preventDefault:vi.fn()},{type:'keyDown',key:' '});
+  it('does not hand control back with space after dragging, or after switching tabs during a focus check', async () => {
+    const toggle = vi.fn();
+    const pill = new BrowserControlPill(toggle);
+    const view = pill.show(page, { ...model, phase: 'manual' })!;
+    await vi.waitFor(() => expect(view.setVisible).toHaveBeenCalledWith(true));
+    const wc = view.webContents;
+    const space = () =>
+      wc.emit('before-input-event', { preventDefault: vi.fn() }, { type: 'keyDown', key: ' ' });
     vi.mocked(wc.executeJavaScript).mockResolvedValueOnce(false);
     space();
     await Promise.resolve();
     expect(toggle).not.toHaveBeenCalled();
     vi.mocked(wc.executeJavaScript).mockResolvedValueOnce(true);
     space();
-    await vi.waitFor(()=>expect(toggle).toHaveBeenCalledExactlyOnceWith({...target,manual:true}));
-    const focus=Promise.withResolvers<boolean>();
+    await vi.waitFor(() =>
+      expect(toggle).toHaveBeenCalledExactlyOnceWith({ ...target, manual: true })
+    );
+    const focus = Promise.withResolvers<boolean>();
     vi.mocked(wc.executeJavaScript).mockReturnValueOnce(focus.promise);
     space();
-    pill.show(page,{...model,phase:'manual',tabId:'different'});
+    pill.show(page, { ...model, phase: 'manual', tabId: 'different' });
     focus.resolve(true);
     await Promise.resolve();
     expect(toggle).toHaveBeenCalledOnce();

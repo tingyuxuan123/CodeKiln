@@ -75,7 +75,7 @@ export class BrowserControlPill {
       conversationId: string;
       manual: boolean;
     }) => void,
-    private readonly returnFocus?: (tabId:string)=>void
+    private readonly returnFocus?: (tabId: string) => void
   ) {}
 
   private create() {
@@ -101,11 +101,16 @@ export class BrowserControlPill {
         return;
       if (key.key === 'Enter' || key.key === ' ') {
         event.preventDefault();
-        const target=this.model;
-        void wc.executeJavaScript('document.hasFocus() && document.activeElement === document.querySelector("button")')
-          .then((focused:unknown)=>{
-            if(focused===true && this.model===target && this.view===view && !this.press)this.activate();
-          }).catch(()=>{});
+        const target = this.model;
+        void wc
+          .executeJavaScript(
+            'document.hasFocus() && document.activeElement === document.querySelector("button")'
+          )
+          .then((focused: unknown) => {
+            if (focused === true && this.model === target && this.view === view && !this.press)
+              this.activate();
+          })
+          .catch(() => {});
       }
     });
     wc.on('blur', () => {
@@ -242,7 +247,7 @@ export class BrowserControlPill {
       const dragged = this.press && !this.press.button;
       this.press = undefined;
       if (activate) this.activate();
-      if(dragged)this.returnFocus?.(model.tabId);
+      if (dragged) this.returnFocus?.(model.tabId);
     }
   }
 
