@@ -1,35 +1,26 @@
-version: 0.3.31
+version: 0.3.32
 files:
-  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.31/CodeKiln-0.3.31-arm64-mac.zip
-    sha512: bxbl40KTQ8JWdt4+gTF3ROIFYwRUvNU/X5VPDpmD8ezdHygBZ9+7QndUojF9uo6j02j+cJ9Arlm/t4tLx/nAxA==
-    size: 188842396
-  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.31/CodeKiln-0.3.31-arm64.dmg
-    sha512: GoKWX8f3FQCj/JusSNoLWIuql4vqd+tbUN9mSPSR7VaoR4sl60hyoCpeBfVx/twdrnR7e01C/RjJaOwrebIx/g==
-    size: 183114583
-path: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.31/CodeKiln-0.3.31-arm64-mac.zip
-sha512: bxbl40KTQ8JWdt4+gTF3ROIFYwRUvNU/X5VPDpmD8ezdHygBZ9+7QndUojF9uo6j02j+cJ9Arlm/t4tLx/nAxA==
-releaseDate: 2026-12-12T08:16:16.842Z
-releaseName: CodeKiln 0.3.31 — 个人测试
-releaseNotes: >
-  # CodeKiln 0.3.31
+  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.32/CodeKiln-0.3.32-arm64-mac.zip
+    sha512: Lx6Im0vd0xd4UGXe12q9Rq7ThUpXmpUFSWMeXfB432k5Udnpo8hLn1m8iSTt3FqvM9zIHvxqSoJsDRGVxBWryw==
+    size: 188870864
+  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.32/CodeKiln-0.3.32-arm64.dmg
+    sha512: surd8cxEiK6UFCl+neLbLqMlmP1hAvJXU/0QzB+72MkOp9rHNcBhJ0plL1F5C/DydMKaidi0/dnwPNIODqoKsQ==
+    size: 183167931
+path: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.32/CodeKiln-0.3.32-arm64-mac.zip
+sha512: Lx6Im0vd0xd4UGXe12q9Rq7ThUpXmpUFSWMeXfB432k5Udnpo8hLn1m8iSTt3FqvM9zIHvxqSoJsDRGVxBWryw==
+releaseDate: 2026-12-13T04:39:26.984Z
+releaseName: CodeKiln 0.3.32 — 个人测试
+releaseNotes: |
+  # CodeKiln 0.3.32
 
-
-  - 聊天底部状态栏重构：左侧固定定位当前工作区，右侧固定显示本次会话的 token、缓存和上下文用量；原先齿轮里的状态栏预设、段位开关与拖拽排序已移除。
-
-  - 模型思考或输出时，运行状态行会显示本轮输出 token 和平均速度；窗口变窄时这些指标自动收起，不挤压提示文案。
-
-  - 上下文用量圆环加粗并提高常态可见度，用量为 0 时不再出现圆头残点。
-
-  - 设置窗口重排分类与搜索：图片设置拆成「连接 / 模型 /
-  输出」三个子页，新增独立的「电脑」分页承载电脑使用与应用授权；旧内置工具入口仍能跳转到对应新分页。
-
-  - 外观设置新增工作区布局预览，直接显示所选布局的侧栏、面板和底部状态位；强调色也纳入设置搜索。
-
-  - 新增仅开发模式生效的启动器看护：开发服务器退出后自动结束遗留 Electron 进程，打包版行为不变。
-
+  - 协作策略改为三档并可配置：仅主会话、智能协作（默认）、深度协作。可分别设置是否优先使用能力互补的模型、重要改动是否请另一位代理独立审查、后续任务是否复用原协作者、是否允许协作者直接交流。
+  - 派发额度可在设置中调整：最大并行代理数、每位代理最多追加次数、每条消息的派发总次数；每条新消息重置额度，给运行中的代理补充说明不计次数，这些数字不等于费用上限。
+  - 派发模型可标注专长（调研、长文阅读、推理、实现、设计、测试、审查、快、低成本），派发时显示选型依据；专长随配置同步跨设备校验，协作策略仍按本机保存，不参与同步。
+  - 浏览器操作可视化：AI 正在操作标签页时显示控制条，可查看地址、导航工具和逐条操作进度；点击接管后 AI 立即停止，交还前必须先重新读取页面。
+  - 子代理标签页支持补充指令、拖动调整位置、接管与交还 AI；一次性任务的标签页仍为只读。
+  - 工作台左右栏支持跟手调宽，拖到半宽自动收起，按住边缘可回拉展开。
+  - 设计画布缺帧恢复改用成功的验收截图，并及时释放兜底名额。
 
   ---
 
-
-  个人测试通道 0.3.31：仅供信任 EnsoCode Local Signing 证书的 Mac arm64
-  使用。不是正式发布（latest），未公证。安装与重启由用户操作。
+  个人测试通道 0.3.32：仅供信任 EnsoCode Local Signing 证书的 Mac arm64 使用。不是正式发布（latest），未公证。安装与重启由用户操作。
