@@ -1,5 +1,5 @@
 import type { Transition } from 'framer-motion';
-import { easeOutLayout, springStandard } from '@/lib/motion';
+import { easeOutLayout } from '@/lib/motion';
 
 export function shouldSkipSidePanelWidthAnim(input: {
   resizing: boolean;
@@ -14,12 +14,13 @@ export function shouldSkipSidePanelWidthAnim(input: {
   );
 }
 
-/** width 不 clamp：收到 0 时欠阻尼 spring 冲成负值会被丢弃，停在末段再瞬间归零，故收起固定用 tween */
+/** 两侧收展共用无过冲补间；拖动过阈值时略快，正常调宽立切。 */
 export function sidePanelWidthTransition(input: {
   skip: boolean;
-  cover: boolean;
-  targetW: number;
+  cover?: boolean;
+  snap?: boolean;
 }): Transition {
   if (input.skip) return { duration: 0 };
-  return input.cover || input.targetW === 0 ? easeOutLayout : springStandard;
+  if (input.cover) return easeOutLayout;
+  return { type: 'tween', duration: input.snap ? 0.22 : 0.26, ease: [0.32, 0.72, 0, 1] };
 }

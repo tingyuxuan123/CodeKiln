@@ -15,6 +15,7 @@ import { BackgroundLayer } from '@/components/app/BackgroundLayer';
 import { SidebarToggleIcon } from '@/components/app/NavIcons';
 import { TitleBar } from '@/components/app/TitleBar';
 import { UpdateRailItem } from '@/components/app/UpdateRailItem';
+import { usePanelDrag } from '@/components/app/usePanelDrag';
 import { requestOpenChatFind } from '@/components/chat/ChatFindBar';
 import { ChatView } from '@/components/chat/ChatView';
 import { composerDrafts } from '@/components/chat/composerDraft';
@@ -96,6 +97,7 @@ import {
   CHAT_MIN_WIDTH,
   resolveSidePanelWidth,
   SIDE_PANEL_HANDLE_WIDTH,
+  SIDE_PANEL_MIN_WIDTH,
   sidePanelDragSidebar,
 } from '@/stores/sidePanel/width';
 
@@ -237,61 +239,78 @@ export default function App() {
     setCloseRequestId(null);
     window.electronAPI.app.respondCloseRequest(requestId, { action });
   };
-  // 右侧面板:手柄在面板左缘,向左拖加宽;拖拽中暂停宽度 spring 动画防抖动
-  const [sideResizing, setSideResizing] = useState(false);
+  const sidebarDrag = usePanelDrag();
+  const { motion: sideDrag, move: moveSide, onResizingChange: setSideResizing } = usePanelDrag();
   const workspaceRef = useRef<HTMLDivElement>(null);
   const projectSidebarRef = useRef<HTMLDivElement>(null);
   const sidebarWidthRef = useRef(width);
-  sidebarWidthRef.current = width;
   /** 面板已到上限后继续往左拖的累计距离；一次拖拽结束清零 */
   const sideOverflowRef = useRef(0);
-  const handleSideResize = useCallback((deltaX: number) => {
-    const workspace = workspaceRef.current;
-    if (!workspace) return;
-    const side = useSidePanelStore.getState();
-    const studio = useImageStudioStore.getState();
-    const id = useSessionsStore.getState().activeId;
-    const preferred = studio.open
-      ? studio.historyWidth
-      : ((id ? side.uiByConversation[id]?.width : undefined) ?? side.lastWidth);
-    const nudgeWidth = studio.open ? studio.nudgeHistoryWidth : side.nudgeWidth;
-    const sidebar = useSidebarStore.getState();
-    // 项目栏收起 / 展开带宽度动画：按动画结束后的工作区宽度算，拖动不被半途的宽度截住
-    const aside =
-      projectSidebarRef.current ??
-      document.querySelector<HTMLElement>('[data-slot="image-studio-sidebar"]');
-    const settle = (collapsed: boolean) =>
-      workspace.clientWidth +
-      (aside?.getBoundingClientRect().width ?? 0) -
-      (collapsed ? 0 : sidebarWidthRef.current);
-    const workspaceWidth = settle(sidebar.collapsed);
-    const drag = sidePanelDragSidebar({
-      visible: resolveSidePanelWidth(preferred, workspaceWidth),
-      delta: -deltaX,
-      workspaceWidth,
-      overflow: sideOverflowRef.current,
-      sidebar: sidebarDragState(sidebar),
-      sidebarWidth: sidebarWidthRef.current,
-    });
-    sideOverflowRef.current = drag.overflow;
-    if (drag.action === 'collapse') {
-      sidebar.autoCollapse();
-      // 手柄补到鼠标位置：旧上限 + 越界总距离
-      const grown = settle(true);
-      const target = resolveSidePanelWidth(
-        workspaceWidth - CHAT_MIN_WIDTH - SIDE_PANEL_HANDLE_WIDTH + (drag.catchUp ?? 0),
-        grown
-      );
-      nudgeWidth(target - resolveSidePanelWidth(preferred, grown), grown);
-      return;
-    }
-    if (drag.action === 'restore') sidebar.autoRestore();
-    nudgeWidth(-deltaX, workspaceWidth);
-  }, []);
-  const handleSideResizing = useCallback((resizing: boolean) => {
-    sideOverflowRef.current = 0;
-    setSideResizing(resizing);
-  }, []);
+  const handleSideResize = useCallback(
+    (deltaX: number) => {
+      const workspace = workspaceRef.current;
+      if (!workspace) return;
+      const side = useSidePanelStore.getState();
+      const studio = useImageStudioStore.getState();
+      const id = useSessionsStore.getState().activeId;
+      const preferred = studio.open
+        ? studio.historyWidth
+        : ((id ? side.uiByConversation[id]?.width : undefined) ?? side.lastWidth);
+      const nudgeWidth = studio.open ? studio.nudgeHistoryWidth : side.nudgeWidth;
+      const sidebar = useSidebarStore.getState();
+      // 项目栏收起 / 展开带宽度动画：按动画结束后的工作区宽度算，拖动不被半途的宽度截住
+      const aside =
+        projectSidebarRef.current ??
+        document.querySelector<HTMLElement>('[data-slot="image-studio-sidebar"]');
+      const settle = (collapsed: boolean) =>
+        workspace.clientWidth +
+        (aside?.getBoundingClientRect().width ?? 0) -
+        (collapsed ? 0 : sidebarWidthRef.current);
+      const workspaceWidth = settle(sidebar.collapsed);
+      const visible = resolveSidePanelWidth(preferred, workspaceWidth);
+      // 图片历史栏只复用原来的上限联动，不参与会话面板的拖拽收展。
+      const step = studio.open
+        ? { delta: -deltaX, toggle: false }
+        : moveSide(
+            visible,
+            Math.min(visible, SIDE_PANEL_MIN_WIDTH),
+            -deltaX,
+            Boolean(id && side.uiByConversation[id]?.open)
+          );
+      if (step.toggle) side.toggleOpen();
+      if (step.delta === 0) return;
+      const drag = sidePanelDragSidebar({
+        visible,
+        delta: step.delta,
+        workspaceWidth,
+        overflow: sideOverflowRef.current,
+        sidebar: sidebarDragState(sidebar),
+        sidebarWidth: sidebarWidthRef.current,
+      });
+      sideOverflowRef.current = drag.overflow;
+      if (drag.action === 'collapse') {
+        sidebar.autoCollapse();
+        // 手柄补到鼠标位置：旧上限 + 越界总距离
+        const grown = settle(true);
+        const target = resolveSidePanelWidth(
+          workspaceWidth - CHAT_MIN_WIDTH - SIDE_PANEL_HANDLE_WIDTH + (drag.catchUp ?? 0),
+          grown
+        );
+        nudgeWidth(target - resolveSidePanelWidth(preferred, grown), grown);
+        return;
+      }
+      if (drag.action === 'restore') sidebar.autoRestore();
+      nudgeWidth(step.delta, workspaceWidth);
+    },
+    [moveSide]
+  );
+  const handleSideResizing = useCallback(
+    (resizing: boolean) => {
+      sideOverflowRef.current = 0;
+      setSideResizing(resizing);
+    },
+    [setSideResizing]
+  );
 
   useEffect(() => {
     localStorage.setItem(WIDTH_KEY, String(width));
@@ -389,8 +408,17 @@ export default function App() {
   );
 
   const handleResize = useCallback((deltaX: number) => {
-    setWidth((w) => Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, w + deltaX)));
+    const next = Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, sidebarWidthRef.current + deltaX));
+    sidebarWidthRef.current = next;
+    setWidth(next);
   }, []);
+
+  const handleSidebarResize = (deltaX: number) => {
+    const sidebar = useSidebarStore.getState();
+    const step = sidebarDrag.move(sidebarWidthRef.current, MIN_WIDTH, deltaX, !sidebar.collapsed);
+    if (step.delta !== 0) handleResize(step.delta);
+    if (step.toggle) sidebar.toggle();
+  };
 
   // 全局快捷键(可在设置中改绑):折叠侧栏 / 打开设置 / 新对话 / coworker 标签切换
   const keybindings = useSettingsStore((s) => s.keybindings);
@@ -649,11 +677,7 @@ export default function App() {
       data-workspace-layout={splitWorkspace ? 'panes' : 'classic'}
       data-workbench-inline-title={inlineTitleBar ? '' : undefined}
       className="relative isolate flex h-screen flex-col text-foreground"
-      style={
-        sidebarTitleBar
-          ? ({ '--workspace-sidebar-width': `${width}px` } as CSSProperties)
-          : undefined
-      }
+      style={{ '--workspace-sidebar-width': `${width}px` } as CSSProperties}
     >
       <PluginThemeHost />
       <PluginUiHost />
@@ -708,7 +732,7 @@ export default function App() {
                 ref={projectSidebarRef}
                 className={cn(
                   'flex min-h-0 shrink-0',
-                  sidebarTitleBar && 'pt-(--workbench-title-bottom)'
+                  macSplitWorkspace && 'pt-(--workbench-title-bottom)'
                 )}
                 onClickCapture={(event) => {
                   if (isDesignSessionSelection(event.target)) closeWorkspacePage();
@@ -717,6 +741,7 @@ export default function App() {
                 <Sidebar
                   width={collapsed ? undefined : width}
                   collapsed={collapsed}
+                  drag={sidebarDrag.motion ?? (sideDrag && 'snap')}
                   view={sidebarView}
                   onViewChange={(view) => {
                     closeWorkspacePage();
@@ -730,14 +755,19 @@ export default function App() {
                   }}
                   onOpenChat={closeWorkspacePage}
                   onOpenSearch={splitWorkspace ? undefined : openWorkspaceSearch}
-                  workspaceLinks={integratedNavigation ? appRail : undefined}
+                  workspaceLinks={splitWorkspace ? appRail : undefined}
                   navigationFooter={
                     integratedNavigation ? <AppRail placement="sidebar-footer" /> : undefined
                   }
                 />
               </div>
-              {!collapsed && (
-                <ResizeHandle onResize={handleResize} className="ml-[3px] -mr-[3px]" />
+              {/* 收起后隐藏但保留本次手势，直到松手或失焦。 */}
+              {(!collapsed || sidebarDrag.motion) && (
+                <ResizeHandle
+                  onResize={handleSidebarResize}
+                  onResizingChange={sidebarDrag.onResizingChange}
+                  className={collapsed ? 'hidden' : 'ml-[3px] -mr-[3px]'}
+                />
               )}
             </>
           )}
@@ -798,16 +828,20 @@ export default function App() {
                       onBack={closeWorkspacePage}
                     />
                   )}
-                  {sideOpen && !sideFullscreen && !extensionsActive && !pluginActive && (
-                    <ResizeHandle
-                      onResize={handleSideResize}
-                      onResizingChange={handleSideResizing}
-                      className="w-[var(--workbench-card-gap)]"
-                    />
-                  )}
+                  {(sideOpen || sideDrag) &&
+                    !sideFullscreen &&
+                    !extensionsActive &&
+                    !pluginActive && (
+                      <ResizeHandle
+                        key={activeConversationId}
+                        onResize={handleSideResize}
+                        onResizingChange={handleSideResizing}
+                        className={sideOpen ? 'w-[var(--workbench-card-gap)]' : 'hidden'}
+                      />
+                    )}
                   <SidePanel
                     width={sideWidth}
-                    resizing={sideResizing}
+                    drag={sideDrag}
                     workspaceHidden={extensionsActive || pluginActive}
                   />
                 </>

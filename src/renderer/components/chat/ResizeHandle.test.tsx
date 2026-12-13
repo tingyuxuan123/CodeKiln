@@ -9,9 +9,10 @@ let onResize: Mock<(deltaX: number) => void>;
 let onResizingChange: Mock<(resizing: boolean) => void>;
 
 /** linkedom 没有 MouseEvent，用 Event 补上 clientX，React 的合成事件同样读得到 */
-function mouse(type: string, clientX: number): Event {
+function mouse(type: string, clientX: number, buttons = type === 'mouseup' ? 0 : 1): Event {
   const event = new window.Event(type, { bubbles: true, cancelable: true });
   Object.defineProperty(event, 'clientX', { value: clientX });
+  Object.defineProperty(event, 'buttons', { value: buttons });
   return event;
 }
 
@@ -72,6 +73,27 @@ describe('ResizeHandle', () => {
     await act(async () => {
       document.dispatchEvent(mouse('mouseup', 100));
     });
+    expect(document.body.style.cursor).toBe('');
+  });
+
+  it('只累计左键按住时的位移，不让交错的无按键移动改写拖动基准', async () => {
+    await act(async () => {
+      document.querySelector('[data-slot="resize-hit"]')?.dispatchEvent(mouse('mousedown', 100));
+      document.dispatchEvent(mouse('mousemove', 540, 0));
+      document.dispatchEvent(mouse('mousemove', 115));
+      document.dispatchEvent(mouse('mouseup', 115));
+    });
+    expect(onResize.mock.calls).toEqual([[15]]);
+  });
+
+  it('窗口失焦时和松手一样结束拖动，恢复光标并停止接收位移', async () => {
+    await act(async () => {
+      document.querySelector('[data-slot="resize-hit"]')?.dispatchEvent(mouse('mousedown', 100));
+      window.dispatchEvent(new window.Event('blur'));
+      document.dispatchEvent(mouse('mousemove', 120));
+    });
+    expect(onResize).not.toHaveBeenCalled();
+    expect(onResizingChange.mock.calls).toEqual([[true], [false]]);
     expect(document.body.style.cursor).toBe('');
   });
 

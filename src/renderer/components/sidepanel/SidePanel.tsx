@@ -7,7 +7,7 @@ import type {
   IWatermarkPanelProps,
 } from 'dockview-react';
 import { DockviewReact, themeDark, themeLight } from 'dockview-react';
-import { motion } from 'framer-motion';
+import { motion, useReducedMotion } from 'framer-motion';
 import {
   AppWindow,
   Bot,
@@ -27,6 +27,7 @@ import {
   X,
 } from 'lucide-react';
 import { createContext, type ReactElement, useContext, useEffect, useRef, useState } from 'react';
+import type { PanelDrag } from '@/components/app/usePanelDrag';
 import { PluginAuthoringPane } from '@/components/extensions/PluginAuthoringPane';
 import {
   ContextMenu,
@@ -916,14 +917,15 @@ function ConversationDock({
 
 export function SidePanel({
   width: preferredWidth,
-  resizing = false,
+  drag,
   workspaceHidden = false,
 }: {
   width: number;
-  resizing?: boolean;
+  drag?: PanelDrag;
   /** Workspace pages hide the dock without dropping browser subscriptions or layout. */
   workspaceHidden?: boolean;
 }) {
+  const reducedMotion = useReducedMotion();
   const { t } = useI18n();
   const activeIdForUi = useSessionsStore((s) => s.activeId);
   const open = useSidePanelStore((s) =>
@@ -993,10 +995,10 @@ export function SidePanel({
    * 弹簧过冲/打开首帧时 aside 比内容宽出来的那一条就会露出没有面板遮罩的裸壁纸。
    * 全屏 cover 态 aside 本身是实底，内容照常铺满。border-l 占 1px，内容按 content-box 扣掉。
    */
-  const contentW = cover ? undefined : Math.max(0, width - (open ? 2 : 0));
+  const contentW = cover ? undefined : Math.max(0, width - 2);
   const activeId = conversationId;
   const skipWidthAnim = shouldSkipSidePanelWidthAnim({
-    resizing,
+    resizing: drag === 'resize',
     conversationId: widthAnim.id ?? undefined,
     previousConversationId: widthAnim.from ?? undefined,
   });
@@ -1021,9 +1023,16 @@ export function SidePanel({
         style={
           cover
             ? undefined
-            : { maxWidth: `max(0px, calc(100% - ${CHAT_MIN_WIDTH + SIDE_PANEL_HANDLE_WIDTH}px))` }
+            : {
+                flexBasis: drag === 'resize' && open ? width : undefined,
+                maxWidth: `max(0px, calc(100% - ${CHAT_MIN_WIDTH + SIDE_PANEL_HANDLE_WIDTH}px))`,
+              }
         }
-        transition={sidePanelWidthTransition({ skip: skipWidthAnim, cover, targetW })}
+        transition={sidePanelWidthTransition({
+          skip: skipWidthAnim || !!reducedMotion,
+          cover,
+          snap: drag === 'snap',
+        })}
         onAnimationComplete={() => {
           if (!fullscreen) setCover(false);
         }}
@@ -1044,12 +1053,9 @@ export function SidePanel({
           />
         ) : null}
         <div
-          className={cn(
-            'relative flex h-full min-h-0 flex-col',
-            cover && 'w-full',
-            // invisible 而非 hidden：关着时 dockview 也按目标宽度排好，打开首帧即满遮罩
-            !open && 'invisible'
-          )}
+          data-workbench-panel-content=""
+          inert={!open}
+          className={cn('relative flex h-full min-h-0 flex-col', cover && 'w-full')}
           style={contentW !== undefined ? { width: contentW } : undefined}
         >
           {visibleIds.length > 0 ? (

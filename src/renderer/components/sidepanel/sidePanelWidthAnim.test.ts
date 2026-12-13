@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { easeOutLayout, springStandard } from '@/lib/motion';
+import { easeOutLayout } from '@/lib/motion';
 import { shouldSkipSidePanelWidthAnim, sidePanelWidthTransition } from './sidePanelWidthAnim';
 
 describe('shouldSkipSidePanelWidthAnim', () => {
@@ -11,7 +11,7 @@ describe('shouldSkipSidePanelWidthAnim', () => {
     expect(shouldSkipSidePanelWidthAnim({ resizing: true, conversationId: 'a' })).toBe(true);
   });
 
-  it('同一会话开关/全屏不跳过，留给 spring', () => {
+  it('同一会话开关/全屏不跳过', () => {
     expect(
       shouldSkipSidePanelWidthAnim({
         resizing: false,
@@ -34,24 +34,28 @@ describe('shouldSkipSidePanelWidthAnim', () => {
 
 describe('sidePanelWidthTransition', () => {
   it('跳过动画时立切', () => {
-    expect(sidePanelWidthTransition({ skip: true, cover: false, targetW: 0 })).toEqual({
+    expect(sidePanelWidthTransition({ skip: true, snap: true })).toEqual({
       duration: 0,
     });
   });
 
-  it('收起到 0 用无过冲 tween：width 冲到负值会被丢弃，末段卡住再突然收回', () => {
-    expect(sidePanelWidthTransition({ skip: false, cover: false, targetW: 0 })).toBe(easeOutLayout);
+  it('按钮收展用 260ms 无过冲补间', () => {
+    expect(sidePanelWidthTransition({ skip: false })).toEqual({
+      type: 'tween',
+      duration: 0.26,
+      ease: [0.32, 0.72, 0, 1],
+    });
   });
 
   it('全屏铺开/退出用 tween', () => {
-    expect(sidePanelWidthTransition({ skip: false, cover: true, targetW: 1200 })).toBe(
-      easeOutLayout
-    );
+    expect(sidePanelWidthTransition({ skip: false, cover: true })).toBe(easeOutLayout);
   });
 
-  it('打开保持 spring', () => {
-    expect(sidePanelWidthTransition({ skip: false, cover: false, targetW: 360 })).toBe(
-      springStandard
-    );
+  it('越过阈值收展用 220ms 而非普通调宽的立切', () => {
+    expect(sidePanelWidthTransition({ skip: false, snap: true })).toEqual({
+      type: 'tween',
+      duration: 0.22,
+      ease: [0.32, 0.72, 0, 1],
+    });
   });
 });

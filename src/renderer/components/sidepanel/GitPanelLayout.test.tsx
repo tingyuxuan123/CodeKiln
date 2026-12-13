@@ -86,7 +86,7 @@ describe('GitPanelLayout', () => {
       separator()
         .querySelector('[data-slot="resize-hit"]')
         ?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, clientX: 320 }));
-      document.dispatchEvent(new MouseEvent('mousemove', { clientX: 460 }));
+      document.dispatchEvent(new MouseEvent('mousemove', { clientX: 460, buttons: 1 }));
       document.dispatchEvent(new MouseEvent('mouseup'));
     });
     expectListWidth(460);

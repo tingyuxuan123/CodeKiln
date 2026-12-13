@@ -392,13 +392,13 @@ describe('图片工作台交互', () => {
     expect(hits).toHaveLength(2);
     await act(async () => {
       hits[0].dispatchEvent(new MouseEvent('mousedown', { bubbles: true, clientX: 296 }));
-      document.dispatchEvent(new MouseEvent('mousemove', { clientX: 346 }));
+      document.dispatchEvent(new MouseEvent('mousemove', { clientX: 346, buttons: 1 }));
       document.dispatchEvent(new MouseEvent('mouseup'));
     });
     expect(onResize).toHaveBeenCalledWith(50);
     await act(async () => {
       hits[1].dispatchEvent(new MouseEvent('mousedown', { bubbles: true, clientX: 900 }));
-      document.dispatchEvent(new MouseEvent('mousemove', { clientX: 830 }));
+      document.dispatchEvent(new MouseEvent('mousemove', { clientX: 830, buttons: 1 }));
       document.dispatchEvent(new MouseEvent('mouseup'));
     });
     expect(onHistoryResize).toHaveBeenCalledWith(-70);
@@ -701,7 +701,7 @@ describe('图片工作台分栏复用 Code 的展开/收起动画', () => {
     const hit = container.querySelector<HTMLElement>('[data-slot=resize-hit]')!;
     await act(async () => {
       hit.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, clientX: 296 }));
-      document.dispatchEvent(new MouseEvent('mousemove', { clientX: 396 }));
+      document.dispatchEvent(new MouseEvent('mousemove', { clientX: 396, buttons: 1 }));
     });
     await waitFrames(40);
     // spring 会停在两端之间；立切必须在下一帧就是新宽度

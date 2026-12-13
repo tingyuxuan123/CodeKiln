@@ -17,7 +17,7 @@ import {
 import { projectDisplayName, projectNameFromPath } from '@shared/projectName';
 import type { Project } from '@shared/types';
 import type { SessionWorktree, WorktreeStatus } from '@shared/types/worktree';
-import { AnimatePresence, motion } from 'framer-motion';
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import {
   Archive,
   ArchiveRestore,
@@ -53,6 +53,7 @@ import type * as React from 'react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ExtensionsIcon } from '@/components/app/NavIcons';
+import type { PanelDrag } from '@/components/app/usePanelDrag';
 import { AddProjectDialog, type AddProjectResult } from '@/components/chat/AddProjectDialog';
 import { ConfirmDialog } from '@/components/chat/ConfirmDialog';
 import { ConversationStatusIndicator } from '@/components/chat/ConversationStatusIndicator';
@@ -76,6 +77,7 @@ import { ImportSessionDialog } from '@/components/chat/ImportSessionDialog';
 import { openDirectoryFromMenu, openDirectoryLabel } from '@/components/chat/openDirectoryAction';
 import { ProjectSettingsDialog } from '@/components/chat/ProjectSettingsDialog';
 import { reloadConversationFromMenu } from '@/components/chat/reloadConversationAction';
+import { sidePanelWidthTransition } from '@/components/sidepanel/sidePanelWidthAnim';
 import {
   ContextMenu,
   ContextMenuItem,
@@ -110,7 +112,7 @@ import { addToast } from '@/components/ui/toast';
 import { Tooltip, TooltipPopup, TooltipTrigger } from '@/components/ui/tooltip';
 import { useI18n } from '@/i18n';
 import { effectiveKeybindings, formatBinding, IS_MAC } from '@/lib/keybindings';
-import { easeOutLayout, heightVariants, springStandard } from '@/lib/motion';
+import { heightVariants, springStandard } from '@/lib/motion';
 import { formatRelativeTime } from '@/lib/time';
 import { cn } from '@/lib/utils';
 import { Z_INDEX } from '@/lib/z-index';
@@ -161,6 +163,7 @@ const ARCHIVE_PURGE_DAYS = [7, 15, 30] as const;
 interface SidebarProps {
   width?: number;
   collapsed: boolean;
+  drag?: PanelDrag;
   view: SidebarView;
   onViewChange: (view: SidebarView) => void;
   onOpenSearch?: () => void;
@@ -174,6 +177,7 @@ interface SidebarProps {
 export function Sidebar({
   width,
   collapsed,
+  drag,
   view,
   onViewChange,
   onOpenSearch,
@@ -183,6 +187,7 @@ export function Sidebar({
   onToggleExtensions,
   onOpenChat,
 }: SidebarProps) {
+  const reducedMotion = useReducedMotion();
   const { t, locale } = useI18n();
   const projects = useSettingsStore((state) => state.projects);
   const regularProjects = projects.filter((project) => project.kind !== 'scratch');
@@ -859,8 +864,12 @@ export function Sidebar({
     <motion.aside
       initial={false}
       animate={{ width: collapsed ? 0 : width }}
-      // 收起时 spring 会越过 0；CSS 丢弃负宽度，工作区边缘就会卡在最后几像素。
-      transition={collapsed ? easeOutLayout : springStandard}
+      // duration: 0 仍会等 motion 的下一帧；拖动时让 flex 布局直接用本次宽度。
+      style={{ flexBasis: drag === 'resize' ? width : undefined }}
+      transition={sidePanelWidthTransition({
+        skip: drag === 'resize' || !!reducedMotion,
+        snap: drag === 'snap',
+      })}
       data-slot="project-sidebar"
       data-enso="sidebar"
       data-workbench-sidebar=""
@@ -869,8 +878,10 @@ export function Sidebar({
     >
       {/* 收起后整栏让位：搜索 / 设置 / 询问 Enso / 展开入口都在全局图标轨上 */}
       <div
-        className={cn('flex h-full min-h-0 flex-col', collapsed && 'hidden')}
-        style={{ width: width ? Math.max(0, width - 2) : undefined }}
+        data-workbench-panel-content=""
+        inert={collapsed}
+        className="flex h-full min-h-0 flex-col"
+        style={{ width: 'calc(var(--workspace-sidebar-width) - 2px)' }}
       >
         {!workspaceLinks && viewSwitcher}
         {/* 新建任务：在当前（或第一个）项目开新会话，与 ⌘N 同一动作 */}

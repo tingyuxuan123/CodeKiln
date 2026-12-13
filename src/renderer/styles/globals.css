@@ -261,6 +261,24 @@
     border-width: 0;
   }
 
+  /* 内容先淡出，再隐藏但保留布局；Dockview 在收起时也要按目标宽度排版。 */
+  [data-workbench-panel-content] {
+    transition: opacity 150ms ease-out;
+  }
+
+  [data-workbench-panel-content][inert] {
+    opacity: 0;
+    visibility: hidden;
+    transition: opacity 100ms ease-out, visibility 0s 100ms;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    [data-workbench-panel-content],
+    [data-workbench-panel-content][inert] {
+      transition: none;
+    }
+  }
+
   [data-workspace-layout='panes'] {
     --workbench-card-gap: 8px;
     --workbench-title-top: calc(var(--workbench-card-gap) + 1px);

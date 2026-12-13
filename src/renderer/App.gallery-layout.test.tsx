@@ -6,8 +6,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useDesignRegistry } from '@/features/design/host/registry';
 import { GALLERY_VIEW_ID } from '@/features/design/vetta/src/tab-ids';
 import { useImageStudioStore } from '@/features/imageStudio/store';
+import { useSessionsStore } from '@/stores/sessions';
 import { useSettingsStore } from '@/stores/settings';
 import { useSidebarStore } from '@/stores/sidebar';
+import { useSidePanelStore } from '@/stores/sidePanel';
 import App from './App';
 
 /**
@@ -47,7 +49,7 @@ const shell = vi.hoisted(() => {
     });
   const api = withFallback({
     env: { platform: 'darwin' },
-    settings: { read: async () => ({}), writeKey: async () => {} },
+    settings: { read: async () => ({}), writeKey: async () => true },
     sourceAuthority: {
       read: async () => ({ projects: [], conversations: [] }),
       onChanged: () => () => {},
@@ -167,6 +169,9 @@ beforeEach(() => {
   );
   shell.sidebar = { width: undefined, collapsed: false, mounts: 0 };
   localStorage.setItem('enso-sidebar-width', '264');
+  localStorage.removeItem('enso-sidebar-collapsed');
+  useSessionsStore.setState({ activeId: null });
+  useSidePanelStore.setState({ uiByConversation: {}, fullscreen: false, lastWidth: 360 });
   useSidebarStore.setState({ collapsed: false, auto: false });
   useSettingsStore.setState({ workspaceLayout: 'classic' });
   useImageStudioStore.setState({ open: false });
@@ -187,6 +192,101 @@ afterEach(async () => {
 async function mountApp(): Promise<void> {
   await act(() => root.render(<App />));
 }
+
+describe('工作台分隔条', () => {
+  const mouse = (type: string, x: number, target: EventTarget = document) =>
+    act(() => {
+      target.dispatchEvent(
+        new MouseEvent(type, { bubbles: true, clientX: x, buttons: type === 'mouseup' ? 0 : 1 })
+      );
+    });
+
+  it('左栏锁在 200，严格低于 100 才收起；回拉到 200 后继续跟手，松手不再响应', async () => {
+    await mountApp();
+    await mouse('mousedown', 264, sidebarHandle()!);
+    await mouse('mousemove', 100);
+    expect(shell.sidebar).toMatchObject({ width: 200, collapsed: false });
+    await mouse('mousemove', 150);
+    expect(shell.sidebar.width).toBe(200);
+    await mouse('mousemove', 99);
+    expect(useSidebarStore.getState()).toMatchObject({ collapsed: true, auto: false });
+    await mouse('mousemove', 199);
+    expect(shell.sidebar.collapsed).toBe(true);
+    await mouse('mousemove', 200);
+    expect(shell.sidebar).toMatchObject({ width: 200, collapsed: false });
+    await mouse('mousemove', 236);
+    await mouse('mouseup', 236);
+    await mouse('mousemove', 40);
+    expect(shell.sidebar).toMatchObject({ width: 236, collapsed: false });
+    expect(localStorage.getItem('enso-sidebar-width')).toBe('236');
+  });
+
+  it('分栏模式一次快速拖过半宽并松手，保留手动折叠，按钮可再次展开', async () => {
+    useSettingsStore.setState({ workspaceLayout: 'panes' });
+    await mountApp();
+    await mouse('mousedown', 264, sidebarHandle()!);
+    await mouse('mousemove', 80);
+    await mouse('mouseup', 80);
+    await mouse('mousemove', 300);
+    expect(localStorage.getItem('enso-sidebar-collapsed')).toBe('1');
+    expect(sidebarHandle()).toBeNull();
+    await act(() =>
+      container.querySelector<HTMLButtonElement>('[data-slot="title-bar"] button')?.click()
+    );
+    expect(shell.sidebar).toMatchObject({ width: 200, collapsed: false });
+  });
+
+  async function startRightDrag(workspaceWidth = 1200) {
+    useSessionsStore.setState({ activeId: 'a' });
+    useSidePanelStore.setState({ uiByConversation: { a: { width: 360, open: true } } });
+    await mountApp();
+    const workspace = container.querySelector('[data-slot="workbench-main"]')!;
+    Object.defineProperty(workspace, 'clientWidth', { value: workspaceWidth });
+    // happy-dom 不做布局；App 会把动画中的左栏实测宽度换算成收展后的宽度。
+    vi.spyOn(sidebarSlot()!.parentElement!, 'getBoundingClientRect').mockReturnValue(
+      new DOMRect(0, 0, 264, 800)
+    );
+    await mouse('mousedown', 640, workspace.querySelector('[data-slot="resize-hit"]')!);
+  }
+
+  const right = () => useSidePanelStore.getState().uiByConversation.a;
+
+  it('右栏反向拖动，半宽 140 不收，回到 280 才展开，允许同一手势再次收起', async () => {
+    await startRightDrag();
+    await mouse('mousemove', 860);
+    expect(right()).toMatchObject({ open: true, width: 280 });
+    await mouse('mousemove', 861);
+    expect(right().open).toBe(false);
+    await mouse('mousemove', 721);
+    expect(right().open).toBe(false);
+    await mouse('mousemove', 694);
+    expect(right()).toMatchObject({ open: true, width: 306 });
+    await mouse('mousemove', 900);
+    await mouse('mouseup', 900);
+    await mouse('mousemove', 640);
+    expect(right()).toMatchObject({ open: false, width: 280 });
+    expect(useSidebarStore.getState().collapsed).toBe(false);
+  });
+
+  it('窄窗口按实际可用的最小宽度判定，不覆盖右栏宽度偏好', async () => {
+    await startRightDrag(501); // 聊天区与手柄预留 361，面板只能显示 140。
+    await mouse('mousemove', 710);
+    expect(right().open).toBe(true);
+    await mouse('mousemove', 711);
+    expect(right().open).toBe(false);
+    await mouse('mousemove', 640);
+    await mouse('mouseup', 640);
+    expect(right()).toMatchObject({ open: true, width: 360 });
+  });
+
+  it('拖动中切换会话不会把后续移动写到新会话', async () => {
+    await startRightDrag();
+    await act(() => useSessionsStore.setState({ activeId: 'b' }));
+    await mouse('mousemove', 400);
+    await mouse('mouseup', 400);
+    expect(useSidePanelStore.getState().uiByConversation.b).toBeUndefined();
+  });
+});
 
 describe('设计画廊占用整块工作区', () => {
   it('画廊打开时不渲染聊天项目侧栏，也不留侧栏拖拽手柄和留白', async () => {
@@ -275,6 +375,8 @@ it('分栏模式收起导航时不显示图标轨，可从左上角重新展开'
   useSettingsStore.setState({ workspaceLayout: 'panes' });
   await mountApp();
   const sidebar = sidebarSlot();
+  const links = sidebar?.querySelector('[data-slot="workspace-links"]');
+  expect(links).not.toBeNull();
   const chat = container.querySelector('[data-slot="chat-view"]');
   const toggle = container.querySelector<HTMLButtonElement>('[data-slot="title-bar"] button');
   const titleBar = toggle?.closest('[data-slot="title-bar"]');
@@ -288,6 +390,8 @@ it('分栏模式收起导航时不显示图标轨，可从左上角重新展开'
   expect(container.querySelector('[data-slot="app-rail"]')).toBeNull();
   expect(container.querySelector('[data-slot="chat-view"]')).toBe(chat);
   expect(sidebarSlot()).toBe(sidebar);
+  // 收起时内容仍在淡出，不能先切到经典布局的会话列表。
+  expect(sidebar?.querySelector('[data-slot="workspace-links"]')).toBe(links);
 
   await act(() => toggle?.click());
   expect(toggle?.getAttribute('aria-pressed')).toBe('true');

@@ -1,5 +1,5 @@
 import { GripVertical } from 'lucide-react';
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { cn } from '@/lib/utils';
 
 interface ResizeHandleProps {
@@ -12,14 +12,16 @@ interface ResizeHandleProps {
 /** 卡片缝隙中的拖拽手柄:静止透明,悬停/拖动时在缝隙中段浮出细指示条与抓握点 */
 export function ResizeHandle({ onResize, onResizingChange, className }: ResizeHandleProps) {
   const [resizing, setResizing] = useState(false);
-  const lastX = useRef(0);
+  const finish = useRef<(() => void) | null>(null);
+  useLayoutEffect(() => () => finish.current?.(), []);
 
   const handleMouseDown = useCallback(
     (e: React.MouseEvent) => {
+      if (e.button > 0 || finish.current) return;
       e.preventDefault();
       setResizing(true);
       onResizingChange?.(true);
-      lastX.current = e.clientX;
+      let lastX = e.clientX;
       // 指针一离开 1px 分隔线就会落回本行元素的默认光标,拖到一半就“看不到拖动光标”了;
       // 整段拖动期间把列宽光标钉在 body 上,松手还原。
       const bodyStyle = document.body.style;
@@ -28,19 +30,24 @@ export function ResizeHandle({ onResize, onResizingChange, className }: ResizeHa
       bodyStyle.cursor = 'col-resize';
       bodyStyle.userSelect = 'none';
       const handleMove = (ev: MouseEvent) => {
-        onResize(ev.clientX - lastX.current);
-        lastX.current = ev.clientX;
+        if ((ev.buttons & 1) === 0) return;
+        onResize(ev.clientX - lastX);
+        lastX = ev.clientX;
       };
       const handleUp = () => {
+        finish.current = null;
         setResizing(false);
         onResizingChange?.(false);
         bodyStyle.cursor = previousCursor;
         bodyStyle.userSelect = previousUserSelect;
         document.removeEventListener('mousemove', handleMove);
         document.removeEventListener('mouseup', handleUp);
+        window.removeEventListener('blur', handleUp);
       };
+      finish.current = handleUp;
       document.addEventListener('mousemove', handleMove);
       document.addEventListener('mouseup', handleUp);
+      window.addEventListener('blur', handleUp);
     },
     [onResize, onResizingChange]
   );
