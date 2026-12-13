@@ -44,16 +44,29 @@ export function registerBrowserHandlers(): void {
   );
   ipcMain.handle(
     IPC_CHANNELS.BROWSER_SET_VIEWPORT,
-    (event, tabId: unknown, conversationId: unknown, raw: unknown, covered: unknown) => {
+    (
+      event,
+      tabId: unknown,
+      conversationId: unknown,
+      raw: unknown,
+      covered: unknown,
+      look: unknown
+    ) => {
       if (!isId(tabId) || !isId(conversationId) || !fromMainRenderer(event)) {
         return browserHost.state('');
       }
-      return browserHost.setViewport(
-        tabId,
-        conversationId,
-        readViewport(event.sender, raw),
-        covered === true
-      );
+      const viewport = readViewport(event.sender, raw);
+      if (
+        isRecord(look) &&
+        (look.locale === 'zh' || look.locale === 'en') &&
+        typeof look.dark === 'boolean'
+      ) {
+        return browserHost.setViewport(tabId, conversationId, viewport, covered === true, {
+          locale: look.locale,
+          dark: look.dark,
+        });
+      }
+      return browserHost.setViewport(tabId, conversationId, viewport, covered === true);
     }
   );
   ipcMain.on(IPC_CHANNELS.BROWSER_SET_OVERLAY_ACTIVE, (event, active: unknown) => {
@@ -97,6 +110,24 @@ export function registerBrowserHandlers(): void {
       return { ok: false, error: error instanceof Error ? error.message : String(error) };
     }
   });
+  ipcMain.handle(
+    IPC_CHANNELS.BROWSER_SET_MANUAL,
+    (event, tabId: unknown, conversationId: unknown, manual: unknown) => {
+      if (
+        !fromMainRenderer(event) ||
+        !isId(tabId) ||
+        !isId(conversationId) ||
+        typeof manual !== 'boolean'
+      ) {
+        return { ok: false, error: 'Invalid request' };
+      }
+      try {
+        return { ok: true, result: browserHost.setManual(tabId, conversationId, manual) };
+      } catch (error) {
+        return { ok: false, error: error instanceof Error ? error.message : String(error) };
+      }
+    }
+  );
   ipcMain.handle(
     IPC_CHANNELS.BROWSER_SET_DEVICE,
     async (event, tabId: unknown, conversationId: unknown, device: unknown) => {

@@ -12,7 +12,9 @@ import {
 } from './browserAnnotations';
 
 const harness = vi.hoisted(() => ({
-  onState: null as ((event: { tabId: string; state: BrowserTabState }) => void) | null,
+  onState: null as
+    | ((event: { conversationId: string; tabId: string; state: BrowserTabState }) => void)
+    | null,
   onDesignMode: null as ((event: BrowserDesignModeEvent) => void) | null,
   navigate: vi.fn(),
   goBack: vi.fn(),
@@ -23,6 +25,7 @@ const harness = vi.hoisted(() => ({
   setViewport: vi.fn(),
   setDevToolsViewport: vi.fn(),
   setDevice: vi.fn(),
+  setManual: vi.fn(),
   frame: null as (() => void) | null,
   t: (key: string) => key,
   insertComposerImage: vi.fn(),
@@ -31,7 +34,7 @@ const harness = vi.hoisted(() => ({
   requestFocusComposer: vi.fn(),
   openSidePanelFile: vi.fn(),
 }));
-vi.mock('@/i18n', () => ({ useI18n: () => ({ t: harness.t }) }));
+vi.mock('@/i18n', () => ({ useI18n: () => ({ t: harness.t, locale: 'en' }) }));
 vi.mock('@/stores/sessions', () => ({
   useSessionsStore: (select: (value: unknown) => unknown) =>
     select({ conversations: {}, activeId: 'owner' }),
@@ -144,7 +147,9 @@ const surface: BrowserSurface = {
 };
 async function emit(next: Partial<BrowserTabState>) {
   browserState = { ...state, ...next };
-  await act(async () => harness.onState?.({ tabId: 'exact-tab', state: browserState }));
+  await act(async () =>
+    harness.onState?.({ conversationId: 'owner', tabId: 'exact-tab', state: browserState })
+  );
 }
 async function emitDesign(event: BrowserDesignModeEvent) {
   await act(async () => harness.onDesignMode?.(event));
@@ -256,6 +261,7 @@ beforeEach(async () => {
         setDesignMode: harness.setDesignMode,
         setViewport: harness.setViewport,
         setDevice: harness.setDevice,
+        setManual: harness.setManual,
         setDevToolsViewport: harness.setDevToolsViewport,
       },
     },
@@ -272,6 +278,55 @@ afterEach(async () => {
 });
 
 describe('BrowserView controls', () => {
+  it('接管不再替换导航栏，保留一个可用的备用键盘入口', async () => {
+    await emit({ url: 'https://example.com/', automation: { phase: 'manual' } });
+    expect(container.querySelector('[data-browser-control]')).toBeNull();
+    expect(container.querySelector('input[aria-label="Search or enter a URL"]')).toBeTruthy();
+    expect(getButton('Reload').disabled).toBe(false);
+    expect(getButton('Return tab to AI').disabled).toBe(false);
+    expect(harness.setManual).not.toHaveBeenCalled();
+  });
+  it('同轮间隙仍有明确的状态与接管按钮，不编造步数；轮次结束恢复工具栏', async () => {
+    await emit({ url: 'https://example.com/', automation: { phase: 'agent' } });
+    const status = container.querySelector('[role="status"]');
+    expect(status?.textContent).toContain('Agent is using this tab');
+    expect(getButton('Take over this tab').disabled).toBe(false);
+    expect(status?.textContent).not.toContain('/');
+    await emit({ url: 'https://example.com/' });
+    expect(container.textContent).not.toContain('Agent is using this tab');
+    expect(getButton('Take over this tab')).toBeTruthy();
+  });
+  it('旧 preload 没有手动控制接口时不显示不可用的入口', async () => {
+    Object.assign(window.electronAPI.browser, { setManual: undefined });
+    await emit({ url: 'https://example.com/' });
+    expect(container.querySelector('[aria-label="Take over this tab"]')).toBeNull();
+  });
+  it('接管和交还按真实 tab 发出，不禁用人工操作，不复用保留标记', async () => {
+    harness.setManual.mockReset().mockImplementation(async (_tab, _owner, manual) => ({
+      ok: true,
+      result: { ...browserState, automation: { phase: manual ? 'manual' : 'recheck' } },
+    }));
+    await emit({
+      url: 'https://example.com/',
+      automation: {
+        phase: 'running',
+        completed: 1,
+        total: 3,
+        action: 'fill',
+        toolCallId: 'call-a',
+      },
+    });
+    expect(container.textContent).toContain('2/3');
+    await click('Take over this tab');
+    expect(harness.setManual).toHaveBeenLastCalledWith('exact-tab', 'owner', true);
+    expect(getButton('Reload').disabled).toBe(false);
+    expect(container.textContent).not.toContain('2/3');
+    await click('Return tab to AI');
+    expect(harness.setManual).toHaveBeenLastCalledWith('exact-tab', 'owner', false);
+    expect(container.textContent).toContain('Waiting for a fresh page read');
+    await emit({ url: 'https://example.com/' });
+    expect(container.textContent).not.toContain('Waiting for a fresh page read');
+  });
   it('shows all five capabilities on a new tab', () => {
     for (const text of [
       'Browse the web',
@@ -385,7 +440,8 @@ describe('BrowserView controls', () => {
       'exact-tab',
       'owner',
       expect.objectContaining({ width: 500, height: 500 }),
-      true
+      true,
+      { locale: 'en', dark: false }
     );
     await emit({ url: 'https://example.com/' });
     await act(async () => harness.frame?.());
@@ -393,7 +449,8 @@ describe('BrowserView controls', () => {
       'exact-tab',
       'owner',
       expect.any(Object),
-      false
+      false,
+      { locale: 'en', dark: false }
     );
   });
   it('界面缩放变化但 CSS 矩形不变时也重报，DIP 换算仍只由 Main 完成', async () => {
@@ -411,7 +468,8 @@ describe('BrowserView controls', () => {
       'exact-tab',
       'owner',
       { x: 0, y: 0, width: 500, height: 500 },
-      false
+      false,
+      { locale: 'en', dark: false }
     );
     expect(harness.setDevToolsViewport).toHaveBeenCalledOnce();
     expect(harness.setDevToolsViewport).toHaveBeenCalledWith(
@@ -428,7 +486,8 @@ describe('BrowserView controls', () => {
       'exact-tab',
       'owner',
       expect.any(Object),
-      false
+      false,
+      { locale: 'en', dark: false }
     );
     const overlay = document.createElement('div');
     overlay.setAttribute('data-slot', 'dialog-popup');
@@ -438,7 +497,8 @@ describe('BrowserView controls', () => {
       'exact-tab',
       'owner',
       expect.any(Object),
-      true
+      true,
+      { locale: 'en', dark: false }
     );
     overlay.remove();
     await act(async () => harness.frame?.());
@@ -446,7 +506,8 @@ describe('BrowserView controls', () => {
       'exact-tab',
       'owner',
       expect.any(Object),
-      false
+      false,
+      { locale: 'en', dark: false }
     );
   });
   it('does not navigate on state changes or for a blocked address', async () => {
@@ -615,6 +676,7 @@ describe('BrowserView workspace file preview', () => {
     );
     await act(async () =>
       harness.onState?.({
+        conversationId: 'owner',
         tabId: fileTabId,
         state: {
           ...state,
@@ -669,6 +731,7 @@ describe('BrowserView workspace file preview', () => {
     // Navigating to remote https URL restores normal address bar & standard external open
     await act(async () =>
       harness.onState?.({
+        conversationId: 'owner',
         tabId: fileTabId,
         state: {
           ...state,

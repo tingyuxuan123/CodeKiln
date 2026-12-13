@@ -68,6 +68,12 @@ import {
   pageSelectOptionScript,
 } from '@shared/browser/pageScripts';
 import {
+  CLEAR_POINTER,
+  POINTER_WORLD,
+  type PointerCue,
+  pointerCueScript,
+} from '@shared/browser/pointerCue';
+import {
   type PageReadSnapshot,
   parsePageReadSnapshot,
   parseReadRequest,
@@ -117,6 +123,7 @@ import {
 import { mergeBrowserSearchTabs } from '@shared/searchAnything';
 import type { BrowserOp } from '@shared/types/agent';
 import type {
+  BrowserAutomation,
   BrowserClearKind,
   BrowserDesignModeEvent,
   BrowserDevice,
@@ -126,6 +133,7 @@ import type { Session, WebContents, WebFrameMain } from 'electron';
 import { app, BrowserWindow, session, WebContentsView } from 'electron';
 import { getWorkbenchView } from '../windows/createAppWindow';
 import { pinnedWorkbenchBounds } from '../windows/win32Restore';
+import { BrowserControlPill } from './browserControlPill';
 import { BrowserDownloads } from './browserDownloads';
 import { assertBrowserUrl, resolveLocalCwdForBrowser } from './browserFileRoot';
 import { BrowserHistoryStore } from './browserHistory';
@@ -316,6 +324,16 @@ interface Tab {
   lastSnapshot?: BrowserSnapshot;
   actionEntries?: SnapshotEntry[];
   manualRevision: number;
+  /** Explicit handoffs, unlike ordinary shared input, revoke queued operations too. */
+  handoff: number;
+  /** Until the next input, a handback read only covers the document that was read. */
+  handbackRead?: boolean;
+  releaseManualWait?: () => void;
+  pointerShown?: boolean;
+  lastPoint?: { x: number; y: number };
+  visualTurn?: { signal: AbortSignal; finish: () => void };
+  capturing?: boolean;
+  progress?: Extract<BrowserAutomation, { phase: 'running' }>;
   activity: BrowserActivity;
   networkTracking: boolean;
   networkListenersInstalled: boolean;
@@ -407,6 +425,10 @@ const ACTION_FEEDBACK_OPS: ReadonlySet<BrowserHostOp> = new Set([
 const FALLBACK_TARGET_ROLES = new Set(['button', 'link', 'tab', 'menuitem', 'option', 'generic']);
 
 type BrowserActProgress = Pick<BrowserActInterruption, 'completed' | 'step'>;
+const MANUAL_STOP =
+  'Manual control of this tab. Do not retry or open another tab. Wait for the user to return control, then use browser_read to check the page.';
+const MANUAL_RECHECK =
+  'Manual control ended. Use browser_read or browser_snapshot on this tab first. Check the current page and do not replay previous inputs.';
 
 function interruptedBrowserAct(
   progress: BrowserActProgress,
@@ -424,6 +446,8 @@ function interruptedBrowserAct(
 
 export class BrowserHost {
   private readonly tabs = new Map<string, Tab>();
+  // Deliberately survives guest hibernation but not closing a tab or restarting the app.
+  private readonly handoffs = new Map<string, 'manual' | 'recheck'>();
   private readonly currentBySession = new Map<string, string>();
   /** agent 自己的当前 tab：UI 面板可见性/用户浏览不得改写，否则下一条不带 tabId 的工具会打错页 */
   private readonly agentBySession = new Map<string, string>();
@@ -444,11 +468,30 @@ export class BrowserHost {
   /** covered：renderer 有浮层压在网页上，guest 要沉到 workbench 之下透洞显示 */
   /** 模态浮层开着：不等 rAF 上报矩形，直接不抬升任何 guest */
   private overlayActive = false;
+  private pillView?: WebContentsView;
+  private readonly pill = new BrowserControlPill(({ tabId, conversationId, manual }) => {
+    const current = this.tabs.get(tabId);
+    if (
+      !current ||
+      current.ownerSessionId !== conversationId ||
+      this.shown?.sessionId !== conversationId ||
+      !this.isTabLiveVisible(current) ||
+      !this.pillView ||
+      this.overlayActive ||
+      (this.handoffs.get(tabId) === 'manual') !== manual
+    )
+      return;
+    this.setManual(tabId, conversationId, !manual);
+  },(tabId)=>{
+    const tab=this.tabs.get(tabId);
+    if(tab && this.isTabLiveVisible(tab) && this.pillView?.webContents.isFocused() && this.hostWindow()?.isFocused())tab.view.webContents.focus();
+  });
   private shown: {
     tabId: string;
     sessionId: string;
     viewport: BrowserViewport;
     covered: boolean;
+    appearance: { locale: 'en' | 'zh'; dark: boolean };
   } | null = null;
   private shownDevtools: {
     tabId: string;
@@ -598,6 +641,16 @@ export class BrowserHost {
   }
 
   private userInteracted(tab: Tab, manual = true): void {
+    if (manual) {
+      tab.lastPoint = undefined;
+      void this.clearPointer(tab);
+    }
+    if (tab.handbackRead) {
+      tab.handbackRead = false;
+      tab.handoff++;
+      this.handoffs.set(tab.id, 'recheck');
+      this.reportAutomation(tab);
+    }
     if (manual) tab.manualRevision += 1;
     tab.generation += 1;
     this.invalidateRefs(tab);
@@ -622,7 +675,7 @@ export class BrowserHost {
       next.enabled
     );
     this.emitState(conversationId, tabId);
-    return this.stateOf(tab);
+    return this.uiState(tab);
   }
 
   stop(tabId: string): void {
@@ -670,7 +723,55 @@ export class BrowserHost {
   state(tabId: string): BrowserTabState {
     const tab = this.tabs.get(tabId) ?? this.tabFor(tabId);
     if (!tab) return EMPTY_STATE;
-    return this.stateOf(tab);
+    return this.uiState(tab);
+  }
+
+  private uiState(tab: Tab): BrowserTabState {
+    const phase = this.handoffs.get(tab.id);
+    const automation: BrowserAutomation | undefined = phase
+      ? { phase, ...(tab.progress?.toolCallId ? { toolCallId: tab.progress.toolCallId } : {}) }
+      : (tab.progress ?? (tab.visualTurn ? { phase: 'agent' } : undefined));
+    return { ...this.stateOf(tab), ...(automation ? { automation } : {}) };
+  }
+
+  /** Transient progress is not a navigation: no history, persistence or tool-result echo. */
+  private reportAutomation(tab: Tab, progress?: Tab['progress']): void {
+    if (this.tabs.get(tab.id) !== tab) return;
+    tab.progress = progress;
+    if (this.shown?.tabId === tab.id && this.hostWindow()) this.layout();
+    if (!this.stateListeners.size || tab.view.webContents.isDestroyed()) return;
+    const state = this.uiState(tab);
+    for (const listener of this.stateListeners) listener(tab.ownerSessionId, tab.id, state);
+  }
+
+  setManual(tabId: string, conversationId: string, manual: boolean): BrowserTabState {
+    const tab = this.ownedTab(tabId, conversationId);
+    if ((this.handoffs.get(tabId) === 'manual') === manual) return this.uiState(tab);
+    tab.handoff++;
+    tab.handbackRead = false;
+    this.handoffs.set(tabId, manual ? 'manual' : 'recheck');
+    if (manual) this.detachVisualTurn(tab);
+    this.userInteracted(tab);
+    if (!manual) tab.releaseManualWait?.();
+    this.reportAutomation(tab, manual ? tab.progress : undefined);
+    return this.uiState(tab);
+  }
+
+  /** Keep the current caller waiting, never its remaining inputs. The worker's existing
+   * cancellation deadline still wins, and expiration does not grant control back. */
+  private waitForHandback(tab: Tab, signal: AbortSignal): Promise<void> {
+    return new Promise((resolve) => {
+      const finish = () => {
+        clearTimeout(timeout);
+        signal.removeEventListener('abort', finish);
+        tab.releaseManualWait = undefined;
+        resolve();
+      };
+      const timeout = setTimeout(finish, 40_000);
+      tab.releaseManualWait = finish;
+      signal.addEventListener('abort', finish, { once: true });
+      if (signal.aborted) finish();
+    });
   }
 
   private stateOf(tab: Tab): BrowserTabState {
@@ -693,7 +794,7 @@ export class BrowserHost {
 
   private emitState(sessionId: string, tabId?: string): void {
     const tab = (tabId ? this.tabs.get(tabId) : undefined) ?? this.tabFor(sessionId);
-    const state = tab ? this.stateOf(tab) : EMPTY_STATE;
+    const state = tab ? this.uiState(tab) : EMPTY_STATE;
     if (tab && this.userTabs.has(tab.id) && state.url.startsWith('http')) {
       this.rememberTab(tab.id, {
         url: state.url,
@@ -704,7 +805,7 @@ export class BrowserHost {
       });
     }
     if (tab && state.url.startsWith('file:')) this.forgetTab(tab.id);
-    for (const listener of this.stateListeners) listener(sessionId, tab?.id ?? '', state);
+    for (const listener of this.stateListeners) listener(sessionId, tab?.id ?? tabId ?? '', state);
   }
 
   /** 渲染层：某个 dock tab 可见时报矩形；null = 该 tab 隐藏 */
@@ -712,7 +813,8 @@ export class BrowserHost {
     tabId: string,
     sessionId: string,
     viewport: BrowserViewport | null,
-    covered = false
+    covered = false,
+    appearance: { locale: 'en' | 'zh'; dark: boolean } = { locale: 'en', dark: false }
   ): BrowserTabState {
     if (viewport) {
       // 面板 id 与浏览器 tab id 同形但不等价：只认已存在的 tab。未知 id 交给
@@ -724,12 +826,14 @@ export class BrowserHost {
         this.userTabs.add(tabId);
       }
       this.pendingReveal.delete(sessionId);
-      this.shown = { tabId, sessionId, viewport, covered };
+      this.shown = { tabId, sessionId, viewport, covered, appearance };
       this.touch(tabId);
     } else if (this.shown?.tabId === tabId) {
       this.shown = null;
     }
     this.layout();
+    const visible = this.tabs.get(tabId);
+    if (visible && viewport) this.restorePointer(visible);
     return this.state(tabId);
   }
 
@@ -757,7 +861,7 @@ export class BrowserHost {
     const tab = this.tabs.get(tabId);
     if (!tab) return EMPTY_STATE;
     if (open && tab.designMode) void this.setDesignMode(tabId, false);
-    if (open === tab.devtoolsOpen) return this.stateOf(tab);
+    if (open === tab.devtoolsOpen) return this.uiState(tab);
     tab.devtoolsOpen = open;
     if (open) {
       tab.devtoolsDock = 'bottom';
@@ -771,7 +875,7 @@ export class BrowserHost {
     }
     this.layout();
     this.emitState(tab.ownerSessionId, tab.id);
-    return this.stateOf(tab);
+    return this.uiState(tab);
   }
 
   setDevToolsViewport(
@@ -814,11 +918,13 @@ export class BrowserHost {
   private layout(): void {
     const window = this.hostWindow();
     if (!window || window.isDestroyed()) {
+      this.pill.hide();
       for (const tab of this.tabs.values()) void this.applyEmulation(tab, null).catch(() => {});
       return;
     }
     const { contentView } = window;
     const raise: WebContentsView[] = [];
+    let control: WebContentsView | undefined;
     for (const tab of this.tabs.values()) {
       const onTop = Boolean(this.shown && tab.id === this.shown.tabId);
       if (!contentView.children.includes(tab.view)) contentView.addChildView(tab.view, 0);
@@ -851,7 +957,31 @@ export class BrowserHost {
       if (onTop && guestBounds) {
         tab.view.setBounds(guestBounds);
         tab.view.setVisible(true);
-        if (!guestCovered && !this.overlayActive) raise.push(tab.view);
+        if (!guestCovered && !this.overlayActive) {
+          raise.push(tab.view);
+          const automation = this.uiState(tab).automation;
+          if (
+            automation &&
+            this.shown?.sessionId === tab.ownerSessionId &&
+            !tab.designMode &&
+            !this.disposing
+          ) {
+            const progress =
+              automation.phase === 'running' &&
+              automation.total > 1 &&
+              automation.completed < automation.total
+                ? `${automation.completed + 1}/${automation.total}`
+                : '';
+            control = this.pill.show(guestBounds, {
+              ...this.shown.appearance,
+              tabId: tab.id,
+              conversationId: tab.ownerSessionId,
+              phase: automation.phase,
+              checking: automation.phase === 'running' && automation.completed === automation.total,
+              progress,
+            });
+          }
+        }
       } else {
         tab.view.setVisible(false);
       }
@@ -859,6 +989,11 @@ export class BrowserHost {
         (error: unknown) => console.warn('[browser] emulation failed', error)
       );
     }
+    if (this.pillView && this.pillView !== control && contentView.children.includes(this.pillView))
+      contentView.removeChildView(this.pillView);
+    this.pillView = control;
+    if (control) raise.push(control);
+    else this.pill.hide();
     this.syncViewStack(window, raise);
   }
 
@@ -1108,12 +1243,26 @@ export class BrowserHost {
     if (tab.devtoolsOpen) return undefined;
     const contents = tab.view.webContents;
     if (!tab.ready || contents.isDestroyed()) return undefined;
-    const dbg = contents.debugger;
-    if (!dbg.isAttached()) dbg.attach('1.3');
-    return dbg.sendCommand(method, params).catch((error: unknown) => {
-      console.warn(`[browser] ${method} failed: ${error instanceof Error ? error.message : error}`);
-      return undefined;
-    });
+    const capture = method === 'Page.captureScreenshot';
+    if (capture) {
+      tab.capturing = true;
+      await this.clearPointer(tab);
+    }
+    try {
+      const dbg = contents.debugger;
+      if (!dbg.isAttached()) dbg.attach('1.3');
+      return await dbg.sendCommand(method, params).catch((error: unknown) => {
+        console.warn(
+          `[browser] ${method} failed: ${error instanceof Error ? error.message : error}`
+        );
+        return undefined;
+      });
+    } finally {
+      if (capture) {
+        tab.capturing = false;
+        this.restorePointer(tab);
+      }
+    }
   }
 
   private fileRootFor(sessionId: string): string | undefined {
@@ -1220,19 +1369,19 @@ export class BrowserHost {
   async setDesignMode(tabId: string, enabled: boolean): Promise<BrowserTabState> {
     const tab = this.tabs.get(tabId);
     if (!tab) return EMPTY_STATE;
-    if (enabled && tab.devtoolsOpen) return this.stateOf(tab);
+    if (enabled && tab.devtoolsOpen) return this.uiState(tab);
     if (!enabled) {
       tab.designMode = false;
       tab.pickSeq += 1;
       await this.runGuest(tab, PAGE_DESIGN_MODE_DISABLE_SCRIPT);
       this.emitState(tab.ownerSessionId, tab.id);
-      return this.stateOf(tab);
+      return this.uiState(tab);
     }
     await this.ensureDesignBinding(tab);
     await this.runGuest(tab, PAGE_DESIGN_MODE_ENABLE_SCRIPT);
     tab.designMode = true;
     this.emitState(tab.ownerSessionId, tab.id);
-    return this.stateOf(tab);
+    return this.uiState(tab);
   }
 
   private emitDesign(event: BrowserDesignModeEvent): void {
@@ -1414,7 +1563,12 @@ export class BrowserHost {
     sessionId: string,
     op: BrowserHostOp,
     params: unknown,
-    options?: { signal?: AbortSignal; guard?: () => void }
+    options?: {
+      signal?: AbortSignal;
+      guard?: () => void;
+      toolCallId?: string;
+      turnSignal?: AbortSignal;
+    }
   ): Promise<unknown> {
     options?.signal?.throwIfAborted();
     const actions = op === 'act' ? parseBrowserActions(params) : undefined;
@@ -1452,6 +1606,13 @@ export class BrowserHost {
     if (requested && explicitTabOutcome(op, !!requestedOwner, !!tabId) === 'reject')
       this.ownedTab(requested, sessionId);
 
+    const freshRead = op === 'snapshot' || op === 'read_elements' || op === 'read_text';
+    const handoff = tabId && this.handoffs.get(tabId);
+    if (tabId && (handoff === 'manual' || (handoff === 'recheck' && !freshRead))) {
+      const error = new Error(handoff === 'manual' ? MANUAL_STOP : MANUAL_RECHECK);
+      if (actions) return interruptedBrowserAct({ completed: 0, step: null }, tabId, error);
+      throw error;
+    }
     let tab = tabId ? this.tabs.get(tabId) : undefined;
     if (!tab && tabId) {
       options?.guard?.();
@@ -1478,6 +1639,12 @@ export class BrowserHost {
     if (!tab && (startsNavigation || op === 'device') && !tabId) tab = this.createTab(sessionId);
     if (!tab) throw new Error('No browser tab is open. Call browser_navigate first.');
     const target = this.ownedTab(tab.id, sessionId);
+    const lease = target.handoff;
+    const guard = () => {
+      options?.guard?.();
+      if (lease !== target.handoff)
+        throw new Error(this.handoffs.get(target.id) === 'manual' ? MANUAL_STOP : MANUAL_RECHECK);
+    };
     // 工具一旦选定 tab，后续不带 tabId 的调用都跟随它；UI 面板可见性不得改写这个指针
     this.agentBySession.set(sessionId, target.id);
     const restoring = target.restoring;
@@ -1495,14 +1662,14 @@ export class BrowserHost {
         if (restoring) await restoring;
         this.assertTabActive(target);
         options?.signal?.throwIfAborted();
-        options?.guard?.();
+        guard();
         const controller = new AbortController();
         const signal = options?.signal
           ? AbortSignal.any([controller.signal, options.signal])
           : controller.signal;
         target.active = controller;
         target.operationSignal = signal;
-        target.operationGuard = options?.guard;
+        target.operationGuard = guard;
         let running: Promise<unknown> | undefined;
         let settled = false;
         let graceTimer: ReturnType<typeof setTimeout> | undefined;
@@ -1513,6 +1680,7 @@ export class BrowserHost {
         let removeAbort = () => {};
         const aborted = new Promise<never>((_resolve, reject) => {
           const abort = () => {
+            if (target.active === controller && target.progress) this.reportAutomation(target);
             if (!settled && !graceTimer) {
               graceTimer = setTimeout(() => {
                 // 不能在旧任务仍可能发输入时复用 tab；超时只能关闭它后回收队列。
@@ -1520,6 +1688,9 @@ export class BrowserHost {
                   recovered();
                   return;
                 }
+                // The user now owns this page. Keep the old slot quarantined until
+                // it drains instead of closing the user's page or reusing its guard.
+                if (target.handoff !== lease) return;
                 void this.closeTab(target.id)
                   .catch(() => {})
                   .finally(recovered);
@@ -1527,7 +1698,11 @@ export class BrowserHost {
             }
             try {
               const contents = target.view.webContents;
-              if ((op === 'navigate' || op === 'navigation') && !contents.isDestroyed())
+              if (
+                target.handoff === lease &&
+                (op === 'navigate' || op === 'navigation') &&
+                !contents.isDestroyed()
+              )
                 contents.stop();
             } catch {
               // webContents 可能在取消同时销毁，不能让 abort listener 抛到 Main。
@@ -1540,9 +1715,17 @@ export class BrowserHost {
           if (signal.aborted) abort();
         });
         try {
+          if (options?.turnSignal && op !== 'close' && op !== 'lock') {
+            this.attachVisualTurn(target, options.turnSignal);
+          }
+          if (!actions && (ACTION_FEEDBACK_OPS.has(op) || op === 'wait' || op === 'navigation')) {
+            this.reportAutomation(target, { phase: 'running', completed: 0, total: 1 });
+            guard();
+          }
+          if (!freshRead && !READ_ONLY_BROWSER_OPS.has(op)) target.handbackRead = false;
           const operation =
             actions && progress
-              ? this.act(target, actions, progress)
+              ? this.act(target, actions, progress, options?.toolCallId)
               : this.run(sessionId, op, params, () => target, target);
           running = operation.finally(() => {
             settled = true;
@@ -1550,6 +1733,7 @@ export class BrowserHost {
             // 取消只提前结束调用者等待；底层工作退出前保留自己的 signal 与队列槽位，
             // 防止迟到的点击/输入读到下一次操作的 signal 后继续执行。
             if (target.active === controller) {
+              if (target.progress) this.reportAutomation(target);
               target.active = undefined;
               target.operationSignal = undefined;
               target.operationGuard = undefined;
@@ -1560,6 +1744,17 @@ export class BrowserHost {
           void draining.catch(() => {});
           const result = await Promise.race([running, aborted]);
           if (op !== 'close') this.assertTabActive(target);
+          if (!actions) guard();
+          if (
+            freshRead &&
+            handoff === 'recheck' &&
+            lease === target.handoff &&
+            this.handoffs.delete(target.id)
+          ) {
+            target.handbackRead = true;
+            this.reportAutomation(target);
+            this.restorePointer(target);
+          }
           // 用本次已固定的目标，不能在 await 后从共享 agent 当前指针反查。
           return op === 'navigate' && isRecord(result) ? { ...result, tabId: target.id } : result;
         } catch (error) {
@@ -1577,6 +1772,7 @@ export class BrowserHost {
           removeAbort();
           if (target.active === controller && !running) {
             clearTimeout(graceTimer);
+            if (target.progress) this.reportAutomation(target);
             target.active = undefined;
             target.operationSignal = undefined;
             target.operationGuard = undefined;
@@ -1633,6 +1829,7 @@ export class BrowserHost {
     const before = tab.actionEntries;
     const navSeq = tab.navigationSeq;
     await this.watchActivity(tab);
+    this.assertTabActive(tab);
     const since = Date.now();
     const result = await this.runOperation(sessionId, op, params, mustTab, navigateTab);
     if (op === 'device' && !tab.view.webContents.getURL()) return result;
@@ -1658,12 +1855,14 @@ export class BrowserHost {
         return this.readPage(mustTab(), params, 'text');
       case 'read_elements':
         return this.readPage(mustTab(), params, 'elements');
-      case 'device':
-        return this.setDevice(
+      case 'device': {
+        const { automation: _automation, ...result } = await this.setDevice(
           mustTab().id,
           sessionId,
           isRecord(params) ? params.device : undefined
         );
+        return result;
+      }
       case 'wait':
         return this.waitFor(mustTab(), params);
       case 'hover':
@@ -1729,6 +1928,7 @@ export class BrowserHost {
         const x = isRecord(params) ? Number(params.x) : Number.NaN;
         const y = isRecord(params) ? Number(params.y) : Number.NaN;
         if (!Number.isFinite(x) || !Number.isFinite(y)) throw new Error('x and y are required');
+        this.showPointer(mustTab(), x, y, 'click');
         return this.runPage(mustTab(), pageClickXyScript(x, y));
       }
       case 'drag':
@@ -1783,7 +1983,8 @@ export class BrowserHost {
   private async act(
     tab: Tab,
     steps: BrowserAction[],
-    progress: BrowserActProgress
+    progress: BrowserActProgress,
+    toolCallId?: string
   ): Promise<unknown> {
     for (const step of steps)
       if (step.action === 'navigate') this.allowUrl(step.url!, tab.ownerSessionId);
@@ -1812,9 +2013,20 @@ export class BrowserHost {
       this.assertTabActive(tab);
       if (progress.step) progress.step.delivery = 'possibly-dispatched';
     };
+    const report = (action?: BrowserAction['action']) => {
+      this.assertTabActive(tab);
+      this.reportAutomation(tab, {
+        phase: 'running',
+        ...(toolCallId ? { toolCallId } : {}),
+        completed: progress.completed,
+        total: steps.length,
+        ...(action ? { action } : {}),
+      });
+    };
     try {
       for (const step of steps) {
         progress.step = { ordinal: progress.completed + 1, delivery: 'not-dispatched' };
+        report(step.action);
         const started = Date.now();
         lastStepStarted = started;
         this.assertTabActive(tab);
@@ -1897,6 +2109,7 @@ export class BrowserHost {
           }
         }
       }
+      report();
       const baseline = navigated || tab.navigationSeq !== startNavSeq ? undefined : before;
       return {
         completed: progress.completed,
@@ -1906,6 +2119,17 @@ export class BrowserHost {
       };
     } catch (error) {
       const receipt = interruptedBrowserAct(progress, tab.id, error);
+      if (
+        toolCallId &&
+        receipt.error === MANUAL_STOP &&
+        tab.operationSignal &&
+        this.tabs.get(tab.id) === tab
+      ) {
+        clearTimeout(timer);
+        await this.waitForHandback(tab, tab.operationSignal);
+        if (this.handoffs.get(tab.id) === 'recheck') receipt.error = MANUAL_RECHECK;
+        return receipt;
+      }
       try {
         // Observe only: never replay a failed step or resolve an old ref to a different node.
         this.assertTabActive(tab);
@@ -2144,11 +2368,14 @@ export class BrowserHost {
         throw new Error('tabId or index is required for select');
       const id = tabId ?? this.tabsForSession(sessionId)[index ?? -1]?.id;
       if (!id) throw new Error(`No browser tab at index ${index}`);
+      if (this.handoffs.get(id) === 'manual') throw new Error(MANUAL_STOP);
       options?.guard?.();
       const tab = this.tabs.get(id) ?? this.restoreTab(id) ?? this.ownedTab(id, sessionId);
+      const lease = tab.handoff;
       if (tab.restoring) await tab.restoring;
       options?.signal?.throwIfAborted();
       options?.guard?.();
+      if (lease !== tab.handoff) throw new Error(MANUAL_STOP);
       if (this.tabs.get(id) !== tab) throw new Error('Browser tab is closed');
       this.currentBySession.set(sessionId, id);
       this.agentBySession.set(sessionId, id);
@@ -2162,6 +2389,8 @@ export class BrowserHost {
           ? this.currentToolTabId(sessionId)
           : this.tabsForSession(sessionId)[index]?.id);
       if (!id) throw new Error('No browser tab to close');
+      if (this.handoffs.has(id))
+        throw new Error(this.handoffs.get(id) === 'manual' ? MANUAL_STOP : MANUAL_RECHECK);
       options?.guard?.();
       await this.closeTab(id);
       return { closed: id, tabs: list() };
@@ -2544,6 +2773,68 @@ export class BrowserHost {
     return this.pageInfo(tab.view.webContents);
   }
 
+  private attachVisualTurn(tab: Tab, signal: AbortSignal): void {
+    if (signal.aborted || tab.visualTurn?.signal === signal) return;
+    this.detachVisualTurn(tab);
+    const finish = () => {
+      if (tab.visualTurn?.signal !== signal) return;
+      this.detachVisualTurn(tab);
+      this.reportAutomation(tab);
+    };
+    tab.visualTurn = { signal, finish };
+    signal.addEventListener('abort', finish, { once: true });
+    this.reportAutomation(tab, tab.progress);
+    this.restorePointer(tab);
+  }
+
+  private detachVisualTurn(tab: Tab): void {
+    const turn = tab.visualTurn;
+    if (!turn) return;
+    turn.signal.removeEventListener('abort', turn.finish);
+    tab.visualTurn = undefined;
+    tab.lastPoint = undefined;
+    void this.clearPointer(tab);
+  }
+
+  private restorePointer(tab: Tab): void {
+    if (!tab.visualTurn || tab.pointerShown || tab.capturing) return;
+    const point = tab.lastPoint;
+    if (point) this.showPointer(tab, point.x, point.y, 'move');
+    else this.showPointer(tab, 0, 0, 'frame');
+  }
+
+  private showPointer(tab: Tab, x: number, y: number, kind: PointerCue): void {
+    const contents = tab.view.webContents;
+    if (!Number.isFinite(x) || !Number.isFinite(y) || this.handoffs.has(tab.id)) return;
+    if (kind !== 'frame' && tab.visualTurn) tab.lastPoint = { x, y };
+    if (
+      !this.isTabLiveVisible(tab) ||
+      !tab.ready ||
+      tab.designMode ||
+      contents.isLoading() ||
+      tab.capturing
+    )
+      return;
+    // A visual cue must never delay dispatch or turn a successful input into a failure.
+    tab.pointerShown = true;
+    void contents
+      .executeJavaScriptInIsolatedWorld(POINTER_WORLD, [
+        { code: pointerCueScript(x, y, kind, !!tab.visualTurn) },
+      ])
+      .catch(() => {});
+  }
+
+  private async clearPointer(tab: Tab): Promise<void> {
+    if (!tab.pointerShown) return;
+    tab.pointerShown = false;
+    const contents = tab.view.webContents;
+    if (!contents.isDestroyed()) {
+      await contents
+        .executeJavaScriptInIsolatedWorld(POINTER_WORLD, [{ code: CLEAR_POINTER }])
+        .catch(() => {});
+    }
+  }
+
   private async pointerAt(
     tab: Tab,
     x: number,
@@ -2554,6 +2845,7 @@ export class BrowserHost {
     if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || y < 0)
       throw new Error('Invalid pointer coordinates');
     this.sendInput(tab, { type: 'mouseMove', x, y }, onDispatch);
+    this.showPointer(tab, x, y, click ? 'click' : 'move');
     if (click) {
       this.sendInput(tab, { type: 'mouseDown', x, y, button: 'left', clickCount: 1 });
       this.sendInput(tab, { type: 'mouseUp', x, y, button: 'left', clickCount: 1 });
@@ -2586,6 +2878,8 @@ export class BrowserHost {
       if (dispatched) return;
       dispatched = true;
       onDispatch?.();
+      if (typeof prepared.x === 'number' && typeof prepared.y === 'number')
+        this.showPointer(tab, prepared.x, prepared.y, 'fill');
     };
     const alreadyEmpty = prepared.value === '';
     const alreadySelected = prepared.selected === true && text.length > 0;
@@ -2726,6 +3020,7 @@ export class BrowserHost {
     ref?: string,
     onDispatch?: () => void
   ): Promise<PageInfo> {
+    this.assertTabActive(tab);
     if (ref) this.assertRef(tab, ref);
     onDispatch?.();
     const outcome: unknown = await tab.view.webContents.executeJavaScript(script, true);
@@ -2801,6 +3096,7 @@ export class BrowserHost {
       if (![startX, startY, endX, endY].every(Number.isFinite)) throw new Error('Drag failed.');
       for (const event of dragInputEvents({ x: startX, y: startY }, { x: endX, y: endY })) {
         this.sendInput(tab, event);
+        if (event.type === 'mouseMove') this.showPointer(tab, event.x, event.y, 'drag');
         pressed = event.type === 'mouseUp' ? undefined : { x: event.x, y: event.y };
         await sleep(16);
       }
@@ -2971,6 +3267,7 @@ export class BrowserHost {
       pickSeq: 0,
       synthetic: 0,
       manualRevision: 0,
+      handoff: 0,
       activity: new BrowserActivity(),
       networkTracking: false,
       networkListenersInstalled: false,
@@ -2992,7 +3289,10 @@ export class BrowserHost {
       if (tab.synthetic === 0 && USER_INPUT.has(input.type)) this.userInteracted(tab);
     });
     contents.on('did-start-loading', push);
-    contents.on('did-stop-loading', push);
+    contents.on('did-stop-loading', () => {
+      this.restorePointer(tab);
+      push();
+    });
     contents.on('did-start-navigation', (event) => {
       if (event.isMainFrame && !event.isSameDocument) tab.domReadyFrame = undefined;
     });
@@ -3020,6 +3320,8 @@ export class BrowserHost {
     });
     let wasFilePage = false;
     contents.on('did-navigate', () => {
+      tab.pointerShown = false;
+      tab.lastPoint = undefined;
       tab.domReadyFrame = undefined;
       const isFilePage = contents.getURL().startsWith('file:');
       // File entries must never be restored from Chromium's back/forward cache after
@@ -3046,6 +3348,7 @@ export class BrowserHost {
         if (tab.designMode) void this.runGuest(tab, PAGE_DESIGN_MODE_ENABLE_SCRIPT);
       }
       tab.onDomReady?.();
+      this.restorePointer(tab);
     });
     // window.open / target=_blank：本 tab 内导航，不弹系统浏览器
     contents.setWindowOpenHandler(({ url }) => {
@@ -3057,6 +3360,8 @@ export class BrowserHost {
     contents.on('destroyed', () => {
       // 旧 WebContents 可能比同 ID 的恢复晚关闭，不能清掉新一代。
       if (this.tabs.get(id) !== tab) return;
+      tab.releaseManualWait?.();
+      this.detachVisualTurn(tab);
       this.tabs.delete(id);
       this.forgetTabPointers(sessionId, id);
       this.emitState(sessionId, id);
@@ -3099,6 +3404,12 @@ export class BrowserHost {
   }
 
   private forgetTabPointers(sessionId: string, tabId: string): void {
+    if (this.shown?.tabId === tabId && this.pillView) {
+      this.pill.hide();
+      this.detach(this.pillView);
+      this.pillView = undefined;
+    }
+    this.handoffs.delete(tabId);
     if (this.currentBySession.get(sessionId) === tabId) this.currentBySession.delete(sessionId);
     if (this.agentBySession.get(sessionId) === tabId) this.agentBySession.delete(sessionId);
     this.lastSeen.delete(tabId);
@@ -3106,6 +3417,9 @@ export class BrowserHost {
 
   private async destroyTab(tab: Tab, opts?: { keepPersist?: boolean }): Promise<void> {
     if (this.tabs.get(tab.id) !== tab) return;
+    tab.releaseManualWait?.();
+    this.detachVisualTurn(tab);
+    if (tab.progress) this.reportAutomation(tab);
     this.tabs.delete(tab.id);
     if (!opts?.keepPersist) this.forgetTabPointers(tab.ownerSessionId, tab.id);
     if (!this.disposing && !opts?.keepPersist && !this.userTabs.has(tab.id)) {
@@ -3288,6 +3602,9 @@ export class BrowserHost {
 
   /** 进托盘：关掉所有 guest renderer，HTTP 用户 tab 的 URL 留在 persist 里。 */
   async hibernateAll(): Promise<void> {
+    if (this.pillView) this.detach(this.pillView);
+    this.pill.dispose();
+    this.pillView = undefined;
     this.shown = null;
     this.shownDevtools = null;
     this.overlayActive = false;
@@ -3305,6 +3622,9 @@ export class BrowserHost {
   /** 退出前：flush 后关掉全部 tab。 */
   async dispose(): Promise<void> {
     this.disposing = true;
+    if (this.pillView) this.detach(this.pillView);
+    this.pill.dispose();
+    this.pillView = undefined;
     if (this.idleTimer) {
       clearInterval(this.idleTimer);
       this.idleTimer = undefined;

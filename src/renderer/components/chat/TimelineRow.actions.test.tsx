@@ -2,8 +2,9 @@ import { parseHTML } from 'linkedom';
 import { act, createElement, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { SubagentTabContext } from '@/hooks/useSubagentProcess';
 import type { TimelineItem } from '@/stores/sessions/timeline';
-import { ChatHostContext } from './chatHost';
+import { ChatHostContext, ChatSessionContext } from './chatHost';
 import { TimelineRow } from './TimelineRow';
 
 const harness = vi.hoisted(() => ({ copy: vi.fn(), fork: vi.fn() }));
@@ -95,6 +96,49 @@ describe('回复正文的紧凑操作区', () => {
     }
   );
 
+  it('主聊天的报告按直属会话打开标签，点击前归属改变则拒绝跳转', async () => {
+    const text = [
+      '<agent-notification>',
+      'Subagent "测试" (agentId a, runId r) succeeded after 3.5s.',
+      '测试完成',
+      '<usage>subagent_tokens: 1300\ntool_uses: 2\nduration_ms: 3500</usage>',
+      'Use subagent report with runId r for the full result.',
+      '</agent-notification>',
+    ].join('\n');
+    const child = {
+      parentId: 'c',
+      child: {
+        parentId: 'c',
+        agentInstanceId: 'a',
+        agentInstanceName: '测试',
+        dispatchOrigin: 'agent-tool',
+        mode: 'task',
+      },
+    };
+    Object.assign(state.conversations, { child });
+    const openTab = vi.fn();
+    try {
+      await act(async () =>
+        root.render(
+          <SubagentTabContext.Provider value={openTab}>
+            <ChatSessionContext.Provider value="c">
+              <TimelineRow item={{ kind: 'user', key: 'notice-tabs', text, images: [] }} />
+            </ChatSessionContext.Provider>
+          </SubagentTabContext.Provider>
+        )
+      );
+      const button = container.querySelector<HTMLButtonElement>('[data-subagent-open="a"]');
+      expect(button).not.toBeNull();
+      await act(async () => button!.click());
+      expect(openTab).toHaveBeenCalledWith('c', 'child');
+      child.parentId = 'another';
+      await act(async () => button!.click());
+      expect(openTab).toHaveBeenCalledTimes(1);
+    } finally {
+      Reflect.deleteProperty(state.conversations, 'child');
+    }
+  });
+
   it('子代理完成通知用 Markdown 展示报告，把用量放在底栏且不改原文', async () => {
     const report = '## 验证完成\n\n- **所有检查通过**';
     const text = [
@@ -142,6 +186,17 @@ describe('回复正文的紧凑操作区', () => {
     expect(container.querySelector('[data-subagent-report] [data-markdown]')?.textContent).toBe(
       '结论如下\nResult:'
     );
+  });
+
+  it('短角色指令也默认收起，可展开，任务正文始终可见', async () => {
+    const text = '<role>Read only.</role>\n\n检查协议';
+    await render({ kind: 'user', key: 'short-role', text, images: [] });
+    const toggle = container.querySelector<HTMLButtonElement>('[data-role-directive] button');
+    expect(toggle?.getAttribute('aria-expanded')).toBe('false');
+    expect(container.textContent).toContain('检查协议');
+    expect(container.textContent).not.toContain('Read only.');
+    await act(async () => toggle!.click());
+    expect(container.textContent).toContain('Read only.');
   });
 
   it('超长 <role> 系统指令默认折叠为一行胶囊，不挤占真实任务指令', async () => {

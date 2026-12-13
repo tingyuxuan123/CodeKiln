@@ -3,26 +3,43 @@ import type { ToolDefinition } from '@earendil-works/pi-coding-agent';
 export interface MessageCoworkerDeps {
   from: string;
   peers: () => string[];
-  notify: (to: string, text: string) => void;
+  notify: (to: string, text: string) => boolean | undefined;
+}
+
+/** Peer coordination can piggyback on a live Run but never start a billable turn. */
+export class PeerInbox {
+  private runId?: string;
+  private messages: string[] = [];
+
+  offer(runId: string | undefined, message: string) {
+    if (!runId) return false;
+    if (this.runId !== runId) this.messages = [];
+    this.runId = runId;
+    if (this.messages.length >= 8 || message.length > 8192) return false;
+    this.messages.push(message);
+    return true;
+  }
+
+  take(runId: string | undefined) {
+    const messages = this.messages;
+    this.messages = [];
+    return runId && this.runId === runId ? messages : [];
+  }
 }
 
 function rosterLine(peers: string[]): string {
   return peers.length > 0 ? peers.join(', ') : '(none)';
 }
 
-/**
- * coworker → 同父会话另一 coworker。投递走对方会话的 notifier:
- * 闲则唤醒,忙则搭下一轮,不进主管 LLM 正文。
- */
+/** 同父会话内仅在本次运行中交换信息，不经会自动唤醒闲置会话的 notifier。 */
 export function createMessageCoworkerTool(deps: MessageCoworkerDeps): ToolDefinition {
   return {
     name: 'message_coworker',
     label: 'Message coworker',
     description:
       'Send a message to another named coworker under the same parent session. ' +
-      'Use this for peer coordination; do not route peer chat through the main agent. ' +
-      'Delivery is asynchronous: the recipient is woken if idle, otherwise the message ' +
-      'piggybacks on its next tool result. Replies arrive later via their message_coworker — ' +
+      'Only running peers can receive brief notes via their next tool result. Idle peers are not woken. ' +
+      'Delivery is best effort. Replies arrive later via their message_coworker — ' +
       'continue your own work after sending.',
     promptSnippet:
       'message_coworker: message a peer coworker (to + text). Async; they reply with message_coworker.',
@@ -62,12 +79,22 @@ export function createMessageCoworkerTool(deps: MessageCoworkerDeps): ToolDefini
           details: undefined,
         };
       }
-      deps.notify(target, `Message from coworker "${deps.from}":\n${text}`);
+      const queued = deps.notify(target, `Message from coworker "${deps.from}":\n${text}`);
+      if (queued === false)
+        return {
+          content: [
+            {
+              type: 'text' as const,
+              text: '(not queued: peer inactive or inbox limit reached. Inform the main agent instead.)',
+            },
+          ],
+          details: undefined,
+        };
       return {
         content: [
           {
             type: 'text' as const,
-            text: `(delivered to coworker "${target}" — async; any reply arrives later via message_coworker, continue your own work)`,
+            text: `(queued for coworker "${target}" — best effort this Run; any reply arrives later via message_coworker, continue your own work)`,
           },
         ],
         details: undefined,

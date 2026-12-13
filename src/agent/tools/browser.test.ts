@@ -94,6 +94,8 @@ describe('BrowserInvoker cancellation edges', () => {
     const requestId = emit.mock.calls[0][0].requestId;
 
     invoker.cancelAll('Browser action aborted', { waitForActReceipt: true });
+    expect(emit.mock.calls[0][0]).toMatchObject({ toolCallId: 'call', op: 'act' });
+    expect(emit.mock.calls[0][0].params).not.toHaveProperty('toolCallId');
     controller.abort();
     expect(emitCancel).toHaveBeenCalledExactlyOnceWith(requestId);
     const receipt = {

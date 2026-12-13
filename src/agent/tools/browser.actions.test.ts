@@ -25,7 +25,8 @@ describe('browser_act', () => {
     expect(invoke).toHaveBeenCalledExactlyOnceWith(
       'act',
       { steps: [{ action: 'click', target: '登录' }] },
-      undefined
+      undefined,
+      'c'
     );
   });
   it('accepts real GPT arguments with every optional field filled, without forwarding irrelevant fields', async () => {
@@ -64,7 +65,8 @@ describe('browser_act', () => {
           { action: 'wait', text: 'Result: hello', timeoutMs: 10000 },
         ],
       },
-      undefined
+      undefined,
+      'c'
     );
   });
   it('normalizes nested model arguments before schema validation and sends one request', async () => {
@@ -88,7 +90,8 @@ describe('browser_act', () => {
           { action: 'wait', text: 'ready', timeoutMs: 2000 },
         ],
       },
-      undefined
+      undefined,
+      'c'
     );
   });
 

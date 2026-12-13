@@ -4,6 +4,11 @@ import { DEFAULT_AUTO_RETRY_LIMIT, normalizeAutoRetryLimit } from '@shared/autoR
 import { chatTypographyVariables } from '@shared/chatTypography';
 import { parseCodeSearchAccountKey } from '@shared/codeSearch';
 import {
+  DEFAULT_COLLABORATION,
+  normalizeCollaboration,
+  validCollaboration,
+} from '@shared/collaboration';
+import {
   type DefaultModelRef,
   oauthCredentialBlock,
   sanitizeDefaultModel,
@@ -199,6 +204,7 @@ const initialState = {
   workspaceLayout: 'classic' as const,
   notifyMainAgentOnly: true,
   maxActiveCoworkers: DEFAULT_MAX_ACTIVE_COWORKERS,
+  collaboration: DEFAULT_COLLABORATION,
   autoRetryLimit: DEFAULT_AUTO_RETRY_LIMIT,
   sshTimeoutSeconds: DEFAULT_SSH_TIMEOUT_SECONDS,
   generationStallTimeoutMin: 0,
@@ -377,6 +383,10 @@ export const useSettingsStore = create<SettingsState>()(
       setNotifyMainAgentOnly: (notifyMainAgentOnly) => set({ notifyMainAgentOnly }),
       setMaxActiveCoworkers: (value) =>
         set({ maxActiveCoworkers: normalizeMaxActiveCoworkers(value) }),
+      setCollaboration: (patch) =>
+        set((state) => ({
+          collaboration: normalizeCollaboration({ ...state.collaboration, ...patch }),
+        })),
       setAutoRetryLimit: (value) => set({ autoRetryLimit: normalizeAutoRetryLimit(value) }),
       setSshTimeoutSeconds: (value) =>
         set({ sshTimeoutSeconds: normalizeSshTimeoutSeconds(value) }),
@@ -1110,6 +1120,9 @@ export const useSettingsStore = create<SettingsState>()(
           useSettingsStore.setState({ memoryModelIdleMinutes });
         }
         const maxActiveCoworkers = normalizeMaxActiveCoworkers(s.maxActiveCoworkers);
+        if (!validCollaboration(s.collaboration)) {
+          useSettingsStore.setState({ collaboration: normalizeCollaboration(s.collaboration) });
+        }
         if (maxActiveCoworkers !== s.maxActiveCoworkers) {
           useSettingsStore.setState({ maxActiveCoworkers });
         }

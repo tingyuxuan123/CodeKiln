@@ -1,4 +1,5 @@
 import { ENSO_AGENT_TYPE_KEY } from '@shared/builtinAgents';
+import { MODEL_STRENGTHS, normalizeStrengths, strengthLabels } from '@shared/collaboration';
 import { SUBAGENT_MODELS_CONFIGURE_PROMPT } from '@shared/i18n';
 import { pickModelCapabilityOverrides } from '@shared/modelCatalog';
 import type { ModelProvider, ModelThinkingLevelOverride } from '@shared/types';
@@ -105,87 +106,126 @@ export function SubagentModelsSettings() {
 
       {enabled && (
         <div className="space-y-1.5">
-          {entries.map((entry) => (
-            <div
-              key={entry.id}
-              data-slot="subagent-model-row"
-              className={cn(
-                'flex items-center gap-2 rounded-[6px] border px-2 py-1.5',
-                entry.enabled === false && 'bg-muted/50 text-muted-foreground'
-              )}
-            >
-              <Switch
-                data-slot="subagent-model-enabled"
-                aria-label={t('Enable subagent model')}
-                title={t('Make this model available to subagents')}
-                checked={entry.enabled !== false}
-                onCheckedChange={(enabled) => updateEntry(entry.id, { enabled })}
-              />
-              {entry.enabled === false && (
-                <Badge
-                  variant="outline"
-                  className="shrink-0 text-[calc(11rem/14)] text-muted-foreground"
-                >
-                  {t('Disabled')}
-                </Badge>
-              )}
-              <div className="shrink-0 rounded-[6px] border bg-background">
-                <ModelPicker
-                  providers={candidates}
-                  providerId={entry.providerId}
-                  modelId={entry.modelId}
-                  modelCapabilityOverrides={pickModelCapabilityOverrides(entry)}
-                  reasoningMode={isReasoningOverride(entry.reasoning) ? entry.reasoning : 'follow'}
-                  reasoningEnabled={entry.reasoning === 'on'}
-                  thinkingLevel={
-                    isThinkingLevelOverride(entry.thinkingLevel) ? entry.thinkingLevel : 'medium'
-                  }
-                  onReasoningModeChange={(mode, level) => {
-                    if (mode === 'follow') {
-                      updateEntry(entry.id, { reasoning: undefined, thinkingLevel: undefined });
-                    } else if (mode === 'on' && !isThinkingLevelOverride(entry.thinkingLevel)) {
-                      updateEntry(entry.id, { reasoning: 'on', thinkingLevel: level });
-                    } else {
-                      updateEntry(entry.id, { reasoning: mode });
-                    }
-                  }}
-                  onSelect={(providerId, modelId) => updateEntry(entry.id, { providerId, modelId })}
-                  onReasoningChange={(reasoningEnabled) =>
-                    updateEntry(entry.id, { reasoning: reasoningEnabled ? 'on' : 'off' })
-                  }
-                  onThinkingChange={(thinkingLevel) => updateEntry(entry.id, { thinkingLevel })}
-                  onReasoningNormalize={
-                    isReasoningOverride(entry.reasoning)
-                      ? (reasoningEnabled) =>
-                          updateEntry(entry.id, {
-                            reasoning: reasoningEnabled ? 'on' : 'off',
-                          })
-                      : ignoreInheritedNormalization
-                  }
-                  onThinkingNormalize={
-                    isThinkingLevelOverride(entry.thinkingLevel)
-                      ? (thinkingLevel) => updateEntry(entry.id, { thinkingLevel })
-                      : ignoreInheritedNormalization
-                  }
-                />
-              </div>
-              <Input
-                value={entry.description}
-                placeholder={t('When to use it, e.g. cheap and fast for simple subtasks')}
-                className="h-7 flex-1 text-[calc(12rem/14)]"
-                onChange={(event) => updateEntry(entry.id, { description: event.target.value })}
-              />
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                className="h-6 w-6 shrink-0 text-muted-foreground hover:text-destructive"
-                onClick={() => removeEntry(entry.id)}
+          {entries.map((entry) => {
+            const tags = normalizeStrengths(entry.strengths);
+            return (
+              <div
+                key={entry.id}
+                data-slot="subagent-model-row"
+                className={cn(
+                  'flex flex-wrap items-center gap-2 rounded-[6px] border px-2 py-2',
+                  entry.enabled === false && 'bg-muted/50 text-muted-foreground'
+                )}
               >
-                <Trash2 className="h-3.5 w-3.5" />
-              </Button>
-            </div>
-          ))}
+                <Switch
+                  data-slot="subagent-model-enabled"
+                  aria-label={t('Enable subagent model')}
+                  title={t('Make this model available to subagents')}
+                  checked={entry.enabled !== false}
+                  onCheckedChange={(enabled) => updateEntry(entry.id, { enabled })}
+                />
+                {entry.enabled === false && (
+                  <Badge
+                    variant="outline"
+                    className="shrink-0 text-[calc(11rem/14)] text-muted-foreground"
+                  >
+                    {t('Disabled')}
+                  </Badge>
+                )}
+                <div className="shrink-0 rounded-[6px] border bg-background">
+                  <ModelPicker
+                    providers={candidates}
+                    providerId={entry.providerId}
+                    modelId={entry.modelId}
+                    modelCapabilityOverrides={pickModelCapabilityOverrides(entry)}
+                    reasoningMode={
+                      isReasoningOverride(entry.reasoning) ? entry.reasoning : 'follow'
+                    }
+                    reasoningEnabled={entry.reasoning === 'on'}
+                    thinkingLevel={
+                      isThinkingLevelOverride(entry.thinkingLevel) ? entry.thinkingLevel : 'medium'
+                    }
+                    onReasoningModeChange={(mode, level) => {
+                      if (mode === 'follow') {
+                        updateEntry(entry.id, { reasoning: undefined, thinkingLevel: undefined });
+                      } else if (mode === 'on' && !isThinkingLevelOverride(entry.thinkingLevel)) {
+                        updateEntry(entry.id, { reasoning: 'on', thinkingLevel: level });
+                      } else {
+                        updateEntry(entry.id, { reasoning: mode });
+                      }
+                    }}
+                    onSelect={(providerId, modelId) =>
+                      updateEntry(entry.id, {
+                        providerId,
+                        modelId,
+                        ...(tags.length &&
+                        (providerId !== entry.providerId || modelId !== entry.modelId)
+                          ? { strengths: undefined }
+                          : {}),
+                      })
+                    }
+                    onReasoningChange={(reasoningEnabled) =>
+                      updateEntry(entry.id, { reasoning: reasoningEnabled ? 'on' : 'off' })
+                    }
+                    onThinkingChange={(thinkingLevel) => updateEntry(entry.id, { thinkingLevel })}
+                    onReasoningNormalize={
+                      isReasoningOverride(entry.reasoning)
+                        ? (reasoningEnabled) =>
+                            updateEntry(entry.id, {
+                              reasoning: reasoningEnabled ? 'on' : 'off',
+                            })
+                        : ignoreInheritedNormalization
+                    }
+                    onThinkingNormalize={
+                      isThinkingLevelOverride(entry.thinkingLevel)
+                        ? (thinkingLevel) => updateEntry(entry.id, { thinkingLevel })
+                        : ignoreInheritedNormalization
+                    }
+                  />
+                </div>
+                <Input
+                  value={entry.description}
+                  placeholder={t('When to use it, e.g. cheap and fast for simple subtasks')}
+                  className="h-7 min-w-36 flex-1 text-[calc(12rem/14)]"
+                  onChange={(event) => updateEntry(entry.id, { description: event.target.value })}
+                />
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  className="h-6 w-6 shrink-0 text-muted-foreground hover:text-destructive"
+                  onClick={() => removeEntry(entry.id)}
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </Button>
+                <div
+                  role="group"
+                  aria-label={t('Model strengths')}
+                  className="flex w-full flex-wrap items-center gap-1 text-[calc(11rem/14)]"
+                >
+                  <span className="mr-1 text-muted-foreground">{t('Model strengths')}</span>
+                  {MODEL_STRENGTHS.map((tag) => {
+                    const selected = tags.includes(tag);
+                    return (
+                      <button
+                        key={tag}
+                        type="button"
+                        aria-pressed={selected}
+                        onClick={() =>
+                          updateEntry(entry.id, {
+                            strengths: selected ? tags.filter((t) => t !== tag) : [...tags, tag],
+                          })
+                        }
+                        className="rounded-md px-1.5 py-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground aria-pressed:bg-primary/10 aria-pressed:font-medium aria-pressed:text-primary focus-visible:ring-1"
+                      >
+                        {t(strengthLabels[tag])}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })}
 
           <Button
             type="button"

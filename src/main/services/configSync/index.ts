@@ -118,6 +118,10 @@ export const CONFIG_SYNC_FIELD_POLICY = {
   chatWide: { mode: 'portable' },
   notifyMainAgentOnly: { mode: 'portable' },
   maxActiveCoworkers: { mode: 'portable' },
+  collaboration: {
+    mode: 'excluded',
+    reason: 'Device-local delegation and spending limits must not change on import',
+  },
   autoRetryLimit: { mode: 'portable' },
   generationStallTimeoutMin: { mode: 'portable' },
   autoArchiveIdleDays: { mode: 'portable' },

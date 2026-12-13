@@ -6,6 +6,7 @@ import {
   addSidePanelMobileDevices,
   bindSidePanelDock,
   disposeConversationResources,
+  focusExistingBrowserTab,
   openSidePanelBrowserUrl,
 } from './sidePanelDock';
 import { resolveSidePanelDockConversationId } from './sidePanelDockId';
@@ -167,6 +168,42 @@ describe('openSidePanelBrowserUrl', () => {
 });
 
 describe('浏览器自动展示与用户输入焦点', () => {
+  it('从回执只定位来源会话已有的浏览器面板，不误选同 dock 的其它会话或非浏览器页', () => {
+    const { api, addPanel } = fakeDock();
+    const focus = vi.fn();
+    let component = 'browser';
+    Object.assign(api, {
+      getPanel: (id: string) =>
+        id === 'browser:existing'
+          ? {
+              focus,
+              api: { component, getParameters: () => ({ conversationId: 'btw' }) },
+            }
+          : undefined,
+    });
+    bindSidePanelDock('parent', api);
+    expect(focusExistingBrowserTab('parent', 'browser:existing')).toBe(false);
+    expect(focusExistingBrowserTab('btw', 'browser:closed')).toBe(false);
+    component = 'terminal';
+    expect(focusExistingBrowserTab('btw', 'browser:existing')).toBe(false);
+    expect(harness.ensureOpen).not.toHaveBeenCalled();
+    component = 'browser';
+    expect(focusExistingBrowserTab('btw', 'browser:existing')).toBe(true);
+    expect(harness.ensureOpen).toHaveBeenCalledExactlyOnceWith('parent');
+    expect(focus).toHaveBeenCalledOnce();
+    expect(addPanel).not.toHaveBeenCalled();
+    expect(harness.navigate).not.toHaveBeenCalled();
+  });
+
+  it('历史回执不在冷挂载时排队创建网页', async () => {
+    expect(focusExistingBrowserTab('cold', 'browser:existing')).toBe(false);
+    const { api, addPanel } = fakeDock();
+    bindSidePanelDock('cold', api);
+    await Promise.resolve();
+    expect(harness.ensureOpen).not.toHaveBeenCalled();
+    expect(addPanel).not.toHaveBeenCalled();
+  });
+
   it('自动导航完成通知不重新聚焦已存在的浏览器面板', () => {
     const focus = vi.fn();
     const api = {

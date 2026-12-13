@@ -61,6 +61,20 @@ describe('config sync codec', () => {
     },
   });
 
+  it('round-trips model strengths but rejects malformed or duplicate tags', () => {
+    const source = subagentBundle();
+    const entry = source.state.subagentModels[0];
+    const withTags = (strengths: unknown) => ({
+      ...source,
+      state: { ...source.state, subagentModels: [{ ...entry, strengths }] },
+    });
+    expect(validateBundle(withTags(['review', 'research'])).state.subagentModels[0]).toMatchObject({
+      strengths: ['review', 'research'],
+    });
+    for (const invalid of [['review', 'review'], ['inject'], 'review', [2]])
+      expect(() => validateBundle(withTags(invalid))).toThrow();
+  });
+
   it.each([false, true])('子模型可用性在敏感配置=%s 的导出导入中无损保留', async (encrypted) => {
     const source = subagentBundle();
     source.secretsIncluded = encrypted;

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { type ChildSessionIdentity, isSameChildSessionIdentity } from '@shared/builtinAgents';
+import { normalizeCollaboration } from '@shared/collaboration';
 import type {
   AgentControlContext,
   AgentControlDismissRequest,
@@ -133,6 +134,8 @@ interface Waiter {
 
 export interface AgentServiceOptions {
   runtime: AgentServiceRuntime;
+  /** Main reads current settings; a tool call cannot raise its own limits. */
+  collaboration?: () => unknown;
   randomUuid?: () => string;
   now?: () => number;
   allowedModes?: (context: AgentControlContext) => ReadonlySet<AgentMode>;
@@ -238,7 +241,17 @@ function promptForRun(run: RunRecord): string {
   )}`;
 }
 
+interface RequestBudget {
+  generation: string;
+  deliveryId?: string;
+  seq: number;
+  total: number;
+  byAgent: Map<string, number>;
+}
+
 export class AgentService implements AgentServiceContract {
+  private readonly budgets = new Map<string, RequestBudget>();
+  private readonly starting = new Map<string, number>();
   private readonly agents = new Map<string, AgentRecord>();
   private readonly runs = new Map<string, RunRecord>();
   private readonly waiters = new Set<Waiter>();
@@ -249,6 +262,76 @@ export class AgentService implements AgentServiceContract {
   constructor(private readonly options: AgentServiceOptions) {
     this.randomUuid = options.randomUuid ?? randomUUID;
     this.now = options.now ?? Date.now;
+  }
+
+  /** Synchronous admission. Pending spawns count even before child-ready. Queued work on
+   * one coworker takes a single parallel slot, but each new Run spends one unit. */
+  private reserve(
+    context: AgentControlContext,
+    agentId?: string
+  ): AgentServiceResult<{
+    ready: (id: string) => void;
+    refund: () => void;
+  }> {
+    if (!this.options.collaboration || context.actor.kind !== 'agent')
+      return { ok: true, value: { ready: () => {}, refund: () => {} } };
+    const policy = normalizeCollaboration(this.options.collaboration());
+    if (policy.mode === 'off')
+      return failure('mode-disabled', 'Automatic collaboration is disabled.');
+    const id = context.owner.ownerId;
+    const actor = context.actor.identity;
+    const generation = 'parent' in actor ? actor.parent.generation : actor.generation;
+    const pending = this.starting.get(id) ?? 0;
+    const active = new Set<string>();
+    for (const run of this.runs.values()) {
+      if (run.context.owner.ownerId === id && !TERMINAL_RUN_STATUSES.has(run.status))
+        active.add(run.agentId);
+    }
+    if ((!agentId || !active.has(agentId)) && pending + active.size >= policy.maxParallel) {
+      return failure(
+        'invalid-state',
+        `Parallel agent limit (${policy.maxParallel}) reached. Continue inline or wait for completion.`
+      );
+    }
+    const old = this.budgets.get(id);
+    const budget: RequestBudget =
+      old?.generation === generation ? old : { generation, seq: 0, total: 0, byAgent: new Map() };
+    if (policy.maxRuns && budget.total >= policy.maxRuns)
+      return failure(
+        'invalid-state',
+        'Run budget reached. Do not retry; finish inline or report what remains.'
+      );
+    const previous = agentId ? (budget.byAgent.get(agentId) ?? 0) : 0;
+    if (previous > policy.maxRevisions)
+      return failure(
+        'invalid-state',
+        'Coworker follow-up limit reached. Do not spawn a replacement; report unresolved issues.'
+      );
+    this.budgets.set(id, budget);
+    budget.total++;
+    if (!agentId) this.starting.set(id, pending + 1);
+    else budget.byAgent.set(agentId, previous + 1);
+    const releaseSlot = () => {
+      const count = this.starting.get(id) ?? 0;
+      if (count <= 1) this.starting.delete(id);
+      else this.starting.set(id, count - 1);
+    };
+    let assigned = agentId;
+    return {
+      ok: true,
+      value: {
+        ready: (startedId) => {
+          releaseSlot();
+          assigned = startedId;
+          budget.byAgent.set(startedId, 1);
+        },
+        refund: () => {
+          budget.total--;
+          if (!assigned) releaseSlot();
+          else budget.byAgent.set(assigned, previous);
+        },
+      },
+    };
   }
 
   /** Main 从权威 child metadata 恢复持久 coworker；task 与非 agent-tool child 不得调用。 */
@@ -289,6 +372,8 @@ export class AgentService implements AgentServiceContract {
     }
     const reservationId = this.randomUuid();
     const runId = this.randomUuid();
+    const reserved = this.reserve(request.context);
+    if (!reserved.ok) return reserved;
     let identity: ChildSessionIdentity;
     try {
       identity = await this.options.runtime.spawn({
@@ -302,6 +387,7 @@ export class AgentService implements AgentServiceContract {
         ...(request.thinking ? { thinking: request.thinking } : {}),
       });
     } catch (error) {
+      reserved.value.refund();
       return failure('runtime-unavailable', error instanceof Error ? error.message : String(error));
     }
     // Main 重启后只能按 instanceId 认领 coworker；以它为 agentId，模型手里的 id 才不会失效。
@@ -319,8 +405,10 @@ export class AgentService implements AgentServiceContract {
     const run = this.createRun(agent, runId, request.prompt, request.schema, request.gate);
     this.agents.set(agentId, agent);
     this.runs.set(runId, run);
+    reserved.value.ready(agentId);
     const started = await this.startRun(agent, run, true);
     if (!started.ok) {
+      reserved.value.refund();
       this.agents.delete(agentId);
       this.runs.delete(runId);
       await this.options.runtime.dismiss({
@@ -355,6 +443,11 @@ export class AgentService implements AgentServiceContract {
       }
       const delivery = request.delivery ?? 'auto';
       if (active && delivery !== 'next') {
+        if (
+          request.context.actor.kind === 'agent' &&
+          normalizeCollaboration(this.options.collaboration?.()).mode === 'off'
+        )
+          return failure('mode-disabled', 'Automatic collaboration is disabled.');
         if (active.status === 'validating') {
           return failure('invalid-state', 'The active Run is validating and cannot be steered.');
         }
@@ -385,6 +478,8 @@ export class AgentService implements AgentServiceContract {
       if (agent.value.mode !== 'coworker') {
         return failure('invalid-state', 'A task Agent cannot start another Run.');
       }
+      const reserved = this.reserve(request.context, request.agentId);
+      if (!reserved.ok) return reserved;
       const runId = this.randomUuid();
       const run = this.createRun(agent.value, runId, request.message, request.schema, request.gate);
       this.runs.set(runId, run);
@@ -402,7 +497,10 @@ export class AgentService implements AgentServiceContract {
         };
       }
       const started = await this.startRun(agent.value, run, true);
-      if (!started.ok) return started;
+      if (!started.ok) {
+        reserved.value.refund();
+        return started;
+      }
       return {
         ok: true,
         value: {
@@ -614,6 +712,7 @@ export class AgentService implements AgentServiceContract {
 
   observe(event: AgentWorkerEvent | { type: 'worker-exited' }): void {
     if (event.type === 'worker-exited') {
+      this.budgets.clear();
       for (const agent of this.agents.values()) {
         for (const run of this.runs.values()) {
           if (run.agentId !== agent.agentId || TERMINAL_RUN_STATUSES.has(run.status)) continue;
@@ -628,6 +727,30 @@ export class AgentService implements AgentServiceContract {
       }
       return;
     }
+    if (event.type === 'delivery-settled' && !('parent' in event.identity)) {
+      const { sessionId, generation } = event.identity;
+      const current = this.budgets.get(sessionId);
+      if (
+        !current ||
+        (current.generation === generation &&
+          event.seq > current.seq &&
+          current.deliveryId !== event.deliveryId)
+      ) {
+        this.budgets.set(sessionId, {
+          generation,
+          deliveryId: event.deliveryId,
+          seq: event.seq,
+          total: 0,
+          byAgent: new Map(),
+        });
+      }
+      return;
+    }
+    if (
+      event.type === 'parent-ended' &&
+      this.budgets.get(event.identity.sessionId)?.generation === event.identity.generation
+    )
+      this.budgets.delete(event.identity.sessionId);
     if (!('identity' in event) || !('parent' in event.identity)) return;
     let agent = [...this.agents.values()].find((candidate) =>
       isSameChildSessionIdentity(candidate.identity, event.identity)
@@ -804,15 +927,20 @@ export class AgentService implements AgentServiceContract {
     run.status = 'running';
     run.startedAt = this.now();
     this.pushProgress(agent.context.owner.ownerId);
-    const prompted = await this.options.runtime.prompt({
-      context: agent.context,
-      identity: agent.identity,
-      agentId: agent.agentId,
-      runId: run.runId,
-      prompt: promptForRun(run),
-      ...(run.schema !== undefined ? { schema: run.schema } : {}),
-      ...(run.gate !== undefined ? { gate: run.gate } : {}),
-    });
+    const prompted = await this.options.runtime
+      .prompt({
+        context: agent.context,
+        identity: agent.identity,
+        agentId: agent.agentId,
+        runId: run.runId,
+        prompt: promptForRun(run),
+        ...(run.schema !== undefined ? { schema: run.schema } : {}),
+        ...(run.gate !== undefined ? { gate: run.gate } : {}),
+      })
+      .catch((error: unknown) => ({
+        ok: false,
+        error: error instanceof Error ? error.message : String(error),
+      }));
     if (prompted.ok) return { ok: true };
     agent.activeRunId = undefined;
     agent.status = 'ready';

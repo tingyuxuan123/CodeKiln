@@ -512,6 +512,7 @@ describe('CapabilityGateway OAuth/default/secret/receipt', () => {
         providerId: 'provider-1',
         modelId: 'model-1',
         description: '原说明',
+        strengths: ['research', 'fast'],
         reasoning: 'on',
         thinkingLevel: 'high',
         ...(enabled === undefined ? {} : { enabled }),

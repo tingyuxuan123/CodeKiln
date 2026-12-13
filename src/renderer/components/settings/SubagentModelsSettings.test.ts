@@ -108,6 +108,17 @@ beforeEach(() => {
 });
 
 describe('SubagentModelsSettings reasoning controls', () => {
+  it('展示已有专长且切换模型时不会把旧模型的专长移植到新模型', () => {
+    const html = renderEntries([entry('configured', { strengths: ['review'] })]);
+    expect(html).toContain('aria-pressed="true"');
+    expect(html).toContain('Review');
+    (harness.pickerProps[0].onSelect as (p: string, m: string) => void)('api', 'other');
+    expect(harness.updateEntry).toHaveBeenCalledWith('configured', {
+      providerId: 'api',
+      modelId: 'other',
+      strengths: undefined,
+    });
+  });
   it.each([undefined, 'on'] as const)(
     '缺深度的旧数据只在点击 On 后原子初始化推理和支持档位：%s',
     (reasoning) => {

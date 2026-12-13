@@ -408,6 +408,7 @@ export const IPC_CHANNELS = {
   BROWSER_GO_FORWARD: 'browser:go-forward',
   BROWSER_RELOAD: 'browser:reload',
   BROWSER_STOP: 'browser:stop',
+  BROWSER_SET_MANUAL: 'browser:set-manual',
   BROWSER_SET_DEVICE: 'browser:set-device',
   BROWSER_HISTORY: 'browser:history',
   BROWSER_DOWNLOADS: 'browser:downloads',

@@ -2,7 +2,8 @@ import { AlertCircle, RefreshCw } from 'lucide-react';
 import { useEffect, useMemo, useRef } from 'react';
 import { ChatHostContext } from '@/components/chat/chatHost';
 import { MarkdownLinkContext } from '@/components/chat/Markdown';
-import { MessageTimeline } from '@/components/chat/MessageTimeline';
+import { CHAT_COL, MessageTimeline } from '@/components/chat/MessageTimeline';
+import { SubagentInput } from '@/components/chat/SubagentObservation';
 import { agentCardTitle } from '@/components/chat/taskDock';
 import { Button } from '@/components/ui/button';
 import { useSubagentDirectory } from '@/hooks/useSubagentDirectory';
@@ -24,10 +25,12 @@ export function SubagentSessionView({
   parentConversationId,
   childConversationId,
   visible,
+  inTab = false,
 }: {
   parentConversationId: string;
   childConversationId: string;
   visible: boolean;
+  inTab?: boolean;
 }) {
   const { t } = useI18n();
   const conversation = useSessionsStore((state) => state.conversations[childConversationId]);
@@ -38,7 +41,7 @@ export function SubagentSessionView({
           ?.childConversationId
       : undefined;
   });
-  const entry = useSubagentDirectory(parentConversationId).find(
+  const entry = useSubagentDirectory(parentConversationId, !inTab).find(
     (item) => item.childConversationId === childConversationId
   );
   const parentWorktree = useSessionsStore((state) => {
@@ -203,65 +206,72 @@ export function SubagentSessionView({
     <ChatHostContext.Provider value={host}>
       <MarkdownLinkContext.Provider value={linkContext}>
         <div className="flex h-full min-h-0 flex-col bg-background">
-          <div className="flex shrink-0 items-center gap-2 border-b border-border/60 px-3 py-2">
-            <div className="min-w-0 flex-1">
-              <div className="flex min-w-0 items-center gap-1.5">
-                <span className={cn('size-2 shrink-0 rounded-full', dotClass)} aria-hidden="true" />
-                <p
-                  className="truncate text-[calc(13rem/14)] font-medium text-foreground"
-                  title={entry?.title}
-                >
-                  {cleanTitle}
+          {!inTab && (
+            <div className="flex shrink-0 items-center gap-2 border-b border-border/60 px-3 py-2">
+              <div className="min-w-0 flex-1">
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <span
+                    className={cn('size-2 shrink-0 rounded-full', dotClass)}
+                    aria-hidden="true"
+                  />
+                  <p
+                    className="truncate text-[calc(13rem/14)] font-medium text-foreground"
+                    title={entry?.title}
+                  >
+                    {cleanTitle}
+                  </p>
+                  <span
+                    title={readonlyNotice}
+                    className="shrink-0 rounded-full bg-control/60 px-1.5 py-0.5 text-[calc(10rem/14)] text-muted-foreground"
+                  >
+                    {t('Read-only')}
+                  </span>
+                </div>
+                <p className="mt-0.5 truncate pl-3.5 text-[calc(11rem/14)] text-muted-foreground">
+                  {lifecycleText}
+                  {entry?.ended && status !== 'ended'
+                    ? ` · ${t('Last run: {{status}}', { status: statusText })}`
+                    : ''}
+                  {entry?.modelId ? ` · ${entry.modelId}` : ''}
                 </p>
-                <span
-                  title={readonlyNotice}
-                  className="shrink-0 rounded-full bg-control/60 px-1.5 py-0.5 text-[calc(10rem/14)] text-muted-foreground"
-                >
-                  {t('Read-only')}
-                </span>
               </div>
-              <p className="mt-0.5 truncate pl-3.5 text-[calc(11rem/14)] text-muted-foreground">
-                {lifecycleText}
-                {entry?.ended && status !== 'ended'
-                  ? ` · ${t('Last run: {{status}}', { status: statusText })}`
-                  : ''}
-                {entry?.modelId ? ` · ${entry.modelId}` : ''}
-              </p>
-            </div>
-            {entry?.canOpenConversation && (
+              {entry?.canOpenConversation && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="h-7 text-[calc(11rem/14)]"
+                  onClick={() => {
+                    const state = useSessionsStore.getState();
+                    if (
+                      !selectSubagentDirectory(state.conversations, parentConversationId).find(
+                        (item) => item.childConversationId === childConversationId
+                      )?.canOpenConversation
+                    )
+                      return;
+                    state.selectConversation(parentConversationId);
+                    useSessionsStore
+                      .getState()
+                      .selectTab(parentConversationId, childConversationId);
+                  }}
+                >
+                  {t('Open conversation')}
+                </Button>
+              )}
               <Button
-                variant="outline"
-                size="sm"
-                className="h-7 text-[calc(11rem/14)]"
-                onClick={() => {
-                  const state = useSessionsStore.getState();
-                  if (
-                    !selectSubagentDirectory(state.conversations, parentConversationId).find(
-                      (item) => item.childConversationId === childConversationId
-                    )?.canOpenConversation
-                  )
-                    return;
-                  state.selectConversation(parentConversationId);
-                  useSessionsStore.getState().selectTab(parentConversationId, childConversationId);
-                }}
+                variant="ghost"
+                size="icon"
+                className="h-7 w-7 shrink-0"
+                title={t('Reload recorded history')}
+                aria-label={t('Reload recorded history')}
+                disabled={Boolean(conversation.reloading || conversation.historyLoading)}
+                onClick={() =>
+                  void useSessionsStore.getState().reloadConversation(childConversationId)
+                }
               >
-                {t('Open conversation')}
+                <RefreshCw className="h-3.5 w-3.5" />
               </Button>
-            )}
-            <Button
-              variant="ghost"
-              size="icon"
-              className="h-7 w-7 shrink-0"
-              title={t('Reload recorded history')}
-              aria-label={t('Reload recorded history')}
-              disabled={Boolean(conversation.reloading || conversation.historyLoading)}
-              onClick={() =>
-                void useSessionsStore.getState().reloadConversation(childConversationId)
-              }
-            >
-              <RefreshCw className="h-3.5 w-3.5" />
-            </Button>
-          </div>
+            </div>
+          )}
           {historyError && (
             <div
               role="alert"
@@ -316,6 +326,13 @@ export function SubagentSessionView({
               }
             />
           </div>
+          {inTab && entry && (
+            <div className="@container grid shrink-0 grid-cols-[minmax(0,1fr)_var(--scrollbar-size)] pb-3">
+              <div className={CHAT_COL}>
+                <SubagentInput entry={entry} />
+              </div>
+            </div>
+          )}
         </div>
       </MarkdownLinkContext.Provider>
     </ChatHostContext.Provider>

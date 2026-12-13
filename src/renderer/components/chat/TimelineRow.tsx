@@ -74,8 +74,7 @@ import { useSubagentProcess } from '@/hooks/useSubagentProcess';
 import { type TFunction, useI18n } from '@/i18n';
 import { diffCacheKey } from '@/lib/diffCacheKey';
 import { parseMcpToolName } from '@/lib/mcpToolName';
-import { addSidePanelChanges, addSidePanelSubagent } from '@/lib/sidePanelDock';
-import { resolveSubagentTarget } from '@/lib/subagentTargets';
+import { addSidePanelChanges } from '@/lib/sidePanelDock';
 import { stripAnsi } from '@/lib/terminalText';
 import { SUBAGENT_OP_LABEL_KEYS, TOOL_LABEL_KEYS, toolLabel } from '@/lib/toolLabels';
 import { cn } from '@/lib/utils';
@@ -276,10 +275,7 @@ function itemEqual(prev: TimelineRowProps, next: TimelineRowProps): boolean {
         a.stats.fetches === b.stats.fetches &&
         a.stats.thinkingMs === b.stats.thinkingMs &&
         a.exploring === b.exploring &&
-        a.browser?.count === b.browser?.count &&
-        a.browser?.thinkingMs === b.browser?.thinkingMs &&
-        a.browser?.failed === b.browser?.failed &&
-        a.browser?.warnings === b.browser?.warnings &&
+        (a.browser === b.browser || JSON.stringify(a.browser) === JSON.stringify(b.browser)) &&
         a.worklog?.status === b.worklog?.status &&
         a.worklog?.forced === b.worklog?.forced &&
         a.worklog?.durationMs === b.worklog?.durationMs &&
@@ -727,19 +723,6 @@ const SUBAGENT_NOTICE_STATUS: Record<
 function RoleDirectiveBlock({ text }: { text: string }) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
-  const compact = text.length <= 120 && !text.includes('\n');
-  if (compact) {
-    return (
-      <div className="mb-2 rounded-md bg-background/60 px-2.5 py-1.5 text-[calc(11rem/14)] text-muted-foreground">
-        <span className="font-semibold">{t('Role')}</span> · {text}
-      </div>
-    );
-  }
-  const preview =
-    text
-      .split('\n')
-      .map((line) => line.trim())
-      .find(Boolean) ?? '';
   return (
     <div
       data-role-directive=""
@@ -756,8 +739,7 @@ function RoleDirectiveBlock({ text }: { text: string }) {
           className={cn('size-3 shrink-0 transition-transform', open && 'rotate-90')}
         />
         <span className="shrink-0 font-medium text-foreground/85">{t('Role instructions')}</span>
-        {preview && <span className="min-w-0 flex-1 truncate opacity-75">{preview}</span>}
-        <span className="shrink-0 text-[calc(10rem/14)] tabular-nums opacity-70">
+        <span className="ml-auto shrink-0 text-[calc(10rem/14)] tabular-nums opacity-70">
           {t('{{count}} chars', { count: text.length })}
         </span>
       </button>
@@ -772,22 +754,12 @@ function RoleDirectiveBlock({ text }: { text: string }) {
 
 function SubagentNotificationCard({ notice }: { notice: SubagentNotice }) {
   const { t } = useI18n();
-  const hostSessionId = useChatHost()?.sessionId;
+  const host = useChatHost();
+  const hostSessionId = useContext(ChatSessionContext) ?? host?.sessionId;
   const [collapsed, setCollapsed] = useState(false);
-  const canOpen = useSessionsStore((state) =>
-    hostSessionId
-      ? Boolean(resolveSubagentTarget(state.conversations, hostSessionId, notice.agentId))
-      : false
-  );
-  const openProcess = () => {
-    if (!hostSessionId) return;
-    const target = resolveSubagentTarget(
-      useSessionsStore.getState().conversations,
-      hostSessionId,
-      notice.agentId
-    );
-    if (target) addSidePanelSubagent(target);
-  };
+  const { openableAgentIds, openAgent } = useSubagentProcess(hostSessionId, [notice.agentId]);
+  const canOpen = openableAgentIds.has(notice.agentId);
+  const openProcess = () => openAgent(notice.agentId);
   const meta = SUBAGENT_NOTICE_STATUS[notice.status];
   const cleanTitle = agentCardTitle(notice.title);
   const toggleLabel = collapsed ? t('Expand') : t('Collapse');

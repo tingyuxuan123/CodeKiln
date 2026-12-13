@@ -76,6 +76,8 @@ import {
 
 interface TaskBarProps {
   sessionId: string;
+  /** 桌面主会话的本地目录在顶部展示；旧远程推送仍由此处承接。 */
+  agentsInTabs?: boolean;
   tasks: BackgroundTaskInfo[];
   /** 旧版 worker / 远程节点推送的子代理行；本机子代理以持久目录为准 */
   subagents: SubagentInfo[];
@@ -94,9 +96,17 @@ type DockKind = 'bash' | 'agent' | 'todo';
  * 按钮直接带运行数与失败红点；点开在输入框上方弹出列表，可在「运行中 / 全部」间切换。
  * 子代理入口来自持久 child metadata：会话派过子代理就保留，全部结束后仍可回看。
  */
-export function TaskBar({ sessionId, tasks, subagents, readOnly, todos, cwd }: TaskBarProps) {
+export function TaskBar({
+  sessionId,
+  tasks,
+  subagents,
+  readOnly,
+  todos,
+  cwd,
+  agentsInTabs,
+}: TaskBarProps) {
   const { t } = useI18n();
-  const directory = useSubagentDirectory(sessionId);
+  const directory = useSubagentDirectory(sessionId, !agentsInTabs);
   const [open, setOpen] = useState<DockKind | null>(null);
   const [dismissedTodoId, setDismissedTodoId] = useState<string | null>(null);
   const bash = bashDockSummary(tasks);
@@ -106,7 +116,7 @@ export function TaskBar({ sessionId, tasks, subagents, readOnly, todos, cwd }: T
   // 远程节点没有本机 child 会话，只有推送行；目录为空时退回推送行
   const legacyAgents = directory.length === 0 ? subagents : [];
   const agents =
-    agentDockSummary(directory) ??
+    (agentsInTabs ? null : agentDockSummary(directory)) ??
     (legacyAgents.length > 0
       ? {
           total: legacyAgents.length,

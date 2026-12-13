@@ -906,6 +906,45 @@ describe('parent/child commands', () => {
       parseAgentCommand({ type: 'rewind', identity: parent, userIndexFromEnd: 0 })
     ).not.toBeNull();
   });
+  it('只允许结构化协作策略和已知模型专长进入 worker', () => {
+    const spawn = {
+      type: 'spawn-parent',
+      identity: parent,
+      cwd: '/repo',
+      model,
+      collaboration: {
+        mode: 'smart',
+        maxParallel: 3,
+        maxRevisions: 1,
+        maxRuns: 5,
+        review: true,
+        preferDifferent: true,
+        reuse: true,
+        peerMessages: true,
+      },
+      subagentModels: [{ name: 'provider/model', config: model, strengths: ['design'] }],
+    };
+    expect(parseAgentCommand(spawn)).toEqual(spawn);
+    for (const dirty of [
+      { mode: 'bad' },
+      { maxParallel: -1 },
+      { maxRuns: 1.5 },
+      { maxRevisions: 100 },
+      { peerMessages: 'yes' },
+      { extra: true },
+    ]) {
+      expect(
+        parseAgentCommand({ ...spawn, collaboration: { ...spawn.collaboration, ...dirty } })
+      ).toBeNull();
+    }
+    expect(
+      parseAgentCommand({
+        ...spawn,
+        subagentModels: [{ ...spawn.subagentModels[0], strengths: ['fake'] }],
+      })
+    ).toBeNull();
+  });
+
   it('spawn-parent 必须 exact generation；旧 spawn/sessionId shape 拒绝', () => {
     const command = { type: 'spawn-parent', identity: parent, cwd: '/repo', model };
     expect(parseAgentCommand(command)).toEqual(command);
@@ -2512,6 +2551,14 @@ describe('custom entry and snapshot projection', () => {
 });
 
 describe('browser-invoke / browser-result', () => {
+  it('仅允许有效的可选进度关联 ID，仍拒绝未知字段', () => {
+    const live = { ...invoke, op: 'act', toolCallId: 'call-1' };
+    expect(parseAgentWorkerEvent(live)).toEqual(live);
+    expect(parseAgentWorkerEvent({ ...live, label: 'x' })).toBeNull();
+    for (const toolCallId of [null, '', ' ', {}, 'x'.repeat(2049)]) {
+      expect(parseAgentWorkerEvent({ ...live, toolCallId })).toBeNull();
+    }
+  });
   const invoke = {
     type: 'browser-invoke',
     identity: parent,

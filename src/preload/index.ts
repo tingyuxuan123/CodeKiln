@@ -1301,14 +1301,16 @@ const electronAPI = {
       tabId: string,
       conversationId: string,
       viewport: { x: number; y: number; width: number; height: number } | null,
-      covered = false
+      covered = false,
+      appearance?: { locale: 'zh' | 'en'; dark: boolean }
     ): Promise<BrowserTabState> =>
       ipcRenderer.invoke(
         IPC_CHANNELS.BROWSER_SET_VIEWPORT,
         tabId,
         conversationId,
         viewport,
-        covered
+        covered,
+        appearance
       ),
     /** 模态浮层开合：fire-and-forget，越早越好 */
     setOverlayActive: (active: boolean): void => {
@@ -1328,6 +1330,12 @@ const electronAPI = {
       ipcRenderer.invoke(IPC_CHANNELS.BROWSER_RELOAD, tabId),
     stop: (tabId: string): Promise<{ ok: boolean; error?: string }> =>
       ipcRenderer.invoke(IPC_CHANNELS.BROWSER_STOP, tabId),
+    setManual: (
+      tabId: string,
+      conversationId: string,
+      manual: boolean
+    ): Promise<BrowserResult<BrowserTabState>> =>
+      ipcRenderer.invoke(IPC_CHANNELS.BROWSER_SET_MANUAL, tabId, conversationId, manual),
     setDevice: (
       tabId: string,
       conversationId: string,

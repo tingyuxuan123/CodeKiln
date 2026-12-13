@@ -1,3 +1,4 @@
+import { type ModelStrength, normalizeStrengths } from '@shared/collaboration';
 import { isClassifierOnlyProvider } from '@shared/providerCatalog';
 import type {
   ModelProvider,
@@ -18,6 +19,7 @@ export interface SubagentModelRef {
   modelId: string;
   /** 用户写的选型依据(空串不透传) */
   description?: string;
+  strengths?: ModelStrength[];
   /** 条目级推理覆盖(缺省 = 跟随父会话;非法值不透传) */
   reasoning?: ModelReasoningOverride;
   thinkingLevel?: ModelThinkingLevelOverride;
@@ -56,6 +58,7 @@ export function pickSubagentModelRefs(
     const count = (named.get(base) ?? 0) + 1;
     named.set(base, count);
     const description = typeof entry.description === 'string' ? entry.description.trim() : '';
+    const strengths = normalizeStrengths(entry.strengths);
     const reasoning = MODEL_REASONING_OVERRIDES.includes(entry.reasoning as ModelReasoningOverride)
       ? entry.reasoning
       : undefined;
@@ -69,6 +72,7 @@ export function pickSubagentModelRefs(
       providerId: provider.id,
       modelId: model.id,
       ...(description ? { description } : {}),
+      ...(strengths.length ? { strengths } : {}),
       ...(reasoning ? { reasoning } : {}),
       ...(thinkingLevel ? { thinkingLevel } : {}),
     });

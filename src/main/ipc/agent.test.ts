@@ -1924,6 +1924,34 @@ describe('agent IPC 标题总结：回退链全部可解析候选一次性下发
         result: { tabId: 'tab-1', browserTarget: 'builtin' },
       });
     });
+    it('批次进度沿用已校验的真实调用标识而非模型传入的参数', async () => {
+      invoke('batch-progress', {
+        op: 'act',
+        toolCallId: 'tool-id',
+        params: { steps: [{ action: 'scroll' }] },
+      });
+      expect(mocks.browserInvoke).toHaveBeenCalledWith(
+        parent.sessionId,
+        'act',
+        { steps: [{ action: 'scroll' }] },
+        expect.objectContaining({ toolCallId: 'tool-id', signal: expect.any(AbortSignal) })
+      );
+      await Promise.resolve();
+    });
+    it('同一轮工具之间保留浏览器提示，停止后撤销，下轮不复用旧信号', async () => {
+      invoke('gesture-one');
+      await Promise.resolve();
+      const first = mocks.browserInvoke.mock.calls[0][3].turnSignal;
+      expect(first).toBeInstanceOf(AbortSignal);
+      invoke('gesture-two');
+      expect(mocks.browserInvoke.mock.calls[1][3].turnSignal).toBe(first);
+      expect(first.aborted).toBe(false);
+      mocks.browserCancellationListener?.(parent, 'abort');
+      expect(first.aborted).toBe(true);
+      mocks.browserCancellationListener?.(parent, 'resume');
+      invoke('gesture-three');
+      expect(mocks.browserInvoke.mock.calls[2][3].turnSignal.aborted).toBe(false);
+    });
     it('旧 generation、结束会话及禁用 browser 均不执行宿主', () => {
       invoke('stale', {
         identity: { ...parent, generation: '22222222-2222-4222-8222-222222222222' },

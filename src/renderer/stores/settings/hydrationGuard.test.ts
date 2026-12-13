@@ -127,6 +127,42 @@ describe('settings sync from another window', () => {
 });
 
 describe('settings subagent model availability', () => {
+  it('协作开关保留限制与用户偏好，坏配置只回退异常字段', async () => {
+    const store = settingsModule.useSettingsStore;
+    expect(store.getState().collaboration).toMatchObject({
+      mode: 'smart',
+      maxParallel: 4,
+      maxRevisions: 2,
+    });
+    store.getState().setCollaboration({ mode: 'deep', peerMessages: false, maxRuns: 6 });
+    store.getState().setCollaboration({ mode: 'off' });
+    await flush();
+    expect(writeKey).toHaveBeenLastCalledWith(
+      'enso-settings',
+      expect.objectContaining({
+        state: expect.objectContaining({
+          collaboration: expect.objectContaining({ mode: 'off', maxRuns: 6, peerMessages: false }),
+        }),
+      })
+    );
+    const hydration = store.persist.rehydrate();
+    resolveRead({
+      'enso-settings': {
+        version: SETTINGS_VERSION,
+        state: {
+          ...store.getState(),
+          collaboration: { mode: 'off', maxParallel: 200, review: false },
+        },
+      },
+    });
+    await hydration;
+    expect(store.getState().collaboration).toMatchObject({
+      mode: 'off',
+      maxParallel: 4,
+      review: false,
+      maxRuns: 0,
+    });
+  });
   it('单条关闭落盘后可水合恢复，再开启不丢覆盖且不修改邻居', async () => {
     const store = settingsModule.useSettingsStore;
     const entry = {

@@ -53,7 +53,19 @@ export type BrowserDownloadRequest = BrowserRecordsQuery & {
 
 export type BrowserResult<T> = { ok: true; result: T } | { ok: false; error: string };
 
+/** Ephemeral UI state only. Never copy arguments, page text or typed values here. */
+export type BrowserAutomation =
+  | { phase: 'manual' | 'recheck' | 'agent'; toolCallId?: string }
+  | {
+      phase: 'running';
+      toolCallId?: string;
+      completed: number;
+      total: number;
+      action?: import('../browser/actions').BrowserAction['action'];
+    };
+
 export interface BrowserTabState {
+  automation?: BrowserAutomation;
   /** 无 tab 时为 null */
   tabId: string | null;
   url: string;

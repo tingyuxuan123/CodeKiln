@@ -2,6 +2,119 @@ import { describe, expect, it } from 'vitest';
 import { browserPresentation, recordBrowserRefs } from './browserPresentation';
 
 describe('browser step presentation', () => {
+  it.each([-1, 3, 0.5])('never clamps an invalid completion count (%s) into proof', (completed) => {
+    const args = {
+      steps: [
+        { action: 'click', target: 'Save' },
+        { action: 'click', target: 'Back' },
+      ],
+    };
+    const view = browserPresentation('browser_act', args, JSON.stringify({ completed }), 'ok');
+    expect(view?.attention).toBe('verify');
+    expect(view?.steps.map((step) => step.status)).toEqual(['unknown', 'unknown']);
+  });
+
+  it('marks only the missing suffix as uncertain for a truncated success receipt', () => {
+    const args = {
+      steps: [
+        { action: 'click', target: 'Save' },
+        { action: 'click', target: 'Back' },
+      ],
+    };
+    const view = browserPresentation('browser_act', args, '{"completed":1}', 'ok');
+    expect(view?.attention).toBe('verify');
+    expect(view?.steps.map((step) => step.status)).toEqual(['completed', 'unknown']);
+  });
+
+  it('does not claim a manual stop or missing progress is a failed input', () => {
+    const args = {
+      steps: [
+        { action: 'click', target: 'Save' },
+        { action: 'click', target: 'Back' },
+      ],
+    };
+    const manual = browserPresentation(
+      'browser_act',
+      args,
+      JSON.stringify({
+        kind: 'browser_act_interrupted',
+        completed: 1,
+        step: { ordinal: 2, delivery: 'not-dispatched' },
+        error: 'User changed the page during browser_act; refresh before continuing.',
+      }),
+      'error'
+    );
+    expect(manual).toMatchObject({ count: 1, attention: 'interrupted' });
+    const missing = browserPresentation('browser_act', args, '{}', 'ok');
+    expect(missing?.attention).toBe('verify');
+    expect(missing?.steps.map((step) => step.status)).toEqual(['unknown', 'unknown']);
+  });
+
+  it('does not count planned steps or a cancellation before the first input as actions', () => {
+    const args = {
+      steps: [
+        { action: 'click', target: 'Save' },
+        { action: 'click', target: 'Back' },
+      ],
+    };
+    for (const state of ['running', 'reviewing'] as const) {
+      const pending = browserPresentation('browser_act', args, null, state);
+      expect(pending?.count).toBe(0);
+      expect(pending?.steps.map((step) => step.status)).toEqual(['pending', 'pending']);
+    }
+    const cancelled = browserPresentation(
+      'browser_act',
+      args,
+      JSON.stringify({
+        kind: 'browser_act_interrupted',
+        completed: 0,
+        step: null,
+        error: 'Browser action cancelled',
+      }),
+      'error'
+    );
+    expect(cancelled).toMatchObject({ count: 0, attention: 'cancelled' });
+    const stopped = browserPresentation(
+      'browser_act',
+      args,
+      JSON.stringify({
+        kind: 'browser_act_interrupted',
+        completed: 1,
+        step: { ordinal: 2, delivery: 'not-dispatched' },
+        error: 'Target not found: Back',
+      }),
+      'error'
+    );
+    expect(stopped?.count).toBe(1);
+    expect(stopped?.attention).toBeUndefined();
+  });
+
+  it('only links to a concrete built-in tab from a receipt, never the requested or inferred tab', () => {
+    const project = (data: object) =>
+      browserPresentation('browser_click', { tabId: 'requested' }, JSON.stringify(data), 'ok');
+    expect(project({ browserTarget: 'builtin', tabId: 'actual' })?.tabId).toBe('actual');
+    expect(project({ browserTarget: 'external', tabId: 'other' })?.tabId).toBeUndefined();
+    expect(project({ tabId: 'legacy' })?.tabId).toBeUndefined();
+    expect(project({ browserTarget: 'builtin' })?.tabId).toBeUndefined();
+    expect(project({ browserTarget: 'builtin', tabId: '  actual ' })?.tabId).toBeUndefined();
+  });
+
+  it('does not leak a typed value through another step or the batch title', () => {
+    const view = browserPresentation(
+      'browser_act',
+      {
+        description: 'Sign in as secret-id',
+        steps: [
+          { action: 'fill', target: 'User', text: 'secret-id' },
+          { action: 'click', target: 'secret-id', description: 'Confirm secret-id' },
+        ],
+      },
+      '{"completed":2}',
+      'ok'
+    );
+    expect(JSON.stringify(view)).not.toContain('secret-id');
+  });
+
   it.each([null, 'Browser action aborted', 'Browser action act timed out after 60000ms'])(
     'does not claim unconfirmed steps were never executed after interruption: %s',
     (output) => {

@@ -360,6 +360,23 @@ function abortBrowserRequest(
   entry.controller.abort(new Error('Browser action aborted'));
 }
 
+// A visual turn outlives individual browser requests. It grants no permissions and
+// must end even if the last tool has already returned when the user presses Stop.
+const browserTurns = new Map<
+  string,
+  { identity: SessionIdentity | ChildSessionIdentity; controller: AbortController }
+>();
+
+function browserTurnSignal(identity: SessionIdentity | ChildSessionIdentity): AbortSignal {
+  const previous = browserTurns.get(identity.sessionId);
+  if (previous && sameBrowserIdentity(previous.identity, identity))
+    return previous.controller.signal;
+  previous?.controller.abort();
+  const controller = new AbortController();
+  browserTurns.set(identity.sessionId, { identity, controller });
+  return controller.signal;
+}
+
 function cancelBrowserRequests(
   identity?: SessionIdentity,
   phase?: 'abort' | 'release' | 'resume'
@@ -396,6 +413,15 @@ function cancelBrowserRequests(
     return;
   }
   if (identity && phase) pausedBrowserGenerations.add(browserGenerationKey(identity));
+  for (const [id, turn] of browserTurns) {
+    const owner = turn.identity;
+    const matches = (key: SessionIdentity) =>
+      !identity || (key.sessionId === identity.sessionId && key.generation === identity.generation);
+    if (matches(owner) || ('parent' in owner && matches(owner.parent))) {
+      browserTurns.delete(id);
+      turn.controller.abort();
+    }
+  }
   for (const [requestId, entry] of pendingBrowser) {
     if (
       identity &&
@@ -1814,6 +1840,7 @@ export function registerAgentHandlers(): void {
   });
 
   agentService = new AgentService({
+    collaboration: () => readSettingsState()?.collaboration,
     notify: (context, text, urgent) => {
       // 投给父会话当前 generation：换代前派出的 Run 结束后照样通知接续的会话
       const identity = rootIdentity(context.owner.ownerId);
@@ -2259,6 +2286,11 @@ export function registerAgentHandlers(): void {
         try {
           const result = await browserHost.invoke(identity.sessionId, op, params, {
             signal: controller.signal,
+            turnSignal: browserTurnSignal(identity),
+            ...(workerEvent.toolCallId ? { toolCallId: workerEvent.toolCallId } : {}),
+            guard: () => {
+              if (!current()) throw new Error('Browser session is no longer current');
+            },
           });
           if (current()) {
             sendBrowserResultToSession(identity, requestId, {

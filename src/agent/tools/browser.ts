@@ -16,6 +16,7 @@ import { type ApprovalGate, throwUnlessAllowed } from '../approval';
 export interface BrowserInvokeRequest {
   identity: SessionIdentity | ChildSessionIdentity;
   requestId: string;
+  toolCallId?: string;
   op: BrowserOp;
   params: unknown;
 }
@@ -49,7 +50,12 @@ export class BrowserInvoker {
     private readonly options: { timeoutMs?: number; emitCancel?: (requestId: string) => void } = {}
   ) {}
 
-  invoke(op: BrowserOp, params: unknown, signal?: AbortSignal): Promise<unknown> {
+  invoke(
+    op: BrowserOp,
+    params: unknown,
+    signal?: AbortSignal,
+    toolCallId?: string
+  ): Promise<unknown> {
     if (signal?.aborted) return Promise.reject(new Error('Browser action aborted'));
     const requestId = randomUUID();
     const { promise, resolve, reject } = Promise.withResolvers<unknown>();
@@ -98,7 +104,13 @@ export class BrowserInvoker {
     });
     signal?.addEventListener('abort', onAbort, { once: true });
     try {
-      this.emit({ identity: this.identity, requestId, op, params });
+      this.emit({
+        identity: this.identity,
+        requestId,
+        op,
+        params,
+        ...(toolCallId?.trim() && toolCallId.length <= 2048 ? { toolCallId } : {}),
+      });
     } catch (error) {
       settle(error instanceof Error ? error : new Error(String(error)));
     }
@@ -369,14 +381,17 @@ export function createBrowserTools(invoker: BrowserInvoker): ToolDefinition[] {
       parameters: definition as unknown as ToolDefinition['parameters'],
       prepareArguments: prepare as ToolDefinition['prepareArguments'],
       executionMode: 'sequential',
-      async execute(_toolCallId, raw, signal) {
+      async execute(toolCallId, raw, signal) {
         const normalized = prepare(raw);
         assertArguments(normalized, definition);
         const params = { ...defaults, ...executionParams(normalized) };
         for (const key of ['ref', 'key', 'url', 'method'])
           if (required.includes(key)) requireStr(params, key);
         const request = dispatch?.(params) ?? { op, params };
-        let value = await invoker.invoke(request.op, request.params, signal);
+        let value =
+          request.op === 'act'
+            ? await invoker.invoke(request.op, request.params, signal, toolCallId)
+            : await invoker.invoke(request.op, request.params, signal);
         if (request.op === 'act' && Array.isArray(request.params.steps)) {
           const receipt = parseBrowserActInterruption(value, request.params.steps.length);
           if (receipt) return { ...textResult(receipt), isError: true };

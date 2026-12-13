@@ -1,5 +1,10 @@
 import type { AgentSession, ToolDefinition } from '@earendil-works/pi-coding-agent';
 import type { ChildProfileToolOptions } from '@shared/childProfileTools';
+import {
+  type CollaborationPolicy,
+  isModelStrength,
+  normalizeCollaboration,
+} from '@shared/collaboration';
 import type {
   AgentControlToolRequest,
   AgentControlToolResponse,
@@ -23,6 +28,7 @@ import { subagentModelGuide } from './subagentModelGuide';
 export interface UnifiedSubagentDeps {
   agentTypes: AgentTypeSpawnConfig[];
   models: SubagentModelOption[];
+  collaboration?: Partial<CollaborationPolicy>;
   /** 与本会话 child 工具装配同源，不扩大任何权限。 */
   childToolProfile?: ChildProfileToolOptions;
   invoke(
@@ -73,6 +79,8 @@ const OPERATION_FIELDS: Record<string, readonly string[]> = {
     'prompt',
     'agent_type',
     'model',
+    'strength',
+    'modelReason',
     'thinking',
     'wait',
     'schema',
@@ -152,8 +160,53 @@ function requireAgentId(operation: string, params: Record<string, unknown>): voi
   );
 }
 
+function collaborationGuidance(policy: CollaborationPolicy, distinctModels: number): string[] {
+  if (policy.mode === 'off')
+    return [
+      'Automatic collaboration is off. Work inline. Use only wait/report/list/stop/dismiss for existing agents.',
+    ];
+  return [
+    policy.mode === 'deep'
+      ? 'Deep collaboration: for consequential or ambiguous work, obtain independent analyses or competing hypotheses before sharing conclusions. Give each the same evidence and success criteria, not the other answer. Resolve disagreements with a discriminating test or source, not a vote.'
+      : 'Smart collaboration: keep small work inline. For complex, risky or cross-module work identify independent subtasks, delegate only where a second perspective or parallel work adds value. Assign disjoint write scopes, then integrate and verify against explicit acceptance criteria.',
+    distinctModels < 2
+      ? 'Do not claim cross-model verification when only one eligible model is available. Independent roles are not necessarily different models.'
+      : policy.preferDifferent
+        ? 'Prefer complementary models for separate tasks and a different eligible model for independent verification. Respect user selection rules and fixed bindings; never sacrifice suitability just for diversity.'
+        : 'Choose by task fit and user selection rules, not model diversity.',
+    ...(policy.review
+      ? [
+          'For important changes, request an independent read-only review after implementation, with the actual change, acceptance criteria and evidence. Require concrete findings or an explicit clean result. If unavailable, verify locally and disclose that limitation.',
+        ]
+      : []),
+    policy.maxRevisions === 0
+      ? 'No automatic rework. Report unresolved issues to the user.'
+      : `For confirmed blocking findings, send bounded fixes to the implementer and recheck with the reviewer. Stop on success, repeated findings, new scope, or after ${policy.maxRevisions} follow-up Run(s) per coworker per user request. Never create replacements to evade limits.`,
+    policy.peerMessages
+      ? 'For necessary coordination, give coworkers their peer names. Use peer messages for specific evidence only, after any independent first pass. Avoid reply loops.'
+      : 'Direct peer messaging is disabled. Relay necessary information yourself.',
+    `At most ${policy.maxParallel} concurrent delegated agents${policy.maxRuns ? ` and ${policy.maxRuns} new Runs per user request` : ''}. Steering an active Run is not a new Run. Respect budget refusals; do not retry or loop.`,
+  ];
+}
+
 export function createUnifiedSubagentTool(deps: UnifiedSubagentDeps): ToolDefinition {
+  const policy = normalizeCollaboration(deps.collaboration);
+  const enabled = policy.mode !== 'off';
+  const defaultMode = policy.reuse ? 'coworker' : 'task';
+  const offHelp =
+    'Automatic collaboration is off. Only wait, report, list, stop and dismiss are available for existing agents.';
+  const operations = enabled ? OPERATIONS : ['wait', 'report', 'list', 'stop', 'dismiss'];
+  const strengths = [...new Set(deps.models.flatMap((model) => model.strengths ?? []))];
   const modelNames = deps.models.map((model) => model.name);
+  const modelInputFor = (raw: unknown, level?: unknown) => {
+    const name = typeof raw === 'string' ? raw.trim() : undefined;
+    const exact = name && modelNames.includes(name);
+    const parsed = resolveChildThinkingInput(
+      exact ? undefined : name,
+      typeof level === 'string' ? level : undefined
+    );
+    return exact ? { ...parsed, modelName: name } : parsed;
+  };
   const modelGuide = subagentModelGuide(deps.models);
   const typeNames = deps.agentTypes.map((agentType) => agentType.name);
   const defaultAgentType = deps.agentTypes.find((type) => type.name === DEFAULT_AGENT_TYPE);
@@ -167,6 +220,8 @@ export function createUnifiedSubagentTool(deps: UnifiedSubagentDeps): ToolDefini
     if (typeof operation !== 'string' || !OPERATIONS.includes(operation)) {
       throw invalidParams(`operation must be one of: ${OPERATIONS.join(', ')}.`);
     }
+    if (!operations.includes(operation))
+      throw invalidParams('Automatic collaboration is disabled.');
     checkGate(params.gate);
     const schema = normalizeSchema(params.schema);
     if (operation === 'spawn') {
@@ -179,11 +234,7 @@ export function createUnifiedSubagentTool(deps: UnifiedSubagentDeps): ToolDefini
           `unknown agent_type "${agentTypeName}". Available: [${typeNames.join(', ')}]`
         );
       }
-      const modelInput = typeof params.model === 'string' ? params.model : undefined;
-      const { modelName, thinking } = resolveChildThinkingInput(
-        modelInput,
-        typeof params.thinking === 'string' ? params.thinking : undefined
-      );
+      const { modelName, thinking } = modelInputFor(params.model, params.thinking);
       if (modelName && !deps.models.some((model) => model.name === modelName)) {
         throw new Error(`unknown model "${modelName}". Available: [${modelNames.join(', ')}]`);
       }
@@ -213,7 +264,7 @@ export function createUnifiedSubagentTool(deps: UnifiedSubagentDeps): ToolDefini
       }
       const candidate = {
         operation,
-        mode: params.mode ?? 'coworker',
+        mode: params.mode ?? defaultMode,
         ...(name ? { name } : {}),
         description: label,
         prompt,
@@ -313,6 +364,35 @@ export function createUnifiedSubagentTool(deps: UnifiedSubagentDeps): ToolDefini
       }
     }
     if (typeof params.agent_type === 'string') params.agent_type = params.agent_type.trim();
+    // Resolve a user-configured unique match *before* pi checks the model enum.
+    // These two fields only annotate the receipt, never grant permissions or cross into Main.
+    if (params.operation === 'spawn') {
+      if (params.modelReason !== undefined) {
+        if (typeof params.modelReason !== 'string' || !deps.models.length)
+          throw invalidParams('modelReason must describe a model choice.');
+        params.modelReason = params.modelReason.trim().replace(/\s+/g, ' ');
+        if (String(params.modelReason).length > 160)
+          throw invalidParams('modelReason exceeds 160 characters.');
+      }
+      if (params.strength !== undefined) {
+        const strength = typeof params.strength === 'string' ? params.strength.trim() : undefined;
+        if (!isModelStrength(strength) || !strengths.includes(strength))
+          throw invalidParams('Unknown model strength.');
+        const type = deps.agentTypes.find(
+          (entry) => entry.name === (params.agent_type ?? DEFAULT_AGENT_TYPE)
+        );
+        if (!type?.allowModelOverride)
+          throw invalidParams('This agent type does not allow strength-based model selection.');
+        const matches = deps.models.filter((model) => model.strengths?.includes(strength));
+        if (params.model === undefined && matches.length === 1) params.model = matches[0].name;
+        const proposed = modelInputFor(params.model).modelName;
+        if (!matches.some((model) => model.name === proposed))
+          throw invalidParams(
+            `Choose an exact model for strength ${strength}: ${matches.map((model) => model.name).join(', ')}.`
+          );
+        params.strength = strength;
+      }
+    }
     if (
       params.operation === 'wait' &&
       nonEmptyText(params.runId) &&
@@ -351,58 +431,89 @@ export function createUnifiedSubagentTool(deps: UnifiedSubagentDeps): ToolDefini
   return {
     name: 'subagent',
     label: 'Subagent',
-    description:
-      'Every call must pass operation, including operation:"spawn". Spawn requires non-empty description and prompt parameters; omit both for every other operation. ' +
-      'Create and control delegated agents. Default mode=coworker preserves context for follow-up Runs; explicit mode=task is one-shot. ' +
-      'All operations are Main-authorized. Spawning and sending are asynchronous unless wait:true; ' +
-      'you are notified automatically when a Run finishes.',
-    promptSnippet:
-      'subagent: always pass operation (operation:"spawn" to spawn). spawn requires non-empty description and prompt. Other operations omit both. ' +
-      'Spawn task/coworker agents, list owned agents, send Runs or bound messages, wait/report/stop a Run, or dismiss an Agent. Default spawn mode=coworker and wait=false; reuse the same Agent with send for follow-up work. Finished Runs notify you automatically.',
-    promptGuidelines: [
-      'spawn requires non-empty description and prompt. Omit both for every other operation.',
-      DELEGATION_CAPABILITY_GUIDANCE,
-      'Agent and Run are different identities: use runId for wait/report/stop and agentId for send/dismiss.',
-      'wait returns status only; use operation=report with runId to read the completed child findings. report works even after a task Agent closes. Never repeat wait/list to retrieve report text.',
-      'Default to mode=coworker for delegated work that may need review or iteration. Use explicit mode=task only for genuinely one-shot work: it closes after one Run and cannot receive follow-ups.',
-      'For revisions, failed reviews, or user feedback on the same work, use send with the same agentId so the coworker retains its context; do not spawn a replacement. If you lost its id, use list to find the existing coworker before spawning a replacement. Create a new Agent only for unrelated work or when the original is closed, unavailable, or lacks the required capabilities.',
-      "When not to use: if the target is already known, use the direct tool (read for a known path, grep for a specific symbol). Reserve subagents for open-ended work that spans many files, independent work that can run in parallel, or tasks matching an agent type. Once you've delegated a search, don't also run it yourself.",
-      'Default to doing the work yourself in this thread: a few reads, one search, a short edit, or a single check is faster inline than delegating. Do not fan out several subagents for one small task, and keep the count low — one well-briefed subagent beats several thin ones. When independent subagents should run in parallel, spawn them all in the same message.',
-      'Brief a subagent like a smart colleague who just walked into the room: it has not seen this conversation. State the goal and why, what you already learned or ruled out, and the expected answer shape and length (e.g. "report in under 200 words").',
-      'Subagents run in the background and you are notified automatically with a result summary when a Run finishes. Do not wait (wait operation or wait:true) unless your very next step cannot proceed without that result; keep working or reply to the user meanwhile. Do not sleep, poll, or call report/wait on a running Run just to check progress.',
-      "Don't race: after launching a background Run you know nothing about its results. Never fabricate or predict them in any form — not as prose, summary, or structured output. The completion notification arrives in a later turn; it is never something you write yourself. If the user asks before it lands, say the subagent is still running — give status, not a guess.",
-      'The user may not see the subagent result in full — relay what matters in your own reply.',
-      `wait defaults to ${AGENT_WAIT_DEFAULT_MS / 60_000} minutes and is capped at ${AGENT_WAIT_MAX_MS / 60_000}. A timeout or a user interruption is not a failure and never stops the Run; the receipt lists each pending Run's progress. Use stop or dismiss explicitly to end a Run.`,
-      'Use send delivery=auto to steer a running Run or start an idle coworker Run; delivery=next queues a new coworker Run.',
-      'Keep a coworker available across parent turns while reviewing its work or awaiting user feedback. Do not dismiss it merely because a Run ended or you replied to the user. Dismiss when the user accepts the work, abandons it, or moves to unrelated work with no further need for that coworker; an idle coworker keeps its session open until dismissed.',
-      'gate.commandRef is a Main-authorized command id, not shell text or argv.',
-      'Unknown gate ids fail the run and nothing is executed.',
-      ...(modelNames.length > 0
-        ? [
-            `model must be copied exactly from the model enum: ${modelNames.join(', ')}. Short names are rejected.`,
-            ...(modelGuide
-              ? [
-                  `Pick model by the user's selection rules and match the delegated work to them: ${modelGuide}.`,
-                ]
-              : []),
-            ...(defaultAgentType?.allowModelOverride
-              ? [`spawn without agent_type uses ${DEFAULT_AGENT_TYPE}, which also requires model.`]
-              : []),
-          ]
-        : []),
-    ],
+    description: !enabled
+      ? offHelp
+      : 'Every call must pass operation, including operation:"spawn". Spawn requires non-empty description and prompt parameters; omit both for every other operation. ' +
+        `Create and control delegated agents. Default mode=${defaultMode}. Coworker preserves context for follow-up Runs; task is one-shot. ` +
+        'All operations are Main-authorized. Spawning and sending are asynchronous unless wait:true; ' +
+        'you are notified automatically when a Run finishes.',
+    promptSnippet: !enabled
+      ? `subagent: ${offHelp}`
+      : 'subagent: always pass operation (operation:"spawn" to spawn). spawn requires non-empty description and prompt. Other operations omit both. ' +
+        `Spawn task/coworker agents, list owned agents, send Runs or bound messages, wait/report/stop a Run, or dismiss an Agent. Default spawn mode=${defaultMode} and wait=false. Finished Runs notify you automatically.`,
+    promptGuidelines: !enabled
+      ? collaborationGuidance(policy, 0)
+      : [
+          ...collaborationGuidance(
+            policy,
+            new Set(deps.models.map(({ config }) => config.modelId)).size
+          ),
+          'spawn requires non-empty description and prompt. Omit both for every other operation.',
+          DELEGATION_CAPABILITY_GUIDANCE,
+          'Agent and Run are different identities: use runId for wait/report/stop and agentId for send/dismiss.',
+          'wait returns status only; use operation=report with runId to read the completed child findings. report works even after a task Agent closes. Never repeat wait/list to retrieve report text.',
+          ...(policy.reuse
+            ? [
+                'Default to mode=coworker for delegated work that may need review or iteration. Use explicit mode=task only for genuinely one-shot work: it closes after one Run and cannot receive follow-ups.',
+              ]
+            : []),
+          ...(policy.reuse
+            ? [
+                'For revisions, failed reviews, or user feedback on the same work, use send with the same agentId so the coworker retains its context; do not spawn a replacement. If you lost its id, use list to find the existing coworker before spawning a replacement. Create a new Agent only for unrelated work or when the original is closed, unavailable, or lacks the required capabilities.',
+              ]
+            : [
+                'Prefer one-shot tasks for isolated work; do not assume past coworker context is needed.',
+              ]),
+          "When not to use: if the target is already known, use the direct tool (read for a known path, grep for a specific symbol). Reserve subagents for open-ended work that spans many files, independent work that can run in parallel, or tasks matching an agent type. Once you've delegated a search, don't also run it yourself.",
+          'Default to doing the work yourself in this thread: a few reads, one search, a short edit, or a single check is faster inline than delegating. Do not fan out several subagents for one small task, and keep the count low — one well-briefed subagent beats several thin ones. When independent subagents should run in parallel, spawn them all in the same message.',
+          'Brief a subagent like a smart colleague who just walked into the room: it has not seen this conversation. State the goal and why, what you already learned or ruled out, and the expected answer shape and length (e.g. "report in under 200 words").',
+          'Subagents run in the background and you are notified automatically with a result summary when a Run finishes. Do not wait (wait operation or wait:true) unless your very next step cannot proceed without that result; keep working or reply to the user meanwhile. Do not sleep, poll, or call report/wait on a running Run just to check progress.',
+          "Don't race: after launching a background Run you know nothing about its results. Never fabricate or predict them in any form — not as prose, summary, or structured output. The completion notification arrives in a later turn; it is never something you write yourself. If the user asks before it lands, say the subagent is still running — give status, not a guess.",
+          'The user may not see the subagent result in full — relay what matters in your own reply.',
+          `wait defaults to ${AGENT_WAIT_DEFAULT_MS / 60_000} minutes and is capped at ${AGENT_WAIT_MAX_MS / 60_000}. A timeout or a user interruption is not a failure and never stops the Run; the receipt lists each pending Run's progress. Use stop or dismiss explicitly to end a Run.`,
+          'Use send delivery=auto to steer a running Run or start an idle coworker Run; delivery=next queues a new coworker Run.',
+          ...(policy.reuse
+            ? [
+                'Keep a coworker available across parent turns while reviewing its work or awaiting user feedback. Do not dismiss it merely because a Run ended or you replied to the user. Dismiss when the user accepts the work, abandons it, or moves to unrelated work with no further need for that coworker; an idle coworker keeps its session open until dismissed.',
+              ]
+            : []),
+          'gate.commandRef is a Main-authorized command id, not shell text or argv.',
+          'Unknown gate ids fail the run and nothing is executed.',
+          ...(modelNames.length > 0
+            ? [
+                `model must be copied exactly from the model enum: ${modelNames.join(', ')}. Short names are rejected.`,
+                'For selectable models, give a short user-facing modelReason in the user’s language describing the relevant capability, not private reasoning or task content.',
+                ...(strengths.length
+                  ? [
+                      'When applicable, use strength to route by a configured specialty. A unique match resolves model automatically; for ties also supply the exact matching model. Omit strength on fixed/inherited roles.',
+                    ]
+                  : []),
+                ...(modelGuide
+                  ? [
+                      `Pick model by the user's selection rules and match the delegated work to them: ${modelGuide}.`,
+                    ]
+                  : []),
+                ...(defaultAgentType?.allowModelOverride && !strengths.length
+                  ? [
+                      `spawn without agent_type uses ${DEFAULT_AGENT_TYPE}, which also requires model.`,
+                    ]
+                  : []),
+              ]
+            : []),
+        ],
     parameters: {
       type: 'object',
       properties: {
         operation: {
           type: 'string',
-          enum: ['spawn', 'send', 'wait', 'report', 'list', 'message', 'stop', 'dismiss'],
+          enum: operations,
         },
         mode: {
           type: 'string',
           enum: ['task', 'coworker'],
-          description:
-            'Default coworker: retains context for review, revisions and later user feedback via send. Use task explicitly only for one-shot work; it closes after one Run.',
+          description: policy.reuse
+            ? 'Default coworker: retains context for review, revisions and later user feedback via send. Use task explicitly only for one-shot work; it closes after one Run.'
+            : 'Default task: closes after one Run. Use coworker explicitly only for necessary follow-ups.',
         },
         name: { type: 'string' },
         description: {
@@ -425,6 +536,22 @@ export function createUnifiedSubagentTool(deps: UnifiedSubagentDeps): ToolDefini
           : {}),
         ...(deps.models.length > 0
           ? {
+              ...(strengths.length
+                ? {
+                    strength: {
+                      type: 'string',
+                      enum: strengths,
+                      description:
+                        'Spawn only. User-tagged specialty; omit model only for a unique match on a selectable role.',
+                    },
+                  }
+                : {}),
+              modelReason: {
+                type: 'string',
+                maxLength: 160,
+                description:
+                  'Spawn only. Short public capability-based rationale for the selected model. No secrets, private reasoning or task text.',
+              },
               model: {
                 type: 'string',
                 enum: modelNames,
@@ -473,7 +600,8 @@ export function createUnifiedSubagentTool(deps: UnifiedSubagentDeps): ToolDefini
     } as unknown as ToolDefinition['parameters'],
     prepareArguments: prepare as ToolDefinition['prepareArguments'],
     async execute(toolCallId, params, signal) {
-      const request = normalize(prepare(params));
+      const prepared = prepare(params);
+      const request = normalize(prepared);
       if (!request) throw new Error('invalid subagent operation parameters');
       const waits =
         request.operation === 'wait' ||
@@ -505,9 +633,17 @@ export function createUnifiedSubagentTool(deps: UnifiedSubagentDeps): ToolDefini
               : receipt
                 ? REPORT_RETRIEVAL_NOTE
                 : undefined;
+      const selection =
+        request.operation === 'spawn' && request.model
+          ? {
+              model: request.model,
+              ...(prepared.strength ? { strength: prepared.strength } : {}),
+              ...(prepared.modelReason ? { reason: prepared.modelReason } : {}),
+            }
+          : undefined;
       const value =
-        note && response.value && typeof response.value === 'object'
-          ? { ...(response.value as Record<string, unknown>), note }
+        (note || selection) && response.value && typeof response.value === 'object'
+          ? { ...response.value, ...(note ? { note } : {}), ...(selection ? { selection } : {}) }
           : response.value;
       const serialized = JSON.stringify(value, null, 2);
       return {

@@ -15,6 +15,10 @@ class MockContents extends EventEmitter {
   url = '';
   destroyed = false;
   inputs: unknown[] = [];
+  overlays: { world: number; code: string }[] = [];
+  async executeJavaScriptInIsolatedWorld(world: number, scripts: { code: string }[]) {
+    this.overlays.push({ world, code: scripts[0].code });
+  }
   navigationHistory = { canGoBack: () => false, canGoForward: () => false, clear() {} };
   debugger = {
     isAttached: () => true,
@@ -119,6 +123,363 @@ const open = async () => {
   if (!tabId) throw new Error('No tab');
   return { host, tabId, contents: mock.contents[0] };
 };
+
+it('仅可见页在隔离世界跟随真实坐标，截图与接管清除指针，不把输入值送进动效', async () => {
+  const { host, tabId, contents } = await open();
+  mock.exec = async (script) =>
+    script.includes('const snapshotId =')
+      ? { text: '', entries: [], diagnostics: [], truncated: false }
+      : 'ok';
+  await host.invoke('conv', 'click_xy', { tabId, x: 20, y: 40 });
+  expect(contents.overlays).toEqual([]);
+  host.setViewport(tabId, 'conv', { x: 0, y: 0, width: 600, height: 500 });
+  await host.invoke('conv', 'click_xy', { tabId, x: 27, y: 49, text: 'private' });
+  const cue = contents.overlays.at(-1)!;
+  expect(cue.world).toBeGreaterThan(999);
+  expect(cue.code).toContain('[27,49,"click"]');
+  expect(cue.code).not.toContain('private');
+  await host.invoke('conv', 'screenshot', { tabId });
+  expect(contents.overlays.at(-1)!.code).toContain('.remove()');
+  expect(contents.overlays.at(-1)!.code).not.toContain('[27,49');
+  await host.invoke('conv', 'click_xy', { tabId, x: 30, y: 50 });
+  host.setManual(tabId, 'conv', true);
+  expect(contents.overlays.at(-1)!.code).not.toContain('[30,50');
+  await host.dispose();
+});
+
+it('原生浮层只显示于真实前台网页上方，遮挡与切换期间不能触发接管', async () => {
+  const { host, tabId } = await open();
+  const children: Electron.WebContentsView[] = [];
+  const contentView = {
+    children,
+    addChildView(view: Electron.WebContentsView, index?: number) {
+      const old = children.indexOf(view);
+      if (old >= 0) children.splice(old, 1);
+      children.splice(index ?? children.length, 0, view);
+    },
+    removeChildView(view: Electron.WebContentsView) {
+      const index = children.indexOf(view);
+      if (index >= 0) children.splice(index, 1);
+    },
+  };
+  host.setHostWindow(
+    () => ({ contentView, isDestroyed: () => false }) as unknown as Electron.BrowserWindow
+  );
+  const page = { x: 10, y: 10, width: 640, height: 400 };
+  host.setViewport(tabId, 'conv', page);
+  expect(children).toHaveLength(1);
+  host.setManual(tabId, 'conv', true);
+  expect(children).toHaveLength(2);
+  const control = children[1];
+  expect(control.webContents).not.toBe(children[0].webContents);
+  host.setOverlayActive(true);
+  expect(children).not.toContain(control);
+  host.setOverlayActive(false);
+  expect(children.at(-1)).toBe(control);
+  host.setViewport(tabId, 'wrong', page);
+  expect(children).not.toContain(control);
+  host.setViewport(tabId, 'conv', page);
+  await host.closeTab(tabId);
+  expect(children).not.toContain(control);
+  await host.dispose();
+});
+
+it('同轮等待期间保留指针和接管入口，截图时临时移除，回合结束立即清除', async () => {
+  const { host, tabId, contents } = await open();
+  const turn = new AbortController();
+  const opts = { turnSignal: turn.signal };
+  host.setViewport(tabId, 'conv', { x: 0, y: 0, width: 680, height: 480 });
+  mock.exec = async (script) =>
+    script.includes('const snapshotId =')
+      ? { text: 'ok', entries: [], diagnostics: [], truncated: false }
+      : 'ok';
+  await host.invoke('conv', 'click_xy', { tabId, x: 45, y: 77 }, opts);
+  expect(host.state(tabId).automation).toEqual({ phase: 'agent' });
+  expect(contents.overlays.at(-1)?.code).toContain('[45,77,"click"]');
+  await host.invoke('conv', 'screenshot', { tabId }, opts);
+  expect(contents.overlays.at(-2)?.code).toContain('.remove()');
+  expect(contents.overlays.at(-1)?.code).toContain('[45,77,"move"]');
+  turn.abort();
+  expect(host.state(tabId).automation).toBeUndefined();
+  expect(contents.overlays.at(-1)?.code).not.toContain('[45,77');
+  await host.dispose();
+});
+
+it('用户接管后旧轮结束不抹掉手动状态，切换页面不把旧落点画在新文档', async () => {
+  const { host, tabId, contents } = await open();
+  mock.exec = async (script) =>
+    script.includes('const snapshotId =')
+      ? { text: 'ok', entries: [], diagnostics: [], truncated: false }
+      : 'ok';
+  const turn = new AbortController();
+  host.setViewport(tabId, 'conv', { x: 0, y: 0, width: 680, height: 480 });
+  await host.invoke('conv', 'click_xy', { tabId, x: 45, y: 77 }, { turnSignal: turn.signal });
+  contents.emit('did-navigate');
+  contents.emit('dom-ready');
+  expect(contents.overlays.at(-1)?.code).not.toContain('[45,77');
+  expect(host.state(tabId).automation).toEqual({ phase: 'agent' });
+  host.setManual(tabId, 'conv', true);
+  turn.abort();
+  expect(host.state(tabId).automation).toEqual({ phase: 'manual' });
+  await host.dispose();
+});
+
+it('批次按实际执行发布步骤和核对阶段，完成后清理，状态不携带页面输入或调用参数', async () => {
+  const { host, tabId, contents } = await open();
+  const events: unknown[] = [];
+  const sent: number[] = [];
+  host.onState((owner, id, state) => {
+    if (owner === 'conv' && id === tabId) {
+      events.push(state.automation ?? null);
+      sent.push(contents.inputs.length);
+    }
+  });
+  mock.exec = async () => ({
+    text: 'private text',
+    entries: [],
+    diagnostics: [],
+    truncated: false,
+  });
+  await host.invoke(
+    'conv',
+    'act',
+    {
+      tabId,
+      steps: [
+        { action: 'press', key: 'Tab' },
+        { action: 'press', key: 'Enter' },
+      ],
+    },
+    { toolCallId: 'act-1' }
+  );
+  expect(events).toEqual([
+    { phase: 'running', toolCallId: 'act-1', completed: 0, total: 2, action: 'press' },
+    { phase: 'running', toolCallId: 'act-1', completed: 1, total: 2, action: 'press' },
+    { phase: 'running', toolCallId: 'act-1', completed: 2, total: 2 },
+    null,
+  ]);
+  expect(sent[0]).toBe(0);
+  expect(sent[1]).toBeGreaterThan(0);
+  expect(host.state(tabId).automation).toBeUndefined();
+  await host.dispose();
+});
+
+it('正在执行的批次先让用户操作，交还后向 worker 返回真实断点并要求重读，绝不续点旧按钮', async () => {
+  const { host, tabId, contents } = await open();
+  const reached = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<boolean>();
+  mock.exec = async (script) => {
+    if (script.includes('let matched;')) {
+      reached.resolve();
+      return release.promise;
+    }
+    return { text: 'Ready', entries: [], diagnostics: [], truncated: false };
+  };
+  const finish = vi.fn();
+  const result = host
+    .invoke(
+      'conv',
+      'act',
+      {
+        tabId,
+        steps: [
+          { action: 'wait', text: 'ready' },
+          { action: 'press', key: 'Enter' },
+        ],
+      },
+      { toolCallId: 'paused', signal: new AbortController().signal }
+    )
+    .then((value) => {
+      finish();
+      return value;
+    });
+  await reached.promise;
+  host.setManual(tabId, 'conv', true);
+  release.resolve(true);
+  await new Promise((resolve) => setImmediate(resolve));
+  expect(finish).not.toHaveBeenCalled();
+  host.setManual(tabId, 'conv', false);
+  await expect(result).resolves.toMatchObject({
+    completed: 0,
+    step: { ordinal: 1, delivery: 'not-dispatched' },
+    error: expect.stringContaining('browser_read'),
+  });
+  expect(contents.inputs).toEqual([]);
+  await host.dispose();
+});
+
+it('明确接管会截断等待中的批次，快速交还后也不重放排队输入；新动作需要先读取页面', async () => {
+  const { host, tabId, contents } = await open();
+  const hit = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<boolean>();
+  mock.exec = async (script) => {
+    if (script.includes('let matched;')) {
+      hit.resolve();
+      return release.promise;
+    }
+    return { text: 'Ready', entries: [], diagnostics: [], truncated: false };
+  };
+  const result = host.invoke('conv', 'act', {
+    tabId,
+    steps: [
+      { action: 'wait', text: 'go' },
+      { action: 'press', key: 'Enter' },
+    ],
+  });
+  await hit.promise;
+  const queued = host.invoke('conv', 'press_key', { tabId, key: 'Enter' }).catch((e) => String(e));
+  expect(() => host.setManual(tabId, 'other', true)).toThrow(/owner/);
+  expect(host.setManual(tabId, 'conv', true).automation?.phase).toBe('manual');
+  expect(host.state(tabId).locked).toBe(false);
+  expect((await host.setDesignMode(tabId, false)).automation?.phase).toBe('manual');
+  expect(host.setDevTools(tabId, false).automation?.phase).toBe('manual');
+  expect((await host.setDevice(tabId, 'conv', { enabled: false })).automation?.phase).toBe(
+    'manual'
+  );
+  const paused = host.invoke('conv', 'press_key', { tabId, key: 'Tab' }).catch((e) => String(e));
+  await expect(host.invoke('conv', 'tabs', { action: 'close', index: 0 })).rejects.toThrow(
+    /manual/i
+  );
+  await host.userNavigate(tabId, 'conv', 'https://user.example.test');
+  expect(host.setManual(tabId, 'conv', false).automation?.phase).toBe('recheck');
+  release.resolve(true);
+  expect(await result).toMatchObject({
+    kind: 'browser_act_interrupted',
+    completed: 0,
+    step: { ordinal: 1, delivery: 'not-dispatched' },
+    error: expect.stringMatching(/manual/i),
+  });
+  expect(await queued).toMatch(/manual/i);
+  expect(await paused).toMatch(/manual/i);
+  await expect(host.invoke('conv', 'press_key', { tabId, key: 'Enter' })).rejects.toThrow(
+    /browser_read/
+  );
+  expect(contents.inputs).toEqual([]);
+  await host.invoke('conv', 'read_elements', { tabId });
+  expect(host.state(tabId).automation).toBeUndefined();
+  await host.invoke('conv', 'press_key', { tabId, key: 'Tab' });
+  expect(contents.inputs).toContainEqual(
+    expect.objectContaining({ type: 'keyDown', keyCode: 'Tab' })
+  );
+  expect(contents.inputs).not.toContainEqual(expect.objectContaining({ keyCode: 'Enter' }));
+  await host.dispose();
+});
+
+it('网页进程意外销毁时按原 tab 标识清除实时状态', async () => {
+  const { host, tabId, contents } = await open();
+  const events: string[] = [];
+  host.onState((_, id, state) => events.push(`${id}:${state.automation?.phase ?? 'idle'}`));
+  const start = Promise.withResolvers<void>();
+  const gate = Promise.withResolvers<boolean>();
+  mock.exec = async (script) => {
+    if (script.includes('let matched;')) {
+      start.resolve();
+      return gate.promise;
+    }
+    return 'ok';
+  };
+  const result = host.invoke(
+    'conv',
+    'act',
+    { tabId, steps: [{ action: 'wait', text: 'ok' }] },
+    { toolCallId: 'lost' }
+  );
+  await start.promise;
+  contents.close();
+  gate.resolve(true);
+  await result;
+  expect(events).toContain(`${tabId}:idle`);
+  await host.dispose();
+});
+
+it('接管后取消卡住的旧调用，grace 到期不得误关人工页面', async () => {
+  const { host, tabId, contents } = await open();
+  vi.useFakeTimers();
+  const gate = Promise.withResolvers<boolean>();
+  const controller = new AbortController();
+  mock.exec = async () => gate.promise;
+  const waiting = host
+    .invoke('conv', 'wait', { tabId, kind: 'text', text: 'ready' }, { signal: controller.signal })
+    .catch(String);
+  await vi.advanceTimersByTimeAsync(1);
+  host.setManual(tabId, 'conv', true);
+  controller.abort();
+  await vi.advanceTimersByTimeAsync(3000);
+  expect(contents.destroyed).toBe(false);
+  expect(host.state(tabId).automation?.phase).toBe('manual');
+  gate.resolve(true);
+  await waiting;
+  await host.dispose();
+});
+
+it('交还后先读到旧文档，迟来的新文档必须再次读取', async () => {
+  const { host, tabId, contents } = await open();
+  mock.exec = async () => ({ text: 'old page', entries: [], diagnostics: [], truncated: false });
+  host.setManual(tabId, 'conv', true);
+  host.setManual(tabId, 'conv', false);
+  await host.invoke('conv', 'read_text', { tabId });
+  contents.emit('did-navigate');
+  await expect(host.invoke('conv', 'press_key', { tabId, key: 'Enter' })).rejects.toThrow(
+    /browser_read/
+  );
+  expect(contents.inputs).toEqual([]);
+  await host.dispose();
+});
+
+it('等待恢复期间接管，旧的选中请求不得再展示页面', async () => {
+  const { host, tabId } = await open();
+  host.setViewport(tabId, 'conv', { x: 0, y: 0, width: 560, height: 440 });
+  host.reload(tabId);
+  await host.hibernateAll();
+  const reveal = vi.fn();
+  host.onReveal(reveal);
+  const select = host.invoke('conv', 'tabs', { action: 'select', tabId });
+  host.setManual(tabId, 'conv', true);
+  await expect(select).rejects.toThrow(/manual/i);
+  expect(reveal).not.toHaveBeenCalled();
+  await host.dispose();
+});
+
+it('接管不占用别的标签页，不允许 Agent 读取或切换后关闭被接管的标签页', async () => {
+  const { host, tabId } = await open();
+  host.setManual(tabId, 'conv', true);
+  await expect(host.invoke('conv', 'read_text', { tabId })).rejects.toThrow(/manual/i);
+  await expect(host.invoke('conv', 'tabs', { action: 'close', tabId })).rejects.toThrow(/manual/i);
+  await expect(
+    host.invoke('conv', 'act', { tabId, steps: [{ action: 'press', key: 'Enter' }] })
+  ).resolves.toMatchObject({ completed: 0, step: null, kind: 'browser_act_interrupted' });
+  const { opened } = (await host.invoke('conv', 'tabs', { action: 'new' })) as { opened: string };
+  await host.invoke('conv', 'press_key', { tabId: opened, key: 'Tab' });
+  expect(mock.contents[0].inputs).toEqual([]);
+  expect(mock.contents[1].inputs.length).toBeGreaterThan(0);
+  await host.closeTab(tabId);
+  expect(() => host.setManual(tabId, 'conv', false)).toThrow(/closed/);
+  await host.dispose();
+});
+
+it('已经发出的输入遇到接管仍是待核对，不继续下一步', async () => {
+  const { host, tabId, contents } = await open();
+  const send = contents.sendInputEvent.bind(contents);
+  contents.sendInputEvent = (event) => {
+    send(event);
+    if ((event as { type: string }).type === 'keyUp')
+      queueMicrotask(() => host.setManual(tabId, 'conv', true));
+  };
+  const done = await host.invoke('conv', 'act', {
+    tabId,
+    steps: [
+      { action: 'press', key: 'Tab' },
+      { action: 'press', key: 'Enter' },
+    ],
+  });
+  expect(done).toMatchObject({
+    kind: 'browser_act_interrupted',
+    step: { ordinal: 1, delivery: 'possibly-dispatched' },
+  });
+  expect(host.state(tabId).automation?.phase).toBe('manual');
+  expect(contents.inputs).not.toContainEqual(expect.objectContaining({ keyCode: 'Enter' }));
+  await host.dispose();
+});
 
 it('点击直接返回新控件和正文，可沿用先前已呈现的存活 ref', async () => {
   const { host, tabId, contents } = await open();

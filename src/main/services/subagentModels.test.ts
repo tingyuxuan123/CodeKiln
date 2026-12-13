@@ -53,6 +53,17 @@ it('exports individually selectable configured rows for external dispatch, witho
 });
 
 describe('pickSubagentModelRefs', () => {
+  it('只透传白名单内去重后的任务专长，不能将脏配置拼入模型指令', () => {
+    expect(
+      pickSubagentModelRefs(
+        [entry({ strengths: ['review', 'review', 'design', 'bogus'] as never })],
+        [provider({})]
+      )[0].strengths
+    ).toEqual(['review', 'design']);
+    expect(
+      pickSubagentModelRefs([entry({ strengths: 'review' as never })], [provider({})])[0]
+    ).not.toHaveProperty('strengths');
+  });
   it('关闭单个条目仅移除对应候选，缺省与显式启用的邻居保持可用', () => {
     const providers = [provider({ models: [{ id: 'off' }, { id: 'legacy' }, { id: 'on' }] })];
     const entries = [

@@ -61,6 +61,7 @@ import { PluginIcon } from '@/plugins/PluginIcon';
 import { PluginView } from '@/plugins/PluginView';
 import { type PluginViewRef, usePluginViews } from '@/plugins/viewBridge';
 import { activitybarPluginViews, sidebarPluginViews } from '@/plugins/workspaceViews';
+import { updateBrowserProgress } from '@/stores/browserProgress';
 import { useSessionsStore } from '@/stores/sessions';
 import { useSettingsStore } from '@/stores/settings';
 import { isSidePanelExpanded, useSidePanelStore } from '@/stores/sidePanel';
@@ -933,6 +934,11 @@ export function SidePanel({
   );
   const fullscreen = useSidePanelStore((s) => s.fullscreen);
   useEffect(() => {
+    const stopProgress = window.electronAPI.browser.onState?.(
+      ({ conversationId, tabId, state }) => {
+        updateBrowserProgress(conversationId, tabId, state.automation);
+      }
+    );
     const stopReveal = window.electronAPI.browser.onReveal((event) => {
       addSidePanelBrowser({
         conversationId: event.conversationId,
@@ -941,10 +947,12 @@ export function SidePanel({
       });
     });
     const stopClosed = window.electronAPI.browser.onTabClosed((event) => {
+      updateBrowserProgress(event.conversationId, event.tabId);
       closeSidePanelBrowser(event.conversationId, event.tabId);
     });
     void window.electronAPI.browser.restoreTabs();
     return () => {
+      stopProgress?.();
       stopReveal();
       stopClosed();
     };

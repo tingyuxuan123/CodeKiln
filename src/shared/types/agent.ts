@@ -28,6 +28,12 @@ import {
   parseCapabilityResult,
 } from '../capabilities/types';
 import { type CodeSearchConfig, parseCodeSearchConfig } from '../codeSearch';
+import {
+  type CollaborationPolicy,
+  type ModelStrength,
+  validCollaboration,
+  validStrengths,
+} from '../collaboration';
 import { type CompactStrategy, parseCompactStrategy } from '../compactStrategy';
 import type { DefaultModelRef } from '../defaultModel';
 import { type DesignActivityCall, isDesignActivityCalls } from '../design/toolActivity';
@@ -368,6 +374,7 @@ export interface AgentTypeSpawnConfig {
  */
 export interface SubagentModelOption {
   name: string;
+  strengths?: ModelStrength[];
   config: SpawnModelConfig;
   description?: string;
 }
@@ -1239,6 +1246,7 @@ export type AgentCommand =
       approvalReviewerAllowThreshold?: ApprovalAllowThreshold;
       agentTypes?: AgentTypeSpawnConfig[];
       subagentModels?: SubagentModelOption[];
+      collaboration?: CollaborationPolicy;
       disabledTools?: string[];
       /** Windows 本地命令壳偏好；缺省 auto。远程会话忽略。 */
       windowsLocalShell?: WindowsLocalShell;
@@ -2175,6 +2183,8 @@ export type AgentWorkerEvent =
       identity: SessionIdentity | ChildSessionIdentity;
       seq: number;
       requestId: string;
+      /** SDK call identity for transient progress, never accepted from execution params. */
+      toolCallId?: string;
       op: BrowserOp;
       params: unknown;
     }
@@ -2974,7 +2984,8 @@ function parsePhysicalSpawnModelConfig(value: unknown): SpawnModelConfig | null 
 function parseSubagentModelOption(value: unknown): SubagentModelOption | null {
   if (
     !isRecord(value) ||
-    !hasOnlyKeys(value, ['name', 'config', 'description']) ||
+    !hasOnlyKeys(value, ['name', 'config', 'description', 'strengths']) ||
+    (value.strengths !== undefined && !validStrengths(value.strengths)) ||
     !isNonEmptyString(value.name) ||
     !parseSpawnModelConfig(value.config) ||
     (value.description !== undefined && typeof value.description !== 'string')
@@ -3727,6 +3738,7 @@ export function parseAgentCommand(value: unknown): AgentCommand | null {
           'approvalReviewerAllowThreshold',
           'agentTypes',
           'subagentModels',
+          'collaboration',
           'disabledTools',
           'windowsLocalShell',
           'rtkEnabled',
@@ -3778,6 +3790,7 @@ export function parseAgentCommand(value: unknown): AgentCommand | null {
         (value.smartCompactMode !== undefined &&
           parseSmartCompactMode(value.smartCompactMode) === null) ||
         (value.remote !== undefined && parseAgentRemoteConfig(value.remote) === null) ||
+        (value.collaboration !== undefined && !validCollaboration(value.collaboration)) ||
         (value.subagentModels !== undefined &&
           (!Array.isArray(value.subagentModels) ||
             value.subagentModels.some((entry) => parseSubagentModelOption(entry) === null))) ||
@@ -4582,7 +4595,20 @@ export function parseAgentWorkerEvent(value: unknown): AgentWorkerEvent | null {
         ? (value as unknown as AgentWorkerEvent)
         : null;
     case 'browser-invoke':
-      return hasExactKeys(value, ['type', 'identity', 'seq', 'requestId', 'op', 'params']) &&
+      return hasOnlyKeys(value, [
+        'type',
+        'identity',
+        'seq',
+        'requestId',
+        'op',
+        'params',
+        'toolCallId',
+      ]) &&
+        Object.hasOwn(value, 'params') &&
+        (!Object.hasOwn(value, 'toolCallId') ||
+          (isNonEmptyString(value.toolCallId) &&
+            value.toolCallId.trim().length > 0 &&
+            value.toolCallId.length <= 2048)) &&
         isNonEmptyString(value.requestId) &&
         BROWSER_OPS.includes(value.op as BrowserOp)
         ? (value as unknown as AgentWorkerEvent)

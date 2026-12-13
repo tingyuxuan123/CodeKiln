@@ -6,13 +6,14 @@ import { useSubagentRunsStore } from '@/stores/subagentRuns';
 
 const EMPTY_RUNS: AgentRunProgress[] = [];
 
-export function useSubagentDirectory(parentId: string) {
+export function useSubagentDirectory(parentId: string, loadInitial = true) {
   const runs = useSubagentRunsStore((state) => state.byConversation[parentId] ?? EMPTY_RUNS);
   const entries = useSessionsStore((state) =>
     selectSubagentDirectory(state.conversations, parentId, runs)
   );
   useEffect(() => {
-    const read = window.electronAPI.agent.subagentProgress;
+    if (!loadInitial) return;
+    const read = window.electronAPI?.agent?.subagentProgress;
     if (!read) return;
     let active = true;
     const baseline = useSubagentRunsStore.getState().revisionByConversation[parentId] ?? 0;
@@ -31,6 +32,6 @@ export function useSubagentDirectory(parentId: string) {
     return () => {
       active = false;
     };
-  }, [parentId]);
+  }, [parentId, loadInitial]);
   return entries;
 }

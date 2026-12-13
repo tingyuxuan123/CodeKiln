@@ -7,6 +7,7 @@ import {
 import { parseAccentColor } from '@shared/accentColor';
 import { isReservedAgentTypeName } from '@shared/builtinAgents';
 import { parseChatTypography } from '@shared/chatTypography';
+import { validStrengths } from '@shared/collaboration';
 import { parseCompactStrategy } from '@shared/compactStrategy';
 import { isPluginPresetId } from '@shared/extensionPlugins/preset';
 import { parseOauthAccountPool } from '@shared/oauthAccountPool';
@@ -185,6 +186,7 @@ const AGENT_TYPE_KEYS = [
   'mcpServerIds',
 ];
 const SUBAGENT_MODEL_KEYS = [
+  'strengths',
   'id',
   'providerId',
   'modelId',
@@ -699,6 +701,8 @@ function validateSubagentModel(raw: unknown): RecordValue {
   nonEmptyStringField(entry, 'providerId', 'subagent model');
   nonEmptyStringField(entry, 'modelId', 'subagent model');
   stringField(entry, 'description', 'subagent model');
+  if (entry.strengths !== undefined && !validStrengths(entry.strengths))
+    throw new Error('Invalid subagent model.strengths');
   booleanField(entry, 'enabled', 'subagent model', false);
   if (entry.reasoning !== undefined && !['on', 'off'].includes(String(entry.reasoning)))
     throw new Error('Invalid subagent reasoning');

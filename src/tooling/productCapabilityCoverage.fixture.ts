@@ -95,6 +95,7 @@ export const SETTINGS_DATA_COVERAGE = {
     'Desktop/phone completion notification preference; not an Enso capability.'
   ),
   maxActiveCoworkers: excluded('Desktop coworker capacity preference; not an Enso capability.'),
+  collaboration: excluded('Local delegation preferences and run limits; not agent-editable.'),
   autoRetryLimit: excluded('Desktop transient-error retry preference; not an Enso capability.'),
   sshTimeoutSeconds: excluded('Device SSH network preference; not an Enso capability.'),
   generationStallTimeoutMin: excluded('Renderer stall-abort preference; not an Enso capability.'),
@@ -240,6 +241,7 @@ export const SETTINGS_ACTION_COVERAGE = {
     'Desktop/phone completion notification preference; not an Enso capability.'
   ),
   setMaxActiveCoworkers: excluded('Desktop coworker capacity preference; not an Enso capability.'),
+  setCollaboration: excluded('Only the user may adjust local delegation and run limits.'),
   setAutoRetryLimit: excluded('Desktop transient-error retry preference; not an Enso capability.'),
   setSshTimeoutSeconds: excluded('Device SSH network preference; not an Enso capability.'),
   setGenerationStallTimeoutMin: excluded(
@@ -722,6 +724,7 @@ export const IPC_PRODUCT_COVERAGE = {
   BROWSER_GO_FORWARD: excluded('Side panel browser history; renderer UI only.'),
   BROWSER_RELOAD: excluded('Side panel browser reload; renderer UI only.'),
   BROWSER_STOP: excluded('Side panel browser stop loading; renderer UI only.'),
+  BROWSER_SET_MANUAL: excluded('Only the user may take or return control of a browser tab.'),
   BROWSER_SET_DEVICE: excluded('Side panel device preview; not an Enso management capability.'),
   BROWSER_HISTORY: excluded(
     'Conversation-owned browser history; not an Enso management capability.'

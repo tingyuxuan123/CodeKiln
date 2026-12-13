@@ -39,6 +39,7 @@ import {
   childProfileShell,
   WORKSPACE_WRITE_TOOL_ID,
 } from '@shared/childProfileTools';
+import { type CollaborationPolicy, DEFAULT_COLLABORATION } from '@shared/collaboration';
 import { type CompactStrategy, resolveCompactStrategy } from '@shared/compactStrategy';
 import type { DesignActivityCall } from '@shared/design/toolActivity';
 import { DEVICE_TOOLS_BUILTIN_ID } from '@shared/device-tools';
@@ -208,7 +209,7 @@ import { type ContextMessage, sanitizeContextMessages } from './imageContext';
 import { legacyMemoryReviewContext } from './legacyMemoryReviewHistory';
 import { McpManager } from './mcp';
 import { partitionMcpNamespaces } from './mcpNames';
-import { createMessageCoworkerTool } from './messageCoworker';
+import { createMessageCoworkerTool, PeerInbox } from './messageCoworker';
 import { createMessageMainTool } from './messageMain';
 import { type MicrocompactOptions, microcompactExtension } from './microcompact';
 import { installModelContextCompat } from './modelContextCompat';
@@ -343,6 +344,7 @@ interface SessionFactory {
   runGate: (gate: string) => Promise<string>;
   agentTypes: AgentTypeSpawnConfig[];
   subagentModels: SubagentModelOption[];
+  collaboration: CollaborationPolicy;
   modelId: string;
   createChildSession(opts: {
     agentType?: AgentTypeSpawnConfig;
@@ -440,6 +442,7 @@ interface ManagedSession {
   runawayGuard?: RunawayGuard;
   /** 子代理请求软预算；只有带 requestBudget 标记的 Run 才 arm */
   requestBudget?: RequestBudget;
+  peerInbox?: PeerInbox;
   timings: (MessageTiming | undefined)[];
   /** 最近一次 turn_start 时刻；pi 在发起每次模型请求前触发，下一条 assistant message_start 消费 */
   requestStartMs?: number;
@@ -1829,7 +1832,8 @@ export class SessionSupervisor {
           ),
           command.protectedActions,
           command.pluginEvents,
-          command.systemPromptAppend
+          command.systemPromptAppend,
+          command.collaboration
         );
         return;
       case 'spawn-child':
@@ -2502,7 +2506,8 @@ export class SessionSupervisor {
     pluginToolDescriptors: readonly PluginToolDescriptor[] = [],
     protectedActions = false,
     pluginEventPlan?: PluginEventPlan,
-    systemPromptAppend?: string
+    systemPromptAppend?: string,
+    collaboration: CollaborationPolicy = DEFAULT_COLLABORATION
   ): Promise<void> {
     const sessionId = identity.sessionId;
     const sessionEditMode = resolveEditMode(requestedEditMode, hashlineEditEnabled);
@@ -2902,6 +2907,7 @@ export class SessionSupervisor {
       runGate: (gateCommand) => runGateCommand(cwd, gateCommand, sshExecutor),
       agentTypes,
       subagentModels,
+      collaboration,
       modelId: model.modelId,
       createChildSession: async ({
         agentType,
@@ -3213,6 +3219,11 @@ export class SessionSupervisor {
         const requestBudget = new RequestBudget();
         // 到软预算时把一次性收尾提示排进下一条工具结果；锁定会话工具不装饰，提示无处可注入
         if (!isLockedEnso) {
+          childReminders.register('peer-messages', () => {
+            const child = this.sessions.get(childIdentity.sessionId);
+            if (child?.identity.generation !== childIdentity.generation) return [];
+            return child.peerInbox?.take(child.currentTurnId) ?? [];
+          });
           childReminders.register('request-budget', () => {
             const notice = requestBudget.takeNotice();
             return notice ? [notice] : [];
@@ -3367,6 +3378,7 @@ export class SessionSupervisor {
       agentTypes,
       childToolProfile,
       models: subagentModels,
+      collaboration,
       invoke: async (request, signal, detach) => {
         const response = await agentControl.invoke(request, signal, detach);
         coworkerIdle.observe(request, response);
@@ -3405,6 +3417,7 @@ export class SessionSupervisor {
           identity: managed.identity,
           seq: ++managed.seq,
           requestId: request.requestId,
+          ...(request.toolCallId ? { toolCallId: request.toolCallId } : {}),
           op: request.op,
           params: request.params,
         });
@@ -4649,12 +4662,20 @@ export class SessionSupervisor {
       from,
       peers: () => {
         const parent = this.sessions.get(parentId);
-        if (!parent) return [];
+        if (
+          !parent ||
+          parent.factory?.collaboration.mode === 'off' ||
+          parent.factory?.collaboration.peerMessages === false
+        )
+          return [];
         return [...parent.coworkers.keys()].filter((name) => name !== from);
       },
       notify: (to, text) => {
         const target = this.sessions.get(parentId)?.coworkers.get(to);
-        if (target) this.notifier.notify(target.id, text);
+        const child = target && this.sessions.get(target.id);
+        if (child?.status !== 'running' || !child.currentTurnId) return false;
+        child.peerInbox ??= new PeerInbox();
+        return child.peerInbox.offer(child.currentTurnId, text);
       },
     });
   }

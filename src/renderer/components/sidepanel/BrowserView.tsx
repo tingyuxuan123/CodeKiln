@@ -9,10 +9,12 @@ import {
   Ellipsis,
   FileCode2,
   Globe,
+  Hand,
   History,
   Info,
   ListPlus,
   MonitorSmartphone,
+  Play,
   RotateCw,
   Square,
   SquareArrowOutUpRight,
@@ -134,7 +136,7 @@ export function BrowserView({
   /** 宿主自行判定可见时传入（Bot 面板）；缺省按 Code 侧栏与当前会话判定 */
   active?: boolean;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const storeProjectId = useSessionsStore((s) => s.conversations[conversationId]?.projectId);
   const resolvedProjectId =
     projectId ??
@@ -149,6 +151,7 @@ export function BrowserView({
   const isActiveConversation = useSessionsStore((s) => s.activeId === dockConversationId);
   const hostVisible = active ?? (sidebarOpen && isActiveConversation);
   const [state, setState] = useState<BrowserTabState>(EMPTY);
+  const [changingControl, setChangingControl] = useState(false);
   const [address, setAddress] = useState('');
   const [editing, setEditing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -178,6 +181,30 @@ export function BrowserView({
   showsPageRef.current = showsPage;
   const lastHole = useRef<Rect | null>(null);
   const tabId = panelApi.id;
+  const automation = state.automation;
+  const manual = automation?.phase === 'manual';
+  const working = automation?.phase === 'running';
+  const showControl = !!state.tabId && typeof window.electronAPI?.browser?.setManual === 'function';
+  const controlLabel = t(manual ? 'Return tab to AI' : 'Take over this tab');
+  const activity = manual
+    ? t('You control this tab')
+    : automation?.phase === 'recheck'
+      ? t('Waiting for a fresh page read')
+      : working && automation.completed === automation.total
+        ? t('Checking the page')
+        : t('Agent is using this tab');
+  const toggleControl = async () => {
+    setChangingControl(true);
+    try {
+      const result = await window.electronAPI.browser.setManual(tabId, conversationId, !manual);
+      if (!result.ok) throw new Error(result.error);
+      setState(result.result);
+    } catch {
+      addToast({ type: 'warning', title: t('Could not change browser control.') });
+    } finally {
+      setChangingControl(false);
+    }
+  };
   const workspaceFileRel = parseWorkspaceBrowserTabId(tabId, conversationId);
   const isViewingWorkspaceFile = workspaceFileRel !== null && isWorkspaceFileBrowserUrl(state.url);
   const workspaceBreadcrumbs = workspaceFileRel ? fileBreadcrumbs(workspaceFileRel) : [];
@@ -225,9 +252,9 @@ export function BrowserView({
 
   useEffect(() => {
     return window.electronAPI.browser.onState((event) => {
-      if (event.tabId === tabId) setState(event.state);
+      if (event.tabId === tabId && event.conversationId === conversationId) setState(event.state);
     });
-  }, [tabId]);
+  }, [conversationId, tabId]);
 
   useEffect(() => {
     return window.electronAPI.browser.onDesignMode((event) => {
@@ -366,6 +393,7 @@ export function BrowserView({
     let raf = 0;
     let disposed = false;
     let lastPixelRatio = window.devicePixelRatio;
+    let lastDark: boolean | undefined;
     const root = document.getElementById('root');
     // 挂载即全量重推：矩形 / covered 靠首帧必发，浮层状态靠这一次显式同步
     syncOverlayGuard();
@@ -391,16 +419,18 @@ export function BrowserView({
       const rect = visible ? readBox(hostRef.current) : null;
       const covered =
         rect !== null && (!hasPageRef.current || isCoveredBy(rect, overlayBoxes(document, root)));
+      const dark = document.documentElement.classList.contains('dark');
       if (
         lastSent.current === undefined ||
-        (rect !== null && zoomChanged) ||
+        (rect !== null && (zoomChanged || lastDark !== dark)) ||
         !sameRect(lastSent.current, rect) ||
         covered !== lastCovered.current
       ) {
         lastSent.current = rect;
+        lastDark = dark;
         lastCovered.current = covered;
         void window.electronAPI.browser
-          .setViewport(tabId, conversationId, rect, covered)
+          .setViewport(tabId, conversationId, rect, covered, { locale, dark })
           .then(setState);
       }
       const hole = showsPageRef.current ? rect : null;
@@ -442,7 +472,7 @@ export function BrowserView({
         void window.electronAPI.browser.setDevToolsViewport(tabId, conversationId, null);
       }
     };
-  }, [conversationId, tabId, panelApi, hostVisible, setMultiMode]);
+  }, [conversationId, tabId, panelApi, hostVisible, setMultiMode, locale]);
 
   const navigate = async (raw: string): Promise<boolean> => {
     const target = resolveBrowserAddress(raw);
@@ -576,7 +606,7 @@ export function BrowserView({
     'absolute z-10 flex items-center justify-center rounded-full border border-border bg-background text-muted-foreground shadow-xs transition-colors hover:text-foreground';
 
   return (
-    <div className="flex h-full min-w-0 flex-col">
+    <div className="@container/browser-panel flex h-full min-w-0 flex-col">
       <div className="flex h-[calc(40rem/14)] shrink-0 items-center gap-0.5 border-b border-line bg-background px-2">
         <Button
           variant="ghost"
@@ -683,6 +713,36 @@ export function BrowserView({
               className="h-[calc(28rem/14)] w-full min-w-0 rounded-[calc(6rem/14)] border border-border/60 bg-secondary/60 pl-8 pr-3 text-[calc(11rem/14)] text-foreground outline-none transition-[background-color,border-color,box-shadow] placeholder:text-muted-foreground/72 hover:bg-secondary/85 focus:border-ring focus:bg-background focus:ring-2 focus:ring-ring/25"
             />
           </form>
+        )}
+        {showControl && (
+          <button
+            type="button"
+            disabled={changingControl}
+            aria-label={controlLabel}
+            title={automation ? `${activity} · ${controlLabel}` : controlLabel}
+            onClick={() => void toggleControl()}
+            className={cn(
+              iconButton,
+              automation && 'text-brand',
+              'inline-flex items-center justify-center rounded-md transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring'
+            )}
+          >
+            {manual ? (
+              <Play aria-hidden className="size-3.5" />
+            ) : (
+              <Hand aria-hidden className="size-3.5" />
+            )}
+          </button>
+        )}
+        {automation && (
+          <span className="sr-only" role="status">
+            {activity}
+            {working && automation.total > 1 && automation.completed < automation.total && (
+              <span>
+                {automation.completed + 1}/{automation.total}
+              </span>
+            )}
+          </span>
         )}
         {workspaceFileRel !== null && (
           <Button

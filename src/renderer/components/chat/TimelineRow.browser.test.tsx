@@ -1,7 +1,9 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
+import { updateBrowserProgress } from '@/stores/browserProgress';
 import { buildTimeline, foldTimeline, type TimelineItem } from '@/stores/sessions/timeline';
+import { ChatSessionContext } from './chatHost';
 import { TimelineRow } from './TimelineRow';
 
 vi.mock('@/i18n', () => ({
@@ -46,6 +48,231 @@ function row(
 const render = (item: TimelineItem) => renderToStaticMarkup(createElement(TimelineRow, { item }));
 
 describe('browser steps are not debugging output', () => {
+  it('keeps a retried miss inspectable instead of displaying another red error block', () => {
+    const item = row(
+      'browser_act',
+      { steps: [{ action: 'click', target: 'Rankings' }] },
+      JSON.stringify({
+        kind: 'browser_act_interrupted',
+        step: { ordinal: 1, delivery: 'not-dispatched' },
+        completed: 0,
+        error: 'Target not found: Rankings',
+      }),
+      true
+    );
+    if (item.kind !== 'tool' || !item.browser) throw new Error('missing tool');
+    item.browser.retried = true;
+    const html = render(item);
+    expect(html).toContain('Retried');
+    expect(html).toContain('<details');
+    expect(html).toContain('The page control could not be found.');
+    expect(html).not.toContain('text-destructive');
+  });
+  const batch = {
+    description: '保存项目设置',
+    steps: [
+      { action: 'fill', target: 'Name', text: 'my-value' },
+      { action: 'click', target: 'Save' },
+      { action: 'click', target: 'Back' },
+    ],
+  };
+  const head = (item: TimelineItem, running = false) =>
+    render(foldTimeline([item], running, new Set())[0]);
+  it('renders the visible count once, without adding a new action or losing the tab', () => {
+    const tools = ['1', '2', '3'].map((key) => ({
+      ...row('browser_scroll', { direction: 'down' }, '{"browserTarget":"builtin","tabId":"t"}'),
+      key,
+    }));
+    const expanded = foldTimeline(tools, false, new Set(['browser-1']));
+    expect(expanded.map(render).join('')).toContain('×3');
+    expect(expanded).toHaveLength(2);
+    expect(expanded[0]).toMatchObject({ browser: { count: 3, tabId: 't' } });
+  });
+
+  it('correlates live steps by owner and call, never overriding a final receipt', () => {
+    const [live] = buildTimeline(
+      [
+        {
+          role: 'assistant',
+          content: [{ type: 'toolCall', id: 'batch-42', name: 'browser_act', arguments: batch }],
+        },
+      ],
+      true
+    );
+    const group = foldTimeline([live], true, new Set())[0];
+    const local = (item: TimelineItem) =>
+      renderToStaticMarkup(
+        createElement(
+          ChatSessionContext.Provider,
+          { value: 's1' },
+          createElement(TimelineRow, { item })
+        )
+      );
+    const state = {
+      phase: 'running' as const,
+      completed: 1,
+      total: 3,
+      action: 'click' as const,
+      toolCallId: 'batch-42',
+    };
+    try {
+      updateBrowserProgress('other', 't2', state);
+      updateBrowserProgress('s1', 't1', { ...state, toolCallId: 'other' });
+      expect(local(group)).not.toContain('2/3');
+      updateBrowserProgress('s1', 't1', state);
+      expect(local(group)).toContain('2/3');
+      expect(local(group)).toContain('Click Save');
+      expect(local(group)).toContain('View browser tab');
+      expect(local(live)).toMatch(
+        /data-step-state="completed".*data-step-state="running".*data-step-state="pending"/
+      );
+      expect(local(row('browser_act', batch, '{"completed":3}'))).not.toContain(
+        'data-step-state="running"'
+      );
+      updateBrowserProgress('s1', 't1', { ...state, completed: 3, action: undefined });
+      expect(local(group)).toContain('Checking the page');
+      expect(local(group)).not.toContain('4/3');
+      updateBrowserProgress('s1', 't1', undefined);
+      expect(local(group)).not.toContain('Checking the page');
+    } finally {
+      updateBrowserProgress('other', 't2', undefined);
+      updateBrowserProgress('s1', 't1', undefined);
+    }
+  });
+
+  it('identifies a single live action without depending on motion or marking approval as running', () => {
+    const [live] = buildTimeline(
+      [
+        {
+          role: 'assistant',
+          content: [
+            {
+              type: 'toolCall',
+              id: 'one',
+              name: 'browser_act',
+              arguments: { steps: [{ action: 'click', target: 'Save' }] },
+            },
+          ],
+        },
+      ],
+      true
+    );
+    if (live.kind !== 'tool') throw new Error('missing tool');
+    expect(render(live)).toContain('In progress');
+    const reviewing = render({ ...live, state: 'reviewing' });
+    expect(reviewing).toContain('Pending approval');
+    expect(reviewing).not.toContain('In progress');
+  });
+
+  it('keeps the shared tab shortcut in the heading, but separate tabs on the corresponding actions', () => {
+    const group = (tabId: string) => {
+      const tools = ['tab-a', tabId].map((id, i) => ({
+        ...row('browser_read', {}, JSON.stringify({ browserTarget: 'builtin', tabId: id })),
+        key: `step-${i}`,
+      }));
+      const expanded = foldTimeline(tools, false, new Set(['browser-step-0']));
+      return expanded.map((item) =>
+        renderToStaticMarkup(
+          createElement(
+            ChatSessionContext.Provider,
+            { value: 'parent' },
+            createElement(TimelineRow, { item })
+          )
+        ).includes('View browser tab')
+      );
+    };
+    expect(group('tab-a')).toEqual([true, false, false]);
+    expect(group('tab-b')).toEqual([false, true, true]);
+  });
+
+  it('only offers the tab shortcut for local, identified built-in receipts', () => {
+    const local = (output: string) =>
+      renderToStaticMarkup(
+        createElement(
+          ChatSessionContext.Provider,
+          { value: 'parent' },
+          createElement(TimelineRow, { item: row('browser_read', {}, output) })
+        )
+      );
+    const receipt = '{"tabId":"private-id","browserTarget":"builtin"}';
+    expect(local(receipt)).toContain('View browser tab');
+    expect(local(receipt)).not.toContain('private-id');
+    expect(render(row('browser_read', {}, receipt))).not.toContain('View browser tab');
+    expect(local('{"tabId":"private-id","browserTarget":"external"}')).not.toContain(
+      'View browser tab'
+    );
+  });
+
+  it('shows the planned size and intent while running, not a guessed first action or a success', () => {
+    const [live] = buildTimeline(
+      [
+        {
+          role: 'assistant',
+          content: [{ type: 'toolCall', id: 'live', name: 'browser_act', arguments: batch }],
+        },
+      ],
+      true
+    );
+    const html = head(live, true);
+    expect(html).toContain('保存项目设置');
+    expect(html).toContain('3 steps');
+    expect(html).not.toMatch(/1 action|Completed|my-value|Built-in browser/);
+    if (live.kind !== 'tool') throw new Error('missing live tool');
+    expect(head({ ...live, state: 'reviewing' }, true)).toContain('Pending approval');
+  });
+
+  it('distinguishes zero input, uncertain delivery and successful completion while collapsed', () => {
+    const partial = head(row('browser_act', batch, '{"completed":0}'));
+    expect(partial).toContain('1 to verify');
+    expect(partial).not.toContain('Not executed');
+    const stopped = {
+      kind: 'browser_act_interrupted',
+      completed: 0,
+      step: null,
+      error: 'Browser action cancelled',
+    };
+    const cancelled = head(row('browser_act', batch, JSON.stringify(stopped), true));
+    expect(cancelled).toContain('Cancelled');
+    expect(cancelled).toContain('Not executed');
+    expect(cancelled).not.toMatch(/failed|1 time|1 action/);
+    const interrupted = row(
+      'browser_act',
+      batch,
+      JSON.stringify({
+        ...stopped,
+        completed: 1,
+        step: { ordinal: 2, delivery: 'possibly-dispatched' },
+        error: 'User changed the page during browser_act; refresh before continuing.',
+      }),
+      true
+    );
+    const uncertain = head(interrupted);
+    expect(uncertain).toContain('Step 2 needs verification');
+    expect(uncertain).toContain('1 completed');
+    expect(uncertain).not.toContain('failed');
+    expect(render(interrupted)).not.toContain('browser_act');
+    const done = head(row('browser_act', batch, '{"completed":3,"browserTarget":"builtin"}'));
+    expect(done).toContain('保存项目设置');
+    expect(done).toContain('3 actions');
+    expect(done).not.toContain('my-value');
+  });
+
+  it('turns a technical observation failure into a verification prompt, without exposing internals', () => {
+    const html = render(
+      row(
+        'browser_click',
+        { description: '点击保存' },
+        JSON.stringify({
+          actionCompleted: true,
+          observationError:
+            'Script error. Action was already delivered; do not retry it blindly. Read browser_snapshot to verify.',
+        })
+      )
+    );
+    expect(html).toContain('Needs verification');
+    expect(html).not.toMatch(/browser_snapshot|Script error|Failed/);
+  });
+
   it('a collapsed group names the browser only when every call receipt agrees', () => {
     const group = (outputs: string[]) => {
       const calls = outputs.map((_, i) => ({

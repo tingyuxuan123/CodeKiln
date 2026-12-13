@@ -21,6 +21,7 @@ import { readDesignCards } from '@/features/design/host/cards';
 import type { CardDescriptor } from '@/features/design/vetta/sdk/ui';
 import { unwrapMcpProxyCall } from '@/lib/mcpToolName';
 import {
+  type BrowserLabel,
   type BrowserToolView,
   browserPresentation,
   browserResultTab,
@@ -158,6 +159,17 @@ export type TimelineItem =
       terminal?: boolean;
       browser?: {
         count: number;
+        label?: BrowserLabel;
+        activeCallId?: string;
+        liveLabel?: BrowserLabel;
+        planned?: number;
+        reviewing?: boolean;
+        durationMs?: number;
+        completed?: number;
+        verifyStep?: number;
+        retried?: number;
+        stopped?: 'cancelled' | 'interrupted';
+        tabId?: string;
         thinkingMs: number | null;
         failed: number;
         warnings: number;
@@ -1466,7 +1478,9 @@ function buildMessageTimeline(
             agentMeta: result?.agentMeta ?? null,
             ...(result?.rtk ? { rtk: result.rtk } : {}),
             ...(result?.approvalReview ? { approvalReview: result.approvalReview } : {}),
-            ...(liveCommand || waiting ? { callId: part.id } : {}),
+            ...(liveCommand || waiting || (browser && state === 'running')
+              ? { callId: part.id }
+              : {}),
             ...(streamingArgs ? { streamingArgs: true } : {}),
             ...(waiting ? { waiting } : {}),
             ...(result?.backgroundTaskId ? { backgroundTaskId: result.backgroundTaskId } : {}),
@@ -1996,6 +2010,7 @@ export function summarizeToolOutcomes(rows: readonly TimelineItem[]) {
     if (row.kind !== 'tool' || EXPLORE_TOOLS.has(row.name)) continue;
     const command = row.command ?? row.summary;
     if (row.state === 'error') {
+      if (row.browser?.attention || row.browser?.retried) continue;
       if (isMissingFileRead(row)) {
         notFound++;
         continue;
@@ -2088,26 +2103,140 @@ function pairExploreFolds(
  * 带结构化结果的行（diff / 写入 / 图片 / 沙箱 / RTK / 子代理等）保持完整行，
  * 紧凑行渲染不了它们的内容。
  */
-function nestedChildren(items: TimelineItem[]): TimelineItem[] {
-  return items.map((item) =>
-    (item.kind === 'tool' && canRenderNestedRow(item)) || item.kind === 'thinking'
-      ? { ...item, nested: true }
-      : item
-  );
+function nestedChildren(items: TimelineItem[], sharedTab?: string): TimelineItem[] {
+  return items.map((item) => {
+    if (item.kind === 'thinking') return { ...item, nested: true };
+    if (item.kind !== 'tool' || !canRenderNestedRow(item)) return item;
+    // Keep the common shortcut on the group, not on each expanded step.
+    if (sharedTab && item.browser?.tabId === sharedTab) {
+      return { ...item, nested: true, browser: { ...item.browser, tabId: undefined } };
+    }
+    return { ...item, nested: true };
+  });
+}
+
+/** Only a later, independently dispatched click can account for an explicitly unsent
+ * final step. Never promote a matching tool name, description or unrelated success. */
+function markBrowserRetries(children: TimelineItem[]) {
+  let missed: { index: number; key: string; tabId: string; message: number } | undefined;
+  for (const [index, row] of children.entries()) {
+    if (row.kind !== 'tool') continue;
+    const view = row.browser;
+    if (
+      missed &&
+      view?.tabId === missed.tabId &&
+      view.sentClick === missed.key &&
+      messageItemIndex(row) > missed.message
+    ) {
+      const old = children[missed.index];
+      if (old.kind === 'tool' && old.browser)
+        children[missed.index] = { ...old, browser: { ...old.browser, retried: true } };
+      missed = undefined;
+    }
+    if (view?.missedClick && view.tabId && messageItemIndex(row) >= 0) {
+      missed = { index, key: view.missedClick, tabId: view.tabId, message: messageItemIndex(row) };
+    } else if (
+      !view?.tabId ||
+      view.tabId !== missed?.tabId ||
+      row.state !== 'ok' ||
+      view.attention ||
+      !(
+        ['browser_read', 'browser_snapshot', 'browser_screenshot'].includes(row.name) ||
+        view.scrollKey
+      )
+    )
+      missed = undefined;
+  }
+}
+
+/** Keep full children for accounting and history. Only compress the visible projection. */
+function browserDetails(rows: TimelineItem[]): TimelineItem[] {
+  const result: TimelineItem[] = [];
+  const thoughts: Extract<TimelineItem, { kind: 'thinking' }>[] = [];
+  for (const row of rows) {
+    if (row.kind === 'thinking' && !row.streaming) {
+      thoughts.push(row);
+      continue;
+    }
+    if (
+      row.kind !== 'tool' ||
+      !row.browser ||
+      row.state !== 'ok' ||
+      row.approvalReview ||
+      row.notices?.length ||
+      row.browser.attention
+    ) {
+      result.push(row);
+      continue;
+    }
+    const view = row.browser;
+    const prev = result.at(-1);
+    if (
+      view.scrollKey &&
+      prev?.kind === 'tool' &&
+      prev.browser?.scrollKey === view.scrollKey &&
+      prev.browser.tabId === view.tabId &&
+      !prev.approvalReview &&
+      !prev.notices?.length
+    ) {
+      result[result.length - 1] = {
+        ...prev,
+        browser: { ...prev.browser, repeats: (prev.browser.repeats ?? 1) + 1 },
+      };
+      continue;
+    }
+    if (view.steps.length < 2) {
+      result.push(row);
+      continue;
+    }
+    const steps: BrowserToolView['steps'] = [];
+    for (const step of view.steps) {
+      const last = steps.at(-1);
+      if (
+        step.scrollKey &&
+        last?.scrollKey === step.scrollKey &&
+        last.status === 'completed' &&
+        step.status === 'completed'
+      ) {
+        steps[steps.length - 1] = { ...last, repeats: (last.repeats ?? 1) + 1 };
+      } else steps.push(step);
+    }
+    result.push(steps.length === view.steps.length ? row : { ...row, browser: { ...view, steps } });
+  }
+  if (thoughts.length) {
+    const known = thoughts.filter((t) => t.durationMs !== null);
+    const thought = {
+      ...thoughts[0],
+      text: thoughts.map((t) => t.text).join('\n\n'),
+      durationMs: known.length ? known.reduce((sum, t) => sum + (t.durationMs ?? 0), 0) : null,
+    };
+    const live = result.findIndex(
+      (row) =>
+        row.kind === 'thinking' ||
+        (row.kind === 'tool' && (row.state === 'running' || row.state === 'reviewing'))
+    );
+    result.splice(live < 0 ? result.length : live, 0, thought);
+  }
+  return result;
 }
 
 /** 探索组展开过程时其原始行紧随组头 */
 function withExploreChildren(item: TimelineItem): TimelineItem[] {
   return item.kind === 'tool-group' && (item.explore?.steps || (item.browser && item.expanded))
-    ? [item, ...nestedChildren(item.children)]
+    ? [
+        item,
+        ...nestedChildren(
+          item.browser ? browserDetails(item.children) : item.children,
+          item.browser?.tabId
+        ),
+      ]
     : [item];
 }
 
 /** Browser steps are business activity, not generic debug cards; grouping is independent of compact mode. */
 function foldBrowserSegments(
   rows: readonly TimelineItem[],
-  expandedKeys: ReadonlySet<string>,
-  running: boolean
+  expandedKeys: ReadonlySet<string>
 ): TimelineItem[] {
   const result: TimelineItem[] = [];
   let i = 0;
@@ -2129,11 +2258,12 @@ function foldBrowserSegments(
       end++;
     }
     const children = mergeAdjacentThinking(rows.slice(i, end));
+    markBrowserRetries(children);
     const tools = children.filter(
       (row): row is Extract<TimelineItem, { kind: 'tool' }> => row.kind === 'tool'
     );
     const count = tools.reduce((sum, row) => sum + (row.browser?.count ?? 1), 0);
-    if (count < 2 && !tools.some((row) => (row.browser?.steps.length ?? 0) > 1))
+    if (tools.length < 2 && !tools.some((row) => (row.browser?.steps.length ?? 0) > 1))
       result.push(...children);
     else {
       const thoughts = children.filter(
@@ -2147,23 +2277,65 @@ function foldBrowserSegments(
         targets.length && targets[0] && targets.every((value) => value === targets[0])
           ? targets[0]
           : undefined;
+      const tabId = tools[0].browser?.tabId;
+      const active = tools.findLast((row) => row.state === 'running' || row.state === 'reviewing');
+      const checks = tools.filter((row) => row.browser?.attention === 'verify');
+      const stopped = tools.findLast(
+        (row) => row.browser?.attention === 'cancelled' || row.browser?.attention === 'interrupted'
+      )?.browser?.attention;
+      const retried = tools.filter((row) => row.browser?.retried).length;
+      const failed = tools.filter(
+        (row) => row.state === 'error' && !row.browser?.attention && !row.browser?.retried
+      ).length;
+      const focus =
+        active ??
+        checks.at(-1) ??
+        tools.findLast((row) => row.state === 'error' && !row.browser?.retried) ??
+        tools.findLast((row) => row.browser?.label.text) ??
+        tools.at(-1);
+      const purpose = tools.find(
+        (row) => row.browser?.label.text && row.browser.steps.length > 1 && !row.browser.retried
+      );
+      const label = (purpose ?? focus)?.browser?.label;
+      const liveLabel = active && purpose && active !== purpose ? active.browser?.label : undefined;
+      const batch = tools.length === 1 ? tools[0].browser : undefined;
+      const completed = batch?.steps.filter((step) => step.status === 'completed').length;
+      // Do not substitute thinking time or a partial sum for the measured cost of all calls.
+      const timed = tools.every(
+        (row) => row.durationMs !== null && Number.isFinite(row.durationMs) && row.durationMs >= 0
+      );
       result.push({
         kind: 'tool-group',
         key,
         expanded: expandedKeys.has(key),
         count: tools.length,
         stats: { commands: 0, reads: 0, searches: 0, others: tools.length },
-        exploring:
-          (running && end === rows.length) ||
-          tools.some((row) => row.state === 'running' || row.state === 'reviewing'),
+        exploring: !!active,
         browser: {
           count,
+          ...(label?.text || label?.target ? { label } : {}),
+          ...(liveLabel ? { liveLabel } : {}),
+          ...(active
+            ? {
+                activeCallId: active.callId,
+                planned: tools.reduce((sum, row) => sum + (row.browser?.steps.length || 1), 0),
+                reviewing: active.state === 'reviewing',
+              }
+            : {}),
+          ...(timed
+            ? { durationMs: tools.reduce((sum, row) => sum + (row.durationMs ?? 0), 0) }
+            : {}),
+          ...(completed ? { completed } : {}),
+          ...(batch?.verifyStep ? { verifyStep: batch.verifyStep } : {}),
+          ...(stopped && stopped !== 'verify' ? { stopped } : {}),
           ...(target ? { target } : {}),
+          ...(tabId && tools.every((row) => row.browser?.tabId === tabId) ? { tabId } : {}),
           thinkingMs: known.length
             ? known.reduce((sum, row) => sum + Math.max(0, row.durationMs ?? 0), 0)
             : null,
-          failed: tools.filter((row) => row.state === 'error').length,
-          warnings: tools.filter((row) => row.browser?.warning).length,
+          failed,
+          ...(retried ? { retried } : {}),
+          warnings: checks.length,
         },
         children,
       });
@@ -2237,7 +2409,7 @@ export function foldTimeline(
     sourceItems = nextItems;
   }
   sourceItems = pairExploreFolds(sourceItems, expandedKeys, compact);
-  sourceItems = foldBrowserSegments(sourceItems, expandedKeys, running);
+  sourceItems = foldBrowserSegments(sourceItems, expandedKeys);
   const lastUserIndex = sourceItems.findLastIndex(
     (item) => item.kind === 'user' && !item.deliveryState
   );
@@ -2387,9 +2559,11 @@ function isTurnTailRow(item: TimelineItem): boolean {
 
 /** 收起工作日志后仍要露出的过程行：提问、计划与目标信号是给用户看的卡片，不是过程 */
 function isWorklogPinnedRow(item: TimelineItem): boolean {
+  if (item.kind === 'tool-group') return !!item.browser?.warnings;
   return (
     item.kind === 'tool' &&
-    (item.name === 'ask_user' ||
+    (item.browser?.attention === 'verify' ||
+      item.name === 'ask_user' ||
       item.name === 'submit_plan' ||
       item.name.startsWith('goal_') ||
       (isImageToolName(item.name) && Boolean(item.imagePath) && item.state === 'ok'))
@@ -2466,7 +2640,9 @@ function foldTurnRows(
     },
     children,
   };
-  const body = expanded ? children : history.filter(isWorklogPinnedRow);
+  const body = expanded
+    ? children
+    : history.filter(isWorklogPinnedRow).flatMap(withExploreChildren);
   return [head, ...body, ...(answer ? [answer] : []), ...tail];
 }
 

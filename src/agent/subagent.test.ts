@@ -12,6 +12,147 @@ const model: SpawnModelConfig = {
 };
 
 describe('subagent unified control', () => {
+  it('keeps exact model ids with thinking-like suffixes and applies the one-shot preference', async () => {
+    const invoke = vi.fn(async (request: AgentControlToolRequest) => ({
+      ok: true as const,
+      value: request,
+    }));
+    const tool = createUnifiedSubagentTool({
+      agentTypes: [
+        {
+          name: 'worker',
+          tools: 'all',
+          systemPrompt: '',
+          description: 'work',
+          allowModelOverride: true,
+        },
+      ],
+      models: [{ name: 'P/model:high', config: model, strengths: ['design'] }],
+      collaboration: { reuse: false },
+      invoke,
+    });
+    await tool.execute(
+      'a',
+      { operation: 'spawn', prompt: 'p', description: 'd', strength: 'design' },
+      undefined,
+      undefined,
+      {} as never
+    );
+    expect(invoke.mock.calls[0][0]).toMatchObject({ model: 'P/model:high', mode: 'task' });
+    expect(invoke.mock.calls[0][0]).not.toHaveProperty('thinking');
+    expect(tool.promptSnippet).not.toContain('reuse the same Agent');
+    expect(tool.description).toContain('mode=task');
+    const off = createUnifiedSubagentTool({
+      agentTypes: [],
+      models: [],
+      collaboration: { mode: 'off' },
+      invoke,
+    });
+    expect(off.description).not.toContain('spawn');
+    expect(off.promptSnippet).not.toContain('spawn');
+  });
+  it('binds an unambiguous configured strength before schema validation and returns the real model choice', async () => {
+    const invoke = vi.fn(async () => ({
+      ok: true as const,
+      value: { agentId: 'a', runId: 'r', status: 'running' },
+    }));
+    const tool = createUnifiedSubagentTool({
+      agentTypes: [
+        {
+          name: 'worker',
+          tools: 'all',
+          systemPrompt: '',
+          description: 'work',
+          allowModelOverride: true,
+        },
+      ],
+      models: [
+        { name: 'P/build', config: model, strengths: ['implementation'] },
+        { name: 'Q/audit', config: { ...model, modelId: 'audit' }, strengths: ['review'] },
+      ],
+      invoke,
+    });
+    const raw = {
+      operation: 'spawn',
+      description: 'review',
+      prompt: 'inspect',
+      strength: ' review ',
+      model: '',
+      modelReason: '  Independent review  ',
+    };
+    const normalized = tool.prepareArguments!(raw);
+    expect(normalized).toMatchObject({
+      model: 'Q/audit',
+      strength: 'review',
+      modelReason: 'Independent review',
+    });
+    expect(tool.prepareArguments!(normalized)).toEqual(normalized);
+    expect(JSON.stringify(tool.parameters)).toContain('Q/audit: [review]');
+    const response = await tool.execute('s', normalized, undefined, undefined, {} as never);
+    expect(invoke).toHaveBeenCalledWith(expect.objectContaining({ model: 'Q/audit' }), undefined);
+    expect(response.details).toMatchObject({
+      selection: { model: 'Q/audit', strength: 'review', reason: 'Independent review' },
+    });
+    expect(JSON.stringify(response.details)).not.toContain('example.test');
+    expect(() => tool.prepareArguments!({ ...raw, model: 'P/build' })).toThrow(/strength/);
+    expect(() => tool.prepareArguments!({ ...raw, strength: 'unknown' })).toThrow();
+    expect(() => tool.prepareArguments!({ ...raw, modelReason: 'x'.repeat(161) })).toThrow();
+  });
+
+  it('ambiguous matches never guess a model, explicit selection and fixed bindings still win', () => {
+    const tool = createUnifiedSubagentTool({
+      agentTypes: [
+        {
+          name: 'worker',
+          description: 'work',
+          systemPrompt: '',
+          tools: 'all',
+          allowModelOverride: true,
+        },
+        {
+          name: 'bound',
+          description: 'bound',
+          systemPrompt: '',
+          tools: 'readonly',
+          allowModelOverride: false,
+        },
+      ],
+      models: ['a', 'b'].map((name) => ({ name, config: model, strengths: ['review'] })),
+      invoke: vi.fn(),
+    });
+    const raw = { operation: 'spawn', description: 'd', prompt: 'p', strength: 'review' };
+    expect(() => tool.prepareArguments!(raw)).toThrow(/model/);
+    expect(tool.prepareArguments!({ ...raw, model: 'b' })).toMatchObject({ model: 'b' });
+    expect(() => tool.prepareArguments!({ ...raw, agent_type: 'bound' })).toThrow();
+    expect(
+      tool.prepareArguments!({ ...raw, strength: '', modelReason: ' ', agent_type: 'bound' })
+    ).not.toHaveProperty('model');
+  });
+
+  it('deep work asks for independent evidence without claiming diversity from one model; off keeps report access', async () => {
+    const invoke = vi.fn(async () => ({ ok: true as const, value: {} }));
+    const deps = { agentTypes: [], models: [], invoke };
+    const deep = createUnifiedSubagentTool({
+      ...deps,
+      collaboration: { mode: 'deep', maxRevisions: 0, peerMessages: false },
+    });
+    const rules = deep.promptGuidelines?.join('\n') ?? '';
+    expect(rules).toContain('independent');
+    expect(rules).toContain('Do not claim cross-model');
+    expect(rules).toContain('No automatic rework');
+    const off = createUnifiedSubagentTool({ ...deps, collaboration: { mode: 'off' } });
+    await expect(
+      off.execute(
+        'a',
+        { operation: 'spawn', prompt: 'x', description: 'd' },
+        undefined,
+        undefined,
+        {} as never
+      )
+    ).rejects.toThrow();
+    await off.execute('b', { operation: 'report', runId: 'r' }, undefined, undefined, {} as never);
+    expect(invoke).toHaveBeenCalledTimes(1);
+  });
   it('等待完成明确提示 report 读取正文，不能重复 wait/list 猜结果', async () => {
     const invoke = vi.fn(async () => ({
       ok: true as const,

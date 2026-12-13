@@ -196,6 +196,7 @@ export interface AgentTypeEntry {
  */
 export interface SubagentModelEntry {
   id: string;
+  strengths?: import('../collaboration').ModelStrength[];
   providerId: string;
   modelId: string;
   description: string;

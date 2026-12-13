@@ -13,6 +13,7 @@ import type { AgentTypeMentionCandidate } from '@shared/types/mentions';
 import { isVirtualRef, modelDisplayName } from '@shared/virtualModels';
 import { Loader2 } from 'lucide-react';
 import {
+  type ComponentProps,
   lazy,
   type ReactNode,
   Suspense,
@@ -26,6 +27,7 @@ import { createPortal } from 'react-dom';
 import { useShallow } from 'zustand/react/shallow';
 import { AgentChildOauthHost } from '@/components/agent/AgentChildOauthHost';
 import { SidePanelRail } from '@/components/sidepanel/SidePanelRail';
+import { SubagentSessionView } from '@/components/sidepanel/SubagentSessionView';
 import { addToast } from '@/components/ui/toast';
 import {
   consumeDesignAttachment,
@@ -37,12 +39,15 @@ import { canPickDraftStyle, prepareDraftDesignStyle } from '@/features/design/ho
 import { DesignRoot } from '@/features/design/mounts/DesignRoot';
 import { DeviceRequest } from '@/features/devices/device-request';
 import { toChatMentionCandidates } from '@/hooks/useMentionSearch';
+import { useSubagentDirectory } from '@/hooks/useSubagentDirectory';
+import { SubagentTabContext } from '@/hooks/useSubagentProcess';
 import { useI18n } from '@/i18n';
 import { hasPendingDeviceAccess } from '@/stores/deviceAccess';
 import { useMaterializedProviders, useUsableProviders } from '@/stores/modelDirectory/useProviders';
 import { oauthCredentialContext, useOauthCredentialStore } from '@/stores/oauthCredentials';
 import { useSessionsStore } from '@/stores/sessions';
 import { selectChatChrome } from '@/stores/sessions/chatChrome';
+import { canSelectCoworkerTab } from '@/stores/sessions/coworkerTabPolicy';
 import { selectChatCandidateConversations } from '@/stores/sessions/sidebarDirectory';
 import { useSettingsStore } from '@/stores/settings';
 import { ApprovalBar } from './ApprovalBar';
@@ -66,6 +71,7 @@ import { PlanModeToggle } from './PlanModeToggle';
 import { ProjectCodeTrustBar } from './ProjectCodeTrustBar';
 import { RetryBar } from './RetryBar';
 import { StatsLine } from './StatsLine';
+import { SubagentInput } from './SubagentObservation';
 import { resolveSessionUsageAccount } from './sessionUsageAccount';
 import { dedupeSlashCommands } from './skillCompletion';
 import { TaskBar } from './TaskBar';
@@ -113,6 +119,30 @@ export function ChatView({
   const projects = useSettingsStore((state) => state.projects);
   const projectGroups = useSettingsStore((state) => state.projectGroups);
   const chrome = useSessionsStore(useShallow(selectChatChrome));
+  const [observation, setObservation] = useState<{ parentId: string; id: string }>();
+  const openSubagentTab = useCallback((parentId: string, id: string) => {
+    const state = useSessionsStore.getState();
+    if (state.activeId !== parentId) return;
+    if (canSelectCoworkerTab(state.conversations, parentId, id)) {
+      setObservation(undefined);
+      state.selectTab(parentId, id);
+      return;
+    }
+    if (state.conversations[parentId]?.activeTabId) state.selectTab(parentId);
+    setObservation({ parentId, id });
+  }, []);
+  // 观察页不修改 store 的发送目标；切换主会话或外部打开协作者时退出观察。
+  const observedId = useSessionsStore((state) => {
+    if (!observation || observation.parentId !== chrome?.id) return undefined;
+    const child = state.conversations[observation.id];
+    return child?.parentId === observation.parentId &&
+      child.child?.parentId === observation.parentId
+      ? observation.id
+      : undefined;
+  });
+  useEffect(() => {
+    if (observation && !observedId) setObservation(undefined);
+  }, [observation, observedId]);
   const [draftStyleHost, setDraftStyleHost] = useState<HTMLDivElement | null>(null);
   const newDesignDraft = useSessionsStore((state) =>
     canPickDraftStyle(state.conversations[chrome?.id ?? ''])
@@ -420,35 +450,60 @@ export function ChatView({
     );
   }
 
+  const tabs = (
+    <CoworkerTabs
+      key={chrome.parentId}
+      parentId={chrome.parentId}
+      displayedId={observedId ?? chrome.id}
+      onObserve={(id) => (id ? openSubagentTab(chrome.parentId, id) : setObservation(undefined))}
+      windowDragRegion={windowDragRegion}
+      trailing={
+        headerActions ? (
+          <div className="flex min-w-0 shrink-0 items-center gap-1.5">{headerActions}</div>
+        ) : undefined
+      }
+    />
+  );
+  if (observedId) {
+    return (
+      <div data-slot="chat-view" className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
+        {tabs}
+        <div className="relative min-h-0 min-w-0 flex-1">
+          <SidePanelRail />
+          <SubagentSessionView
+            key={observedId}
+            parentConversationId={chrome.parentId}
+            childConversationId={observedId}
+            visible
+            inTab
+          />
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div data-slot="chat-view" className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
+      {tabs}
       <WorktreeMissingDialog conversationId={chrome.parentId} />
-      <CoworkerTabs
-        parentId={chrome.parentId}
-        displayedId={chrome.id}
-        windowDragRegion={windowDragRegion}
-        trailing={
-          headerActions ? (
-            <div className="flex min-w-0 shrink-0 items-center gap-1.5">{headerActions}</div>
-          ) : undefined
-        }
-      />
       <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
         <SidePanelRail />
-        <ChatSessionTimeline
-          conversationId={chrome.id}
-          cwd={toolCwd}
-          emptyViewRef={designStarterAvailable ? setDraftStyleHost : undefined}
-          emptyTitle={
-            project?.kind === 'scratch'
-              ? t('Temporary chats')
-              : project
-                ? projectDisplayName(project)
-                : 'CodeKiln'
-          }
-          onSuggestion={project ? pickSuggestion : undefined}
-          timelineRef={timelineRef}
-        />
+        <SubagentTabContext.Provider value={chrome.displayedParentId ? null : openSubagentTab}>
+          <ChatSessionTimeline
+            conversationId={chrome.id}
+            cwd={toolCwd}
+            emptyViewRef={designStarterAvailable ? setDraftStyleHost : undefined}
+            emptyTitle={
+              project?.kind === 'scratch'
+                ? t('Temporary chats')
+                : project
+                  ? projectDisplayName(project)
+                  : 'CodeKiln'
+            }
+            onSuggestion={project && !chrome.displayedParentId ? pickSuggestion : undefined}
+            timelineRef={timelineRef}
+          />
+        </SubagentTabContext.Provider>
 
         {/* 第二列对齐时间线的 scroll-stable 槽，容器查询仍按整栏宽度判断断点。 */}
         <div className="@container grid shrink-0 grid-cols-[minmax(0,1fr)_var(--scrollbar-size)] pt-[4px] pb-[12px]">
@@ -489,6 +544,7 @@ export function ChatView({
             >
               <TaskBar
                 key={chrome.id}
+                agentsInTabs={!chrome.displayedParentId}
                 sessionId={chrome.id}
                 tasks={chrome.backgroundTasks ?? []}
                 subagents={chrome.subagents ?? []}
@@ -545,7 +601,8 @@ export function ChatView({
                 {modelBlockMessage}
               </div>
             )}
-            <Composer
+            <ChatInput
+              parentId={chrome.displayedParentId}
               designStyle={
                 designStarterAvailable
                   ? {
@@ -793,13 +850,46 @@ export function ChatView({
               }}
               onAbort={() => void useSessionsStore.getState().abort()}
             />
-            <StatsLine conversationId={chrome.id} />
           </div>
         </div>
       </div>
     </div>
   );
 }
+function ChatInput({
+  parentId,
+  ...props
+}: ComponentProps<typeof Composer> & { parentId?: string; focusKey: string }) {
+  const input = (
+    <>
+      <Composer {...props} />
+      <StatsLine conversationId={props.focusKey} />
+    </>
+  );
+  if (!parentId) return input;
+  return (
+    <CoworkerInput key={props.focusKey} parentId={parentId} id={props.focusKey}>
+      {input}
+    </CoworkerInput>
+  );
+}
+
+function CoworkerInput({
+  parentId,
+  id,
+  children,
+}: {
+  parentId: string;
+  id: string;
+  children: ReactNode;
+}) {
+  const entry = useSubagentDirectory(parentId, false).find(
+    (item) => item.childConversationId === id
+  );
+  // 老会话没有 typed child 目录，沿用其原有输入路径。
+  return entry ? <SubagentInput entry={entry}>{children}</SubagentInput> : children;
+}
+
 const ignoreCoworkerReasoningChange = () => {};
 
 const ENSO_PREFILL_CANDIDATE: AgentTypeMentionCandidate = {

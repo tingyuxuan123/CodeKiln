@@ -85,6 +85,22 @@ const dirEntry = (overrides: Partial<SubagentDirectoryEntry> = {}): SubagentDire
 });
 
 describe('TaskBar 输入框上方的固定按钮条', () => {
+  it('主会话使用顶部目录后只移除本地代理按钮，保留命令和旧节点的代理入口', () => {
+    const render = () =>
+      renderToStaticMarkup(
+        <TaskBar
+          agentsInTabs
+          sessionId="parent"
+          tasks={[task('running')]}
+          subagents={[agent('running')]}
+        />
+      );
+    directory.entries = [dirEntry()];
+    expect(render()).not.toContain('data-task-dock-button="agent"');
+    expect(render()).toContain('data-task-dock-button="bash"');
+    directory.entries = [];
+    expect(render()).toContain('data-task-dock-button="agent"');
+  });
   it('没有任何后台命令和子代理时不渲染', () => {
     directory.entries = [];
     expect(renderBar('empty', [], [])).toBe('');

@@ -5,10 +5,18 @@ import type { SubagentModelOption } from '@shared/types/agent';
  * subagent / workflow 两个工具的 model 参数说明与使用准则共用，模型只看工具 schema 选型。
  */
 export function subagentModelGuide(
-  models: readonly Pick<SubagentModelOption, 'name' | 'description'>[]
+  models: readonly Pick<SubagentModelOption, 'name' | 'description' | 'strengths'>[]
 ): string {
   return models
-    .map((model) => ({ name: model.name, description: model.description?.trim() }))
+    .map((model) => ({
+      name: model.name,
+      description: [
+        model.strengths?.length ? `[${model.strengths.join(', ')}]` : '',
+        model.description?.trim(),
+      ]
+        .filter(Boolean)
+        .join(' '),
+    }))
     .filter((model) => model.description)
     .map((model) => `${model.name}: ${model.description}`)
     .join('; ');

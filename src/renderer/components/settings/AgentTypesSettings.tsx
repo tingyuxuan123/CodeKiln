@@ -38,6 +38,7 @@ import { Z_INDEX } from '@/lib/z-index';
 import { useMaterializedProviders } from '@/stores/modelDirectory/useProviders';
 import { useSettingsStore } from '@/stores/settings';
 import { DetailRows, PickList, setFilteredIds } from './AssetPickList';
+import { CollaborationSettings } from './CollaborationSettings';
 import { NewSessionBadge } from './NewSessionBadge';
 import { SETTINGS_CARD_CLASS, SettingsPageHeader, SettingsRow } from './SettingsLayout';
 
@@ -45,7 +46,8 @@ export function AgentTypesSettings() {
   const { t } = useI18n();
   const subagentModelsEnabled = useSettingsStore((state) => state.subagentModelsEnabled);
   const subagentModels = useSettingsStore((state) => state.subagentModels);
-  const hasSubagentModels = subagentModelsEnabled && subagentModels.length > 0;
+  const hasSubagentModels =
+    subagentModelsEnabled && subagentModels.some((model) => model.enabled !== false);
 
   return (
     <div className="space-y-[24px]" data-slot="settings-page">
@@ -61,6 +63,21 @@ export function AgentTypesSettings() {
           'Custom subagent presets: system prompt, model and toolset. The agent picks one via the agent_type parameter.'
         )}
       />
+      <CollaborationSettings />
+      {hasSubagentModels && (
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() =>
+            void window.electronAPI.window.openSettings({
+              category: 'providers',
+              rowId: 'providers.subagentModels',
+            })
+          }
+        >
+          {t('Configure model strengths')}
+        </Button>
+      )}
       <MaxActiveCoworkersRow />
       {!hasSubagentModels && (
         <Alert variant="warning" className="text-[calc(12rem/14)]">

@@ -1,12 +1,19 @@
+import { createContext, useContext } from 'react';
 import { addSidePanelSubagent } from '@/lib/sidePanelDock';
 import { resolveSubagentTarget } from '@/lib/subagentTargets';
 import { useSessionsStore } from '@/stores/sessions';
+
+/** 仅桌面主会话提供；分屏、嵌套子会话等宿主沿用侧栏。 */
+export const SubagentTabContext = createContext<
+  ((parentId: string, childId: string) => void) | null
+>(null);
 
 /** 只订阅可打开的身份集合，流式正文变化不重渲染父工具摘要。点击时再次校验归属。 */
 export function useSubagentProcess(
   parentId: string | null | undefined,
   agentIds: readonly string[]
 ) {
+  const openTab = useContext(SubagentTabContext);
   const available =
     useSessionsStore((state) =>
       parentId
@@ -25,7 +32,9 @@ export function useSubagentProcess(
         parentId,
         agentId
       );
-      if (target) addSidePanelSubagent(target);
+      if (!target) return;
+      if (openTab) openTab(parentId, target.childConversationId);
+      else addSidePanelSubagent(target);
     },
   };
 }

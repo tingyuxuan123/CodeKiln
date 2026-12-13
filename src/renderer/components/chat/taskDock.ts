@@ -1,3 +1,4 @@
+import { isModelStrength } from '@shared/collaboration';
 import type {
   AgentRunActivity,
   BackgroundTaskInfo,
@@ -238,6 +239,44 @@ export function agentDurationMs(
   return startedAt !== undefined && finishedAt !== undefined && finishedAt >= startedAt
     ? finishedAt - startedAt
     : undefined;
+}
+
+/** Only worker-issued spawn receipts carry selection. Never infer a reason from a prompt or today's preferences. */
+export function dispatchSelection(messages: readonly ProjectedMessage[], agentId: string) {
+  for (let index = messages.length - 1; index >= 0; index--) {
+    const message = messages[index];
+    if (
+      message.role !== 'toolResult' ||
+      message.toolName !== 'subagent' ||
+      !message.toolCallId ||
+      message.isError
+    )
+      continue;
+    const text = message.content.map((part) => (part.type === 'text' ? part.text : '')).join('');
+    if (!text.includes('"selection"')) continue;
+    const receipt = splitTrailingJson(text)?.value;
+    if (receipt?.agentId !== agentId || typeof receipt.runId !== 'string' || !receipt.runId)
+      continue;
+    const selection = receipt.selection;
+    if (
+      !selection ||
+      typeof selection !== 'object' ||
+      !('model' in selection) ||
+      typeof selection.model !== 'string' ||
+      !selection.model.trim()
+    )
+      continue;
+    const reason =
+      'reason' in selection && typeof selection.reason === 'string'
+        ? selection.reason.trim().slice(0, 160)
+        : undefined;
+    const strength =
+      'strength' in selection && isModelStrength(selection.strength)
+        ? selection.strength
+        : undefined;
+    return { model: selection.model.trim().slice(0, 240), reason, strength };
+  }
+  return undefined;
 }
 
 /**

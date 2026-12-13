@@ -10,6 +10,8 @@ export interface SubagentTarget {
 export interface SubagentDirectoryEntry {
   childConversationId: string;
   agentId: string;
+  agentTypeKey?: string;
+  pending?: 'approval' | 'answer';
   title: string;
   mode: 'task' | 'coworker';
   origin: 'manual' | 'agent-tool' | 'typed-mention';
@@ -109,9 +111,17 @@ function entryFor(
     status === 'failed'
       ? (normalizeText(lastRun?.error) ?? normalizeText(conversation.error))
       : undefined;
+  const pending = (value: unknown) => Array.isArray(value) && value.length > 0;
   return {
     childConversationId: id,
     agentId: child.agentInstanceId,
+    ...(typeof child.agentTypeKey === 'string' ? { agentTypeKey: child.agentTypeKey } : {}),
+    ...(!closed &&
+    (pending(conversation.pendingApprovals) || pending(conversation.pendingCapabilityAsks))
+      ? { pending: 'approval' as const }
+      : !closed && pending(conversation.pendingAsks)
+        ? { pending: 'answer' as const }
+        : {}),
     title: child.agentInstanceName,
     mode: child.mode === 'task' ? 'task' : 'coworker',
     origin: child.dispatchOrigin as SubagentDirectoryEntry['origin'],
@@ -212,6 +222,8 @@ export function selectSubagentDirectory(
       return (
         entry.childConversationId === old.childConversationId &&
         entry.agentId === old.agentId &&
+        entry.agentTypeKey === old.agentTypeKey &&
+        entry.pending === old.pending &&
         entry.title === old.title &&
         entry.mode === old.mode &&
         entry.origin === old.origin &&

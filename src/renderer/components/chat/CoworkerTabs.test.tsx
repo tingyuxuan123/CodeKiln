@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { CoworkerTabs } from './CoworkerTabs';
 
 const mock = vi.hoisted(() => ({
-  state: { conversations: {} as Record<string, unknown> },
+  state: { conversations: {} as Record<string, unknown>, selectTab: vi.fn() },
   settings: { agentTypes: [], disabledBuiltinAgentTypes: [], designEnabled: true },
 }));
 vi.mock('@/i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }));
@@ -24,12 +24,21 @@ vi.mock('@/components/ui/context-menu', () => ({
   ContextMenuPopup: () => null,
   ContextMenuItem: () => null,
 }));
+vi.mock('@/components/ui/tooltip', () => ({
+  Tooltip: ({ children }: { children: React.ReactNode }) => children,
+  TooltipTrigger: ({ render }: { render: React.ReactNode }) => render,
+  TooltipPopup: () => null,
+}));
 vi.mock('@/components/ui/menu', () => ({
   Menu: ({ children }: { children: React.ReactNode }) => children,
   MenuTrigger: ({ children, ...props }: React.ButtonHTMLAttributes<HTMLButtonElement>) =>
     createElement('button', { ...props, type: 'button' }, children),
-  MenuPopup: () => null,
-  MenuItem: () => null,
+  MenuPopup: ({ children }: { children: React.ReactNode }) => <div role="menu">{children}</div>,
+  MenuItem: ({ children, onClick, disabled }: React.ButtonHTMLAttributes<HTMLButtonElement>) => (
+    <button type="button" role="menuitem" onClick={onClick} disabled={disabled}>
+      {children}
+    </button>
+  ),
 }));
 vi.mock('@/components/ui/dialog', () => ({
   Dialog: ({ children, open }: { children: React.ReactNode; open: boolean }) =>
@@ -111,7 +120,9 @@ describe('协作者标签操作语义', () => {
         root.render(createElement(CoworkerTabs, { parentId: 'parent', displayedId: 'parent' }))
       );
       await act(async () =>
-        container.querySelector<HTMLButtonElement>('button[title="Add collaborator"]')!.click()
+        [...container.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
+          .find((item) => item.textContent === 'Add collaborator')!
+          .click()
       );
       expect(container.querySelector('[data-agent-type="worker"]')).not.toBeNull();
       expect(Boolean(container.querySelector('[data-agent-type="designer"]'))).toBe(designEnabled);
@@ -120,7 +131,7 @@ describe('协作者标签操作语义', () => {
       vi.unstubAllGlobals();
     }
   });
-  it('一次性任务不出现，协作者关闭是关闭视图而非解雇', () => {
+  it('缺少身份的任务不出现，协作者关闭是关闭视图而非解雇，雇佣只在菜单里', () => {
     const html = renderToStaticMarkup(
       createElement(CoworkerTabs, { parentId: 'parent', displayedId: 'parent' })
     );
@@ -129,7 +140,9 @@ describe('协作者标签操作语义', () => {
     expect(html).toContain('aria-label="Close conversation view"');
     expect(html).not.toContain('title="Dismiss coworker"');
     expect(html).toContain('aria-label="Collaborator actions"');
-    expect(html).toContain('title="Add collaborator"');
+    expect(html).not.toContain('title="Add collaborator"');
+    expect(html).toContain('aria-label="Subagents"');
+    expect(html).toContain('Add collaborator');
   });
 
   it('隐藏协作者后仍有可发现的恢复入口', () => {
@@ -140,8 +153,123 @@ describe('协作者标签操作语义', () => {
     const html = renderToStaticMarkup(
       createElement(CoworkerTabs, { parentId: 'parent', displayedId: 'parent' })
     );
-    expect(html).not.toContain('Persistent test');
-    expect(html).toContain('aria-label="Reopen collaborator"');
+    const { document } = parseHTML(html);
+    expect(document.querySelector('[role="tablist"]')?.textContent).not.toContain(
+      'Persistent test'
+    );
+    expect(document.querySelector('[role="menu"]')?.textContent).toContain('Persistent test');
+  });
+
+  it('只收纳普通维护工作和旧任务，保留近期结果、异常与正在查看的任务', () => {
+    for (const [id, status, createdAt, type] of [
+      ['older', 'succeeded', 1, 'builtin:worker'],
+      ['recent', 'succeeded', 2, 'builtin:worker'],
+      ['last', 'succeeded', 3, 'builtin:worker'],
+      ['maintenance', 'running', 4, 'llmdoc:reflector'],
+      ['alert', 'failed', 5, 'llmdoc:recorder'],
+      ['archived', 'succeeded', 6, 'llmdoc:recorder'],
+    ] as const) {
+      mock.state.conversations[id] = {
+        id,
+        parentId: 'parent',
+        createdAt,
+        status: status === 'running' ? status : 'idle',
+        ended: status !== 'running',
+        lastSubagentRun: { status },
+        child: {
+          mode: 'task',
+          parentId: 'parent',
+          agentInstanceId: id,
+          agentInstanceName: id,
+          dispatchOrigin: 'agent-tool',
+          agentTypeKey: type,
+        },
+      };
+    }
+    const { document } = parseHTML(
+      renderToStaticMarkup(
+        <CoworkerTabs parentId="parent" displayedId="parent" onObserve={vi.fn()} />
+      )
+    );
+    const labels = [...document.querySelectorAll('[role="tab"]')].map((tab) => tab.textContent);
+    expect(labels).toEqual(['Main', 'Persistent test', 'recent', 'last', 'alert']);
+    expect(document.querySelector('[data-tone="failed"]')).not.toBeNull();
+    expect(document.querySelector('[data-tone="completed"]')).not.toBeNull();
+    expect(
+      document.querySelector('[aria-label="Subagents"] + [role="menu"]')?.textContent
+    ).toContain('maintenance');
+    const selected = parseHTML(
+      renderToStaticMarkup(
+        <CoworkerTabs parentId="parent" displayedId="older" onObserve={vi.fn()} />
+      )
+    );
+    expect(selected.document.querySelector('[aria-selected="true"]')?.textContent).toBe('older');
+  });
+
+  it('手动关闭的协作者需要授权时不抢回标签，但在目录按钮上提示', () => {
+    mock.state.conversations.parent = {
+      ...(mock.state.conversations.parent as object),
+      hiddenCoworkerIds: ['coworker'],
+    };
+    mock.state.conversations.coworker = {
+      ...(mock.state.conversations.coworker as object),
+      pendingCapabilityAsks: [{ requestId: 'a' }],
+    };
+    const { document } = parseHTML(
+      renderToStaticMarkup(<CoworkerTabs parentId="parent" displayedId="parent" />)
+    );
+    expect(document.querySelector('[role="tablist"]')?.textContent).toBe('Main');
+    expect(
+      document.querySelector('[aria-label="Subagents"] [data-tone="attention"]')
+    ).not.toBeNull();
+    expect(document.querySelector('[role="menu"]')?.textContent).toContain('Pending approval');
+  });
+
+  it('一次性任务只观察，不切到可发送会话，关闭后仍能从菜单找回', async () => {
+    mock.state.conversations.task = {
+      id: 'task',
+      parentId: 'parent',
+      status: 'running',
+      child: {
+        mode: 'task',
+        parentId: 'parent',
+        agentInstanceId: 'a1',
+        agentInstanceName: '检查协议-deadbeef',
+        dispatchOrigin: 'agent-tool',
+      },
+    };
+    mock.state.selectTab.mockClear();
+    const dom = parseHTML('<html><body><div id="root"></div></body></html>');
+    vi.stubGlobal('window', dom.window);
+    vi.stubGlobal('document', dom.document);
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    const container = dom.document.getElementById('root') as unknown as HTMLElement;
+    const root = createRoot(container);
+    const onObserve = vi.fn();
+    const findTask = (role: string) =>
+      [...container.querySelectorAll<HTMLButtonElement>(`[role="${role}"]`)].find((node) =>
+        node.textContent?.includes('检查协议')
+      );
+    try {
+      await act(async () =>
+        root.render(<CoworkerTabs parentId="parent" displayedId="parent" onObserve={onObserve} />)
+      );
+      expect(findTask('tab')?.textContent).toBe('检查协议');
+      expect(findTask('tab')?.getAttribute('aria-selected')).toBe('false');
+      expect(onObserve).not.toHaveBeenCalled();
+      await act(async () => findTask('tab')!.click());
+      expect(onObserve).toHaveBeenCalledWith('task');
+      expect(mock.state.selectTab).not.toHaveBeenCalledWith('parent', 'task');
+      await act(async () =>
+        container.querySelector<HTMLButtonElement>('[data-coworker-close="task"]')!.click()
+      );
+      expect(findTask('tab')).toBeUndefined();
+      await act(async () => findTask('menuitem')!.click());
+      expect(findTask('tab')).toBeDefined();
+    } finally {
+      await act(async () => root.unmount());
+      vi.unstubAllGlobals();
+    }
   });
 });
 
@@ -191,7 +319,8 @@ describe('会话页签条', () => {
     const action = header.querySelector('[data-test-header-action]');
     const dragRegion = header.querySelector('.drag-region');
     expect(dragRegion?.getAttribute('aria-hidden')).toBe('true');
-    expect(dragRegion?.previousElementSibling).toBe(scroller);
+    expect(scroller?.nextElementSibling?.getAttribute('aria-label')).toBe('Subagents');
+    expect(header.querySelector('button[aria-label="Subagents"] ~ .drag-region')).toBe(dragRegion);
     expect(dragRegion?.nextElementSibling).toBe(action);
     for (const button of header.querySelectorAll('button')) {
       expect(button.closest('.drag-region')).toBeNull();

@@ -449,6 +449,22 @@ export function openSidePanelFileCitation(
   dock.addPanel({ id, component: FILE_CITATION_PANEL, title, params, renderer: 'always' });
 }
 
+/** A historical receipt can focus an existing tab, never create or navigate one. */
+export function focusExistingBrowserTab(conversationId: string, tabId: string): boolean {
+  const { conversations } = useSessionsStore.getState();
+  if (!conversations[conversationId]) return false;
+  const dockId = resolveSidePanelDockConversationId(conversations, conversationId);
+  const panel = docks.get(dockId)?.getPanel(tabId);
+  if (
+    panel?.api.component !== 'browser' ||
+    panel.api.getParameters()?.conversationId !== conversationId
+  )
+    return false;
+  useSidePanelStore.getState().ensureOpen(dockId);
+  panel.focus();
+  return true;
+}
+
 export function addSidePanelBrowser(opts?: {
   title?: string;
   conversationId?: string;

@@ -27,6 +27,7 @@ import {
   WORKSPACE_WRITE_TOOL_ID,
 } from '@shared/childProfileTools';
 import { type CodeSearchConfig, parseCodeSearchAccountKey } from '@shared/codeSearch';
+import { normalizeCollaboration } from '@shared/collaboration';
 import { resolveCompactStrategy } from '@shared/compactStrategy';
 import {
   type DefaultModelRef,
@@ -1178,6 +1179,9 @@ export function spawnSession(
     ...approvalReviewerSpawnFields(approvalReviewerSource),
     ...(agentTypes.length > 0 ? { agentTypes } : {}),
     ...(subagentModels.length > 0 ? { subagentModels } : {}),
+    ...(state?.collaboration !== undefined
+      ? { collaboration: normalizeCollaboration(state.collaboration) }
+      : {}),
     ...(presetApplied.disabledTools.length > 0
       ? { disabledTools: presetApplied.disabledTools }
       : {}),
@@ -2149,6 +2153,7 @@ function configuredSubagentModels(
           ...(ref.thinkingLevel ? { thinkingLevel: ref.thinkingLevel } : {}),
         },
         ...(ref.description ? { description: ref.description } : {}),
+        ...(ref.strengths ? { strengths: ref.strengths } : {}),
       });
     }
   }

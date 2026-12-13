@@ -1,12 +1,21 @@
 import {
   agentInstanceDisplayName,
+  agentTypeDisplayName,
   effectiveDisabledBuiltinAgentTypes,
 } from '@shared/builtinAgents';
 import { coworkerTabTone } from '@shared/conversationDotTone';
 import { BUILTIN_AGENT_TYPES } from '@shared/types/assets';
-import { Bot, Ellipsis, MessageCircle, Pencil, Plus, RefreshCw, RotateCcw, X } from 'lucide-react';
+import {
+  Bot,
+  ChevronDown,
+  Ellipsis,
+  MessageCircle,
+  Pencil,
+  Plus,
+  RefreshCw,
+  X,
+} from 'lucide-react';
 import * as React from 'react';
-import { ConversationStatusIndicator } from '@/components/chat/ConversationStatusIndicator';
 import { ConversationTitleEdit } from '@/components/chat/ConversationTitleEdit';
 import { reloadConversationFromMenu } from '@/components/chat/reloadConversationAction';
 import { Button } from '@/components/ui/button';
@@ -35,14 +44,24 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import { Tooltip, TooltipPopup, TooltipTrigger } from '@/components/ui/tooltip';
+import { useSubagentDirectory } from '@/hooks/useSubagentDirectory';
 import { useI18n } from '@/i18n';
 import { addSidePanelSubagent } from '@/lib/sidePanelDock';
+import type { SubagentDirectoryEntry } from '@/lib/subagentTargets';
 import { cn } from '@/lib/utils';
 import { Z_INDEX } from '@/lib/z-index';
 import { useSessionsStore } from '@/stores/sessions';
 import { selectCoworkerTabConversations } from '@/stores/sessions/sidebarDirectory';
 import { useSettingsStore } from '@/stores/settings';
 import { ConfirmDialog } from './ConfirmDialog';
+import {
+  AgentStatusLabel,
+  AgentTabIcon,
+  agentTabState,
+  SubagentPreview,
+} from './SubagentObservation';
+import { agentCardTitle, isDockAgentRunning } from './taskDock';
 
 /** deltaMode=1 表示按行上报；取实际行高，取不到时用 16px 的常规行高。 */
 function wheelLineHeightPx(el: HTMLElement): number {
@@ -50,17 +69,17 @@ function wheelLineHeightPx(el: HTMLElement): number {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : 16;
 }
 
-/**
- * 顶部只放可交互的持久协作者；X 关闭视图，解雇必须走操作菜单的二次确认。
- */
+/** 观察页只改变本窗口的视图，不把 task / 已结束实例设为可发送的 activeTabId。 */
 export function CoworkerTabs({
   parentId,
   displayedId,
+  onObserve,
   windowDragRegion,
   trailing,
 }: {
   parentId: string;
   displayedId: string;
+  onObserve?: (id?: string) => void;
   windowDragRegion?: boolean;
   trailing?: React.ReactNode;
 }) {
@@ -81,25 +100,104 @@ export function CoworkerTabs({
   const allCoworkers = useSessionsStore((state) =>
     selectCoworkerTabConversations(state.conversations, parentId, true)
   );
+  const directory = useSubagentDirectory(parentId, Boolean(onObserve));
+  const agentTypes = useSettingsStore((state) => state.agentTypes);
+  const [hiddenTasks, setHiddenTasks] = React.useState<string[]>([]);
+  const byId = new Map(directory.map((entry) => [entry.childConversationId, entry]));
+  const interactiveIds = new Set(allCoworkers.map((item) => item.id));
   const visibleIds = new Set(coworkers.map((item) => item.id));
-  const hiddenCoworkers = allCoworkers.filter((item) => !visibleIds.has(item.id));
+  const tabs = [
+    ...allCoworkers.map((item) => {
+      const entry = byId.get(item.id);
+      const renamed = item.title && item.title !== item.child?.agentInstanceName;
+      const name = item.title || item.child?.agentInstanceName || item.coworkerName || item.id;
+      return {
+        id: item.id,
+        entry,
+        interactive: true,
+        canObserve: item.canObserve,
+        reloading: item.reloading,
+        spawning: item.spawning,
+        label: renamed
+          ? name
+          : agentInstanceDisplayName(item.child?.agentTypeKey, agentCardTitle(name)),
+        state: agentTabState(entry, coworkerTabTone(item)),
+      } as const;
+    }),
+    ...directory
+      .filter((entry) => !interactiveIds.has(entry.childConversationId))
+      .map(
+        (entry) =>
+          ({
+            id: entry.childConversationId,
+            entry,
+            interactive: false,
+            canObserve: true,
+            reloading: false,
+            spawning: entry.status === 'starting',
+            label: agentInstanceDisplayName(entry.agentTypeKey, agentCardTitle(entry.title)),
+            state: agentTabState(entry),
+          }) as const
+      ),
+  ];
+  // 先排除手动关闭和后台维护，再为普通任务保留最近两项；活动、异常和当前页不占名额。
+  const candidates = tabs.filter(({ id, entry, interactive, state }) => {
+    if (displayedId === id) return true;
+    if (interactive ? !visibleIds.has(id) : hiddenTasks.includes(id)) return false;
+    if (!entry || state === 'attention' || state === 'waiting' || state === 'failed') return true;
+    const role = agentTypeDisplayName(entry.agentTypeKey ?? '', agentTypes);
+    return (
+      entry.origin !== 'agent-tool' || (role !== 'llmdoc:reflector' && role !== 'llmdoc:recorder')
+    );
+  });
+  const recent = candidates
+    .filter(
+      ({ entry, state }) =>
+        entry?.mode === 'task' &&
+        (state === 'completed' || state === 'stopped' || (entry.closed && state === 'idle'))
+    )
+    .slice(-2);
+  const visible = candidates.filter(
+    (tab) =>
+      tab.id === displayedId ||
+      tab.interactive ||
+      tab.state === 'attention' ||
+      tab.state === 'waiting' ||
+      tab.state === 'failed' ||
+      isDockAgentRunning(tab.entry) ||
+      recent.includes(tab)
+  );
+  const hiddenAlert = tabs.find(
+    (tab) => (tab.state === 'attention' || tab.state === 'waiting') && !visible.includes(tab)
+  );
+  const select = (tab?: (typeof tabs)[number]) => {
+    if (tab && !tab.interactive) {
+      setHiddenTasks((ids) => ids.filter((id) => id !== tab.id));
+      onObserve?.(tab.id);
+      return;
+    }
+    onObserve?.();
+    useSessionsStore.getState().selectTab(parentId, tab?.id);
+  };
+  const close = (tab: (typeof tabs)[number]) => {
+    if (tab.interactive) return useSessionsStore.getState().closeCoworkerTab(parentId, tab.id);
+    setHiddenTasks((ids) => [...ids, tab.id]);
+    if (displayedId === tab.id) select();
+  };
   const [hiring, setHiring] = React.useState(false);
   const [dismissId, setDismissId] = React.useState<string | null>(null);
   const dismissTarget = allCoworkers.find((item) => item.id === dismissId);
-  const displayedTask = useSessionsStore(
-    (state) => state.conversations[displayedId]?.child?.mode === 'task'
-  );
-  React.useEffect(() => {
-    // 热更新或旧通知可能仍选中 task；只回到父视图，不停止实体。
-    if (displayedId !== parentId && displayedTask) {
-      useSessionsStore.getState().selectTab(parentId, undefined);
-    }
-  }, [displayedTask, displayedId, parentId]);
 
   // 页签条横向溢出时，普通鼠标纵向滚轮也转成横向滚动，否则右侧页签被裁掉又发现不了。
   // React 的 onWheel 走 passive 监听无法 preventDefault，这里挂原生非 passive 监听；
   // 触控板横滑（deltaX）、Shift+滚轮和 Ctrl+滚轮缩放都保持原生，不重复映射。
   const scrollerRef = React.useRef<HTMLDivElement | null>(null);
+  React.useEffect(() => {
+    if (displayedId)
+      scrollerRef.current
+        ?.querySelector<HTMLElement>('[aria-selected="true"]')
+        ?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+  }, [displayedId]);
   React.useEffect(() => {
     const scroller = scrollerRef.current;
     if (!scroller) return;
@@ -159,30 +257,28 @@ export function CoworkerTabs({
             leading={<MessageCircle className="size-[calc(12rem/14)] shrink-0" />}
             reloadDisabled={parentReloading || parentSpawning}
             reloading={parentReloading}
-            onSelect={() => useSessionsStore.getState().selectTab(parentId, undefined)}
+            onSelect={() => select()}
           />
-          {coworkers.map((coworker) => {
-            const tone = coworkerTabTone({
-              status: coworker.status,
-              spawning: coworker.spawning,
-              pendingApprovalCount: coworker.pendingApprovalCount,
-              pendingAskCount: coworker.pendingAskCount,
-              pendingCapabilityAskCount: coworker.pendingCapabilityAskCount,
-            });
+          {visible.map((coworker) => {
+            const actionLabel = coworker.interactive
+              ? t('Collaborator actions')
+              : t('Subagent actions');
+            const split = coworker.canObserve
+              ? () =>
+                  addSidePanelSubagent({
+                    parentConversationId: parentId,
+                    childConversationId: coworker.id,
+                  })
+              : undefined;
             return (
               <div key={coworker.id} className="group/tab relative shrink-0">
                 <RenameableTab
                   id={coworker.id}
                   active={displayedId === coworker.id}
-                  label={agentInstanceDisplayName(
-                    !coworker.title || coworker.title === coworker.child?.agentInstanceName
-                      ? coworker.child?.agentTypeKey
-                      : undefined,
-                    coworker.title ||
-                      coworker.child?.agentInstanceName ||
-                      coworker.coworkerName ||
-                      coworker.id
-                  )}
+                  label={coworker.label}
+                  preview={coworker.entry}
+                  parentId={parentId}
+                  readOnly={!coworker.interactive}
                   className={cn(
                     tabClass(displayedId === coworker.id),
                     displayedId !== coworker.id && 'group-hover/tab:text-foreground'
@@ -196,26 +292,16 @@ export function CoworkerTabs({
                       className="flex h-3 w-[calc(35rem/14)] shrink-0 items-center justify-end"
                     >
                       <span className="inline-flex items-center justify-center group-hover/tab:invisible group-focus-within/tab:invisible">
-                        <ConversationStatusIndicator tone={tone} size="sm" />
+                        <AgentTabIcon state={coworker.state} />
                       </span>
                     </span>
                   }
                   reloadDisabled={coworker.reloading || coworker.spawning}
                   reloading={coworker.reloading}
-                  onSelect={() => useSessionsStore.getState().selectTab(parentId, coworker.id)}
-                  onViewProcess={
-                    coworker.canObserve
-                      ? () =>
-                          addSidePanelSubagent({
-                            parentConversationId: parentId,
-                            childConversationId: coworker.id,
-                          })
-                      : undefined
-                  }
-                  onCloseConversation={() =>
-                    useSessionsStore.getState().closeCoworkerTab(parentId, coworker.id)
-                  }
-                  onDismiss={() => setDismissId(coworker.id)}
+                  onSelect={() => select(coworker)}
+                  onViewProcess={split}
+                  onCloseConversation={() => close(coworker)}
+                  onDismiss={coworker.interactive ? () => setDismissId(coworker.id) : undefined}
                 />
                 <div
                   data-slot="tab-actions"
@@ -223,35 +309,22 @@ export function CoworkerTabs({
                 >
                   <Menu>
                     <MenuTrigger
-                      aria-label={t('Collaborator actions')}
-                      title={t('Collaborator actions')}
+                      aria-label={actionLabel}
+                      title={actionLabel}
                       className="flex size-[calc(16rem/14)] items-center justify-center rounded-[calc(4rem/14)] text-muted-foreground hover:bg-accent hover:text-foreground"
                     >
                       <Ellipsis className="size-[calc(12rem/14)]" />
                     </MenuTrigger>
                     <MenuPopup align="end">
-                      {coworker.canObserve && (
-                        <MenuItem
-                          onClick={() =>
-                            addSidePanelSubagent({
-                              parentConversationId: parentId,
-                              childConversationId: coworker.id,
-                            })
-                          }
-                        >
-                          {t('View process')}
-                        </MenuItem>
-                      )}
-                      <MenuItem
-                        onClick={() =>
-                          useSessionsStore.getState().closeCoworkerTab(parentId, coworker.id)
-                        }
-                      >
+                      {split && <MenuItem onClick={split}>{t('Open in side panel')}</MenuItem>}
+                      <MenuItem onClick={() => close(coworker)}>
                         {t('Close conversation view')}
                       </MenuItem>
-                      <MenuItem variant="destructive" onClick={() => setDismissId(coworker.id)}>
-                        {t('Dismiss collaborator')}
-                      </MenuItem>
+                      {coworker.interactive && (
+                        <MenuItem variant="destructive" onClick={() => setDismissId(coworker.id)}>
+                          {t('Dismiss collaborator')}
+                        </MenuItem>
+                      )}
                     </MenuPopup>
                   </Menu>
                   <button
@@ -260,9 +333,7 @@ export function CoworkerTabs({
                     aria-label={t('Close conversation view')}
                     data-coworker-close={coworker.id}
                     className="flex size-[calc(16rem/14)] items-center justify-center rounded-[calc(4rem/14)] text-muted-foreground hover:bg-accent hover:text-foreground"
-                    onClick={() =>
-                      useSessionsStore.getState().closeCoworkerTab(parentId, coworker.id)
-                    }
+                    onClick={() => close(coworker)}
                   >
                     <X className="size-[calc(12rem/14)]" />
                   </button>
@@ -271,39 +342,39 @@ export function CoworkerTabs({
             );
           })}
         </div>
-        {hiddenCoworkers.length > 0 && (
-          <Menu>
-            <MenuTrigger
-              aria-label={t('Reopen collaborator')}
-              title={t('Reopen collaborator')}
-              className="flex shrink-0 items-center gap-[calc(4rem/14)] rounded-[calc(6rem/14)] px-[calc(6rem/14)] py-[calc(4rem/14)] text-[calc(11rem/14)] text-muted-foreground transition-colors hover:bg-secondary/50 hover:text-foreground"
-            >
-              <RotateCcw className="size-[calc(12rem/14)]" />
-              <span>{hiddenCoworkers.length}</span>
-            </MenuTrigger>
-            <MenuPopup align="end">
-              {hiddenCoworkers.map((item) => (
-                <MenuItem
-                  key={item.id}
-                  onClick={() => useSessionsStore.getState().selectTab(parentId, item.id)}
-                >
-                  {item.title || item.coworkerName || item.id}
-                </MenuItem>
-              ))}
-            </MenuPopup>
-          </Menu>
-        )}
-        <button
-          type="button"
-          title={t('Add collaborator')}
-          aria-label={t('Add collaborator')}
-          disabled={!parentStarted}
-          onClick={() => setHiring(true)}
-          className="ml-[calc(2rem/14)] flex size-[calc(26rem/14)] shrink-0 items-center justify-center rounded-[calc(6rem/14)] text-muted-foreground transition-colors hover:bg-secondary/60 hover:text-foreground disabled:opacity-40"
-        >
-          <Plus className="size-[calc(14rem/14)]" />
-        </button>
       </div>
+      <Menu>
+        <MenuTrigger
+          aria-label={t('Subagents')}
+          title={t('Subagents')}
+          className="flex h-7 shrink-0 items-center gap-1 rounded-md px-1.5 text-xs text-muted-foreground hover:bg-secondary hover:text-foreground"
+        >
+          {hiddenAlert && <AgentTabIcon state={hiddenAlert.state} />}
+          {tabs.length > visible.length && (
+            <span className="tabular-nums">+{tabs.length - visible.length}</span>
+          )}
+          <ChevronDown className="size-3.5" />
+        </MenuTrigger>
+        <MenuPopup align="end" className="w-72">
+          <div className="max-h-[50vh] overflow-y-auto">
+            {tabs.map((tab) => (
+              <MenuItem key={tab.id} onClick={() => select(tab)}>
+                <AgentTabIcon state={tab.state} />
+                <span className="min-w-0 flex-1 truncate">{tab.label}</span>
+                {tab.entry && (
+                  <span className="text-[calc(11rem/14)] text-muted-foreground">
+                    <AgentStatusLabel entry={tab.entry} />
+                  </span>
+                )}
+              </MenuItem>
+            ))}
+          </div>
+          <MenuItem disabled={!parentStarted} onClick={() => setHiring(true)}>
+            <Plus className="size-3.5" />
+            {t('Add collaborator')}
+          </MenuItem>
+        </MenuPopup>
+      </Menu>
       {/* 窗口拖动只占剩余留白；页签溢出时此区缩为零，不拦截滚动或点击。 */}
       {windowDragRegion && <div aria-hidden="true" className="drag-region flex-1 self-stretch" />}
       {trailing}
@@ -334,6 +405,9 @@ function RenameableTab({
   active,
   label,
   renameTitle,
+  readOnly,
+  preview,
+  parentId,
   className,
   leading,
   trailing,
@@ -350,6 +424,9 @@ function RenameableTab({
   label: string;
   /** 重命名时编辑的标题；缺省与 label 相同 */
   renameTitle?: string;
+  readOnly?: boolean;
+  preview?: SubagentDirectoryEntry;
+  parentId?: string;
   className: string;
   leading?: React.ReactNode;
   trailing?: React.ReactNode;
@@ -373,6 +450,7 @@ function RenameableTab({
         if (!renaming) onSelect();
       }}
       onDoubleClick={(e) => {
+        if (readOnly) return;
         e.preventDefault();
         e.stopPropagation();
         setRenaming(true);
@@ -397,15 +475,30 @@ function RenameableTab({
   );
   return (
     <ContextMenu>
-      <ContextMenuTrigger render={tab as React.ReactElement<Record<string, unknown>>} />
+      {preview && !renaming ? (
+        <Tooltip>
+          <ContextMenuTrigger render={<TooltipTrigger delay={350} render={tab} />} />
+          <TooltipPopup
+            side="bottom"
+            sideOffset={7}
+            className="max-w-[min(22rem,90vw)] shadow-float motion-reduce:transition-none"
+          >
+            <SubagentPreview label={label} entry={preview} parentId={parentId} />
+          </TooltipPopup>
+        </Tooltip>
+      ) : (
+        <ContextMenuTrigger render={tab as React.ReactElement<Record<string, unknown>>} />
+      )}
       <ContextMenuPopup className="min-w-36">
         {onViewProcess && (
-          <ContextMenuItem onClick={onViewProcess}>{t('View process')}</ContextMenuItem>
+          <ContextMenuItem onClick={onViewProcess}>{t('Open in side panel')}</ContextMenuItem>
         )}
-        <ContextMenuItem onClick={() => setRenaming(true)}>
-          <Pencil />
-          {t('Rename')}
-        </ContextMenuItem>
+        {!readOnly && (
+          <ContextMenuItem onClick={() => setRenaming(true)}>
+            <Pencil />
+            {t('Rename')}
+          </ContextMenuItem>
+        )}
         {onCloseConversation && (
           <ContextMenuItem onClick={onCloseConversation}>
             {t('Close conversation view')}
@@ -479,7 +572,7 @@ function HireCoworkerDialog({ parentId, onClose }: { parentId: string; onClose: 
           <DialogTitle>{t('Add collaborator')}</DialogTitle>
           <DialogDescription>
             {t(
-              'A persistent collaborator can receive follow-up messages. One-off tasks are dispatched by the agent and viewed in Agents.'
+              'You can give collaborators further instructions. One-off tasks open in read-only tabs.'
             )}
           </DialogDescription>
         </DialogHeader>

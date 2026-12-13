@@ -80,6 +80,88 @@ function spawnRequest(overrides: Partial<AgentControlSpawnRequest> = {}): AgentC
 }
 
 describe('AgentService lifecycle', () => {
+  it('a rejected first prompt does not consume the only Run; a late previous-generation receipt cannot reset it', async () => {
+    const { service, runtime } = setup({ collaboration: () => ({ maxRuns: 1 }) });
+    vi.mocked(runtime.prompt).mockResolvedValueOnce({ ok: false, error: 'not delivered' });
+    expect((await service.spawn(spawnRequest())).ok).toBe(false);
+    expect((await service.spawn(spawnRequest())).ok).toBe(true);
+    service.observe({
+      type: 'delivery-settled',
+      seq: 10,
+      identity: { sessionId: owner.ownerId, generation: 'old' },
+      deliveryId: 'late',
+    });
+    expect((await service.spawn(spawnRequest())).ok).toBe(false);
+  });
+  it('restricts simultaneous starts before awaiting runtime and refunds a rejected reservation', async () => {
+    const { service, runtime } = setup({ collaboration: () => ({ maxParallel: 1, maxRuns: 1 }) });
+    const pending = Promise.withResolvers<ChildSessionIdentity>();
+    vi.mocked(runtime.spawn).mockReturnValueOnce(pending.promise);
+    const first = service.spawn(spawnRequest());
+    const parallel = await service.spawn(spawnRequest({ requestId: 'parallel' }));
+    pending.reject(new Error('cannot start'));
+    expect((await first).ok).toBe(false);
+    expect(parallel.ok).toBe(false);
+    expect((await service.spawn(spawnRequest({ requestId: 'retry' }))).ok).toBe(true);
+    expect(runtime.spawn).toHaveBeenCalledTimes(2);
+  });
+
+  it('charges new Runs not steering; repeated acknowledgements and child events cannot refresh the budget', async () => {
+    const { service, children } = setup({ collaboration: () => ({ maxRuns: 1, maxParallel: 2 }) });
+    if (context.actor.kind !== 'agent') throw new Error();
+    const ack = {
+      type: 'delivery-settled' as const,
+      identity: context.actor.identity,
+      seq: 1,
+      deliveryId: 'd1',
+    };
+    service.observe(ack);
+    const spawned = await service.spawn(spawnRequest({ mode: 'coworker' }));
+    if (!spawned.ok) throw new Error(spawned.error);
+    const input = { context, requestId: 'extra', agentId: spawned.value.agentId, message: 'more' };
+    expect((await service.send(input)).ok).toBe(true);
+    expect((await service.send({ ...input, delivery: 'next' })).ok).toBe(false);
+    service.observe({
+      type: 'turn-completed',
+      identity: children[0],
+      turnId: spawned.value.runId,
+      seq: 1,
+    });
+    service.observe({ ...ack, identity: children[0], deliveryId: 'd2' });
+    service.observe({ ...ack, seq: 2 });
+    expect(
+      (await service.message({ context, requestId: 'm', to: input.agentId, text: 'more' })).ok
+    ).toBe(false);
+    service.observe({ ...ack, seq: 3, deliveryId: 'd3' });
+    expect((await service.send(input)).ok).toBe(true);
+  });
+
+  it('bounds follow-ups on the same coworker and leaves report/stop available when collaboration is disabled', async () => {
+    let mode = 'smart';
+    const { service, runtime } = setup({ collaboration: () => ({ mode, maxRevisions: 1 }) });
+    const spawned = await service.spawn(spawnRequest({ mode: 'coworker' }));
+    if (!spawned.ok) throw new Error(spawned.error);
+    const input = {
+      context,
+      requestId: 'extra',
+      agentId: spawned.value.agentId,
+      message: 'again',
+      delivery: 'next' as const,
+    };
+    expect((await service.send(input)).ok).toBe(true);
+    expect((await service.send(input)).ok).toBe(false);
+    mode = 'off';
+    expect((await service.spawn(spawnRequest())).ok).toBe(false);
+    expect((await service.send({ ...input, delivery: 'auto' })).ok).toBe(false);
+    expect(runtime.steer).not.toHaveBeenCalled();
+    expect(
+      (await service.stop({ context, requestId: 'stop', runId: spawned.value.runId })).ok
+    ).toBe(true);
+    expect(
+      (await service.report({ context, requestId: 'report', runId: spawned.value.runId })).ok
+    ).toBe(true);
+  });
+
   it('onRunSettled：只接受精确 child 身份，成功终态只回调一次', async () => {
     const onRunSettled = vi.fn();
     const { service, children } = setup({ onRunSettled, now: () => 123 });

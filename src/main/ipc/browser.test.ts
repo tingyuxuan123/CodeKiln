@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
     onDesignMode: vi.fn(),
     onDownloadsChanged: vi.fn(),
     setDevice: vi.fn(async () => ({ tabId: 'tab', device: { enabled: false } })),
+    setManual: vi.fn(() => ({ tabId: 'tab', automation: { phase: 'manual' } })),
     history: vi.fn(async () => ({ items: [], total: 0 })),
     downloads: vi.fn(async () => ({ items: [], total: 0 })),
     stop: vi.fn(),
@@ -94,6 +95,47 @@ it('浮层 / 矩形上报只认主窗口 renderer', () => {
 
 it('不再注册互斥控制权切换接口', () => {
   expect(mocks.handlers.has('browser:set-control')).toBe(false);
+});
+
+it('悬浮控制仅接受工作台提供的语言及明暗枚举，不接收网页或按钮内容', () => {
+  const viewport = mocks.handlers.get(IPC_CHANNELS.BROWSER_SET_VIEWPORT)!;
+  const event = { sender: sender(1) };
+  const rect = { x: 3, y: 4, width: 300, height: 320 };
+  viewport(event, 'tab', 'conv', rect, false, { locale: 'zh', dark: true, label: 'untrusted' });
+  expect(mocks.host.setViewport).toHaveBeenLastCalledWith('tab', 'conv', rect, false, {
+    locale: 'zh',
+    dark: true,
+  });
+  viewport(event, 'tab', 'conv', rect, false, { locale: '<script>', dark: 'no' });
+  expect(mocks.host.setViewport).toHaveBeenLastCalledWith('tab', 'conv', rect, false);
+});
+
+it('只允许主工作台明确接管或交还指定会话的标签页', async () => {
+  const handler = mocks.handlers.get(IPC_CHANNELS.BROWSER_SET_MANUAL)!;
+  for (const args of [
+    [2, 'tab', 'conv', true],
+    [3, 'tab', 'conv', false],
+    [1, '', 'conv', true],
+    [1, 'tab', {}, true],
+    [1, 'tab', 'conv', 'false'],
+  ]) {
+    expect(await handler({ sender: sender(Number(args[0])) }, ...args.slice(1))).toMatchObject({
+      ok: false,
+    });
+  }
+  expect(mocks.host.setManual).not.toHaveBeenCalled();
+  expect(await handler({ sender: sender(1) }, 'tab', 'conv', true)).toMatchObject({
+    ok: true,
+    result: { automation: { phase: 'manual' } },
+  });
+  expect(mocks.host.setManual).toHaveBeenCalledExactlyOnceWith('tab', 'conv', true);
+  mocks.host.setManual.mockImplementationOnce(() => {
+    throw new Error('owner mismatch');
+  });
+  expect(await handler({ sender: sender(1) }, 'tab', 'other', false)).toEqual({
+    ok: false,
+    error: 'owner mismatch',
+  });
 });
 
 it.each([

@@ -23,6 +23,7 @@ import type {
   ReceiptLifecycleEvent,
   StartOauthResult,
 } from '@shared/capabilities/types';
+import { validStrengths } from '@shared/collaboration';
 import { modelUsability } from '@shared/defaultModel';
 import { normalizeLocale, translate } from '@shared/i18n';
 import { DEFAULT_TRAY_TOGGLE_BINDING } from '@shared/keybindingAccelerator';
@@ -498,6 +499,11 @@ function parseSubagentModelFields(
       modelId,
       description,
       ...(typeof existing?.enabled === 'boolean' ? { enabled: existing.enabled } : {}),
+      ...(existing?.providerId === providerId &&
+      existing.modelId === modelId &&
+      validStrengths(existing.strengths)
+        ? { strengths: existing.strengths }
+        : {}),
       ...(reasoning ? { reasoning } : {}),
       ...(thinkingLevel ? { thinkingLevel } : {}),
     },

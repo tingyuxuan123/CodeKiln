@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createMessageCoworkerTool } from './messageCoworker';
+import { createMessageCoworkerTool, PeerInbox } from './messageCoworker';
 
 function textOf(
   result: Awaited<ReturnType<ReturnType<typeof createMessageCoworkerTool>['execute']>>
@@ -10,6 +10,23 @@ function textOf(
 }
 
 describe('message_coworker', () => {
+  it('only queues messages within an active Run, never wakes idle coworkers or leaks to the next Run', () => {
+    const inbox = new PeerInbox();
+    expect(inbox.offer(undefined, 'idle')).toBe(false);
+    expect(inbox.offer('old', 'late')).toBe(true);
+    expect(inbox.take('new')).toEqual([]);
+    expect(inbox.offer('new', 'current')).toBe(true);
+    expect(inbox.take('new')).toEqual(['current']);
+    expect(inbox.take('new')).toEqual([]);
+  });
+  it('does not report successful delivery to an idle peer', async () => {
+    const tool = createMessageCoworkerTool({ from: 'a', peers: () => ['b'], notify: () => false });
+    const receipt = textOf(
+      await tool.execute('c', { to: 'b', text: 'hello' }, undefined, undefined, {} as never)
+    );
+    expect(receipt).toContain('not queued');
+    expect(receipt).not.toContain('delivered to');
+  });
   it('description 说明回信走对方的 message_coworker，不是主管 send', () => {
     const tool = createMessageCoworkerTool({
       from: 'alice',
@@ -39,7 +56,7 @@ describe('message_coworker', () => {
       )
     );
     expect(notify).toHaveBeenCalledWith('bob', 'Message from coworker "alice":\nneed the lock');
-    expect(text).toMatch(/delivered to coworker "bob"/);
+    expect(text).toMatch(/queued for coworker "bob"/);
     expect(text).toMatch(/message_coworker/);
   });
 
