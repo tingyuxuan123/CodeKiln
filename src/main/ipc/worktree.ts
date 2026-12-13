@@ -48,6 +48,8 @@ import { agentSessionIndex } from './capabilities';
 let registry: WorktreeRegistry | null = null;
 const busyWorktrees = new Map<string, Promise<void>>();
 const bindingConversations = new Map<string, Promise<void>>();
+// Ordinary Git writes keep the same cwd. The worker can defer new prompts until unlock.
+const gitPromptRoots = new Set<string>();
 
 function lockWorktree(worktreePath: string): () => void {
   let release!: () => void;
@@ -259,12 +261,6 @@ export async function withSessionGitWorkspace<T>(
   if (roots.some(sessionWorktreeBusy)) {
     throw new GitOperationError('workspace-busy', '工作区操作正在进行，请稍后重试。');
   }
-  if (mutate && roots.some((id) => agentSessionIndex.workspaceTreeRunning(id))) {
-    throw new GitOperationError(
-      'workspace-running',
-      '使用该工作区的会话正在运行，请先停止后再修改 Git。'
-    );
-  }
   if (!mutate) {
     const result = await action(context.path, assertCurrent);
     assertCurrent();
@@ -278,10 +274,13 @@ export async function withSessionGitWorkspace<T>(
   let frozen = false;
   let outcome: { ok: true; value: T } | { ok: false; error: unknown };
   try {
-    const result = await freezeWorkspace(requestId, roots);
+    // The lock command is posted synchronously, ahead of any prompt sent while awaiting its ACK.
+    const lock = freezeWorkspace(requestId, roots);
+    for (const id of roots) gitPromptRoots.add(id);
+    const result = await lock;
     frozen = result.ok || result.needsThaw === true;
     if (!result.ok) {
-      throw new GitOperationError('workspace-running', result.error ?? '无法冻结工作区。');
+      throw new GitOperationError('workspace-busy', result.error ?? '无法冻结工作区。');
     }
     assertCurrent();
     outcome = { ok: true, value: await action(context.path, assertCurrent) };
@@ -294,6 +293,7 @@ export async function withSessionGitWorkspace<T>(
       if (!result.ok) result = await resume();
       frozen = !result.ok;
     }
+    for (const id of roots) gitPromptRoots.delete(id);
     if (!frozen) release();
   }
   if (frozen) {
@@ -327,11 +327,9 @@ function branchProjection(
   const blockedReason =
     snapshot.busy || (!ignoreBusy && affectedConversationIds.some(sessionWorktreeBusy))
       ? 'busy'
-      : affectedConversationIds.some((id) => agentSessionIndex.workspaceTreeRunning(id))
-        ? 'running'
-        : snapshot.dirty
-          ? 'dirty'
-          : undefined;
+      : snapshot.dirty
+        ? 'dirty'
+        : undefined;
   return {
     currentBranch: snapshot.currentBranch,
     defaultBranch: snapshot.defaultBranch ?? null,
@@ -359,7 +357,14 @@ function branchFailure(error: unknown): WorkspaceBranchFailure {
 }
 
 export function registerWorktreeHandlers(): void {
-  setWorkspaceBusyResolver(sessionWorktreeBusy);
+  setWorkspaceBusyResolver((id, command) => {
+    if (
+      (command === 'prompt' || command === 'prompt-child') &&
+      gitPromptRoots.has(agentSessionIndex.workspaceRoot(id))
+    )
+      return false;
+    return sessionWorktreeBusy(id);
+  });
   ipcMain.handle(
     IPC_CHANNELS.WORKTREE_BRANCHES,
     async (event, conversationId: unknown): Promise<WorkspaceBranchesResult> => {
@@ -403,8 +408,6 @@ export function registerWorktreeHandlers(): void {
       const roots = workspaceRoots(context.path);
       if (roots.some(sessionWorktreeBusy))
         return { ok: false, code: 'busy', error: 'Workspace operation in progress.' };
-      if (roots.some((id) => agentSessionIndex.workspaceTreeRunning(id)))
-        return { ok: false, code: 'running', error: 'A session using this workspace is running.' };
       const release = lockWorktree(context.path);
       const requestId = randomUUID();
       let frozen = false;
@@ -443,7 +446,7 @@ export function registerWorktreeHandlers(): void {
         if (!locked.ok) {
           return {
             ok: false,
-            code: 'running',
+            code: 'busy',
             error: locked.error ?? 'Workspace could not be frozen.',
           };
         }
@@ -451,13 +454,12 @@ export function registerWorktreeHandlers(): void {
         if (
           !current ||
           current.path !== context.path ||
-          current.conversation.version !== context.conversation.version ||
-          roots.some((id) => agentSessionIndex.workspaceTreeRunning(id))
+          current.conversation.version !== context.conversation.version
         ) {
           return {
             ok: false,
             code: 'unavailable',
-            error: 'Workspace authority or activity changed.',
+            error: 'Workspace authority changed.',
           };
         }
         const after = await switchWorkspaceBranch(

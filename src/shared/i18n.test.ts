@@ -263,7 +263,6 @@ describe('workspace branch i18n keys', () => {
       'Failed to switch branch',
       'Creates a branch from the current HEAD and switches every conversation in this workspace to it.',
       'Create a commit before creating a branch from HEAD.',
-      'Stop running conversations and coworkers in this workspace before switching branches.',
       'Commit or stash uncommitted changes before switching branches.',
       'This workspace is busy. Try again when its conversations are ready.',
       'Branch is checked out in another worktree.',

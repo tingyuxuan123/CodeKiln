@@ -71,4 +71,24 @@ describe('Select 公共定位策略', () => {
     expect(positioner?.getAttribute('data-side')).toBe('none');
     expect(positioner?.style.zIndex).toBe('60');
   });
+
+  it('pill 尺寸触发器使用胶囊圆角与紧凑高度', async () => {
+    await act(async () => {
+      root.render(
+        <Select defaultValue="all">
+          <SelectTrigger size="pill" aria-label="Scope">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectPopup>
+            <SelectItem value="all">全部</SelectItem>
+            <SelectItem value="codex">Codex</SelectItem>
+          </SelectPopup>
+        </Select>
+      );
+    });
+    const trigger = container.querySelector('[data-slot="select-trigger"]');
+    expect(trigger?.className).toContain('rounded-full');
+    expect(trigger?.className).toContain('min-w-0');
+    expect(trigger?.className).toContain('w-auto');
+  });
 });

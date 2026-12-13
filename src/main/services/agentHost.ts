@@ -552,7 +552,8 @@ export function isAgentWorkerRunning(): boolean {
   return worker !== null;
 }
 
-let workspaceBusy: (id: string) => boolean = () => false;
+type WorkspaceBusyResolver = (id: string, command?: AgentCommand['type']) => boolean;
+let workspaceBusy: WorkspaceBusyResolver = () => false;
 
 const workspaceLocks = new WorkspaceLockRequests(sendAgentCommand);
 /** 插件代理在发起会话所在的 worker 里跑，用该会话的模型与只读工具 */
@@ -611,12 +612,12 @@ export async function thawWorkspace(
   return worker !== expectedWorker ? { ok: true } : result;
 }
 
-export function setWorkspaceBusyResolver(resolver: (id: string) => boolean): void {
+export function setWorkspaceBusyResolver(resolver: WorkspaceBusyResolver): void {
   workspaceBusy = resolver;
 }
 
 export function sendAgentCommand(command: AgentCommand): { ok: boolean; error?: string } {
-  if (workspaceCommandBlocked(command, workspaceBusy))
+  if (workspaceCommandBlocked(command, (id) => workspaceBusy(id, command.type)))
     return { ok: false, error: 'Workspace operation in progress.' };
   if (command.type === 'abort' || command.type === 'release-parent') {
     browserCancellationListener?.(command.identity, command.type === 'abort' ? 'abort' : 'release');

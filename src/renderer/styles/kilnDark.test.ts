@@ -88,7 +88,7 @@ describe('Kiln dark palette', () => {
   it('keeps desktop dark overrides separate from light and custom accent presets', () => {
     expect(declarations(desktop, ':root')['--background']).toBe('#ffffff');
     expect(declarations(shared, "html.dark[data-accent='teal']")['--brand']).toBe(
-      'rgb(69 190 186)'
+      'rgb(74 198 164)'
     );
     expect(declarations(shared, "html.dark[data-accent='fox']")['--brand']).toBe('#f2581b');
     expect(declarations(desktop, '.dark')['color-scheme']).toBe('dark');

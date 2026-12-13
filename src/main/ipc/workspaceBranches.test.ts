@@ -193,20 +193,25 @@ describe('workspace branch IPC', () => {
     ).toBe(true);
     expect(sessionWorktreeBusy('main-a')).toBe(false);
   });
-  it('rejects running siblings before freezing and preserves idle workers', async () => {
+  it('allows switching with a running sibling and notifies both sessions', async () => {
     mocks.running.mockImplementation((id) => id === 'main-b');
-    expect((await invoke('worktree:branches', 'main-a')).value.blockedReason).toBe('running');
+    expect((await invoke('worktree:branches', 'main-a')).value.blockedReason).toBeUndefined();
+    const result = await invoke('worktree:switch-branch', {
+      conversationId: 'main-a',
+      branch: 'feature',
+    });
+    expect(result).toMatchObject({ ok: true, value: { currentBranch: 'feature' } });
+    expect(mocks.thaw).toHaveBeenCalledWith(
+      result.value.requestId,
+      ['main-a', 'main-b'],
+      'feature'
+    );
+  });
+  it('does not mutate Git when the worker cannot acquire its lock', async () => {
+    mocks.freeze.mockResolvedValue({ ok: false, error: 'lock conflict' });
     expect(
       (await invoke('worktree:switch-branch', { conversationId: 'main-a', branch: 'feature' })).code
-    ).toBe('running');
-    expect(mocks.freeze).not.toHaveBeenCalled();
-    expect(mocks.change).not.toHaveBeenCalled();
-  });
-  it('does not mutate Git when worker detects an in-flight run missed by Main', async () => {
-    mocks.freeze.mockResolvedValue({ ok: false, error: 'running' });
-    expect(
-      (await invoke('worktree:switch-branch', { conversationId: 'main-a', branch: 'feature' })).ok
-    ).toBe(false);
+    ).toBe('busy');
     expect(mocks.change).not.toHaveBeenCalled();
   });
   it('keeps the workspace blocked when failed freeze cannot be compensated, without mutating Git', async () => {

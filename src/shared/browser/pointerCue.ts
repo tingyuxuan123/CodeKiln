@@ -1,6 +1,23 @@
 /** Only coordinates and a fixed cue kind cross into the guest. All state lives in a
  * dedicated isolated world. This script never looks up or dispatches to a page control. */
 export const POINTER_WORLD = 1457;
+// Chromium can keep delivering a latched trackpad gesture to the original guest,
+// even after a native view covers it. The agent uses scrollBy, not wheel events.
+export const RELEASE_WHEEL = `(() => {
+  globalThis.__kilnWheel?.();
+})()`;
+export const GUARD_WHEEL = `(() => {
+  if (globalThis.__kilnWheel) return;
+  const stop = event => {event.preventDefault();event.stopImmediatePropagation()};
+  const release = () => {
+    removeEventListener('wheel',stop,{capture:true});
+    removeEventListener('pagehide',release);
+    delete globalThis.__kilnWheel;
+  };
+  globalThis.__kilnWheel = release;
+  addEventListener('wheel', stop, {capture:true,passive:false});
+  addEventListener('pagehide',release,{once:true});
+})()`;
 export type PointerCue = 'click' | 'move' | 'fill' | 'drag' | 'frame';
 export const CLEAR_POINTER = `(() => {
   const previous = globalThis.__kilnPointer;

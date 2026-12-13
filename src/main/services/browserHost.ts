@@ -69,9 +69,11 @@ import {
 } from '@shared/browser/pageScripts';
 import {
   CLEAR_POINTER,
+  GUARD_WHEEL,
   POINTER_WORLD,
   type PointerCue,
   pointerCueScript,
+  RELEASE_WHEEL,
 } from '@shared/browser/pointerCue';
 import {
   type PageReadSnapshot,
@@ -324,12 +326,15 @@ interface Tab {
   lastSnapshot?: BrowserSnapshot;
   actionEntries?: SnapshotEntry[];
   manualRevision: number;
-  /** Explicit handoffs, unlike ordinary shared input, revoke queued operations too. */
+  /** Explicit handoffs revoke queued operations too. */
   handoff: number;
+  /** Only the synchronous dispatch of a known Agent event may bypass input protection. */
+  dispatching?: boolean;
   /** Until the next input, a handback read only covers the document that was read. */
   handbackRead?: boolean;
   releaseManualWait?: () => void;
   pointerShown?: boolean;
+  wheelGuard?: boolean;
   lastPoint?: { x: number; y: number };
   visualTurn?: { signal: AbortSignal; finish: () => void };
   capturing?: boolean;
@@ -665,12 +670,49 @@ export class BrowserHost {
     this.invalidateRefs(tab);
   }
 
+  /** The durable tab retention flag is unrelated to the transient input owner. */
+  private agentControls(tab: Tab): boolean {
+    return this.handoffs.get(tab.id) !== 'manual' && !!(tab.visualTurn || tab.progress);
+  }
+
+  private requireUserControl(tab: Tab): void {
+    if (!this.agentControls(tab)) return;
+    this.pill.hint(tab.id);
+    throw new Error('Take over this tab before interacting with it.');
+  }
+
+  private syncWheelGuard(tab: Tab): void {
+    const contents = tab.view.webContents;
+    const protect = this.agentControls(tab);
+    if (
+      protect === !!tab.wheelGuard ||
+      !tab.ready ||
+      (protect && this.shown?.tabId !== tab.id) ||
+      contents.isDestroyed()
+    )
+      return;
+    tab.wheelGuard = protect;
+    void contents
+      .executeJavaScriptInIsolatedWorld(POINTER_WORLD, [
+        { code: protect ? GUARD_WHEEL : RELEASE_WHEEL },
+      ])
+      .catch(() => {
+        if (tab.wheelGuard === protect) tab.wheelGuard = !protect;
+      });
+  }
+
   async setDevice(
     tabId: string,
     conversationId: string,
     device: unknown
   ): Promise<BrowserTabState> {
     const tab = this.ownedTab(tabId, conversationId);
+    this.requireUserControl(tab);
+    return this.applyDevice(tab, device);
+  }
+
+  private async applyDevice(tab: Tab, device: unknown): Promise<BrowserTabState> {
+    const { id: tabId, ownerSessionId: conversationId } = tab;
     const next = parseBrowserDevice(device);
     // 只有要应用模拟时才占用 CDP；关闭预览不碰 debugger，DevTools 开着也要能退出
     if (next.enabled) assertDevtoolsIdle(tab.devtoolsOpen);
@@ -690,6 +732,7 @@ export class BrowserHost {
   stop(tabId: string): void {
     const tab = this.tabs.get(tabId);
     if (!tab) return;
+    this.requireUserControl(tab);
     this.userInteracted(tab);
     tab.view.webContents.stop();
   }
@@ -737,9 +780,12 @@ export class BrowserHost {
 
   private uiState(tab: Tab): BrowserTabState {
     const phase = this.handoffs.get(tab.id);
-    const automation: BrowserAutomation | undefined = phase
-      ? { phase, ...(tab.progress?.toolCallId ? { toolCallId: tab.progress.toolCallId } : {}) }
-      : (tab.progress ?? (tab.visualTurn ? { phase: 'agent' } : undefined));
+    // After a turn ends, recheck is a prerequisite for future Agent requests, not
+    // a reason to hold a user's input hostage until another turn actually starts.
+    const automation: BrowserAutomation | undefined =
+      phase && (phase === 'manual' || this.agentControls(tab))
+        ? { phase, ...(tab.progress?.toolCallId ? { toolCallId: tab.progress.toolCallId } : {}) }
+        : (tab.progress ?? (tab.visualTurn ? { phase: 'agent' } : undefined));
     return { ...this.stateOf(tab), ...(automation ? { automation } : {}) };
   }
 
@@ -747,6 +793,7 @@ export class BrowserHost {
   private reportAutomation(tab: Tab, progress?: Tab['progress']): void {
     if (this.tabs.get(tab.id) !== tab) return;
     tab.progress = progress;
+    this.syncWheelGuard(tab);
     if (this.shown?.tabId === tab.id && this.hostWindow()) this.layout();
     if (!this.stateListeners.size || tab.view.webContents.isDestroyed()) return;
     const state = this.uiState(tab);
@@ -759,10 +806,17 @@ export class BrowserHost {
     tab.handoff++;
     tab.handbackRead = false;
     this.handoffs.set(tabId, manual ? 'manual' : 'recheck');
-    if (manual) this.detachVisualTurn(tab);
+    // A debugger opened during manual control stays user's. The next Agent read
+    // must first pass the same DevTools check as a newly started turn.
+    if (!manual && tab.devtoolsOpen) this.detachVisualTurn(tab);
+    // Keep the lifetime signal while the user is in control. It releases a pending
+    // handback even if no subsequent browser request arrives in this turn.
     this.userInteracted(tab);
     if (!manual) tab.releaseManualWait?.();
-    this.reportAutomation(tab, manual ? tab.progress : undefined);
+    this.reportAutomation(
+      tab,
+      manual || (!tab.visualTurn && !tab.devtoolsOpen) ? tab.progress : undefined
+    );
     return this.uiState(tab);
   }
 
@@ -842,7 +896,10 @@ export class BrowserHost {
     }
     this.layout();
     const visible = this.tabs.get(tabId);
-    if (visible && viewport) this.restorePointer(visible);
+    if (visible && viewport) {
+      this.syncWheelGuard(visible);
+      this.restorePointer(visible);
+    }
     return this.state(tabId);
   }
 
@@ -869,6 +926,7 @@ export class BrowserHost {
   setDevTools(tabId: string, open: boolean): BrowserTabState {
     const tab = this.tabs.get(tabId);
     if (!tab) return EMPTY_STATE;
+    if (open && this.agentControls(tab)) return this.uiState(tab);
     if (open && tab.designMode) void this.setDesignMode(tabId, false);
     if (open === tab.devtoolsOpen) return this.uiState(tab);
     tab.devtoolsOpen = open;
@@ -972,7 +1030,7 @@ export class BrowserHost {
           if (
             automation &&
             this.shown?.sessionId === tab.ownerSessionId &&
-            !tab.designMode &&
+            (!tab.designMode || this.agentControls(tab)) &&
             !this.disposing
           ) {
             const progress =
@@ -1289,6 +1347,7 @@ export class BrowserHost {
     const url = this.allowUrl(raw, sessionId);
     const tab =
       this.tabs.get(tabId) ?? this.restoreTab(tabId, false) ?? this.createTab(sessionId, tabId);
+    this.requireUserControl(tab);
     this.currentBySession.set(sessionId, tabId);
     this.userTabs.add(tabId);
     // 地址栏接管正在恢复的 tab；旧加载取消后不能误销毁它。
@@ -1304,6 +1363,7 @@ export class BrowserHost {
 
   goBack(tabId: string): void {
     const tab = this.tabs.get(tabId);
+    if (tab) this.requireUserControl(tab);
     if (tab?.view.webContents.navigationHistory.canGoBack()) {
       const history = tab.view.webContents.navigationHistory;
       const entry = history.getEntryAtIndex(history.getActiveIndex() - 1);
@@ -1315,6 +1375,7 @@ export class BrowserHost {
 
   goForward(tabId: string): void {
     const tab = this.tabs.get(tabId);
+    if (tab) this.requireUserControl(tab);
     if (tab?.view.webContents.navigationHistory.canGoForward()) {
       const history = tab.view.webContents.navigationHistory;
       const entry = history.getEntryAtIndex(history.getActiveIndex() + 1);
@@ -1335,6 +1396,7 @@ export class BrowserHost {
 
   reload(tabId: string): void {
     const tab = this.tabs.get(tabId);
+    if (tab) this.requireUserControl(tab);
     if (!tab || !this.canNavigate(tab, tab.view.webContents.getURL())) return;
     this.userInteracted(tab);
     tab.view.webContents.reload();
@@ -1378,7 +1440,7 @@ export class BrowserHost {
   async setDesignMode(tabId: string, enabled: boolean): Promise<BrowserTabState> {
     const tab = this.tabs.get(tabId);
     if (!tab) return EMPTY_STATE;
-    if (enabled && tab.devtoolsOpen) return this.uiState(tab);
+    if (enabled && (tab.devtoolsOpen || this.agentControls(tab))) return this.uiState(tab);
     if (!enabled) {
       tab.designMode = false;
       tab.pickSeq += 1;
@@ -1387,6 +1449,7 @@ export class BrowserHost {
       return this.uiState(tab);
     }
     await this.ensureDesignBinding(tab);
+    if (this.agentControls(tab)) return this.uiState(tab);
     await this.runGuest(tab, PAGE_DESIGN_MODE_ENABLE_SCRIPT);
     tab.designMode = true;
     this.emitState(tab.ownerSessionId, tab.id);
@@ -1672,6 +1735,9 @@ export class BrowserHost {
         this.assertTabActive(target);
         options?.signal?.throwIfAborted();
         guard();
+        if (options?.turnSignal && op !== 'close' && op !== 'lock' && target.devtoolsOpen) {
+          throw new Error('Close DevTools before giving the Agent control of this tab.');
+        }
         const controller = new AbortController();
         const signal = options?.signal
           ? AbortSignal.any([controller.signal, options.signal])
@@ -1865,9 +1931,8 @@ export class BrowserHost {
       case 'read_elements':
         return this.readPage(mustTab(), params, 'elements');
       case 'device': {
-        const { automation: _automation, ...result } = await this.setDevice(
-          mustTab().id,
-          sessionId,
+        const { automation: _automation, ...result } = await this.applyDevice(
+          mustTab(),
           isRecord(params) ? params.device : undefined
         );
         return result;
@@ -2746,10 +2811,19 @@ export class BrowserHost {
   ): void {
     this.assertTabActive(tab);
     onDispatch?.();
+    this.dispatchInput(tab, event);
+  }
+
+  private dispatchInput(
+    tab: Tab,
+    event: Electron.KeyboardInputEvent | Electron.MouseInputEvent
+  ): void {
     tab.synthetic += 1;
+    tab.dispatching = true;
     try {
       tab.view.webContents.sendInputEvent(event);
     } finally {
+      tab.dispatching = false;
       tab.synthetic -= 1;
     }
   }
@@ -3113,12 +3187,7 @@ export class BrowserHost {
     } finally {
       // 取消也必须抬起已按下的鼠标；这是释放输入状态，不是继续自动操作。
       if (pressed && !contents.isDestroyed()) {
-        tab.synthetic += 1;
-        try {
-          contents.sendInputEvent({ type: 'mouseUp', ...pressed, button: 'left', clickCount: 1 });
-        } finally {
-          tab.synthetic -= 1;
-        }
+        this.dispatchInput(tab, { type: 'mouseUp', ...pressed, button: 'left', clickCount: 1 });
       }
       await contents.executeJavaScript(PAGE_SETTLE_FRAMES_SCRIPT, true);
     }
@@ -3293,8 +3362,20 @@ export class BrowserHost {
     const push = () => {
       if (this.tabs.get(id) === tab) this.emitState(sessionId, id);
     };
-    // 人工操作只让旧引用失效，不取消协作等待或锁死后续 Agent 工具。
+    // The native shield catches surface hits (including trackpad scrolling). The
+    // guest can still have keyboard focus, or receive input during a view swap.
+    const guardInput = (event: { preventDefault(): void }) => {
+      if (tab.dispatching || !this.agentControls(tab)) return;
+      event.preventDefault();
+    };
+    contents.on('before-mouse-event', guardInput);
+    contents.on('before-input-event', (event, key) => {
+      guardInput(event);
+      if (!tab.dispatching && key.type === 'keyDown' && this.agentControls(tab)) this.pill.hint(id);
+    });
     contents.on('input-event', (_event, input) => {
+      // If an input actually made it to Chromium despite the pre-dispatch guards,
+      // invalidate old refs and do not deliver any later steps on stale assumptions.
       if (tab.synthetic === 0 && USER_INPUT.has(input.type)) this.userInteracted(tab);
     });
     contents.on('did-start-loading', push);
@@ -3330,6 +3411,7 @@ export class BrowserHost {
     let wasFilePage = false;
     contents.on('did-navigate', () => {
       tab.pointerShown = false;
+      tab.wheelGuard = false;
       tab.lastPoint = undefined;
       tab.domReadyFrame = undefined;
       const isFilePage = contents.getURL().startsWith('file:');
@@ -3357,6 +3439,7 @@ export class BrowserHost {
         if (tab.designMode) void this.runGuest(tab, PAGE_DESIGN_MODE_ENABLE_SCRIPT);
       }
       tab.onDomReady?.();
+      this.syncWheelGuard(tab);
       this.restorePointer(tab);
     });
     // window.open / target=_blank：本 tab 内导航，不弹系统浏览器

@@ -102,7 +102,7 @@ function ToolRow({
   newSession?: boolean | string;
 }) {
   return (
-    <div className="py-[10px]" data-settings-row={rowId}>
+    <div className="py-[12px]" data-settings-row={rowId}>
       <div className="flex items-center gap-3">
         <Icon className="h-4 w-4 shrink-0 text-muted-foreground" />
         <div className="min-w-0 flex-1">
@@ -117,7 +117,7 @@ function ToolRow({
         {control}
       </div>
       {children ? (
-        <div className="mt-2 ml-[calc(1.75rem)] space-y-2 rounded-[8px] bg-muted/50 p-[12px]">
+        <div className="mt-2.5 ml-[calc(1.75rem)] space-y-2 rounded-[8px] border border-border/60 bg-muted/45 p-[12px]">
           {children}
         </div>
       ) : null}
@@ -306,7 +306,7 @@ export function BuiltinToolsSettings({
         <button
           key={tool.id}
           type="button"
-          className="flex w-full items-center gap-3 rounded-md py-3 text-left transition-colors hover:bg-accent/60 focus-visible:outline-ring"
+          className="flex w-full items-center gap-3 py-[12px] text-left transition-colors hover:bg-accent/50 focus-visible:outline-ring"
           onClick={() => {
             if (onNavigate) onNavigate(link);
             else void window.electronAPI.window.openSettings(link);

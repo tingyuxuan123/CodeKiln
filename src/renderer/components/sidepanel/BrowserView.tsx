@@ -183,6 +183,7 @@ export function BrowserView({
   const tabId = panelApi.id;
   const automation = state.automation;
   const manual = automation?.phase === 'manual';
+  const protectedPage = !!automation && !manual;
   const working = automation?.phase === 'running';
   const showControl = !!state.tabId && typeof window.electronAPI?.browser?.setManual === 'function';
   const controlLabel = t(manual ? 'Return tab to AI' : 'Take over this tab');
@@ -371,7 +372,13 @@ export function BrowserView({
       timer = window.setTimeout(() => {
         timer = null;
         const current = stateRef.current;
-        if (!current.tabId || current.loading || !isWorkspaceFileBrowserUrl(current.url)) return;
+        if (
+          !current.tabId ||
+          current.loading ||
+          (current.automation && current.automation.phase !== 'manual') ||
+          !isWorkspaceFileBrowserUrl(current.url)
+        )
+          return;
         void window.electronAPI.browser.reload(tabId);
       }, 200);
     });
@@ -475,6 +482,7 @@ export function BrowserView({
   }, [conversationId, tabId, panelApi, hostVisible, setMultiMode, locale]);
 
   const navigate = async (raw: string): Promise<boolean> => {
+    if (protectedPage) return false;
     const target = resolveBrowserAddress(raw);
     if (!target.ok) {
       setError(t(target.error));
@@ -540,7 +548,7 @@ export function BrowserView({
   const onDeviceResize =
     (axis: 'x' | 'y' | 'xy') => (event: React.PointerEvent<HTMLDivElement>) => {
       // DevTools 占着 CDP 时改尺寸必然被 Main 拒绝，别让拖拽发出注定失败的操作
-      if (!device || !frame || state.devtoolsOpen) return;
+      if (!device || !frame || state.devtoolsOpen || protectedPage) return;
       event.preventDefault();
       event.currentTarget.setPointerCapture(event.pointerId);
       const startX = event.clientX;
@@ -612,7 +620,7 @@ export function BrowserView({
           variant="ghost"
           size="icon-xs"
           className={iconButton}
-          disabled={!state.canGoBack}
+          disabled={protectedPage || !state.canGoBack}
           onClick={() => void browserAction(() => window.electronAPI.browser.goBack(tabId))}
           aria-label={t('Back')}
           title={t('Back')}
@@ -623,7 +631,7 @@ export function BrowserView({
           variant="ghost"
           size="icon-xs"
           className={iconButton}
-          disabled={!state.canGoForward}
+          disabled={protectedPage || !state.canGoForward}
           onClick={() => void browserAction(() => window.electronAPI.browser.goForward(tabId))}
           aria-label={t('Forward')}
           title={t('Forward')}
@@ -634,7 +642,7 @@ export function BrowserView({
           variant="ghost"
           size="icon-xs"
           className={iconButton}
-          disabled={!state.tabId}
+          disabled={protectedPage || !state.tabId}
           onClick={() =>
             void browserAction(() =>
               state.loading
@@ -700,6 +708,8 @@ export function BrowserView({
             )}
             <input
               ref={addressInputRef}
+              readOnly={protectedPage}
+              title={protectedPage ? t('Click Take over first') : undefined}
               value={address}
               onChange={(event) => setAddress(event.target.value)}
               onFocus={(event) => {
@@ -812,7 +822,7 @@ export function BrowserView({
             iconButton,
             state.designMode && 'bg-selection text-selection-foreground hover:bg-selection'
           )}
-          disabled={!state.tabId || state.devtoolsOpen}
+          disabled={protectedPage || !state.tabId || state.devtoolsOpen}
           onClick={() => {
             if (multiRef.current) setMultiMode(false);
             else {
@@ -833,7 +843,7 @@ export function BrowserView({
             iconButton,
             multi && 'bg-selection text-selection-foreground hover:bg-selection'
           )}
-          disabled={!state.tabId || state.devtoolsOpen}
+          disabled={protectedPage || !state.tabId || state.devtoolsOpen}
           onClick={toggleMulti}
           aria-label={t('Multi-point annotation')}
           title={t('Multi-point annotation')}
@@ -852,7 +862,7 @@ export function BrowserView({
           <MenuPopup align="end" className="min-w-48">
             <MenuItem
               // DevTools 开着时不能启用或改尺寸，但关掉预览不碰 CDP，仍要放行
-              disabled={state.devtoolsOpen && !device}
+              disabled={protectedPage || (state.devtoolsOpen && !device)}
               onClick={toggleDevice}
             >
               <MonitorSmartphone />
@@ -860,7 +870,7 @@ export function BrowserView({
               {device && <span className="size-1.5 rounded-full bg-primary" />}
             </MenuItem>
             <MenuItem
-              disabled={!state.tabId}
+              disabled={!state.tabId || (protectedPage && !state.devtoolsOpen)}
               onClick={() =>
                 void window.electronAPI.browser
                   .setDevTools(tabId, !state.devtoolsOpen)
@@ -888,7 +898,7 @@ export function BrowserView({
           device={device}
           scale={frame?.scale ?? null}
           liveSize={liveSize}
-          disabled={false}
+          disabled={protectedPage}
           devtoolsOpen={state.devtoolsOpen}
           background={stageBackground}
           onBackgroundChange={setStageBackground}
@@ -1015,7 +1025,7 @@ export function BrowserView({
             style={frame ? { width: frame.width, height: frame.height } : undefined}
           >
             {!hasPage && <BrowserNewTab />}
-            {frame && !state.devtoolsOpen && (
+            {frame && !state.devtoolsOpen && !protectedPage && (
               <>
                 <div
                   className={cn(
@@ -1055,7 +1065,7 @@ export function BrowserView({
         onOpenChange={(open) => setPanel(open ? 'history' : null)}
         conversationId={conversationId}
         onNavigate={navigate}
-        navigationDisabled={false}
+        navigationDisabled={protectedPage}
       />
       <BrowserDownloadsPanel
         open={panel === 'downloads'}

@@ -879,6 +879,7 @@ export const zhTranslations: Record<string, string> = {
   Ocean: '晴空蓝',
   Violet: '紫罗兰',
   Indigo: '靛蓝',
+  Rose: '绯梅',
   Teal: '青绿',
   Amber: '琥珀',
   Graphite: '石墨',
@@ -1281,6 +1282,10 @@ export const zhTranslations: Record<string, string> = {
   'Stop loading': '停止加载',
   'Manual control': '手动控制',
   'Take over this tab': '接管此标签页',
+  'Click Take over first': '请先点「我来操作」',
+  'Take over first': '请先接管',
+  'Close DevTools before giving the Agent control of this tab.':
+    '请先关闭开发者工具，再让 Agent 操作此页。',
   'Drag to move': '拖动调整位置',
   'Return tab to AI': '将标签页交还给 AI',
   'Return to AI': '交还 AI',
@@ -2404,8 +2409,6 @@ export const zhTranslations: Record<string, string> = {
   'Creates a branch from the current HEAD and switches every conversation in this workspace to it.':
     '从当前 HEAD 新建分支，并将此工作区的所有会话切换到该分支。',
   'Create a commit before creating a branch from HEAD.': '请先创建一个提交，再从 HEAD 新建分支。',
-  'Stop running conversations and coworkers in this workspace before switching branches.':
-    '请先停止此工作区中运行的会话和协作者，再切换分支。',
   'Commit or stash uncommitted changes before switching branches.':
     '请先提交或暂存（stash）未提交改动，再切换分支。',
   'This workspace is busy. Try again when its conversations are ready.':

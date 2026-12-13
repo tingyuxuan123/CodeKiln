@@ -62,7 +62,7 @@ export function GitBranchPicker({
         disabled={disabled}
         aria-label={t('Switch branch')}
         title={label}
-        className="flex min-w-0 items-center gap-2 rounded-md px-1.5 py-1 text-left text-[calc(13rem/14)] outline-none hover:enabled:bg-muted focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+        className="flex h-[26px] min-w-0 items-center gap-1.5 rounded-[6px] border border-line/80 bg-muted/40 px-2 text-left text-[calc(12.5rem/14)] font-medium text-foreground/90 outline-none transition-colors hover:enabled:bg-accent focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
       >
         <GitBranch className="size-3.5 shrink-0 text-muted-foreground" />
         <span className="min-w-0 truncate">{label}</span>

@@ -46,10 +46,14 @@ describe('browser control pill', () => {
     const toggle = vi.fn();
     const pill = new BrowserControlPill(toggle);
     const view = pill.show(page, model)!;
-    await vi.waitFor(() => expect(view.setVisible).toHaveBeenCalledWith(true));
+    await vi.waitFor(() => expect(view.webContents.executeJavaScript).toHaveBeenCalled());
     const bounds = controlBounds(page, 'zh')!;
     const send = (type: string, x: number, y = 24) =>
-      view.webContents.emit('before-mouse-event', {}, { type, button: 'left', x, y });
+      view.webContents.emit(
+        'before-mouse-event',
+        { preventDefault: vi.fn() },
+        { type, button: 'left', x: x + bounds.x - page.x, y: y + bounds.y - page.y }
+      );
     const right = bounds.width - 42;
     send('mouseDown', right);
     send('mouseUp', right);
@@ -57,7 +61,10 @@ describe('browser control pill', () => {
     send('mouseDown', 35);
     send('mouseMove', 80, 60);
     send('mouseUp', right);
-    expect(view.setBounds).toHaveBeenLastCalledWith(expect.objectContaining({ x: bounds.x + 45 }));
+    expect(view.setBounds).toHaveBeenLastCalledWith(page);
+    expect(vi.mocked(view.webContents.executeJavaScript).mock.calls.at(-1)?.[0]).toContain(
+      `${bounds.x + 45 - page.x}px`
+    );
     send('mouseDown', right);
     pill.show(page, { ...model, tabId: 'tab-b' });
     send('mouseUp', right);
@@ -67,6 +74,36 @@ describe('browser control pill', () => {
     expect(toggle).toHaveBeenCalledOnce();
     pill.dispose();
     expect(view.webContents.close).toHaveBeenCalledOnce();
+  });
+  it('only covers the guest during Agent control; clicking the page cannot drag or transfer control', async () => {
+    const toggle = vi.fn();
+    const pill = new BrowserControlPill(toggle);
+    const view = pill.show(page, model)!;
+    expect(view.setBounds).toHaveBeenLastCalledWith(page);
+    await vi.waitFor(() => expect(view.setVisible).toHaveBeenCalledWith(true));
+    const preventDefault = vi.fn();
+    for (const type of ['mouseDown', 'mouseMove', 'mouseUp', 'mouseWheel']) {
+      view.webContents.emit(
+        'before-mouse-event',
+        { preventDefault },
+        { type, x: 230, y: 24, button: 'left' }
+      );
+    }
+    expect(preventDefault).toHaveBeenCalled();
+    expect(toggle).not.toHaveBeenCalled();
+    pill.show(page, { ...model, phase: 'manual' });
+    expect(view.setBounds).toHaveBeenLastCalledWith(controlBounds(page, 'zh'));
+    pill.show(page, { ...model, phase: 'recheck' });
+    expect(view.setBounds).toHaveBeenLastCalledWith(page);
+    pill.dispose();
+  });
+  it('keeps a tiny emulated viewport shielded even when the pill cannot fit', () => {
+    const pill = new BrowserControlPill(vi.fn());
+    const tiny = { ...page, width: 165, height: 54 };
+    const view = pill.show(tiny, model);
+    expect(view?.setBounds).toHaveBeenCalledWith(tiny);
+    expect(pill.show(tiny, { ...model, phase: 'manual' })).toBeUndefined();
+    pill.dispose();
   });
   it('does not hand control back with space after dragging, or after switching tabs during a focus check', async () => {
     const toggle = vi.fn();

@@ -187,7 +187,7 @@ export function AgentTypeList({ hasSubagentModels = true }: { hasSubagentModels?
 
   return (
     <div className={SETTINGS_CARD_CLASS}>
-      <div className="flex min-h-[calc(48rem/14)] items-center gap-[12px] px-[12px] py-[10px]">
+      <div className="flex min-h-[calc(48rem/14)] items-center gap-[12px] py-[10px]">
         <Bot className="h-4 w-4 shrink-0 text-primary" />
         <div className="min-w-0 flex-1">
           <p className="flex flex-wrap items-center gap-2 text-[calc(13rem/14)] font-medium">
@@ -201,7 +201,7 @@ export function AgentTypeList({ hasSubagentModels = true }: { hasSubagentModels?
         </div>
       </div>
 
-      <div className="flex min-h-[calc(48rem/14)] items-center gap-[12px] px-[12px] py-[10px]">
+      <div className="flex min-h-[calc(48rem/14)] items-center gap-[12px] py-[10px]">
         <Bot className="h-4 w-4 shrink-0 text-muted-foreground" />
         <div className="min-w-0 flex-1">
           <p className="flex flex-wrap items-center gap-2 text-[calc(13rem/14)] font-medium">

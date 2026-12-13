@@ -1,5 +1,5 @@
 import type { SshAuth, SshConnection, SshHostKeyChallenge } from '@shared/types';
-import { Loader2, Plus, Trash2 } from 'lucide-react';
+import { Loader2, Plus, Server, Trash2 } from 'lucide-react';
 import * as React from 'react';
 import { hostKeyFromSshFailure, SshHostKeyDialog } from '@/components/chat/SshHostKeyDialog';
 import { Button } from '@/components/ui/button';
@@ -21,10 +21,11 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { useI18n } from '@/i18n';
+import { cn } from '@/lib/utils';
 import { Z_INDEX } from '@/lib/z-index';
 import { useSettingsStore } from '@/stores/settings';
 import { NewSessionBadge } from './NewSessionBadge';
-import { SettingsPageHeader } from './SettingsLayout';
+import { SETTINGS_CARD_CLASS, SettingsPageHeader, SettingsRow } from './SettingsLayout';
 
 const SSH_TIMEOUT_OPTIONS = [10, 15, 30, 60, 120, 300];
 
@@ -42,7 +43,7 @@ export function SshSettings() {
   const [busy, setBusy] = React.useState(false);
   const [testingId, setTestingId] = React.useState<string | null>(null);
   const [error, setError] = React.useState<string | null>(null);
-  const [testHint, setTestHint] = React.useState<string | null>(null);
+  const [testHint, setTestHint] = React.useState<{ ok: boolean; text: string } | null>(null);
   const [hostKey, setHostKey] = React.useState<{
     id: string;
     challenge: SshHostKeyChallenge;
@@ -107,7 +108,7 @@ export function SshSettings() {
   const remove = async (id: string) => {
     const result = await window.electronAPI.sshConnections.delete(id);
     if (!result.ok) {
-      setTestHint(result.error);
+      setTestHint({ ok: false, text: result.error });
       return;
     }
     setTestHint(null);
@@ -127,7 +128,10 @@ export function SshSettings() {
         return;
       }
     }
-    setTestHint(result.ok ? t('SSH connection succeeded') : result.error);
+    setTestHint({
+      ok: result.ok,
+      text: result.ok ? t('SSH connection succeeded') : result.error,
+    });
   };
 
   const trustHost = async () => {
@@ -138,7 +142,7 @@ export function SshSettings() {
     setTrusting(false);
     setHostKey(null);
     if (!trusted.ok) {
-      setTestHint(trusted.error || t('Could not save host key.'));
+      setTestHint({ ok: false, text: trusted.error || t('Could not save host key.') });
       return;
     }
     await test(id, false);
@@ -166,56 +170,78 @@ export function SshSettings() {
           </Button>
         }
       />
-      {testHint && <p className="text-[calc(13rem/14)] text-muted-foreground">{testHint}</p>}
-      <ul className="divide-y divide-border/60 overflow-hidden rounded-[10px] bg-muted/50">
-        {connections.length === 0 && (
-          <li className="px-3 py-10 text-center text-[calc(13rem/14)] text-muted-foreground">
+      {testHint && (
+        <div
+          role="status"
+          className={cn(
+            'rounded-[8px] border px-[12px] py-[8px] text-[calc(12.5rem/14)]',
+            testHint.ok
+              ? 'border-success/30 bg-success/10 text-success'
+              : 'border-destructive/30 bg-destructive/10 text-destructive'
+          )}
+        >
+          {testHint.text}
+        </div>
+      )}
+      {connections.length === 0 ? (
+        <div className="flex flex-col items-center justify-center rounded-[12px] border border-dashed border-border/80 bg-card/50 px-4 py-10 text-center">
+          <span className="mb-2.5 grid size-[36px] place-items-center rounded-[10px] bg-muted text-muted-foreground">
+            <Server className="size-[16px]" />
+          </span>
+          <p className="text-[calc(13rem/14)] font-medium text-foreground">
             {t('No SSH connections yet')}
-          </li>
-        )}
-        {connections.map((connection) => (
-          <li
-            key={connection.id}
-            className="flex items-center gap-2 px-3 py-2"
-            data-settings-row={`ssh.${connection.id}`}
-          >
-            <button
-              type="button"
-              className="min-w-0 flex-1 text-left"
-              onClick={() => openEdit(connection)}
+          </p>
+        </div>
+      ) : (
+        <ul className={SETTINGS_CARD_CLASS}>
+          {connections.map((connection) => (
+            <li
+              key={connection.id}
+              className="flex items-center gap-[10px] py-[10px] transition-colors hover:bg-accent/50"
+              data-settings-row={`ssh.${connection.id}`}
             >
-              <div className="truncate text-[calc(13rem/14)] font-medium">{connection.name}</div>
-              <div className="truncate text-[calc(12rem/14)] text-muted-foreground">
-                {connection.user ? `${connection.user}@` : ''}
-                {connection.host}
-                {connection.port ? `:${connection.port}` : ''} ·{' '}
-                {connection.auth === 'password' ? t('Password') : t('Key / agent')}
-              </div>
-            </button>
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={testingId === connection.id}
-              onClick={() => void test(connection.id)}
-            >
-              {testingId === connection.id ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                t('Test')
-              )}
-            </Button>
-            <Button
-              size="icon-sm"
-              variant="ghost"
-              aria-label={`${t('Remove')} ${connection.name}`}
-              onClick={() => void remove(connection.id)}
-            >
-              <Trash2 className="h-4 w-4" />
-            </Button>
-          </li>
-        ))}
-      </ul>
-      <SshTimeoutRow />
+              <button
+                type="button"
+                className="min-w-0 flex-1 text-left"
+                onClick={() => openEdit(connection)}
+              >
+                <div className="truncate text-[calc(13rem/14)] font-medium text-foreground">
+                  {connection.name}
+                </div>
+                <div className="truncate font-mono text-[calc(12rem/14)] text-muted-foreground">
+                  {connection.user ? `${connection.user}@` : ''}
+                  {connection.host}
+                  {connection.port ? `:${connection.port}` : ''} ·{' '}
+                  {connection.auth === 'password' ? t('Password') : t('Key / agent')}
+                </div>
+              </button>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={testingId === connection.id}
+                onClick={() => void test(connection.id)}
+              >
+                {testingId === connection.id ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  t('Test')
+                )}
+              </Button>
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                aria-label={`${t('Remove')} ${connection.name}`}
+                onClick={() => void remove(connection.id)}
+              >
+                <Trash2 className="h-4 w-4" />
+              </Button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className={SETTINGS_CARD_CLASS}>
+        <SshTimeoutRow />
+      </div>
 
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="max-w-[500px]">
@@ -311,31 +337,32 @@ function SshTimeoutRow() {
   const sshTimeoutSeconds = useSettingsStore((state) => state.sshTimeoutSeconds);
   const setSshTimeoutSeconds = useSettingsStore((state) => state.setSshTimeoutSeconds);
   return (
-    <div className="flex items-center justify-between gap-4 py-2.5" data-settings-row="ssh.timeout">
-      <div className="min-w-0">
-        <p className="text-[calc(13rem/14)]">{t('SSH timeout')}</p>
-        <p className="text-[calc(12rem/14)] text-muted-foreground">
-          {t(
-            'Time limit for connection tests, loading remote AGENTS.md, remote folder browsing and file panel actions. Agent tool commands are not affected.'
+    <SettingsRow
+      rowId="ssh.timeout"
+      title={t('SSH timeout')}
+      description={t(
+        'Time limit for connection tests, loading remote AGENTS.md, remote folder browsing and file panel actions. Agent tool commands are not affected.'
+      )}
+      control={
+        <Select
+          items={Object.fromEntries(
+            SSH_TIMEOUT_OPTIONS.map((value) => [String(value), `${value}s`])
           )}
-        </p>
-      </div>
-      <Select
-        items={Object.fromEntries(SSH_TIMEOUT_OPTIONS.map((value) => [String(value), `${value}s`]))}
-        value={String(sshTimeoutSeconds)}
-        onValueChange={(value) => setSshTimeoutSeconds(Number(value))}
-      >
-        <SelectTrigger aria-label={t('SSH timeout')} className="w-24">
-          <SelectValue />
-        </SelectTrigger>
-        <SelectPopup>
-          {SSH_TIMEOUT_OPTIONS.map((value) => (
-            <SelectItem key={value} value={String(value)}>
-              {`${value}s`}
-            </SelectItem>
-          ))}
-        </SelectPopup>
-      </Select>
-    </div>
+          value={String(sshTimeoutSeconds)}
+          onValueChange={(value) => setSshTimeoutSeconds(Number(value))}
+        >
+          <SelectTrigger aria-label={t('SSH timeout')} className="w-24">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectPopup>
+            {SSH_TIMEOUT_OPTIONS.map((value) => (
+              <SelectItem key={value} value={String(value)}>
+                {`${value}s`}
+              </SelectItem>
+            ))}
+          </SelectPopup>
+        </Select>
+      }
+    />
   );
 }

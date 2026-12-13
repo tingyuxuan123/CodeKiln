@@ -437,6 +437,66 @@ describe('workspace branch switching', () => {
       { ok: false, code: 'dirty', error: 'dirty' }
     );
   });
+  it.each(['success', 'dirty', 'blocked', 'aborted'])(
+    'resumes a turn completed during a branch switch only after unlock: %s',
+    async (outcome) => {
+      const id = await seedShared();
+      const store = sessions.useSessionsStore;
+      store.setState((state) => ({
+        conversations: {
+          ...state.conversations,
+          [id]: {
+            ...state.conversations[id],
+            generation: 'g',
+            status: 'running',
+            abortRequested: outcome === 'aborted',
+          },
+          sibling: {
+            ...state.conversations.sibling,
+            generation: 'g',
+            status: 'running',
+            goal: { status: 'active', text: 'finish', autoTurns: 0, noProgressRuns: 0 },
+          },
+        },
+      }));
+      store.getState().enqueueMessage(id, 'next');
+      store.getState().enqueueMessage(id, 'later');
+      wtSwitch.mockImplementationOnce(async () => {
+        for (const sessionId of [id, 'sibling']) {
+          const identity = { sessionId, generation: 'g' };
+          onAgentEvent({ type: 'status', identity, seq: 1, status: 'idle' });
+          onAgentEvent({ type: 'turn-completed', identity, seq: 2, turnId: 'one' });
+        }
+        expect(agentPrompt).not.toHaveBeenCalled();
+        if (outcome === 'blocked')
+          return { ok: false, code: 'busy', workspaceBlocked: true, error: 'blocked' };
+        if (outcome === 'dirty') return { ok: false, code: 'dirty', error: 'dirty' };
+        return {
+          ok: true,
+          value: {
+            requestId: 'new',
+            currentBranch: 'feature',
+            headCommit: 'abc',
+            branches: [],
+            affectedConversationIds: [id, 'sibling'],
+            worktrees: [],
+          },
+        };
+      });
+      const result = await store.getState().switchWorkspaceBranch(id, 'feature');
+      expect(result.ok ? 'ok' : result.code).toBe(
+        outcome === 'blocked' ? 'busy' : outcome === 'dirty' ? 'dirty' : 'ok'
+      );
+      const sendQueue = outcome !== 'blocked' && outcome !== 'aborted';
+      expect(agentPrompt).toHaveBeenCalledTimes(outcome === 'blocked' ? 0 : sendQueue ? 2 : 1);
+      expect(store.getState().conversations[id].queuedMessages?.map((item) => item.text)).toEqual(
+        sendQueue ? ['later'] : ['next', 'later']
+      );
+      expect(store.getState().conversations.sibling.goal?.autoTurns).toBe(
+        outcome === 'blocked' ? 0 : 1
+      );
+    }
+  );
   it('does not change branches, reminders or revisions on Main refusal', async () => {
     const id = await seedShared();
     wtSwitch.mockResolvedValueOnce({
@@ -453,18 +513,36 @@ describe('workspace branch switching', () => {
     expect(state.conversations[id].pendingWorkspaceNote).toBeUndefined();
     expect(state.conversations[id].workspaceMigrating).toBeUndefined();
   });
-  it('rejects a running child before IPC and before optimistic echo', async () => {
+  it('switches without stopping an active root or child and keeps their branch reminders', async () => {
     const id = await seedShared();
     sessions.useSessionsStore.setState((state) => ({
       conversations: {
         ...state.conversations,
+        [id]: { ...state.conversations[id], status: 'running' },
         child: { ...state.conversations.child, status: 'running' },
       },
     }));
+    wtSwitch.mockResolvedValueOnce({
+      ok: true,
+      value: {
+        requestId: 'running-switch',
+        currentBranch: 'feature',
+        headCommit: 'abc',
+        branches: [],
+        affectedConversationIds: [id, 'sibling'],
+        worktrees: [],
+      },
+    });
     expect(
       (await sessions.useSessionsStore.getState().switchWorkspaceBranch(id, 'feature')).ok
-    ).toBe(false);
-    expect(wtSwitch).not.toHaveBeenCalled();
+    ).toBe(true);
+    for (const key of [id, 'child']) {
+      const current = sessions.useSessionsStore.getState().conversations[key];
+      expect(current.status).toBe('running');
+      expect(current.pendingWorkspaceNote).toContain('feature');
+      expect(current.workspaceMigrating).toBeUndefined();
+    }
+    expect(agentRelease).not.toHaveBeenCalled();
   });
 });
 

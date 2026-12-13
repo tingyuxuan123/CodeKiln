@@ -21,7 +21,7 @@ className="text-red-500"
 `border` / `input` / `ring`。品牌色是 `brand` / `brand-foreground`；常驻选择使用
 `selection` / `selection-foreground` / `selection-border`。
 
-### 颜色职责：主操作、悬停与选择不是同一件事
+### 颜色职责：主操作、选择与数据不是同一件事
 
 - `primary` 保留主题定义（上游深色是前景白），不是用户强调色的别名；普通主按钮、徽标、
   统计图和状态语义不要为了“统一主题色”全局换色。
@@ -35,8 +35,24 @@ className="text-red-500"
   这种 `--ink` 叠色）。橙色只留给
   发送、开关/复选/单选与焦点环。active 时不要让通用 `hover:bg-accent` 覆盖它（把 hover 放到
   inactive 分支，或 active 显式 `hover:bg-selection`）。
+- **数据可视化与配额阈值**：图表、热力图、订阅额度条、上下文分段条统一使用 `globals.css` 中的
+  `--usage-*` 数据序列令牌（`--usage-accent` / `--usage-series-1..6` / `--usage-hm-0..5`）与
+  三段阈值语义色（常规 `--usage-accent`、≥70% `warning`、≥90% `destructive`），不再用黑白
+  `primary` 硬画数据可视化。
 - 不按 `[aria-pressed=true]` 全局刷色：侧栏展开、工具开启、当前工作区是不同的状态；在所属组件
   显式选择样式。内置主题的中性表面和状态色不能覆盖用户选择的强调色。
+
+### 三档圆角与控件高度定标
+
+全端新界面与改版组件统一收口到三档圆角与三档控件高度，不再混用 `5px` / `9px` / `10px` 卡片：
+
+| 层级 | 圆角 | 典型场景 |
+|---|---|---|
+| 容器卡 | `rounded-[12px]` | 设置分组卡（`SETTINGS_CARD_CLASS` / `SETTINGS_PANEL_CARD_CLASS`）、KPI 卡、图表卡、进程/存储分组卡、工作区面板 |
+| 内嵌块 / 独立代码区 | `rounded-[8px]` | 内嵌表格外框、独立 Markdown 代码块、列表项 hover 高亮块、错误说明条 |
+| 微控件 / 胶囊 | `rounded-[6px]` / `rounded-full` | 常规按钮、输入框、键帽 `<Kbd>` 用 `6px`；分段控制器、筛选胶囊、`SelectTrigger size="pill"`、标签用 `rounded-full` |
+
+控件高度分三档：`24px`（分段控制器内选项）、`28px`（工具栏小按钮、筛选胶囊、表格分页）、`32px`（常规表单输入与页面主操作按钮）。所有指标卡、图表坐标、倒计时、进度百分比与表格数字统一加 `tabular-nums`。
 
 桌面/手机共用 `shared.css` 的 `@custom-variant dark (&:where(.dark, .dark *))`，让所有
 `dark:` 工具类与 settings store 的 `html.dark` 一致，不能另跟随系统媒体查询。
@@ -162,9 +178,9 @@ sessions 依赖带进设计窗口。插件主题数据经 `extensionPlugins.list
 （Code / 图片工作台之外的入口）时必须同时挂 `data-workbench-card` 与
 `overflow-hidden`**，否则那块内容区四角会退回直角。回归见 `styles/workbenchCard.test.ts`。
 
-`html.dark` 只切换语义色变量，不会自动把 Chromium 原生控件（`<select>` 弹出层、滚动条）切到深色。
-`:root` 必须设 `color-scheme: light`，`.dark` 必须设 `color-scheme: dark`，否则 Windows 上原生下拉仍是白底。
-新下拉用 `components/ui/select`，不要再写裸 `<select>`。
+`html.dark` 只切换语义色变量，不会自动把 Chromium 原生控件（滚动条）切到深色。
+`:root` 必须设 `color-scheme: light`，`.dark` 必须设 `color-scheme: dark`。
+所有下拉选择统一使用 `components/ui/select`（筛选胶囊与分页器使用 `SelectTrigger size="pill"`），不要写裸 `<select>`。
 
 终端主题数据在 `src/renderer/data/terminal-themes.json`（438 个），
 由 `pnpm generate:themes` 生成，**不要手改**。
@@ -237,16 +253,18 @@ ENSO_CDP_PORT=9333 node scripts/verify-theme-selection.mjs
 
 ## 尺寸惯例
 
-设置页密集列表的常用值，保持一致：
+设置页容器与密集列表的常用值，保持一致：
 
 | 场景 | 类 |
 |------|-----|
-| 列表行 | `px-3 py-2 rounded-md hover:bg-accent/50` |
-| 紧凑子行（弹窗内） | `px-2 py-1.5 rounded-md` |
+| 设置分组卡片 | `rounded-[12px] border border-border/80 bg-card divide-y divide-line` |
+| 卡片表头栏 | `border-b border-line bg-muted/35 px-[14px] py-[8px]` |
+| 列表行 | `px-[14px] py-[10px] transition-colors hover:bg-accent/50` |
+| 紧凑子行（弹窗内） | `px-2 py-1.5 rounded-[8px]` |
 | 行内图标按钮 | `h-7 w-7`，图标 `h-3.5 w-3.5` |
 | 徽章 | `text-[11px]` |
 | 次要说明文字 | `text-muted-foreground text-xs` |
-| 分组标题 | `font-medium text-sm` |
+| 分组标题 | `font-semibold text-[calc(14rem/14)]`（卡片内部子标题用 `13px`） |
 
 ## 布局防溢出
 

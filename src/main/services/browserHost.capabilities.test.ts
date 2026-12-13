@@ -134,7 +134,7 @@ it('仅可见页在隔离世界跟随真实坐标，截图与接管清除指针�
   expect(contents.overlays).toEqual([]);
   host.setViewport(tabId, 'conv', { x: 0, y: 0, width: 600, height: 500 });
   await host.invoke('conv', 'click_xy', { tabId, x: 27, y: 49, text: 'private' });
-  const cue = contents.overlays.at(-1)!;
+  const cue = contents.overlays.findLast((overlay) => overlay.code.includes('[27,49,"click"]'))!;
   expect(cue.world).toBeGreaterThan(999);
   expect(cue.code).toContain('[27,49,"click"]');
   expect(cue.code).not.toContain('private');
@@ -181,6 +181,111 @@ it('原生浮层只显示于真实前台网页上方，遮挡与切换期间不�
   host.setViewport(tabId, 'conv', page);
   await host.closeTab(tabId);
   expect(children).not.toContain(control);
+  await host.dispose();
+});
+
+it('Agent 在操作和思考间隙都保护用户输入，显式接管放行，交还和停轮切换控制权', async () => {
+  const { host, tabId, contents } = await open();
+  const turn = new AbortController();
+  mock.exec = async () => ({ text: 'ok', entries: [], diagnostics: [], truncated: false });
+  const input = (type: string) => {
+    const event = { preventDefault: vi.fn() };
+    contents.emit(type === 'keyDown' ? 'before-input-event' : 'before-mouse-event', event, {
+      type,
+      key: 'Enter',
+      x: 4,
+      y: 15,
+      button: 'left',
+    });
+    return event.preventDefault.mock.calls.length;
+  };
+  const probe = () => ['mouseMove', 'mouseDown', 'mouseUp', 'mouseWheel', 'keyDown'].map(input);
+  const allowed = [0, 0, 0, 0, 0];
+  const blocked = [1, 1, 1, 1, 1];
+  await host.setLocked('conv', true);
+  expect(probe()).toEqual(allowed);
+  await host.invoke('conv', 'read_elements', { tabId }, { turnSignal: turn.signal });
+  expect(probe()).toEqual(blocked);
+  const native = contents.sendInputEvent.bind(contents);
+  contents.sendInputEvent = (event) => {
+    if (input((event as { type: string }).type) === 0) native(event);
+  };
+  await host.invoke('conv', 'press_key', { tabId, key: 'Enter' }, { turnSignal: turn.signal });
+  expect(contents.inputs).toContainEqual(
+    expect.objectContaining({ type: 'keyDown', keyCode: 'Enter' })
+  );
+  await expect(host.userNavigate(tabId, 'conv', 'https://other.test/')).rejects.toThrow(
+    /take over/i
+  );
+  expect(contents.getURL()).toBe('https://example.test/');
+  expect(() => host.reload(tabId)).toThrow(/take over/i);
+  expect(() => host.stop(tabId)).toThrow(/take over/i);
+  expect(() => host.goForward(tabId)).toThrow(/take over/i);
+  await expect(host.setDevice(tabId, 'conv', { enabled: false })).rejects.toThrow(/take over/i);
+  expect((await host.setDesignMode(tabId, true)).designMode).toBe(false);
+  expect(host.setDevTools(tabId, true).devtoolsOpen).toBe(false);
+  host.setManual(tabId, 'conv', true);
+  expect(probe()).toEqual(allowed);
+  await host.userNavigate(tabId, 'conv', 'https://other.test/');
+  host.setManual(tabId, 'conv', false);
+  expect(probe()).toEqual(blocked);
+  turn.abort();
+  expect(probe()).toEqual(allowed);
+  expect(host.state(tabId).automation).toBeUndefined();
+  expect(host.state(tabId).locked).toBe(true);
+  await host.dispose();
+});
+
+it('交还后若重读卡住，结束回合仍立即撤掉保护，迟到读取不解除下次 Agent 的重读要求', async () => {
+  const { host, tabId, contents } = await open();
+  const turn = new AbortController();
+  const initial = { text: 'ok', entries: [], diagnostics: [], truncated: false };
+  mock.exec = async () => initial;
+  await host.invoke('conv', 'read_text', { tabId }, { turnSignal: turn.signal });
+  host.setManual(tabId, 'conv', true);
+  host.setManual(tabId, 'conv', false);
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<typeof initial>();
+  mock.exec = async () => {
+    entered.resolve();
+    return release.promise;
+  };
+  const request = new AbortController();
+  const read = host
+    .invoke('conv', 'read_text', { tabId }, { turnSignal: turn.signal, signal: request.signal })
+    .catch(String);
+  await entered.promise;
+  turn.abort();
+  request.abort();
+  expect(host.state(tabId).automation).toBeUndefined();
+  const preventDefault = vi.fn();
+  contents.emit('before-input-event', { preventDefault }, { type: 'keyDown' });
+  expect(preventDefault).not.toHaveBeenCalled();
+  release.resolve(initial);
+  await read;
+  await expect(host.invoke('conv', 'press_key', { tabId, key: 'Enter' })).rejects.toThrow(
+    /browser_read/
+  );
+  await host.dispose();
+});
+
+it('页面持有不会泄露到同会话其他标签，用户接管中停止后仍能手动操作', async () => {
+  const { host, tabId, contents } = await open();
+  const turn = new AbortController();
+  mock.exec = async () => ({ text: 'ok', entries: [], diagnostics: [], truncated: false });
+  await host.invoke('conv', 'read_text', { tabId }, { turnSignal: turn.signal });
+  const { opened } = (await host.invoke('conv', 'tabs', { action: 'new' })) as { opened: string };
+  await host.userNavigate(opened, 'conv', 'https://other.example.test');
+  const preventDefault = vi.fn();
+  mock.contents[1].emit('before-input-event', { preventDefault }, { type: 'keyDown' });
+  expect(preventDefault).not.toHaveBeenCalled();
+  contents.emit('before-input-event', { preventDefault }, { type: 'keyDown' });
+  expect(preventDefault).toHaveBeenCalledOnce();
+  host.setManual(tabId, 'conv', true);
+  turn.abort();
+  contents.emit('before-input-event', { preventDefault }, { type: 'keyDown' });
+  expect(preventDefault).toHaveBeenCalledOnce();
+  expect(host.state(tabId).automation?.phase).toBe('manual');
   await host.dispose();
 });
 
@@ -1220,6 +1325,28 @@ it('取消拖拽会释放已经按下的鼠标，不影响后续协作操作', a
   );
   await host.dispose();
 });
+it('已打开调试器时拒绝 Agent 取得控制权，不关闭用户调试会话', async () => {
+  const { host, tabId, contents } = await open();
+  const turn = new AbortController();
+  host.setDevTools(tabId, true);
+  const result = await host.invoke(
+    'conv',
+    'act',
+    { tabId, steps: [{ action: 'press', key: 'Enter' }] },
+    { turnSignal: turn.signal }
+  );
+  expect(result).toMatchObject({
+    kind: 'browser_act_interrupted',
+    step: null,
+    completed: 0,
+    error: expect.stringContaining('DevTools'),
+  });
+  expect(contents.inputs).toEqual([]);
+  expect(host.state(tabId)).toMatchObject({ devtoolsOpen: true });
+  expect(host.state(tabId).automation).toBeUndefined();
+  await host.dispose();
+});
+
 it('DevTools 占用 CDP 时拒绝改设备模拟，但仍允许关闭设备预览', async () => {
   const { host, tabId } = await open();
   await host.setDevice(tabId, 'conv', { enabled: true, width: 393, height: 852 });

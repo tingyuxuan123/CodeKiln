@@ -170,7 +170,7 @@ let loadViewedChildHistory: (conversationId: string) => void = () => {};
  * 手动重读在途：同会话合并为一次 IPC；缓冲期间到达的实时事件，快照落地后按 seq 水位重放，
  * 防止 IPC reply 晚于实时事件时旧快照把新消息抹掉。实时事件本身仍照常即时上屏。
  */
-const branchSwitchesInFlight = new Set<string>();
+const branchSwitchesInFlight = new Map<string, 'switching' | 'resume'>();
 const consumedBranchContexts = new Map<string, string>();
 const withoutBranchNote = (
   note: string | undefined,
@@ -1398,8 +1398,7 @@ export const useSessionsStore = create<SessionsState>()(
               // 补快照可能意味着 turn-completed 已错过（renderer 重载 / 正文脱节），排队消息与
               // goal 一并泵；用户中断的轮次由 turn-completed 收口，这里不抢跑
               if (get().conversations[id]?.abortRequested) continue;
-              flushQueue(id);
-              continueGoal(id);
+              resumeAfterTurn(id);
             }
             if (event.sessionId) {
               const state = get();
@@ -1734,8 +1733,7 @@ export const useSessionsStore = create<SessionsState>()(
             if (event.abandoned || get().conversations[id]?.abortRequested) return;
             // 已有投递在途（worker 等压完才起轮）：再泵就是并发 prompt，交给那一轮收束时泵
             if (get().conversations[id]?.messages.some((message) => message.optimistic)) return;
-            flushQueue(id);
-            continueGoal(id);
+            resumeAfterTurn(id);
           }
           return;
         }
@@ -2017,8 +2015,7 @@ export const useSessionsStore = create<SessionsState>()(
             );
           }
           tryRollingSummarizeTitle(id, event.digest);
-          flushQueue(id);
-          continueGoal(id);
+          resumeAfterTurn(id);
         }
       });
 
@@ -2160,6 +2157,17 @@ export const useSessionsStore = create<SessionsState>()(
           deliveryId,
           ...(withdrawDraftText !== undefined ? { withdrawDraftText } : {}),
         };
+      }
+
+      // A turn may settle while a branch switch holds the send gate. Coalesce its wakeups
+      // until the switch resolves; never wake an unrelated idle or interrupted session.
+      function resumeAfterTurn(id: string): void {
+        if (branchSwitchesInFlight.has(id)) {
+          branchSwitchesInFlight.set(id, 'resume');
+          return;
+        }
+        flushQueue(id);
+        continueGoal(id);
       }
 
       /** goal 续跑:轮次收束且空闲、无排队消息/挂起项时,自动注入一条继续指令(带安全限制) */
@@ -2322,18 +2330,13 @@ export const useSessionsStore = create<SessionsState>()(
             (current) =>
               roots.has(current.id) || Boolean(current.parentId && roots.has(current.parentId))
           );
-          if (targets.some((current) => current.workspaceMigrating))
-            return { ok: false, code: 'busy', error: 'Workspace operation in progress.' };
           if (
             targets.some(
-              (current) => current.status === 'running' || current.spawning || current.compaction
+              (current) =>
+                current.workspaceMigrating || current.spawning || current.compaction === 'running'
             )
           )
-            return {
-              ok: false,
-              code: 'running',
-              error: 'A session using this workspace is running.',
-            };
+            return { ok: false, code: 'busy', error: 'Workspace operation in progress.' };
           set((state) => ({
             conversations: Object.fromEntries(
               Object.entries(state.conversations).map(([key, current]) => [
@@ -2344,7 +2347,7 @@ export const useSessionsStore = create<SessionsState>()(
               ])
             ),
           }));
-          branchSwitchesInFlight.add(id);
+          for (const target of targets) branchSwitchesInFlight.set(target.id, 'switching');
           let remainsBlocked = false;
           try {
             const result = await window.electronAPI.worktree.switchBranch({
@@ -2405,7 +2408,10 @@ export const useSessionsStore = create<SessionsState>()(
               error: error instanceof Error ? error.message : String(error),
             };
           } finally {
-            branchSwitchesInFlight.delete(id);
+            const pending = targets.filter(
+              (target) => branchSwitchesInFlight.get(target.id) === 'resume'
+            );
+            for (const target of targets) branchSwitchesInFlight.delete(target.id);
             if (!branchSwitchesInFlight.size) consumedBranchContexts.clear();
             set((state) => ({
               conversations: Object.fromEntries(
@@ -2417,6 +2423,20 @@ export const useSessionsStore = create<SessionsState>()(
                 ])
               ),
             }));
+            if (!remainsBlocked) {
+              for (const target of pending) {
+                const current = get().conversations[target.id];
+                if (
+                  current?.status !== 'idle' ||
+                  current.generation !== target.generation ||
+                  current.abortRequested ||
+                  current.compaction
+                )
+                  continue;
+                if (current.queuedMessages?.length) flushQueue(target.id);
+                else continueGoal(target.id);
+              }
+            }
           }
         },
 

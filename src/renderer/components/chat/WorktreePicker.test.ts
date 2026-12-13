@@ -345,6 +345,22 @@ describe('WorktreePicker', () => {
     expect(html).toContain('Rename worktree');
     expect(html).not.toContain('Existing worktrees');
   });
+  it('运行中可切换和创建分支，但不能迁移工作区', async () => {
+    harness.conversations.current.status = 'running';
+    const buttons = (html: string) => html.match(/<button\b[^>]*>.*?<\/button>/gs) ?? [];
+    const first = buttons(await loadBranches());
+    expect(first[0]).not.toContain('disabled=""');
+    expect(first.find((item) => item.includes('New isolated worktree'))).toContain('disabled=""');
+    expect(first.find((item) => item.includes('Switch branch'))).not.toContain('disabled=""');
+    expect(click('Switch branch')).toBe(true);
+    const branches = buttons(render());
+    expect(branches.find((item) => item.includes('feature/task'))).not.toContain('disabled=""');
+    expect(branches.find((item) => item.includes('Create branch from HEAD'))).not.toContain(
+      'disabled=""'
+    );
+    harness.createBranch();
+    expect(render()).toContain('role="dialog"');
+  });
   it('disables the picker while the conversation is busy', () => {
     harness.conversations.current.workspaceMigrating = true;
     expect(render()).toContain('<button disabled=""');

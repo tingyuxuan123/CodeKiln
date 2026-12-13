@@ -71,7 +71,7 @@ export function GitFileList({
                 title={child.path}
                 aria-expanded={expanded}
                 aria-controls={expanded ? contentId : undefined}
-                className="flex w-full min-w-0 items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-[calc(13rem/14)] hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+                className="flex w-full min-w-0 items-center gap-1.5 rounded-[6px] px-2 py-[5px] text-left text-[calc(13rem/14)] transition-colors hover:bg-accent/55 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
                 onClick={() =>
                   setCollapsed((previous) => {
                     const next = new Set(previous);
@@ -93,10 +93,10 @@ export function GitFileList({
                 ) : (
                   <Folder aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
                 )}
-                <span className="truncate">{child.name}</span>
+                <span className="truncate font-medium text-foreground/90">{child.name}</span>
               </button>
               {expanded && (
-                <div id={contentId} className="ml-3 min-w-0 border-l pl-1">
+                <div id={contentId} className="ml-3 min-w-0 border-l border-line pl-1">
                   {renderDirectory(child)}
                 </div>
               )}

@@ -58,7 +58,7 @@ describe('工作区分支列表', () => {
     expect(button(html, 'external/task')).toContain('Branch is checked out in another worktree.');
     expect(button(html, 'external/task')).toContain('disabled=""');
   });
-  it.each(['busy', 'running', 'dirty'] as const)('权威 %s 状态禁止切换和创建', (blockedReason) => {
+  it.each(['busy', 'dirty'] as const)('权威 %s 状态禁止切换和创建', (blockedReason) => {
     const html = render({ data: { ...data, blockedReason } });
     expect(button(html, 'Feature/Task')).toContain('disabled=""');
     expect(button(html, 'Create branch from HEAD…')).toContain('disabled=""');

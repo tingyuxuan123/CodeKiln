@@ -278,6 +278,41 @@ afterEach(async () => {
 });
 
 describe('BrowserView controls', () => {
+  it.each(['agent', 'running', 'recheck'] as const)(
+    'Agent 持有时禁止导航和页面写操作，但可接管：%s',
+    async (phase) => {
+      await emit({
+        url: 'https://example.com/',
+        canGoBack: true,
+        canGoForward: true,
+        automation: phase === 'running' ? { phase, total: 2, completed: 0 } : { phase },
+      });
+      for (const title of [
+        'Back',
+        'Forward',
+        'Reload',
+        'Toggle Design Mode',
+        'Multi-point annotation',
+        'Device preview',
+        'Toggle Developer Tools',
+      ])
+        expect(getButton(title).disabled).toBe(true);
+      expect(getButton('Take over this tab').disabled).toBe(false);
+      const input = container.querySelector<HTMLInputElement>(
+        'input[aria-label="Search or enter a URL"]'
+      );
+      expect(input?.hasAttribute('readOnly')).toBe(true);
+      await act(async () =>
+        container
+          .querySelector('form')
+          ?.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }))
+      );
+      expect(harness.navigate).not.toHaveBeenCalled();
+      await emit({ url: 'https://example.com/', automation: { phase: 'manual' } });
+      expect(getButton('Reload').disabled).toBe(false);
+      expect(input?.hasAttribute('readOnly')).toBe(false);
+    }
+  );
   it('接管不再替换导航栏，保留一个可用的备用键盘入口', async () => {
     await emit({ url: 'https://example.com/', automation: { phase: 'manual' } });
     expect(container.querySelector('[data-browser-control]')).toBeNull();

@@ -66,60 +66,75 @@ function PluginKeybindingsSection() {
     <section className="space-y-3">
       <h4 className="font-medium text-[calc(14rem/14)]">{t('Plugin shortcuts')}</h4>
       <div className={SETTINGS_CARD_CLASS}>
-        {rows.map((row) => (
-          <div
-            key={row.action}
-            className="flex flex-wrap items-center gap-2 px-2 py-2 text-[calc(13rem/14)]"
-          >
-            <span className="mr-auto">
-              {row.command.title} · {row.command.pluginName}
-            </span>
-            {row.conflict && (
-              <span className="text-destructive">
-                {t('Shortcut conflict')}: {row.conflict}
-              </span>
-            )}
-            <button
-              type="button"
-              className="rounded border px-2 py-1"
-              onClick={() => setCapturing(row.action)}
-              onBlur={() => setCapturing(null)}
-              onKeyDown={(event) => {
-                if (capturing !== row.action) return;
-                event.preventDefault();
-                event.stopPropagation();
-                if (event.key === 'Escape') {
-                  setCapturing(null);
-                  return;
-                }
-                if (event.key === 'Backspace' || event.key === 'Delete') {
-                  setKeybinding(row.action, '');
-                  setCapturing(null);
-                  return;
-                }
-                const binding = eventToBinding(event);
-                if (!binding) return;
-                setKeybinding(row.action, binding);
-                setCapturing(null);
-              }}
+        {rows.map((row) => {
+          const isCapturing = capturing === row.action;
+          return (
+            <div
+              key={row.action}
+              className="flex min-h-[calc(42rem/14)] flex-wrap items-center gap-[10px] py-[8px] text-[calc(13rem/14)] transition-colors hover:bg-accent/50 focus-within:bg-accent/50"
             >
-              {capturing === row.action
-                ? t('Press shortcut…')
-                : row.binding
-                  ? formatBinding(row.binding)
-                  : t('No shortcut')}
-            </button>
-            {row.custom && (
+              <span className="mr-auto min-w-0 truncate">
+                <span className="font-medium text-foreground">{row.command.title}</span>
+                <span className="text-muted-foreground"> · {row.command.pluginName}</span>
+              </span>
+              {row.conflict && (
+                <span className="rounded-full bg-destructive/10 px-[8px] py-[2px] text-[calc(11.5rem/14)] text-destructive">
+                  {t('Shortcut conflict')}: {row.conflict}
+                </span>
+              )}
+              {row.custom && (
+                <button
+                  type="button"
+                  title={t('Reset to default')}
+                  aria-label={t('Reset to default')}
+                  onClick={() => resetKeybinding(row.action)}
+                  className="rounded-[6px] p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                >
+                  <RotateCcw className="size-3.5" />
+                </button>
+              )}
               <button
                 type="button"
-                title={t('Reset to default')}
-                onClick={() => resetKeybinding(row.action)}
+                className={cn(
+                  'rounded-[6px] px-1 py-0.5 transition-colors',
+                  isCapturing ? 'bg-accent ring-1 ring-ring' : 'hover:bg-muted'
+                )}
+                onClick={() => setCapturing(row.action)}
+                onBlur={() => setCapturing(null)}
+                onKeyDown={(event) => {
+                  if (capturing !== row.action) return;
+                  event.preventDefault();
+                  event.stopPropagation();
+                  if (event.key === 'Escape') {
+                    setCapturing(null);
+                    return;
+                  }
+                  if (event.key === 'Backspace' || event.key === 'Delete') {
+                    setKeybinding(row.action, '');
+                    setCapturing(null);
+                    return;
+                  }
+                  const binding = eventToBinding(event);
+                  if (!binding) return;
+                  setKeybinding(row.action, binding);
+                  setCapturing(null);
+                }}
               >
-                <RotateCcw className="size-3.5" />
+                {isCapturing ? (
+                  <span className="px-1 text-[calc(12rem/14)] text-muted-foreground">
+                    {t('Press shortcut…')}
+                  </span>
+                ) : row.binding ? (
+                  <Kbd>{formatBinding(row.binding)}</Kbd>
+                ) : (
+                  <span className="px-1 text-[calc(12rem/14)] text-muted-foreground">
+                    {t('No shortcut')}
+                  </span>
+                )}
               </button>
-            )}
-          </div>
-        ))}
+            </div>
+          );
+        })}
       </div>
     </section>
   );
@@ -176,10 +191,10 @@ function KeybindingsSection() {
         return (
           <div
             key={action}
-            className="group flex min-h-[calc(40rem/14)] items-center gap-3 rounded-[6px] px-2 py-1.5 transition-colors hover:bg-accent/60 focus-within:bg-accent/60"
+            className="group flex min-h-[calc(42rem/14)] items-center gap-3 py-[8px] transition-colors hover:bg-accent/50 focus-within:bg-accent/50"
           >
             <div className="min-w-0 flex-1">
-              <p className="text-[calc(13rem/14)]">{t(ACTION_LABEL_KEYS[action])}</p>
+              <p className="font-medium text-[calc(13rem/14)]">{t(ACTION_LABEL_KEYS[action])}</p>
               {ACTION_HINT_KEYS[action] && (
                 <p className="text-muted-foreground text-[calc(12rem/14)]">
                   {t(ACTION_HINT_KEYS[action])}
@@ -187,7 +202,7 @@ function KeybindingsSection() {
               )}
             </div>
             {isCapturing && conflictWith && (
-              <span className="text-[calc(12rem/14)] text-destructive">
+              <span className="rounded-full bg-destructive/10 px-[8px] py-[2px] text-[calc(11.5rem/14)] text-destructive">
                 {t('Already used by "{{label}}"', { label: t(ACTION_LABEL_KEYS[conflictWith]) })}
               </span>
             )}
@@ -198,7 +213,7 @@ function KeybindingsSection() {
                 aria-label={t('Remove shortcut')}
                 onClick={() => setKeybinding(action, '')}
                 // 行内操作默认隐藏：17 行常驻 × 会盖过键位本身，悬停或键盘聚焦时再出现。
-                className="rounded p-1 text-muted-foreground opacity-0 transition-opacity hover:bg-muted hover:text-foreground focus-visible:opacity-100 group-focus-within:opacity-100 group-hover:opacity-100"
+                className="rounded-[6px] p-1 text-muted-foreground opacity-0 transition-opacity hover:bg-muted hover:text-foreground focus-visible:opacity-100 group-focus-within:opacity-100 group-hover:opacity-100"
               >
                 <X className="h-3.5 w-3.5" />
               </button>
@@ -209,7 +224,7 @@ function KeybindingsSection() {
                 title={t('Reset to default')}
                 aria-label={t('Reset to default')}
                 onClick={() => resetKeybinding(action)}
-                className="rounded p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                className="rounded-[6px] p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
               </button>
@@ -231,17 +246,17 @@ function KeybindingsSection() {
               autoFocus={isCapturing}
               className={cn(
                 'rounded-[6px] px-1 py-0.5 transition-colors',
-                isCapturing ? 'ring-1 ring-ring' : 'hover:bg-muted'
+                isCapturing ? 'bg-accent ring-1 ring-ring' : 'hover:bg-muted'
               )}
             >
               {isCapturing ? (
-                <span className="text-[calc(12rem/14)] text-muted-foreground">
+                <span className="px-1 text-[calc(12rem/14)] text-muted-foreground">
                   {t('Press shortcut…')}
                 </span>
               ) : binding ? (
                 <Kbd>{formatBinding(binding)}</Kbd>
               ) : (
-                <span className="text-[calc(12rem/14)] text-muted-foreground">
+                <span className="px-1 text-[calc(12rem/14)] text-muted-foreground">
                   {t('No shortcut')}
                 </span>
               )}

@@ -47,14 +47,13 @@ export interface WorkspaceBranches {
   headCommit: string | null;
   branches: WorkspaceBranch[];
   affectedConversationIds: string[];
-  blockedReason?: 'busy' | 'running' | 'dirty';
+  blockedReason?: 'busy' | 'dirty';
 }
 
 export type WorkspaceBranchErrorCode =
   | 'unavailable'
   | 'invalid-branch'
   | 'busy'
-  | 'running'
   | 'dirty'
   | 'same-branch'
   | 'occupied'

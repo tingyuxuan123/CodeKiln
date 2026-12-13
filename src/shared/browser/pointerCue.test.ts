@@ -1,7 +1,23 @@
 import { runInNewContext } from 'node:vm';
 import { parseHTML } from 'linkedom';
 import { expect, it, vi } from 'vitest';
-import { CLEAR_POINTER, pointerCueScript } from './pointerCue';
+import { CLEAR_POINTER, GUARD_WHEEL, pointerCueScript, RELEASE_WHEEL } from './pointerCue';
+
+it('blocks native wheel defaults until the user takes over, independently of pointer cleanup', () => {
+  const events = new EventTarget();
+  const context = {
+    addEventListener: events.addEventListener.bind(events),
+    removeEventListener: events.removeEventListener.bind(events),
+  };
+  const scroll = () => events.dispatchEvent(new Event('wheel', { cancelable: true }));
+  expect(scroll()).toBe(true);
+  runInNewContext(GUARD_WHEEL, context);
+  runInNewContext(GUARD_WHEEL, context);
+  runInNewContext(CLEAR_POINTER, context);
+  expect(scroll()).toBe(false);
+  runInNewContext(RELEASE_WHEEL, context);
+  expect(scroll()).toBe(true);
+});
 
 it('holds a noninteractive labelled pointer across long pauses, updates its location, and clears on release', () => {
   vi.useFakeTimers();

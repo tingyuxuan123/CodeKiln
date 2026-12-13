@@ -41,7 +41,7 @@ import { InstructionsSettings } from './InstructionsSettings';
 import { KeybindingsSettings } from './KeybindingsSettings';
 import { ProvidersSettings, type ProvidersSettingsTab } from './ProvidersSettings';
 import { ResourcesSettings } from './ResourcesSettings';
-import { SETTINGS_CARD_CLASS, SettingsPageHeader, SettingsSection } from './SettingsLayout';
+import { SETTINGS_PANEL_CARD_CLASS, SettingsPageHeader, SettingsSection } from './SettingsLayout';
 import { SshSettings } from './SshSettings';
 import {
   isCategoryVisible,
@@ -525,8 +525,8 @@ function SettingsSearchResults({
       {totalCount === 0 ? (
         <div
           className={cn(
-            SETTINGS_CARD_CLASS,
-            'flex flex-col items-center justify-center px-[24px] py-[44px] text-center'
+            SETTINGS_PANEL_CARD_CLASS,
+            'flex flex-col items-center justify-center border-dashed bg-card/50 px-[24px] py-[44px] text-center'
           )}
         >
           <span className="mb-[10px] grid size-[36px] place-items-center rounded-[10px] bg-muted text-muted-foreground">
@@ -564,7 +564,7 @@ function SettingsSearchResults({
                       if (section.external) onOpenExternal(link);
                       else onSelect(link);
                     }}
-                    className="flex min-h-[calc(44rem/14)] w-full items-center justify-between gap-[12px] rounded-[6px] px-[10px] py-[9px] text-left outline-none transition-colors hover:bg-accent focus-visible:bg-selection focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                    className="flex min-h-[calc(44rem/14)] w-full items-center justify-between gap-[12px] py-[10px] text-left outline-none transition-colors hover:bg-accent focus-visible:bg-selection focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                   >
                     <div className="min-w-0 flex-1">
                       <p className="font-medium text-[calc(13rem/14)] leading-[calc(19rem/14)] text-foreground">

@@ -15,19 +15,21 @@ export function GitWorktreeSection({
   const id = useId();
   const [expanded, setExpanded] = useState(false);
   return (
-    <section className="max-h-[30%] shrink-0 overflow-auto border-t px-1 pb-1 pt-0.5">
-      <div className="flex items-center">
+    <section className="max-h-[30%] shrink-0 overflow-auto border-t border-line px-1.5 py-1">
+      <div className="flex items-center gap-1">
         <button
           type="button"
           aria-label={t('Git worktrees')}
           aria-expanded={expanded}
           aria-controls={id}
           onClick={() => setExpanded((open) => !open)}
-          className="flex w-full items-center gap-1.5 rounded-md px-2 py-1 text-left text-[calc(13rem/14)] font-medium text-muted-foreground outline-none hover:bg-muted/50 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+          className="flex w-full items-center gap-1.5 rounded-[6px] px-2 py-1 text-left text-[calc(12.5rem/14)] font-medium text-muted-foreground outline-none transition-colors hover:bg-accent/55 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
         >
           <ChevronDown className={cn('size-3.5 shrink-0', !expanded && '-rotate-90')} />
           {t('Git worktrees')}
-          <span className="ml-auto font-normal tabular-nums">{worktrees.length}</span>
+          <span className="ml-auto rounded-full bg-muted px-[6px] py-[1px] font-mono text-[calc(11rem/14)] font-normal tabular-nums text-muted-foreground">
+            {worktrees.length}
+          </span>
         </button>
         {picker}
       </div>

@@ -23,6 +23,7 @@ const mocks = vi.hoisted(() => ({
   discard: vi.fn(),
   fileDiff: vi.fn(),
   running: vi.fn(),
+  setBusy: vi.fn<(resolve: (id: string, command?: string) => boolean) => void>(),
   freeze: vi.fn(),
   thaw: vi.fn(),
   create: vi.fn(),
@@ -56,7 +57,7 @@ vi.mock('../services/agentHost', () => ({
   completeText: mocks.completeText,
   freezeWorkspace: mocks.freeze,
   thawWorkspace: mocks.thaw,
-  setWorkspaceBusyResolver: vi.fn(),
+  setWorkspaceBusyResolver: mocks.setBusy,
 }));
 vi.mock('../services/remoteModels', () => ({ remoteCandidates: mocks.remoteCandidates }));
 vi.mock('../services/worktree/service', () => ({
@@ -150,9 +151,11 @@ describe('Git IPC 授权和工作区操作门', () => {
     }
     expect(mocks.open).not.toHaveBeenCalled();
     mocks.running.mockReturnValue(true);
+    mocks.freeze.mockResolvedValue({ ok: false, error: 'lock conflict' });
     expect(
       await invoke('git:action', { ...request, expected, action: { kind: 'undo' } })
-    ).toMatchObject({ ok: false, code: 'workspace-running' });
+    ).toMatchObject({ ok: false, code: 'workspace-busy' });
+    expect(mocks.open).not.toHaveBeenCalled();
     expect(await invoke('git:log', { ...request, filter: { skip: -1 } })).toMatchObject({
       ok: false,
       code: 'invalid-request',
@@ -172,6 +175,7 @@ describe('Git IPC 授权和工作区操作门', () => {
     });
     expect(mocks.open).not.toHaveBeenCalled();
     const rejected = { ok: false, committed: true, error: 'remote rejected' };
+    mocks.running.mockReturnValue(true);
     mocks.commitAndPush.mockResolvedValueOnce(rejected);
     expect(await invoke('git:commit-and-push', input)).toEqual(rejected);
     expect(mocks.commitAndPush).toHaveBeenCalledWith('message', selection, 'origin/main');
@@ -253,14 +257,15 @@ describe('Git IPC 授权和工作区操作门', () => {
     expect(mocks.open).not.toHaveBeenCalled();
   });
 
-  it('running 时允许读取，拒绝暂存且不触发写服务', async () => {
+  it('running 时允许读取和暂存，写操作仍持有工作区锁', async () => {
     mocks.running.mockReturnValue(true);
     expect(await invoke('git:status', request)).toMatchObject({ ok: true });
     expect(await invoke('git:stage', { ...request, paths: ['file.txt'] })).toMatchObject({
-      ok: false,
-      code: 'workspace-running',
+      ok: true,
     });
-    expect(mocks.stage).not.toHaveBeenCalled();
+    expect(mocks.stage).toHaveBeenCalledWith(['file.txt']);
+    expect(mocks.freeze).toHaveBeenCalledOnce();
+    expect(mocks.thaw).toHaveBeenCalledOnce();
   });
 
   it('只有显式请求面板详情时才计算附加信息，拒绝非布尔开关', async () => {
@@ -393,11 +398,17 @@ describe('Git IPC 授权和工作区操作门', () => {
 
   it('Git 写操作与切分支、迁移共用同一个操作门', async () => {
     const { withSessionGitWorkspace } = await import('./worktree');
+    const [busy] = mocks.setBusy.mock.calls[0];
     let release!: () => void;
     const wait = new Promise<void>((resolve) => {
       release = resolve;
     });
-    const writing = withSessionGitWorkspace(request, true, () => wait);
+    const writing = withSessionGitWorkspace(request, true, async () => {
+      expect(busy('c', 'prompt')).toBe(false);
+      expect(busy('c', 'prompt-child')).toBe(false);
+      expect(busy('c', 'spawn-parent')).toBe(true);
+      return wait;
+    });
     expect(
       await invoke('worktree:switch-branch', { conversationId: 'c', branch: 'feature' })
     ).toMatchObject({ ok: false, code: 'busy' });
@@ -406,6 +417,19 @@ describe('Git IPC 授权和工作区操作门', () => {
     release();
     await writing;
     expect(await invoke('git:status', request)).toMatchObject({ ok: true });
+  });
+
+  it('等待 Git 锁回执时续投交给 worker 排队，仍不允许启动新会话', async () => {
+    const [busy] = mocks.setBusy.mock.calls[0];
+    const ack = Promise.withResolvers<{ ok: boolean }>();
+    mocks.freeze.mockReturnValueOnce(ack.promise);
+    const writing = invoke('git:stage', request);
+    expect(mocks.freeze).toHaveBeenCalledOnce();
+    expect(busy('c', 'prompt')).toBe(false);
+    expect(busy('c', 'spawn-parent')).toBe(true);
+    expect(mocks.stage).not.toHaveBeenCalled();
+    ack.resolve({ ok: true });
+    expect(await writing).toEqual({ ok: true });
   });
 
   it('冻结期间授权变化拒绝写，并且总会解冻和释放门', async () => {
@@ -426,6 +450,7 @@ describe('Git IPC 授权和工作区操作门', () => {
       code: 'workspace-blocked',
     });
     expect(mocks.thaw).toHaveBeenCalledTimes(2);
+    expect(mocks.setBusy.mock.calls[0][0]('c', 'prompt')).toBe(true);
     expect(await invoke('git:status', request)).toMatchObject({
       ok: false,
       code: 'workspace-busy',

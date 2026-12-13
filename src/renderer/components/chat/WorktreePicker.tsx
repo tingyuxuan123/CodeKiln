@@ -196,11 +196,11 @@ export function WorktreePicker({
   // ssh 远程项目没有本机 git worktree可用,main 也会拒绝——入口直接隐藏
   if (project?.kind === 'ssh' || project?.kind === 'scratch') return null;
   const isolated = Boolean(conversation.worktree);
-  const disabled =
+  const pickerDisabled =
     busy ||
     conversation.spawning ||
-    conversation.status === 'running' ||
     Boolean(conversation.workspaceMigrating || conversation.reloading);
+  const disabled = pickerDisabled || conversation.status === 'running';
   const missing = conversation.worktreeMissing || statuses[conversationId]?.exists === false;
   const canAttach = canAttachWorktree({
     ...conversation,
@@ -219,7 +219,7 @@ export function WorktreePicker({
   );
   const pickerLabel = trigger.text;
   const branchDisabled =
-    disabled ||
+    pickerDisabled ||
     missing ||
     branchLoading ||
     Boolean(branchError) ||
@@ -431,7 +431,7 @@ export function WorktreePicker({
       >
         <PopoverTrigger
           ref={triggerRef}
-          disabled={disabled}
+          disabled={pickerDisabled}
           className={cn(
             'flex h-[calc(28rem/14)] min-w-0 max-w-52 shrink-0 items-center gap-[4px] rounded-[6px] text-[calc(12rem/14)] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-50',
             compact ? 'px-[7px]' : 'px-[8px]'
@@ -476,7 +476,7 @@ export function WorktreePicker({
                 data={branchData}
                 loading={branchLoading}
                 error={branchError}
-                disabled={disabled || missing}
+                disabled={pickerDisabled || missing}
                 query={query}
                 searchRef={searchRef}
                 onQueryChange={setQuery}
@@ -495,7 +495,7 @@ export function WorktreePicker({
               {options.map((option) => (
                 <button
                   key={option.id}
-                  ref={option.id === 'local' ? workspaceRef : undefined}
+                  ref={option.id === 'local' && !disabled ? workspaceRef : undefined}
                   type="button"
                   disabled={disabled}
                   onClick={() => {
@@ -583,7 +583,8 @@ export function WorktreePicker({
               <div className="mt-1 border-t pt-1">
                 <button
                   type="button"
-                  disabled={disabled}
+                  ref={disabled ? workspaceRef : undefined}
+                  disabled={pickerDisabled}
                   onClick={() => setBranchView(true)}
                   className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[calc(11rem/14)] text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
                 >

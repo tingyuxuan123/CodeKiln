@@ -43,47 +43,62 @@ export function CodeBlock({
     };
   }, [code, language, streaming]);
 
-  const copy = !streaming && (
+  const displayLanguage = language?.trim() || guessLanguage(code);
+
+  const floatingCopy = embedded && !streaming && (
     <CopyButton
       text={code}
-      className="absolute top-1.5 right-1.5 rounded-md border bg-background/80 p-1.5 text-muted-foreground opacity-0 backdrop-blur transition-opacity group-hover/code:opacity-100"
+      className="absolute top-1.5 right-1.5 rounded-[6px] border bg-background/80 p-1.5 text-muted-foreground opacity-0 backdrop-blur transition-opacity group-hover/code:opacity-100"
     />
   );
 
-  if (html == null) {
-    return (
-      <div data-enso="code-block" className="group/code relative">
+  const headerBar = !embedded && (
+    <div className="flex h-[28px] items-center justify-between border-b border-line bg-muted/50 px-[10px]">
+      <span className="select-none font-mono text-[calc(11rem/14)] text-muted-foreground">
+        {displayLanguage}
+      </span>
+      {!streaming && (
+        <CopyButton
+          text={code}
+          className="rounded-[6px] p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+        />
+      )}
+    </div>
+  );
+
+  return (
+    <div
+      data-enso="code-block"
+      className={cn(
+        'group/code relative',
+        !embedded && 'my-2 overflow-hidden rounded-[8px] border border-border/80'
+      )}
+    >
+      {headerBar}
+      {html == null ? (
         <pre
           data-chat-code=""
           style={chatCodeBlockTypographyStyle}
           className={cn(
             'overflow-x-auto p-3 font-mono text-[calc(11rem/14)] leading-relaxed',
-            embedded
-              ? 'bg-background/50 dark:bg-background/25'
-              : 'my-2 rounded-md border bg-muted/50'
+            embedded ? 'bg-background/50 dark:bg-background/25' : 'bg-muted/50'
           )}
         >
           <code>{code}</code>
         </pre>
-        {copy}
-      </div>
-    );
-  }
-  return (
-    <div data-enso="code-block" className="group/code relative">
-      <div
-        data-chat-code=""
-        style={chatCodeBlockTypographyStyle}
-        className={cn(
-          'overflow-x-auto text-[calc(11rem/14)] leading-relaxed [&_pre]:m-0 [&_pre]:overflow-x-auto [&_pre]:p-3 [&_pre]:font-mono',
-          embedded
-            ? 'bg-background/50 dark:bg-background/25 [&_pre]:!bg-transparent'
-            : 'my-2 rounded-md border'
-        )}
-        // biome-ignore lint/security/noDangerouslySetInnerHtml: shiki 输出的受控 HTML（本地生成，无用户注入）
-        dangerouslySetInnerHTML={{ __html: html }}
-      />
-      {copy}
+      ) : (
+        <div
+          data-chat-code=""
+          style={chatCodeBlockTypographyStyle}
+          className={cn(
+            'overflow-x-auto text-[calc(11rem/14)] leading-relaxed [&_pre]:m-0 [&_pre]:overflow-x-auto [&_pre]:p-3 [&_pre]:font-mono',
+            embedded && 'bg-background/50 dark:bg-background/25 [&_pre]:!bg-transparent'
+          )}
+          // biome-ignore lint/security/noDangerouslySetInnerHtml: shiki 输出的受控 HTML（本地生成，无用户注入）
+          dangerouslySetInnerHTML={{ __html: html }}
+        />
+      )}
+      {floatingCopy}
     </div>
   );
 }

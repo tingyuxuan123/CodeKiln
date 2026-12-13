@@ -17,12 +17,13 @@ function declarations(file: string, selector: string): Record<string, string> {
 describe('light palette accent overrides', () => {
   it.each([
     ['fox', '#f2581b'],
-    ['ocean', 'rgb(64 138 191)'],
-    ['indigo', 'rgb(79 70 229)'],
-    ['violet', 'rgb(124 78 214)'],
-    ['teal', 'rgb(13 138 136)'],
-    ['amber', 'rgb(180 116 12)'],
-    ['graphite', 'rgb(60 66 80)'],
+    ['ocean', 'rgb(28 109 216)'],
+    ['indigo', 'rgb(78 88 214)'],
+    ['violet', 'rgb(140 68 184)'],
+    ['rose', 'rgb(196 48 96)'],
+    ['teal', 'rgb(22 126 102)'],
+    ['amber', 'rgb(176 90 16)'],
+    ['graphite', 'rgb(56 62 72)'],
   ])('%s explicitly outranks a light-palette default without affecting dark', (accent, color) => {
     expect(
       declarations('./shared.css', `html:not(.dark)[data-accent='${accent}']`)['--brand']

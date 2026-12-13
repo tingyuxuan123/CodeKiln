@@ -25,7 +25,7 @@ export function GitLineDelta({
   return (
     <span
       className={cn(
-        'inline-flex shrink-0 gap-1 font-mono text-[calc(12rem/14)] tabular-nums',
+        'inline-flex shrink-0 gap-1 font-mono text-[calc(11.5rem/14)] tabular-nums',
         className
       )}
       title={t('Counted text changes: +{{added}} −{{deleted}}', { ...counts })}
@@ -65,8 +65,8 @@ export function GitFileRow({
     <div
       data-git-file={file.path}
       className={cn(
-        'group flex min-w-0 items-center rounded-md pr-1',
-        selected ? 'bg-selection text-selection-foreground' : 'hover:bg-muted/50'
+        'group flex min-w-0 items-center rounded-[6px] pr-2 transition-colors',
+        selected ? 'bg-selection text-selection-foreground' : 'hover:bg-accent/55'
       )}
     >
       {onCheckedChange && (
@@ -80,22 +80,32 @@ export function GitFileRow({
       )}
       <button
         type="button"
-        className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-left text-[calc(13rem/14)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+        className="flex min-h-[28px] min-w-0 flex-1 items-center gap-2 rounded-[6px] px-1.5 py-[4px] text-left text-[calc(13rem/14)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
         title={file.path}
         aria-pressed={selected}
         onClick={onSelect}
       >
         {/* 类型图标用 Material Icon Theme 自带的配色；状态由后面的字母与颜色表达。 */}
-        <FileTypeIcon name={file.path} className="size-3.5" />
-        <span className={cn('truncate', !showDirectory && 'flex-1')}>{name}</span>
-        {showDirectory && (
-          <span className="min-w-0 flex-1 truncate text-[calc(12rem/14)] text-muted-foreground">
+        <FileTypeIcon name={file.path} className="size-3.5 shrink-0" />
+        <span
+          className={cn(
+            'truncate font-medium text-foreground/95',
+            showDirectory && directory ? 'max-w-[68%] shrink-0' : 'min-w-0 flex-1'
+          )}
+        >
+          {name}
+        </span>
+        {showDirectory && directory && (
+          <span className="min-w-0 flex-1 truncate text-[calc(11.5rem/14)] text-muted-foreground/75">
             {directory}
           </span>
         )}
         {/* `sr-only` 绝对定位；锚在徽标内，避免越过列表撑高 Dock 的滚动区。 */}
         <span
-          className={cn('relative shrink-0 font-mono text-[calc(12rem/14)]', status.color)}
+          className={cn(
+            'relative w-[14px] shrink-0 text-center font-mono text-[calc(11.5rem/14)] font-semibold',
+            status.color
+          )}
           title={t(file.status === 'untracked' ? 'New file (not tracked by Git)' : file.status)}
         >
           <span aria-hidden="true">{status.label}</span>

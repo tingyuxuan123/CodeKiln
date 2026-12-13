@@ -625,22 +625,67 @@ function ThemeCombobox({
   );
 }
 
-/** 色块取各预设在亮色模式下的主色，与 shared.css 的 --brand 保持一致 */
-const ACCENT_SWATCHES: Record<AccentColor, string> = {
-  fox: '#f2581b',
-  ocean: 'hsl(205 50% 50%)',
-  violet: 'oklch(0.54 0.2 280)',
-  indigo: 'oklch(0.53 0.19 265)',
-  teal: 'oklch(0.56 0.1 185)',
-  amber: 'oklch(0.64 0.16 55)',
-  graphite: 'oklch(0.27 0.01 285)',
+/** 亮/暗双态色块与前景对比色，与 shared.css 中的 --brand / --brand-foreground 保持一致 */
+const ACCENT_SWATCHES: Record<
+  AccentColor,
+  { light: string; dark: string; lightFg: string; darkFg: string }
+> = {
+  fox: {
+    light: '#f2581b',
+    dark: '#f2581b',
+    lightFg: '#ffffff',
+    darkFg: '#ffffff',
+  },
+  ocean: {
+    light: 'rgb(28 109 216)',
+    dark: 'rgb(96 165 250)',
+    lightFg: '#ffffff',
+    darkFg: 'rgb(12 18 24)',
+  },
+  indigo: {
+    light: 'rgb(78 88 214)',
+    dark: 'rgb(144 152 248)',
+    lightFg: '#ffffff',
+    darkFg: 'rgb(12 18 24)',
+  },
+  violet: {
+    light: 'rgb(140 68 184)',
+    dark: 'rgb(192 138 236)',
+    lightFg: '#ffffff',
+    darkFg: 'rgb(12 18 24)',
+  },
+  rose: {
+    light: 'rgb(196 48 96)',
+    dark: 'rgb(244 122 158)',
+    lightFg: '#ffffff',
+    darkFg: 'rgb(12 18 24)',
+  },
+  teal: {
+    light: 'rgb(22 126 102)',
+    dark: 'rgb(74 198 164)',
+    lightFg: '#ffffff',
+    darkFg: 'rgb(12 18 24)',
+  },
+  amber: {
+    light: 'rgb(176 90 16)',
+    dark: 'rgb(240 180 76)',
+    lightFg: '#ffffff',
+    darkFg: 'rgb(12 18 24)',
+  },
+  graphite: {
+    light: 'rgb(56 62 72)',
+    dark: 'rgb(188 194 206)',
+    lightFg: '#ffffff',
+    darkFg: 'rgb(12 18 24)',
+  },
 };
 
 const ACCENT_LABELS = {
   fox: 'Fox',
   ocean: 'Ocean',
-  violet: 'Violet',
   indigo: 'Indigo',
+  violet: 'Violet',
+  rose: 'Rose',
   teal: 'Teal',
   amber: 'Amber',
   graphite: 'Graphite',
@@ -693,11 +738,16 @@ export function AppearanceSettings({
     { value: 'system', icon: Monitor, label: t('Follow system') },
   ];
 
-  const accentOptions = ACCENT_COLORS.map((value) => ({
-    value,
-    label: t(ACCENT_LABELS[value]),
-    swatch: ACCENT_SWATCHES[value],
-  }));
+  const accentOptions = ACCENT_COLORS.map((value) => {
+    const entry = ACCENT_SWATCHES[value];
+    const isDark = colorScheme === 'dark';
+    return {
+      value,
+      label: t(ACCENT_LABELS[value]),
+      swatch: isDark ? entry.dark : entry.light,
+      swatchFg: isDark ? entry.darkFg : entry.lightFg,
+    };
+  });
 
   const [localFontSize, setLocalFontSize] = React.useState(globalFontSize);
   const [localFontFamily, setLocalFontFamily] = React.useState(globalFontFamily);
@@ -851,34 +901,36 @@ export function AppearanceSettings({
                   aria-label={t('Accent color')}
                   className="flex flex-wrap items-center justify-end gap-[calc(9rem/14)] px-1 py-1"
                 >
-                  {accentOptions.map((option) => (
-                    <button
-                      type="button"
-                      key={option.value}
-                      aria-label={option.label}
-                      title={option.label}
-                      data-accent-option={option.value}
-                      aria-pressed={accentColor === option.value}
-                      onClick={() => setAccentColor(option.value)}
-                      className="grid size-[calc(29rem/14)] shrink-0 place-items-center rounded-full outline-none transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
-                    >
-                      <span
-                        style={{ backgroundColor: option.swatch }}
+                  {accentOptions.map((option) => {
+                    const selected = accentColor === option.value;
+                    return (
+                      <button
+                        type="button"
+                        key={option.value}
+                        aria-label={option.label}
+                        title={option.label}
+                        data-accent-option={option.value}
+                        aria-pressed={selected}
+                        onClick={() => setAccentColor(option.value)}
                         className={cn(
-                          'grid size-[calc(23rem/14)] place-items-center rounded-full',
-                          accentColor === option.value &&
-                            'ring-2 ring-foreground/70 ring-offset-2 ring-offset-background'
+                          'inline-flex h-[calc(28rem/14)] shrink-0 items-center gap-[6px] rounded-full border px-[10px] text-[calc(12rem/14)] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring',
+                          selected
+                            ? 'border-foreground/30 bg-accent font-medium text-foreground shadow-2xs'
+                            : 'border-border/80 bg-card text-muted-foreground hover:border-foreground/20 hover:text-foreground'
                         )}
                       >
-                        {accentColor === option.value && (
-                          <Check
-                            className="size-[calc(14rem/14)] text-brand-foreground"
-                            strokeWidth={2.5}
-                          />
-                        )}
-                      </span>
-                    </button>
-                  ))}
+                        <span
+                          style={{ backgroundColor: option.swatch, color: option.swatchFg }}
+                          className="grid size-[calc(15rem/14)] shrink-0 place-items-center rounded-full"
+                        >
+                          {selected && (
+                            <Check className="size-[calc(10rem/14)]" strokeWidth={2.75} />
+                          )}
+                        </span>
+                        <span>{option.label}</span>
+                      </button>
+                    );
+                  })}
                 </div>
               }
             />

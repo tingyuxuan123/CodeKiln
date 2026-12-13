@@ -49,50 +49,57 @@
   html:not(.dark)[data-accent='fox'] {
     --brand: #f2581b;
   }
-  html:not(.dark)[data-accent='ocean'] {
-    --brand: rgb(64 138 191);
-  }
-  html:not(.dark)[data-accent='violet'] {
-    --brand: rgb(124 78 214);
-  }
-  html.dark[data-accent='violet'] {
-    --brand: rgb(167 139 250);
-    --brand-foreground: rgb(12 18 24);
-  }
   html.dark[data-accent='fox'] {
     --brand: #f2581b;
     --brand-foreground: #ffffff;
   }
+  html:not(.dark)[data-accent='ocean'] {
+    --brand: rgb(28 109 216);
+  }
   html.dark[data-accent='ocean'] {
-    --brand: rgb(91 154 255);
+    --brand: rgb(96 165 250);
     --brand-foreground: rgb(12 18 24);
   }
   html:not(.dark)[data-accent='indigo'] {
-    --brand: rgb(79 70 229);
+    --brand: rgb(78 88 214);
   }
   html.dark[data-accent='indigo'] {
-    --brand: rgb(129 132 248);
+    --brand: rgb(144 152 248);
+    --brand-foreground: rgb(12 18 24);
+  }
+  html:not(.dark)[data-accent='violet'] {
+    --brand: rgb(140 68 184);
+  }
+  html.dark[data-accent='violet'] {
+    --brand: rgb(192 138 236);
+    --brand-foreground: rgb(12 18 24);
+  }
+  html:not(.dark)[data-accent='rose'] {
+    --brand: rgb(196 48 96);
+  }
+  html.dark[data-accent='rose'] {
+    --brand: rgb(244 122 158);
     --brand-foreground: rgb(12 18 24);
   }
   html:not(.dark)[data-accent='teal'] {
-    --brand: rgb(13 138 136);
+    --brand: rgb(22 126 102);
   }
   html.dark[data-accent='teal'] {
-    --brand: rgb(69 190 186);
+    --brand: rgb(74 198 164);
     --brand-foreground: rgb(12 18 24);
   }
   html:not(.dark)[data-accent='amber'] {
-    --brand: rgb(180 116 12);
+    --brand: rgb(176 90 16);
   }
   html.dark[data-accent='amber'] {
-    --brand: rgb(230 178 84);
+    --brand: rgb(240 180 76);
     --brand-foreground: rgb(12 18 24);
   }
   html:not(.dark)[data-accent='graphite'] {
-    --brand: rgb(60 66 80);
+    --brand: rgb(56 62 72);
   }
   html.dark[data-accent='graphite'] {
-    --brand: rgb(190 196 210);
+    --brand: rgb(188 194 206);
     --brand-foreground: rgb(12 18 24);
   }
 }

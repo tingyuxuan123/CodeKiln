@@ -1,6 +1,13 @@
 import { formatCost, formatShare, formatTokens } from '@shared/usage/format';
 import type { UsageLogFilter, UsageLogItem, UsageLogsResult } from '@shared/usage/types';
 import * as React from 'react';
+import {
+  Select,
+  SelectItem,
+  SelectPopup,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import { useI18n } from '@/i18n';
 import { cn } from '@/lib/utils';
 import { formatEffortLabel } from './UsageFilterBar';
@@ -281,18 +288,33 @@ export function RequestLogsTable({
               </button>
             </div>
 
-            <select
-              aria-label={t('Rows per page')}
-              value={logs.pageSize}
-              onChange={(e) => onPageSizeChange(Number(e.target.value))}
-              className="h-[26px] rounded-[6px] border border-border bg-card px-[8px] text-[calc(12rem/14)] text-foreground outline-none"
+            <Select
+              items={{
+                '10': `10 / ${t('page')}`,
+                '20': `20 / ${t('page')}`,
+                '50': `50 / ${t('page')}`,
+                '100': `100 / ${t('page')}`,
+              }}
+              value={String(logs.pageSize)}
+              onValueChange={(next) => {
+                if (next != null) onPageSizeChange(Number(next));
+              }}
             >
-              {[10, 20, 50, 100].map((sz) => (
-                <option key={sz} value={sz}>
-                  {sz} / {t('page')}
-                </option>
-              ))}
-            </select>
+              <SelectTrigger
+                size="sm"
+                aria-label={t('Rows per page')}
+                className="w-auto min-w-0 bg-card"
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectPopup>
+                {[10, 20, 50, 100].map((sz) => (
+                  <SelectItem key={sz} value={String(sz)}>
+                    {sz} / {t('page')}
+                  </SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
 
             {logs.totalPages > 7 && (
               <label className="inline-flex items-center gap-[5px]">

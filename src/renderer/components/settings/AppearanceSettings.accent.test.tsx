@@ -59,7 +59,16 @@ describe('Kiln appearance settings', () => {
         ['light', 'dark', 'system'].map((value) => String(value === mode))
       );
       expect(doc.querySelector('[data-theme-card]')).toBeNull();
-      for (const label of ['Fox', 'Ocean', 'Indigo', 'Violet', 'Teal', 'Amber', 'Graphite']) {
+      for (const label of [
+        'Fox',
+        'Ocean',
+        'Indigo',
+        'Violet',
+        'Rose',
+        'Teal',
+        'Amber',
+        'Graphite',
+      ]) {
         expect(
           doc.querySelector(`button[aria-label="${label}"]`)?.hasAttribute('disabled'),
           label

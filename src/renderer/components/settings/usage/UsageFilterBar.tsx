@@ -4,7 +4,14 @@ import {
   type UsageFilters,
   type UsageRange,
 } from '@shared/usage/types';
-import { ChevronDown, RefreshCw } from 'lucide-react';
+import { RefreshCw } from 'lucide-react';
+import {
+  Select,
+  SelectItem,
+  SelectPopup,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import { useI18n } from '@/i18n';
 import { cn } from '@/lib/utils';
 
@@ -48,38 +55,43 @@ function FilterPill({ label, value, options, allLabel, onChange }: FilterPillPro
     value && !options.some((o) => o.value === value)
       ? [{ value, label: value }, ...options]
       : options;
+  const items: Record<string, string> = { __all__: allLabel };
+  for (const opt of list) {
+    items[opt.value] = opt.label;
+  }
 
   return (
-    <label
-      className={cn(
-        'relative inline-flex h-[calc(28rem/14)] items-center gap-[4px] rounded-full border pl-[10px] pr-[20px] text-[calc(11.5rem/14)] transition-colors',
-        active
-          ? 'border-[var(--usage-accent)] bg-[var(--usage-accent-soft)] text-[var(--usage-accent-fg)]'
-          : 'border-border/80 bg-card text-muted-foreground hover:border-foreground/20'
-      )}
+    <Select
+      items={items}
+      value={value || '__all__'}
+      onValueChange={(next) => onChange(!next || next === '__all__' ? '' : String(next))}
     >
-      <span className="shrink-0">{label}</span>
-      <select
+      <SelectTrigger
+        size="pill"
         aria-label={label}
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
         className={cn(
-          'max-w-[116px] cursor-pointer appearance-none bg-transparent pr-[2px] font-medium outline-none',
-          active ? 'text-[var(--usage-accent-fg)]' : 'text-foreground'
+          active
+            ? 'border-[var(--usage-accent)] bg-[var(--usage-accent-soft)] text-[var(--usage-accent-fg)] hover:border-[var(--usage-accent)]'
+            : 'text-muted-foreground'
         )}
       >
-        <option value="">{allLabel}</option>
+        <span className="shrink-0">{label}</span>
+        <SelectValue
+          className={cn(
+            'max-w-[116px] font-medium',
+            active ? 'text-[var(--usage-accent-fg)]' : 'text-foreground'
+          )}
+        />
+      </SelectTrigger>
+      <SelectPopup>
+        <SelectItem value="__all__">{allLabel}</SelectItem>
         {list.map((opt) => (
-          <option key={opt.value} value={opt.value}>
+          <SelectItem key={opt.value} value={opt.value}>
             {opt.label}
-          </option>
+          </SelectItem>
         ))}
-      </select>
-      <ChevronDown
-        aria-hidden
-        className="pointer-events-none absolute right-[7px] size-[11px] opacity-65"
-      />
-    </label>
+      </SelectPopup>
+    </Select>
   );
 }
 

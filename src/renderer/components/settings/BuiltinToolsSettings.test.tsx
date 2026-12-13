@@ -148,3 +148,9 @@ it('独立页面使用原工具 ID，电脑默认关闭，图片服务加载时�
     ['image_generation', false],
   ]);
 });
+
+it('内置工具卡片对无 data-settings-row 的行与按钮统一提供左右内边距', () => {
+  const html = renderToStaticMarkup(<BuiltinToolsSettings />);
+  expect(html).toContain('rounded-[12px]');
+  expect(html).toContain('[&amp;&gt;*]:px-[16px]');
+});

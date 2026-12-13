@@ -3,10 +3,6 @@ import type { TFunction } from '@/i18n';
 
 export function workspaceBranchFeedback(code: WorkspaceBranchErrorCode, t: TFunction): string {
   switch (code) {
-    case 'running':
-      return t(
-        'Stop running conversations and coworkers in this workspace before switching branches.'
-      );
     case 'dirty':
       return t('Commit or stash uncommitted changes before switching branches.');
     case 'busy':

@@ -1,9 +1,10 @@
 import type * as React from 'react';
 import { cn } from '@/lib/utils';
 
-export const SETTINGS_CARD_CLASS = 'divide-y divide-border/55';
+export const SETTINGS_CARD_CLASS =
+  'overflow-hidden rounded-[12px] border border-border/80 bg-card divide-y divide-line [&>*]:px-[16px]';
 
-export const SETTINGS_PANEL_CARD_CLASS = 'rounded-[10px] border border-border/70 bg-card';
+export const SETTINGS_PANEL_CARD_CLASS = 'rounded-[12px] border border-border/80 bg-card';
 
 /** 可选卡片（布局 / 主题 / 主题模式）的统一外观 */
 export const SETTINGS_SELECTABLE_CARD_CLASS =

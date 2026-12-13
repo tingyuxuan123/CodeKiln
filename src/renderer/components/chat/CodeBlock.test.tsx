@@ -35,4 +35,20 @@ describe('代码块排版', () => {
     expect(container.querySelector('[data-chat-code]')?.getAttribute('style')).toBe(streamingStyle);
     expect(container.querySelector('button')).not.toBeNull();
   });
+
+  it('非内嵌代码块显示语言顶栏，内嵌模式保持无顶栏仅悬浮复制', async () => {
+    await act(async () => root.render(<CodeBlock code="const x = 1" language="typescript" />));
+    const block = container.querySelector('[data-enso="code-block"]');
+    expect(block?.className).toContain('rounded-[8px]');
+    expect(block?.textContent).toContain('typescript');
+    expect(container.querySelector('button')).not.toBeNull();
+
+    await act(async () =>
+      root.render(<CodeBlock code="const x = 1" language="typescript" embedded />)
+    );
+    const embeddedBlock = container.querySelector('[data-enso="code-block"]');
+    expect(embeddedBlock?.className).not.toContain('rounded-[8px]');
+    expect(embeddedBlock?.textContent).not.toContain('typescript');
+    expect(container.querySelector('button')).not.toBeNull();
+  });
 });

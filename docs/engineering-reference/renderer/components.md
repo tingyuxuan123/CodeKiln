@@ -66,31 +66,41 @@
 
 `Input` / `SelectTrigger` 自带 `w-full`，其余自写的 div 都要加。
 
-## 列表行的统一形状
+## 列表行与空态的统一形状
 
-设置页的列表项（provider / skill / MCP / instruction）用同一套结构，
-新增列表照抄这个形状：
+设置页的列表项（provider / skill / MCP / instruction / shortcut）统一放进 `rounded-[12px] border border-border/80 bg-card` 容器中，内部使用 `divide-y divide-line`，行结构照抄以下形状：
 
 ```tsx
-<div className="group flex items-center justify-between gap-3 rounded-md px-3 py-2 transition-colors hover:bg-accent/50">
+<div className="group flex items-center justify-between gap-3 px-[14px] py-[10px] transition-colors hover:bg-accent/50">
   <div className="flex min-w-0 items-center gap-2">
-    <span className={cn('shrink-0 font-medium text-sm', !enabled && 'text-muted-foreground line-through')}>{name}</span>
+    <span className={cn('shrink-0 font-medium text-[calc(13rem/14)]', !enabled && 'text-muted-foreground line-through')}>{name}</span>
     <Badge variant="outline" className="shrink-0 text-[11px]">{kind}</Badge>
-    <span className="min-w-0 truncate text-muted-foreground text-xs">{detail}</span>
+    <span className="min-w-0 truncate text-muted-foreground text-[calc(12rem/14)]">{detail}</span>
   </div>
   <div className="flex shrink-0 items-center gap-1">
     <Switch checked={enabled} onCheckedChange={...} />
-    {/* 操作按钮：平时隐藏，悬停显现 */}
-    <Button variant="ghost" size="icon"
-      className="h-7 w-7 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100">
+    {/* 操作按钮：平时隐藏，悬停或键盘聚焦显现 */}
+    <Button variant="ghost" size="icon-sm"
+      className="text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
       <Pencil className="h-3.5 w-3.5" />
     </Button>
   </div>
 </div>
 ```
 
-要点：容器 `group` + 按钮 `opacity-0 group-hover:opacity-100`；
-可伸缩文本 `min-w-0 truncate`，固定元素 `shrink-0`；禁用态用删除线加灰字。
+要点：容器 `overflow-hidden rounded-[12px] border border-border/80 bg-card` + 行 `group` + 按钮 `opacity-0 group-hover:opacity-100 group-focus-within:opacity-100`；可伸缩文本 `min-w-0 truncate`，固定元素 `shrink-0`；禁用态用删除线加灰字。
+
+列表为空时使用 `rounded-[12px]` 虚线框空态，不要只留一片空白：
+
+```tsx
+<div className="rounded-[12px] border border-dashed border-border/80 bg-card px-4 py-10 text-center">
+  <Icon className="mx-auto h-5 w-5 text-muted-foreground" />
+  <p className="mt-3 font-medium text-[calc(13rem/14)]">{t('No skills yet')}</p>
+  <p className="mt-1 text-muted-foreground text-[calc(12rem/14)]">{t('...引导下一步操作')}</p>
+</div>
+```
+
+紧凑筛选栏与分页器需要胶囊下拉时，使用 `SelectTrigger size="pill"`（`h-[28px] rounded-full`），禁止直接写原生 `<select>`。
 
 ## 文件和目录图标用 Material Icon Theme
 
@@ -126,18 +136,6 @@
 对**筛选结果**生效的全开/全关、以及「已启用 N/M」计数。
 参照 `ProviderEditDialog.tsx` 的模型列表 —— 批量按钮只作用于 `visibleModels`，
 这样「搜 gpt-4 → 全部启用」才有意义。
-
-## 空态
-
-列表为空时用虚线框空态，不要只留一片空白：
-
-```tsx
-<div className="rounded-md border border-dashed px-3 py-8 text-center">
-  <Icon className="mx-auto h-5 w-5 text-muted-foreground" />
-  <p className="mt-3 font-medium text-sm">{t('No skills yet')}</p>
-  <p className="mt-1 text-muted-foreground text-xs">{t('...引导下一步操作')}</p>
-</div>
-```
 
 ## 代码 diff 高亮走 worker 池
 

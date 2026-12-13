@@ -18,6 +18,7 @@ import {
   Minus,
   Plus,
   RefreshCw,
+  Search,
   Sparkles,
   Undo2,
   X,
@@ -609,18 +610,18 @@ export function GitChangesView({
 
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-col">
-      <div className="flex shrink-0 flex-col gap-1 px-2 pb-1 pt-2 text-[calc(13rem/14)]">
+      <div className="flex shrink-0 flex-col gap-1.5 border-b border-line px-2.5 pb-2 pt-2 text-[calc(13rem/14)]">
         <div className="flex min-w-0 items-center gap-1 text-muted-foreground">
           <Menu>
             <MenuTrigger
-              className="mr-auto flex min-w-0 items-center gap-2 rounded px-1 py-0.5 text-foreground hover:bg-accent"
+              className="mr-auto flex min-w-0 items-center gap-2 rounded-[6px] px-1.5 py-1 font-medium text-foreground transition-colors hover:bg-accent"
               title={repository}
             >
-              <span className="inline-grid size-5 shrink-0 place-items-center rounded-sm bg-info/20 font-mono text-[calc(10rem/14)] font-semibold text-info">
+              <span className="inline-grid size-5 shrink-0 place-items-center rounded-[5px] border border-border/70 bg-muted font-mono text-[calc(10rem/14)] font-semibold text-foreground/85">
                 {repository.slice(0, 2).toUpperCase()}
               </span>
               <span className="truncate">{repository}</span>
-              <ChevronDown className="size-3 shrink-0" />
+              <ChevronDown className="size-3 shrink-0 text-muted-foreground" />
             </MenuTrigger>
             <MenuPopup align="start">
               <MenuItem disabled>
@@ -755,7 +756,7 @@ export function GitChangesView({
             <Button
               variant="ghost"
               size="xs"
-              className="shrink-0 tabular-nums text-muted-foreground"
+              className="h-[26px] shrink-0 gap-1 rounded-[6px] px-2 font-mono text-[calc(11.5rem/14)] tabular-nums text-muted-foreground"
               title={syncLabel}
               aria-label={t('Sync')}
               disabled={blocked}
@@ -887,8 +888,11 @@ export function GitChangesView({
           }
           navigation={
             <>
-              <div className="shrink-0 px-2 pb-1.5">
-                <InputGroup className="[&_input]:text-[calc(13rem/14)]">
+              <div className="shrink-0 px-2.5 pb-2">
+                <InputGroup className="rounded-[8px] border-border/80 bg-card [&_input]:text-[calc(12.5rem/14)]">
+                  <InputGroupAddon align="inline-start">
+                    <Search className="size-3.5 text-muted-foreground" aria-hidden="true" />
+                  </InputGroupAddon>
                   <InputGroupInput
                     ref={filterInput}
                     size="sm"
@@ -917,11 +921,11 @@ export function GitChangesView({
                   )}
                 </InputGroup>
               </div>
-              <div className="min-h-0 flex-1 overflow-y-auto px-1 pb-1">
+              <div className="min-h-0 flex-1 overflow-y-auto px-1.5 pb-1.5">
                 {visibleGroups.map((group) =>
                   group.visibleFiles.length === 0 ? null : (
                     <section key={group.id} data-git-group={group.id} className="mb-2 last:mb-0">
-                      <div className="flex min-w-0 items-center gap-1.5 px-2 py-1 text-[calc(12rem/14)] font-medium text-muted-foreground">
+                      <div className="sticky top-0 z-10 flex min-w-0 items-center gap-1.5 rounded-[6px] bg-background/95 px-2 py-1 text-[calc(12rem/14)] font-medium text-muted-foreground backdrop-blur-xs">
                         <button
                           type="button"
                           aria-label={group.title}
@@ -952,9 +956,11 @@ export function GitChangesView({
                             aria-hidden="true"
                           />
                         ) : null}
-                        <span className="min-w-0 flex-1 truncate">
-                          {group.title}{' '}
-                          <span className="ml-1 font-normal">{group.visibleFiles.length}</span>
+                        <span className="flex min-w-0 flex-1 items-center gap-1.5 truncate">
+                          <span className="truncate">{group.title}</span>
+                          <span className="rounded-full bg-muted px-[6px] py-[1px] font-mono text-[calc(11rem/14)] font-normal tabular-nums text-muted-foreground">
+                            {group.visibleFiles.length}
+                          </span>
                         </span>
                         <GitLineDelta counts={group.totals} />
                       </div>
@@ -1056,7 +1062,7 @@ export function GitChangesView({
                   </p>
                 )}
               </div>
-              <div className="flex min-w-0 shrink-0 flex-col gap-1.5 border-t p-2">
+              <div className="flex min-w-0 shrink-0 flex-col gap-2 border-t border-line bg-muted/20 px-2.5 pb-2.5 pt-2">
                 {(generationNeedsRestart || (!amend && pushNeedsRestart)) && (
                   <p role="status" className="text-[calc(12rem/14)] text-muted-foreground">
                     {t(GIT_RESTART_HINT)}
@@ -1067,9 +1073,9 @@ export function GitChangesView({
                     {t('Resolve Git conflicts before committing.')}
                   </p>
                 )}
-                <div className="flex flex-wrap items-center justify-between gap-1">
+                <div className="flex flex-wrap items-center gap-1.5">
                   <label
-                    className="flex w-fit items-center gap-1.5 text-[calc(13rem/14)] text-muted-foreground has-data-checked:text-foreground has-data-disabled:opacity-60"
+                    className="flex w-fit items-center gap-1.5 text-[calc(12.5rem/14)] text-muted-foreground has-data-checked:text-foreground has-data-disabled:opacity-60"
                     title={!status.head ? t('No commits yet') : undefined}
                   >
                     <Checkbox
@@ -1093,28 +1099,52 @@ export function GitChangesView({
                     />
                     {t('Amend last commit')}
                   </label>
-                  {!amend && !!status.staged.length && !status.operation && (
+                  <div className="ml-auto flex items-center gap-1">
+                    {!amend && !!status.staged.length && !status.operation && (
+                      <Button
+                        variant="ghost"
+                        size="xs"
+                        disabled={
+                          blocked ||
+                          !message.trim() ||
+                          !status.indexSnapshot ||
+                          !!conflictFiles.length
+                        }
+                        onClick={() => {
+                          if (status.indexSnapshot)
+                            ask(
+                              { kind: 'commitIndex', snapshot: status.indexSnapshot, message },
+                              'Commit staged only',
+                              `${message} · ${status.staged.map((f) => f.path).join(', ')}`
+                            );
+                        }}
+                      >
+                        {t('Commit staged only')} · {status.staged.length}
+                      </Button>
+                    )}
                     <Button
+                      size="icon-xs"
                       variant="ghost"
-                      size="xs"
-                      disabled={
-                        blocked ||
-                        !message.trim() ||
-                        !status.indexSnapshot ||
-                        !!conflictFiles.length
+                      className="text-muted-foreground hover:text-foreground"
+                      title={t(
+                        generating
+                          ? 'Generating commit message…'
+                          : 'Generate commit message with AI'
+                      )}
+                      aria-label={t('Generate commit message')}
+                      aria-busy={generating}
+                      disabled={!canGenerateMessage || generating}
+                      onClick={() =>
+                        setCommitAction({ kind: 'generate', snapshot: actionSnapshot })
                       }
-                      onClick={() => {
-                        if (status.indexSnapshot)
-                          ask(
-                            { kind: 'commitIndex', snapshot: status.indexSnapshot, message },
-                            'Commit staged only',
-                            `${message} · ${status.staged.map((f) => f.path).join(', ')}`
-                          );
-                      }}
                     >
-                      {t('Commit staged only')} · {status.staged.length}
+                      {generating ? (
+                        <Loader2 className="size-3.5 motion-safe:animate-spin" aria-hidden />
+                      ) : (
+                        <Sparkles className="size-3.5" aria-hidden />
+                      )}
                     </Button>
-                  )}
+                  </div>
                 </div>
                 {!!status.staged.length &&
                   status.staged.some(
@@ -1135,7 +1165,7 @@ export function GitChangesView({
                   value={commitMessage}
                   aria-label={t('Commit message')}
                   placeholder={t('Enter commit message…')}
-                  className="w-full text-[calc(13rem/14)] [&_textarea]:max-h-[calc(6lh+0.5rem)] [&_textarea]:min-h-[calc(3lh+0.5rem)] [&_textarea]:resize-none [&_textarea]:overflow-auto"
+                  className="w-full rounded-[8px] border-border/80 bg-card text-[calc(13rem/14)] [&_textarea]:max-h-[calc(6lh+0.5rem)] [&_textarea]:min-h-[calc(3lh+0.5rem)] [&_textarea]:resize-none [&_textarea]:overflow-auto"
                   disabled={busy !== null}
                   onChange={(event) => {
                     const input = event.target.value;
@@ -1153,24 +1183,27 @@ export function GitChangesView({
                     }
                   }}
                 />
-                <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                <div className="flex min-w-0 items-center gap-1.5">
                   <Button
                     size="sm"
                     variant={amend ? 'outline' : 'default'}
-                    className="flex-1 px-2 tabular-nums"
+                    className="min-w-0 flex-1 px-2.5 tabular-nums"
                     title={t('{{count}} selected files', { count })}
                     aria-label={commitLabel}
                     disabled={!canCommit}
                     onClick={requestCommit}
                   >
-                    {commitButtonText}
+                    <span className="truncate">{commitButtonText}</span>
                   </Button>
                   {!amend && (
-                    <span title={t(pushUnavailable ?? 'Commit and push…')} className="inline-flex">
+                    <span
+                      title={t(pushUnavailable ?? 'Commit and push…')}
+                      className="inline-flex shrink-0"
+                    >
                       <Button
                         size="sm"
-                        variant="secondary"
-                        className="px-2"
+                        variant="outline"
+                        className="px-2.5"
                         aria-label={t('Commit and push…')}
                         disabled={!canPushCommit}
                         onClick={() => setCommitAction({ kind: 'push', snapshot: actionSnapshot })}
@@ -1179,24 +1212,6 @@ export function GitChangesView({
                       </Button>
                     </span>
                   )}
-                  <Button
-                    size="icon-sm"
-                    variant="ghost"
-                    className="ml-auto text-muted-foreground hover:text-foreground"
-                    title={t(
-                      generating ? 'Generating commit message…' : 'Generate commit message with AI'
-                    )}
-                    aria-label={t('Generate commit message')}
-                    aria-busy={generating}
-                    disabled={!canGenerateMessage || generating}
-                    onClick={() => setCommitAction({ kind: 'generate', snapshot: actionSnapshot })}
-                  >
-                    {generating ? (
-                      <Loader2 className="size-4 motion-safe:animate-spin" aria-hidden />
-                    ) : (
-                      <Sparkles className="size-4" aria-hidden />
-                    )}
-                  </Button>
                 </div>
               </div>
             </>

@@ -4,6 +4,7 @@ export const ACCENT_COLORS = [
   'ocean',
   'indigo',
   'violet',
+  'rose',
   'teal',
   'amber',
   'graphite',

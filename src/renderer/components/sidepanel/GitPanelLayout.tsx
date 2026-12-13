@@ -94,10 +94,10 @@ export function GitPanelLayout({
             expanded && hasSelection && 'max-h-[45%] basis-[45%] shrink-0'
           )}
         >
-          <div className="flex shrink-0 items-center">
+          <div className="flex shrink-0 items-center px-1 pt-1">
             <button
               type="button"
-              className="flex min-h-7 min-w-0 flex-1 items-center gap-1.5 px-2 py-1 text-left text-[calc(13rem/14)] font-medium text-muted-foreground hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+              className="flex min-h-[28px] min-w-0 flex-1 items-center gap-1.5 rounded-[6px] px-2 py-1 text-left text-[calc(12rem/14)] font-semibold text-muted-foreground transition-colors hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
               aria-expanded={expanded}
               aria-controls={id}
               disabled={!hasSelection}
@@ -112,7 +112,7 @@ export function GitPanelLayout({
               </span>
             </button>
             {expanded && actions && (
-              <div className="mr-1 flex shrink-0 items-center">{actions}</div>
+              <div className="mr-1.5 flex shrink-0 items-center gap-0.5">{actions}</div>
             )}
           </div>
           <div

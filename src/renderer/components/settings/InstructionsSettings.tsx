@@ -83,7 +83,7 @@ export function InstructionsSettings() {
           {instructions.map((instruction) => (
             <div
               key={instruction.id}
-              className="group flex items-center justify-between gap-[12px] rounded-[6px] px-[8px] py-[10px] transition-colors hover:bg-accent/50"
+              className="group flex items-center justify-between gap-[12px] py-[10px] transition-colors hover:bg-accent/50"
               data-settings-row={`instructions.${instruction.id}`}
             >
               <div className="min-w-0 flex-1">

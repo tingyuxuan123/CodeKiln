@@ -79,7 +79,6 @@ export type GitErrorCode =
   | 'invalid-request'
   | 'unavailable'
   | 'workspace-busy'
-  | 'workspace-running'
   | 'workspace-blocked'
   | 'invalid-path'
   | 'stale-file'

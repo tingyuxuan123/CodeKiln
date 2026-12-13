@@ -525,8 +525,7 @@ type PendingCounterKey = {
 }[keyof ManagedSession];
 
 /**
- * 挂起判定的探针登记表：新增带 pendingCount 的能力而不登记会编译失败，
- * 不再靠驱逐 / 工作区锁两处手工清单各自记得补。
+ * 挂起判定的探针登记表：新增带 pendingCount 的能力而不登记会编译失败。
  */
 const PENDING_COUNTERS: Record<PendingCounterKey, true> = {
   ensoApp: true,
@@ -544,6 +543,26 @@ export function hasPendingCalls(managed: ManagedSession): boolean {
     (key) => (managed[key]?.pendingCount ?? 0) > 0
   );
 }
+
+/** Replies and controls for the current turn must not wait behind a slow Git operation. */
+const LIVE_TURN_COMMANDS = new Set<AgentCommand['type']>([
+  'abort',
+  'abort-retry',
+  'withdraw-steer',
+  'task-stop',
+  'subagent-stop',
+  'tool-background',
+  'approval-respond',
+  'ask-respond',
+  'request-timeout',
+  'capability-result',
+  'agent-control-result',
+  'browser-result',
+  'design-result',
+  'image-generation-result',
+  'computer-result',
+  'device-tool-result',
+]);
 
 export interface SupervisorOptions {
   emit(event: AgentWorkerEvent): void;
@@ -1416,33 +1435,18 @@ export class SessionSupervisor {
       return;
     }
     if (command.type === 'lock-workspace' || command.type === 'unlock-workspace') {
+      // Git locks defer new wakeups, not work already running in this directory.
+      // A root still being created cannot yet receive the branch context on unlock.
       const ok =
         command.type === 'lock-workspace'
-          ? !this.bgTasks.hasRunningInWorkspace(command.conversationIds) &&
-            !command.conversationIds.some(
-              (id) => this.pendingCommands.has(id) || this.gate.hasPending(id)
+          ? !command.conversationIds.some(
+              (id) =>
+                !this.sessions.has(id) && (this.pendingCommands.has(id) || this.gate.hasPending(id))
             ) &&
             this.workspaceSwitch.lock(
               command.requestId,
               command.conversationIds,
-              (managed) =>
-                managed.status === 'running' ||
-                managed.session.isStreaming ||
-                managed.session.isRetrying ||
-                !!managed.roundPending ||
-                !!managed.pendingVerifications ||
-                managed.currentTurnId !== undefined ||
-                !!managed.compaction ||
-                !!managed.pendingCompact ||
-                this.pendingCommands.has(managed.identity.sessionId) ||
-                this.gate.hasPending(managed.identity.sessionId) ||
-                managed.gate.snapshot().length > 0 ||
-                managed.asks.snapshot().length > 0 ||
-                hasPendingCalls(managed) ||
-                this.codeSearch.pendingCount(managed.identity.sessionId) > 0 ||
-                this.bgTasks
-                  .snapshot(managed.identity.sessionId)
-                  .some((task) => task.status === 'running')
+              (managed) => managed.compaction === 'running'
             )
           : this.workspaceSwitch.unlock(command.requestId, command.conversationIds, command.branch);
       this.options.emit({
@@ -1702,7 +1706,11 @@ export class SessionSupervisor {
     // spawn 的设置快照已在首次接收时应用；工作区解锁重入时不能覆盖其后收到的设置。
     const deferredCommand =
       command.type === 'spawn-parent' ? { ...command, microcompactEnabled: undefined } : command;
-    if (this.workspaceSwitch.defer(scopeId, () => this.handleCommand(deferredCommand))) return;
+    if (
+      !LIVE_TURN_COMMANDS.has(command.type) &&
+      this.workspaceSwitch.defer(scopeId, () => this.handleCommand(deferredCommand))
+    )
+      return;
     const touched = this.sessions.get(identity.sessionId);
     if (touched) touched.lastActivityAt = Date.now();
     // 这两种控制不能等占着门的操作完成：插话可能在异步 input hook 等待期间被取走。

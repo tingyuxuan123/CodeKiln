@@ -185,6 +185,7 @@ function session(options: Record<string, unknown>) {
       return 'queued';
     }),
     abort: vi.fn(async () => undefined),
+    abortRetry: vi.fn(),
     waitForIdle: vi.fn(async () => undefined),
     dispose: vi.fn(),
     setThinkingLevel: vi.fn(),
@@ -259,6 +260,40 @@ describe('SessionSupervisor deterministic child lifecycle', () => {
     mocks.createAgentSession.mockImplementation(async (options: Record<string, unknown>) => ({
       session: session(options),
     }));
+  });
+
+  it('Git locks serialize workspace operations without stopping a streaming turn', async () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'enso-git-lock-'));
+    const events: AgentWorkerEvent[] = [];
+    const supervisor = new SessionSupervisor({
+      emit: (event) => events.push(event),
+      agentDir: root,
+      sessionDir: root,
+    });
+    try {
+      supervisor.handleCommand({ type: 'spawn-parent', identity: parent, cwd: root, model });
+      await waitFor(events, 'parent-ready');
+      const current = mocks.sessions[0] as ReturnType<typeof session>;
+      current.isStreaming = true;
+      current.emit({ type: 'agent_start' });
+      const scope = { requestId: 'git', conversationIds: [parent.sessionId] };
+      supervisor.handleCommand({ type: 'lock-workspace', ...scope });
+      expect(events.at(-1)).toMatchObject({ type: 'workspace-lock-result', ok: true });
+      supervisor.handleCommand({ type: 'lock-workspace', ...scope, requestId: 'second' });
+      expect(events.at(-1)).toMatchObject({ type: 'workspace-lock-result', ok: false });
+      expect(current.abort).not.toHaveBeenCalled();
+      expect(current.isStreaming).toBe(true);
+      supervisor.handleCommand({ type: 'abort-retry', identity: parent });
+      await settle();
+      expect(current.abortRetry).toHaveBeenCalledOnce();
+      supervisor.handleCommand({ type: 'abort', identity: parent });
+      expect(current.abort).toHaveBeenCalledOnce();
+      supervisor.handleCommand({ type: 'unlock-workspace', ...scope, branch: 'feature' });
+      expect(events.at(-1)).toMatchObject({ type: 'workspace-unlock-result', ok: true });
+    } finally {
+      await supervisor.shutdown();
+      await rm(root, { recursive: true, force: true });
+    }
   });
 
   it('plugin interception replies bypass prompt serialization, preserve generation and abort pending checks', async () => {

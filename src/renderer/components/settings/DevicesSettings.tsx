@@ -119,7 +119,7 @@ export function DevicesSettings() {
         }
         card
       >
-        <div className="space-y-[10px] py-[8px]">
+        <div className="space-y-[10px] py-[12px]">
           <div className="flex gap-2">
             <Input
               type="password"
@@ -376,7 +376,7 @@ function DeviceRow({
   const { t } = useI18n();
   const [name, setName] = React.useState<string | null>(null);
   return (
-    <div className="flex flex-wrap items-center gap-3 py-[10px]">
+    <div className="flex flex-wrap items-center gap-3 py-[12px]">
       <Smartphone className="h-5 w-5 shrink-0 text-muted-foreground" />
       <div className="min-w-0 flex-1">
         {name === null ? (

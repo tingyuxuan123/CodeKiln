@@ -14,7 +14,7 @@ function SelectTrigger({
   children,
   ...props
 }: SelectPrimitive.Trigger.Props & {
-  size?: 'sm' | 'default' | 'lg';
+  size?: 'sm' | 'default' | 'lg' | 'pill';
 }) {
   return (
     <SelectPrimitive.Trigger
@@ -22,6 +22,8 @@ function SelectTrigger({
         "relative inline-flex min-h-[calc(32rem/14)] w-full min-w-[112px] select-none items-center justify-between gap-[8px] rounded-[6px] border border-border bg-input/20 px-[10px] text-left text-[calc(12rem/14)] outline-none ring-ring/20 transition-shadow pointer-coarse:after:absolute pointer-coarse:after:size-full pointer-coarse:after:min-h-11 focus-visible:border-ring focus-visible:ring-2 aria-invalid:border-destructive/36 focus-visible:aria-invalid:border-destructive/64 focus-visible:aria-invalid:ring-destructive/16 data-disabled:pointer-events-none data-disabled:opacity-55 [&_svg:not([class*='size-'])]:size-[calc(14rem/14)] [&_svg]:pointer-events-none [&_svg]:shrink-0",
         size === 'sm' && 'min-h-[calc(28rem/14)] gap-[6px] px-[8px]',
         size === 'lg' && 'min-h-[calc(36rem/14)]',
+        size === 'pill' &&
+          'h-[calc(28rem/14)] min-h-[calc(28rem/14)] w-auto min-w-0 gap-[5px] rounded-full border-border/80 bg-card px-[10px] text-[calc(11.5rem/14)] transition-colors hover:border-foreground/20',
         className
       )}
       data-slot="select-trigger"
