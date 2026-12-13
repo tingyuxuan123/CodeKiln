@@ -1,26 +1,40 @@
-version: 0.3.32
+version: 0.3.33
 files:
-  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.32/CodeKiln-0.3.32-arm64-mac.zip
-    sha512: Lx6Im0vd0xd4UGXe12q9Rq7ThUpXmpUFSWMeXfB432k5Udnpo8hLn1m8iSTt3FqvM9zIHvxqSoJsDRGVxBWryw==
-    size: 188870864
-  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.32/CodeKiln-0.3.32-arm64.dmg
-    sha512: surd8cxEiK6UFCl+neLbLqMlmP1hAvJXU/0QzB+72MkOp9rHNcBhJ0plL1F5C/DydMKaidi0/dnwPNIODqoKsQ==
-    size: 183167931
-path: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.32/CodeKiln-0.3.32-arm64-mac.zip
-sha512: Lx6Im0vd0xd4UGXe12q9Rq7ThUpXmpUFSWMeXfB432k5Udnpo8hLn1m8iSTt3FqvM9zIHvxqSoJsDRGVxBWryw==
-releaseDate: 2026-12-13T04:39:26.984Z
-releaseName: CodeKiln 0.3.32 — 个人测试
-releaseNotes: |
-  # CodeKiln 0.3.32
+  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.33/CodeKiln-0.3.33-arm64-mac.zip
+    sha512: fU/nCJUGd47U8gZNzt3n0eciMcE5ZuvX1DH2A2l40GQR2ZQ2cuYnOH1/END+WE+kQ93o13yjbJePOeq/JpJcGg==
+    size: 188892774
+  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.33/CodeKiln-0.3.33-arm64.dmg
+    sha512: chBYYfalGjyxjEJeKLprzu3cCdznIBudypKDpEOFsiZKP5vyO7mnT7pxIzQZBALqpsZ2j2dezkXuRSEiKfxfvA==
+    size: 183155101
+path: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.33/CodeKiln-0.3.33-arm64-mac.zip
+sha512: fU/nCJUGd47U8gZNzt3n0eciMcE5ZuvX1DH2A2l40GQR2ZQ2cuYnOH1/END+WE+kQ93o13yjbJePOeq/JpJcGg==
+releaseDate: 2026-12-13T08:21:38.530Z
+releaseName: CodeKiln 0.3.33 — 个人测试
+releaseNotes: >
+  # CodeKiln 0.3.33
 
-  - 协作策略改为三档并可配置：仅主会话、智能协作（默认）、深度协作。可分别设置是否优先使用能力互补的模型、重要改动是否请另一位代理独立审查、后续任务是否复用原协作者、是否允许协作者直接交流。
-  - 派发额度可在设置中调整：最大并行代理数、每位代理最多追加次数、每条消息的派发总次数；每条新消息重置额度，给运行中的代理补充说明不计次数，这些数字不等于费用上限。
-  - 派发模型可标注专长（调研、长文阅读、推理、实现、设计、测试、审查、快、低成本），派发时显示选型依据；专长随配置同步跨设备校验，协作策略仍按本机保存，不参与同步。
-  - 浏览器操作可视化：AI 正在操作标签页时显示控制条，可查看地址、导航工具和逐条操作进度；点击接管后 AI 立即停止，交还前必须先重新读取页面。
-  - 子代理标签页支持补充指令、拖动调整位置、接管与交还 AI；一次性任务的标签页仍为只读。
-  - 工作台左右栏支持跟手调宽，拖到半宽自动收起，按住边缘可回拉展开。
-  - 设计画布缺帧恢复改用成功的验收截图，并及时释放兜底名额。
+
+  - 用量分析扩展范围与筛选：新增今日、本周、本月、24 小时等时间范围，以及模型、项目、推理强度、来源筛选；聚合层补充小时桶、近 26
+  周活跃日历、Token 与缓存分布、关键指标，便于定位慢请求和异常。
+
+  - 新增逐次请求明细：可按对话、模型、项目或报错筛选，支持分页与跳页；点开单条查看耗时与生成速度、输出拆分、缓存详情和归属会话，也能只看当前对话的记录。
+
+  - 上下文面板改为分段占比条，同时显示 tok/s、缓存命中率和平均首字延迟；会话统计的悬浮提示补充未缓存输入与缓存读写明细。
+
+  - 订阅额度在 48 小时内重置时改显示剩余时间，不再显示难以换算的绝对时间。
+
+  - 工作台在会话运行中也能切换分支：Git 写操作改为排队等待，不再因同工作区会话正在运行而直接拒绝；中止、审批和补充指令不受排队影响。
+
+  - Agent 持有浏览器标签页时冻结导航、页面写操作与滚轮，需先点「我来操作」显式接管后才放行；标签页开着开发者工具时不能交出控制权。
+
+  - 测试与检查命令的判定不再只看命令首行：输出被 tail、awk、mktemp
+  记日志等包装截断时，仍能识别测试未通过；后台测试按关联命令与失败回执分类，避免重复读取旧日志重复告警。
+
+  - 新增玫瑰强调色，并统一设置页列表、Git 面板与代码块的卡片样式。
+
 
   ---
 
-  个人测试通道 0.3.32：仅供信任 EnsoCode Local Signing 证书的 Mac arm64 使用。不是正式发布（latest），未公证。安装与重启由用户操作。
+
+  个人测试通道 0.3.33：仅供信任 EnsoCode Local Signing 证书的 Mac arm64
+  使用。不是正式发布（latest），未公证。安装与重启由用户操作。
