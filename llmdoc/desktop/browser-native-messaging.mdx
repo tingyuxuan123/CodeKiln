@@ -36,4 +36,4 @@ code:
 - **注册表仿真不能替代实机升级。** 修改 Windows 清理规则时，用留有旧登记的安装验证打包版升级，检查实际用户注册表只移除了匹配的默认值，且原有浏览器资料未受影响。验证须构造「只清理了部分持久化域」的旧安装（如暂存目录已删、注册表仍指向其原位置）。
 - **早返回要用真实 `WebContents` 复核。** 度量口径是从目标请求发出到可观察回执或操作结果，不是从脚本开始执行算起；替身里的 `executeJavaScript` 若立即返回，测试通过也证明不了导航可提前回传。
 
-回执写入见 `src/shared/browser/targetReceipt.ts`（`withBuiltinBrowserTarget`）；清理边界见 `src/main/services/retiredBrowserRegistration.ts`（`cleanupRetiredBrowserRegistration`）。
+回执写入见 `src/shared/browser/targetReceipt.ts`（`withBuiltinBrowserTarget`）；控制条与窄栏降级见 `src/main/services/browserControlPill.ts`（`controlBounds`）；指针提示与滚轮拦截见 `src/shared/browser/pointerCue.ts`（`pointerCueScript`、`GUARD_WHEEL`）；输入拦截与接管切换见 `src/main/services/browserHost.ts`（`agentControls`、`syncWheelGuard`、`setManual`）；清理边界见 `src/main/services/retiredBrowserRegistration.ts`（`cleanupRetiredBrowserRegistration`）。
