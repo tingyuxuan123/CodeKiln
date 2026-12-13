@@ -160,7 +160,9 @@ function RoutingPreview({ inspection }: { inspection: SubagentModelsInspection }
           {refs.length ? (
             <>
               <div className="flex flex-wrap items-center gap-1.5">
-                <code>model</code>
+                <span>
+                  {t('Model choices')} (<code className="text-[calc(11rem/14)]">model</code>)
+                </span>
                 {refs.map((ref) => (
                   <code
                     key={ref.name}
@@ -170,7 +172,9 @@ function RoutingPreview({ inspection }: { inspection: SubagentModelsInspection }
                   </code>
                 ))}
               </div>
-              <code className="block">modelGuide</code>
+              <div>
+                {t('Routing guidance')} (<code className="text-[calc(11rem/14)]">modelGuide</code>)
+              </div>
               <p className="whitespace-pre-wrap text-foreground leading-relaxed [overflow-wrap:anywhere]">
                 {guide ||
                   t('Without descriptions or strengths, the main agent only sees model names.')}
@@ -230,7 +234,7 @@ function StrengthPicker({
       <Popover>
         <PopoverTrigger className="inline-flex h-6 items-center gap-0.5 rounded-md px-1.5 text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-1">
           {!allSelected && <Plus aria-hidden className="size-3" />}
-          {allSelected ? t('Edit strengths') : t('Strength')}
+          {allSelected ? t('Edit strengths') : t('Add')}
         </PopoverTrigger>
         <PopoverPopup
           align="start"

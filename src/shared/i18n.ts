@@ -2844,7 +2844,6 @@ export const zhTranslations: Record<string, string> = {
     '每条新消息重置派发额度。返工和复查都算追加，给运行中的代理补充说明不计次数。次数限制不等于费用上限。',
   'Configure model strengths': '配置模型专长',
   'Model strengths': '专长',
-  Strength: '专长',
   'Edit strengths': '编辑专长',
   'A strength assigned to just one entry can route tasks directly. Use the description for scenarios, cost and caveats.':
     '只有一条预设具备某项专长时，主 Agent 可按专长直接派发。描述用来补充适用场景、成本和注意事项。',
@@ -2881,6 +2880,8 @@ export const zhTranslations: Record<string, string> = {
   '{{count}} unavailable': '{{count}} 条不可用',
   '{{count}} disabled': '{{count}} 条已停用',
   'Preview routing rules': '预览路由规则',
+  'Model choices': '可选模型',
+  'Routing guidance': '选型指引',
   'Without descriptions or strengths, the main agent only sees model names.':
     '尚未填写描述或专长，主 Agent 只能看到模型名。',
   'No active models. Check the switches, model availability and credentials below.':
