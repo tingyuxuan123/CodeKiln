@@ -2931,6 +2931,7 @@ export const zhTranslations: Record<string, string> = {
   'Command failed': '命令失败',
   'No matches': '未找到匹配项',
   'Check failed': '检查未通过',
+  'Tests did not pass': '测试未通过',
   '1 check failed': '1 次检查未通过',
   '{{count}} checks failed': '{{count}} 次检查未通过',
   'Recheck passed': '复查通过',

@@ -3655,6 +3655,80 @@ describe('foldTimeline 回合工作日志（collapseCompletedActivity）', () =>
     ).toEqual(Array(5).fill('error'));
   });
 
+  it('截取输出的测试红灯不是调用失败，复查只清除该检查，不覆盖工具异常', () => {
+    const command = `pnpm exec vitest run git.test.ts 2>&1 | tail -45; exit \${PIPESTATUS[0]}`;
+    const red = commandRows('red', command, 'Tests  8 failed | 201 passed');
+    const error = commandRows('error', 'pnpm test', 'Cannot find module vitest');
+    const green = commandRows('green', command, 'Tests  209 passed', true);
+    expect(logs([...red, ...error])[0]).toMatchObject({ failed: 1, checkFailures: 1 });
+    expect(logs([...red, ...error, ...green])[0]).toMatchObject({ failed: 1, rechecked: true });
+    expect(logs([...red, ...green])[0]).toMatchObject({ failed: 0, rechecked: true });
+  });
+
+  it('后台测试只凭关联的原始命令和失败回执分类，不信任描述、未知任务或后台启动', () => {
+    const task = (command: string, taskId: string, description: string): TimelineMessage[] => [
+      {
+        role: 'assistant',
+        content: [
+          {
+            type: 'toolCall',
+            id: 'start',
+            name: 'bash',
+            arguments: { command, description, background: true },
+          },
+        ],
+      },
+      {
+        role: 'toolResult',
+        toolName: 'bash',
+        toolCallId: 'start',
+        backgroundTaskId: 'task-1-abc',
+        content: [{ type: 'text', text: 'Started background task' }],
+      },
+      {
+        role: 'assistant',
+        content: [{ type: 'toolCall', id: 'read', name: 'task_output', arguments: { taskId } }],
+      },
+      {
+        role: 'toolResult',
+        toolName: 'task_output',
+        toolCallId: 'read',
+        isError: true,
+        shellFailure: { kind: 'exit_nonzero', exitCode: 1 },
+        content: [{ type: 'text', text: '[failed (exit 1)] Full log: /tmp/log\nTests  1 failed' }],
+      },
+    ];
+    const red = task('pnpm test', 'task-1-abc', '运行回归测试');
+    expect(logs(red)[0]).toMatchObject({ failed: 0, checkFailures: 1 });
+    expect(buildTimeline(red, false).at(-1)).toMatchObject({
+      summary: '运行回归测试',
+      state: 'error',
+    });
+    expect(logs(task('node script.js', 'task-1-abc', 'pnpm test'))[0]).toMatchObject({ failed: 1 });
+    expect(logs(task('pnpm test', 'other', 'pnpm test'))[0]).toMatchObject({ failed: 1 });
+    const reread: TimelineMessage[] = [
+      {
+        role: 'assistant',
+        content: [
+          {
+            type: 'toolCall',
+            id: 'reread',
+            name: 'task_output',
+            arguments: { taskId: 'task-1-abc' },
+          },
+        ],
+      },
+      { ...red[3], toolCallId: 'reread' },
+    ];
+    expect(logs([...red, ...reread])[0]).toMatchObject({ failed: 0, checkFailures: 1 });
+    expect(
+      logs([...red, ...commandRows('green', 'pnpm test', 'Tests  1 passed', true), ...reread])[0]
+    ).toMatchObject({ failed: 0, rechecked: true });
+    expect(
+      logs([...red, ...commandRows('again', 'pnpm test', 'Tests  1 passed', true, true)])[0]
+    ).toMatchObject({ failed: 0, checkFailures: 1 });
+  });
+
   it('仅同轮、同一条命令、明确通过的前台复查能解除告警，保留原始记录', () => {
     const red = commandRows('a', 'pnpm test a', 'Tests  1 failed');
     const green = commandRows('b', 'pnpm test a', 'Tests  1 passed', true);

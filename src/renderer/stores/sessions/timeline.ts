@@ -129,6 +129,8 @@ export type TimelineItem =
       waiting?: 'subagent' | 'task';
       /** 前台命令被移交为后台任务时的任务 id；其它缺省 */
       backgroundTaskId?: string;
+      /** task_output 正在读取的已关联后台任务，不是本次调用启动的任务。 */
+      taskOutputId?: string;
       shellFailure?: ShellFailure;
       pluginArtifacts?: PluginArtifactInfo[];
       /** submit_plan 提交的计划；其它工具缺省 */
@@ -345,18 +347,24 @@ export function stripProjectCdPrefix(command: string, cwd?: string): string {
   return rest.trim() ? rest : command;
 }
 
-function extractTaskSummary(
+interface BackgroundCommand {
+  id: string;
+  summary: string;
+  command?: string;
+}
+
+function extractTaskCommand(
   name: string,
   args: unknown,
-  backgroundTasks: ReadonlyMap<string, string>
-): string | null {
+  backgroundTasks: ReadonlyMap<string, BackgroundCommand>
+): BackgroundCommand | null {
   if ((name !== 'task_output' && name !== 'task_stop') || !args || typeof args !== 'object') {
     return null;
   }
   const taskId = (args as Record<string, unknown>).taskId;
   if (typeof taskId !== 'string' || !taskId.trim()) return null;
   const id = taskId.trim();
-  return backgroundTasks.get(id) ?? id;
+  return backgroundTasks.get(id) ?? { id, summary: id };
 }
 
 const IMAGE_EXTENSION_SET = new Set<string>(IMAGE_EXTENSIONS);
@@ -1053,7 +1061,7 @@ function buildMessageTimeline(
   let currentBrowserTab = '';
   const spawnedAgents = new Map<string, string>();
   const subagentRuns = new Map<string, string>();
-  const backgroundTaskCommands = new Map<string, string>();
+  const backgroundTaskCommands = new Map<string, BackgroundCommand>();
   // 每条消息之后的首个非 toolResult 角色（反向一次扫完）：用于判定「本轮末 step」
   const nextTurnRole: (string | undefined)[] = new Array(messages.length);
   for (let i = messages.length - 1, seen: string | undefined; i >= 0; i--) {
@@ -1414,9 +1422,13 @@ function buildMessageTimeline(
             rawShellCommand !== null ? stripProjectCdPrefix(rawShellCommand, cwd) : null;
           const shellSummary = shellDescription ?? strippedShellCommand;
           if (result?.backgroundTaskId && shellSummary) {
-            backgroundTaskCommands.set(result.backgroundTaskId, shellSummary);
+            backgroundTaskCommands.set(result.backgroundTaskId, {
+              id: result.backgroundTaskId,
+              summary: shellSummary,
+              command: call.name === 'bash' && rawShellCommand ? rawShellCommand : undefined,
+            });
           }
-          const taskSummary = extractTaskSummary(call.name, call.args, backgroundTaskCommands);
+          const task = extractTaskCommand(call.name, call.args, backgroundTaskCommands);
           items.push({
             kind: 'tool',
             key,
@@ -1443,7 +1455,7 @@ function buildMessageTimeline(
                       ? `${patchPaths.length} files`
                       : toProjectRelativePath(patchPaths[0] ?? '', cwd)
                     : (shellSummary ??
-                      taskSummary ??
+                      task?.summary ??
                       sent?.summary ??
                       asked?.ask.question ??
                       subagent?.title ??
@@ -1451,6 +1463,9 @@ function buildMessageTimeline(
                       summarizeArgs(call.args, cwd)),
             ...(rawShellCommand !== null && shellSummary !== rawShellCommand
               ? { command: rawShellCommand }
+              : {}),
+            ...(call.name === 'task_output' && task?.command
+              ? { command: task.command, taskOutputId: task.id }
               : {}),
             source: execSource,
             output: hidePatchReceipt
@@ -1994,9 +2009,14 @@ function mergeAdjacentThinking(items: readonly TimelineItem[]): TimelineItem[] {
 const EXPLORE_TOOLS = new Set(['explore_mark', 'explore_fold']);
 
 export function toolObservation(row: Extract<TimelineItem, { kind: 'tool' }>) {
-  if (row.state !== 'error' || row.name !== 'bash' || !row.shellFailure || row.backgroundTaskId)
-    return;
-  return shellObservation(row.command ?? row.summary, row.output ?? '', row.shellFailure);
+  if (row.state !== 'error' || !row.shellFailure || row.backgroundTaskId) return;
+  if (row.name === 'bash')
+    return shellObservation(row.command ?? row.summary, row.output ?? '', row.shellFailure);
+  // task_output 的摘要可能只是描述或 taskId；只有关联上原始 bash 命令才解释检查结果。
+  if (row.name === 'task_output' && row.command) {
+    const observation = shellObservation(row.command, row.output ?? '', row.shellFailure);
+    if (observation !== 'no-match') return observation;
+  }
 }
 
 /** 仅汇总本轮（或当前工具组）。原始错误行不改写，不能用“下一条成功”推断已恢复。 */
@@ -2006,6 +2026,7 @@ export function summarizeToolOutcomes(rows: readonly TimelineItem[]) {
   let checkFailures = 0;
   let rechecked = false;
   const pending = new Map<string, { count: number; index: number }>();
+  const reportedTasks = new Set<string>();
   for (const row of rows) {
     if (row.kind !== 'tool' || EXPLORE_TOOLS.has(row.name)) continue;
     const command = row.command ?? row.summary;
@@ -2018,6 +2039,11 @@ export function summarizeToolOutcomes(rows: readonly TimelineItem[]) {
       const observation = toolObservation(row);
       if (observation === 'no-match') continue;
       if (observation) {
+        // 同一个后台检查可被重复读取；复查通过后再翻旧日志也不能重新报警。
+        if (row.taskOutputId) {
+          if (reportedTasks.has(row.taskOutputId)) continue;
+          reportedTasks.add(row.taskOutputId);
+        }
         checkFailures++;
         const key = `${observation}:${command}`;
         pending.set(key, {

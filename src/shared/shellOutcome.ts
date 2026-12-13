@@ -21,12 +21,35 @@ export function shellObservation(command: string, output: string, failure: Shell
   if (report?.failed) return report.kind;
 }
 
+// 只解开保留原命令退出码、且仅筛选输出的包装。不参与 shell 授权或复查身份判定。
+function reportedCommand(command: string): string {
+  // 临时日志必须是同一份，退出码也必须来自写日志的命令。
+  const logged =
+    /^([a-zA-Z_]\w*)=\$\(mktemp(?: -t [\w.-]+)?\);\s*(?:echo "\$\1";\s*)?(.+) > "\$\1" 2>&1;\s*([a-zA-Z_]\w*)=\$\?;\s*tail -(?:n *)?\d+ "\$\1";\s*exit \$\3$/.exec(
+      command
+    );
+  if (logged) return logged[2];
+
+  const pipefail = /^set -o pipefail; */;
+  const status = /; *exit ("?)\$\{PIPESTATUS\[0\]\}\1$/;
+  if (pipefail.test(command) || status.test(command)) {
+    const pipeline = command.replace(pipefail, '').replace(status, '');
+    // awk 只接受正则条件（隐式打印原行），不接受可改写报告的动作。
+    const filter = / \| *(?:tail +-(?:n *)?\d+|awk +'\/[^/'\n]+\/(?: *\|\| *\/[^/'\n]+\/)*')$/.exec(
+      pipeline
+    );
+    if (!filter) return command;
+    command = pipeline.slice(0, filter.index).trimEnd();
+  }
+  return command.replace(/ 2>&1$/, '').trimEnd();
+}
+
 /** 命令与报告必须同时匹配。脚本没启动、依赖缺失、只有退出码等情况仍是工具错误。 */
 export function checkReport(
   command: string,
   output: string
 ): { kind: 'tests' | 'lint' | 'types'; failed: boolean } | undefined {
-  const cmd = command.trim();
+  const cmd = reportedCommand(command.trim());
   if (
     !/^(?:(?:pnpm|npm|yarn|bun) +(?:(?:run|exec) +)?|npx +)?(?:vitest|jest|test|lint|biome|eslint|typecheck|tsc)(?: |$)/.test(
       cmd

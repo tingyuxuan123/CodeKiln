@@ -248,6 +248,7 @@ function itemEqual(prev: TimelineRowProps, next: TimelineRowProps): boolean {
         a.shellFailure?.kind === b.shellFailure?.kind &&
         a.shellFailure?.exitCode === b.shellFailure?.exitCode &&
         a.backgroundTaskId === b.backgroundTaskId &&
+        a.taskOutputId === b.taskOutputId &&
         a.callId === b.callId &&
         a.plan?.title === b.plan?.title &&
         a.plan?.text === b.plan?.text &&
@@ -1927,6 +1928,7 @@ function sameGroupOutcomes(a: TimelineItem[], b: TimelineItem[]) {
         row.output === next.output &&
         (row.command ?? row.summary) === (next.command ?? next.summary) &&
         row.backgroundTaskId === next.backgroundTaskId &&
+        row.taskOutputId === next.taskOutputId &&
         row.shellFailure?.kind === next.shellFailure?.kind &&
         row.shellFailure?.exitCode === next.shellFailure?.exitCode
       );
@@ -2782,7 +2784,11 @@ function ToolRow({ item }: { item: Extract<TimelineItem, { kind: 'tool' }> }) {
       )}
       {observation ? (
         <span className="shrink-0 whitespace-nowrap text-muted-foreground">
-          {observation === 'no-match' ? t('No matches') : t('Check failed')}
+          {observation === 'no-match'
+            ? t('No matches')
+            : observation === 'tests'
+              ? t('Tests did not pass')
+              : t('Check failed')}
         </span>
       ) : (
         item.shellFailure && (

@@ -174,8 +174,12 @@ describe('回合工作日志头', () => {
       agentMeta: null,
     };
     const row = render(check);
-    expect(row).toContain('Check failed');
+    expect(row).toContain('Tests did not pass');
     expect(row).not.toContain('Command failed');
+    expect(row).not.toContain('text-destructive');
+    expect(
+      render({ ...check, summary: 'pnpm typecheck', output: 'a.ts(1,2): error TS2322: bad type' })
+    ).toContain('Check failed');
     const group = render(worklog({}, { worklog: undefined, children: [check] }));
     expect(group).toContain('1 check failed');
     expect(group).not.toContain('bg-destructive');
