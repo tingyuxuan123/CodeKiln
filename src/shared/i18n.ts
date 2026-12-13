@@ -3560,6 +3560,7 @@ export const zhTranslations: Record<string, string> = {
   RAM: '内存',
   Storage: '存储',
   'App processes': '应用进程',
+  Processes: '进程数',
   'Agent and tools': 'Agent 与工具',
   'Other child processes': '其他子进程',
   'Scanning...': '扫描中...',

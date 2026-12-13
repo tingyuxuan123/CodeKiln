@@ -7,7 +7,7 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from '@/components/ui/tooltip';
 import { useI18n } from '@/i18n';
 import { cn } from '@/lib/utils';
 import { useSessionsStore } from '@/stores/sessions';
-import { computeStats } from '@/stores/sessions/stats';
+import { computeStats, formatTokens } from '@/stores/sessions/stats';
 import { resolveSessionWorkspace } from '@/stores/sessions/workspaceCwd';
 import { useSettingsStore } from '@/stores/settings';
 import { ContextInspector } from './ContextInspector';
@@ -40,10 +40,24 @@ export function StatsLine({ conversationId }: { conversationId: string }) {
     useShallow((state) => resolveSessionWorkspace(project, conversationId, state.conversations))
   );
   const messages = conversation?.messages;
+  const sessionStats = useMemo(() => (messages ? computeStats(messages) : undefined), [messages]);
   const totals = useMemo(
-    () => (messages ? toUsageTotals(computeStats(messages)) : undefined),
-    [messages]
+    () => (sessionStats ? toUsageTotals(sessionStats) : undefined),
+    [sessionStats]
   );
+  const tokenBreakdown = useMemo(() => {
+    if (!messages) return null;
+    let uncached = 0;
+    let cacheRead = 0;
+    let cacheWrite = 0;
+    for (const msg of messages) {
+      if (msg.role !== 'assistant' || !msg.usage) continue;
+      uncached += msg.usage.input;
+      cacheRead += msg.usage.cacheRead;
+      cacheWrite += msg.usage.cacheWrite;
+    }
+    return { uncached, cacheRead, cacheWrite };
+  }, [messages]);
   if (!conversation) return null;
 
   const { tokens, cache, context } = buildUsageSegmentValues(
@@ -104,8 +118,22 @@ export function StatsLine({ conversationId }: { conversationId: string }) {
                     <span className="opacity-70">↓</span> {tokens.output}
                   </span>
                 </TooltipTrigger>
-                <TooltipPopup side="top" className="max-w-72">
-                  {tokenLabel}
+                <TooltipPopup side="top" className="max-w-72 space-y-1 tabular-nums">
+                  <div className="font-medium">{t('Session total')}</div>
+                  <div className="text-muted-foreground">{tokens.full}</div>
+                  {tokenBreakdown &&
+                    (tokenBreakdown.cacheRead > 0 || tokenBreakdown.cacheWrite > 0) && (
+                      <div className="text-muted-foreground">
+                        {t('Uncached input')} {formatTokens(tokenBreakdown.uncached)} ·{' '}
+                        {t('Cache read')} {formatTokens(tokenBreakdown.cacheRead)}
+                      </div>
+                    )}
+                  {sessionStats?.tokensPerSecond !== null &&
+                    sessionStats?.tokensPerSecond !== undefined && (
+                      <div className="text-muted-foreground">
+                        {t('Speed')} {sessionStats.tokensPerSecond} tok/s
+                      </div>
+                    )}
                 </TooltipPopup>
               </Tooltip>
             </span>
@@ -117,7 +145,17 @@ export function StatsLine({ conversationId }: { conversationId: string }) {
                   <Database className={iconClass} />
                   {cache.compact}
                 </TooltipTrigger>
-                <TooltipPopup side="top">{cache.full}</TooltipPopup>
+                <TooltipPopup side="top" className="space-y-0.5 tabular-nums">
+                  <div className="font-medium">{cache.full}</div>
+                  {tokenBreakdown && (
+                    <div className="text-muted-foreground">
+                      {t('Cache read')} {formatTokens(tokenBreakdown.cacheRead)}
+                      {tokenBreakdown.cacheWrite > 0
+                        ? ` · ${t('Cache write')} ${formatTokens(tokenBreakdown.cacheWrite)}`
+                        : ''}
+                    </div>
+                  )}
+                </TooltipPopup>
               </Tooltip>
             </span>
           )}
@@ -144,11 +182,12 @@ export function StatsLine({ conversationId }: { conversationId: string }) {
                   )}
                   {context.compact}
                 </PopoverTrigger>
-                <PopoverPopup side="top" className="w-72 [&_[data-slot=popover-viewport]]:p-0">
+                <PopoverPopup side="top" className="w-80 [&_[data-slot=popover-viewport]]:p-0">
                   <ContextInspector
                     occupancy={conversation.occupancy}
                     conversationId={conversation.id}
                     estimatedWindow={conversation.contextWindowEstimated === true}
+                    stats={sessionStats}
                   />
                 </PopoverPopup>
               </Popover>

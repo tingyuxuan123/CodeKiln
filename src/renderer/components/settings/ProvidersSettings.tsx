@@ -284,17 +284,17 @@ export function ProvidersSettings({
                 </p>
               </div>
             ) : (
-              <div className={cn(SETTINGS_PANEL_CARD_CLASS, 'divide-y divide-line/80')}>
+              <div className="overflow-hidden rounded-[12px] border border-border/80 bg-card divide-y divide-line/80">
                 {groups.map((group) => {
                   const oauthInfo = oauthInfos.find((info) => info.id === group.vendorId);
                   const label = group.vendorId === CUSTOM_VENDOR_ID ? t('Custom') : group.label;
                   return (
                     <div key={group.vendorId} className="p-[6px]">
-                      <div className="flex items-baseline gap-1.5 px-[10px] py-1.5">
-                        <span className="text-[calc(12rem/14)] font-medium text-muted-foreground">
+                      <div className="flex items-baseline justify-between gap-1.5 px-[10px] py-1.5">
+                        <span className="text-[calc(12rem/14)] font-semibold text-muted-foreground">
                           {label}
                         </span>
-                        <span className="text-[calc(12rem/14)] tabular-nums text-muted-foreground">
+                        <span className="text-[calc(11.5rem/14)] tabular-nums text-muted-foreground">
                           {group.providers.length}
                         </span>
                       </div>
@@ -317,11 +317,18 @@ export function ProvidersSettings({
                           return (
                             <React.Fragment key={provider.id}>
                               <div
-                                className="group flex items-center justify-between gap-[12px] rounded-[6px] px-[10px] py-[10px] transition-colors hover:bg-accent/60 focus-within:bg-accent/60"
+                                className="group flex items-center justify-between gap-[12px] rounded-[8px] px-[10px] py-[10px] transition-colors hover:bg-accent/60 focus-within:bg-accent/60"
                                 data-settings-row={`providers.${provider.id}`}
                               >
                                 <div className="min-w-0 flex-1 overflow-hidden">
                                   <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                                    <span
+                                      aria-hidden
+                                      className={cn(
+                                        'size-[6px] shrink-0 rounded-full',
+                                        provider.enabled ? 'bg-success' : 'bg-muted-foreground/35'
+                                      )}
+                                    />
                                     {isSubscription ? (
                                       <BadgeCheck className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
                                     ) : (

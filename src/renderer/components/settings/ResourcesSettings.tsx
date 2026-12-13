@@ -149,6 +149,19 @@ export function ResourcesSettings() {
   );
 }
 
+const STORAGE_SERIES_COLORS = [
+  'var(--usage-series-1)',
+  'var(--usage-series-2)',
+  'var(--usage-series-3)',
+  'var(--usage-series-4)',
+  'var(--usage-series-5)',
+  'var(--usage-series-6)',
+] as const;
+
+function storageCategoryColor(index: number): string {
+  return STORAGE_SERIES_COLORS[index % STORAGE_SERIES_COLORS.length];
+}
+
 function ProcessUsage({ metric }: { metric: Metric }) {
   const { t } = useI18n();
   const [snapshot, setSnapshot] = React.useState<ResourceSnapshot | null>(null);
@@ -185,6 +198,7 @@ function ProcessUsage({ metric }: { metric: Metric }) {
       ? { app: snapshot.cpu.app, system: snapshot.cpu.system, total: 100 }
       : snapshot.memory;
   const value = (p: ResourceProcess) => (metric === 'cpu' ? p.cpu : p.memory);
+  const maxProc = Math.max(1, ...snapshot.processes.map((p) => value(p)));
 
   return (
     <div className="space-y-4">
@@ -192,6 +206,7 @@ function ProcessUsage({ metric }: { metric: Metric }) {
         app={meter.app}
         system={Math.max(meter.system, meter.app)}
         total={meter.total}
+        processCount={snapshot.processes.length}
         format={format}
       />
       {GROUPS.map((group) => {
@@ -200,36 +215,55 @@ function ProcessUsage({ metric }: { metric: Metric }) {
           .sort((a, b) => value(b) - value(a));
         if (rows.length === 0) return null;
         return (
-          <div key={group.id} className="overflow-hidden rounded-[9px] border border-border/70">
-            <div className="flex items-center justify-between border-b border-border/70 bg-muted/60 px-3 py-2 text-[calc(13rem/14)] font-medium">
+          <div
+            key={group.id}
+            className="overflow-hidden rounded-[12px] border border-border/80 bg-card"
+          >
+            <div className="flex items-center justify-between border-b border-line bg-muted/35 px-3.5 py-2 text-[calc(13rem/14)] font-medium">
               <span>{t(group.label)}</span>
-              <span className="font-mono text-[calc(12rem/14)] text-muted-foreground">
+              <span className="font-mono text-[calc(12rem/14)] tabular-nums text-muted-foreground">
                 {format(rows.reduce((sum, p) => sum + value(p), 0))}
               </span>
             </div>
-            <div className="divide-y divide-border/50">
-              {rows.map((p) => (
-                <div
-                  key={p.pid}
-                  className="flex items-center gap-3 px-3 py-1.5 text-[calc(13rem/14)]"
-                >
-                  <span className="w-[calc(84rem/14)] shrink-0 text-[calc(12rem/14)] text-muted-foreground [overflow-wrap:anywhere]">
-                    {roleLabel(p.role, t)}
-                  </span>
-                  <span
-                    className="min-w-0 flex-1 [overflow-wrap:anywhere]"
-                    title={p.command ?? p.name}
+            <div className="divide-y divide-line">
+              {rows.map((p) => {
+                const v = value(p);
+                const share = Math.min(100, Math.max(0, (v / maxProc) * 100));
+                const highShare = meter.total > 0 && (v / meter.total) * 100 >= 25;
+                return (
+                  <div
+                    key={p.pid}
+                    className="flex items-center gap-3 px-3.5 py-2 text-[calc(13rem/14)] transition-colors hover:bg-accent/40"
                   >
-                    {processName(p, t)}
-                  </span>
-                  <span className="w-16 text-right font-mono text-[calc(12rem/14)] text-muted-foreground">
-                    {p.pid}
-                  </span>
-                  <span className="w-20 text-right font-mono text-[calc(12rem/14)]">
-                    {format(value(p))}
-                  </span>
-                </div>
-              ))}
+                    <span className="w-[calc(88rem/14)] shrink-0 text-[calc(11.5rem/14)] text-muted-foreground [overflow-wrap:anywhere]">
+                      {roleLabel(p.role, t)}
+                    </span>
+                    <span
+                      className="min-w-0 flex-1 truncate font-medium"
+                      title={p.command ?? p.name}
+                    >
+                      {processName(p, t)}
+                    </span>
+                    <span className="hidden w-16 items-center sm:flex">
+                      <span className="h-[4px] w-full overflow-hidden rounded-full bg-muted">
+                        <span
+                          className={cn(
+                            'block h-full rounded-full transition-[width]',
+                            highShare ? 'bg-warning' : 'bg-[var(--usage-accent)]'
+                          )}
+                          style={{ width: `${share}%` }}
+                        />
+                      </span>
+                    </span>
+                    <span className="w-16 text-right font-mono text-[calc(12rem/14)] tabular-nums text-muted-foreground">
+                      {p.pid}
+                    </span>
+                    <span className="w-20 text-right font-mono text-[calc(12rem/14)] font-medium tabular-nums">
+                      {format(v)}
+                    </span>
+                  </div>
+                );
+              })}
             </div>
           </div>
         );
@@ -242,35 +276,62 @@ function UsageMeter({
   app,
   system,
   total,
+  processCount,
   format,
 }: {
   app: number;
   system: number;
   total: number;
+  processCount?: number;
   format: (value: number) => string;
 }) {
   const { t } = useI18n();
-  const pct = (v: number) => `${total > 0 ? Math.min(100, (v / total) * 100) : 0}%`;
+  const pctNum = (v: number) => (total > 0 ? Math.min(100, Math.max(0, (v / total) * 100)) : 0);
+  const appPct = pctNum(app);
+  const sysPct = pctNum(system);
+
   return (
-    <div className="space-y-3 rounded-[10px] bg-muted/60 p-4">
-      <div className="flex items-baseline justify-between gap-4">
+    <div className="space-y-3 rounded-[12px] border border-border/80 bg-card p-4 tabular-nums">
+      <div className="flex flex-wrap items-baseline justify-between gap-4">
         <div>
-          <div className="text-[calc(12rem/14)] text-muted-foreground">CodeKiln</div>
-          <div className="text-2xl font-semibold tabular-nums">{format(app)}</div>
+          <div className="flex items-center gap-1.5 text-[calc(12rem/14)] text-muted-foreground">
+            <span className="size-2 rounded-full bg-[var(--usage-accent)]" />
+            <span>CodeKiln</span>
+            <span className="text-[calc(11rem/14)] text-foreground/75">({appPct.toFixed(1)}%)</span>
+          </div>
+          <div className="mt-0.5 text-2xl font-semibold tracking-[-0.02em] text-foreground">
+            {format(app)}
+          </div>
         </div>
-        <div className="text-right">
-          <div className="text-[calc(12rem/14)] text-muted-foreground">{t('System')}</div>
-          <div className="font-mono text-[calc(13rem/14)]">
-            {format(system)} / {format(total)}
+        <div className="flex items-baseline gap-6 text-right">
+          {processCount !== undefined && (
+            <div>
+              <div className="text-[calc(12rem/14)] text-muted-foreground">{t('Processes')}</div>
+              <div className="mt-0.5 font-mono text-[calc(13rem/14)] font-medium">
+                {processCount}
+              </div>
+            </div>
+          )}
+          <div>
+            <div className="flex items-center justify-end gap-1.5 text-[calc(12rem/14)] text-muted-foreground">
+              <span className="size-2 rounded-full bg-foreground/25" />
+              <span>{t('System')}</span>
+            </div>
+            <div className="mt-0.5 font-mono text-[calc(13rem/14)]">
+              {format(system)} / {format(total)}
+            </div>
           </div>
         </div>
       </div>
       <div className="relative h-2 overflow-hidden rounded-full bg-muted">
         <div
-          className="absolute inset-y-0 left-0 bg-foreground/25"
-          style={{ width: pct(system) }}
+          className="absolute inset-y-0 left-0 rounded-full bg-foreground/20 transition-[width]"
+          style={{ width: `${sysPct}%` }}
         />
-        <div className="absolute inset-y-0 left-0 bg-foreground" style={{ width: pct(app) }} />
+        <div
+          className="absolute inset-y-0 left-0 rounded-full bg-[var(--usage-accent)] transition-[width]"
+          style={{ width: `${appPct}%` }}
+        />
       </div>
     </div>
   );
@@ -436,11 +497,44 @@ function StorageUsage() {
               </div>
             );
           })}
-          <div className="divide-y rounded-[6px] border">
-            {categories.map((category) => (
+          {categories.length > 0 && (
+            <div className="space-y-3 rounded-[12px] border border-border/80 bg-card p-4">
+              <div className="flex h-[8px] w-full overflow-hidden rounded-full bg-muted">
+                {categories.map((category, idx) => {
+                  const share =
+                    snapshot.totalBytes > 0 ? (category.bytes / snapshot.totalBytes) * 100 : 0;
+                  if (share <= 0) return null;
+                  return (
+                    <span
+                      key={category.id}
+                      title={`${t(CATEGORY_LABELS[category.id][0])} · ${formatBytes(category.bytes)}`}
+                      style={{ width: `${share}%`, backgroundColor: storageCategoryColor(idx) }}
+                      className="h-full shrink-0 transition-[width]"
+                    />
+                  );
+                })}
+              </div>
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[calc(11.5rem/14)] tabular-nums text-muted-foreground">
+                {categories.slice(0, 6).map((category, idx) => (
+                  <span key={category.id} className="inline-flex items-center gap-1.5">
+                    <span
+                      aria-hidden
+                      className="size-2 rounded-full"
+                      style={{ backgroundColor: storageCategoryColor(idx) }}
+                    />
+                    <span className="text-foreground/85">{t(CATEGORY_LABELS[category.id][0])}</span>
+                    <span>{formatBytes(category.bytes)}</span>
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+          <div className="divide-y divide-line overflow-hidden rounded-[12px] border border-border/80 bg-card">
+            {categories.map((category, idx) => (
               <StorageRow
                 key={category.id}
                 category={category}
+                color={storageCategoryColor(idx)}
                 share={snapshot.totalBytes > 0 ? category.bytes / snapshot.totalBytes : 0}
                 expanded={expanded === category.id}
                 onToggle={() => setExpanded(expanded === category.id ? null : category.id)}
@@ -507,6 +601,7 @@ function StorageUsage() {
 
 function StorageRow({
   category,
+  color,
   share,
   expanded,
   onToggle,
@@ -515,6 +610,7 @@ function StorageRow({
   onClean,
 }: {
   category: StorageCategory;
+  color: string;
   share: number;
   expanded: boolean;
   onToggle: () => void;
@@ -525,7 +621,7 @@ function StorageRow({
   const { t } = useI18n();
   const [label, description] = CATEGORY_LABELS[category.id];
   return (
-    <div className="px-3 py-2">
+    <div className="px-3.5 py-2.5">
       <div className="flex items-center gap-3">
         <button
           type="button"
@@ -538,14 +634,26 @@ function StorageRow({
           />
           <div className="min-w-0 flex-1">
             <div className="flex items-baseline justify-between gap-2 text-[calc(13rem/14)]">
-              <span className="font-medium">{t(label)}</span>
-              <span className="font-mono text-[calc(12rem/14)]">{formatBytes(category.bytes)}</span>
+              <span className="inline-flex items-center gap-1.5 font-medium">
+                <span
+                  aria-hidden
+                  className="size-[6.5px] shrink-0 rounded-full"
+                  style={{ backgroundColor: color }}
+                />
+                {t(label)}
+              </span>
+              <span className="font-mono text-[calc(12rem/14)] tabular-nums">
+                {formatBytes(category.bytes)}
+              </span>
             </div>
             <p className="text-[calc(12rem/14)] text-muted-foreground [overflow-wrap:anywhere]">
               {t(description)}
             </p>
-            <div className="mt-1 h-1 overflow-hidden rounded-full bg-muted">
-              <div className="h-full bg-foreground/60" style={{ width: `${share * 100}%` }} />
+            <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-muted">
+              <div
+                className="h-full rounded-full transition-[width]"
+                style={{ width: `${share * 100}%`, backgroundColor: color }}
+              />
             </div>
           </div>
         </button>
@@ -644,8 +752,8 @@ function SessionStorage({
         );
 
   return (
-    <div className="overflow-hidden rounded-[9px] border border-border/70">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b px-3 py-2">
+    <div className="overflow-hidden rounded-[12px] border border-border/80 bg-card">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line bg-muted/35 px-3.5 py-2">
         <div className="shrink-0 text-[calc(13rem/14)] font-medium">
           {t('Conversations')}
           <span className="ml-2 font-mono text-[calc(12rem/14)] text-muted-foreground">

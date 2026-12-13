@@ -65,7 +65,7 @@ function PriceTable({
   const { t } = useI18n();
   return (
     <div
-      className="min-w-0 overflow-x-auto rounded-[6px] border border-line"
+      className="min-w-0 overflow-x-auto rounded-[8px] border border-line"
       data-slot="usage-pricing-table"
     >
       <table className="w-full min-w-[42rem] table-fixed text-[calc(12rem/14)]">
@@ -77,7 +77,7 @@ function PriceTable({
           <col className="w-[calc(56rem/14)]" />
         </colgroup>
         <thead>
-          <tr className="border-b border-line text-[calc(11rem/14)] text-muted-foreground">
+          <tr className="border-b border-line bg-muted/35 text-[calc(11rem/14)] text-muted-foreground">
             <th className="px-[12px] py-[6px] text-left font-normal">{t('Model id')}</th>
             {FIELDS.map((field) => (
               <th key={field} className="px-[8px] py-[6px] text-right font-normal">
@@ -218,11 +218,13 @@ export function UsagePricingEditor({
     <Collapsible
       open={open}
       onOpenChange={setOpen}
-      className="min-w-0 border-t border-line pt-[20px]"
+      className="min-w-0 rounded-[12px] border border-border/80 bg-card px-[15px] py-[12px]"
     >
-      <CollapsibleTrigger className="flex w-full items-start justify-between gap-3 text-left">
+      <CollapsibleTrigger className="flex w-full items-center justify-between gap-3 text-left">
         <div className="min-w-0">
-          <div className="text-[calc(14rem/14)] font-medium">{t('Unit prices')}</div>
+          <div className="text-[calc(13rem/14)] font-semibold text-foreground">
+            {t('Unit prices')}
+          </div>
           <p className="text-[calc(12rem/14)] text-muted-foreground">
             {t('Rates used for cost estimates ($/M tokens).')}
           </p>

@@ -203,6 +203,14 @@ export function AccountUsageBlock({ info }: { info: OauthAccountUsage | undefine
 
   const resetLabel = (resetsAt?: number) => {
     if (!resetsAt) return null;
+    const diffMs = resetsAt - Date.now();
+    if (diffMs > 0 && diffMs < 48 * 3_600_000) {
+      const mins = Math.max(1, Math.round(diffMs / 60_000));
+      const h = Math.floor(mins / 60);
+      const m = mins % 60;
+      const rel = h > 0 ? `${h}h ${m}m` : `${m}m`;
+      return t('Resets in {{time}}', { time: rel });
+    }
     const value = new Date(resetsAt).toLocaleString([], {
       month: 'short',
       day: 'numeric',
@@ -213,8 +221,13 @@ export function AccountUsageBlock({ info }: { info: OauthAccountUsage | undefine
   };
 
   return (
-    <div className="mt-1 min-w-0 space-y-1 overflow-hidden">
+    <div className="mt-1.5 min-w-0 space-y-1.5 overflow-hidden">
       {info.windows.map((windowInfo) => {
+        const pct = Math.max(0, Math.min(100, Math.round(windowInfo.usedPercent)));
+        const barColor =
+          pct >= 90 ? 'bg-destructive' : pct >= 70 ? 'bg-warning' : 'bg-[var(--usage-accent)]';
+        const textColor =
+          pct >= 90 ? 'text-destructive' : pct >= 70 ? 'text-warning' : 'text-foreground/85';
         const reset = resetLabel(windowInfo.resetsAt);
         return (
           <div
@@ -224,17 +237,17 @@ export function AccountUsageBlock({ info }: { info: OauthAccountUsage | undefine
             <span className="w-24 shrink-0 truncate text-muted-foreground" title={windowInfo.label}>
               {windowInfo.label}
             </span>
-            <div className="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-muted">
+            <div className="h-[5px] min-w-0 flex-1 overflow-hidden rounded-full bg-muted">
               <div
-                className="h-full rounded-full bg-primary/70"
-                style={{ width: `${Math.max(0, Math.min(100, windowInfo.usedPercent))}%` }}
+                className={`h-full rounded-full transition-[width] ${barColor}`}
+                style={{ width: `${pct}%` }}
               />
             </div>
-            <span className="w-8 shrink-0 text-right tabular-nums text-muted-foreground">
-              {Math.round(windowInfo.usedPercent)}%
+            <span className={`w-8 shrink-0 text-right font-medium tabular-nums ${textColor}`}>
+              {pct}%
             </span>
             {reset && (
-              <span className="min-w-0 truncate text-right text-muted-foreground/70" title={reset}>
+              <span className="min-w-0 truncate text-right text-muted-foreground/75" title={reset}>
                 {reset}
               </span>
             )}

@@ -67,4 +67,28 @@ describe('ContextInspector microcompaction 统计', () => {
     );
     expect(zero).not.toContain('Microcompaction');
   });
+
+  it('展示分段进度条与会话速率遥测（不编造节省或费用结论）', () => {
+    const html = renderToStaticMarkup(
+      createElement(ContextInspector, {
+        occupancy: occupancy({ contextWindow: 1000, percent: 15 }),
+        stats: {
+          turns: 2,
+          steps: 4,
+          llmMs: 5000,
+          toolMs: 1000,
+          inputTokens: 1000,
+          outputTokens: 200,
+          cacheHitPercent: 88,
+          ttftAvgMs: 420,
+          tokensPerSecond: 142.5,
+        },
+      })
+    );
+    expect(html).toContain('142.5 tok/s');
+    expect(html).toContain('88%');
+    expect(html).toContain('0.42s');
+    expect(html).not.toMatch(/sav(e|ed|ing)/i);
+    expect(html).not.toMatch(/cost/i);
+  });
 });
