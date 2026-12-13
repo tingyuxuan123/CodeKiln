@@ -23,7 +23,12 @@ import type {
   ReceiptLifecycleEvent,
   StartOauthResult,
 } from '@shared/capabilities/types';
-import { validStrengths } from '@shared/collaboration';
+import {
+  isModelStrength,
+  MODEL_STRENGTHS,
+  normalizeStrengths,
+  validStrengths,
+} from '@shared/collaboration';
 import { modelUsability } from '@shared/defaultModel';
 import { normalizeLocale, translate } from '@shared/i18n';
 import { DEFAULT_TRAY_TOGGLE_BINDING } from '@shared/keybindingAccelerator';
@@ -287,6 +292,10 @@ function validateJsonSchema(value: unknown, schema: JsonSchema, path = '$'): str
   if (schema.type === 'null') return value === null ? null : `${path} must be null`;
   if (schema.type === 'array') {
     if (!Array.isArray(value)) return `${path} must be an array`;
+    if (schema.maxItems !== undefined && value.length > schema.maxItems) {
+      return `${path} must contain at most ${schema.maxItems} items`;
+    }
+    if (schema.uniqueItems && new Set(value).size !== value.length) return `${path} must be unique`;
     if (!schema.items) return null;
     for (let index = 0; index < value.length; index += 1) {
       const error = validateJsonSchema(value[index], schema.items, `${path}[${index}]`);
@@ -442,10 +451,30 @@ function referencedIds(
   return null;
 }
 
+/** 只在 schema 校验前归一合法的重复标签，不能过滤掉未知项、超长原数组或额外字段。 */
+function normalizeSubagentStrengths(request: CapabilityInvokeRequest): unknown {
+  if (
+    request.capabilityId !== 'providers.subagent-models.add' &&
+    request.capabilityId !== 'providers.subagent-models.update'
+  )
+    return request.params;
+  const params = asRecord(request.params);
+  if (!params || !Object.hasOwn(params, 'strengths')) return request.params;
+  const { strengths, ...rest } = params;
+  if (strengths === undefined) return rest;
+  if (
+    !Array.isArray(strengths) ||
+    strengths.length > MODEL_STRENGTHS.length ||
+    !Array.from(strengths).every(isModelStrength)
+  )
+    return params;
+  return { ...rest, strengths: normalizeStrengths(strengths) };
+}
+
 /**
  * subagent-models 条目字段解析：providerId/modelId 必须指向已配置且启用的模型行；
  * reasoning/thinkingLevel 的 'follow' 表示清除覆盖（存储层不落 'follow'）；
- * 推理非 'on' 时档位无意义，一律丢弃，与设置页交互保持一致。
+ * 关闭推理保留上次深度，显式跟随则清空。
  */
 function parseSubagentModelFields(
   params: Record<string, unknown>,
@@ -491,19 +520,25 @@ function parseSubagentModelFields(
             (MODEL_THINKING_LEVEL_OVERRIDES as readonly string[]).includes(existing.thinkingLevel)
           ? existing.thinkingLevel
           : undefined;
-  // Off 保留上次深度，与设置页三态一致；只有 follow 清空
-  const thinkingLevel = reasoning ? levelInput : undefined;
+  // 省略开关不同于显式 follow：旧条目可以只覆盖深度，编辑专长不能改变其路由身份。
+  const thinkingLevel = params.reasoning === 'follow' ? undefined : levelInput;
+  let strengths =
+    existing?.providerId === providerId &&
+    existing.modelId === modelId &&
+    validStrengths(existing.strengths)
+      ? existing.strengths
+      : undefined;
+  if (Object.hasOwn(params, 'strengths') && params.strengths !== undefined) {
+    if (!validStrengths(params.strengths)) return invalid('Invalid model strengths');
+    strengths = params.strengths.length ? params.strengths : undefined;
+  }
   return {
     value: {
       providerId,
       modelId,
       description,
       ...(typeof existing?.enabled === 'boolean' ? { enabled: existing.enabled } : {}),
-      ...(existing?.providerId === providerId &&
-      existing.modelId === modelId &&
-      validStrengths(existing.strengths)
-        ? { strengths: existing.strengths }
-        : {}),
+      ...(strengths ? { strengths } : {}),
       ...(reasoning ? { reasoning } : {}),
       ...(thinkingLevel ? { thinkingLevel } : {}),
     },
@@ -1335,11 +1370,12 @@ export class CapabilityGateway {
       );
     }
     const reservation = this.reserveReceipt(context);
-    const schemaError = validateJsonSchema(request.params, spec.inputSchema);
+    const normalized = normalizeSubagentStrengths(request);
+    const schemaError = validateJsonSchema(normalized, spec.inputSchema);
     if (schemaError) {
       return this.finish(context, spec, request, invalid(schemaError), reservation);
     }
-    const params = asRecord(request.params);
+    const params = asRecord(normalized);
     if (!params) {
       return this.finish(
         context,

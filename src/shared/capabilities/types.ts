@@ -15,6 +15,7 @@ export type JsonSchema = {
   readonly required?: readonly string[];
   readonly dependentRequired?: Readonly<Record<string, readonly string[]>>;
   readonly items?: JsonSchema;
+  readonly maxItems?: number;
   readonly additionalProperties?: boolean;
   readonly minLength?: number;
   readonly minimum?: number;

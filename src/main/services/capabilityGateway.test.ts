@@ -1,10 +1,12 @@
 import type { ChildSessionIdentity } from '@shared/builtinAgents';
+import { CAPABILITY_CATALOG } from '@shared/capabilities/catalog';
 import type {
   CapabilityInvocationContext,
   CapabilityInvokeRequest,
   OauthFlowLocator,
   ReceiptLifecycleEvent,
 } from '@shared/capabilities/types';
+import { MODEL_STRENGTHS } from '@shared/collaboration';
 import type { ModelProvider, OauthLoginEvent, SubagentModelEntry } from '@shared/types';
 import { describe, expect, it, vi } from 'vitest';
 import { AgentSessionIndex } from './agentSessionIndex';
@@ -556,6 +558,109 @@ describe('CapabilityGateway OAuth/default/secret/receipt', () => {
     );
     expect(enable.modelResult).toMatchObject({ ok: false, code: 'invalid' });
     expect(patchSettings).not.toHaveBeenCalled();
+  });
+
+  it('子模型新增和编辑只向 Enso 声明白名单专长，不暴露单条开关', () => {
+    for (const id of [
+      'providers.subagent-models.add',
+      'providers.subagent-models.update',
+    ] as const) {
+      const schema = CAPABILITY_CATALOG[id].inputSchema;
+      expect(schema.properties).not.toHaveProperty('enabled');
+      expect(schema.properties?.strengths).toEqual({
+        type: 'array',
+        items: { type: 'string', enum: MODEL_STRENGTHS },
+        uniqueItems: true,
+        maxItems: MODEL_STRENGTHS.length,
+      });
+    }
+  });
+
+  it('子模型写入专长时去重，换模型不继承，空列表清除，手动停用不变', async () => {
+    const { gateway, state } = fixture({
+      providers: [provider({ models: [{ id: 'model-1' }, { id: 'model-2' }] })],
+    });
+    const getRow = () => (state.subagentModels as SubagentModelEntry[])[0];
+    const added = await gateway.invoke(
+      request('tag-add', 'providers.subagent-models.add', {
+        providerId: 'provider-1',
+        modelId: 'model-1',
+        strengths: ['fast', 'research', 'fast'],
+        reasoning: 'on',
+        thinkingLevel: 'low',
+      })
+    );
+    expect(added.modelResult).toMatchObject({ ok: true });
+    expect(getRow()).toMatchObject({ strengths: ['fast', 'research'], thinkingLevel: 'low' });
+    const row = { ...getRow(), enabled: false };
+    state.subagentModels = [row];
+    const update = async (key: string, fields: Record<string, unknown>) => {
+      const result = await gateway.invoke(
+        request(key, 'providers.subagent-models.update', { id: row.id, ...fields })
+      );
+      expect(result.modelResult).toMatchObject({ ok: true });
+      expect(getRow().enabled).toBe(false);
+    };
+    await update('swap', { modelId: 'model-2' });
+    expect(getRow()).not.toHaveProperty('strengths');
+    await update('replace', { strengths: ['review', 'review', 'design'] });
+    expect(getRow().strengths).toEqual(['review', 'design']);
+    await update('clear', { strengths: [] });
+    expect(getRow()).not.toHaveProperty('strengths');
+    await update('swap-with-tags', { modelId: 'model-1', strengths: ['testing'] });
+    expect(getRow().strengths).toEqual(['testing']);
+  });
+
+  it('只编辑专长不丢失跟随开关下的独立档位，显式跟随才清空', async () => {
+    const { gateway, state } = fixture();
+    const base = { id: 'base', providerId: 'provider-1', modelId: 'model-1', description: '' };
+    const preset = { ...base, id: 'preset', thinkingLevel: 'high' };
+    state.subagentModels = [base, preset];
+    const result = await gateway.invoke(
+      request('edit-tags', 'providers.subagent-models.update', {
+        id: preset.id,
+        strengths: ['review'],
+      })
+    );
+    expect(result.modelResult).toMatchObject({ ok: true });
+    expect(state.subagentModels).toEqual([base, { ...preset, strengths: ['review'] }]);
+    expect(
+      pickSubagentModelRefs(state.subagentModels as SubagentModelEntry[], [provider()])
+    ).toHaveLength(2);
+    await gateway.invoke(
+      request('clear-preset', 'providers.subagent-models.update', {
+        id: preset.id,
+        reasoning: 'follow',
+      })
+    );
+    expect(state.subagentModels).toEqual([base, { ...base, id: preset.id, strengths: ['review'] }]);
+  });
+
+  it('子模型非法或过长的原始专长数组、夹带开关均不能写入', async () => {
+    const { gateway, state, patchSettings } = fixture();
+    const model = { providerId: 'provider-1', modelId: 'model-1' };
+    const row = { id: 'test', ...model, description: '', enabled: false, strengths: ['fast'] };
+    state.subagentModels = [row];
+    const invalid = [
+      { strengths: 'fast' },
+      { strengths: null },
+      { strengths: ['review', 'invalid'] },
+      { strengths: [false] },
+      { strengths: [...MODEL_STRENGTHS, 'fast'] },
+      { strengths: ['fast', 'fast'], enabled: true },
+    ];
+    for (const [i, fields] of invalid.entries()) {
+      const added = await gateway.invoke(
+        request(`bad-add-${i}`, 'providers.subagent-models.add', { ...model, ...fields })
+      );
+      const updated = await gateway.invoke(
+        request(`bad-update-${i}`, 'providers.subagent-models.update', { id: row.id, ...fields })
+      );
+      expect(added.modelResult).toMatchObject({ ok: false, code: 'invalid' });
+      expect(updated.modelResult).toMatchObject({ ok: false, code: 'invalid' });
+    }
+    expect(patchSettings).not.toHaveBeenCalled();
+    expect(state.subagentModels).toEqual([row]);
   });
 
   it('子模型更新能力不能夹带 enabled 重新开启禁用条目', async () => {

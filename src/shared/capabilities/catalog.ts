@@ -1,4 +1,5 @@
 import { ACCENT_COLORS } from '../accentColor';
+import { MODEL_STRENGTHS } from '../collaboration';
 import { PRODUCT_SURFACE_INVENTORY, type ProductSurfaceId } from '../productSurfaces';
 import { TERMINAL_SHELLS } from '../terminalShell';
 import { BUILTIN_AGENT_TYPES, BUILTIN_TOOLS } from '../types';
@@ -148,6 +149,12 @@ const SUBAGENT_MODEL_FIELDS = {
   providerId: { type: 'string', minLength: 1 },
   modelId: { type: 'string', minLength: 1 },
   description: { type: 'string' },
+  strengths: {
+    type: 'array',
+    items: { type: 'string', enum: MODEL_STRENGTHS },
+    maxItems: MODEL_STRENGTHS.length,
+    uniqueItems: true,
+  },
   reasoning: { type: 'string', enum: ['on', 'off', 'follow'] },
   thinkingLevel: {
     type: 'string',
@@ -526,14 +533,14 @@ export const CAPABILITY_CATALOG = {
   'providers.subagent-models.add': executable(
     'providers.subagent-models.add',
     reversibleGlobal(
-      'Add one subagent model entry with optional guidance text and reasoning override.',
+      'Add one subagent model entry with optional strengths, guidance text and reasoning override.',
       SUBAGENT_MODEL_ADD_INPUT_SCHEMA
     )
   ),
   'providers.subagent-models.update': executable(
     'providers.subagent-models.update',
     reversibleGlobal(
-      'Edit one subagent model entry; "follow" clears a reasoning override.',
+      'Edit one subagent model entry; strengths: [] clears its tags, "follow" clears a reasoning override.',
       SUBAGENT_MODEL_UPDATE_INPUT_SCHEMA
     )
   ),

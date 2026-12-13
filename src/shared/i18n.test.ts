@@ -225,6 +225,19 @@ describe('SUBAGENT_MODELS_CONFIGURE_PROMPT', () => {
       expect(prompt.length).toBeGreaterThan(200);
       expect(prompt).toContain('scout');
       expect(prompt).toContain('model');
+      for (const field of [
+        'strengths',
+        'reasoning',
+        'thinkingLevel',
+        'research',
+        'review',
+        'implementation',
+        'xhigh',
+      ]) {
+        expect(prompt).toContain(field);
+      }
+      expect(prompt).toMatch(/duplicate|重复/);
+      expect(prompt).toMatch(/manually disabled|手动停用/);
     }
     expect(getTranslation('zh', SUBAGENT_MODELS_CONFIGURE_PROMPT)).not.toBe(
       SUBAGENT_MODELS_CONFIGURE_PROMPT

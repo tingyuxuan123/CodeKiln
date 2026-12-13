@@ -1,6 +1,10 @@
 import type { ModelProvider, SubagentModelEntry } from '@shared/types';
 import { describe, expect, it } from 'vitest';
-import { pickSubagentModelPresets, pickSubagentModelRefs } from './subagentModels';
+import {
+  inspectSubagentModels,
+  pickSubagentModelPresets,
+  pickSubagentModelRefs,
+} from './subagentModels';
 
 const provider = (overrides: Partial<ModelProvider>): ModelProvider => ({
   id: 'p1',
@@ -21,7 +25,7 @@ const entry = (overrides: Partial<SubagentModelEntry>): SubagentModelEntry => ({
   ...overrides,
 });
 
-it('exports individually selectable configured rows for external dispatch, without changing child model deduplication', () => {
+it('外部派发保留逐行预设原名，子代理按思考档位区分名称', () => {
   const entries = [
     entry({ id: 'scout', description: '调研', reasoning: 'on', thinkingLevel: 'high' }),
     entry({ id: 'designer', description: '界面', reasoning: 'on', thinkingLevel: 'low' }),
@@ -49,7 +53,138 @@ it('exports individually selectable configured rows for external dispatch, witho
       thinkingLevel: 'low',
     },
   ]);
-  expect(pickSubagentModelRefs(entries, providers)).toHaveLength(1);
+  expect(pickSubagentModelRefs(entries, providers).map((ref) => ref.name)).toEqual([
+    'OpenAI/gpt-cheap (high)',
+    'OpenAI/gpt-cheap (low)',
+  ]);
+  const same = [entries[0], { ...entries[0], id: 'second' }];
+  expect(pickSubagentModelPresets(same, providers).map((ref) => ref.presetId)).toEqual([
+    'scout',
+    'second',
+  ]);
+  expect(pickSubagentModelRefs(same, providers)[0].name).toBe('OpenAI/gpt-cheap');
+});
+
+describe('inspectSubagentModels', () => {
+  it('与 Main 一样先分配稳定名称再校验订阅，避免同名服务因登录状态变化而串号', () => {
+    const providers = [provider({ id: 'sub', apiKey: '', oauthAccountKey: 'acct' }), provider({})];
+    const entries = [
+      entry({ id: 'sub', providerId: 'sub' }),
+      entry({ id: 'sub2', providerId: 'sub' }),
+      entry({}),
+    ];
+    const mainRefs = pickSubagentModelRefs(entries, providers);
+    const { refs, byEntryId, summary } = inspectSubagentModels(entries, providers, {
+      oauthCredentials: { status: 'ready', authenticatedAccountKeys: new Set() },
+    });
+    expect(refs).toEqual(mainRefs.filter((ref) => ref.providerId === 'p1'));
+    expect(byEntryId.sub2).toEqual({ kind: 'unavailable', reason: 'oauth-account-missing' });
+    expect(summary).toMatchObject({ active: 1, distinctModels: 1, unavailable: 2, duplicate: 0 });
+  });
+
+  it('推理关闭忽略深度，跟随父开关时保留独立深度，脏值不生成新预设', () => {
+    const entries = [
+      entry({ id: 'default' }),
+      entry({ id: 'auto', thinkingLevel: 'high' }),
+      entry({ id: 'on', reasoning: 'on' }),
+      entry({ id: 'review', reasoning: 'on', thinkingLevel: 'xhigh' }),
+      entry({ id: 'off', reasoning: 'off', thinkingLevel: 'high' }),
+      entry({ id: 'off2', reasoning: 'off', thinkingLevel: 'low' }),
+      entry({ id: 'review2', reasoning: 'on', thinkingLevel: 'xhigh', strengths: ['fast'] }),
+      entry({ id: 'bad', reasoning: 'maybe' as never, thinkingLevel: 'ultra' as never }),
+    ];
+    const refs = pickSubagentModelRefs(entries, [provider({})]);
+    expect(refs.map((ref) => ref.name)).toEqual([
+      'OpenAI/gpt-cheap',
+      'OpenAI/gpt-cheap (follow-high)',
+      'OpenAI/gpt-cheap (on)',
+      'OpenAI/gpt-cheap (xhigh)',
+      'OpenAI/gpt-cheap (off)',
+    ]);
+    const result = inspectSubagentModels(entries, [provider({})]);
+    expect(result.refs).toEqual(refs);
+    expect(result.byEntryId).toMatchObject({
+      off2: { kind: 'duplicate', duplicateOfEntryId: 'off' },
+      review2: { kind: 'duplicate', duplicateOfEntryId: 'review' },
+      bad: { kind: 'duplicate', duplicateOfEntryId: 'default' },
+      review: { kind: 'active', ref: refs[3], missingGuidance: false },
+    });
+  });
+
+  it('模型原名本身包含序号或档位时，生成的别名也不能占用它', () => {
+    const models = [{ id: 'm' }, { id: 'm#2' }, { id: 'm (on)' }];
+    const providers = ['a', 'b', 'c'].map((id) => provider({ id, name: 'X', models }));
+    const refs = pickSubagentModelRefs(
+      [
+        entry({ id: 'one', providerId: 'a', modelId: 'm' }),
+        entry({ id: 'two', providerId: 'b', modelId: 'm' }),
+        entry({ id: 'on', providerId: 'c', modelId: 'm', reasoning: 'on' }),
+        entry({ id: 'off', providerId: 'c', modelId: 'm', reasoning: 'off' }),
+        entry({ id: 'literal', providerId: 'a', modelId: 'm#2' }),
+        entry({ id: 'suffix', providerId: 'a', modelId: 'm (on)' }),
+      ],
+      providers
+    );
+    expect(new Set(refs.map((ref) => ref.name)).size).toBe(6);
+    expect(refs.slice(-2).map((ref) => ref.name)).toEqual(['X/m#2', 'X/m (on)']);
+  });
+
+  it('按凭证快照区分停用、不可用、重复和缺少说明，只有生效预设占用去重键', () => {
+    const providers = [
+      provider({}),
+      provider({ id: 'off', enabled: false }),
+      provider({ id: 'key', apiKey: '' }),
+      provider({ id: 'oauth', apiKey: '', oauthAccountKey: 'acct' }),
+    ];
+    const entries = [
+      entry({ id: 'disabled', enabled: false }),
+      entry({ id: 'first', description: '  ' }),
+      entry({ id: 'second', description: '', reasoning: 'on', strengths: ['research'] }),
+      entry({ id: 'duplicate' }),
+      entry({ id: 'off', providerId: 'off' }),
+      entry({ id: 'key', providerId: 'key' }),
+      entry({ id: 'key2', providerId: 'key' }),
+      entry({ id: 'oauth', providerId: 'oauth' }),
+      entry({ id: 'gone', modelId: 'missing' }),
+      entry({ id: 'model', modelId: 'gpt-off' }),
+      entry({ id: 'lost', providerId: 'missing' }),
+    ];
+    expect(inspectSubagentModels).toBeTypeOf('function');
+    const { byEntryId, summary } = inspectSubagentModels(entries, providers, {
+      oauthCredentials: { status: 'ready', authenticatedAccountKeys: new Set() },
+    });
+    expect(summary).toEqual({
+      total: 11,
+      active: 2,
+      distinctModels: 1,
+      duplicate: 1,
+      disabled: 1,
+      unavailable: 7,
+      missingGuidance: 1,
+    });
+    expect(byEntryId).toMatchObject({
+      disabled: { kind: 'disabled' },
+      first: { kind: 'active', missingGuidance: true },
+      second: { kind: 'active', missingGuidance: false },
+      duplicate: { kind: 'duplicate', duplicateOfEntryId: 'first' },
+      off: { reason: 'provider-disabled' },
+      key: { reason: 'api-key-missing' },
+      key2: { reason: 'api-key-missing' },
+      oauth: { reason: 'oauth-account-missing' },
+      gone: { reason: 'model-missing' },
+      model: { reason: 'model-disabled' },
+      lost: { reason: 'provider-missing' },
+    });
+    for (const status of ['unloaded', 'loading', 'error'] as const) {
+      const result = inspectSubagentModels(entries, providers, {
+        oauthCredentials: { status, error: 'offline' },
+      });
+      expect(result.byEntryId.oauth).toEqual({
+        kind: 'unavailable',
+        reason: status === 'error' ? 'oauth-credentials-error' : 'oauth-credentials-loading',
+      });
+    }
+  });
 });
 
 describe('pickSubagentModelRefs', () => {
