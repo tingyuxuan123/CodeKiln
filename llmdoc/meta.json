@@ -68,6 +68,9 @@
     "git/workbench.mdx": {
       "validatedRevision": "19861c553eb534c158ee77ad33c705022e8d65a6",
       "verifiedAt": "2026-12-12T02:22:22.053Z"
+    },
+    "sessions/subagent-model-routing.mdx": {
+      "validatedRevision": null
     }
   },
   "convergence": {

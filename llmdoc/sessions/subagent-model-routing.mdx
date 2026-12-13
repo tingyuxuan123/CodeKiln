@@ -1,0 +1,43 @@
+---
+description: "子代理模型路由：推理预设去重与外部 presetId 的区别、同名 OAuth 预留序号、设置预览与派发快照、strengths 写入和专长冲突。"
+kind: architecture
+code:
+  paths:
+    - src/shared/subagentModels.ts
+    - src/shared/collaboration.ts
+    - src/shared/types/assets.ts
+    - src/shared/types/agent.ts
+    - src/shared/capabilities/catalog.ts
+    - src/main/services/capabilityGateway.ts
+    - src/main/services/agentHost.ts
+    - src/main/services/agentDispatchService.ts
+    - src/agent/subagent.ts
+    - src/agent/childReasoning.ts
+    - src/agent/supervisor.ts
+    - src/renderer/components/settings/SubagentModelsSettings.tsx
+relations:
+  related:
+    - sessions/model-reasoning.mdx
+---
+
+# 子代理模型路由
+
+## 同一份设置，两种身份
+
+主会话的模型偏好不能用作子代理去重键。工具选的是 `(providerId, modelId, 条目推理预设)`，不是模型当前实际运行的档位。关闭推理时记住的深度不区分预设；跟随父开关但指定深度，仍不同于完全跟随或显式开启。同键只取首个静态可用条目，后续行的说明和专长不合并。
+
+外部配对派发选的是设置行 `presetId`。即使模型和预设都相同，也要保留各自可用的行，不能复用工具去重后的候选或用显示名回查。
+
+## 先分配名称，再核验凭证
+
+设置预览与 Main 都在物化后的模型目录上按静态配置命名（`inspectSubagentModels`）。多预设用档位区分，重名追加序号，生成的别名须避开其他模型的原名。**未认证的 OAuth 条目不参与派发，但仍占名**；若先按登录状态过滤，另一个同名服务就可能接到原本不属于它的请求。
+
+设置预览反映当前配置，不会刷新已有父会话的工具枚举。父会话启动时，Main 核验凭证后下发候选快照；worker 据此生成枚举、选型说明和 coworker 直雇选项。经 Main 派发指定模型时，还要按当前可用列表精确查名，已不可用就拒绝，不能改派近似名称。
+
+## 专长与覆盖边界
+
+- 没有说明和专长的候选只缺选型提示，不从 `model` 枚举移除。`strengths` 是用户声明的路由偏好，不赋予固定或跟随型角色改选模型的权限。
+- `subagent` 仅在 `strength` 唯一命中一个候选且未指定模型时自动补名。多项命中须明确选中其中之一；显式模型与专长矛盾也要拒绝。先匹配完整枚举名，再尝试解析思考后缀，以免把模型名末尾的 `:high` 误切成派发参数。
+- 选中预设不保证最终推理档位。没有派发 `thinking` 时，子代理类型的推理设置逐字段优先于所选模型配置，缺项再跟随父会话。
+- 读取旧配置可过滤非法专长；能力网关写入则只在 schema 校验前对长度合规、全在白名单内的数组去重。未知项、原数组超限或额外字段必须拒绝，不能清洗成合法写入。更新时省略 `strengths` 仅在同一服务和模型下保留合法旧标签；换模不继承，显式 `[]` 清空。
+- 网关新增和更新都不接受单行 `enabled`；只改专长须保留跟随父开关时的独立深度，不能把省略 `reasoning` 当作显式 `reasoning: 'follow'` 清空覆盖，否则不同预设会被错误合并。
