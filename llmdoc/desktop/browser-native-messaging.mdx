@@ -1,5 +1,5 @@
 ---
-description: "内置 Electron BrowserHost 的 DOM 就绪与动作回执边界、browserTarget 与旧 external 历史；Native Messaging 退役及打包升级清理（macOS/Linux 清单、Windows HKCU）。"
+description: "内置 Electron BrowserHost 的 DOM 就绪与动作回执边界、browserTarget 与旧 external 历史；Agent 控制周期内的指针提示、控制条窄栏降级与用户输入拦截；Native Messaging 退役及打包升级清理（macOS/Linux 清单、Windows HKCU）。"
 kind: architecture
 code:
   paths:
@@ -7,10 +7,14 @@ code:
     - src/agent/tools/browser.ts
     - src/main/index.ts
     - src/main/ipc/agent.ts
+    - src/main/services/browserControlPill.ts
+    - src/main/services/browserControlPill.test.ts
     - src/main/services/browserHost.ts
     - src/main/services/retiredBrowserRegistration.ts
     - src/main/services/retiredBrowserRegistration.test.ts
     - src/shared/browser/actionReceipt.ts
+    - src/shared/browser/pointerCue.ts
+    - src/shared/browser/pointerCue.test.ts
     - src/shared/browser/readingScripts.ts
     - src/shared/browser/target.ts
     - src/shared/browser/targetReceipt.ts
@@ -25,6 +29,9 @@ code:
 - **内置执行不依赖外置连接。** Main 将 Agent 的 `browser_*` 调用交给内置 Electron `BrowserHost`。旧 Native Messaging 的目标切换、外置桥和随包宿主及扩展均已退役；不保留外置分派或回退，内置执行也不等待升级清理。
 - **DOM 已就绪的动作不应等慢子资源。** Electron 的 `WebContents.executeJavaScript` 在 DOM 就绪后仍可能等到 `did-stop-loading`；仅回执观察、空壳短等和点填准备的固定脚本可用已就绪的当前 `WebFrameMain` 绕过等待。新主文档导航开始和提交均撤销就绪标记，不放宽代次、ref 或审批校验。首屏判定不把脚本原文或隐藏资源算作可见内容。
 - **回执证明落点，不证明成功。** Main 给结构化结果写入 `browserTarget: "builtin"`，包括仍可回传的 `browser_act` 中断进度。只要仍读取旧会话，`external` 就是只读历史值，不表示可选目标，也不能改写为 `builtin`。时间线不按默认值或模型描述给审批中或缺少合法回执的动作补标；只有组内每条回执的目标一致才给整组标注落点。
+- **控制提示的有效期是控制周期，不是动作脉冲。** 指针提示的 `held` 传的是 `tab.visualTurn`：回合持有期间不设移除定时器，只有回合外的单次动作才在 2500 毫秒后自清；进度计数随单次调用清空，控制条标签仍在。提示可见性要在长等待和跨调用间隙验收，动作瞬间的截图或回执即时画面都不代表整段控制周期。
+- **窄栏会整条隐藏控制条。** 页面宽度小于 218 DIP 时 `controlBounds` 返回 null，控制条不挂载；再窄则标签退化为紧凑文案、省掉进度，被拦操作只闪一次更短的「先接管」提示。窄栏下不能把控制条文字当作控制状态的唯一证据。
+- **Agent 持有期间拦截用户输入，被拦的尝试不构成接管。** `agentControls` 为真且非 Agent 自身派发时，`before-mouse-event` 与 `before-input-event` 一律 prevent；滚轮另在隔离世界注入 `GUARD_WHEEL`，显式接手后改为 `RELEASE_WHEEL`。被拦的点击或按键只闪提示、不改变归属。派发前的拦截是尽力而为：Chromium 仍可能把已锁存的触控板手势送到 guest，所以 Agent 自己的滚动走 `scrollBy`，不用 wheel 事件。
 - **升级只清理应用所有的残留。** 仅打包版 Main 在启动后后台尽力清理，开发版不动。只移除在当前用户范围内与旧 CodeKiln 身份或专用布局匹配的清单、暂存宿主和 endpoint 描述文件；Windows 仅注销指向旧清单位置的 HKCU 32 位视图默认值，不删整键。清理不跟随候选链接或 endpoint 所指对象，不卸载扩展、不动浏览器用户资料。注册表域与文件域各自按自身条件判定：文件已消失不构成跳过注销的理由，反之亦然。支持的升级路径仍可能带来此类残留时，保留这项清理。
 - **注册表仿真不能替代实机升级。** 修改 Windows 清理规则时，用留有旧登记的安装验证打包版升级，检查实际用户注册表只移除了匹配的默认值，且原有浏览器资料未受影响。验证须构造「只清理了部分持久化域」的旧安装（如暂存目录已删、注册表仍指向其原位置）。
 - **早返回要用真实 `WebContents` 复核。** 度量口径是从目标请求发出到可观察回执或操作结果，不是从脚本开始执行算起；替身里的 `executeJavaScript` 若立即返回，测试通过也证明不了导航可提前回传。
