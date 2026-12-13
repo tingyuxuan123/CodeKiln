@@ -1,5 +1,5 @@
 import type { ModelProvider, SubagentModelEntry } from '@shared/types';
-import { createElement } from 'react';
+import { createElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { SubagentModelsSettings } from './SubagentModelsSettings';
@@ -24,16 +24,18 @@ const harness = vi.hoisted(() => ({
   updateEntry: vi.fn(),
 }));
 
-vi.mock('@/i18n', () => ({
-  useI18n: () => ({ t: (key: string) => key }),
-}));
+vi.mock('@/i18n', async () => {
+  const { translate } = await import('@shared/i18n');
+  return { useI18n: () => ({ t: translate.bind(null, 'en') }) };
+});
 
 vi.mock('@/stores/settings', () => ({
   useSettingsStore: (selector: (state: Record<string, unknown>) => unknown) =>
     selector(harness.state),
 }));
 
-vi.mock('@/stores/oauthCredentials', () => ({
+vi.mock('@/stores/oauthCredentials', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/stores/oauthCredentials')>()),
   useOauthCredentialStore: (
     selector: (state: {
       snapshot: {
@@ -48,7 +50,13 @@ vi.mock('@/stores/oauthCredentials', () => ({
         availability: { status: 'ready', authenticatedAccountKeys: new Set() },
       },
     }),
-  usableProvidersForOauthSnapshot: (entries: ModelProvider[]) => entries,
+}));
+
+// SSR 时直接展开预览；专长弹层仍按真实默认状态关闭。
+vi.mock('@/components/ui/collapsible', () => ({
+  Collapsible: 'div',
+  CollapsibleTrigger: 'button',
+  CollapsiblePanel: 'section',
 }));
 
 vi.mock('@/components/ui/button', () => ({
@@ -56,7 +64,11 @@ vi.mock('@/components/ui/button', () => ({
     if (props['data-slot'] === 'subagent-model-follow' && typeof props.onClick === 'function') {
       harness.followClicks.push(props.onClick as () => void);
     }
-    return createElement('button', { type: 'button', 'data-slot': props['data-slot'] });
+    return createElement(
+      'button',
+      { type: 'button', 'data-slot': props['data-slot'] },
+      props.children as ReactNode
+    );
   },
 }));
 
@@ -84,9 +96,9 @@ function entry(id: string, overrides: Partial<SubagentModelEntry> = {}): Subagen
   };
 }
 
-function renderEntries(entries: SubagentModelEntry[]) {
+function renderEntries(entries: SubagentModelEntry[], directory = providers) {
   harness.state = {
-    providers,
+    providers: directory,
     subagentModelsEnabled: true,
     subagentModels: entries,
     setSubagentModelsEnabled: vi.fn(),
@@ -112,12 +124,66 @@ describe('SubagentModelsSettings reasoning controls', () => {
     const html = renderEntries([entry('configured', { strengths: ['review'] })]);
     expect(html).toContain('aria-pressed="true"');
     expect(html).toContain('Review');
+    expect(html).not.toContain('aria-pressed="false"');
+    expect(html).not.toContain('Research');
+    expect(html).toContain('<textarea');
     (harness.pickerProps[0].onSelect as (p: string, m: string) => void)('api', 'other');
     expect(harness.updateEntry).toHaveBeenCalledWith('configured', {
       providerId: 'api',
       modelId: 'other',
       strengths: undefined,
     });
+  });
+
+  it('展示实际生效的模型枚举与指引，重复、停用行不占名额', () => {
+    const html = renderEntries([
+      entry('review', {
+        description: 'Deep review',
+        strengths: ['review'],
+        reasoning: 'on',
+        thinkingLevel: 'xhigh',
+      }),
+      entry('duplicate', { reasoning: 'on', thinkingLevel: 'xhigh' }),
+      entry('coding', { description: 'Build', reasoning: 'on', thinkingLevel: 'medium' }),
+      entry('disabled', { enabled: false }),
+    ]);
+    expect(html).toContain('Preview routing rules');
+    expect(html).toContain('2 active');
+    expect(html).toContain('1 distinct model');
+    expect(html).toContain('1 duplicate');
+    expect(html).toContain('1 disabled');
+    expect(html).toContain('Duplicate · ignored');
+    expect(html).toContain(
+      'API entry/model (xhigh): [review] Deep review; API entry/model (medium): Build'
+    );
+    expect(html).not.toContain(': duplicate');
+    expect(html.match(/<textarea/g)).toHaveLength(4);
+    expect(harness.pickerProps).toHaveLength(4);
+  });
+
+  it('按完整目录显示失效原因，区分缺路由说明与无生效模型', () => {
+    const directory = [
+      providers[0],
+      { ...providers[0], id: 'off', enabled: false },
+      { ...providers[0], id: 'key', apiKey: '' },
+      { ...providers[0], id: 'oauth', oauthAccountKey: 'expired', apiKey: '' },
+    ];
+    const entries = [
+      entry('provider', { providerId: 'off' }),
+      entry('missing-key', { providerId: 'key' }),
+      entry('expired', { providerId: 'oauth' }),
+      entry('model', { modelId: 'gone' }),
+    ];
+    const html = renderEntries(entries, directory);
+    expect(html).toContain('4 unavailable');
+    expect(html).toContain('Provider unavailable');
+    expect(html.match(/Missing credentials/g)).toHaveLength(2);
+    expect(html).toContain('Model unavailable');
+    expect(html).toContain('No active models');
+    const untagged = renderEntries([entry('empty', { description: '  ' })]);
+    expect(untagged).toContain('No routing hint');
+    expect(untagged).toContain('only sees model names');
+    expect(renderEntries([])).not.toContain('Preview routing rules');
   });
   it.each([undefined, 'on'] as const)(
     '缺深度的旧数据只在点击 On 后原子初始化推理和支持档位：%s',
