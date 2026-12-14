@@ -1,32 +1,28 @@
-version: 0.3.34
+version: 0.3.35
 files:
-  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.34/CodeKiln-0.3.34-arm64-mac.zip
-    sha512: OvLtwUZooPh7GK89cUCgcTqH6zg+NZxnfIM99Az+fWg1V3A1BQnoab8J/kcc5uivZX8Q/+GFKAdMEApoIRN0QQ==
-    size: 188895760
-  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.34/CodeKiln-0.3.34-arm64.dmg
-    sha512: idRFlKtOKUBJMZjXXwp/YEx7DyrqlxUHJWTVP0bG7Y8FO7baH6FnyRLJDm18oUrMTjiXnZQy8Br6wOPk1gXj7Q==
-    size: 183171351
-path: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.34/CodeKiln-0.3.34-arm64-mac.zip
-sha512: OvLtwUZooPh7GK89cUCgcTqH6zg+NZxnfIM99Az+fWg1V3A1BQnoab8J/kcc5uivZX8Q/+GFKAdMEApoIRN0QQ==
-releaseDate: 2026-12-13T10:25:39.008Z
-releaseName: CodeKiln 0.3.34 — 个人测试
+  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.35/CodeKiln-0.3.35-arm64-mac.zip
+    sha512: 5liCLOK3lTfBvLemPJCgppt05QM7uxHVBXPNayQ4tb8FcEMt1ngjBnG9t6AUBJ/CLcfrE+hKum/18yrjFU0UZw==
+    size: 188896445
+  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.35/CodeKiln-0.3.35-arm64.dmg
+    sha512: FAcXRB9fn+8KXYi2nQZl1utGATChdUWZWDnvqvHtJHUmN/YMaPbEHcfxonWkOOuK3tbaYwOfnHlMnymgx3kd6w==
+    size: 183168109
+path: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.35/CodeKiln-0.3.35-arm64-mac.zip
+sha512: 5liCLOK3lTfBvLemPJCgppt05QM7uxHVBXPNayQ4tb8FcEMt1ngjBnG9t6AUBJ/CLcfrE+hKum/18yrjFU0UZw==
+releaseDate: 2026-12-14T02:04:35.757Z
+releaseName: CodeKiln 0.3.35 — 个人测试
 releaseNotes: >
-  # CodeKiln 0.3.34
+  # CodeKiln 0.3.35
 
 
-  - 子代理选型改为按「模型服务 + 模型 +
-  条目推理预设」去重，不再按模型当前实际运行的档位；同键只取首个静态可用条目，关闭推理时记住的深度不区分预设，跟随父开关但指定深度仍不同于完全跟随。
+  - 移除手动雇佣协作者功能：删除主进程、preload 与渲染层的雇佣 IPC 和弹窗入口，Subagents 菜单只在确实存在协作者或子代理时显示。
 
-  - 专长标签可由主 Agent 通过允许清单校验后写入或清空，只有一条条目具备某项专长时可被按专长直接派发。
+  - 修复设计画布封面合成与瓦片摄入 Worker 因打包改名导致的模块引用错误，画布封面和瓦片导入恢复正常。
 
-  - 设置页子代理列表新增专长标签选择、路由诊断与生效规则预览，并标出工具实际看到的 `model` 与 `modelGuide`
-  两段内容；重复、不可用、已停用的条目单独提示。
-
-  - 「预览路由规则」的可选模型和选型指引补上中文字段说明，未选专长时的按钮改为「添加」。
+  - 画框的 contain 隔离移到内层容器，悬浮菜单不再被相邻画框遮挡。
 
 
   ---
 
 
-  个人测试通道 0.3.34：仅供信任 EnsoCode Local Signing 证书的 Mac arm64
+  个人测试通道 0.3.35：仅供信任 EnsoCode Local Signing 证书的 Mac arm64
   使用。不是正式发布（latest），未公证。安装与重启由用户操作。
