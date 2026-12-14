@@ -1389,7 +1389,13 @@ async function runAgentControl(
       });
       if (!spawned.ok || !request.wait) return spawned;
       const waited = await agentService.wait(
-        { context, requestId: `${requestId}:wait`, runIds: [spawned.value.runId], until: 'all' },
+        {
+          context,
+          requestId: `${requestId}:wait`,
+          runIds: [spawned.value.runId],
+          until: 'all',
+          ...(request.timeoutMs !== undefined ? { timeoutMs: request.timeoutMs } : {}),
+        },
         signal
       );
       return waited.ok ? { ok: true, value: { ...spawned.value, report: waited.value } } : waited;
@@ -1406,7 +1412,13 @@ async function runAgentControl(
       });
       if (!sent.ok || !request.wait) return sent;
       const waited = await agentService.wait(
-        { context, requestId: `${requestId}:wait`, runIds: [sent.value.runId], until: 'all' },
+        {
+          context,
+          requestId: `${requestId}:wait`,
+          runIds: [sent.value.runId],
+          until: 'all',
+          ...(request.timeoutMs !== undefined ? { timeoutMs: request.timeoutMs } : {}),
+        },
         signal
       );
       return waited.ok ? { ok: true, value: { ...sent.value, report: waited.value } } : waited;

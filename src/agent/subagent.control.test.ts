@@ -721,6 +721,79 @@ describe('unified subagent tool', () => {
     expect(deps.invoke).toHaveBeenLastCalledWith({ operation: 'list', limit: 20 }, undefined);
   });
 
+  it.each([
+    {
+      input: {
+        operation: 'spawn',
+        description: 'd',
+        prompt: 'p',
+        wait: true,
+        timeoutMs: 86_400_000,
+      },
+      expected: { mode: 'coworker', timeoutMs: 600_000 },
+    },
+    {
+      input: { operation: 'send', agentId: 'a', message: 'm', wait: true, timeoutMs: 45_000 },
+      expected: { delivery: 'auto', timeoutMs: 45_000 },
+    },
+  ])('$input.operation 附带等待时，归一并转发 timeoutMs', async ({ input, expected }) => {
+    const { tool, deps } = setup();
+    const original = { ...input };
+    const prepared = tool.prepareArguments!(input);
+    expect(prepared).toEqual({ ...original, timeoutMs: expected.timeoutMs });
+    expect(matchesJsonSchema(tool.parameters as unknown as JsonSchema, prepared)).toBe(true);
+    expect(tool.prepareArguments!(prepared)).toEqual(prepared);
+    expect(input).toEqual(original);
+    await tool.execute('attached', prepared, undefined, undefined, {} as never);
+    expect(deps.invoke).toHaveBeenCalledExactlyOnceWith({ ...original, ...expected }, undefined);
+  });
+
+  it.each([
+    { operation: 'spawn', description: 'd', prompt: 'p', timeoutMs: 120_000 },
+    { operation: 'spawn', description: 'd', prompt: 'p', wait: false, timeoutMs: 0 },
+    { operation: 'send', agentId: 'a', message: 'm', wait: false, timeoutMs: 120_000 },
+  ])('后台 $operation 忽略数值 timeoutMs，不自动等待', async (input) => {
+    const { tool, deps } = setup();
+    const { timeoutMs, ...rest } = input;
+    const prepared = tool.prepareArguments!(input);
+    expect(prepared).toEqual(rest);
+    expect(input.timeoutMs).toBe(timeoutMs);
+    expect(matchesJsonSchema(tool.parameters as unknown as JsonSchema, prepared)).toBe(true);
+    expect(tool.prepareArguments!(prepared)).toEqual(prepared);
+    const result = await tool.execute('background', prepared, undefined, undefined, {} as never);
+    expect(result.details).toMatchObject({ request: { ...rest, wait: false } });
+    expect(result.details).not.toHaveProperty('request.timeoutMs');
+    expect(deps.invoke).toHaveBeenCalledTimes(1);
+  });
+
+  it('错误类型的 timeoutMs 和不支持等待的操作仍在派发前拒绝', async () => {
+    const { tool, deps } = setup();
+    for (const timeoutMs of ['fast', Number.NaN, Number.POSITIVE_INFINITY, {}]) {
+      const spawn = { operation: 'spawn', prompt: 'p', timeoutMs };
+      for (const input of [spawn, { ...spawn, wait: true }]) {
+        expect(() => tool.prepareArguments!(input)).toThrow();
+        await expect(
+          tool.execute('bad', input, undefined, undefined, {} as never)
+        ).rejects.toThrow();
+      }
+    }
+    const report = { operation: 'report', runId: 'r', timeoutMs: 1000 };
+    expect(() => tool.prepareArguments!(report)).toThrow(/timeoutMs/);
+    await expect(tool.execute('bad', report, undefined, undefined, {} as never)).rejects.toThrow(
+      /timeoutMs/
+    );
+    expect(deps.invoke).not.toHaveBeenCalled();
+  });
+
+  it('spawn 仅丢弃空数组 runIds 占位，不接受实际 Run 身份', () => {
+    const { tool } = setup();
+    const spawn = { operation: 'spawn', description: 'd', prompt: 'p' };
+    const prepared = tool.prepareArguments!({ ...spawn, runIds: [] });
+    expect(prepared).toEqual(spawn);
+    expect(matchesJsonSchema(tool.parameters as unknown as JsonSchema, prepared)).toBe(true);
+    expect(() => tool.prepareArguments!({ ...spawn, runIds: ['r1'] })).toThrow(/runIds/);
+  });
+
   it('wait 超过上限的 timeoutMs 在 schema 校验前截到 10 分钟，不报错', async () => {
     const { tool, deps } = setup();
     expect(

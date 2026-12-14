@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  AGENT_WAIT_MAX_MS,
   parseAgentCommand,
   parseAgentControlToolRequest,
   parseAgentSessionCustomEntry,
@@ -390,6 +391,18 @@ describe('agent control tool protocol', () => {
         timeoutMs: 100,
       })
     ).not.toBeNull();
+  });
+
+  it.each([
+    { operation: 'spawn', mode: 'task', description: 'd', prompt: 'p', timeoutMs: 120_000 },
+    { operation: 'send', agentId: 'a', message: 'm', delivery: 'auto', timeoutMs: 45_000 },
+  ])('$operation accepts a bounded timeout only for an attached wait', (request) => {
+    const waiting = { ...request, wait: true };
+    expect(parseAgentControlToolRequest(waiting)).toEqual(waiting);
+    expect(parseAgentControlToolRequest({ ...request, wait: false, timeoutMs: 1000 })).toBeNull();
+    for (const timeoutMs of [-1, 1.5, AGENT_WAIT_MAX_MS + 1, '100', Number.NaN]) {
+      expect(parseAgentControlToolRequest({ ...waiting, timeoutMs })).toBeNull();
+    }
   });
 
   it('rejects invalid operation combinations, duplicate waits and free shell gate', () => {

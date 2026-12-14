@@ -654,6 +654,7 @@ export type AgentControlToolRequest =
       model?: string;
       thinking?: AgentControlThinkingLevel;
       wait: boolean;
+      timeoutMs?: number;
       schema?: unknown;
       gate?: AgentRunGate;
     }
@@ -664,6 +665,7 @@ export type AgentControlToolRequest =
       delivery: AgentDelivery;
       expectedRunId?: string;
       wait: boolean;
+      timeoutMs?: number;
       schema?: unknown;
       gate?: AgentRunGate;
     }
@@ -689,6 +691,12 @@ export function parseAgentControlToolRequest(value: unknown): AgentControlToolRe
     typeof input === 'string' && input.trim().length > 0;
   const optionalString = (input: unknown): input is string | undefined =>
     input === undefined || nonEmpty(input);
+  const optionalTimeoutMs = (input: unknown): input is number | undefined =>
+    input === undefined ||
+    (typeof input === 'number' &&
+      Number.isInteger(input) &&
+      input >= 0 &&
+      input <= AGENT_WAIT_MAX_MS);
   const schemaValid = value.schema === undefined || isRecord(value.schema);
   const gateValid = (gate: unknown): gate is AgentRunGate => {
     if (!isRecord(gate)) return false;
@@ -707,6 +715,7 @@ export function parseAgentControlToolRequest(value: unknown): AgentControlToolRe
         'model',
         'thinking',
         'wait',
+        'timeoutMs',
         'schema',
         'gate',
       ]) &&
@@ -720,6 +729,8 @@ export function parseAgentControlToolRequest(value: unknown): AgentControlToolRe
           value.thinking === 'off' ||
           THINKING_LEVELS.includes(value.thinking as ThinkingLevel)) &&
         typeof value.wait === 'boolean' &&
+        optionalTimeoutMs(value.timeoutMs) &&
+        (value.timeoutMs === undefined || value.wait === true) &&
         schemaValid &&
         optionalGate
         ? (value as unknown as AgentControlToolRequest)
@@ -732,6 +743,7 @@ export function parseAgentControlToolRequest(value: unknown): AgentControlToolRe
         'delivery',
         'expectedRunId',
         'wait',
+        'timeoutMs',
         'schema',
         'gate',
       ]) &&
@@ -740,6 +752,8 @@ export function parseAgentControlToolRequest(value: unknown): AgentControlToolRe
         (value.delivery === 'auto' || value.delivery === 'steer' || value.delivery === 'next') &&
         optionalString(value.expectedRunId) &&
         typeof value.wait === 'boolean' &&
+        optionalTimeoutMs(value.timeoutMs) &&
+        (value.timeoutMs === undefined || value.wait === true) &&
         schemaValid &&
         optionalGate
         ? (value as unknown as AgentControlToolRequest)
@@ -751,10 +765,7 @@ export function parseAgentControlToolRequest(value: unknown): AgentControlToolRe
         value.runIds.every((runId) => nonEmpty(runId)) &&
         new Set(value.runIds).size === value.runIds.length &&
         (value.until === 'all' || value.until === 'any') &&
-        (value.timeoutMs === undefined ||
-          (Number.isInteger(value.timeoutMs) &&
-            (value.timeoutMs as number) >= 0 &&
-            (value.timeoutMs as number) <= AGENT_WAIT_MAX_MS))
+        optionalTimeoutMs(value.timeoutMs)
         ? (value as unknown as AgentControlToolRequest)
         : null;
     case 'report':

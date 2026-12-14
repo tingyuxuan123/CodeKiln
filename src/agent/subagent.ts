@@ -83,10 +83,11 @@ const OPERATION_FIELDS: Record<string, readonly string[]> = {
     'modelReason',
     'thinking',
     'wait',
+    'timeoutMs',
     'schema',
     'gate',
   ],
-  send: ['agentId', 'message', 'delivery', 'expectedRunId', 'wait', 'schema', 'gate'],
+  send: ['agentId', 'message', 'delivery', 'expectedRunId', 'wait', 'timeoutMs', 'schema', 'gate'],
   wait: ['runId', 'runIds', 'until', 'timeoutMs'],
   report: ['runId'],
   stop: ['runId'],
@@ -272,6 +273,7 @@ export function createUnifiedSubagentTool(deps: UnifiedSubagentDeps): ToolDefini
         ...(modelName ? { model: modelName } : {}),
         ...(thinking ? { thinking } : {}),
         wait: params.wait ?? false,
+        ...(params.timeoutMs !== undefined ? { timeoutMs: params.timeoutMs } : {}),
         ...(schema !== undefined ? { schema } : {}),
         ...(params.gate !== undefined ? { gate: params.gate } : {}),
       };
@@ -288,6 +290,7 @@ export function createUnifiedSubagentTool(deps: UnifiedSubagentDeps): ToolDefini
         delivery: params.delivery ?? 'auto',
         ...(expectedRunId ? { expectedRunId } : {}),
         wait: params.wait ?? false,
+        ...(params.timeoutMs !== undefined ? { timeoutMs: params.timeoutMs } : {}),
         ...(schema !== undefined ? { schema } : {}),
         ...(params.gate !== undefined ? { gate: params.gate } : {}),
       });
@@ -393,11 +396,18 @@ export function createUnifiedSubagentTool(deps: UnifiedSubagentDeps): ToolDefini
         params.strength = strength;
       }
     }
+    // 平面 schema 可能让模型在后台派发时也填上等待时限；它不限制子代理运行时间。
     if (
-      params.operation === 'wait' &&
-      nonEmptyText(params.runId) &&
+      (params.operation === 'spawn' || params.operation === 'send') &&
+      params.wait !== true &&
+      typeof params.timeoutMs === 'number' &&
+      Number.isFinite(params.timeoutMs)
+    )
+      delete params.timeoutMs;
+    if (
       Array.isArray(params.runIds) &&
-      params.runIds.length === 0
+      params.runIds.length === 0 &&
+      (params.operation !== 'wait' || nonEmptyText(params.runId))
     )
       delete params.runIds;
     const request = normalize(params);
@@ -587,7 +597,7 @@ export function createUnifiedSubagentTool(deps: UnifiedSubagentDeps): ToolDefini
           type: 'integer',
           minimum: 0,
           maximum: AGENT_WAIT_MAX_MS,
-          description: `Wait timeout in ms. Default ${AGENT_WAIT_DEFAULT_MS}, capped at ${AGENT_WAIT_MAX_MS}.`,
+          description: `Wait timeout in ms for wait, or spawn/send with wait:true. Default ${AGENT_WAIT_DEFAULT_MS}, capped at ${AGENT_WAIT_MAX_MS}.`,
         },
         status: { type: 'string', enum: ['creating', 'ready', 'active', 'parked', 'closed'] },
         cursor: { type: 'string' },
