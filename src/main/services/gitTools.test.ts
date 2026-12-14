@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GitTools } from './gitTools';
 import { GitRepository } from './gitVersionControl';
 
@@ -16,6 +16,8 @@ const read = () => readFileSync(join(dir, 'a b'), 'utf8');
 const current = () => ({ head: git('rev-parse', 'HEAD').trim(), branch: 'main' });
 beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), 'kiln-tools-'));
+  vi.stubEnv('GIT_CONFIG_GLOBAL', join(dir, '.git', 'empty.gitconfig'));
+  vi.stubEnv('GIT_CONFIG_NOSYSTEM', '1');
   git('init', '-b', 'main');
   git('config', 'user.name', 'Test');
   git('config', 'user.email', 'test@example.org');
@@ -27,7 +29,10 @@ beforeEach(async () => {
   repo = await GitRepository.open(dir);
   tools = new GitTools(repo);
 });
-afterEach(() => rmSync(dir, { recursive: true, force: true }));
+afterEach(() => {
+  vi.unstubAllEnvs();
+  rmSync(dir, { recursive: true, force: true });
+});
 
 it('keeps unrelated staged changes and unselected lines out of a partial commit', async () => {
   write('other', 'other');
@@ -142,6 +147,73 @@ it('publishes and pushes to a local bare remote, and rejects a stale force lease
   expect(git('--git-dir', bare, 'rev-parse', 'main').trim()).toBe(second);
   await tools.act(current(), { kind: 'sync', upstream: 'origin/main' });
   expect(current().head).toBe(second);
+});
+
+describe('同步面板带未提交改动拉取', () => {
+  const upstream = 'origin/main';
+  let bare: string;
+  beforeEach(() => {
+    bare = join(dir, '.git', 'remote.git');
+    git('init', '--bare', '-b', 'main', bare);
+    git('remote', 'add', 'origin', bare);
+    git('push', '-u', 'origin', 'main');
+    const peer = join(dir, '.git', 'peer');
+    git('clone', bare, peer);
+    writeFileSync(join(peer, 'a b'), 'ONE\ntwo\nthree\n');
+    git(
+      '-C',
+      peer,
+      '-c',
+      'user.name=Peer',
+      '-c',
+      'user.email=peer@example.org',
+      'commit',
+      '-am',
+      'remote'
+    );
+    git('-C', peer, 'push');
+    write('notes', 'notes.txt');
+  });
+
+  it.each(['pullMerge', 'pullRebase'] as const)(
+    '%s 自动恢复本地改动，不提交未跟踪文件',
+    async (kind) => {
+      write('one\ntwo\nTHREE\n');
+      await tools.act(current(), { kind, upstream });
+      expect(read()).toBe('ONE\ntwo\nTHREE\n');
+      expect(git('show', 'HEAD:a b')).toBe('ONE\ntwo\nthree\n');
+      expect(readFileSync(join(dir, 'notes.txt'), 'utf8')).toBe('notes');
+      expect(git('stash', 'list')).toBe('');
+    },
+    30_000
+  );
+
+  it('分叉后同步只推送已提交内容，保留本地未提交改动', async () => {
+    write('committed', 'local.txt');
+    git('add', 'local.txt');
+    git('commit', '-m', 'local');
+    write('one\ntwo\nTHREE\n');
+    await tools.act(current(), { kind: 'sync', upstream });
+    expect(git('--git-dir', bare, 'rev-parse', 'main').trim()).toBe(current().head);
+    expect(git('--git-dir', bare, 'show', 'main:local.txt')).toBe('committed');
+    expect(git('--git-dir', bare, 'show', 'main:a b')).toBe('ONE\ntwo\nthree\n');
+    expect(read()).toBe('ONE\ntwo\nTHREE\n');
+    expect(git('ls-files', '--others', '--exclude-standard')).toBe('notes.txt\n');
+  }, 30_000);
+
+  it.each(['pullMerge', 'pullRebase', 'sync'] as const)(
+    '%s 仅落后时报告恢复冲突，保留原储藏',
+    async (kind) => {
+      write('mine\ntwo\nthree\n');
+      expect(await tools.act(current(), { kind, upstream })).toEqual({
+        warning: expect.any(String),
+      });
+      expect(current().head).toBe(git('--git-dir', bare, 'rev-parse', 'main').trim());
+      expect(read()).toContain('<<<<<<<');
+      expect(git('show', 'refs/stash:a b')).toBe('mine\ntwo\nthree\n');
+    },
+    30_000
+  );
 });
 
 it('manages tags, branches and remotes without leaking credentials', async () => {

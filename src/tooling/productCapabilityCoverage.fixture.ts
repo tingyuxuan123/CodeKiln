@@ -637,7 +637,7 @@ export const IPC_PRODUCT_COVERAGE = {
     'Desktop Changes panel user-confirmed text-only draft generation; no Enso capability.'
   ),
   GIT_FETCH: excluded('Desktop Changes panel remote fetch; no Enso capability.'),
-  GIT_PULL: excluded('Desktop Changes panel fast-forward-only pull; no Enso capability.'),
+  GIT_PULL: excluded('Desktop Changes panel autostash pull; no Enso capability.'),
   GIT_PUSH: excluded('Desktop Changes panel non-forced upstream push; no Enso capability.'),
   CHANGES_SNAPSHOTS_READ: excluded(
     'Internal per-conversation snapshot store for the Changes panel.'

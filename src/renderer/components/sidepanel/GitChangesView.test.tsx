@@ -7,6 +7,9 @@ import { GitChangesView } from './GitChangesView';
 
 const h = vi.hoisted(() => ({
   status: vi.fn(),
+  pull: vi.fn(),
+  fetch: vi.fn(),
+  action: vi.fn(),
   commit: vi.fn(),
   commitAndPush: vi.fn(),
   generateCommitMessage: vi.fn(),
@@ -70,6 +73,9 @@ beforeEach(() => {
   vi.resetAllMocks();
   h.status.mockResolvedValue({ ...status, branches: ['main', 'next'] });
   h.commit.mockResolvedValue({ ok: true });
+  h.fetch.mockResolvedValue({ ok: true });
+  h.pull.mockResolvedValue({ ok: true });
+  h.action.mockResolvedValue({ ok: true });
   h.commitAndPush.mockResolvedValue({ ok: true });
   h.generateCommitMessage.mockResolvedValue({ ok: true, message: 'Keep navigation stable' });
   h.fileDiff.mockResolvedValue({ ok: true, path: 'alpha.ts', oldText: '', newText: '' });
@@ -80,6 +86,9 @@ beforeEach(() => {
     value: {
       git: {
         status: h.status,
+        pull: h.pull,
+        fetch: h.fetch,
+        action: h.action,
         commit: h.commit,
         commitAndPush: h.commitAndPush,
         generateCommitMessage: h.generateCommitMessage,
@@ -153,6 +162,32 @@ async function confirmAction(label: string) {
 }
 
 describe('Git changes panel', () => {
+  it('有本地改动时直接拉取，恢复冲突显示为可关闭提示而不是拉取失败', async () => {
+    const warning =
+      'Pull finished, but your uncommitted changes could not be restored and remain in the stash.';
+    h.status.mockResolvedValue({
+      ...status,
+      upstream: 'origin/main',
+      behind: 1,
+      unstaged: worktreeChanges,
+    });
+    h.pull.mockResolvedValueOnce({ ok: true, warning });
+    await render();
+    await click('[aria-label="More Git actions"]');
+    await flush();
+    const pull = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+      (item) => item.textContent === 'Pull'
+    );
+    expect(pull).toBeDefined();
+    await act(async () => pull?.click());
+    expect(h.pull).toHaveBeenCalledWith({ conversationId: 'c', projectId: 'p' });
+    expect(h.commit).not.toHaveBeenCalled();
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+    expect(container.querySelector('[role="status"]')?.textContent).toBe(warning);
+    await click('button[title="Dismiss"]');
+    expect(container.textContent).not.toContain(warning);
+  });
+
   it('keeps index-only differences visible even if the working file equals HEAD', async () => {
     const file = { path: 'cancelled.txt', status: 'modified' };
     h.status.mockResolvedValue({
@@ -188,6 +223,105 @@ describe('Git changes panel', () => {
     expect(container.querySelector('textarea')).toBeNull();
     expect(container.querySelector('input[type="search"]')).toBeNull();
   });
+  it('把修改上次提交、草稿、提交按钮和更多选项放在同一张卡片内', async () => {
+    h.status.mockResolvedValue({
+      ...status,
+      staged: [worktreeChanges[0]],
+      indexSnapshot: 'a'.repeat(64),
+    });
+    await render();
+    const card = container.querySelector<HTMLElement>('[data-git-commit-card]');
+    expect(card).not.toBeNull();
+    expect(card!.querySelector('label input[type="checkbox"]')).not.toBeNull();
+    expect(card!.querySelector('textarea')?.placeholder).toMatch(/⌘↩|Ctrl\+Enter/);
+    for (const label of [
+      'Commit',
+      'Commit and push…',
+      'Generate commit message',
+      'More commit options',
+    ]) {
+      expect(card!.querySelector(`button[aria-label="${label}"]`)).not.toBeNull();
+    }
+    await click('button[aria-label="More commit options"]');
+    await flush();
+    const menu = document.querySelector('[role="menu"]');
+    expect(menu?.textContent).toContain('Commit staged only');
+    expect(menu?.textContent).toContain('Amend last commit');
+    expect(menu?.textContent).toContain('Undo last commit');
+  });
+
+  it('有本地改动且只落后时，分支旁显示拉取数量并直接拉取', async () => {
+    h.status.mockResolvedValue({
+      ...status,
+      upstream: 'origin/main',
+      behind: 2,
+      unstaged: worktreeChanges,
+    });
+    await render();
+    const sync = 'button[aria-label="Sync"]';
+    expect(container.querySelector(sync)?.textContent).toMatch(/↓2\s*Pull/);
+    await click(sync);
+    expect(h.pull).toHaveBeenCalledWith({ conversationId: 'c', projectId: 'p' });
+    expect(document.querySelector('[role="dialog"], [role="alertdialog"]')).toBeNull();
+    expect(h.action).not.toHaveBeenCalled();
+  });
+
+  it('没有改动且只落后时，分支旁仅显示数量，空状态提供直接拉取按钮', async () => {
+    h.status.mockResolvedValue({
+      ...status,
+      upstream: 'origin/main',
+      behind: 2,
+      worktreeChanges: [],
+    });
+    await render();
+    expect(container.querySelector('button[aria-label="Sync"]')?.textContent).toBe('↓2');
+    const empty = container.querySelector('[role="status"]');
+    expect(empty?.textContent).toContain('No changes to commit');
+    expect(empty?.textContent).toContain('2 commits behind upstream');
+    expect(empty?.textContent).toContain('origin/main');
+    expect(empty?.querySelector('button')?.textContent).toBe('Pull');
+    await click('[role="status"] button');
+    expect(h.pull).toHaveBeenCalledWith({ conversationId: 'c', projectId: 'p' });
+    expect(document.querySelector('[role="dialog"], [role="alertdialog"]')).toBeNull();
+  });
+
+  it('分叉时先显示落后再显示领先，同步需要确认上游', async () => {
+    h.status.mockResolvedValue({ ...status, upstream: 'origin/main', ahead: 1, behind: 2 });
+    await render();
+    const sync = 'button[aria-label="Sync"]';
+    expect(container.querySelector(sync)?.textContent).toMatch(/↓2\s*↑1\s*Sync/);
+    await click(sync);
+    expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain('origin/main');
+    expect(h.action).not.toHaveBeenCalled();
+    await confirmAction('Sync');
+    expect(h.action).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: { kind: 'sync', upstream: 'origin/main' },
+        expected: { head, branch: 'main' },
+      })
+    );
+  });
+
+  it('仅领先时从空状态推送仍需确认', async () => {
+    h.status.mockResolvedValue({
+      ...status,
+      upstream: 'origin/main',
+      ahead: 3,
+      worktreeChanges: [],
+    });
+    await render();
+    expect(container.querySelector('[role="status"] button')?.textContent).toBe('Push');
+    await click('[role="status"] button');
+    expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain('origin/main');
+    expect(h.action).not.toHaveBeenCalled();
+  });
+
+  it('已有提交但没有上游时，空状态提供发布分支入口', async () => {
+    h.status.mockResolvedValue({ ...status, worktreeChanges: [] });
+    await render();
+    expect(container.querySelector('[role="status"] button')?.textContent).toBe('Publish branch');
+  });
+
   it('collapses a group without changing the checked files', async () => {
     await render();
     await click('[data-git-group="changes"] button[aria-expanded]');
@@ -220,16 +354,11 @@ describe('Git changes panel', () => {
   });
 
   it.each([
-    [
-      'generateCommitMessage',
-      'generate-commit-message',
-      'Generate commit message',
-      'Generate message',
-    ],
-    ['commitAndPush', 'commit-and-push', 'Commit and push…', 'Commit and push'],
+    ['generateCommitMessage', 'generate-commit-message', 'Generate commit message'],
+    ['commitAndPush', 'commit-and-push', 'Commit and push…'],
   ] as const)(
     'distinguishes a missing Main handler for %s from a failed request',
-    async (method, channel, label, confirm) => {
+    async (method, channel, label) => {
       h.status.mockResolvedValue({ ...status, upstream: 'origin/main' });
       h[method].mockRejectedValueOnce(
         new Error(
@@ -240,7 +369,9 @@ describe('Git changes panel', () => {
       const message = container.querySelector<HTMLTextAreaElement>('textarea')!;
       setText(message, 'keep my draft');
       await click(`button[aria-label="${label}"]`);
-      await confirmAction(confirm);
+      if (method === 'commitAndPush') await confirmAction('Commit and push');
+      else expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+      expect(h[method]).toHaveBeenCalledOnce();
       expect(container.textContent).toContain('Restart CodeKiln to load the new Git actions.');
       expect(
         container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)?.disabled
@@ -258,7 +389,7 @@ describe('Git changes panel', () => {
     });
     await render();
     await click('button[aria-label="Generate commit message"]');
-    await confirmAction('Generate message');
+    expect(document.querySelector('[role="alertdialog"]')).toBeNull();
     expect(container.querySelector('[role="alert"]')?.textContent).toContain('model settings');
     expect(
       container.querySelector<HTMLButtonElement>('[aria-label="Generate commit message"]')?.disabled
@@ -306,11 +437,8 @@ describe('Git changes panel', () => {
     await render();
     await click('[data-git-file="gamma.ts"] input[type="checkbox"]');
     await click('button[aria-label="Generate commit message"]');
-    expect(h.generateCommitMessage).not.toHaveBeenCalled();
-    expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain(
-      'configured model'
-    );
-    await confirmAction('Generate message');
+    expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+    expect(h.generateCommitMessage).toHaveBeenCalledOnce();
     expect(h.generateCommitMessage).toHaveBeenCalledWith({
       conversationId: 'c',
       projectId: 'p',
@@ -332,7 +460,8 @@ describe('Git changes panel', () => {
     await render();
     const message = container.querySelector<HTMLTextAreaElement>('textarea')!;
     await click('button[aria-label="Generate commit message"]');
-    await confirmAction('Generate message');
+    expect(h.generateCommitMessage).toHaveBeenCalledOnce();
+    expect(document.querySelector('[role="alertdialog"]')).toBeNull();
     setText(message, 'local typing');
     await act(async () => finish({ ok: true, message: 'old suggestion' }));
     expect(message.value).toBe('local typing');

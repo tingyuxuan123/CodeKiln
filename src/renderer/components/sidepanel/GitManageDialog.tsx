@@ -160,10 +160,16 @@ export function GitManageDialog({
               {log.map((row) => (
                 <p
                   key={row.time}
-                  className={row.error ? 'text-destructive' : 'text-muted-foreground'}
+                  className={
+                    row.error
+                      ? 'text-destructive'
+                      : row.warning
+                        ? 'text-warning'
+                        : 'text-muted-foreground'
+                  }
                 >
                   {new Date(row.time).toLocaleTimeString()} · {t(row.label)} ·{' '}
-                  {row.error ? t(row.error) : t('Done')}
+                  {row.error ? t(row.error) : row.warning ? t(row.warning) : t('Done')}
                 </p>
               ))}
             </div>

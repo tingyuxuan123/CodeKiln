@@ -10,6 +10,7 @@ import {
   ArrowDownUp,
   ChevronDown,
   CircleAlert,
+  Download,
   Ellipsis,
   ExternalLink,
   FileDiff,
@@ -21,6 +22,7 @@ import {
   Search,
   Sparkles,
   Undo2,
+  Upload,
   X,
 } from 'lucide-react';
 import {
@@ -59,6 +61,21 @@ const COMMIT_EXTRA_CHANNELS = [
 type CommitExtra = (typeof COMMIT_EXTRA_CHANNELS)[number][0];
 const GIT_RESTART_HINT = 'Restart CodeKiln to load the new Git actions.';
 
+function upstreamState(status: Status | null) {
+  if (!status?.upstream) return status?.branch && status.head ? 'publish' : 'none';
+  if (status.behind > 0) return status.ahead > 0 ? 'both' : 'pull';
+  return status.ahead > 0 ? 'push' : 'in-sync';
+}
+
+const SYNC_ACTION_LABEL = {
+  pull: 'Pull',
+  push: 'Push',
+  both: 'Sync',
+  publish: 'Publish branch',
+  'in-sync': null,
+  none: null,
+} as const;
+
 export function GitChangesView({
   conversationId,
   projectId,
@@ -86,6 +103,7 @@ export function GitChangesView({
   const [loading, setLoading] = useState(true);
   const [readError, setReadError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [warning, setWarning] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [manage, setManage] = useState<GitSection | null>(null);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
@@ -99,10 +117,7 @@ export function GitChangesView({
     message: string;
   } | null>(null);
   const [confirmAmend, setConfirmAmend] = useState(false);
-  const [commitAction, setCommitAction] = useState<{
-    kind: CommitExtra;
-    snapshot: string;
-  } | null>(null);
+  const [confirmPushSnapshot, setConfirmPushSnapshot] = useState<string | null>(null);
   const [missingHandlers, setMissingHandlers] = useState<Partial<Record<CommitExtra, true>>>({});
   const [generating, setGenerating] = useState(false);
   const generatingRef = useRef(false);
@@ -217,6 +232,7 @@ export function GitChangesView({
     setOverrides(new Map());
     closePreview();
     setDiscard(null);
+    setWarning(null);
   }, [workspaceRevision, closePreview]);
 
   const worktreeChanges = status?.worktreeChanges;
@@ -309,11 +325,18 @@ export function GitChangesView({
     readSequence.current += 1;
     setBusy(label);
     setError(null);
+    setWarning(null);
     try {
       const result = await action();
-      notifyGit(request, label, result.ok ? undefined : result.error);
+      notifyGit(
+        request,
+        label,
+        result.ok ? undefined : result.error,
+        result.ok ? result.warning : undefined
+      );
       if (!alive.current) return;
       if (result.ok) {
+        if (result.warning) setWarning(result.warning);
         onSuccess?.();
       } else setError(result.error);
     } catch (cause) {
@@ -345,6 +368,9 @@ export function GitChangesView({
   const staged = new Set(status?.staged.map((f) => f.path));
   const unstaged = new Set(status?.unstaged.map((f) => f.path));
   const clean = !files.length && !status?.staged.length && !status?.unstaged.length;
+  const showEmptyState = clean && !showEditor && !amend && !message;
+  const syncState = upstreamState(status);
+  const syncActionLabel = SYNC_ACTION_LABEL[syncState];
   const repository = status?.repository ?? status?.worktrees?.find((w) => w.current)?.name ?? 'Git';
   const syncLabel = !status?.upstream
     ? t('This branch has not been published')
@@ -358,6 +384,38 @@ export function GitChangesView({
         : status.behind
           ? t('{{count}} commits behind upstream', { count: status.behind })
           : t('Up to date with upstream');
+  const fetchRemote = () => void perform('Fetch', () => window.electronAPI.git.fetch(request));
+  const pullRemote = () => void perform('Pull', () => window.electronAPI.git.pull(request));
+  const askPush = () => {
+    if (status?.upstream)
+      ask(
+        { kind: 'push', upstream: status.upstream },
+        'Push',
+        `${status.branch} → ${status.upstream} · ↑${status.ahead}`
+      );
+  };
+  const runSyncAction = () => {
+    if (blocked || !status) return;
+    switch (syncState) {
+      case 'pull':
+        return pullRemote();
+      case 'push':
+        return askPush();
+      case 'both':
+        if (status.upstream)
+          ask(
+            { kind: 'sync', upstream: status.upstream },
+            'Sync',
+            `${status.branch} ↔ ${status.upstream} · ↑${status.ahead} ↓${status.behind}`
+          );
+        return;
+      case 'in-sync':
+        return fetchRemote();
+      case 'publish':
+      case 'none':
+        setManage('Sync');
+    }
+  };
   const trackedFiles = files.filter(
     (file) => file.status !== 'untracked' && file.status !== 'conflicted'
   );
@@ -415,8 +473,8 @@ export function GitChangesView({
     draftVersion.current += 1;
   }, [actionSnapshot]);
   useEffect(() => {
-    if (commitAction && commitAction.snapshot !== actionSnapshot) setCommitAction(null);
-  }, [actionSnapshot, commitAction]);
+    if (confirmPushSnapshot && confirmPushSnapshot !== actionSnapshot) setConfirmPushSnapshot(null);
+  }, [actionSnapshot, confirmPushSnapshot]);
   useEffect(() => {
     if (!canCommit) setConfirmAmend(false);
   }, [canCommit]);
@@ -483,8 +541,27 @@ export function GitChangesView({
     else submitCommit();
   };
 
+  const toggleAmend = (checked: boolean) => {
+    if (!checked) {
+      setAmend(null);
+      setShowEditor(false);
+      setConfirmAmend(false);
+    } else if (status?.head && status.headMessage !== undefined) {
+      setAmend({ head: status.head, branch: status.branch, message: status.headMessage });
+    }
+  };
+  const undoLastCommit = () =>
+    ask(
+      { kind: 'undo' },
+      'Undo last commit',
+      t('Move the branch back one commit and keep changes staged. {{subject}}', {
+        subject: status?.headMessage?.split('\n')[0] ?? '',
+      }),
+      true
+    );
+
   const submitCommitAndPush = () => {
-    if (!canPushCommit || !status?.upstream || commitAction?.snapshot !== actionSnapshot) return;
+    if (!canPushCommit || !status?.upstream || confirmPushSnapshot !== actionSnapshot) return;
     const upstream = status.upstream;
     void perform('Commit and push', async () => {
       const result = await window.electronAPI.git.commitAndPush({
@@ -506,8 +583,7 @@ export function GitChangesView({
   };
 
   const generateCommitMessage = async () => {
-    if (!canGenerateMessage || generatingRef.current || commitAction?.snapshot !== actionSnapshot)
-      return;
+    if (!canGenerateMessage || generatingRef.current) return;
     const version = draftVersion.current;
     const stillCurrent = () => alive.current && draftVersion.current === version;
     generatingRef.current = true;
@@ -576,7 +652,10 @@ export function GitChangesView({
   };
 
   const detailsMissing = status !== null && status.worktreeChanges === undefined;
-  const confirmingPush = commitAction?.kind === 'push';
+  const commitShortcut =
+    typeof navigator !== 'undefined' && /mac/i.test(navigator.platform || navigator.userAgent)
+      ? '⌘↩'
+      : 'Ctrl+Enter';
   const pushDescription = status?.upstream
     ? [
         t('Commit the selected files, then push to {{upstream}}.', { upstream: status.upstream }),
@@ -668,28 +747,11 @@ export function GitChangesView({
               <MenuItem onClick={() => onOpen?.({ kind: 'review' })}>
                 {t('Review all changes')}
               </MenuItem>
-              <MenuItem
-                onClick={() => void perform('Fetch', () => window.electronAPI.git.fetch(request))}
-              >
-                {t('Fetch')}
-              </MenuItem>
-              <MenuItem
-                disabled={!status?.upstream}
-                onClick={() => void perform('Pull', () => window.electronAPI.git.pull(request))}
-              >
+              <MenuItem onClick={fetchRemote}>{t('Fetch')}</MenuItem>
+              <MenuItem disabled={!status?.upstream} onClick={pullRemote}>
                 {t('Pull')}
               </MenuItem>
-              <MenuItem
-                disabled={!status?.upstream}
-                onClick={() => {
-                  if (status?.upstream)
-                    ask(
-                      { kind: 'push', upstream: status.upstream },
-                      'Push',
-                      `${status.branch} → ${status.upstream} · ↑${status.ahead}`
-                    );
-                }}
-              >
+              <MenuItem disabled={!status?.upstream} onClick={askPush}>
                 {t('Push')}
               </MenuItem>
               {(['Sync', 'Branches', 'Tags', 'Remotes', 'Git output'] as const).map((section) => (
@@ -701,31 +763,13 @@ export function GitChangesView({
               <MenuItem
                 disabled={!status?.head || status.headMessage === undefined}
                 onClick={() => {
-                  if (status?.head) {
-                    setShowEditor(true);
-                    setAmend({
-                      head: status.head,
-                      branch: status.branch,
-                      message: status.headMessage ?? '',
-                    });
-                  }
+                  setShowEditor(true);
+                  toggleAmend(true);
                 }}
               >
                 {t('Amend last commit')}
               </MenuItem>
-              <MenuItem
-                disabled={!status?.head || !!status.operation}
-                onClick={() =>
-                  ask(
-                    { kind: 'undo' },
-                    'Undo last commit',
-                    t('Move the branch back one commit and keep changes staged. {{subject}}', {
-                      subject: status?.headMessage?.split('\n')[0] ?? '',
-                    }),
-                    true
-                  )
-                }
-              >
+              <MenuItem disabled={!status?.head || !!status.operation} onClick={undoLastCommit}>
                 {t('Undo last commit')}
               </MenuItem>
               <MenuItem
@@ -756,18 +800,27 @@ export function GitChangesView({
             <Button
               variant="ghost"
               size="xs"
-              className="h-[26px] shrink-0 gap-1 rounded-[6px] px-2 font-mono text-[calc(11.5rem/14)] tabular-nums text-muted-foreground"
+              className={cn(
+                'h-[26px] shrink-0 gap-1 rounded-[6px] px-2 text-[calc(12rem/14)] tabular-nums hover:bg-accent',
+                syncActionLabel ? 'text-brand' : 'text-muted-foreground hover:text-foreground'
+              )}
               title={syncLabel}
               aria-label={t('Sync')}
               disabled={blocked}
-              onClick={() =>
-                status.upstream && !status.ahead && !status.behind
-                  ? void perform('Fetch', () => window.electronAPI.git.fetch(request))
-                  : setManage('Sync')
-              }
+              onClick={runSyncAction}
             >
-              {status.ahead > 0 && `↑${status.ahead}`} {status.behind > 0 && `↓${status.behind}`}
-              <ArrowDownUp className="size-3.5" />
+              {status.behind > 0 && <span className="text-brand">↓{status.behind}</span>}
+              {status.ahead > 0 && <span className="text-success">↑{status.ahead}</span>}
+              {!showEmptyState && syncActionLabel && <span>{t(syncActionLabel)}</span>}
+              {busy === 'Fetch' || busy === 'Pull' ? (
+                <RefreshCw className="size-3.5 motion-safe:animate-spin" />
+              ) : syncState === 'pull' ? (
+                <Download className="size-3.5" />
+              ) : syncState === 'push' || syncState === 'publish' ? (
+                <Upload className="size-3.5" />
+              ) : (
+                <ArrowDownUp className="size-3.5" />
+              )}
             </Button>
           )}
         </div>
@@ -831,6 +884,16 @@ export function GitChangesView({
           {t(error)}
         </p>
       )}
+      {warning && (
+        <button
+          type="button"
+          title={t('Dismiss')}
+          onClick={() => setWarning(null)}
+          className="max-h-24 shrink-0 overflow-auto whitespace-pre-wrap break-words border-b bg-warning/10 px-3 py-2 text-left text-[calc(11rem/14)] text-warning"
+        >
+          <span role="status">{t(warning)}</span>
+        </button>
+      )}
       {unavailable || disabled || readError || !status || detailsMissing ? (
         <div
           role="status"
@@ -844,7 +907,7 @@ export function GitChangesView({
                 : (readError ?? 'Loading...')
           )}
         </div>
-      ) : clean && !showEditor && !amend && !message ? (
+      ) : showEmptyState ? (
         <div
           role="status"
           className="flex min-h-0 flex-1 flex-col items-center justify-center gap-1.5 px-5 text-center text-[calc(13rem/14)] text-muted-foreground"
@@ -858,6 +921,16 @@ export function GitChangesView({
             >
               {status.upstream}
             </span>
+          )}
+          {syncActionLabel && (
+            <Button
+              size="sm"
+              disabled={blocked}
+              className="mt-2 h-[30px] rounded-[7px] border-transparent bg-brand px-4 text-[calc(12.5rem/14)] font-medium text-brand-foreground hover:bg-brand/90"
+              onClick={runSyncAction}
+            >
+              {t(syncActionLabel)}
+            </Button>
           )}
         </div>
       ) : (
@@ -1062,7 +1135,7 @@ export function GitChangesView({
                   </p>
                 )}
               </div>
-              <div className="flex min-w-0 shrink-0 flex-col gap-2 border-t border-line bg-muted/20 px-2.5 pb-2.5 pt-2">
+              <div className="flex min-w-0 shrink-0 flex-col gap-1.5 border-t border-line px-2.5 pb-2.5 pt-2">
                 {(generationNeedsRestart || (!amend && pushNeedsRestart)) && (
                   <p role="status" className="text-[calc(12rem/14)] text-muted-foreground">
                     {t(GIT_RESTART_HINT)}
@@ -1073,79 +1146,6 @@ export function GitChangesView({
                     {t('Resolve Git conflicts before committing.')}
                   </p>
                 )}
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <label
-                    className="flex w-fit items-center gap-1.5 text-[calc(12.5rem/14)] text-muted-foreground has-data-checked:text-foreground has-data-disabled:opacity-60"
-                    title={!status.head ? t('No commits yet') : undefined}
-                  >
-                    <Checkbox
-                      checked={amend !== null}
-                      onCheckedChange={(checked) => {
-                        if (!checked) {
-                          setAmend(null);
-                          setShowEditor(false);
-                          setConfirmAmend(false);
-                        } else if (status.head && status.headMessage !== undefined) {
-                          setAmend({
-                            head: status.head,
-                            branch: status.branch,
-                            message: status.headMessage,
-                          });
-                        }
-                      }}
-                      disabled={
-                        blocked || (!amend && (!status.head || status.headMessage === undefined))
-                      }
-                    />
-                    {t('Amend last commit')}
-                  </label>
-                  <div className="ml-auto flex items-center gap-1">
-                    {!amend && !!status.staged.length && !status.operation && (
-                      <Button
-                        variant="ghost"
-                        size="xs"
-                        disabled={
-                          blocked ||
-                          !message.trim() ||
-                          !status.indexSnapshot ||
-                          !!conflictFiles.length
-                        }
-                        onClick={() => {
-                          if (status.indexSnapshot)
-                            ask(
-                              { kind: 'commitIndex', snapshot: status.indexSnapshot, message },
-                              'Commit staged only',
-                              `${message} · ${status.staged.map((f) => f.path).join(', ')}`
-                            );
-                        }}
-                      >
-                        {t('Commit staged only')} · {status.staged.length}
-                      </Button>
-                    )}
-                    <Button
-                      size="icon-xs"
-                      variant="ghost"
-                      className="text-muted-foreground hover:text-foreground"
-                      title={t(
-                        generating
-                          ? 'Generating commit message…'
-                          : 'Generate commit message with AI'
-                      )}
-                      aria-label={t('Generate commit message')}
-                      aria-busy={generating}
-                      disabled={!canGenerateMessage || generating}
-                      onClick={() =>
-                        setCommitAction({ kind: 'generate', snapshot: actionSnapshot })
-                      }
-                    >
-                      {generating ? (
-                        <Loader2 className="size-3.5 motion-safe:animate-spin" aria-hidden />
-                      ) : (
-                        <Sparkles className="size-3.5" aria-hidden />
-                      )}
-                    </Button>
-                  </div>
-                </div>
                 {!!status.staged.length &&
                   status.staged.some(
                     (f) => unstaged.has(f.path) && commitPaths.includes(f.path)
@@ -1159,59 +1159,149 @@ export function GitChangesView({
                     {t('HEAD changed. Turn off Amend and select it again.')}
                   </p>
                 )}
-                <Textarea
-                  size="sm"
-                  rows={3}
-                  value={commitMessage}
-                  aria-label={t('Commit message')}
-                  placeholder={t('Enter commit message…')}
-                  className="w-full rounded-[8px] border-border/80 bg-card text-[calc(13rem/14)] [&_textarea]:max-h-[calc(6lh+0.5rem)] [&_textarea]:min-h-[calc(3lh+0.5rem)] [&_textarea]:resize-none [&_textarea]:overflow-auto"
-                  disabled={busy !== null}
-                  onChange={(event) => {
-                    const input = event.target.value;
-                    if (amend) setAmend({ ...amend, message: input });
-                    else setMessage(input);
-                  }}
-                  onKeyDown={(event) => {
-                    if (
-                      (event.ctrlKey || event.metaKey) &&
-                      event.key === 'Enter' &&
-                      !event.nativeEvent.isComposing
-                    ) {
-                      event.preventDefault();
-                      requestCommit();
-                    }
-                  }}
-                />
-                <div className="flex min-w-0 items-center gap-1.5">
-                  <Button
-                    size="sm"
-                    variant={amend ? 'outline' : 'default'}
-                    className="min-w-0 flex-1 px-2.5 tabular-nums"
-                    title={t('{{count}} selected files', { count })}
-                    aria-label={commitLabel}
-                    disabled={!canCommit}
-                    onClick={requestCommit}
-                  >
-                    <span className="truncate">{commitButtonText}</span>
-                  </Button>
-                  {!amend && (
-                    <span
-                      title={t(pushUnavailable ?? 'Commit and push…')}
-                      className="inline-flex shrink-0"
+                <div
+                  data-git-commit-card=""
+                  className="flex min-w-0 flex-col rounded-[10px] border border-border/80 bg-card transition-colors focus-within:border-brand focus-within:ring-1 focus-within:ring-brand/35"
+                >
+                  <div className="px-2.5 pt-2 pb-0.5">
+                    <label
+                      className="flex w-fit items-center gap-1.5 text-[calc(12.5rem/14)] text-muted-foreground has-data-checked:text-foreground has-data-disabled:opacity-60"
+                      title={!status.head ? t('No commits yet') : undefined}
                     >
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        className="px-2.5"
-                        aria-label={t('Commit and push…')}
-                        disabled={!canPushCommit}
-                        onClick={() => setCommitAction({ kind: 'push', snapshot: actionSnapshot })}
+                      <Checkbox
+                        checked={amend !== null}
+                        onCheckedChange={toggleAmend}
+                        disabled={
+                          blocked || (!amend && (!status.head || status.headMessage === undefined))
+                        }
+                      />
+                      {t('Amend last commit')}
+                    </label>
+                  </div>
+                  <Textarea
+                    unstyled
+                    rows={2}
+                    value={commitMessage}
+                    aria-label={t('Commit message')}
+                    placeholder={t('Commit message ({{shortcut}} to commit)', {
+                      shortcut: commitShortcut,
+                    })}
+                    className="w-full bg-transparent text-[calc(13rem/14)] [&_textarea]:max-h-[calc(6lh+0.5rem)] [&_textarea]:min-h-[calc(2.5lh+0.25rem)] [&_textarea]:resize-none [&_textarea]:overflow-auto [&_textarea]:bg-transparent [&_textarea]:px-2.5 [&_textarea]:py-1 [&_textarea]:leading-[calc(19rem/14)] [&_textarea]:placeholder:text-muted-foreground/75"
+                    disabled={busy !== null}
+                    onChange={(event) => {
+                      const input = event.target.value;
+                      if (amend) setAmend({ ...amend, message: input });
+                      else setMessage(input);
+                    }}
+                    onKeyDown={(event) => {
+                      if (
+                        (event.ctrlKey || event.metaKey) &&
+                        event.key === 'Enter' &&
+                        !event.nativeEvent.isComposing
+                      ) {
+                        event.preventDefault();
+                        requestCommit();
+                      }
+                    }}
+                  />
+                  <div className="flex min-w-0 flex-wrap items-center gap-1.5 px-2 pb-2 pt-1">
+                    <Button
+                      size="sm"
+                      className="h-[28px] max-w-full rounded-[7px] border-transparent bg-brand px-3 text-[calc(12.5rem/14)] font-medium tabular-nums text-brand-foreground hover:bg-brand/90 disabled:opacity-100 disabled:border-transparent disabled:bg-brand/12 disabled:text-brand/60"
+                      title={t('{{count}} selected files', { count })}
+                      aria-label={commitLabel}
+                      disabled={!canCommit}
+                      onClick={requestCommit}
+                    >
+                      <span className="truncate">{commitButtonText}</span>
+                    </Button>
+                    {!amend && (
+                      <span
+                        title={t(pushUnavailable ?? 'Commit and push…')}
+                        className="inline-flex shrink-0"
                       >
-                        {t('Commit and push…')}
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          className="h-[28px] rounded-[7px] border-transparent bg-muted/75 px-2.5 text-[calc(12.5rem/14)] font-medium text-foreground/90 hover:bg-muted disabled:opacity-100 disabled:bg-muted/55 disabled:text-muted-foreground/65"
+                          aria-label={t('Commit and push…')}
+                          disabled={!canPushCommit}
+                          onClick={() => setConfirmPushSnapshot(actionSnapshot)}
+                        >
+                          {t('Commit and push…')}
+                        </Button>
+                      </span>
+                    )}
+                    <div className="ml-auto flex shrink-0 items-center gap-0.5">
+                      <Button
+                        size="icon-xs"
+                        variant="ghost"
+                        className="size-7 rounded-[6px] text-muted-foreground hover:bg-accent hover:text-foreground"
+                        title={t(
+                          generating
+                            ? 'Generating commit message…'
+                            : 'Generate commit message with AI'
+                        )}
+                        aria-label={t('Generate commit message')}
+                        aria-busy={generating}
+                        disabled={!canGenerateMessage || generating}
+                        onClick={() => void generateCommitMessage()}
+                      >
+                        {generating ? (
+                          <Loader2 className="size-3.5 motion-safe:animate-spin" aria-hidden />
+                        ) : (
+                          <Sparkles className="size-3.5" aria-hidden />
+                        )}
                       </Button>
-                    </span>
-                  )}
+                      <Menu>
+                        <MenuTrigger
+                          disabled={blocked}
+                          aria-label={t('More commit options')}
+                          className="grid size-7 shrink-0 place-items-center rounded-[6px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-55"
+                        >
+                          <ChevronDown className="size-3.5" />
+                        </MenuTrigger>
+                        <MenuPopup align="end">
+                          {!amend && status.staged.length > 0 && !status.operation && (
+                            <MenuItem
+                              disabled={
+                                blocked ||
+                                !message.trim() ||
+                                !status.indexSnapshot ||
+                                conflictFiles.length > 0
+                              }
+                              onClick={() => {
+                                if (status.indexSnapshot)
+                                  ask(
+                                    {
+                                      kind: 'commitIndex',
+                                      snapshot: status.indexSnapshot,
+                                      message,
+                                    },
+                                    'Commit staged only',
+                                    `${message} · ${status.staged.map((f) => f.path).join(', ')}`
+                                  );
+                              }}
+                            >
+                              {t('Commit staged only')} · {status.staged.length}
+                            </MenuItem>
+                          )}
+                          <MenuItem
+                            disabled={!status.head || status.headMessage === undefined}
+                            onClick={() => toggleAmend(!amend)}
+                          >
+                            {t('Amend last commit')}
+                          </MenuItem>
+                          <MenuItem
+                            disabled={!status.head || !!status.operation}
+                            onClick={undoLastCommit}
+                          >
+                            {t('Undo last commit')}
+                          </MenuItem>
+                        </MenuPopup>
+                      </Menu>
+                    </div>
+                  </div>
                 </div>
               </div>
             </>
@@ -1227,30 +1317,15 @@ export function GitChangesView({
         <GitWorktreeSection worktrees={status.worktrees} picker={workspacePicker} />
       )}
       <ConfirmDialog
-        open={Boolean(
-          commitAction &&
-            commitAction.snapshot === actionSnapshot &&
-            (confirmingPush ? canPushCommit : canGenerateMessage && !generating)
-        )}
-        title={t(confirmingPush ? 'Commit and push?' : 'Generate commit message with AI')}
-        description={
-          confirmingPush
-            ? pushDescription
-            : [
-                t(
-                  'Send the selected changes to your configured model to draft a commit message? Nothing will be committed or pushed.'
-                ),
-                commitMessage.trim() ? t('This will replace the current draft.') : '',
-              ]
-                .filter(Boolean)
-                .join(' ')
-        }
-        confirmLabel={t(confirmingPush ? 'Commit and push' : 'Generate message')}
+        open={confirmPushSnapshot === actionSnapshot && canPushCommit}
+        title={t('Commit and push?')}
+        description={pushDescription}
+        confirmLabel={t('Commit and push')}
         confirmVariant="default"
         onOpenChange={(open) => {
-          if (!open) setCommitAction(null);
+          if (!open) setConfirmPushSnapshot(null);
         }}
-        onConfirm={confirmingPush ? submitCommitAndPush : () => void generateCommitMessage()}
+        onConfirm={submitCommitAndPush}
       />
       <ConfirmDialog
         open={confirmAmend && canCommit && amend !== null}

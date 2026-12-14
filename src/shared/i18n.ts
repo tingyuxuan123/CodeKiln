@@ -1058,6 +1058,8 @@ export const zhTranslations: Record<string, string> = {
   'Could not generate a commit message. Check your model settings and try again.':
     '生成提交信息失败。请检查模型设置后重试。',
   'Enter commit message…': '输入提交信息…',
+  'Commit message ({{shortcut}} to commit)': '提交信息（{{shortcut}} 提交）',
+  'More commit options': '更多提交选项',
   '{{count}} selected files': '已勾选 {{count}} 个文件',
   'Select all in {{group}}': '全选「{{group}}」',
   'Select {{path}}': '选择 {{path}}',
@@ -1166,6 +1168,10 @@ export const zhTranslations: Record<string, string> = {
   'Publish branch': '发布分支',
   'Pull and merge': '拉取并合并',
   'Pull and rebase': '拉取并变基',
+  'Pull finished, but some uncommitted changes conflict with the pulled changes and are marked in the working tree. Your original changes remain in the stash.':
+    '拉取完成，部分未提交的更改与拉取到的内容冲突，已在工作区中标记；原更改保留在储藏中。',
+  'Pull finished, but your uncommitted changes could not be restored and remain in the stash.':
+    '拉取完成，但未提交的更改未能恢复，已保留在储藏中。',
   'Force push with lease': '带保护的强制推送',
   'Replace {{target}} at {{hash}} with local history. Remote commits may be lost.':
     '用本地历史替换 {{target}} 上的 {{hash}}，远端提交可能丢失。如果远端已经变化，推送将被拒绝。',

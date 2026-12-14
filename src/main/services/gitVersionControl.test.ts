@@ -13,7 +13,16 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { GitRepository, parseGitStatus, parseNumstat, validateGitPath } from './gitVersionControl';
+import {
+  buildPullArgs,
+  GitRepository,
+  parseGitStatus,
+  parseGitVersion,
+  parseNumstat,
+  parsePullRebaseValue,
+  supportsMergeAutostash,
+  validateGitPath,
+} from './gitVersionControl';
 
 // A history test launches multiple real Git processes; full-suite load on Windows can
 // exceed Vitest's 5s default before these children have exited and released their files.
@@ -26,6 +35,8 @@ let repo: string;
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'enso-git-panel-'));
   repo = join(root, 'repo');
+  vi.stubEnv('GIT_CONFIG_GLOBAL', join(root, 'empty.gitconfig'));
+  vi.stubEnv('GIT_CONFIG_NOSYSTEM', '1');
   git(root, 'init', '-q', '-b', 'main', repo);
   git(repo, 'config', 'core.autocrlf', 'false');
   git(repo, 'config', 'user.name', 'test');
@@ -350,24 +361,83 @@ describe('Git 版本管理', () => {
     await expect(repository.push()).rejects.toThrow(/upstream/i);
     expect((await repository.status()).head).toBeNull();
   });
+});
 
-  it('远端操作使用已跟踪分支且 pull 拒绝分叉历史', async () => {
-    const remote = join(root, 'remote.git');
+describe('拉取参数', () => {
+  it('识别不同发行版的 Git，合并拉取从 2.27 起支持自动储藏', () => {
+    expect(parseGitVersion('git version 2.54.0 (Apple Git-157)')).toEqual([2, 54]);
+    expect(parseGitVersion('git version 2.47.1.windows.2')).toEqual([2, 47]);
+    expect(parseGitVersion('git version 2.25.1')).toEqual([2, 25]);
+    expect(parseGitVersion('git version invalid')).toBeNull();
+    expect(supportsMergeAutostash(null)).toBe(false);
+    expect(supportsMergeAutostash([2, 26])).toBe(false);
+    expect(supportsMergeAutostash([2, 27])).toBe(true);
+    expect(supportsMergeAutostash([2, 54])).toBe(true);
+    expect(supportsMergeAutostash([3, 0])).toBe(true);
+  });
+
+  it('识别变基配置中的布尔值、模式、缩写和无效值', () => {
+    for (const value of [' true ', 'YES', 'on', '1', 'merges', 'm', 'interactive', 'i'])
+      expect(parsePullRebaseValue(value)).toBe(true);
+    for (const value of ['false', 'no', ' OFF ', '0'])
+      expect(parsePullRebaseValue(value)).toBe(false);
+    for (const value of ['invalid', '']) expect(parsePullRebaseValue(value)).toBeNull();
+  });
+
+  it.each([
+    ['rebase', null, false, ['--rebase', '--autostash']],
+    ['merge', null, true, ['--no-rebase', '--ff', '--no-edit', '--autostash']],
+    ['merge', null, false, ['--no-rebase', '--ff', '--no-edit']],
+    ['config', null, true, ['--no-rebase', '--no-edit', '--autostash']],
+    ['config', null, false, ['--no-rebase', '--no-edit']],
+    ['config', false, true, ['--no-edit', '--autostash']],
+    ['config', true, false, ['--autostash']],
+  ] as const)(
+    '模式 %s，变基配置 %s，合并支持自动储藏 %s',
+    (mode, configuredRebase, mergeAutostash, flags) => {
+      const remote = 'origin';
+      const merge = 'refs/heads/main';
+      expect(buildPullArgs({ mode, configuredRebase, mergeAutostash, remote, merge })).toEqual([
+        'pull',
+        ...flags,
+        '--no-recurse-submodules',
+        '--',
+        remote,
+        merge,
+      ]);
+    }
+  );
+});
+
+describe('从上游拉取并恢复本地改动', () => {
+  let remote: string;
+  let other: string;
+  let repository: GitRepository;
+  beforeEach(async () => {
+    remote = join(root, 'remote.git');
     git(root, 'init', '--bare', '-q', '-b', 'main', remote);
-    writeFileSync(join(repo, 'a.txt'), 'base');
+    writeFileSync(join(repo, 'a.txt'), 'one\ntwo\nthree\n');
     git(repo, 'add', '.');
     git(repo, 'commit', '-qm', 'base');
     git(repo, 'remote', 'add', 'origin', remote);
     git(repo, 'push', '-qu', 'origin', 'main');
-    const other = join(root, 'other');
+    other = join(root, 'other');
     git(root, 'clone', '-q', remote, other);
+    git(other, 'config', 'core.autocrlf', 'false');
     git(other, 'config', 'user.name', 'test');
     git(other, 'config', 'user.email', 'test@example.com');
-    writeFileSync(join(other, 'remote.txt'), 'remote');
-    git(other, 'add', '.');
+    repository = await GitRepository.open(repo);
+  });
+
+  function pushFromPeer(file: string, content: string) {
+    writeFileSync(join(other, file), content);
+    git(other, 'add', file);
     git(other, 'commit', '-qm', 'remote');
     git(other, 'push', '-q');
-    const repository = await GitRepository.open(repo);
+  }
+
+  it('远端操作使用已跟踪分支，默认合并分叉历史', async () => {
+    pushFromPeer('remote.txt', 'remote');
     await repository.fetch();
     expect(await repository.status()).toMatchObject({
       upstream: 'origin/main',
@@ -381,17 +451,89 @@ describe('Git 版本管理', () => {
     await repository.commit('local');
     await repository.push();
     git(other, 'pull', '--ff-only', '-q');
-    writeFileSync(join(other, 'diverge.txt'), 'remote divergence');
-    git(other, 'add', '.');
-    git(other, 'commit', '-qm', 'diverge remote');
-    git(other, 'push', '-q');
+    pushFromPeer('diverge.txt', 'remote divergence');
     writeFileSync(join(repo, 'local.txt'), 'diverge local');
     await repository.stage();
     await repository.commit('diverge local');
+    await repository.pull();
+    expect(git(repo, 'rev-list', '--merges', '--count', 'HEAD')).toBe('1');
+    expect(git(repo, 'show', 'HEAD:diverge.txt')).toBe('remote divergence');
+    expect(git(repo, 'show', 'HEAD:local.txt')).toBe('diverge local');
+  });
+
+  it('同一文件不同位置的修改自动合并，本地改动未提交，未跟踪文件不变', async () => {
+    pushFromPeer('a.txt', 'ONE\ntwo\nthree\n');
+    writeFileSync(join(repo, 'a.txt'), 'one\ntwo\nTHREE\n');
+    writeFileSync(join(repo, 'notes.txt'), 'notes\n');
+    expect(await repository.pull()).toEqual({ carried: 'restored', warning: undefined });
+    expect(readFileSync(join(repo, 'a.txt'), 'utf8')).toBe('ONE\ntwo\nTHREE\n');
+    expect(readFileSync(join(repo, 'notes.txt'), 'utf8')).toBe('notes\n');
+    expect(git(repo, 'rev-parse', 'HEAD')).toBe(git(remote, 'rev-parse', 'main'));
+    expect(git(repo, 'status', '--porcelain')).toBe('M a.txt\n?? notes.txt');
+    expect(git(repo, 'stash', 'list')).toBe('');
+  });
+
+  it('恢复时同一行冲突，拉取已完成，原改动保留在储藏中', async () => {
+    pushFromPeer('a.txt', 'theirs\ntwo\nthree\n');
+    writeFileSync(join(repo, 'a.txt'), 'mine\ntwo\nthree\n');
+    expect(await repository.pull()).toMatchObject({
+      carried: 'conflicted',
+      warning: expect.stringMatching(/\S/),
+    });
+    expect(git(repo, 'rev-parse', 'HEAD')).toBe(git(remote, 'rev-parse', 'main'));
+    const content = readFileSync(join(repo, 'a.txt'), 'utf8');
+    expect(content).toContain('<<<<<<<');
+    expect(content).toContain('mine');
+    expect(git(repo, 'show', 'refs/stash:a.txt')).toBe('mine\ntwo\nthree');
+    await expect(repository.pull()).rejects.toMatchObject({ code: 'conflict' });
+  });
+
+  it('未跟踪文件与上游新文件重名时拒绝覆盖，保留本地修改', async () => {
+    pushFromPeer('new.txt', 'theirs\n');
+    writeFileSync(join(repo, 'new.txt'), 'mine\n');
+    writeFileSync(join(repo, 'a.txt'), 'one\ntwo\nTHREE\n');
     const before = git(repo, 'rev-parse', 'HEAD');
-    await expect(repository.pull()).rejects.toThrow();
+    await expect(repository.pull()).rejects.toThrow('new.txt');
     expect(git(repo, 'rev-parse', 'HEAD')).toBe(before);
-  }, 30_000);
+    expect(readFileSync(join(repo, 'new.txt'), 'utf8')).toBe('mine\n');
+    expect(readFileSync(join(repo, 'a.txt'), 'utf8')).toBe('one\ntwo\nTHREE\n');
+    expect(git(repo, 'stash', 'list')).toBe('');
+  });
+
+  it.each([
+    ['config', 'true', null, '0'],
+    ['config', 'true', 'false', '1'],
+    ['merge', 'true', null, '1'],
+    ['rebase', 'false', null, '0'],
+  ] as const)(
+    '分叉历史按显式模式 %s、pull.rebase=%s 和分支配置 %s 拉取',
+    async (mode, rebase, override, merges) => {
+      pushFromPeer('remote.txt', 'remote');
+      writeFileSync(join(repo, 'local.txt'), 'local');
+      git(repo, 'add', 'local.txt');
+      git(repo, 'commit', '-qm', 'local');
+      git(repo, 'config', 'pull.rebase', rebase);
+      if (override !== null) git(repo, 'config', 'branch.main.rebase', override);
+      writeFileSync(join(repo, 'a.txt'), 'local changes\n');
+      await repository.pull({ mode });
+      expect(git(repo, 'rev-list', '--merges', '--count', 'HEAD')).toBe(merges);
+      expect(git(repo, 'show', 'HEAD:local.txt')).toBe('local');
+      expect(git(repo, 'show', 'HEAD:remote.txt')).toBe('remote');
+      expect(readFileSync(join(repo, 'a.txt'), 'utf8')).toBe('local changes\n');
+      expect(git(repo, 'status', '--porcelain')).toBe('M a.txt');
+    }
+  );
+
+  it('合并冲突未处理完时不开始新的拉取', async () => {
+    pushFromPeer('a.txt', 'theirs\n');
+    writeFileSync(join(repo, 'a.txt'), 'mine\n');
+    git(repo, 'commit', '-qam', 'mine');
+    await repository.fetch();
+    expect(() => git(repo, 'merge', 'origin/main')).toThrow();
+    await expect(repository.pull()).rejects.toMatchObject({ code: 'git-busy' });
+    expect(await repository.operation()).toBe('merge');
+    expect(git(repo, 'diff', '--name-only', '--diff-filter=U')).toBe('a.txt');
+  });
 });
 
 describe('Git 面板增强（借鉴 Winc）', () => {

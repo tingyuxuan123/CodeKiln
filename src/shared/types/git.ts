@@ -99,7 +99,7 @@ export type GitErrorCode =
   | 'git-error';
 
 export type GitFailure = { ok: false; code?: GitErrorCode; error: string; unavailable?: true };
-export type GitOperationResult = { ok: true } | GitFailure;
+export type GitOperationResult = { ok: true; warning?: string } | GitFailure;
 export type GitCommitAndPushResult = { ok: true } | (GitFailure & { committed?: true });
 export type GitGenerateCommitMessageResult = { ok: true; message: string } | GitFailure;
 

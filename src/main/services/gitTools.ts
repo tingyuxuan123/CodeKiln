@@ -277,25 +277,24 @@ export class GitTools {
         if (action.kind === 'lease')
           return push(remote, `${head}:${merge}`, [`--force-with-lease=${merge}:${action.hash}`]);
         if (action.kind === 'push') return push(remote, `${head}:${merge}`);
-        clean();
-        await write(
-          'pull',
-          action.kind === 'pullRebase' ? '--rebase' : '--no-rebase',
-          action.kind === 'sync' ? '--ff-only' : '--ff',
-          '--no-edit',
-          '--no-autostash',
-          '--no-recurse-submodules',
-          '--',
-          remote,
-          merge
-        );
+        const mode =
+          action.kind === 'pullRebase'
+            ? 'rebase'
+            : action.kind === 'pullMerge'
+              ? 'merge'
+              : 'config';
+        const pulled = await git.pull({ mode, target: { remote, merge }, branch });
         if (action.kind === 'sync') {
-          const after = await git.assertWritable();
+          if (await git.operation()) {
+            throw new GitOperationError('git-busy', '请先完成或取消正在进行的 Git 操作。');
+          }
+          // 自动储藏恢复冲突不影响已提交的历史，不要用 assertWritable 遮住恢复提示。
+          const after = await git.status();
           if (after.branch !== branch || !after.head || after.upstream !== status.upstream)
             throw changed();
-          return push(remote, `${after.head}:${merge}`);
+          if (after.ahead > 0) await push(remote, `${after.head}:${merge}`);
         }
-        return;
+        return pulled.warning ? { warning: pulled.warning } : undefined;
       }
       case 'merge':
       case 'rebase':

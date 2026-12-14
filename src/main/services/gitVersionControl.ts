@@ -37,6 +37,89 @@ const MAX_DRAFT_CONTEXT_FILES = 24;
 const MAX_DRAFT_CONTEXT_CHARS = 24_000;
 const redact = createRedactor();
 
+export type GitPullMode = 'config' | 'merge' | 'rebase';
+export type GitPullCarried = 'restored' | 'conflicted' | 'kept';
+export interface GitPullResult {
+  carried: GitPullCarried;
+  warning?: string;
+}
+
+// 旧版 Git 仅在变基时接受 --autostash，合并拉取从 2.27 起支持。
+const MERGE_AUTOSTASH_MIN: readonly [number, number] = [2, 27];
+
+export function parseGitVersion(output: string): [number, number] | null {
+  const match = /^git version (\d+)\.(\d+)/.exec(output.trim());
+  if (!match) return null;
+  return [Number(match[1]), Number(match[2])];
+}
+
+export function supportsMergeAutostash(version: [number, number] | null): boolean {
+  return (
+    version !== null &&
+    (version[0] > MERGE_AUTOSTASH_MIN[0] ||
+      (version[0] === MERGE_AUTOSTASH_MIN[0] && version[1] >= MERGE_AUTOSTASH_MIN[1]))
+  );
+}
+
+export function parsePullRebaseValue(value: string): boolean | null {
+  switch (value.trim().toLowerCase()) {
+    case 'true':
+    case 'yes':
+    case 'on':
+    case '1':
+    case 'merges':
+    case 'm':
+    case 'interactive':
+    case 'i':
+      return true;
+    case 'false':
+    case 'no':
+    case 'off':
+    case '0':
+      return false;
+    default:
+      return null;
+  }
+}
+
+export function buildPullArgs({
+  mode,
+  configuredRebase,
+  mergeAutostash,
+  remote,
+  merge,
+}: {
+  mode: GitPullMode;
+  configuredRebase: boolean | null;
+  mergeAutostash: boolean;
+  remote: string;
+  merge: string;
+}): string[] {
+  const args = ['pull'];
+  const rebasing = mode === 'rebase' || (mode === 'config' && configuredRebase === true);
+  if (mode === 'rebase') {
+    args.push('--rebase');
+  } else if (mode === 'merge') {
+    args.push('--no-rebase', '--ff');
+  } else if (configuredRebase === null) {
+    args.push('--no-rebase');
+  }
+  if (!rebasing) args.push('--no-edit');
+  if (rebasing || mergeAutostash) args.push('--autostash');
+  args.push('--no-recurse-submodules', '--', remote, merge);
+  return args;
+}
+
+function carriedWarning(carried: GitPullCarried): string | undefined {
+  if (carried === 'conflicted') {
+    return 'Pull finished, but some uncommitted changes conflict with the pulled changes and are marked in the working tree. Your original changes remain in the stash.';
+  }
+  if (carried === 'kept') {
+    return 'Pull finished, but your uncommitted changes could not be restored and remain in the stash.';
+  }
+  return undefined;
+}
+
 export class GitOperationError extends Error {
   constructor(
     readonly code: GitErrorCode,
@@ -1126,19 +1209,20 @@ export class GitRepository {
     return target;
   }
 
+  private async gitConfig(key: string): Promise<string | null> {
+    try {
+      return withoutNewline(await text(this.cwd, ['config', '--get', key]));
+    } catch {
+      return null;
+    }
+  }
+
   private async upstream(branch?: string | null): Promise<{ remote: string; merge: string }> {
     if (branch === undefined) branch = (await this.status()).branch;
     if (!branch)
       throw new GitOperationError('no-upstream', '当前 HEAD 未绑定分支，无法使用 upstream。');
-    const config = async (key: string) => {
-      try {
-        return withoutNewline(await text(this.cwd, ['config', '--get', key]));
-      } catch {
-        return '';
-      }
-    };
-    const remote = await config(`branch.${branch}.remote`);
-    const merge = await config(`branch.${branch}.merge`);
+    const remote = await this.gitConfig(`branch.${branch}.remote`);
+    const merge = await this.gitConfig(`branch.${branch}.merge`);
     if (!remote || !merge)
       throw new GitOperationError(
         'no-upstream',
@@ -1160,26 +1244,67 @@ export class GitRepository {
     await this.write(['fetch', '--all', '--no-recurse-submodules']);
   }
 
-  async pull(): Promise<void> {
-    const { remote, merge } = await this.upstream();
-    await this.assertWritable();
-    const status = await this.status();
-    if (status.staged.length || status.unstaged.length)
-      throw new GitOperationError('dirty', '请先提交或处理工作区改动，再拉取远端。');
-    await this.write([
-      '-c',
-      'rebase.autoStash=false',
-      '-c',
-      'merge.autoStash=false',
-      'pull',
-      '--ff-only',
-      '--no-rebase',
-      '--no-autostash',
-      '--no-recurse-submodules',
-      '--',
-      remote,
-      merge,
-    ]);
+  private async pullRebases(branch: string | null): Promise<boolean | null> {
+    const branchValue = branch ? await this.gitConfig(`branch.${branch}.rebase`) : null;
+    const value = branchValue ?? (await this.gitConfig('pull.rebase'));
+    return value === null ? null : parsePullRebaseValue(value);
+  }
+
+  private async gitVersion(): Promise<[number, number] | null> {
+    try {
+      return parseGitVersion(await text(this.cwd, ['version']));
+    } catch {
+      return null;
+    }
+  }
+
+  private async stashTip(): Promise<string | null> {
+    try {
+      return (await text(this.cwd, ['rev-parse', '-q', '--verify', 'refs/stash'])).trim() || null;
+    } catch {
+      return null;
+    }
+  }
+
+  private async hasUnmerged(): Promise<boolean> {
+    try {
+      const output = await text(this.cwd, [
+        'diff',
+        '--name-only',
+        '--diff-filter=U',
+        '--no-ext-diff',
+        '--ignore-submodules=dirty',
+      ]);
+      return output.trim().length > 0;
+    } catch {
+      return false;
+    }
+  }
+
+  // 拉取成功并不表示自动储藏已恢复；Git 会在恢复失败时留下新的储藏。
+  private async carried(before: string | null): Promise<GitPullCarried> {
+    if (await this.hasUnmerged()) return 'conflicted';
+    if ((await this.stashTip()) !== before) return 'kept';
+    return 'restored';
+  }
+
+  async pull(options?: {
+    mode?: GitPullMode;
+    target?: { remote: string; merge: string };
+    branch?: string | null;
+  }): Promise<GitPullResult> {
+    const mode = options?.mode ?? 'config';
+    const status = await this.assertWritable();
+    const branch = options?.branch ?? status.branch;
+    const target = options?.target ?? (await this.upstream(status.branch));
+    const configuredRebase = mode === 'config' ? await this.pullRebases(branch) : null;
+    const rebasing = mode === 'rebase' || configuredRebase === true;
+    const mergeAutostash = rebasing ? false : supportsMergeAutostash(await this.gitVersion());
+    const args = buildPullArgs({ mode, configuredRebase, mergeAutostash, ...target });
+    const beforeStash = await this.stashTip();
+    await this.write(args);
+    const carried = await this.carried(beforeStash);
+    return { carried, warning: carriedWarning(carried) };
   }
 
   async push(): Promise<void> {

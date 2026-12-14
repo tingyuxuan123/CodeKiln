@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => ({
   completeText: vi.fn(),
   remoteCandidates: vi.fn(),
   stage: vi.fn(),
+  pull: vi.fn(),
   discard: vi.fn(),
   fileDiff: vi.fn(),
   running: vi.fn(),
@@ -126,6 +127,7 @@ beforeEach(async () => {
     commitAndPush: mocks.commitAndPush,
     commitMessageContext: mocks.commitMessageContext,
     stage: mocks.stage,
+    pull: mocks.pull,
     discard: mocks.discard,
     fileDiff: mocks.fileDiff,
   });
@@ -162,6 +164,14 @@ describe('Git IPC 授权和工作区操作门', () => {
     });
     expect(await invoke('git:refs', request, 2)).toMatchObject({ ok: false, code: 'unavailable' });
   });
+  it('拉取成功只传回恢复提示，不暴露内部状态', async () => {
+    const warning = 'Original changes remain in the stash.';
+    mocks.pull.mockResolvedValueOnce({ carried: 'restored' });
+    expect(await invoke('git:pull', request)).toEqual({ ok: true });
+    mocks.pull.mockResolvedValueOnce({ carried: 'conflicted', warning });
+    expect(await invoke('git:pull', request)).toEqual({ ok: true, warning });
+  });
+
   it('提交并推送验证确认的目标，复用一个写门并保留局部成功状态', async () => {
     const selection = { head: 'a'.repeat(40), branch: 'main', paths: ['picked.ts'] };
     const input = { ...request, selection, message: 'message', upstream: 'origin/main' };

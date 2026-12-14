@@ -13,6 +13,7 @@ import type {
   GitGenerateCommitMessageRequest,
   GitGenerateCommitMessageResult,
   GitHistoryRequest,
+  GitOperationResult,
   GitPathsRequest,
   GitRequest,
   GitStatusRequest,
@@ -308,9 +309,14 @@ function register<T extends GitRequest, R>(
   });
 }
 
-const completed = async (operation: Promise<unknown>): Promise<{ ok: true }> => {
-  await operation;
-  return { ok: true };
+const completed = async (operation: Promise<unknown>): Promise<GitOperationResult> => {
+  const result = await operation;
+  return result &&
+    typeof result === 'object' &&
+    'warning' in result &&
+    typeof result.warning === 'string'
+    ? { ok: true, warning: result.warning }
+    : { ok: true };
 };
 
 export function registerGitHandlers(): void {

@@ -22,12 +22,14 @@ export type GitViewProps = {
   reload: () => void;
 };
 
-export function notifyGit(request: GitRequest, label: string, error?: string) {
+export function notifyGit(request: GitRequest, label: string, error?: string, warning?: string) {
   window.dispatchEvent(
-    new CustomEvent(`git:${request.conversationId}`, { detail: { label, error, time: Date.now() } })
+    new CustomEvent(`git:${request.conversationId}`, {
+      detail: { label, error, warning, time: Date.now() },
+    })
   );
 }
-export type GitRecord = { time: number; label: string; error?: string };
+export type GitRecord = { time: number; label: string; error?: string; warning?: string };
 export function useGitRefresh(request: GitRequest, refresh: () => void) {
   const [log, setLog] = useState<GitRecord[]>([]);
   useEffect(() => {
@@ -57,10 +59,12 @@ export function useGitAction(
   } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [warning, setWarning] = useState('');
   const gate = useRef(false);
   const ask: AskGit = (action, label, detail, danger = false) => {
     if (!status || gate.current) return;
     setError('');
+    setWarning('');
     setPending({
       action,
       label,
@@ -74,21 +78,25 @@ export function useGitAction(
     gate.current = true;
     setBusy(true);
     let failure = '';
+    let notice = '';
     try {
       const result = await window.electronAPI.git.action({
         ...request,
         action: pending.action,
         expected: pending.expected,
       });
-      if (result.ok) onDone?.(pending.action);
-      else failure = result.error;
+      if (result.ok) {
+        notice = result.warning ?? '';
+        onDone?.(pending.action);
+      } else failure = result.error;
     } catch {
       failure = 'Could not complete the Git operation.';
     } finally {
       gate.current = false;
       setBusy(false);
       setError(failure);
-      notifyGit(request, pending.label, failure);
+      setWarning(notice);
+      notifyGit(request, pending.label, failure || undefined, notice || undefined);
     }
   };
   const feedback = (
@@ -106,6 +114,16 @@ export function useGitAction(
           className="max-h-28 shrink-0 overflow-auto whitespace-pre-wrap break-words px-3 py-1 text-left text-xs text-destructive"
         >
           <span role="alert">{t(error)}</span>
+        </button>
+      )}
+      {warning && (
+        <button
+          type="button"
+          title={t('Dismiss')}
+          onClick={() => setWarning('')}
+          className="max-h-28 shrink-0 overflow-auto whitespace-pre-wrap break-words bg-warning/10 px-3 py-1 text-left text-xs text-warning"
+        >
+          <span role="status">{t(warning)}</span>
         </button>
       )}
       <ConfirmDialog
