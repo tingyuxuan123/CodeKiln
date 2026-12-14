@@ -1,28 +1,28 @@
-version: 0.3.35
+version: 0.3.36
 files:
-  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.35/CodeKiln-0.3.35-arm64-mac.zip
-    sha512: 5liCLOK3lTfBvLemPJCgppt05QM7uxHVBXPNayQ4tb8FcEMt1ngjBnG9t6AUBJ/CLcfrE+hKum/18yrjFU0UZw==
-    size: 188896445
-  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.35/CodeKiln-0.3.35-arm64.dmg
-    sha512: FAcXRB9fn+8KXYi2nQZl1utGATChdUWZWDnvqvHtJHUmN/YMaPbEHcfxonWkOOuK3tbaYwOfnHlMnymgx3kd6w==
-    size: 183168109
-path: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.35/CodeKiln-0.3.35-arm64-mac.zip
-sha512: 5liCLOK3lTfBvLemPJCgppt05QM7uxHVBXPNayQ4tb8FcEMt1ngjBnG9t6AUBJ/CLcfrE+hKum/18yrjFU0UZw==
-releaseDate: 2026-12-14T02:04:35.757Z
-releaseName: CodeKiln 0.3.35 — 个人测试
+  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.36/CodeKiln-0.3.36-arm64-mac.zip
+    sha512: 9gcKrZ+2lpg2QiNgs9ocIz5kJ8/9XjcYGa0/F1FbBQQvSihHNa8Wc4geEwglZuIqVtEg1YMJrIhbRmCUselpbg==
+    size: 188898777
+  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.36/CodeKiln-0.3.36-arm64.dmg
+    sha512: jEe7GWJCC0QILb6voCzPVqdmPc/TTnWVF2Fo3BpRg+FdO8dVFWj/J7a8Ya++gq2MlH9MCCdRgbrbAe9dxIoT+A==
+    size: 183168818
+path: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.36/CodeKiln-0.3.36-arm64-mac.zip
+sha512: 9gcKrZ+2lpg2QiNgs9ocIz5kJ8/9XjcYGa0/F1FbBQQvSihHNa8Wc4geEwglZuIqVtEg1YMJrIhbRmCUselpbg==
+releaseDate: 2026-12-14T06:59:25.197Z
+releaseName: CodeKiln 0.3.36 — 个人测试
 releaseNotes: >
-  # CodeKiln 0.3.35
+  # CodeKiln 0.3.36
 
 
-  - 移除手动雇佣协作者功能：删除主进程、preload 与渲染层的雇佣 IPC 和弹窗入口，Subagents 菜单只在确实存在协作者或子代理时显示。
+  - 子代理 `spawn` / `send` 在 `wait: true` 时可传入有上限的
+  `timeoutMs`，等待超时后正常返回结果；后台派发忽略该参数，非等待场景传入会被拒绝。
 
-  - 修复设计画布封面合成与瓦片摄入 Worker 因打包改名导致的模块引用错误，画布封面和瓦片导入恢复正常。
-
-  - 画框的 contain 隔离移到内层容器，悬浮菜单不再被相邻画框遮挡。
+  - Git 拉取会自动储藏并恢复本地未提交改动，兼容旧版 Git
+  的合并自动储藏；恢复冲突或失败时给出提示，原始改动仍保留在储藏中，同步操作不再把恢复提示误报为失败。
 
 
   ---
 
 
-  个人测试通道 0.3.35：仅供信任 EnsoCode Local Signing 证书的 Mac arm64
+  个人测试通道 0.3.36：仅供信任 EnsoCode Local Signing 证书的 Mac arm64
   使用。不是正式发布（latest），未公证。安装与重启由用户操作。
