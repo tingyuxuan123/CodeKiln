@@ -1,56 +1,22 @@
-import {
-  agentInstanceDisplayName,
-  agentTypeDisplayName,
-  effectiveDisabledBuiltinAgentTypes,
-} from '@shared/builtinAgents';
+import { agentInstanceDisplayName, agentTypeDisplayName } from '@shared/builtinAgents';
 import { coworkerTabTone } from '@shared/conversationDotTone';
-import { BUILTIN_AGENT_TYPES } from '@shared/types/assets';
-import {
-  Bot,
-  ChevronDown,
-  Ellipsis,
-  MessageCircle,
-  Pencil,
-  Plus,
-  RefreshCw,
-  X,
-} from 'lucide-react';
+import { Bot, ChevronDown, Ellipsis, MessageCircle, Pencil, RefreshCw, X } from 'lucide-react';
 import * as React from 'react';
 import { ConversationTitleEdit } from '@/components/chat/ConversationTitleEdit';
 import { reloadConversationFromMenu } from '@/components/chat/reloadConversationAction';
-import { Button } from '@/components/ui/button';
 import {
   ContextMenu,
   ContextMenuItem,
   ContextMenuPopup,
   ContextMenuTrigger,
 } from '@/components/ui/context-menu';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogPanel,
-  DialogTitle,
-} from '@/components/ui/dialog';
-import { Field, FieldLabel } from '@/components/ui/field';
-import { Input } from '@/components/ui/input';
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from '@/components/ui/menu';
-import {
-  Select,
-  SelectItem,
-  SelectPopup,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
 import { Tooltip, TooltipPopup, TooltipTrigger } from '@/components/ui/tooltip';
 import { useSubagentDirectory } from '@/hooks/useSubagentDirectory';
 import { useI18n } from '@/i18n';
 import { addSidePanelSubagent } from '@/lib/sidePanelDock';
 import type { SubagentDirectoryEntry } from '@/lib/subagentTargets';
 import { cn } from '@/lib/utils';
-import { Z_INDEX } from '@/lib/z-index';
 import { useSessionsStore } from '@/stores/sessions';
 import { selectCoworkerTabConversations } from '@/stores/sessions/sidebarDirectory';
 import { useSettingsStore } from '@/stores/settings';
@@ -85,9 +51,6 @@ export function CoworkerTabs({
 }) {
   const { t } = useI18n();
   const parentTitle = useSessionsStore((state) => state.conversations[parentId]?.title ?? '');
-  const parentStarted = useSessionsStore(
-    (state) => state.conversations[parentId]?.started === true
-  );
   const parentReloading = useSessionsStore(
     (state) => state.conversations[parentId]?.reloading === true
   );
@@ -184,7 +147,6 @@ export function CoworkerTabs({
     setHiddenTasks((ids) => [...ids, tab.id]);
     if (displayedId === tab.id) select();
   };
-  const [hiring, setHiring] = React.useState(false);
   const [dismissId, setDismissId] = React.useState<string | null>(null);
   const dismissTarget = allCoworkers.find((item) => item.id === dismissId);
 
@@ -343,42 +305,39 @@ export function CoworkerTabs({
           })}
         </div>
       </div>
-      <Menu>
-        <MenuTrigger
-          aria-label={t('Subagents')}
-          title={t('Subagents')}
-          className="flex h-7 shrink-0 items-center gap-1 rounded-md px-1.5 text-xs text-muted-foreground hover:bg-secondary hover:text-foreground"
-        >
-          {hiddenAlert && <AgentTabIcon state={hiddenAlert.state} />}
-          {tabs.length > visible.length && (
-            <span className="tabular-nums">+{tabs.length - visible.length}</span>
-          )}
-          <ChevronDown className="size-3.5" />
-        </MenuTrigger>
-        <MenuPopup align="end" className="w-72">
-          <div className="max-h-[50vh] overflow-y-auto">
-            {tabs.map((tab) => (
-              <MenuItem key={tab.id} onClick={() => select(tab)}>
-                <AgentTabIcon state={tab.state} />
-                <span className="min-w-0 flex-1 truncate">{tab.label}</span>
-                {tab.entry && (
-                  <span className="text-[calc(11rem/14)] text-muted-foreground">
-                    <AgentStatusLabel entry={tab.entry} />
-                  </span>
-                )}
-              </MenuItem>
-            ))}
-          </div>
-          <MenuItem disabled={!parentStarted} onClick={() => setHiring(true)}>
-            <Plus className="size-3.5" />
-            {t('Add collaborator')}
-          </MenuItem>
-        </MenuPopup>
-      </Menu>
+      {tabs.length > 0 && (
+        <Menu>
+          <MenuTrigger
+            aria-label={t('Subagents')}
+            title={t('Subagents')}
+            className="flex h-7 shrink-0 items-center gap-1 rounded-md px-1.5 text-xs text-muted-foreground hover:bg-secondary hover:text-foreground"
+          >
+            {hiddenAlert && <AgentTabIcon state={hiddenAlert.state} />}
+            {tabs.length > visible.length && (
+              <span className="tabular-nums">+{tabs.length - visible.length}</span>
+            )}
+            <ChevronDown className="size-3.5" />
+          </MenuTrigger>
+          <MenuPopup align="end" className="w-72">
+            <div className="max-h-[50vh] overflow-y-auto">
+              {tabs.map((tab) => (
+                <MenuItem key={tab.id} onClick={() => select(tab)}>
+                  <AgentTabIcon state={tab.state} />
+                  <span className="min-w-0 flex-1 truncate">{tab.label}</span>
+                  {tab.entry && (
+                    <span className="text-[calc(11rem/14)] text-muted-foreground">
+                      <AgentStatusLabel entry={tab.entry} />
+                    </span>
+                  )}
+                </MenuItem>
+              ))}
+            </div>
+          </MenuPopup>
+        </Menu>
+      )}
       {/* 窗口拖动只占剩余留白；页签溢出时此区缩为零，不拦截滚动或点击。 */}
       {windowDragRegion && <div aria-hidden="true" className="drag-region flex-1 self-stretch" />}
       {trailing}
-      {hiring && <HireCoworkerDialog parentId={parentId} onClose={() => setHiring(false)} />}
       <ConfirmDialog
         open={Boolean(dismissTarget)}
         onOpenChange={(open) => {
@@ -518,110 +477,5 @@ function RenameableTab({
         </ContextMenuItem>
       </ContextMenuPopup>
     </ContextMenu>
-  );
-}
-
-/** 手动雇佣弹窗：名字 + agent 类型;主 agent 经 worker 通知感知新同事 */
-function HireCoworkerDialog({ parentId, onClose }: { parentId: string; onClose: () => void }) {
-  const { t } = useI18n();
-  const agentTypes = useSettingsStore((state) => state.agentTypes);
-  const disabledBuiltinAgentTypes = useSettingsStore((state) => state.disabledBuiltinAgentTypes);
-  const designEnabled = useSettingsStore((state) => state.designEnabled);
-  const disabledBuiltins = effectiveDisabledBuiltinAgentTypes({
-    disabledBuiltinAgentTypes,
-    designEnabled,
-  });
-  const [name, setName] = React.useState('');
-  const [agentType, setAgentType] = React.useState('');
-  const [error, setError] = React.useState<string | null>(null);
-  const [hiring, setHiring] = React.useState(false);
-  // 与 main 下发口径一致：内置(过滤已关闭)+ 自定义(同名覆盖内置，trim+小写同口径)
-  const customNames = new Set(agentTypes.map((entry) => entry.name.trim().toLowerCase()));
-  const typeNames = [
-    ...BUILTIN_AGENT_TYPES.filter(
-      (type) => !disabledBuiltins.includes(type.name) && !customNames.has(type.name)
-    ).map((type) => type.name),
-    ...agentTypes.map((entry) => entry.name),
-  ];
-  const typeItems = [
-    { value: '', label: t('General purpose') },
-    ...typeNames.map((typeName) => ({ value: typeName, label: typeName })),
-  ];
-
-  const hire = async () => {
-    if (hiring || !name.trim()) return;
-    setHiring(true);
-    setError(null);
-    try {
-      const failed = await useSessionsStore
-        .getState()
-        .hireCoworker(parentId, name.trim(), agentType || undefined);
-      if (failed) setError(failed);
-      else onClose();
-    } catch (error) {
-      setError(error instanceof Error ? error.message : String(error));
-    } finally {
-      setHiring(false);
-    }
-  };
-
-  return (
-    <Dialog open onOpenChange={(open) => !open && !hiring && onClose()}>
-      <DialogContent className="max-w-sm">
-        <DialogHeader>
-          <DialogTitle>{t('Add collaborator')}</DialogTitle>
-          <DialogDescription>
-            {t(
-              'You can give collaborators further instructions. One-off tasks open in read-only tabs.'
-            )}
-          </DialogDescription>
-        </DialogHeader>
-        <DialogPanel className="space-y-4">
-          <Field>
-            <FieldLabel>{t('Collaborator name')}</FieldLabel>
-            <Input
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="reviewer"
-              disabled={hiring}
-              autoFocus
-            />
-            <p className="text-[calc(11rem/14)] text-muted-foreground">
-              {t('The name is a label; choose the role separately below.')}
-            </p>
-          </Field>
-          <Field>
-            <FieldLabel>{t('Role')}</FieldLabel>
-            <Select
-              items={typeItems}
-              value={agentType}
-              onValueChange={(value) => setAgentType(value ?? '')}
-              disabled={hiring}
-            >
-              <SelectTrigger className="w-full">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectPopup zIndex={Z_INDEX.DROPDOWN_IN_MODAL}>
-                {typeItems.map((item) => (
-                  <SelectItem key={item.value || 'general'} value={item.value}>
-                    {item.label}
-                  </SelectItem>
-                ))}
-              </SelectPopup>
-            </Select>
-          </Field>
-          {error && <p className="text-destructive text-[calc(11rem/14)]">{error}</p>}
-          <div className="h-1" />
-        </DialogPanel>
-        <DialogFooter>
-          <Button variant="ghost" onClick={onClose} disabled={hiring}>
-            {t('Cancel')}
-          </Button>
-          <Button onClick={() => void hire()} disabled={hiring || !name.trim()}>
-            {hiring ? t('Adding collaborator…') : t('Add collaborator')}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
   );
 }

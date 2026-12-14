@@ -770,18 +770,10 @@ export const zhTranslations: Record<string, string> = {
   'Close conversation view': '关闭对话视图',
   'Collaborator actions': '协作者操作',
   'Reopen collaborator': '重新打开协作者',
-  'Add collaborator': '添加协作者',
-  'Collaborator name': '协作者名称',
-  'Adding collaborator…': '正在添加协作者…',
   'Dismiss collaborator': '解雇协作者',
   'Dismiss {{name}}?': '解雇 {{name}}？',
   'This ends the collaborator session and stops its work. Closing a tab only hides the view.':
     '此操作会结束协作者会话并停止其工作。若只是收起界面，请关闭对话视图。',
-  'You can give collaborators further instructions. One-off tasks open in read-only tabs.':
-    '可以给协作者补充指令。一次性任务的标签页仅供查看。',
-  'The name is a label; choose the role separately below.':
-    '名称仅用于识别协作者，实际角色请在下方单独选择。',
-  'General purpose': '通用',
   'View subagent process': '查看子代理运行过程',
   '{{count}} running': '{{count}} 个运行中',
   '{{count}} waiting': '{{count}} 个待处理',

@@ -107,31 +107,7 @@ describe('协作者标签操作语义', () => {
     );
     expect(html).toContain('Enso migration notes');
   });
-  it.each([true, false])('雇佣类型按设计开关过滤：%s', async (designEnabled) => {
-    const dom = parseHTML('<html><body><div id="root"></div></body></html>');
-    vi.stubGlobal('window', dom.window);
-    vi.stubGlobal('document', dom.document);
-    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-    const container = dom.document.getElementById('root') as unknown as HTMLElement;
-    const root = createRoot(container);
-    mock.settings.designEnabled = designEnabled;
-    try {
-      await act(async () =>
-        root.render(createElement(CoworkerTabs, { parentId: 'parent', displayedId: 'parent' }))
-      );
-      await act(async () =>
-        [...container.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
-          .find((item) => item.textContent === 'Add collaborator')!
-          .click()
-      );
-      expect(container.querySelector('[data-agent-type="worker"]')).not.toBeNull();
-      expect(Boolean(container.querySelector('[data-agent-type="designer"]'))).toBe(designEnabled);
-    } finally {
-      await act(async () => root.unmount());
-      vi.unstubAllGlobals();
-    }
-  });
-  it('缺少身份的任务不出现，协作者关闭是关闭视图而非解雇，雇佣只在菜单里', () => {
+  it('缺少身份的任务不出现，协作者关闭是关闭视图而非解雇，不提供手动添加协作者入口', () => {
     const html = renderToStaticMarkup(
       createElement(CoworkerTabs, { parentId: 'parent', displayedId: 'parent' })
     );
@@ -140,9 +116,22 @@ describe('协作者标签操作语义', () => {
     expect(html).toContain('aria-label="Close conversation view"');
     expect(html).not.toContain('title="Dismiss coworker"');
     expect(html).toContain('aria-label="Collaborator actions"');
-    expect(html).not.toContain('title="Add collaborator"');
+    expect(html).not.toContain('Add collaborator');
     expect(html).toContain('aria-label="Subagents"');
-    expect(html).toContain('Add collaborator');
+  });
+
+  it('无协作者和子代理时不渲染空的 Subagents 下拉按钮', () => {
+    mock.state.conversations = {
+      parent: { id: 'parent', title: 'Main', started: false },
+    };
+    const { document } = parseHTML(
+      renderToStaticMarkup(
+        createElement(CoworkerTabs, { parentId: 'parent', displayedId: 'parent' })
+      )
+    );
+    expect(document.querySelector('[aria-label="Subagents"]')).toBeNull();
+    expect(document.querySelector('[role="menu"]')).toBeNull();
+    expect(document.querySelector('[role="tablist"]')?.textContent).toBe('Main');
   });
 
   it('隐藏协作者后仍有可发现的恢复入口', () => {

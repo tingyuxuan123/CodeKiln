@@ -31,10 +31,11 @@ export interface CoverPlan {
  *
  * 保持原比例是刻意的——卡片自己 object-cover 裁切，封面本身要如实反映画布布局。
  * 副作用是 frame 横排的设计会得到很扁的一张图，卡片里只看得到中间一段。
+ * 会被 toString 拼进封面 Worker，不能引用模块级常量（打包压缩后会改名）。
  */
 export function planCover(
 	frames: readonly { x: number; y: number; width: number; height: number }[],
-	maxEdge: number = MAX_EDGE,
+	maxEdge = 2048,
 ): CoverPlan | null {
 	if (frames.length === 0) return null;
 	let left = Number.POSITIVE_INFINITY;

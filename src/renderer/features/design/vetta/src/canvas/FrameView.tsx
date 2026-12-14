@@ -375,10 +375,12 @@ export const FrameView = memo(function FrameView({
 
 	return (
 		// biome-ignore lint/a11y/noStaticElementInteractions: canvas manipulation surface
+		// 根节点不加 contain:layout（它会创建独立层叠上下文，把外侧 z-40 的 FrameMenu 和手柄锁死，
+		// 导致 DOM 顺序在后的相邻画框盖住左侧菜单）；layout/style 隔离放在内层画面容器上。
 		<div
 			className="absolute"
 			style={{ left: resizeRect?.x ?? placement?.x ?? frame.x, top: resizeRect?.y ?? placement?.y ?? frame.y,
-				width: rect.width, height: rect.height, contain: "layout style",
+				width: rect.width, height: rect.height,
 				transform: moveDelta && !resizeRect ? `translate(${moveDelta.dx}px, ${moveDelta.dy}px)` : undefined }}
 			data-vetd-frame={frame.id}
 			// 标题栏、遮罩、手柄都在这层里，右键落在 frame 任意处都算命中。检查态下
@@ -474,7 +476,7 @@ export const FrameView = memo(function FrameView({
 				className={`relative h-full w-full overflow-hidden ring-offset-0 ${
 					selected ? "ring-2 ring-[var(--vetd-selected)]" : ""
 				}`}
-				style={{ borderRadius: radius }}
+				style={{ borderRadius: radius, contain: "layout style" }}
 			>
 				{/* 位图态下 iframe 根本不挂：留着 display:none 的 iframe 等于把整个
 				    React 应用连同大图留在内存里，合成器照样吃不消。 */}

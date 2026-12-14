@@ -516,8 +516,6 @@ interface SessionsState {
   /** 解雇 coworker：活会话删除靠 coworker-update 回流（单一数据流）；
    * 重启后 worker/Main 侧无实体的死 tab（IPC 拒绝且未 started）本地移除兑底 */
   dismissCoworkerFromUI(parentId: string, coworkerId: string): Promise<void>;
-  /** 手动雇佣 coworker（会话建立靠 coworker-update 回流;主 agent 经 worker 通知感知） */
-  hireCoworker(parentId: string, name: string, agentType?: string): Promise<string | null>;
   /** 指定会话入队（不依赖 activeId）：手机端在轮次进行中发消息走这里 */
   enqueueMessage(conversationId: string, text: string, images?: AttachedImage[]): void;
   removeQueuedMessage(conversationId: string, messageId: string): void;
@@ -4557,17 +4555,6 @@ export const useSessionsStore = create<SessionsState>()(
             deliveryId,
             restore: { kind: 'queue', item },
           });
-        },
-
-        async hireCoworker(parentId, name, agentType) {
-          const parent = get().conversations[parentId];
-          if (!parent?.started) return 'conversation not started';
-          const trimmed = name.trim();
-          if (!trimmed) return 'invalid name';
-          // 走 Main dispatch（与 Enso team.hire 同款守卫）；tab 建立与选中由
-          // child-reserved 事件回流驱动，本地不预先造会话对象。
-          const result = await window.electronAPI.agent.hireCoworker(parentId, trimmed, agentType);
-          return result.ok ? null : (result.error ?? 'hire failed');
         },
       };
     },

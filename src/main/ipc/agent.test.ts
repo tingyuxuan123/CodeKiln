@@ -944,32 +944,6 @@ describe('agent IPC Main identity boundary', () => {
     expect(mocks.spawnSession).not.toHaveBeenCalled();
   });
 
-  describe('手动雇佣走 Main dispatch', () => {
-    it('非主窗口 / 非法参数拒绝；合法请求委托 dispatchService.hireCoworker', async () => {
-      const handler = mocks.handlers.get(IPC_CHANNELS.AGENT_HIRE_COWORKER);
-      expect(handler).toBeDefined();
-      await expect(handler!(event, 'conv-1', '', undefined)).resolves.toMatchObject({
-        ok: false,
-      });
-      mocks.isMainWebContents.mockReturnValueOnce(false);
-      await expect(handler!(event, 'conv-1', 'bob', undefined)).resolves.toMatchObject({
-        ok: false,
-      });
-      // 合法请求到达 dispatchService：hireCoworker 首先查 resolveTeamTarget，
-      // 这里用哨兵错误证明委托链路真实走通。
-      mocks.resolveTeamTarget.mockReturnValue({
-        ok: false,
-        code: 'unavailable',
-        error: 'sentinel: team target',
-      });
-      await expect(handler!(event, 'conv-1', 'bob', 'scout')).resolves.toMatchObject({
-        ok: false,
-        error: 'sentinel: team target',
-      });
-      expect(mocks.resolveTeamTarget).toHaveBeenCalledWith('conv-1');
-    });
-  });
-
   describe('dismiss 降级链：typed child → legacy coworker → not-found', () => {
     const parentIdentity = { sessionId: 'conv-1', generation: 'pg1' };
     const childIdentity = {

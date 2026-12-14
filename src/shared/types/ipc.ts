@@ -267,7 +267,6 @@ export const IPC_CHANNELS = {
   AGENT_COMPACT: 'agent:compact',
   AGENT_FORK: 'agent:fork',
   AGENT_DISMISS_COWORKER: 'agent:dismiss-coworker',
-  AGENT_HIRE_COWORKER: 'agent:hire-coworker',
   AGENT_ASK_RESPOND: 'agent:ask-respond',
   AGENT_RELEASE: 'agent:release',
 

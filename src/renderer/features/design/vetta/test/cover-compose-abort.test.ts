@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { composeCover } from "../src/canvas/cover-compose";
+import { composeCover, planCover } from "../src/canvas/cover-compose";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -31,5 +31,10 @@ describe("gallery cover cancellation", () => {
 		expect(postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ type: "cancel" }));
 		expect(createElement).not.toHaveBeenCalledWith("canvas");
 		createElement.mockRestore();
+	});
+
+	it("serialises planCover without free module-scope references", () => {
+		const serialised = new Function(`return (${planCover.toString()})`)() as typeof planCover;
+		expect(serialised([{ x: 0, y: 0, width: 100, height: 100 }])).toMatchObject({ width: 100, height: 100 });
 	});
 });

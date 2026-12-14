@@ -129,7 +129,6 @@ const dismissCoworker = vi.fn(
     ok: true,
   })
 );
-const hireCoworker = vi.fn(async (): Promise<{ ok: boolean; error?: string }> => ({ ok: true }));
 const summarizeTitle = vi.fn(async (): Promise<{ ok: boolean; error?: string }> => ({ ok: true }));
 const agentAbort = vi.fn(async (_id: string) => ({ ok: true }));
 const agentRelease = vi.fn(async (_id: string) => ({ ok: true }));
@@ -191,7 +190,6 @@ vi.stubGlobal('window', {
       summarizeTitle,
       spawn: agentSpawn,
       dismissCoworker,
-      hireCoworker,
       abort: agentAbort,
       release: agentRelease,
       rewind: agentRewind,
@@ -2011,11 +2009,9 @@ describe('typed Agent child projection', () => {
           },
         },
       }));
-      const hired = hireCoworker.mock.calls.length;
       store.getState().selectTab('parent', id);
       expect(store.getState().conversations.parent.activeTabId).toBe(id);
       expect(store.getState().conversations.parent.hiddenCoworkerIds ?? []).not.toContain(id);
-      expect(hireCoworker.mock.calls.length).toBe(hired);
     });
 
     it('task 和跨父目标不能通过标签选择进入可交互会话', () => {
@@ -2399,42 +2395,6 @@ describe('typed Agent child projection', () => {
         dispatchOrigin: 'agent-tool',
         mode: 'coworker',
       });
-    });
-  });
-
-  describe('手动雇佣委托 Main dispatch', () => {
-    it('已启动父会话：委托 IPC，错误透传；未启动：不发 IPC', async () => {
-      hireCoworker.mockClear();
-      sessionsModule.useSessionsStore.setState((state) => ({
-        conversations: {
-          ...state.conversations,
-          parent: { ...state.conversations.parent, started: true },
-        },
-      }));
-      const ok = await sessionsModule.useSessionsStore
-        .getState()
-        .hireCoworker('parent', ' bob ', 'Scout');
-      expect(ok).toBeNull();
-      expect(hireCoworker).toHaveBeenCalledWith('parent', 'bob', 'Scout');
-
-      hireCoworker.mockResolvedValueOnce({ ok: false, error: 'capacity reached' });
-      const failed = await sessionsModule.useSessionsStore
-        .getState()
-        .hireCoworker('parent', 'bob2');
-      expect(failed).toBe('capacity reached');
-
-      hireCoworker.mockClear();
-      sessionsModule.useSessionsStore.setState((state) => ({
-        conversations: {
-          ...state.conversations,
-          parent: { ...state.conversations.parent, started: false },
-        },
-      }));
-      const notStarted = await sessionsModule.useSessionsStore
-        .getState()
-        .hireCoworker('parent', 'bob');
-      expect(notStarted).toBe('conversation not started');
-      expect(hireCoworker).not.toHaveBeenCalled();
     });
   });
 

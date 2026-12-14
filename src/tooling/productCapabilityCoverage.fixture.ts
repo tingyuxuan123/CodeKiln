@@ -564,7 +564,6 @@ export const IPC_PRODUCT_COVERAGE = {
     'Desktop parallel-session fork; renderer Command/Timeline only, not an Enso capability.'
   ),
   AGENT_DISMISS_COWORKER: surfaces('team.dismiss-coworker'),
-  AGENT_HIRE_COWORKER: surfaces('team.hire-coworker'),
   AGENT_ASK_RESPOND: surfaces('conversations.ask.respond'),
   AGENT_RELEASE: surfaces('conversations.worktree.release'),
   WORKTREE_CREATE: surfaces('conversations.worktree.create'),

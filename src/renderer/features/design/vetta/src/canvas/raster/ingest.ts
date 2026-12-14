@@ -103,15 +103,17 @@ export function decodeDataUrl(dataUrl: string): Blob {
 
 /**
  * Worker 里跑的一次摄入。会被 toString 拼进 Worker，所以只用 Worker 里也有的全局量、
- * 不引用模块内的任何名字（打包后会被改写）。数据库连接由调用方传入（可能为 null）。
+ * 不引用模块内的任何名字（打包压缩后会改名，导致 Worker 里 ReferenceError）。
+ * 数据库连接与 data URL 解码器均由调用方传入。
  */
 async function ingestInWorker(
 	job: WorkerJob,
 	db: IDBDatabase | null,
 	tileStore: string,
 	limits: IngestLimits,
+	decode: (dataUrl: string) => Blob,
 ): Promise<IngestedTile[]> {
-	const source = decodeDataUrl(job.dataUrl);
+	const source = decode(job.dataUrl);
 	let bitmap: ImageBitmap | null = null;
 	const encode = async (
 		width: number,
@@ -264,7 +266,7 @@ const drain = () => {
 		const job = queue.shift();
 		active += 1;
 		openDb()
-			.then((db) => ingestInWorker(job, db, env.tileStore, env.limits))
+			.then((db) => ingestInWorker(job, db, env.tileStore, env.limits, decodeDataUrl))
 			.then(
 				(tiles) => self.postMessage({ id: job.id, tiles }),
 				(error) => self.postMessage({ id: job.id, tiles: null, error: String(error && error.message || error) }),
