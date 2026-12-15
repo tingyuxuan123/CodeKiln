@@ -1,0 +1,42 @@
+---
+description: "桌面会话 Markdown 流式分块与搜索如何保留交互状态，文件预览如何隔离字号和净化策略，代码块高亮及 Mermaid 主题与导出回退的约束。"
+kind: architecture
+code:
+  paths:
+    - src/renderer/components/chat/Markdown.tsx
+    - src/renderer/components/chat/markdownChunks.ts
+    - src/renderer/components/chat/streamWords.ts
+    - src/renderer/components/chat/CodeBlock.tsx
+    - src/renderer/components/chat/snippetHighlighter.ts
+    - src/renderer/components/chat/MermaidRenderer.tsx
+    - src/renderer/components/chat/mermaidTheme.ts
+    - src/renderer/components/chat/mermaidExport.ts
+    - src/renderer/plugins/themeBridge.ts
+    - src/renderer/components/sidepanel/filePreviewMarkdown.tsx
+    - src/renderer/components/sidepanel/filePreviewSanitize.ts
+    - src/renderer/lib/desktopTypography.ts
+    - src/shared/chatTypography.ts
+relations:
+  related:
+    - sessions/message-projection.mdx
+---
+
+# 会话 Markdown 的渲染与复用边界
+
+## 流式结束不等于重新打开历史
+
+`MarkdownView` 直接打开历史消息时整篇渲染；启用 `leafSlot` 时也保留整篇，插件要按全文偏移截取原文并判断叶节点是否结束。普通流式回复只让末块保持 `live`，遇到跨段解析的脚注或链接定义则退回单块。
+
+组件映射在模块级保持稳定，流式结束仍沿用原分块树。搜索为匹配跨词短语只暂停逐词包装，不切换渲染树；否则会重挂载图片、图表和代码块，丢失缩放或折叠状态。
+
+## 文件预览只复用渲染组件
+
+- **不共享信任策略。** 文件预览允许原始 HTML，须先按白名单净化并复核 `data:` 图片类型才能透传 URL；聊天不能照搬这条透传路径。
+- **不继承会话字号。** 桌面默认值是用户偏好的起点，`CHAT_TYPOGRAPHY_DEFAULTS` 则是宿主计算缩放比例的分母。文件预览用后者重置为原比例；改桌面偏好不能改分母，也不能在公共祖先再次缩放。
+
+## 围栏内容与宿主的分工
+
+- 先识别插件围栏，再猜文件名。文件名只是文本标签，不授予打开文件的权限；扩展名只提示高亮，不能把 `foo.mermaid` 当图表执行。
+- 流尾代码不高亮、不写高亮缓存、不提供复制，避免把半成品当成定稿。定稿后用 Shiki 的 JavaScript 正则引擎，默认 WASM 路径会被 CSP 拦截。`embedded` 由工具卡提供外框；独立代码只在 `pre` 画一层底色，壁纸模式以 `--bg-code-alpha` 为准，避免高亮前后叠色。
+- Mermaid 预览与导出共用 `themeBridge` 观察到的根节点实际色值。只看明暗会漏掉同模式下的插件换肤；半透明色须在面板色上合成，离开宿主也不依赖 CSS 或壁纸。PNG 按 `viewBox` 自然尺寸而非预览缩放重绘，在根配置禁用 `htmlLabels`。重绘失败、仍含 `foreignObject`、画布超限或栅格化失败时，回退导出当前 SVG。
+

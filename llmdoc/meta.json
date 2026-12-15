@@ -72,6 +72,9 @@
     "sessions/subagent-model-routing.mdx": {
       "validatedRevision": "d9667c78c85d78f6482d2a3277edca486f731dbb",
       "verifiedAt": "2026-12-13T10:11:18.701Z"
+    },
+    "sessions/markdown-rendering.mdx": {
+      "validatedRevision": null
     }
   },
   "convergence": {
