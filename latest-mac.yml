@@ -1,28 +1,29 @@
-version: 0.3.36
+version: 0.3.37
 files:
-  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.36/CodeKiln-0.3.36-arm64-mac.zip
-    sha512: 9gcKrZ+2lpg2QiNgs9ocIz5kJ8/9XjcYGa0/F1FbBQQvSihHNa8Wc4geEwglZuIqVtEg1YMJrIhbRmCUselpbg==
-    size: 188898777
-  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.36/CodeKiln-0.3.36-arm64.dmg
-    sha512: jEe7GWJCC0QILb6voCzPVqdmPc/TTnWVF2Fo3BpRg+FdO8dVFWj/J7a8Ya++gq2MlH9MCCdRgbrbAe9dxIoT+A==
-    size: 183168818
-path: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.36/CodeKiln-0.3.36-arm64-mac.zip
-sha512: 9gcKrZ+2lpg2QiNgs9ocIz5kJ8/9XjcYGa0/F1FbBQQvSihHNa8Wc4geEwglZuIqVtEg1YMJrIhbRmCUselpbg==
-releaseDate: 2026-12-14T06:59:25.197Z
-releaseName: CodeKiln 0.3.36 — 个人测试
+  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.37/CodeKiln-0.3.37-arm64-mac.zip
+    sha512: QNN2GhM93FEqPO+H2Kg+D5Nf8t8xlYhHB119DJB0WgWlw38HDEKdVbJ0kiCKDGPQJTBiR8NJJBPmnFDm1DiZkg==
+    size: 189031098
+  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.37/CodeKiln-0.3.37-arm64.dmg
+    sha512: L9tcYFBttvWsWMt9GRxK7NjDh5vbhbezQOYqNOhGCryhMzEBqygJ3Bx1Vxp6XmZH7Dis8BlLB4z9qr3lJsh/Tg==
+    size: 183291113
+path: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.37/CodeKiln-0.3.37-arm64-mac.zip
+sha512: QNN2GhM93FEqPO+H2Kg+D5Nf8t8xlYhHB119DJB0WgWlw38HDEKdVbJ0kiCKDGPQJTBiR8NJJBPmnFDm1DiZkg==
+releaseDate: 2026-12-15T01:30:57.218Z
+releaseName: CodeKiln 0.3.37 — 个人测试
 releaseNotes: >
-  # CodeKiln 0.3.36
+  # CodeKiln 0.3.37
 
 
-  - 子代理 `spawn` / `send` 在 `wait: true` 时可传入有上限的
-  `timeoutMs`，等待超时后正常返回结果；后台派发忽略该参数，非等待场景传入会被拒绝。
+  - 升级 pi 至 1.10.0，并适配会话分叉与 OAuth 限制：分叉会话显式写入应用目录并可重新打开，禁用 pi 专用的 Google AI
+  Ultra OAuth 登录与刷新（保留模型目录）。
 
-  - Git 拉取会自动储藏并恢复本地未提交改动，兼容旧版 Git
-  的合并自动储藏；恢复冲突或失败时给出提示，原始改动仍保留在储藏中，同步操作不再把恢复提示误报为失败。
+  - 适配 codemode 工具快照，移除打包缺失文档时的无效路径提示。
+
+  - 修复聊天时间线在分数缩放下的滚动跟随，底部不再来回抖动；任务栏改为单行横向滚动，状态环遵循减少动态效果设置。
 
 
   ---
 
 
-  个人测试通道 0.3.36：仅供信任 EnsoCode Local Signing 证书的 Mac arm64
+  个人测试通道 0.3.37：仅供信任 EnsoCode Local Signing 证书的 Mac arm64
   使用。不是正式发布（latest），未公证。安装与重启由用户操作。
