@@ -164,6 +164,62 @@ afterEach(async () => {
 });
 
 describe('MessageTimeline scroll following', () => {
+  it.each([0.8, 1.5, 2])(
+    '物理贴底后剩余 %s px 时，重复测高和流式更新不重写滚动位置',
+    async (gap) => {
+      const physicalBottom = () => harness.height - harness.viewport - gap;
+      harness.top = physicalBottom();
+      const writeTop = vi.fn((value: number) => {
+        harness.top = Math.max(0, Math.min(value, physicalBottom()));
+      });
+      Object.defineProperty(harness.scroller!, 'scrollTop', {
+        configurable: true,
+        get: () => harness.top,
+        set: writeTop,
+      });
+      await act(async () => {
+        for (let i = 0; i < 5; i++) {
+          for (const callback of harness.resizeCallbacks) callback();
+        }
+        root.render(timeline('updated without changing height'));
+        handle.current?.scrollToBottom();
+      });
+      expect(writeTop).not.toHaveBeenCalled();
+      expect(harness.frames.size).toBe(0);
+      expect(handle.current?.isAtBottom()).toBe(true);
+
+      // 真正长高仍需同步跟随一次，不能靠关闭贴底来消除重复写入。
+      await growOutput();
+      expect(writeTop).toHaveBeenCalledOnce();
+      expect(harness.top).toBe(physicalBottom());
+      expect(handle.current?.isAtBottom()).toBe(true);
+    }
+  );
+
+  it('平滑滚动到小数像素上限后停止请求帧，随后仍可上滑浏览', async () => {
+    harness.top = 450;
+    const physicalBottom = harness.height - harness.viewport - 1.5;
+    Object.defineProperty(harness.scroller!, 'scrollTop', {
+      configurable: true,
+      get: () => harness.top,
+      set: (value: number) => {
+        harness.top = Math.max(0, Math.min(value, physicalBottom));
+      },
+    });
+    await act(async () => handle.current?.scrollToBottom());
+    expect(harness.frames.size).toBe(1);
+    await flushFrames();
+    expect(harness.top).toBe(physicalBottom);
+    expect(handle.current?.isAtBottom()).toBe(true);
+
+    await act(async () => {
+      harness.scroller?.dispatchEvent(new WheelEvent('wheel', { deltaY: -100 }));
+      scrollTo(450);
+    });
+    expect(handle.current?.isAtBottom()).toBe(false);
+    expect(bottomButton()).toBeDefined();
+  });
+
   it('keeps following when a layout shrink clamps scrollTop upward without user input', async () => {
     await act(async () => {
       // A folded tool/thinking block makes the browser clamp the old bottom from 600 to 300.
@@ -190,6 +246,8 @@ describe('MessageTimeline scroll following', () => {
   });
 
   it('pins synchronously on streaming growth and disables browser scroll-anchoring on Virtuoso', async () => {
+    expect(harness.scroller?.classList.contains('scroll-stable')).toBe(true);
+    expect(harness.scroller?.classList.contains('overflow-x-hidden')).toBe(true);
     expect(harness.scroller?.className).toContain('[overflow-anchor:none]');
     await growOutput();
     // Must pin before next paint (without waiting for rAF frames) to prevent downward-then-upward sawtooth jitter.

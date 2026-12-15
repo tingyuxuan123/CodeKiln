@@ -116,6 +116,11 @@ describe('worker 的物理模型出口兼容（真实 Pi Responses 序列化）'
     rmSync(tempDir, { recursive: true, force: true });
   });
 
+  it('worker 不启用 pi 专属的 Google AI Ultra 登录或刷新，保留常规 Google 模型', () => {
+    expect(runtime.getProvider('google-ai-ultra')?.auth.oauth).toBeUndefined();
+    expect(runtime.getModels('google').length).toBeGreaterThan(0);
+  });
+
   const cases = [
     { config: kimiConfig, fast: grokConfig, texts: [] },
     { config: grokConfig, fast: kimiConfig, texts: [''] },

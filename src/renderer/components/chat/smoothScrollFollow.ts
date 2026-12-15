@@ -1,5 +1,7 @@
 import type { TimelineItem } from '@/stores/sessions/timeline';
 
+/** Windows 分数缩放下，整数视口与内容高度之差可能比实际能滚到的浮点位置多约 0.5–1.5px。 */
+export const PIN_BOTTOM_TOLERANCE_PX = 2;
 /** Exponential damping time constant (ms) for smooth upward streaming follow. */
 export const SMOOTH_FOLLOW_TAU_MS = 44;
 /** Snap directly to target once remaining gap is sub-pixel. */

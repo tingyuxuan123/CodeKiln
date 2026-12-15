@@ -9,6 +9,7 @@ import { DEVICE_TOOL_NAMES } from '@shared/device-agent';
 import type { McpServerSpawnConfig } from '@shared/types/agent';
 import { looksLikeApplyPatchDocument } from './applyPatch/parser';
 import { mcpNamespaceName, oneLine } from './mcpNames';
+import { piDocsOnDisk } from './piDocsPrompt';
 
 export const CODEMODE_TOOL_NAME = 'codemode';
 export const TOOL_SEARCH_TOOL_NAME = 'tool_search';
@@ -156,6 +157,15 @@ export interface CodemodeHostOptions {
   deferredServers: readonly McpServerSpawnConfig[];
 }
 
+/** pi 1.9 起工具描述末行单独引用 codemode.md，不受系统提示词 docs 段覆盖。 */
+function toolDescription({ name, description }: Pick<ToolDefinition, 'name' | 'description'>) {
+  if (name !== CODEMODE_TOOL_NAME || piDocsOnDisk()) return description;
+  return description.replace(
+    /\nWhen a script does not work as described: [^\n]*codemode\.md\.$/,
+    ''
+  );
+}
+
 /**
  * 每个会话一个：装 pi 的 codemode（或无 codemode 时的 tool_search），
  * 用 tool_call 钩子补 Enso 的脚本防护，按需 MCP 工具在首次使用时动态注册。
@@ -225,7 +235,8 @@ export class CodemodeHost {
     const { codemode, deferredServers } = this.options;
     // pi 默认注册为未激活；Enso 按开关直接在注册时激活
     const activating = Object.create(pi) as ExtensionAPI;
-    activating.registerTool = (tool) => pi.registerTool({ ...tool, defaultActive: true });
+    activating.registerTool = (tool) =>
+      pi.registerTool({ ...tool, description: toolDescription(tool), defaultActive: true });
     if (codemode) createCodemodeExtension({ models: false })(activating);
     else createToolSearchExtension()(activating);
 
@@ -327,8 +338,10 @@ function withBudget<T>(promise: Promise<T>, ms: number): Promise<T | null> {
 export function codemodeToolSnapshot(): ToolDefinition {
   let captured: ToolDefinition | undefined;
   createCodemodeExtension({ models: false })({
+    // 只提取静态定义，不安装 pi 的 before_agent_start 会话钩子。
+    on: () => {},
     registerTool: (tool: ToolDefinition) => {
-      captured = tool;
+      captured = { ...tool, description: toolDescription(tool) };
     },
   } as unknown as ExtensionAPI);
   if (!captured) throw new Error('codemode extension did not register its tool');

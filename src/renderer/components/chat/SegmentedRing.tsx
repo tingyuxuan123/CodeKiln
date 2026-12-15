@@ -37,7 +37,11 @@ export function SegmentedRing({
       viewBox="0 0 18 18"
       aria-hidden="true"
       data-segmented-ring=""
-      className={cn('size-[calc(15rem/14)] shrink-0', className)}
+      className={cn(
+        'size-[calc(15rem/14)] shrink-0',
+        pulseActive && 'will-change-[opacity]',
+        className
+      )}
     >
       <g transform={`rotate(-90 ${CENTER} ${CENTER})`}>
         {count === 0 && (
@@ -59,7 +63,7 @@ export function SegmentedRing({
             strokeWidth={STROKE_WIDTH}
             className={cn(
               TONE_CLASS[segments[0]],
-              pulseActive && segments[0] === 'active' && 'animate-pulse'
+              pulseActive && segments[0] === 'active' && 'animate-pulse motion-reduce:animate-none'
             )}
           />
         )}
@@ -83,7 +87,7 @@ export function SegmentedRing({
                 strokeDashoffset={-(index * slot + gap / 2)}
                 className={cn(
                   TONE_CLASS[tone],
-                  pulseActive && tone === 'active' && 'animate-pulse'
+                  pulseActive && tone === 'active' && 'animate-pulse motion-reduce:animate-none'
                 )}
               />
             ));
@@ -122,7 +126,9 @@ export function SegmentedRing({
                       strokeDashoffset={dashOffset}
                       className={cn(
                         TONE_CLASS[group.tone],
-                        pulseActive && group.tone === 'active' && 'animate-pulse'
+                        pulseActive &&
+                          group.tone === 'active' &&
+                          'animate-pulse motion-reduce:animate-none'
                       )}
                     />
                   );

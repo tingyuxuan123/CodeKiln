@@ -25,6 +25,17 @@ export type AccountProviderRuntime = Pick<
   | 'listCredentials'
 >;
 
+/**
+ * Google AI Ultra 的内置 OAuth 客户端只获准供 pi 本身使用。Main 和 worker 都要在
+ * 克隆账号前移除登录与刷新能力，保留模型目录；unregisterProvider 会恢复内置客户端。
+ */
+export function disablePiOnlyOAuth(
+  runtime: Pick<AccountProviderRuntime, 'getProvider' | 'registerNativeProvider'>
+): void {
+  const provider = runtime.getProvider('google-ai-ultra');
+  if (provider?.auth.oauth) runtime.registerNativeProvider({ ...provider, auth: {} });
+}
+
 /** 只有本应用会造带 `#` 的 provider id，据此可无额外记账地识别克隆 */
 const isAccountClone = (providerId: string): boolean => providerId.includes('#');
 

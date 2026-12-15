@@ -155,6 +155,31 @@ describe('TaskBar 输入框上方的固定按钮条', () => {
     );
   });
 
+  it('命令、代理与长任务标题并排时保持单行，任务标题可收缩', () => {
+    directory.entries = [];
+    const title = '核对发布状态和版本号'.repeat(20);
+    const html = renderBar('long-todo', [task('running')], [agent('running')], false, {
+      id: 'long-list',
+      todos: [{ content: title, status: 'in_progress' }],
+    });
+    const doc = parseHTML(html).document;
+    const todo = doc.querySelector('[data-task-dock-button="todo"]');
+    const strip = todo?.parentElement;
+    expect(strip?.querySelectorAll('[data-task-dock-button]')).toHaveLength(3);
+    expect(strip?.classList.contains('flex-nowrap')).toBe(true);
+    expect(strip?.classList.contains('flex-wrap')).toBe(false);
+    expect(strip?.classList.contains('overflow-x-auto')).toBe(true);
+    expect(strip?.classList.contains('overflow-y-hidden')).toBe(true);
+    expect(strip?.classList.contains('[scrollbar-width:none]')).toBe(true);
+    expect(todo?.classList.contains('min-w-0')).toBe(true);
+    expect(todo?.getAttribute('title')).toBe(title);
+    const ring = todo?.querySelector('[data-segmented-ring]');
+    expect(ring?.classList.contains('will-change-[opacity]')).toBe(true);
+    expect(ring?.querySelector('circle')?.classList.contains('motion-reduce:animate-none')).toBe(
+      true
+    );
+  });
+
   it('只有任务清单时也显示按钮条，且内联显示当前进行中步骤', () => {
     directory.entries = [];
     const html = renderBar('only-todos', [], [], false, {
@@ -236,6 +261,11 @@ describe('DockPanel / AgentCards / BashList / TodoPanel 优化细节', () => {
     );
     expect(html).toContain('100%');
     expect(html).toContain('bg-success');
+    const scroller = parseHTML(html).document.querySelector('[data-enso="todo"]')?.parentElement;
+    expect(scroller?.classList.contains('scroll-stable')).toBe(true);
+    expect(scroller?.classList.contains('overflow-y-auto')).toBe(true);
+    expect(scroller?.classList.contains('overflow-x-hidden')).toBe(true);
+    expect(scroller?.classList.contains('overflow-auto')).toBe(false);
   });
 
   it('AgentCards 展示实时活动、失败原因、send 摘要及独立操控按钮（无嵌套 button）', () => {

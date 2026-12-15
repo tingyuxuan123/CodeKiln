@@ -37,18 +37,19 @@ describe('queryModelMeta', () => {
     const { queryModelMeta } = await import('./modelMeta');
     const { getRuntime } = await import('./oauthProviders');
     const runtime = await getRuntime();
-    const catalog = runtime.getModel('anthropic', 'claude-sonnet-4-5');
+    const modelId = 'claude-sonnet-4-6';
+    const catalog = runtime.getModel('anthropic', modelId);
     expect(catalog).toBeDefined();
 
     const result = await queryModelMeta({
       oauthAccountKey: 'anthropic',
-      modelIds: ['claude-sonnet-4-5'],
+      modelIds: [modelId],
     });
     expect(result.ok).toBe(true);
     expect(result.models).toHaveLength(1);
     const meta = result.models[0];
     expect(meta.source).toBe('catalog');
-    expect(meta.modelId).toBe('claude-sonnet-4-5');
+    expect(meta.modelId).toBe(modelId);
     expect(meta.contextWindow).toBe(catalog?.contextWindow);
     expect(meta.maxTokens).toBe(catalog?.maxTokens);
     // 输入模态只给「模型详情」看，口径与 catalog 一致

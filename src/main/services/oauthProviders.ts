@@ -15,6 +15,7 @@ import type {
 import { isCodexAccountKey } from '@shared/oauthAccountPool';
 import { expandOauthCatalog } from '@shared/oauthCatalog';
 import {
+  disablePiOnlyOAuth,
   ensureAccountProvider,
   nextAccountKey,
   ordinalOfAccountKey,
@@ -137,6 +138,7 @@ export function getRuntime(): Promise<ModelRuntimeType> {
       modelsPath: null,
       refreshOnCreate: false,
     });
+    disablePiOnlyOAuth(runtime);
     // Antigravity / Cursor 都不在 pi 内置 catalog 里，先注册基础 provider 再对齐账号克隆；
     // Cursor 的合成账号会由 syncAccountProviders 按单账号能力显式排除
     runtime.registerProvider(ANTIGRAVITY_PROVIDER_ID, antigravityProviderConfig());

@@ -272,13 +272,23 @@ receipt 事件同理：发的是**绑定上下文的 `context.turnId`**（= 派�
   （普通 SessionIdentity，不进 Main sessions 索引）的遥控通路。coworker 工具统一
   到 Main dispatch（typed child）后这两条命令应随之删除，不要在其上叠新功能。
 
+## 嵌入 pi 的会话目录与 OAuth 边界
+
+- 分叉时打开源文件副本必须显式传 `SessionManager.open(sessionFile, sessionDir)`。pi 1.8 起省略
+  第二参数会把新分支写入按 cwd 分组的 pi 默认目录，Main 只读取应用的 `agent/sessions`。
+  不要放宽历史路径校验。回归：`supervisor.agentDispatch.test.ts` 用真实 SDK 分叉并重开文件。
+- pi 1.9 起内置的 Google AI Ultra OAuth 客户端只获准供 pi 使用。CodeKiln 取得自己的客户端前，
+  Main 和 worker 创建 runtime 后、克隆账号前都要调用 `disablePiOnlyOAuth`，保留模型目录但移除
+  该客户端的登录和刷新能力。`unregisterProvider` 会恢复内置项，不能用于禁用它。
+  回归：`oauthProviders.test.ts`、`supervisor.modelContextCompat.test.ts`。
+
 ## 对 pi 私有 API 的依赖要登记
 
 目前有三处。第一处：`src/agent/supervisor.ts` 的 `materializeSessionFile()` 调用
 `SessionManager._rewriteFile()`，并在成功重写后同步其私有 `flushed` 标记。
 
 **为什么需要**：pi 的 `_persist` 在会话出现第一条 user/assistant 消息前一个字节不写
-（避免留空会话文件；1.7.0 复检仍是这条启发式，见 `_hasConversation()`），而纯派发的
+（避免留空会话文件；1.10.0 复检仍是这条启发式，见 `_hasConversation()`），而纯派发的
 父容器按设计永远不跑主 coding 回合、永远没有这类消息。不干预的后果是父会话文件从未创建，重启后 `resumeConversation`
 报「会话文件已丢失」，**连带该会话下所有 child 的历史都打不开**。
 
@@ -286,7 +296,7 @@ receipt 事件同理：发的是**绑定上下文的 `context.turnId`**（= 派�
 一条**上游行为基线断言**——“pi 当前在没有 user/assistant 消息时不落盘”；上游改了这个
 启发式，该断言会先飘红提醒复检适配层是否还需要。
 
-`_rewriteFile()` 到 1.7.0 仍不设置 `flushed`；不显式同步时，首条 assistant
+`_rewriteFile()` 到 1.10.0 仍不设置 `flushed`；不显式同步时，首条 assistant
 会以 `wx` 创建已有文件并抛出 `EEXIST`。回归还须覆盖物化后追加首条 assistant、
 重开 JSONL 后消息仍存在。只有重写成功后才能设置该标记。
 
@@ -306,7 +316,7 @@ UserPromptSubmit/分支 note、不追加合成 user/custom 任务；真实扩展
 期间已置 idle，直接启动会造成嵌套结算。压缩、branch summary 或其它活动中不允许续跑；保留原
 `agent.continue()` 的上下文边界：空、仅 system 或 assistant 尾部都拒绝，不发起请求。
 
-**升级 pi 必须复检第二处**（1.7.0 已复检）：优先查找公开无消息继续 API；确认 `_startRun`
+**升级 pi 必须复检第二处**（1.10.0 已复检）：优先查找公开无消息继续 API；确认 `_startRun`
 仍通过 `this._prepareRun` 准备消息、custom trigger 消息按引用进入结果（从结果剔除）、空消息续跑
 仍被接受，并保留完整 post-run / before-settle / settled 生命周期。1.5.2 给 `_startRun`
 加了第二个可选参数 `onStarted`（准备完成、首个请求前回调），续跑传 undefined 即可；
@@ -331,7 +341,7 @@ UserPromptSubmit/分支 note、不追加合成 user/custom 任务；真实扩展
 `replacePersonaParagraph` 匹配开头默认段落，`Available tools` 及之后的内容原样保留；
 不使用 loader 的 `systemPrompt` / `systemPromptOverride`，避免绕过 pi 默认工具准则生成。
 设置页默认预览也只展示 `DEFAULT_PERSONA_PROMPT`；升级 pi 时复检默认段落，匹配失败时
-保留原文并追加角色描述。当前基线（pi 1.7.0）：`You are a coding assistant running inside pi,
+保留原文并追加角色描述。当前基线（pi 1.10.0）：`You are a coding assistant running inside pi,
 a coding agent harness. Help users inspect files, run commands, and modify code.`。1.5.0 收紧过
 这段 preamble（"Tightened system prompt"），旧常量会让每次替换退化成"保留原文 + 追加角色"。
 回归见 `systemPrompt.test.ts`（含上游组装基线断言）、`supervisor.agentDispatch.test.ts`。

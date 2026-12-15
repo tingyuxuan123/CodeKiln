@@ -571,6 +571,21 @@ describe('kimi-coding 用量探测', () => {
 // 渲染层可以往这三个通道传任意字符串，而它们最终都会被当成 auth.json 的键使用。
 // 安全评审 P1：不收窄的话「登录」能覆盖已登录账号的凭证。
 describe('IPC 入参收窄', () => {
+  it('不列出或调用仅获准供 pi 使用的 Google AI Ultra OAuth 客户端', async () => {
+    const { getRuntime, listOauthProviders } = await import('./oauthProviders');
+    const runtime = await getRuntime();
+    const login = vi.spyOn(runtime, 'login').mockRejectedValue(new Error('unexpected login'));
+    try {
+      const { sender, events } = fakeSender();
+      await completeOauthLogin('google-ai-ultra', sender);
+      expect(login).not.toHaveBeenCalled();
+      expect(events).toMatchObject([{ type: 'error' }]);
+      expect((await listOauthProviders()).map((p) => p.id)).not.toContain('google-ai-ultra');
+    } finally {
+      login.mockRestore();
+    }
+  });
+
   it('登录时传合成 id 被拒，不会覆盖该账号已有的凭证', async () => {
     const { listOauthProviders } = await import('./oauthProviders');
     const { sender, events } = fakeSender();

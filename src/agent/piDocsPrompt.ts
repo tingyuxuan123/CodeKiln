@@ -21,7 +21,7 @@ export function applyPiDocsAvailability(
 
 let docsOnDisk: boolean | undefined;
 
-function piDocsOnDisk(): boolean {
+export function piDocsOnDisk(): boolean {
   docsOnDisk ??= existsSync(getDocsPath());
   return docsOnDisk;
 }

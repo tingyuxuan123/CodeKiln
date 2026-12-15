@@ -35,6 +35,7 @@ import {
   findSuppressedEnterKeys,
   isUserScrollUp,
   nextSmoothScrollTop,
+  PIN_BOTTOM_TOLERANCE_PX,
   SMOOTH_FOLLOW_MAX_GLIDE_PX,
 } from './smoothScrollFollow';
 import { isNestedRow, ReplyHeader, RetryTurnButton, TimelineRow } from './TimelineRow';
@@ -460,7 +461,7 @@ export function MessageTimeline({
     const scroller = scrollerRef.current;
     if (!scroller) return;
     const target = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
-    if (target - scroller.scrollTop > 0.5) {
+    if (target - scroller.scrollTop > PIN_BOTTOM_TOLERANCE_PX) {
       const before = scroller.scrollTop;
       scroller.scrollTop = target;
       if (scroller.scrollTop !== before) pinningRef.current = true;
@@ -477,7 +478,7 @@ export function MessageTimeline({
     const scroller = scrollerRef.current;
     if (!scroller || glideRafRef.current !== 0) return;
     const gap = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
-    if (gap <= 1) return;
+    if (gap <= PIN_BOTTOM_TOLERANCE_PX) return;
     const reduced = prefersReducedMotion();
     if (reduced) {
       pinToBottom();
@@ -494,12 +495,16 @@ export function MessageTimeline({
       const target = Math.max(0, el.scrollHeight - el.clientHeight);
       const current = el.scrollTop;
       const { next, done } = nextSmoothScrollTop(current, target, dtMs, false);
+      let stalled = false;
       if (next > current) {
         glidingWriteRef.current = true;
         el.scrollTop = next;
         lastScrollTopRef.current = el.scrollTop;
+        // 分数缩放下实际滚动上限可能低于计算目标，不能一直追逐无法到达的位置。
+        stalled =
+          el.scrollTop <= current + 0.01 && target - el.scrollTop <= PIN_BOTTOM_TOLERANCE_PX;
       }
-      if (done) {
+      if (done || stalled) {
         stopGlide();
         atBottomRef.current = true;
         setAtBottom(true);
@@ -667,7 +672,8 @@ export function MessageTimeline({
         resizeObserver = new ResizeObserver(() => {
           syncObserved();
           if (!followingRef.current) return;
-          if (next.scrollHeight - next.scrollTop - next.clientHeight <= 0.5) return;
+          if (next.scrollHeight - next.scrollTop - next.clientHeight <= PIN_BOTTOM_TOLERANCE_PX)
+            return;
           // 在 paint 前同步贴底，避免 rAF 延迟导致底部行与状态栏每换一行就「先掉下再拉回」上下抖动
           pinToBottom();
         });
@@ -1164,7 +1170,7 @@ export function MessageTimeline({
                   }
                 }
               }}
-              className="scroll-stable h-full select-text overflow-y-auto [overflow-anchor:none]"
+              className="scroll-stable h-full select-text overflow-x-hidden overflow-y-auto [overflow-anchor:none]"
             >
               <div ref={attachContent}>
                 <TimelineHeader />
@@ -1208,7 +1214,7 @@ export function MessageTimeline({
                 });
               }}
               scrollerRef={attachVirtuosoScroller}
-              className="scroll-stable h-full select-text [overflow-anchor:none]"
+              className="scroll-stable h-full select-text overflow-x-hidden [overflow-anchor:none]"
               components={VIRTUOSO_COMPONENTS}
               // Virtuoso 传入的是含 firstItemIndex 的绝对下标，换算回 folded 下标
               itemContent={(index, item) => renderRow(item, index - firstItemIndex)}

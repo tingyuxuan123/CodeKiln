@@ -56,7 +56,7 @@ import { pickModelCapabilityOverrides, positiveContextWindow } from '@shared/mod
 import type { ModelDirectorySnapshot } from '@shared/modelDirectory';
 import { isOauthAccountPool } from '@shared/oauthAccountPool';
 import { resolveOauthCatalogModel } from '@shared/oauthCatalog';
-import { ensureAccountProvider } from '@shared/piAccounts';
+import { disablePiOnlyOAuth, ensureAccountProvider } from '@shared/piAccounts';
 import {
   EMPTY_PLAN_STATE,
   PLAN_ENTRY_TYPE,
@@ -915,6 +915,7 @@ async function refreshWorkerProviderModels(
  * 注册 worker 自己的订阅 provider，并在解析会话模型前补齐联网发现的真实清单。
  */
 export async function initializeWorkerRuntime(runtime: ModelRuntime): Promise<ModelRuntime> {
+  disablePiOnlyOAuth(runtime);
   // 推理发生在本进程：Main 侧注册过不算，worker 不注册就会以「未知 provider」流不起来
   runtime.registerProvider(ANTIGRAVITY_PROVIDER_ID, antigravityProviderConfig());
   runtime.registerProvider(DEVIN_PROVIDER_ID, devinProviderConfig());
@@ -2298,7 +2299,8 @@ export class SessionSupervisor {
         const branched = branchSessionFromPersistedFile(
           managed.session.sessionManager,
           entryId,
-          (sessionFile) => SessionManager.open(sessionFile)
+          // pi 1.8 起省略目录会把分支写到按 cwd 分组的默认目录，超出 Main 的历史读取边界。
+          (sessionFile) => SessionManager.open(sessionFile, this.options.sessionDir)
         );
         this.options.emit({
           type: 'fork-done',

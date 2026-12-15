@@ -6,11 +6,13 @@ import {
   CODEMODE_MAX_NESTED_CALLS,
   CODEMODE_MAX_TIMEOUT_MS,
   CodemodeHost,
+  codemodeToolSnapshot,
   looksLikeShellCommand,
   nestedToolCallParent,
   renderMcpServersSection,
   withCodemodeTimeout,
 } from './codemode';
+import * as piDocs from './piDocsPrompt';
 
 type Handler = (event: Record<string, unknown>) => unknown;
 
@@ -25,6 +27,7 @@ function fakePi() {
     registerTool: (tool: ToolDefinition) => registered.push(tool),
     appendEntry: () => {},
     getAllTools: () => [],
+    getPendingNamespaces: () => [],
     getActiveTools: () => activeTools,
     getSettings: () => ({}),
   } as unknown as ExtensionAPI;
@@ -130,6 +133,23 @@ describe('renderMcpServersSection', () => {
 });
 
 describe('CodemodeHost', () => {
+  it('打包缺文档时，注册和占用估算均不向模型提供失效的 codemode.md 路径', () => {
+    const available = vi.spyOn(piDocs, 'piDocsOnDisk').mockReturnValue(true);
+    try {
+      const original = codemodeToolSnapshot().description;
+      expect(original).toContain('codemode.md');
+      available.mockReturnValue(false);
+      const { registered } = install(new CodemodeHost({ codemode: true, deferredServers: [] }));
+      const description = registered[0].description;
+      expect(description).not.toContain('codemode.md');
+      expect(description.trim()).not.toBe('');
+      expect(original.startsWith(description)).toBe(true);
+      expect(codemodeToolSnapshot().description).toBe(description);
+    } finally {
+      available.mockRestore();
+    }
+  });
+
   it('每轮只提示当前已声明的顶层专用工具，并在工具禁用后清除旧清单', async () => {
     const { emit, activeTools } = install(
       new CodemodeHost({ codemode: true, deferredServers: [] })

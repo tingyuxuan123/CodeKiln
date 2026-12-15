@@ -27,6 +27,17 @@ describe('TodoList 完成状态的可见性', () => {
     expect(completed?.classList.contains('decoration-border')).toBe(false);
   });
 
+  it('长路径可折行，进行中图标提示透明度变化并遵循减少动态效果设置', () => {
+    const path = `C:\\workspace\\${'long-name'.repeat(40)}.ts`;
+    const [active] = renderList([{ content: path, status: 'in_progress' }]);
+    expect(active.textContent).toBe(path);
+    expect(active.classList.contains('min-w-0')).toBe(true);
+    expect(active.classList.contains('[overflow-wrap:anywhere]')).toBe(true);
+    const icon = active.parentElement?.querySelector('svg');
+    expect(icon?.classList.contains('will-change-[opacity]')).toBe(true);
+    expect(icon?.classList.contains('motion-reduce:animate-none')).toBe(true);
+  });
+
   it('进行中和未开始项保留原有文字层级，不带删除线', () => {
     const [active, pending] = renderList([
       { content: '重写中英文 README', status: 'in_progress' },

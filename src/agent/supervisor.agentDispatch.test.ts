@@ -262,6 +262,53 @@ describe('SessionSupervisor deterministic child lifecycle', () => {
     }));
   });
 
+  it('分叉写进应用的 sessions 目录，源会话不变，新文件可重开', async () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'enso-fork-'));
+    const agentDir = path.join(root, 'pi-agent');
+    const sessionDir = path.join(root, 'sessions');
+    const events: AgentWorkerEvent[] = [];
+    vi.stubEnv('PI_CODING_AGENT_DIR', agentDir);
+    const supervisor = new SessionSupervisor({
+      emit: (event) => events.push(event),
+      agentDir,
+      sessionDir,
+    });
+    try {
+      supervisor.handleCommand({ type: 'spawn-parent', identity: parent, cwd: root, model });
+      await waitFor(events, 'parent-ready');
+      const sdk = await vi.importActual<typeof import('@earendil-works/pi-coding-agent')>(
+        '@earendil-works/pi-coding-agent'
+      );
+      const source = sdk.SessionManager.create(root, sessionDir);
+      const entryId = source.appendMessage({ role: 'user', content: 'fork me', timestamp: 1 });
+      const original = source.getSessionFile();
+      mocks.sessions[0].sessionManager = source;
+      const { SessionManager } = await import('@earendil-works/pi-coding-agent');
+      vi.mocked(SessionManager.open).mockImplementationOnce(sdk.SessionManager.open);
+      supervisor.handleCommand({
+        type: 'fork',
+        identity: parent,
+        targetConversationId: 'copy',
+        entryId,
+      });
+      await waitFor(events, 'fork-done');
+      const fork = events.find((event) => event.type === 'fork-done');
+      if (!fork?.sessionFile) throw new Error(fork?.error ?? 'missing fork file');
+      expect(path.dirname(fork.sessionFile)).toBe(sessionDir);
+      expect(fork.sessionFile).not.toBe(original);
+      expect(source.getSessionFile()).toBe(original);
+      expect(sdk.SessionManager.open(fork.sessionFile, sessionDir).getEntry(entryId)).toMatchObject(
+        {
+          message: { role: 'user', content: 'fork me' },
+        }
+      );
+    } finally {
+      vi.unstubAllEnvs();
+      await supervisor.shutdown();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it('Git locks serialize workspace operations without stopping a streaming turn', async () => {
     const root = mkdtempSync(path.join(tmpdir(), 'enso-git-lock-'));
     const events: AgentWorkerEvent[] = [];
@@ -1666,6 +1713,7 @@ describe('SessionSupervisor deterministic child lifecycle', () => {
       registerTool: (tool: ToolDefinition) => registered.push(tool),
       appendEntry: () => {},
       getAllTools: () => [],
+      getPendingNamespaces: () => [],
       getActiveTools: () => ['codemode', 'read'],
       getSettings: () => ({}),
     });

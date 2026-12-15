@@ -219,7 +219,7 @@ export function TaskBar({
           }
         </DockPanel>
       )}
-      <div className="flex flex-wrap items-center gap-1.5">
+      <div className="flex h-[calc(30rem/14)] min-w-0 flex-nowrap items-center gap-1.5 overflow-x-auto overflow-y-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         {bash && (
           <DockButton
             kind="bash"
@@ -246,7 +246,7 @@ export function TaskBar({
             <div
               data-task-dock-todo-completed=""
               className={cn(
-                'inline-flex h-[calc(30rem/14)] max-w-full items-center overflow-hidden rounded-full bg-control/55 text-[calc(12.5rem/14)] transition-colors hover:bg-control/80',
+                'inline-flex h-[calc(30rem/14)] min-w-0 max-w-full items-center overflow-hidden rounded-full bg-control/55 text-[calc(12.5rem/14)] transition-colors hover:bg-control/80',
                 open === 'todo' && 'bg-control'
               )}
             >
@@ -290,7 +290,7 @@ export function TaskBar({
               title={visibleProgress.displayTask}
               onClick={() => toggle('todo')}
               className={cn(
-                'inline-flex h-[calc(30rem/14)] max-w-full items-center gap-[8px] rounded-full bg-control/55 px-[12px] text-[calc(12.5rem/14)] transition-colors hover:bg-control/85',
+                'inline-flex h-[calc(30rem/14)] min-w-0 max-w-full items-center gap-[8px] rounded-full bg-control/55 px-[12px] text-[calc(12.5rem/14)] transition-colors hover:bg-control/85',
                 open === 'todo' && 'bg-control'
               )}
             >
@@ -337,7 +337,7 @@ export function TodoPanel({
           <X className="h-3.5 w-3.5" />
         </button>
       </div>
-      <div className="scroll-stable min-h-0 flex-1 overflow-auto px-3.5 py-2.5">
+      <div className="scroll-stable min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-3.5 py-2.5">
         <div
           className="mb-[10px] h-[4px] overflow-hidden rounded-full bg-control/70"
           role="progressbar"
@@ -386,7 +386,7 @@ function DockButton({
       onClick={onClick}
       title={titleParts.length > 0 ? titleParts.join(' · ') : undefined}
       className={cn(
-        'inline-flex h-[calc(30rem/14)] items-center gap-[8px] rounded-full bg-control/55 px-[12px] text-[calc(12.5rem/14)] text-foreground/90 transition-colors hover:bg-control/85',
+        'inline-flex h-[calc(30rem/14)] shrink-0 items-center gap-[8px] whitespace-nowrap rounded-full bg-control/55 px-[12px] text-[calc(12.5rem/14)] text-foreground/90 transition-colors hover:bg-control/85',
         open && 'bg-control text-foreground'
       )}
     >

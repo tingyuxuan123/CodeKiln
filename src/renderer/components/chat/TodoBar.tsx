@@ -20,12 +20,13 @@ export function TodoList({ todos }: { todos: TodoItem[] }) {
             {todo.status === 'completed' ? (
               <CircleCheck className="mt-[3px] size-[calc(14rem/14)] shrink-0 text-success" />
             ) : todo.status === 'in_progress' ? (
-              <CircleDot className="mt-[3px] size-[calc(14rem/14)] shrink-0 animate-pulse text-warning" />
+              <CircleDot className="mt-[3px] size-[calc(14rem/14)] shrink-0 animate-pulse will-change-[opacity] motion-reduce:animate-none text-warning" />
             ) : (
               <Circle className="mt-[3px] size-[calc(14rem/14)] shrink-0 text-faint" />
             )}
             <span
               className={cn(
+                'min-w-0 flex-1 [overflow-wrap:anywhere]',
                 todo.status === 'completed'
                   ? 'text-muted-foreground/80 line-through decoration-muted-foreground/40 decoration-1'
                   : todo.status === 'in_progress'
