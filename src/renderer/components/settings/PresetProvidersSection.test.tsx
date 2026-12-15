@@ -205,140 +205,16 @@ describe('预设服务商：启用', () => {
       models: [{ id: 'a', enabled: true }],
     });
   });
-});
 
-describe('预设服务商：刷新', () => {
-  it('上游少了一个模型时，刷新后该行从清单里消失', async () => {
-    h.state.providers = [
-      magpieProvider({
-        models: [
-          { id: 'kept', enabled: true },
-          { id: 'retired', enabled: true },
-        ],
-      }),
-    ];
-    h.listModels.mockResolvedValue(ok([{ id: 'kept' }]));
+  it('所有预设均已配置时隐藏区块，避免与「已配置提供商」重复展示', async () => {
+    h.state.providers = [magpieProvider({ enabled: true })];
     await render();
-    await click(
-      buttonByText('Refresh models') ??
-        buttons().find((b) => b.getAttribute('aria-label') === 'Refresh models')
-    );
+    expect(container.querySelector('[data-settings-row="providers.presets"]')).toBeNull();
+    expect(container.textContent).toBe('');
 
-    expect(h.state.updateProvider).toHaveBeenCalledWith('preset-magpie', {
-      models: [{ id: 'kept', enabled: true }],
-    });
-  });
-
-  it('刷新失败时清单保持原样，只显示错误', async () => {
-    h.state.providers = [magpieProvider({ models: [{ id: 'kept', enabled: true }] })];
-    h.listModels.mockResolvedValue({ ok: false, models: [], error: 'boom' });
+    // 即使在「已配置提供商」里暂时关闭开关，它仍属于已配置条目，不回退到预设发现区
+    h.state.providers = [magpieProvider({ enabled: false })];
     await render();
-    await click(buttons().find((b) => b.getAttribute('aria-label') === 'Refresh models'));
-
-    expect(h.state.updateProvider).not.toHaveBeenCalled();
-    expect(container.textContent).toContain('Could not reach the local service');
-  });
-});
-
-describe('预设服务商：开关与端口', () => {
-  it('开关直接翻转 enabled，不发请求', async () => {
-    h.state.providers = [magpieProvider()];
-    await render();
-    await click(container.querySelector('[role="switch"]') as HTMLElement);
-
-    expect(h.listModels).not.toHaveBeenCalled();
-    expect(h.state.updateProvider).toHaveBeenCalledWith('preset-magpie', { enabled: false });
-  });
-
-  it('端口按钮显示当前端口', async () => {
-    h.state.providers = [magpieProvider()];
-    await render();
-    expect(buttonByText(':3425')).toBeDefined();
-  });
-
-  it('改端口先按新地址拉通再保存，模型一并更新', async () => {
-    h.state.providers = [magpieProvider({ models: [{ id: 'old', enabled: true }] })];
-    h.listModels.mockResolvedValue(ok([{ id: 'fresh' }]));
-    await render();
-    await click(buttonByText(':3425'));
-
-    const input = container.querySelector('input') as HTMLInputElement;
-    await act(async () => {
-      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
-      setter?.call(input, '3426');
-      input.dispatchEvent(new Event('input', { bubbles: true }));
-    });
-    await click(buttonByText('Save'));
-
-    expect(h.listModels).toHaveBeenCalledWith({
-      api: 'openai-completions',
-      apiKey: 'magpie',
-      baseUrl: 'http://127.0.0.1:3426/v1',
-    });
-    expect(h.state.updateProvider).toHaveBeenCalledWith('preset-magpie', {
-      baseUrl: 'http://127.0.0.1:3426/v1',
-      apiKey: 'magpie',
-      models: [{ id: 'fresh', enabled: true }],
-    });
-  });
-
-  it('新端口拉不通时不保存，保留原地址', async () => {
-    h.state.providers = [magpieProvider()];
-    h.listModels.mockResolvedValue({ ok: false, models: [], error: 'ECONNREFUSED' });
-    await render();
-    await click(buttonByText(':3425'));
-
-    const input = container.querySelector('input') as HTMLInputElement;
-    await act(async () => {
-      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
-      setter?.call(input, '3426');
-      input.dispatchEvent(new Event('input', { bubbles: true }));
-    });
-    await click(buttonByText('Save'));
-
-    expect(h.state.updateProvider).not.toHaveBeenCalled();
-  });
-
-  it('改端口时不把落盘的 secret 引用当密钥发出去', async () => {
-    // 已落盘条目的 apiKey 是 Main 侧的 enso-secret 引用，绑定 scope 是 [api, baseUrl]；
-    // 地址一变引用就失效，原样传回 IPC 只会得到 Invalid config。预设密钥固定，用内置值。
-    h.state.providers = [magpieProvider({ apiKey: 'enso-secret:deadbeef' })];
-    h.listModels.mockResolvedValue(ok([{ id: 'fresh' }]));
-    await render();
-    await click(buttonByText(':3425'));
-
-    const input = container.querySelector('input') as HTMLInputElement;
-    await act(async () => {
-      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
-      setter?.call(input, '3426');
-      input.dispatchEvent(new Event('input', { bubbles: true }));
-    });
-    await click(buttonByText('Save'));
-
-    expect(h.listModels).toHaveBeenCalledWith({
-      api: 'openai-completions',
-      apiKey: 'magpie',
-      baseUrl: 'http://127.0.0.1:3426/v1',
-    });
-    // 必须连 apiKey 一起写回明文：Main 用 [api, baseUrl] 当 secret 绑定 scope，
-    // 只改地址会让旧引用失效，整次写入被拒（弹窗显示成功但磁盘没变）。
-    expect(h.state.updateProvider).toHaveBeenCalledWith('preset-magpie', {
-      baseUrl: 'http://127.0.0.1:3426/v1',
-      apiKey: 'magpie',
-      models: [{ id: 'fresh', enabled: true }],
-    });
-  });
-
-  it('刷新时同样不使用落盘的 secret 引用', async () => {
-    h.state.providers = [magpieProvider({ apiKey: 'enso-secret:deadbeef' })];
-    h.listModels.mockResolvedValue(ok([{ id: 'kept' }]));
-    await render();
-    await click(buttons().find((b) => b.getAttribute('aria-label') === 'Refresh models'));
-
-    expect(h.listModels).toHaveBeenCalledWith({
-      api: 'openai-completions',
-      apiKey: 'magpie',
-      baseUrl: MAGPIE_BASE,
-    });
+    expect(container.querySelector('[data-settings-row="providers.presets"]')).toBeNull();
   });
 });

@@ -1,3 +1,8 @@
+import {
+  type PresetProviderDefinition,
+  presetPortOf,
+  presetProviderById,
+} from '@shared/presetProviders';
 import { isClassifierOnlyProvider } from '@shared/providerCatalog';
 import { CUSTOM_VENDOR_ID, groupProviders } from '@shared/providerGroups';
 import type { ModelProvider, OauthProviderInfo } from '@shared/types';
@@ -32,8 +37,10 @@ import { DefaultModelPicker } from './DefaultModelPicker';
 import { LocalImportDialog } from './LocalImportDialog';
 import { NewSessionBadge } from './NewSessionBadge';
 import { AccountUsageBlock } from './OauthProvidersDialog';
+import { PresetProviderPortDialog } from './PresetProviderPortDialog';
 import { PresetProvidersSection } from './PresetProvidersSection';
 import { ProviderEditDialog } from './ProviderEditDialog';
+import { ProviderMark } from './ProviderMark';
 import { ProviderSetupWizard } from './ProviderSetupWizard';
 import {
   createProviderModelFetcher,
@@ -43,6 +50,7 @@ import {
 import { SETTINGS_PANEL_CARD_CLASS, SettingsPageHeader, SettingsSection } from './SettingsLayout';
 import { SubagentModelsSettings } from './SubagentModelsSettings';
 import { TitleSummaryPicker } from './TitleSummaryPicker';
+import { usePresetProviderActions } from './usePresetProviderActions';
 import { VirtualModelsSettings } from './VirtualModelsSettings';
 
 export type ProvidersSettingsTab = 'providers' | 'routing';
@@ -72,6 +80,11 @@ export function ProvidersSettings({
   const [importOpen, setImportOpen] = React.useState(false);
   const [setupOpen, setSetupOpen] = React.useState(false);
   const [editing, setEditing] = React.useState<ModelProvider | null>(null);
+  const [portDialogTarget, setPortDialogTarget] = React.useState<{
+    preset: PresetProviderDefinition;
+    providerId: string;
+  } | null>(null);
+  const presetActions = usePresetProviderActions();
   const [pendingRemove, setPendingRemove] = React.useState<ModelProvider | null>(null);
   const [removingId, setRemovingId] = React.useState<string | null>(null);
   const [removeError, setRemoveError] = React.useState<{
@@ -188,6 +201,14 @@ export function ProvidersSettings({
     void performRemove(provider);
   };
 
+  const portDialogProvider = React.useMemo(
+    () =>
+      portDialogTarget
+        ? providers.find((provider) => provider.id === portDialogTarget.providerId)
+        : undefined,
+    [portDialogTarget, providers]
+  );
+
   return (
     <div className="space-y-[24px]" data-slot="settings-page">
       <SettingsPageHeader
@@ -250,7 +271,10 @@ export function ProvidersSettings({
         </TabsList>
 
         <TabsPanel value="providers" className="space-y-[24px] pt-[16px]">
-          <SettingsSection title={t('Configured providers')}>
+          <SettingsSection
+            title={t('Configured providers')}
+            count={providers.length > 0 ? providers.length : undefined}
+          >
             {chatgptPoolSources(providers).length > 0 &&
               !providers.some((p) => p.oauthAccountPool) && (
                 <div className="space-y-1.5 rounded-[6px] border p-3">
@@ -284,24 +308,55 @@ export function ProvidersSettings({
                 </p>
               </div>
             ) : (
-              <div className="overflow-hidden rounded-[12px] border border-border/80 bg-card divide-y divide-line/80">
+              <div className="space-y-2.5">
                 {groups.map((group) => {
                   const oauthInfo = oauthInfos.find((info) => info.id === group.vendorId);
                   const label = group.vendorId === CUSTOM_VENDOR_ID ? t('Custom') : group.label;
+                  const isCustomGroup = group.vendorId === CUSTOM_VENDOR_ID;
                   return (
-                    <div key={group.vendorId} className="p-[6px]">
-                      <div className="flex items-baseline justify-between gap-1.5 px-[10px] py-1.5">
-                        <span className="text-[calc(12rem/14)] font-semibold text-muted-foreground">
-                          {label}
-                        </span>
-                        <span className="text-[calc(11.5rem/14)] tabular-nums text-muted-foreground">
-                          {group.providers.length}
-                        </span>
+                    <div
+                      key={group.vendorId}
+                      data-provider-group={group.vendorId}
+                      className={cn(SETTINGS_PANEL_CARD_CLASS, 'overflow-hidden')}
+                    >
+                      <div className="flex items-center justify-between gap-2 border-b border-border/60 bg-muted/25 px-3.5 py-2">
+                        <div className="flex min-w-0 items-center gap-2">
+                          <span className="flex size-4 shrink-0 items-center justify-center">
+                            {isCustomGroup ? (
+                              <Server className="size-3.5 text-muted-foreground" />
+                            ) : (
+                              <ProviderMark
+                                id={group.vendorId}
+                                label={label}
+                                className="size-4 shrink-0 text-foreground"
+                              />
+                            )}
+                          </span>
+                          <span className="truncate text-[calc(12.5rem/14)] font-semibold text-foreground/90">
+                            {label}
+                          </span>
+                          {group.providers.length > 1 && (
+                            <span
+                              data-group-count
+                              className="text-[calc(11.5rem/14)] tabular-nums text-muted-foreground"
+                            >
+                              · {group.providers.length}
+                            </span>
+                          )}
+                        </div>
                       </div>
                       <div className="divide-y divide-border/50">
                         {group.providers.map((provider) => {
                           const fetchStatus = fetchStatuses[provider.id];
                           const isSubscription = Boolean(provider.oauthAccountKey);
+                          const preset = provider.catalogId
+                            ? presetProviderById(provider.catalogId)
+                            : undefined;
+                          const presetBusy = preset ? presetActions.busyId === preset.id : false;
+                          const presetError = preset
+                            ? (presetActions.errors[preset.id] ?? null)
+                            : null;
+                          const presetPort = preset ? presetPortOf(provider.baseUrl) : '';
                           const modelCount =
                             modelCountById.get(provider.id) ?? provider.models.length;
                           const account =
@@ -314,102 +369,137 @@ export function ProvidersSettings({
                             : isSubscription
                               ? (account?.email ?? provider.oauthAccountKey ?? provider.name)
                               : provider.name;
+                          const metaSummary = [
+                            isSubscription ? undefined : provider.baseUrl,
+                            provider.oauthAccountPool
+                              ? t('{{count}} accounts', {
+                                  count: provider.oauthAccountPool.accountKeys.length,
+                                })
+                              : undefined,
+                            modelCount > 0
+                              ? t('{{count}} models', { count: modelCount })
+                              : undefined,
+                          ]
+                            .filter(Boolean)
+                            .join(' · ');
                           return (
                             <React.Fragment key={provider.id}>
                               <div
-                                className="group flex items-center justify-between gap-[12px] rounded-[8px] px-[10px] py-[10px] transition-colors hover:bg-accent/60 focus-within:bg-accent/60"
+                                className="group flex items-start justify-between gap-3 px-3.5 py-3 transition-colors hover:bg-accent/40 focus-within:bg-accent/40"
                                 data-settings-row={`providers.${provider.id}`}
                               >
-                                <div className="min-w-0 flex-1 overflow-hidden">
-                                  <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-                                    <span
-                                      aria-hidden
-                                      className={cn(
-                                        'size-[6px] shrink-0 rounded-full',
-                                        provider.enabled ? 'bg-success' : 'bg-muted-foreground/35'
-                                      )}
-                                    />
+                                <div
+                                  className={cn(
+                                    'flex min-w-0 flex-1 items-start gap-2.5 transition-opacity',
+                                    !provider.enabled && 'opacity-55'
+                                  )}
+                                >
+                                  <span
+                                    aria-hidden
+                                    className="mt-[3px] flex size-4 shrink-0 items-center justify-center text-muted-foreground"
+                                  >
                                     {isSubscription ? (
-                                      <BadgeCheck className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                                      <BadgeCheck className="size-3.5" />
+                                    ) : preset ? (
+                                      <Server className="size-3.5" />
                                     ) : (
-                                      <KeyRound className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                                      <KeyRound className="size-3.5" />
                                     )}
-                                    <span
-                                      className={cn(
-                                        'truncate text-[calc(13rem/14)] font-medium',
-                                        !provider.enabled && 'text-muted-foreground line-through'
-                                      )}
-                                    >
-                                      {primaryLabel}
-                                    </span>
-                                    {isSubscription ? (
-                                      account?.plan && (
+                                  </span>
+                                  <div className="min-w-0 flex-1 overflow-hidden">
+                                    <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                                      <span className="truncate text-[calc(13rem/14)] font-medium leading-[calc(20rem/14)] text-foreground">
+                                        {primaryLabel}
+                                      </span>
+                                      {isSubscription ? (
+                                        account?.plan && (
+                                          <Badge
+                                            variant="outline"
+                                            className="h-[18px] shrink-0 px-1.5 text-[calc(10.5rem/14)] uppercase"
+                                          >
+                                            {account.plan}
+                                          </Badge>
+                                        )
+                                      ) : (
                                         <Badge
                                           variant="outline"
-                                          className="shrink-0 text-[calc(11rem/14)] uppercase"
+                                          className="h-[18px] shrink-0 px-1.5 text-[calc(10.5rem/14)] font-normal text-muted-foreground"
                                         >
-                                          {account.plan}
+                                          {API_KIND_LABELS[provider.api] ?? provider.api}
                                         </Badge>
-                                      )
-                                    ) : (
-                                      <Badge
-                                        variant="outline"
-                                        className="shrink-0 text-[calc(11rem/14)]"
-                                      >
-                                        {API_KIND_LABELS[provider.api] ?? provider.api}
-                                      </Badge>
-                                    )}
-                                    {provider.importedFrom && (
-                                      <Badge
-                                        variant="secondary"
-                                        className="shrink-0 text-[calc(11rem/14)]"
-                                      >
-                                        {provider.importedFrom}
-                                      </Badge>
-                                    )}
-                                    <span className="min-w-0 basis-full pl-[calc(1.375rem)] text-[calc(12rem/14)] text-muted-foreground [overflow-wrap:anywhere]">
-                                      {[
-                                        isSubscription ? undefined : provider.baseUrl,
-                                        provider.oauthAccountPool
-                                          ? t('{{count}} accounts', {
-                                              count: provider.oauthAccountPool.accountKeys.length,
-                                            })
-                                          : undefined,
-                                        modelCount > 0
-                                          ? t('{{count}} models', { count: modelCount })
-                                          : undefined,
-                                      ]
-                                        .filter(Boolean)
-                                        .join(' · ')}
-                                    </span>
-                                  </div>
-                                  {isClassifierOnlyProvider(provider) && (
-                                    <p className="mt-1 text-[calc(12rem/14)] text-muted-foreground">
-                                      {t('Classification only, not for chat')}
-                                    </p>
-                                  )}
-                                  {fetchStatus && (
-                                    <p
-                                      className={cn(
-                                        'mt-1 break-words text-[calc(12rem/14)] text-muted-foreground',
-                                        fetchStatus.state === 'error' && 'text-destructive'
                                       )}
-                                    >
-                                      {fetchStatusText(fetchStatus)}
-                                    </p>
-                                  )}
-                                  {provider.oauthAccountKey && !provider.oauthAccountPool && (
-                                    <SubscriptionUsage accountKey={provider.oauthAccountKey} />
-                                  )}
+                                      {provider.importedFrom && (
+                                        <Badge
+                                          variant="secondary"
+                                          className="h-[18px] shrink-0 px-1.5 text-[calc(10.5rem/14)]"
+                                        >
+                                          {provider.importedFrom}
+                                        </Badge>
+                                      )}
+                                    </div>
+                                    {metaSummary && (
+                                      <p className="mt-0.5 text-[calc(12rem/14)] leading-[calc(18rem/14)] text-muted-foreground [overflow-wrap:anywhere]">
+                                        {metaSummary}
+                                      </p>
+                                    )}
+                                    {isClassifierOnlyProvider(provider) && (
+                                      <p className="mt-1 text-[calc(12rem/14)] text-muted-foreground">
+                                        {t('Classification only, not for chat')}
+                                      </p>
+                                    )}
+                                    {fetchStatus && (
+                                      <p
+                                        className={cn(
+                                          'mt-1 break-words text-[calc(12rem/14)] text-muted-foreground',
+                                          fetchStatus.state === 'error' && 'text-destructive'
+                                        )}
+                                      >
+                                        {fetchStatusText(fetchStatus)}
+                                      </p>
+                                    )}
+                                    {presetError && (
+                                      <p
+                                        role="status"
+                                        className="mt-1 break-words text-[calc(12rem/14)] text-destructive"
+                                      >
+                                        {presetError}
+                                      </p>
+                                    )}
+                                    {provider.oauthAccountKey && !provider.oauthAccountPool && (
+                                      <SubscriptionUsage accountKey={provider.oauthAccountKey} />
+                                    )}
+                                  </div>
                                 </div>
-                                <div className="flex shrink-0 items-center gap-1 pt-0.5">
-                                  <Switch
-                                    aria-label={primaryLabel}
-                                    checked={provider.enabled}
-                                    onCheckedChange={(enabled) =>
-                                      updateProvider(provider.id, { enabled })
-                                    }
-                                  />
+                                <div className="-mt-0.5 flex shrink-0 items-center gap-0.5">
+                                  {preset?.portEditable && (
+                                    <Button
+                                      variant="ghost"
+                                      size="sm"
+                                      className="h-7 px-2 font-mono text-[calc(12rem/14)] text-muted-foreground transition-colors hover:text-foreground"
+                                      disabled={presetBusy}
+                                      title={t('Change port')}
+                                      onClick={() =>
+                                        setPortDialogTarget({ preset, providerId: provider.id })
+                                      }
+                                    >
+                                      {presetPort ? `:${presetPort}` : t('Change port')}
+                                    </Button>
+                                  )}
+                                  {preset && (
+                                    <Button
+                                      variant="ghost"
+                                      size="icon"
+                                      aria-label={t('Refresh models')}
+                                      title={t('Refresh models')}
+                                      disabled={presetBusy}
+                                      className="h-7 w-7 text-muted-foreground transition-colors hover:text-foreground"
+                                      onClick={() => void presetActions.refresh(preset, provider)}
+                                    >
+                                      <RefreshCw
+                                        className={cn('h-3.5 w-3.5', presetBusy && 'animate-spin')}
+                                      />
+                                    </Button>
+                                  )}
                                   <Button
                                     variant="ghost"
                                     size="icon"
@@ -435,10 +525,18 @@ export function ProvidersSettings({
                                       <Trash2 className="h-3.5 w-3.5" />
                                     )}
                                   </Button>
+                                  <span aria-hidden className="mx-1.5 h-4 w-px bg-border/70" />
+                                  <Switch
+                                    aria-label={primaryLabel}
+                                    checked={provider.enabled}
+                                    onCheckedChange={(enabled) =>
+                                      updateProvider(provider.id, { enabled })
+                                    }
+                                  />
                                 </div>
                               </div>
                               {removeError?.providerId === provider.id && (
-                                <div className="flex items-center justify-between gap-2 rounded-[6px] border border-destructive/30 bg-destructive/5 px-3 py-1.5 text-[calc(12rem/14)] text-destructive">
+                                <div className="mx-3.5 mb-3 flex items-center justify-between gap-2 rounded-[6px] border border-destructive/30 bg-destructive/5 px-3 py-1.5 text-[calc(12rem/14)] text-destructive">
                                   <span className="min-w-0 truncate">
                                     {t('Sign-out failed: {{message}}', {
                                       message: removeError.message,
@@ -517,6 +615,20 @@ export function ProvidersSettings({
       <LocalImportDialog open={importOpen} onOpenChange={setImportOpen} />
       <ProviderSetupWizard open={setupOpen} onOpenChange={setSetupOpen} />
       <ProviderEditDialog provider={editing} onClose={() => setEditing(null)} />
+      {portDialogTarget && portDialogProvider && (
+        <PresetProviderPortDialog
+          open
+          onOpenChange={(open) => {
+            if (!open) setPortDialogTarget(null);
+          }}
+          name={portDialogTarget.preset.name}
+          baseUrl={portDialogProvider.baseUrl}
+          saving={presetActions.busyId === portDialogTarget.preset.id}
+          onSubmit={(nextBaseUrl) =>
+            presetActions.changePort(portDialogTarget.preset, portDialogProvider, nextBaseUrl)
+          }
+        />
+      )}
       <ConfirmDialog
         open={pendingRemove !== null}
         onOpenChange={(open) => {

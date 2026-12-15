@@ -4,6 +4,7 @@ import * as React from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { type TFunction, useI18n } from '@/i18n';
+import { cn } from '@/lib/utils';
 
 export const autoProviderName = (providerName: string, account: OauthAccount): string => {
   const label = account.email ?? (account.key === account.providerId ? null : account.key);
@@ -126,7 +127,7 @@ export function OauthProviderAccounts({
               key={account.key}
               className="flex items-start justify-between gap-3 rounded-[6px] px-3 py-2 transition-colors hover:bg-accent/50"
             >
-              <div className="min-w-0">
+              <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2">
                   <span className="truncate text-[calc(13rem/14)] font-medium">
                     {account.email ?? account.key}
@@ -191,7 +192,13 @@ export function OauthProviderAccounts({
   );
 }
 
-export function AccountUsageBlock({ info }: { info: OauthAccountUsage | undefined }) {
+export function AccountUsageBlock({
+  info,
+  className,
+}: {
+  info: OauthAccountUsage | undefined;
+  className?: string;
+}) {
   const { t } = useI18n();
   if (!info) return null;
   if (info.error) {
@@ -220,8 +227,18 @@ export function AccountUsageBlock({ info }: { info: OauthAccountUsage | undefine
     return t('Resets {{time}}', { time: value });
   };
 
+  const hasReset = info.windows.some((windowInfo) => Boolean(windowInfo.resetsAt));
+
   return (
-    <div className="mt-1.5 min-w-0 space-y-1.5 overflow-hidden">
+    <div
+      className={cn(
+        'mt-2 grid min-w-0 items-center gap-x-2.5 gap-y-1.5 overflow-hidden text-[calc(11rem/14)]',
+        hasReset
+          ? 'grid-cols-[minmax(3.25rem,auto)_minmax(4rem,1fr)_auto_auto]'
+          : 'grid-cols-[minmax(3.25rem,auto)_minmax(4rem,1fr)_auto]',
+        className
+      )}
+    >
       {info.windows.map((windowInfo) => {
         const pct = Math.max(0, Math.min(100, Math.round(windowInfo.usedPercent)));
         const barColor =
@@ -230,28 +247,26 @@ export function AccountUsageBlock({ info }: { info: OauthAccountUsage | undefine
           pct >= 90 ? 'text-destructive' : pct >= 70 ? 'text-warning' : 'text-foreground/85';
         const reset = resetLabel(windowInfo.resetsAt);
         return (
-          <div
-            key={windowInfo.label}
-            className="flex min-w-0 items-center gap-2 text-[calc(11rem/14)]"
-          >
-            <span className="w-24 shrink-0 truncate text-muted-foreground" title={windowInfo.label}>
+          <React.Fragment key={windowInfo.label}>
+            <span className="max-w-[7rem] truncate text-muted-foreground" title={windowInfo.label}>
               {windowInfo.label}
             </span>
-            <div className="h-[5px] min-w-0 flex-1 overflow-hidden rounded-full bg-muted">
+            <div className="h-[5px] min-w-0 overflow-hidden rounded-full bg-muted/80">
               <div
-                className={`h-full rounded-full transition-[width] ${barColor}`}
+                className={cn('h-full rounded-full transition-[width]', barColor)}
                 style={{ width: `${pct}%` }}
               />
             </div>
-            <span className={`w-8 shrink-0 text-right font-medium tabular-nums ${textColor}`}>
-              {pct}%
-            </span>
-            {reset && (
-              <span className="min-w-0 truncate text-right text-muted-foreground/75" title={reset}>
-                {reset}
+            <span className={cn('text-right font-medium tabular-nums', textColor)}>{pct}%</span>
+            {hasReset && (
+              <span
+                className="whitespace-nowrap text-right text-muted-foreground/75 tabular-nums"
+                title={reset ?? undefined}
+              >
+                {reset ?? ''}
               </span>
             )}
-          </div>
+          </React.Fragment>
         );
       })}
     </div>

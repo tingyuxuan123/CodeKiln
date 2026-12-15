@@ -2,6 +2,7 @@ import type { DesignToolRequestEvent } from '@shared/types/design';
 import { setDesignViewingCwd } from './host/canvas-target';
 import {
   createDesignContext,
+  currentDesignConversation,
   type DesignContextHost,
   emitDesignConversation,
 } from './host/context';
@@ -11,7 +12,27 @@ import { dispatchDesignHook, dispatchDesignTool } from './runtime-dispatch';
 
 let started: Promise<void> | undefined;
 let viewingSessionId: string | null = null;
+let viewingSeq = 0;
+let viewingBinding: Promise<void> | null = null;
 const requests = new Map<string, AbortController>();
+
+function awaitWithAbort(promise: Promise<void>, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.reject(signal.reason);
+  return new Promise((resolve, reject) => {
+    const onAbort = () => reject(signal.reason);
+    signal.addEventListener('abort', onAbort, { once: true });
+    void promise.then(
+      () => {
+        signal.removeEventListener('abort', onAbort);
+        resolve();
+      },
+      (error) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(error);
+      }
+    );
+  });
+}
 
 /** Schemas come from upstream registrations, not a second renderer declaration. */
 export function listRegisteredDesignTools(): Array<{
@@ -43,10 +64,28 @@ export function startDesignRuntime(host: DesignContextHost): Promise<void> {
       requests.set(request.requestId, controller);
       void (async () => {
         try {
+          const pending = viewingBinding;
+          if (pending) await awaitWithAbort(pending, controller.signal);
           const root = await resolveDesignRoot({
             kind: 'session',
             sessionId: request.session.sessionId,
           });
+          controller.signal.throwIfAborted();
+          // Reconcile stale/null viewingCwd when this window is actively viewing
+          // the requesting session (e.g. after a worktree change or transient bind failure).
+          if (viewingSessionId === request.session.sessionId) {
+            const current = currentDesignConversation();
+            if (current.id !== viewingSessionId || current.cwd !== root.path) {
+              emitDesignConversation({
+                type: 'conversation-changed',
+                conversation: {
+                  ...current,
+                  id: viewingSessionId,
+                  cwd: root.path,
+                },
+              });
+            }
+          }
           const result = await dispatchDesignTool(
             { ...request, session: { ...request.session, cwd: root.path } },
             controller.signal,
@@ -97,26 +136,47 @@ export async function setDesignViewingSession(
   host: DesignContextHost,
   streaming: boolean
 ): Promise<void> {
+  const seq = ++viewingSeq;
+  const sessionChanged = viewingSessionId !== id;
   viewingSessionId = id;
-  setDesignViewingCwd(null);
-  await startDesignRuntime(host);
-  if (viewingSessionId !== id) return;
-  const root = id
-    ? await resolveDesignRoot({ kind: 'session', sessionId: id }).catch(() => null)
-    : null;
-  if (viewingSessionId !== id) return;
-  emitDesignConversation({
-    type: 'conversation-changed',
-    conversation: {
-      id,
-      cwd: root?.path ?? null,
-      sessionPath: null,
-      model: null,
-      isStreaming: Boolean(id && streaming),
-    },
-  });
-  const result = await window.electronAPI.design.registerRuntime({ viewingSessionId: id });
-  if (!result.ok) throw new Error(result.error);
+  if (sessionChanged || id === null) setDesignViewingCwd(null);
+  const run = (async () => {
+    await startDesignRuntime(host);
+    if (viewingSeq !== seq) return;
+    const root = id
+      ? await resolveDesignRoot({ kind: 'session', sessionId: id }).catch(() => null)
+      : null;
+    if (viewingSeq !== seq) return;
+    const nextCwd = root?.path ?? null;
+    const previous = currentDesignConversation();
+    if (previous.id !== id || previous.cwd !== nextCwd) {
+      emitDesignConversation({
+        type: 'conversation-changed',
+        conversation: {
+          id,
+          cwd: nextCwd,
+          sessionPath: null,
+          model: null,
+          isStreaming: Boolean(id && streaming),
+        },
+      });
+    } else {
+      setDesignViewingCwd(nextCwd);
+    }
+    if (viewingSeq !== seq) return;
+    const result = await window.electronAPI.design.registerRuntime({ viewingSessionId: id });
+    if (!result.ok) throw new Error(result.error);
+  })();
+  const settled = run.then(
+    () => undefined,
+    () => undefined
+  );
+  viewingBinding = settled;
+  try {
+    await run;
+  } finally {
+    if (viewingBinding === settled) viewingBinding = null;
+  }
 }
 
 /**
@@ -128,19 +188,22 @@ export async function bindDesignWindowSession(
   streaming: boolean,
   host: DesignContextHost
 ): Promise<string> {
+  const seq = ++viewingSeq;
   viewingSessionId = sessionId;
   await startDesignRuntime(host);
   const root = await resolveDesignRoot({ kind: 'session', sessionId });
-  emitDesignConversation({
-    type: 'conversation-changed',
-    conversation: {
-      id: sessionId,
-      cwd: root.path,
-      sessionPath: null,
-      model: null,
-      isStreaming: streaming,
-    },
-  });
+  if (viewingSeq === seq) {
+    emitDesignConversation({
+      type: 'conversation-changed',
+      conversation: {
+        id: sessionId,
+        cwd: root.path,
+        sessionPath: null,
+        model: null,
+        isStreaming: streaming,
+      },
+    });
+  }
   const result = await window.electronAPI.design.registerRuntime({ viewingSessionId: sessionId });
   if (!result.ok) throw new Error(result.error);
   return root.path;

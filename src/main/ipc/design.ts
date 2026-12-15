@@ -326,7 +326,7 @@ export function registerDesignHandlers(): void {
         storage
       ),
       preview,
-      projectRoot: async (sessionId) => (await import('./agent')).pluginProjectRoot(sessionId),
+      projectRoot: async (sessionId) => (await import('./agent')).designSessionRoot(sessionId),
       canvasCwds: setDesignCanvasCwds,
       dedicatedSession: designWindowSession,
     });

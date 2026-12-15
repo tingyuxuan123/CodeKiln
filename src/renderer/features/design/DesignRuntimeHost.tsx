@@ -6,6 +6,7 @@ import { emitDesignConversation, syncDesignConversationActivity } from './host/c
 import { useDesignLocale } from './host/locale';
 import { createMainDesignHost } from './host/main-host';
 import { createDesignToolActivity } from './host/tool-activity';
+import { useDesignCwd } from './mounts/useDesignCwd';
 import { setDesignViewingSession } from './runtime';
 import { onCanvasController } from './vetta/src/canvas/design-runtime';
 import './vetta/src/style.css';
@@ -22,9 +23,16 @@ export function DesignRuntimeHost() {
   const viewingSessionId = useSessionsStore((state) =>
     viewedDesignSessionId(state.conversations, state.activeId)
   );
+  const viewingCwd = useDesignCwd(viewingSessionId ?? undefined);
+  const worktreeMissing = useSessionsStore((state) =>
+    Boolean(viewingSessionId && state.conversations[viewingSessionId]?.worktreeMissing)
+  );
   const [boundSession, setBoundSession] = useState<{ id: string | null } | null>(null);
   useEffect(() => {
     let disposed = false;
+    // Re-bind when the session's worktree/cwd changes or recovers without changing viewingSessionId.
+    void viewingCwd;
+    void worktreeMissing;
     setBoundSession(null);
     const streaming = viewingSessionId
       ? useSessionsStore.getState().conversations[viewingSessionId]?.status === 'running'
@@ -43,7 +51,7 @@ export function DesignRuntimeHost() {
     return () => {
       disposed = true;
     };
-  }, [viewingSessionId]);
+  }, [viewingSessionId, viewingCwd, worktreeMissing]);
   const streaming = useSessionsStore((state) =>
     Boolean(viewingSessionId && state.conversations[viewingSessionId]?.status === 'running')
   );

@@ -6,12 +6,13 @@ import { checkedPath } from './security';
 
 export async function resolveDesignRoot(ref: DesignRootRef): Promise<DesignRootInfo> {
   // agent imports design's broker; defer this edge until the IPC request, as extensionPlugins does.
-  const { pluginProjectRoot, getSourceAuthorityRegistry } = await import('../../ipc/agent');
+  const agent = await import('../../ipc/agent');
+  const sessionRoot = agent.designSessionRoot ?? agent.pluginProjectRoot;
   const project =
-    ref.kind === 'project' ? getSourceAuthorityRegistry()?.project(ref.projectId) : null;
+    ref.kind === 'project' ? agent.getSourceAuthorityRegistry()?.project(ref.projectId) : null;
   const root =
     ref.kind === 'session'
-      ? pluginProjectRoot(ref.sessionId)
+      ? sessionRoot(ref.sessionId)
       : project?.state === 'active' && project.kind !== 'ssh'
         ? project.canonicalPath
         : null;

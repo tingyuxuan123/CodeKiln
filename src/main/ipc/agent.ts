@@ -719,6 +719,11 @@ export function pluginProjectRoot(sessionId: string): string | null {
   return authoritativeSpawnCwd(sessionId);
 }
 
+/** 设计子系统会话根：子会话 tab 归到根会话，与 designWindowSessionId / design-invoke 同口径。 */
+export function designSessionRoot(sessionId: string): string | null {
+  return pluginProjectRoot(agentSessionIndex.workspaceRoot(sessionId));
+}
+
 /**
  * 独立设计窗口的绑定目标：子会话 tab 归到根会话；只接受设计功能开启时本机、
  * 未结束的会话。与 design-invoke 一样按根会话路由工具调用。

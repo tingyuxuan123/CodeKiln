@@ -14,8 +14,11 @@ vi.mock('@/stores/sessions', async () => {
       activeId: 's1',
       conversations: {
         s1: {
+          projectId: 'p1',
           status: 'running',
           messages: [],
+          worktree: undefined as { path: string } | undefined,
+          worktreeMissing: undefined as boolean | undefined,
           designToolActivity: {
             'code/1': { id: 'code/1', toolName: 'edit', path: 'd.vetd/frames/a.tsx' },
           },
@@ -25,7 +28,8 @@ vi.mock('@/stores/sessions', async () => {
   };
 });
 vi.mock('@/stores/settings', () => ({
-  useSettingsStore: (select: (s: unknown) => unknown) => select({ language: 'en' }),
+  useSettingsStore: (select: (s: unknown) => unknown) =>
+    select({ language: 'en', projects: [{ id: 'p1', path: '/repo' }] }),
 }));
 vi.mock('./host/main-host', () => ({ createMainDesignHost: () => ({}) }));
 vi.mock('./runtime', () => ({ setDesignViewingSession: mocks.bind }));
@@ -88,5 +92,67 @@ it('waits for the conversation binding, then replays unfinished calls when a con
     host.remove();
     vi.unstubAllGlobals();
     expect(mocks.canvasListeners.size).toBe(0);
+  }
+});
+
+it('rebinds the viewed session when its worktree path changes or recovers without changing session id', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  mocks.bind.mockResolvedValue(undefined);
+  const { useSessionsStore } = await import('@/stores/sessions');
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<DesignRuntimeHost />));
+    expect(mocks.bind).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      useSessionsStore.setState((state) => ({
+        conversations: {
+          ...state.conversations,
+          s1: {
+            ...state.conversations.s1,
+            worktree: {
+              conversationId: 's1',
+              projectId: 'p1',
+              repoPath: '/repo',
+              path: '/repo-wt',
+              branch: 'enso/s1',
+              baseBranch: null,
+              baseCommit: 'abc',
+              createdAt: 1,
+            },
+          },
+        },
+      }));
+    });
+    expect(mocks.bind).toHaveBeenCalledTimes(2);
+    await act(async () => {
+      useSessionsStore.setState((state) => ({
+        conversations: {
+          ...state.conversations,
+          s1: { ...state.conversations.s1, worktreeMissing: true },
+        },
+      }));
+    });
+    expect(mocks.bind).toHaveBeenCalledTimes(3);
+    await act(async () => {
+      useSessionsStore.setState((state) => ({
+        conversations: {
+          ...state.conversations,
+          s1: { ...state.conversations.s1, worktreeMissing: undefined },
+        },
+      }));
+    });
+    expect(mocks.bind).toHaveBeenCalledTimes(4);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    useSessionsStore.setState((state) => ({
+      conversations: {
+        ...state.conversations,
+        s1: { ...state.conversations.s1, worktree: undefined, worktreeMissing: undefined },
+      },
+    }));
+    vi.unstubAllGlobals();
   }
 });
