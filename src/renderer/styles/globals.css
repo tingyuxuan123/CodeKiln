@@ -521,6 +521,19 @@
   background-color: var(--shiki-dark-bg) !important;
 }
 
+/* 独立代码只在 pre 画一层底色，流式和 Shiki 使用同一规则。壁纸模式由下方接管。 */
+html:not(.bg-image-enabled) [data-chat-snippet] pre {
+  background-color: color-mix(in srgb, var(--muted) 45%, transparent) !important;
+}
+
+html.dark:not(.bg-image-enabled) [data-chat-snippet] pre {
+  background-color: color-mix(in srgb, var(--card) 80%, transparent) !important;
+}
+
+.dark [data-chat-snippet] .shiki span {
+  background-color: transparent !important;
+}
+
 /**
  * 背景图模式（useBackgroundImage 挂类 + 写 alpha 变量）：
  * 用 CSS 相对颜色把面板类令牌重映射为半透明，保留原色相只改 alpha，
@@ -554,6 +567,7 @@ html.bg-image-enabled {
  * token span 的底色直接去掉（保留文字颜色）。
  * --bg-code-alpha 比普通面板更实一档，保代码可读性（useBackgroundImage 写入）。
  */
+html.bg-image-enabled [data-chat-snippet] pre,
 html.bg-image-enabled .shiki {
   background-color: oklch(from var(--background) l c h / var(--bg-code-alpha, 0.45)) !important;
 }

@@ -74,8 +74,8 @@ describe('Kettu 桌面字体默认值升级', () => {
       chatTypography: {
         body: { fontSize: 14, fontWeight: 400 },
         table: { fontSize: 14, fontWeight: 400 },
-        codeBlock: { fontSize: 12, fontWeight: 400 },
-        inlineCode: { fontSize: 12, fontWeight: 400 },
+        codeBlock: { fontSize: 13, fontWeight: 400 },
+        inlineCode: { fontSize: 13, fontWeight: 400 },
       },
     });
     expect(migrateSettings(migrated, 19)).toEqual(migrated);

@@ -245,6 +245,11 @@ describe('回复正文的紧凑操作区', () => {
   it('保留复制操作；流式生成时不显示操作区', async () => {
     vi.useFakeTimers();
     await render(reply());
+    const body = container.querySelector('[data-reply-body]')!;
+    const actions = body.querySelector('[data-reply-actions]')!;
+    expect(body.className).not.toContain('pr-[');
+    expect(actions.classList.contains('absolute')).toBe(false);
+    expect(actions.previousElementSibling).toBe(body.querySelector('[data-markdown]'));
     const button = container.querySelector<HTMLButtonElement>('button[title="Copy"]');
     expect(button).not.toBeNull();
     await act(async () => button?.click());

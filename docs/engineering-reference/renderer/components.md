@@ -163,12 +163,12 @@
 fixed 定位的包含块；再叠加 `overflow-hidden` 就会把放大图和遮罩裁在卡片里，提高 z-index 无效。
 回归：`ZoomableImage.test.tsx` 检查顶层挂载、点击与 Esc 关闭、重复打开及消息卸载清理。
 
-## 回复正文操作不占独立行
+## 回复正文及操作区
 
-`TimelineRow` 的正文不再追加时间 / 耗时 / TTFT / 速度统计行。复制与轮末分叉放在
-正文右侧绝对定位的操作区，保留稳定且随字号缩放的横向空间，不以透明页脚预留高度。
+`TimelineRow` 的正文不追加时间 / 耗时 / TTFT / 速度统计行。复制、插件操作与轮末分叉在
+流式结束后排在正文下方，允许换行，不为操作区缩窄正文，也不遮盖代码块和宽表。
 悬停与键盘聚焦只改变操作区可见性，不改变行高或正文折行；无 hover 的触屏常显。
-文件改动汇总 仍在正文下方完整展示。回归：`TimelineRow.actions.test.tsx`。
+文件改动汇总仍在正文下方完整展示。回归：`TimelineRow.actions.test.tsx`。
 
 子代理完成通知只在 Renderer 投影为 Markdown 报告与用量底栏，不改写 Main/worker 的原通知。
 只识别与 `completionText` 对应的完整头尾包络，报告内的 usage 样例不剥离；未知或损坏格式保留原文。

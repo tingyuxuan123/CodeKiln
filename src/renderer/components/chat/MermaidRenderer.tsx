@@ -1,11 +1,11 @@
 import { Download, ImageDown, Maximize2, Minimize2, Minus, Plus, RotateCcw, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { addToast } from '@/components/ui/toast';
-import { useColorScheme } from '@/hooks/useColorScheme';
 import { useOverlayGuard } from '@/hooks/useOverlayGuard';
 import { useI18n } from '@/i18n';
 import { cn } from '@/lib/utils';
 import { Z_INDEX } from '@/lib/z-index';
+import { observePluginTheme, readPluginTheme } from '@/plugins/themeBridge';
 import {
   downloadFile,
   exportMermaidPng,
@@ -16,6 +16,7 @@ import {
   svgMarkupToXml,
 } from './mermaidExport';
 import { decorateMermaidSvg, MERMAID_OFFSCREEN_HOST_STYLE } from './mermaidSvg';
+import { mermaidThemeVariables } from './mermaidTheme';
 
 interface MermaidAPI {
   initialize: (config: Record<string, unknown>) => void;
@@ -55,14 +56,15 @@ function withRenderLock<T>(fn: () => Promise<T>): Promise<T> {
 /** 挂到 document.body 再画，避免 flowchart htmlLabels 读 firstChild 时空指针 */
 async function renderMermaidSvg(
   code: string,
-  theme: string,
+  themeVariables: ReturnType<typeof mermaidThemeVariables>,
   exportingPng = false
 ): Promise<string> {
   return withRenderLock(async () => {
     const mermaid = await getMermaid();
     mermaid.initialize({
       startOnLoad: false,
-      theme,
+      theme: 'base',
+      themeVariables,
       securityLevel: 'loose',
       fontFamily: 'inherit',
       suppressErrorRendering: true,
@@ -90,6 +92,7 @@ async function renderMermaidSvg(
 
 const ZOOM_STEP = 0.1;
 const MIN_ZOOM = 0.1;
+const diagramClass = 'my-3 rounded-[8px] border border-border/80 bg-muted/35 first:mt-0 last:mb-0';
 
 export function MermaidRenderer({
   code,
@@ -104,7 +107,7 @@ export function MermaidRenderer({
   // PWA shares this renderer; keep its approved layout unchanged until its own design pass.
   const desktopExport = Boolean(window.electronAPI?.env?.platform);
   const containerRef = useRef<HTMLDivElement>(null);
-  const [svg, setSvg] = useState<string | null>(null);
+  const [svg, setSvg] = useState<{ __html: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
@@ -118,8 +121,23 @@ export function MermaidRenderer({
   const exportingRef = useRef(false);
   const [exporting, setExporting] = useState(false);
 
-  const resolvedTheme = useColorScheme();
-  const mermaidTheme = resolvedTheme === 'dark' ? 'dark' : 'default';
+  const [mermaidTheme, setMermaidTheme] = useState(() =>
+    mermaidThemeVariables(readPluginTheme(document))
+  );
+  useEffect(
+    () =>
+      observePluginTheme(
+        document,
+        (snapshot) => {
+          const next = mermaidThemeVariables(snapshot);
+          setMermaidTheme((current) =>
+            JSON.stringify(current) === JSON.stringify(next) ? current : next
+          );
+        },
+        { flush: 'mutation' }
+      ),
+    []
+  );
 
   useEffect(() => {
     if (streaming) {
@@ -138,7 +156,7 @@ export function MermaidRenderer({
       try {
         const renderedSvg = await renderMermaidSvg(code, mermaidTheme);
         if (!cancelled) {
-          setSvg(renderedSvg);
+          setSvg({ __html: renderedSvg });
           setError(null);
           setZoom(1);
           setPan({ x: 0, y: 0 });
@@ -231,8 +249,11 @@ export function MermaidRenderer({
 
   const currentSvg = useCallback(() => {
     const svgEl = containerRef.current?.querySelector('svg');
-    return svgEl ? serializeSvgElement(svgEl) : null;
-  }, []);
+    if (!svgEl) return null;
+    const exported = svgEl.cloneNode(true) as SVGSVGElement;
+    exported.style.backgroundColor = mermaidTheme.background;
+    return serializeSvgElement(exported);
+  }, [mermaidTheme]);
   const handleExportSvg = useCallback(() => {
     try {
       const markup = currentSvg();
@@ -251,13 +272,7 @@ export function MermaidRenderer({
         currentSvg,
         rerender: async () => svgMarkupToXml(await renderMermaidSvg(code, mermaidTheme, true)),
         rasterize: (markup, width, height, scale) =>
-          rasterizeSvg(
-            markup,
-            width,
-            height,
-            scale,
-            mermaidTheme === 'dark' ? '#1f2020' : '#ffffff'
-          ),
+          rasterizeSvg(markup, width, height, scale, mermaidTheme.background),
         download: downloadFile,
       });
       if (result.kind === 'failed') addToast({ type: 'error', title: t('Export failed') });
@@ -388,7 +403,7 @@ export function MermaidRenderer({
 
   if (error) {
     return (
-      <div className={cn('overflow-x-auto rounded-lg border border-destructive/50', className)}>
+      <div className={cn(diagramClass, 'overflow-x-auto', className)}>
         <div className="flex items-center gap-2 border-b border-destructive/30 bg-destructive/10 px-3 py-2 text-[calc(11rem/14)] text-destructive">
           <span>{t('Mermaid render error')}</span>
         </div>
@@ -404,12 +419,7 @@ export function MermaidRenderer({
 
   if (!svg) {
     return (
-      <div
-        className={cn(
-          'flex items-center justify-center rounded-lg border border-border bg-muted/30 p-8',
-          className
-        )}
-      >
+      <div className={cn(diagramClass, 'flex items-center justify-center p-8', className)}>
         <div className="text-sm text-muted-foreground">{t('Loading Mermaid diagram...')}</div>
       </div>
     );
@@ -417,7 +427,7 @@ export function MermaidRenderer({
 
   return (
     <div
-      className={cn('relative rounded-lg border border-border bg-muted/30', className)}
+      className={cn(diagramClass, 'relative', className)}
       style={{ userSelect: 'none', WebkitUserSelect: 'none' }}
     >
       <div
@@ -438,14 +448,14 @@ export function MermaidRenderer({
           style={{ transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})` }}
         >
           <div
-            className="p-4"
+            className="px-4 pt-4 pb-1"
             // biome-ignore lint/security/noDangerouslySetInnerHtml: mermaid 输出的 SVG
-            dangerouslySetInnerHTML={{ __html: svg }}
+            dangerouslySetInnerHTML={svg}
           />
         </div>
       </div>
 
-      <div className="absolute right-2 bottom-2">{zoomControls('sm')}</div>
+      <div className="flex justify-end px-2 pb-2">{zoomControls('sm')}</div>
 
       {isFullscreen && (
         <div
@@ -497,11 +507,17 @@ export function MermaidRenderer({
                 <div
                   className="p-4"
                   // biome-ignore lint/security/noDangerouslySetInnerHtml: mermaid 输出的 SVG
-                  dangerouslySetInnerHTML={{ __html: svg }}
+                  dangerouslySetInnerHTML={svg}
                 />
               </div>
             </div>
-            <div className="absolute right-4 bottom-4">{zoomControls('md')}</div>
+            <div
+              className="absolute right-4 bottom-4"
+              onClick={handleFullscreenContentClick}
+              onKeyDown={handleFullscreenContentClick}
+            >
+              {zoomControls('md')}
+            </div>
           </div>
         </div>
       )}

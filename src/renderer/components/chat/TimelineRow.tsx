@@ -1610,7 +1610,7 @@ function UserMeta({
   );
 }
 
-/** assistant 正文：右侧悬浮操作不占垂直空间，文件汇总仍在轮末正文下方。 */
+/** 回复操作在正文下方，宽表及代码可使用整行，悬停不改变布局。 */
 function TextRow({
   item,
   searchQuery = '',
@@ -1629,8 +1629,8 @@ function TextRow({
     sessionId: host ? host.sessionId : localSessionId,
   };
   return (
-    <div className="text-[calc(15rem/14)] leading-[calc(27rem/14)] [&_h1]:text-[calc(18rem/14)] [&_h2]:text-[calc(18rem/14)] [&_h3]:text-[calc(16rem/14)]">
-      <div data-reply-body="" className="group/reply relative pr-[calc(56rem/14)]">
+    <div className="min-w-0 text-[calc(15rem/14)] leading-[calc(27rem/14)] [&_h1]:text-[calc(21rem/14)] [&_h2]:text-[calc(18rem/14)] [&_h3]:text-[calc(16rem/14)]">
+      <div data-reply-body="" className="group/reply min-w-0">
         <Markdown
           text={displayedText}
           streaming={item.streaming}
@@ -1641,7 +1641,7 @@ function TextRow({
         {!item.streaming && (
           <div
             data-reply-actions=""
-            className="absolute top-0 right-0 flex items-center gap-1 text-muted-foreground transition-opacity duration-(--duration-quick) ease-(--ease-out) motion-reduce:transition-none [@media(hover:hover)]:pointer-events-none [@media(hover:hover)]:opacity-0 group-hover/reply:pointer-events-auto group-hover/reply:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100"
+            className="mt-1 flex flex-wrap items-center justify-end gap-1 text-muted-foreground transition-opacity duration-(--duration-quick) ease-(--ease-out) motion-reduce:transition-none [@media(hover:hover)]:pointer-events-none [@media(hover:hover)]:opacity-0 group-hover/reply:pointer-events-auto group-hover/reply:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100"
           >
             <PluginMessageActions position="left" {...pluginProps} />
             <CopyButton text={item.text} className={replyActionClass} />

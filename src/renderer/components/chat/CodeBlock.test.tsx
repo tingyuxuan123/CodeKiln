@@ -3,7 +3,9 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CodeBlock } from './CodeBlock';
+import { codeToHtml } from './snippetHighlighter';
 
+vi.mock('@/i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }));
 vi.mock('./snippetHighlighter', () => ({
   codeToHtml: vi.fn(async () => '<pre><code><span>highlighted</span></code></pre>'),
 }));
@@ -24,6 +26,34 @@ afterEach(async () => {
 });
 
 describe('代码块排版', () => {
+  it('长代码默认展开，换行与折叠不重复高亮，内嵌或短代码不显示折叠', async () => {
+    const code = Array.from({ length: 31 }, (_, i) => `const item${i} = ${i}`).join('\n');
+    vi.mocked(codeToHtml).mockClear();
+    await act(async () =>
+      root.render(<CodeBlock code={code} language="ts" filename="src/index.ts" />)
+    );
+    expect(container.textContent).toContain('src/index.ts');
+    const wrap = container.querySelector<HTMLButtonElement>('button[aria-pressed]');
+    const collapse = container.querySelector<HTMLButtonElement>('button[aria-expanded]');
+    const pre = container.querySelector('pre');
+    expect(wrap?.getAttribute('aria-pressed')).toBe('false');
+    expect(collapse?.getAttribute('aria-expanded')).toBe('true');
+    await act(async () => wrap!.click());
+    expect(wrap?.getAttribute('aria-pressed')).toBe('true');
+    expect(container.querySelector('pre')).toBe(pre);
+    await act(async () => collapse!.click());
+    expect(collapse?.getAttribute('aria-expanded')).toBe('false');
+    expect(container.querySelector('[data-chat-code]')?.closest('[hidden]')).toBeTruthy();
+    await act(async () => collapse!.click());
+    expect(container.querySelector('[data-chat-code]')?.closest('[hidden]')).toBeNull();
+    expect(container.querySelector('pre')).toBe(pre);
+    expect(codeToHtml).toHaveBeenCalledTimes(1);
+    await act(async () => root.render(<CodeBlock code={code.slice(code.indexOf('\n') + 1)} />));
+    expect(container.querySelector('button[aria-expanded]')).toBeNull();
+    await act(async () => root.render(<CodeBlock code={code} embedded />));
+    expect(container.querySelector('button[aria-pressed], button[aria-expanded]')).toBeNull();
+  });
+
   it('流式纯文本与完成高亮共用字号字重，复制不受影响', async () => {
     await act(async () => root.render(<CodeBlock code="const x = 1" streaming />));
     const streamingStyle = container.querySelector('[data-chat-code]')?.getAttribute('style');

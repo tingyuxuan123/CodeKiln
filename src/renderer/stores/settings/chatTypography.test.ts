@@ -31,7 +31,8 @@ describe('聊天排版持久化', () => {
   it('桌面正文默认 14px，偏好只写聊天变量', () => {
     const store = settings.useSettingsStore.getState();
     expect(store).toHaveProperty('chatTypography.body.fontSize', 14);
-    expect(store).toHaveProperty('chatTypography.codeBlock.fontSize', 12);
+    expect(store).toHaveProperty('chatTypography.codeBlock.fontSize', 13);
+    expect(store).toHaveProperty('chatTypography.inlineCode.fontSize', 13);
     expect(store.terminalFontFamily).toBe(
       '"JetBrains Mono Variable", ui-monospace, "SF Mono", "Cascadia Code", Menlo, Consolas, monospace'
     );

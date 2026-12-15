@@ -96,7 +96,7 @@ className={cn('text-sm font-medium', !enabled && 'text-muted-foreground line-thr
 匹配系统 Regular / Medium / Semibold，等宽字体随包提供 JetBrains Mono Variable。界面正文
 13px（`13rem/14`）、输入框 15px（桌面 `--composer-font-size`）；根字号仍为 14px，不把控件和
 原生窗口几何一起缩小。仅启用 Inter 的 `cv11`，不全局强制等宽数字或其它字形变体。
-桌面聊天默认值集中在 `lib/desktopTypography.ts`：正文/表格 14、标题 18、代码 12px；
+桌面聊天默认值集中在 `lib/desktopTypography.ts`：正文/表格 14、标题基准 18、代码 13px；
 与共享宿主缩放基线分离，手机和文件预览保持原默认。v20 仅升级完整旧默认排版与旧默认等宽字体，
 自定义字号、字重、字体和全局缩放不变。回归：`kettuTypography.test.ts`、settings 的
 `chatTypography.test.ts` / `migrate.test.ts`。

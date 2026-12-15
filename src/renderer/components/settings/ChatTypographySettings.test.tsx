@@ -76,8 +76,8 @@ describe('聊天排版设置', () => {
       body: { fontSize: 14, fontWeight: 400 },
       headings: { fontSize: 18, fontWeight: 600 },
       table: { fontSize: 14, fontWeight: 400 },
-      codeBlock: { fontSize: 12, fontWeight: 400 },
-      inlineCode: { fontSize: 12, fontWeight: 400 },
+      codeBlock: { fontSize: 13, fontWeight: 400 },
+      inlineCode: { fontSize: 13, fontWeight: 400 },
     });
   });
 
@@ -127,8 +127,8 @@ describe('聊天排版设置', () => {
     await moveSlider('Code font size', 'ArrowLeft');
     expect(harness.update).toHaveBeenCalledWith({
       ...harness.value,
-      codeBlock: { fontSize: 11, fontWeight: 400 },
-      inlineCode: { fontSize: 11, fontWeight: 500 },
+      codeBlock: { fontSize: 12, fontWeight: 400 },
+      inlineCode: { fontSize: 12, fontWeight: 500 },
     });
   });
 
@@ -145,7 +145,7 @@ describe('聊天排版设置', () => {
     await moveSlider('Code font size', 'ArrowRight');
     expect(harness.update).toHaveBeenLastCalledWith({
       ...harness.value,
-      codeBlock: { fontSize: 13, fontWeight: 400 },
+      codeBlock: { fontSize: 14, fontWeight: 400 },
     });
   });
 });

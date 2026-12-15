@@ -11,7 +11,21 @@ vi.mock('@/lib/sidePanelDock', () => ({
   openSidePanelBrowserUrl: vi.fn(),
 }));
 vi.mock('@/components/ui/toast', () => ({ addToast: vi.fn() }));
-vi.mock('./CodeBlock', () => ({ CodeBlock: () => null }));
+vi.mock('./CodeBlock', () => ({
+  CodeBlock: ({
+    language,
+    filename,
+    code,
+  }: {
+    language?: string;
+    filename?: string;
+    code: string;
+  }) => (
+    <pre data-lang={language} data-filename={filename}>
+      {code}
+    </pre>
+  ),
+}));
 vi.mock('./MermaidRenderer', () => ({ MermaidRenderer: () => null }));
 vi.mock('@/stores/settings', () => ({
   useSettingsStore: (selector: (state: Record<string, unknown>) => unknown) =>
@@ -40,7 +54,10 @@ beforeEach(() => {
   const dom = parseHTML('<html><body><div id="root"></div></body></html>');
   vi.stubGlobal('window', dom.window);
   vi.stubGlobal('document', dom.document);
-  vi.stubGlobal('navigator', { userAgent: 'test', clipboard: { writeText: vi.fn() } });
+  vi.stubGlobal('navigator', {
+    userAgent: 'test',
+    clipboard: { writeText: vi.fn().mockResolvedValue(undefined) },
+  });
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   container = dom.document.getElementById('root') as unknown as HTMLElement;
   root = createRoot(container);
@@ -49,6 +66,66 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   vi.unstubAllGlobals();
+});
+
+describe('Markdown 阅读与流式组件', () => {
+  it.each([
+    ['8:8:README.md', 'md', 'README.md'],
+    ['2:40:src/main.TS', 'ts', 'src/main.TS'],
+    ['1:6:Dockerfile', 'dockerfile', 'Dockerfile'],
+    ['1:20:graph.mermaid', 'mermaid', 'graph.mermaid'],
+    ['formula.math', 'math', 'formula.math'],
+    ['ts filename="src/my file.ts"', 'ts', 'src/my file.ts'],
+    ['src/main.cpp', 'cpp', 'src/main.cpp'],
+    ['demo.plugin:graph', 'demo.plugin:graph', null],
+    ['c++', 'c++', null],
+    ['8:8:', null, null],
+  ])('围栏 %s 保留语言和文件名，不改变源码与节点身份', async (info, language, filename) => {
+    await render(`\`\`\`${info}\nabc`, true);
+    const pre = container.querySelector('pre');
+    await render(`\`\`\`${info}\nabc123\n\`\`\``, false);
+    expect(container.querySelector('pre')).toBe(pre);
+    expect(pre?.textContent).toBe('abc123');
+    expect(pre?.getAttribute('data-lang')).toBe(language);
+    expect(pre?.getAttribute('data-filename')).toBe(filename);
+  });
+
+  it('表格复制在滚动区外，保留列对齐，流式不显示按钮', async () => {
+    const table = '| Name | Count |\n| --- | ---: |\n| rows | 100 |';
+    const text = `数据\n\n${table}\n\n末尾`;
+    await render(text, true);
+    expect(container.querySelector('button')).toBeNull();
+    const scroll = container.querySelector('table')!.parentElement!;
+    await render(text, false);
+    expect(container.querySelector('td:last-child')?.getAttribute('style')).toContain('right');
+    expect(scroll.querySelector('button')).toBeNull();
+    const copy = scroll.parentElement!.querySelector('button')!;
+    expect(copy).not.toBeNull();
+    await act(async () => copy.click());
+    expect(navigator.clipboard.writeText).toHaveBeenCalledWith(table);
+  });
+
+  it('五类提醒各有图标，普通引用不带标签，任务仍为只读', async () => {
+    const alerts = ['NOTE', 'TIP', 'IMPORTANT', 'WARNING', 'CAUTION'].map(
+      (kind) => `> [!${kind}]\n> 说明`
+    );
+    await render(
+      [...alerts, '> 普通引用', '- [x] 已完成\n- [ ] 待处理', '3. 第三项'].join('\n\n'),
+      false
+    );
+    const icons = [...container.querySelectorAll('blockquote svg')];
+    expect(icons).toHaveLength(5);
+    expect(new Set(icons.map((icon) => icon.getAttribute('class'))).size).toBe(5);
+    expect(container.querySelector('blockquote:last-of-type')?.textContent?.trim()).toBe(
+      '普通引用'
+    );
+    expect(container.querySelectorAll('input[type=checkbox][disabled]')).toHaveLength(2);
+    expect([...container.querySelectorAll('input')].map((input) => input.checked)).toEqual([
+      true,
+      false,
+    ]);
+    expect(container.querySelector('ol')?.getAttribute('start')).toBe('3');
+  });
 });
 
 describe('流式词级揭示', () => {

@@ -10,7 +10,17 @@ import {
 import { previewImageMime } from '@shared/markdownPreviewImage';
 import { isBuiltinToolEnabledForProject } from '@shared/types/builtinTools';
 import type { Element } from 'hast';
-import { FolderOpen } from 'lucide-react';
+import {
+  Check,
+  FolderOpen,
+  Info,
+  Lightbulb,
+  type LucideIcon,
+  MessageSquareWarning,
+  OctagonAlert,
+  Table2,
+  TriangleAlert,
+} from 'lucide-react';
 import type { Root } from 'mdast';
 import {
   createContext,
@@ -65,33 +75,59 @@ import { createWordReveal, initialWordRevealState } from './streamWords';
 const MathInlineLazy = lazy(() => import('./MathView').then((m) => ({ default: m.MathInline })));
 const MathBlockLazy = lazy(() => import('./MathView').then((m) => ({ default: m.MathBlock })));
 
-/**
- * 解析代码围栏的 info 串。除了纯语言名（```ts），agent 常输出
- * "8:8:README.md" 这类「行号:行号:文件名」格式——取文件扩展名当语言。
- */
-function parseFenceLang(info?: string): string | undefined {
-  if (!info) return undefined;
-  if (parsePluginFence(info)) return info;
-  const last = info.split(':').at(-1) ?? info;
-  const ext = /\.(\w+)$/.exec(last)?.[1];
-  if (ext) return ext;
-  return /^[\w-]+$/.test(info) ? info : undefined;
+/** 文件名只用作纯文本标签，不将围栏元数据转成可点击的文件引用。 */
+function parseFenceInfo(info?: string, meta?: unknown): { language?: string; filename?: string } {
+  if (!info) return {};
+  if (parsePluginFence(info)) return { language: info };
+  const range = /^\d+:\d+:(.+)$/.exec(info);
+  const path = range?.[1] ?? info;
+  const ext = /\.(\w+)$/.exec(path)?.[1];
+  if (range || ext) {
+    const language = /(?:^|[/\\])Dockerfile$/i.test(path) ? 'dockerfile' : ext?.toLowerCase();
+    return { language, filename: path };
+  }
+  const match =
+    typeof meta === 'string' && /(?:^|\s)filename=(?:"([^"]+)"|'([^']+)'|(\S+))/.exec(meta);
+  return {
+    language: /^[\w+#-]+$/.test(info) ? info : undefined,
+    filename: match ? (match[1] ?? match[2] ?? match[3]) : undefined,
+  };
 }
 
-const ALERT_STYLES: Record<string, { label: string; border: string; text: string }> = {
-  note: { label: 'Note', border: 'border-blue-500', text: 'text-blue-600 dark:text-blue-400' },
-  tip: { label: 'Tip', border: 'border-green-500', text: 'text-green-600 dark:text-green-400' },
+const ALERT_STYLES: Record<
+  string,
+  { label: string; icon: LucideIcon; surface: string; text: string }
+> = {
+  note: {
+    label: 'Note',
+    icon: Info,
+    surface: 'border-info bg-info/[0.06] dark:bg-info/10',
+    text: 'text-info',
+  },
+  tip: {
+    label: 'Tip',
+    icon: Lightbulb,
+    surface: 'border-success bg-success/[0.06] dark:bg-success/10',
+    text: 'text-success',
+  },
   important: {
     label: 'Important',
-    border: 'border-purple-500',
-    text: 'text-purple-600 dark:text-purple-400',
+    icon: MessageSquareWarning,
+    surface: 'border-brand bg-brand/[0.06] dark:bg-brand/10',
+    text: 'text-foreground [&_svg]:text-brand',
   },
   warning: {
     label: 'Warning',
-    border: 'border-amber-500',
-    text: 'text-amber-600 dark:text-amber-400',
+    icon: TriangleAlert,
+    surface: 'border-warning bg-warning/[0.06] dark:bg-warning/10',
+    text: 'text-warning',
   },
-  caution: { label: 'Caution', border: 'border-red-500', text: 'text-red-600 dark:text-red-400' },
+  caution: {
+    label: 'Caution',
+    icon: OctagonAlert,
+    surface: 'border-destructive bg-destructive/[0.06] dark:bg-destructive/10',
+    text: 'text-destructive',
+  },
 };
 
 /** GitHub alerts（> [!NOTE] 等）：摘掉标记文本，把类型标到 blockquote 的 data-alert */
@@ -612,16 +648,19 @@ export function markdownUrlTransform(value: string, key?: string, allowLocal = t
 }
 
 /** 模块级稳定引用：react-markdown 按组件类型协调子树，内联对象每帧都会拆掉 CodeBlock */
-const smallHeadingStyle = { fontWeight: 'var(--chat-small-heading-weight, 400)' };
+const headingStyle = { fontWeight: 'var(--chat-headings-weight, 600)' };
+const headingSizeStyle = { fontSize: 'calc(1em * var(--chat-headings-scale, 1))' };
 const smallHeadingSizeStyle = {
   fontSize: 'calc(1em * var(--chat-small-heading-relative-scale, 1))',
 };
+const listClass =
+  'my-2.5 space-y-1.5 pl-5 leading-[1.7] marker:text-muted-foreground first:mt-0 last:mb-0 [&_ul]:my-1 [&_ol]:my-1 [&_ul]:list-[circle] [&_li_li_ul]:list-[square] [&_li_li]:mb-0.5 [&_li_li:last-child]:mb-0';
 export const markdownComponents: Components = {
   p: ({ children, node }) => {
     const { searchQuery, activeNth } = useContext(MarkdownCtx);
     return (
       <>
-        <p className="my-2 leading-[1.7] first:mt-0 last:mb-0">
+        <p className="my-2.5 leading-[1.7] first:mt-0 last:mb-0">
           {searchQuery.trim()
             ? highlightNode(children, searchQuery, activeNth, { n: 0 })
             : children}
@@ -632,59 +671,80 @@ export const markdownComponents: Components = {
   },
   a: MarkdownAnchor,
   img: MarkdownImage,
-  li: ({ children, node }) => (
-    <li>
+  strong: ({ children }) => <strong className="font-semibold text-foreground">{children}</strong>,
+  input: ({ type, checked }) =>
+    type === 'checkbox' ? (
+      <span className="relative inline-flex size-[1em] align-[-0.12em]">
+        <input
+          type="checkbox"
+          disabled
+          checked={checked}
+          className="size-full appearance-none rounded-[4px] border border-foreground/30 bg-muted/30 checked:border-brand checked:bg-brand"
+        />
+        {checked && (
+          <Check
+            aria-hidden="true"
+            strokeWidth={3}
+            className="pointer-events-none absolute inset-[10%] size-[80%] text-brand-foreground"
+          />
+        )}
+      </span>
+    ) : null,
+  li: ({ children, node, className }) => (
+    <li className={cn(className, className?.includes('task-list-item') && 'list-none')}>
       {children}
       <MediaUnder node={node} />
     </li>
   ),
-  ul: ({ children }) => (
-    <ul className="my-2.5 list-disc pl-5 space-y-1.5 leading-[1.7] marker:text-muted-foreground">
-      {children}
-    </ul>
-  ),
-  ol: ({ children }) => (
-    <ol className="my-2.5 list-decimal pl-5 space-y-1.5 leading-[1.7] marker:text-muted-foreground">
+  ul: ({ children }) => <ul className={cn(listClass, 'list-disc')}>{children}</ul>,
+  ol: ({ children, start }) => (
+    <ol start={start} className={cn(listClass, 'list-decimal marker:tabular-nums')}>
       {children}
     </ol>
   ),
   // 内层缩放保留宿主已有 h1-h3 的级别字号覆盖。
   h1: ({ children }) => (
     <h1
-      className="mt-3 mb-1.5 text-base font-semibold"
-      style={{ fontWeight: 'var(--chat-headings-weight, 600)' }}
+      className="mt-5 mb-2.5 text-base font-semibold leading-snug tracking-[-0.02em] first:mt-0"
+      style={headingStyle}
     >
-      <span style={{ fontSize: 'calc(1em * var(--chat-headings-scale, 1))' }}>{children}</span>
+      <span style={headingSizeStyle}>{children}</span>
     </h1>
   ),
   h2: ({ children }) => (
     <h2
-      className="mt-3 mb-1.5 text-base font-semibold"
-      style={{ fontWeight: 'var(--chat-headings-weight, 600)' }}
+      className="mt-5 mb-2 text-base font-semibold leading-snug tracking-[-0.015em] first:mt-0"
+      style={headingStyle}
     >
-      <span style={{ fontSize: 'calc(1em * var(--chat-headings-scale, 1))' }}>{children}</span>
+      <span style={headingSizeStyle}>{children}</span>
     </h2>
   ),
   h3: ({ children }) => (
     <h3
-      className="mt-2 mb-1 text-sm font-semibold"
-      style={{ fontWeight: 'var(--chat-headings-weight, 600)' }}
+      className="mt-4 mb-1.5 text-sm font-semibold leading-snug tracking-[-0.01em] first:mt-0"
+      style={headingStyle}
     >
-      <span style={{ fontSize: 'calc(1em * var(--chat-headings-scale, 1))' }}>{children}</span>
+      <span style={headingSizeStyle}>{children}</span>
     </h3>
   ),
   h4: ({ children }) => (
-    <h4 style={smallHeadingStyle}>
+    <h4 className="mt-3 mb-1 font-semibold leading-snug first:mt-0" style={headingStyle}>
       <span style={smallHeadingSizeStyle}>{children}</span>
     </h4>
   ),
   h5: ({ children }) => (
-    <h5 style={smallHeadingStyle}>
+    <h5
+      className="mt-3 mb-1 text-[0.967em] font-semibold leading-snug first:mt-0"
+      style={headingStyle}
+    >
       <span style={smallHeadingSizeStyle}>{children}</span>
     </h5>
   ),
   h6: ({ children }) => (
-    <h6 style={smallHeadingStyle}>
+    <h6
+      className="mt-3 mb-1 text-[0.933em] font-semibold leading-snug text-muted-foreground first:mt-0"
+      style={headingStyle}
+    >
       <span style={smallHeadingSizeStyle}>{children}</span>
     </h6>
   ),
@@ -695,16 +755,27 @@ export const markdownComponents: Components = {
     const alert = ALERT_STYLES[kind];
     if (alert) {
       return (
-        <blockquote className={cn('my-1.5 border-l-2 pl-3', alert.border)}>
-          <p className={cn('mt-1.5 mb-0.5 text-[calc(11rem/14)] font-semibold', alert.text)}>
+        <blockquote
+          className={cn(
+            'my-3 rounded-r-[8px] border-l-[3px] px-3.5 py-2.5 first:mt-0 last:mb-0',
+            alert.surface
+          )}
+        >
+          <div
+            className={cn(
+              'mb-1 flex items-center gap-1.5 font-semibold leading-normal',
+              alert.text
+            )}
+          >
+            <alert.icon aria-hidden="true" className="size-[1.1em] shrink-0" />
             {t(alert.label)}
-          </p>
-          {children}
+          </div>
+          <div>{children}</div>
         </blockquote>
       );
     }
     return (
-      <blockquote className="my-2 border-l-2 border-brand/30 pl-3 text-muted-foreground">
+      <blockquote className="my-3 rounded-r-[8px] border-l-[3px] border-foreground/20 bg-muted/35 px-3.5 py-2.5 text-muted-foreground first:mt-0 last:mb-0 [&>:first-child]:mt-0 [&>:last-child]:mb-0">
         {children}
       </blockquote>
     );
@@ -762,7 +833,7 @@ export const markdownComponents: Components = {
     return (
       <code
         style={chatInlineCodeTypographyStyle}
-        className="mx-0.5 rounded-[5px] bg-muted/70 px-1 py-px font-mono text-[calc(11rem/14)]"
+        className="mx-0.5 rounded-[5px] border border-border/50 bg-muted/70 px-1.5 py-px font-mono text-[calc(11rem/14)] [box-decoration-break:clone]"
       >
         {children}
       </code>
@@ -779,20 +850,26 @@ export const markdownComponents: Components = {
     const textNode = codeNode && 'children' in codeNode ? codeNode.children?.[0] : undefined;
     const raw = textNode && 'value' in textNode ? String(textNode.value) : '';
     const source = raw.replace(/\n$/, '');
-    const language = parseFenceLang(info);
-    if (language === 'math') {
+    const { language, filename } = parseFenceInfo(
+      info,
+      codeNode?.type === 'element' ? codeNode.data?.meta : undefined
+    );
+    // 扩展名只用于高亮；文件片段即使叫 foo.math 或 foo.mermaid 也应保留源码。
+    if (info === 'math') {
       return (
         <Suspense fallback={<CodeBlock code={source} language={undefined} streaming={streaming} />}>
           <MathBlockLazy tex={source} />
         </Suspense>
       );
     }
-    if (language?.toLowerCase() === 'mermaid') {
+    if (info?.toLowerCase() === 'mermaid') {
       return <MermaidRenderer code={source} streaming={streaming} />;
     }
     // 插件代码块：语言标记形如 `pluginId:lang`，只有该插件已启用并注册时才接管渲染。
     const fence = language ? parsePluginFence(language) : null;
-    const fallback = <CodeBlock code={source} language={language} streaming={streaming} />;
+    const fallback = (
+      <CodeBlock code={source} language={language} filename={filename} streaming={streaming} />
+    );
     return fence ? (
       <PluginBlock
         pluginId={fence.pluginId}
@@ -806,47 +883,57 @@ export const markdownComponents: Components = {
     );
   },
   table: ({ children, node }) => {
+    const { t } = useI18n();
     const { text, streaming } = useContext(MarkdownCtx);
     const start = node?.position?.start?.offset;
     const end = node?.position?.end?.offset;
     const raw = start !== undefined && end !== undefined ? text.slice(start, end) : null;
     return (
       <>
-        <div className="group/table relative my-2 min-w-0 max-w-full overflow-x-auto overscroll-x-contain [-webkit-overflow-scrolling:touch]">
-          <table
-            style={{
-              fontSize: 'calc(1em * var(--chat-table-relative-scale, 1))',
-              fontWeight: 'var(--chat-table-weight, 400)',
-            }}
-            className="w-max min-w-full border-collapse leading-[1.6]"
-          >
-            {children}
-          </table>
-          {raw && !streaming && (
-            <CopyButton
-              text={raw}
-              className="absolute top-0.5 right-0.5 rounded-md border bg-background/80 p-1.5 text-muted-foreground opacity-0 backdrop-blur transition-opacity group-hover/table:opacity-100"
-            />
-          )}
+        <div className="my-3 min-w-0 max-w-full overflow-hidden rounded-[8px] border border-border/80 first:mt-0 last:mb-0">
+          <div className="flex min-h-8 items-center gap-1.5 border-b border-border/60 bg-muted/30 px-2.5 text-[calc(12rem/14)] text-muted-foreground">
+            <Table2 className="size-[1em]" aria-hidden="true" />
+            {t('Table')}
+            {raw && !streaming && (
+              <CopyButton
+                text={raw}
+                className="ml-auto rounded-[6px] p-1.5 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring [.t-stream-live_&]:hidden"
+              />
+            )}
+          </div>
+          <div className="overflow-x-auto overscroll-x-contain [-webkit-overflow-scrolling:touch]">
+            <table
+              style={{
+                fontSize: 'calc(1em * var(--chat-table-relative-scale, 1))',
+                fontWeight: 'var(--chat-table-weight, 400)',
+              }}
+              className="w-max min-w-full border-collapse leading-[1.6] tabular-nums [&_thead]:bg-muted/50 [&_tbody_tr:hover]:bg-muted/30 [&_tbody_tr:last-child_td]:border-b-0"
+            >
+              {children}
+            </table>
+          </div>
         </div>
         <MediaUnder node={node} />
       </>
     );
   },
-  th: ({ children }) => (
+  th: ({ children, style }) => (
     <th
-      style={{ fontWeight: 'var(--chat-table-header-weight, 500)' }}
-      className="max-w-md min-w-16 border-b border-border px-2.5 py-1.5 text-left font-medium whitespace-normal break-words"
+      style={{ ...style, fontWeight: 'var(--chat-table-header-weight, 500)' }}
+      className="max-w-md min-w-16 border-b border-border px-3 py-2 text-left text-[calc(13em/14)] font-medium whitespace-normal break-words"
     >
       {children}
     </th>
   ),
-  td: ({ children }) => (
-    <td className="max-w-md min-w-16 border-b border-border/50 px-2.5 py-1.5 align-top whitespace-normal break-words">
+  td: ({ children, style }) => (
+    <td
+      style={style}
+      className="max-w-md min-w-16 border-b border-border/50 px-3 py-2 align-top whitespace-normal break-words"
+    >
       {children}
     </td>
   ),
-  hr: () => <hr className="my-3 border-border" />,
+  hr: () => <hr className="my-5 border-border/60" />,
 };
 
 /**
@@ -925,7 +1012,7 @@ const MarkdownChunk = memo(function MarkdownChunk({
   });
   return (
     <MarkdownCtx.Provider value={ctx}>
-      <div className="markdown-chunk" data-stream-tail={live ? '' : undefined}>
+      <div className="markdown-chunk not-first:mt-2.5" data-stream-tail={live ? '' : undefined}>
         <ReactMarkdown
           remarkPlugins={REMARK_PLUGINS}
           rehypePlugins={rehypePlugins}

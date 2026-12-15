@@ -22,6 +22,7 @@ import { ZoomableImage } from './ZoomableImage';
 
 const noSubscribe = (): (() => void) => () => {};
 const noVersion = (): number => 0;
+const imageClass = 'max-h-72 max-w-full rounded-[8px] border border-border/80';
 
 /** 一张工作区图片：只接收已归一的 rel，不再按原始 Markdown 路径解码或判定。 */
 export function InlineMedia({ rel }: { rel: string }) {
@@ -47,9 +48,7 @@ export function InlineMedia({ rel }: { rel: string }) {
     };
   }, [conversationId, projectId, rel]);
   if (src === null) return null;
-  return (
-    <ZoomableImage src={src} className="max-h-72 max-w-full rounded-lg border border-border/60" />
-  );
+  return <ZoomableImage src={src} className={imageClass} />;
 }
 
 /** 块下挂载：登记该块提到的图片路径，展示分配到本块的那些 */
@@ -77,7 +76,7 @@ export function MediaUnder({ node }: { node?: unknown }) {
   const shown = claims.shown(id, paths);
   if (shown.length === 0) return null;
   return (
-    <div className="mt-1.5 flex flex-col items-start gap-2">
+    <div className="my-3 flex flex-col items-start gap-3 first:mt-0 last:mb-0">
       {shown.map((path) => (
         <InlineMedia key={path} rel={path} />
       ))}
@@ -103,12 +102,12 @@ export function MarkdownImage({ src, alt }: { src?: string; alt?: string }) {
     return claims.image(path);
   }, [claims, path]);
   if (/^(?:data|blob):/i.test(raw)) {
-    return <img src={raw} alt={alt ?? ''} className="max-h-72 max-w-full rounded-lg" />;
+    return <img src={raw} alt={alt ?? ''} className={imageClass} />;
   }
   if (path !== null) return <InlineMedia rel={path} />;
   if (/^https?:/i.test(raw)) {
     if (!window.electronAPI?.env?.platform) {
-      return <img src={raw} alt={alt ?? ''} className="max-h-72 max-w-full rounded-lg" />;
+      return <img src={raw} alt={alt ?? ''} className={imageClass} />;
     }
     return (
       <a href={raw} target="_blank" rel="noreferrer" className="text-brand underline">

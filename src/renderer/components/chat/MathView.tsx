@@ -42,7 +42,7 @@ export function MathInline({ tex, display = false }: { tex: string; display?: bo
 /** 独占一行的公式：浅底卡片、横向可滚、悬浮复制 LaTeX */
 export function MathBlock({ tex }: { tex: string }) {
   return (
-    <div className="group/math relative my-2 max-w-full overflow-x-auto rounded-[calc(11rem/14)] border border-border/60 bg-muted/40 px-3 py-2">
+    <div className="group/math relative my-3 max-w-full overflow-x-auto rounded-[8px] border border-border/80 bg-muted/35 px-3 py-2 first:mt-0 last:mb-0">
       <MathHtml tex={tex} display />
       <CopyButton
         text={tex}
