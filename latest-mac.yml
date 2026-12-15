@@ -1,29 +1,28 @@
-version: 0.3.37
+version: 0.3.38
 files:
-  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.37/CodeKiln-0.3.37-arm64-mac.zip
-    sha512: QNN2GhM93FEqPO+H2Kg+D5Nf8t8xlYhHB119DJB0WgWlw38HDEKdVbJ0kiCKDGPQJTBiR8NJJBPmnFDm1DiZkg==
-    size: 189031098
-  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.37/CodeKiln-0.3.37-arm64.dmg
-    sha512: L9tcYFBttvWsWMt9GRxK7NjDh5vbhbezQOYqNOhGCryhMzEBqygJ3Bx1Vxp6XmZH7Dis8BlLB4z9qr3lJsh/Tg==
-    size: 183291113
-path: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.37/CodeKiln-0.3.37-arm64-mac.zip
-sha512: QNN2GhM93FEqPO+H2Kg+D5Nf8t8xlYhHB119DJB0WgWlw38HDEKdVbJ0kiCKDGPQJTBiR8NJJBPmnFDm1DiZkg==
-releaseDate: 2026-12-15T01:30:57.218Z
-releaseName: CodeKiln 0.3.37 — 个人测试
+  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.38/CodeKiln-0.3.38-arm64-mac.zip
+    sha512: a7uiN4PgpR12cHNCwBXP0n4EuxmZnk9bpfzcKyD5VhBIdufFhllue37xbwfCUQdSBCRKDp0/hP8AqmxpmpSwMw==
+    size: 189035130
+  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.38/CodeKiln-0.3.38-arm64.dmg
+    sha512: u532D48ibXcn8I+0b/YnsnFpTxAq4hSdJ0zpWfMuMTMmfFytP4tJTCqAG+bW1EMWK5ny25IaU+IstT0XlZy8rQ==
+    size: 183300705
+path: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.38/CodeKiln-0.3.38-arm64-mac.zip
+sha512: a7uiN4PgpR12cHNCwBXP0n4EuxmZnk9bpfzcKyD5VhBIdufFhllue37xbwfCUQdSBCRKDp0/hP8AqmxpmpSwMw==
+releaseDate: 2026-12-15T04:54:11.916Z
+releaseName: CodeKiln 0.3.38 — 个人测试
 releaseNotes: >
-  # CodeKiln 0.3.37
+  # CodeKiln 0.3.38
 
 
-  - 升级 pi 至 1.10.0，并适配会话分叉与 OAuth 限制：分叉会话显式写入应用目录并可重新打开，禁用 pi 专用的 Google AI
-  Ultra OAuth 登录与刷新（保留模型目录）。
+  - 优化聊天 Markdown 阅读排版：标题层级与字重、提示块、表格、列表样式更统一；正文操作区改到正文下方排列，不再遮挡代码块和宽表。
 
-  - 适配 codemode 工具快照，移除打包缺失文档时的无效路径提示。
+  - 代码块支持折叠/展开，折叠时显示行数并保留高亮与换行状态；新增 Dockerfile、C# 等高亮语言，围栏支持 `title=` 文件名。
 
-  - 修复聊天时间线在分数缩放下的滚动跟随，底部不再来回抖动；任务栏改为单行横向滚动，状态环遵循减少动态效果设置。
+  - 任务列表使用独立缩进与只读复选框；Mermaid 图表预览与导出共用当前主题实际色值，并完善导出回退。
 
 
   ---
 
 
-  个人测试通道 0.3.37：仅供信任 EnsoCode Local Signing 证书的 Mac arm64
+  个人测试通道 0.3.38：仅供信任 EnsoCode Local Signing 证书的 Mac arm64
   使用。不是正式发布（latest），未公证。安装与重启由用户操作。
