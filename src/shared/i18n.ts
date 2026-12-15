@@ -1683,6 +1683,7 @@ export const zhTranslations: Record<string, string> = {
   'Chat headings': '聊天标题',
   'Chat tables': '聊天表格',
   Table: '表格',
+  '{{count}} lines': '{{count}} 行',
   'Code blocks': '代码块',
   'Inline code': '行内代码',
   'Text size': '文字大小',

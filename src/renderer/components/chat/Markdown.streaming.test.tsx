@@ -76,9 +76,11 @@ describe('Markdown 阅读与流式组件', () => {
     ['1:20:graph.mermaid', 'mermaid', 'graph.mermaid'],
     ['formula.math', 'math', 'formula.math'],
     ['ts filename="src/my file.ts"', 'ts', 'src/my file.ts'],
+    ['ts title="src/title file.ts"', 'ts', 'src/title file.ts'],
     ['src/main.cpp', 'cpp', 'src/main.cpp'],
     ['demo.plugin:graph', 'demo.plugin:graph', null],
     ['c++', 'c++', null],
+    ['c#', 'c#', null],
     ['8:8:', null, null],
   ])('围栏 %s 保留语言和文件名，不改变源码与节点身份', async (info, language, filename) => {
     await render(`\`\`\`${info}\nabc`, true);
@@ -110,7 +112,9 @@ describe('Markdown 阅读与流式组件', () => {
       (kind) => `> [!${kind}]\n> 说明`
     );
     await render(
-      [...alerts, '> 普通引用', '- [x] 已完成\n- [ ] 待处理', '3. 第三项'].join('\n\n'),
+      [...alerts, '> 普通引用', '- [x] 已完成\n- [ ] 待处理', '3. 第三项', '- 普通列表'].join(
+        '\n\n'
+      ),
       false
     );
     const icons = [...container.querySelectorAll('blockquote svg')];
@@ -119,11 +123,18 @@ describe('Markdown 阅读与流式组件', () => {
     expect(container.querySelector('blockquote:last-of-type')?.textContent?.trim()).toBe(
       '普通引用'
     );
-    expect(container.querySelectorAll('input[type=checkbox][disabled]')).toHaveLength(2);
-    expect([...container.querySelectorAll('input')].map((input) => input.checked)).toEqual([
-      true,
-      false,
-    ]);
+    const checkboxes = [
+      ...container.querySelectorAll<HTMLInputElement>('input[type=checkbox][disabled]'),
+    ];
+    expect(checkboxes).toHaveLength(2);
+    expect(
+      checkboxes.every((input) => input.hasAttribute('readonly') || input.hasAttribute('readOnly'))
+    ).toBe(true);
+    expect(checkboxes.map((input) => input.checked)).toEqual([true, false]);
+    const lists = [...container.querySelectorAll('ul')];
+    expect(lists[0]?.className).toContain('pl-1');
+    expect(lists[0]?.className).not.toContain('pl-5');
+    expect(lists[1]?.className).toContain('pl-5');
     expect(container.querySelector('ol')?.getAttribute('start')).toBe('3');
   });
 });

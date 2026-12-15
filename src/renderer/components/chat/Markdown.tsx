@@ -87,7 +87,8 @@ function parseFenceInfo(info?: string, meta?: unknown): { language?: string; fil
     return { language, filename: path };
   }
   const match =
-    typeof meta === 'string' && /(?:^|\s)filename=(?:"([^"]+)"|'([^']+)'|(\S+))/.exec(meta);
+    typeof meta === 'string' &&
+    /(?:^|\s)(?:filename|title)=(?:"([^"]+)"|'([^']+)'|(\S+))/.exec(meta);
   return {
     language: /^[\w+#-]+$/.test(info) ? info : undefined,
     filename: match ? (match[1] ?? match[2] ?? match[3]) : undefined,
@@ -678,6 +679,7 @@ export const markdownComponents: Components = {
         <input
           type="checkbox"
           disabled
+          readOnly
           checked={checked}
           className="size-full appearance-none rounded-[4px] border border-foreground/30 bg-muted/30 checked:border-brand checked:bg-brand"
         />
@@ -696,7 +698,17 @@ export const markdownComponents: Components = {
       <MediaUnder node={node} />
     </li>
   ),
-  ul: ({ children }) => <ul className={cn(listClass, 'list-disc')}>{children}</ul>,
+  ul: ({ children, className }) => (
+    <ul
+      className={cn(
+        listClass,
+        className?.includes('contains-task-list') ? 'list-none pl-1' : 'list-disc',
+        className
+      )}
+    >
+      {children}
+    </ul>
+  ),
   ol: ({ children, start }) => (
     <ol start={start} className={cn(listClass, 'list-decimal marker:tabular-nums')}>
       {children}

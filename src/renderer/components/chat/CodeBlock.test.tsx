@@ -5,7 +5,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CodeBlock } from './CodeBlock';
 import { codeToHtml } from './snippetHighlighter';
 
-vi.mock('@/i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }));
+vi.mock('@/i18n', () => ({
+  useI18n: () => ({
+    t: (key: string, params?: Record<string, string | number>) =>
+      params ? key.replace(/\{\{(\w+)\}\}/g, (_, name: string) => String(params[name] ?? '')) : key,
+  }),
+}));
 vi.mock('./snippetHighlighter', () => ({
   codeToHtml: vi.fn(async () => '<pre><code><span>highlighted</span></code></pre>'),
 }));
@@ -44,8 +49,10 @@ describe('代码块排版', () => {
     await act(async () => collapse!.click());
     expect(collapse?.getAttribute('aria-expanded')).toBe('false');
     expect(container.querySelector('[data-chat-code]')?.closest('[hidden]')).toBeTruthy();
+    expect(container.textContent).toContain('31 lines');
     await act(async () => collapse!.click());
     expect(container.querySelector('[data-chat-code]')?.closest('[hidden]')).toBeNull();
+    expect(container.textContent).not.toContain('31 lines');
     expect(container.querySelector('pre')).toBe(pre);
     expect(codeToHtml).toHaveBeenCalledTimes(1);
     await act(async () => root.render(<CodeBlock code={code.slice(code.indexOf('\n') + 1)} />));

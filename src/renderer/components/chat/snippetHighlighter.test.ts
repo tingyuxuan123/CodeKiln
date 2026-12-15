@@ -12,7 +12,9 @@ describe('聊天代码语言', () => {
     ['java', 'public class Foo {}'],
     ['swift', 'let x = 42'],
     ['kotlin', 'val answer = 42'],
+    ['docker', 'FROM node:22'],
     ['dockerfile', 'FROM node:22'],
+    ['c#', 'public class Foo {}'],
     ['xml', '<foo key="value" />'],
     ['graphql', 'query Test { user { id } }'],
   ])('%s 有实际双主题 token', async (lang, code) => {

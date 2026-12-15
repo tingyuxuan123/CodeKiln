@@ -63,7 +63,8 @@ export function CodeBlock({
   }, [code, language, streaming]);
 
   const displayLanguage = language?.trim() || guessLanguage(code);
-  const canCollapse = !embedded && !streaming && code.split('\n', 31).length > 30;
+  const lineCount = !embedded && !streaming ? code.split('\n').length : 0;
+  const canCollapse = lineCount > 30;
 
   const floatingCopy = embedded && !streaming && (
     <CopyButton
@@ -97,6 +98,11 @@ export function CodeBlock({
           </span>
         )}
         <span className="truncate">{displayLanguage}</span>
+        {canCollapse && collapsed && (
+          <span className="shrink-0 font-sans tabular-nums text-muted-foreground/80">
+            {t('{{count}} lines', { count: lineCount })}
+          </span>
+        )}
       </div>
       {!streaming && (
         <>
