@@ -1,0 +1,33 @@
+---
+description: "桌面 Skill 发现与逐项开关：扩展页技能清单如何区分登记、自动发现和待导入，项目禁用键如何隔离，斜杠补全何时按同名回退、何时以 worker 命令为准。"
+kind: architecture
+code:
+  paths:
+    - src/main/ipc/assets.ts
+    - src/main/services/assetScan/index.ts
+    - src/main/services/assetScan/skills.ts
+    - src/main/services/assetScan/skillPreferences.ts
+    - src/agent/skillSelection.ts
+    - src/agent/supervisor.ts
+    - src/renderer/components/extensions/ExtensionsPage.tsx
+    - src/renderer/components/extensions/useSkillCatalog.ts
+    - src/renderer/components/chat/skillCompletion.ts
+---
+
+# 技能发现与会话命令
+
+扩展页回答「哪些来源可以管理」，会话回答「这个名字会调用哪一份」。不能拿加载器去重后的命令当管理清单，也不能把所有打开的开关直接投影成命令。
+
+## 清单按来源管理
+
+- 清单合并已登记项、按各自开关发现的本地和项目工具目录技能、已启用插件及内置技能。同一 `SKILL.md` 经多个链接发现只留一项，登记项优先。同名不同文件要能独立开关，即使在同一根目录下也要列出被遮蔽的副本，否则关闭首选项后，未展示的技能可能接替它。
+- 外部应用的待导入项默认关闭，开启才按引用登记。候选去重只排除同一物理文件或与已登记项同名的技能；仅与全局自动发现项同名、文件不同的仍可导入。枚举候选只读技能，不得重跑全量导入扫描，否则会覆盖尚待确认的导入批次。
+- Main 用项目 ID 查权威目录；无项目、SSH 和临时会话只展示全局清单，不在本机扫描它们的工作目录。切换项目时不能让旧结果里的开关继续生效。
+- 来源变化才需要重扫清单，包括原生插件版本或状态变化。导入或移除后先等设置落盘再查，避免 Main 读到旧登记表；逐项启停直接反映本机设置，不必重扫。
+
+## 会话按名称选择
+
+- 自动发现项只在本机保存禁用键。全局键取文件真实路径的哈希；项目键由项目 ID 和相对位置的哈希组成，让同一项目的不同检出共享选择，又不误伤其他项目。Main 仅保留全局和本项目的键，去掉项目 ID 再交给加载器。
+- 默认预设关闭登记项时，同一文件也不能经自动发现重新加载。显式预设按 `skillIds` 选择登记项，不把未选中解释成禁止其他来源发现该文件。类型化子代理按自身绑定加载，不继承主会话的禁用键。
+- 启动前的默认预览与 worker 共用 `src/agent/skillSelection.ts`（`selectEnabledSkills`）。Pi 在过滤前已按名称选出优先项；若它被禁用，只从 Pi 冲突诊断列出的候选中按序重载，核对仍然同名且未禁用后才回退。仅删除优先项会让仍可用的同名技能消失。
+- 启动后，斜杠补全以 worker 实际返回的命令为准，空列表也有效。预览可补内置来源标记，不能因设置变化给已启动会话增删命令。
