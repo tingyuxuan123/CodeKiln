@@ -59,7 +59,7 @@ beforeEach(() => {
 });
 describe('独立生图会话投影', () => {
   it('粘贴回包只更新自己的会话，不重选用户已经移除的参考图', async () => {
-    const reference = { id: 'pasted', path: '.xiaoman/images/pasted.png', mimeType: 'image/png' };
+    const reference = { id: 'pasted', path: '.codekiln/images/pasted.png', mimeType: 'image/png' };
     api.importPastedReference.mockResolvedValueOnce({ ok: true, value: reference });
     api.read.mockResolvedValueOnce({
       ok: true,

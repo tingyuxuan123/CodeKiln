@@ -496,8 +496,8 @@ export const zhTranslations: Record<string, string> = {
   'By time': '按时间',
   'Generated images will appear here.': '生成的图片会显示在这里',
   'Service default': '服务默认尺寸',
-  'Saved in .xiaoman/images/ by conversation. Originals stay unchanged.':
-    '按会话归档在 .xiaoman/images/，原图不被覆盖',
+  'Saved in .codekiln/images/ by conversation. Originals stay unchanged.':
+    '按会话归档在 .codekiln/images/，原图不被覆盖',
   'This permanently deletes this image conversation, its generated images and imported references from this device.':
     '将从本机永久删除此图片会话、所有成图和导入的参考图。',
   'This cannot be undone. Export images you want to keep first.':
@@ -611,8 +611,8 @@ export const zhTranslations: Record<string, string> = {
   'Could not load the image': '图片没读下来',
   'Choose an API-key provider with OpenAI-compatible /images/generations and /images/edits endpoints. Include the version in its Base URL (for example /v1). Image model IDs can be entered even if absent from the chat model list. OAuth chat subscriptions are not image API keys.':
     '选择使用 API Key、提供 OpenAI 兼容生图或改图接口的服务。Base URL 需包含版本路径（如 /v1）。模型 ID 可以直接填，不必出现在聊天模型列表里。OAuth 聊天订阅不能当作图像 API Key。',
-  'Ask in chat to generate or edit an image. Prompts and reference images are sent to the selected service and each call may incur a charge. No automatic retries. Results are saved in .xiaoman/images inside the workspace; previous versions remain in chat. Local Code sessions only; not SSH or subagents. Tool changes apply after the current turn.':
-    '在聊天中直接提出生图或改图要求。提示词和参考图会发送给所选服务，调用可能计费，不会自动重试。结果保存在工作区的 .xiaoman/images，历史图片仍可在聊天中查看。仅支持本地 Code 会话，不适用于 SSH 或子代理。工具变更在当前回合结束后生效。',
+  'Ask in chat to generate or edit an image. Prompts and reference images are sent to the selected service and each call may incur a charge. No automatic retries. Results are saved in .codekiln/images inside the workspace; previous versions remain in chat. Local Code sessions only; not SSH or subagents. Tool changes apply after the current turn.':
+    '在聊天中直接提出生图或改图要求。提示词和参考图会发送给所选服务，调用可能计费，不会自动重试。结果保存在工作区的 .codekiln/images，历史图片仍可在聊天中查看。仅支持本地 Code 会话，不适用于 SSH 或子代理。工具变更在当前回合结束后生效。',
   'Auto-managed review timed out. Please decide.': '自动托管复核超时，请你确认。',
   'Auto-managed review failed. Please decide.': '自动托管复核失败，请你确认。',
   'Auto-managed review returned no valid decision. Please decide.':

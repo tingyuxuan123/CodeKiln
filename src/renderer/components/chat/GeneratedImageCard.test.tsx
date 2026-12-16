@@ -21,7 +21,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 const id = '12345678-1234-4123-8123-123456789abc';
-const path = `.xiaoman/images/${id}.png`;
+const path = `.codekiln/images/${id}.png`;
 const output = JSON.stringify({ ok: true, image: { id, path, mimeType: 'image/png' } });
 
 describe('生成图片的加载与揭示', () => {

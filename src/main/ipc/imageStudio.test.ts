@@ -129,7 +129,7 @@ describe('图片工作台 IPC', () => {
     const { handlers, service, deps } = fixture();
     const reference: GeneratedImage = {
       id: session.id,
-      path: `.xiaoman/images/${session.id}.png`,
+      path: `.codekiln/images/${session.id}.png`,
       mimeType: 'image/png',
     };
     service.importReference.mockResolvedValueOnce({ ok: true, value: reference });
@@ -146,7 +146,7 @@ describe('图片工作台 IPC', () => {
     const bytes = new Uint8Array([1, 2, 3]);
     const reference: GeneratedImage = {
       id: session.id,
-      path: `.xiaoman/images/${session.id}.png`,
+      path: `.codekiln/images/${session.id}.png`,
       mimeType: 'image/png',
     };
     expect(handlers.importPastedReference).toBeTypeOf('function');

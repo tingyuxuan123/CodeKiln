@@ -759,7 +759,7 @@ export function ImageStudio({
               )}
             </div>
             <p className="border-t border-line px-3 py-2 text-[calc(11rem/14)] leading-relaxed text-muted-foreground">
-              {t('Saved in .xiaoman/images/ by conversation. Originals stay unchanged.')}
+              {t('Saved in .codekiln/images/ by conversation. Originals stay unchanged.')}
             </p>
           </div>
         </motion.aside>

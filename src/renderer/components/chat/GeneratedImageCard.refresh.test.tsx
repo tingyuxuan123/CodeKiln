@@ -21,7 +21,7 @@ vi.mock('./ZoomableImage', () => ({
 }));
 
 const imageId = '12345678-1234-4123-8123-123456789abc';
-const imagePath = `.xiaoman/images/${imageId}.png`;
+const imagePath = `.codekiln/images/${imageId}.png`;
 const output = JSON.stringify({
   ok: true,
   image: { id: imageId, path: imagePath, mimeType: 'image/png' },
@@ -77,7 +77,7 @@ describe('生成图片卡片的成功态刷新（远程宿主）', () => {
       await Promise.resolve();
     });
 
-    // 卡片拿到的就是工作区相对路径（生成图固定落在 .xiaoman/images）
+    // 卡片拿到的就是工作区相对路径（生成图固定落在 .codekiln/images）
     expect(invalidateLocalImage).toHaveBeenCalledWith(imagePath);
     expect(readLocalImage).toHaveBeenCalledTimes(2);
     expect(container.querySelector('img')?.getAttribute('src')).toBe(px(9));

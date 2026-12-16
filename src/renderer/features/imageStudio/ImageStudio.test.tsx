@@ -123,7 +123,7 @@ const panel = (slot: string) => container.querySelector<HTMLElement>(`[data-slot
 describe('图片工作台交互', () => {
   it('在空白工作台粘贴图片，保留草稿并添加参考图，直到手动发送才生成', async () => {
     const bytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-    const reference = { id: 'pasted', path: '.xiaoman/images/pasted.png', mimeType: 'image/png' };
+    const reference = { id: 'pasted', path: '.codekiln/images/pasted.png', mimeType: 'image/png' };
     const session = {
       id: 'new-studio',
       title: '',
@@ -276,7 +276,11 @@ describe('图片工作台交互', () => {
     }
   );
   it('多图逐张生成时保留已出图，只给当前未完成的一张展示同款动画', async () => {
-    const image = { id: 'generated', path: '.xiaoman/images/generated.png', mimeType: 'image/png' };
+    const image = {
+      id: 'generated',
+      path: '.codekiln/images/generated.png',
+      mimeType: 'image/png',
+    };
     const turn: ImageStudioTurn = {
       id: 'turn',
       prompt: '三张猫咪',
@@ -426,7 +430,7 @@ describe('图片工作台交互', () => {
   it('多图批次只显示一条提示词，全部成图进入时间线和历史，并显示真实进度', async () => {
     const image = (id: string) => ({
       id,
-      path: `.xiaoman/images/${id}.png`,
+      path: `.codekiln/images/${id}.png`,
       mimeType: 'image/png',
     });
     await act(async () =>
@@ -537,7 +541,7 @@ describe('图片工作台不再复制 Code 的通用工作区行', () => {
         createdAt: 1,
         options: { ...DEFAULT_IMAGE_STUDIO_OPTIONS, model: 'actual-image-model' },
         status: 'completed' as const,
-        images: [{ id: 'image', path: '.xiaoman/images/image.png', mimeType: 'image/png' }],
+        images: [{ id: 'image', path: '.codekiln/images/image.png', mimeType: 'image/png' }],
       },
     ],
   };

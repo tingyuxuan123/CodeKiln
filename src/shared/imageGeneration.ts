@@ -2,7 +2,10 @@ export const IMAGE_TOOL_NAMES = ['generate_image', 'edit_image'] as const;
 export type ImageToolName = (typeof IMAGE_TOOL_NAMES)[number];
 export const IMAGE_PROMPT_MAX = 16_000;
 export const IMAGE_REQUEST_TIMEOUT_MS = 300_000;
-export const GENERATED_IMAGE_DIR = '.xiaoman/images';
+export const GENERATED_IMAGE_DIR = '.codekiln/images';
+/** 旧名「小满」时期的产物目录，只用于兼容读取已有历史图片。 */
+export const LEGACY_GENERATED_IMAGE_DIR = '.xiaoman/images';
+const GENERATED_IMAGE_DIRS = [GENERATED_IMAGE_DIR, LEGACY_GENERATED_IMAGE_DIR] as const;
 const extensions = {
   'image/png': 'png',
   'image/jpeg': 'jpg',
@@ -130,11 +133,16 @@ export function parseGeneratedImage(value: unknown): GeneratedImage | null {
   )
     return null;
   const { id, path, mimeType, parentId } = value;
+  const extension =
+    typeof mimeType === 'string' && Object.hasOwn(extensions, mimeType)
+      ? extensions[mimeType as keyof typeof extensions]
+      : null;
   if (
-    !isGeneratedImageId(id) ||
+    typeof path !== 'string' ||
     typeof mimeType !== 'string' ||
-    !Object.hasOwn(extensions, mimeType) ||
-    path !== `${GENERATED_IMAGE_DIR}/${id}.${extensions[mimeType as keyof typeof extensions]}` ||
+    !isGeneratedImageId(id) ||
+    extension === null ||
+    !GENERATED_IMAGE_DIRS.some((dir) => path === `${dir}/${id}.${extension}`) ||
     (parentId !== undefined && !isGeneratedImageId(parentId))
   )
     return null;

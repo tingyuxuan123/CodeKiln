@@ -31,12 +31,12 @@ class MediaAndDefaultsTest {
             content = listOf(
                 MessagePart(
                     "text",
-                    """{"ok":true,"image":{"id":"abc","path":".xiaoman/images/abc.png","mimeType":"image/png"}}""",
+                    """{"ok":true,"image":{"id":"abc","path":".codekiln/images/abc.png","mimeType":"image/png"}}""",
                 ),
             ),
         )
         val parsed = extractGeneratedImage(message)
-        assertEquals(".xiaoman/images/abc.png", parsed?.relPath)
+        assertEquals(".codekiln/images/abc.png", parsed?.relPath)
         assertEquals("image/png", parsed?.mimeType)
 
         val failed = message.copy(error = true)
@@ -52,13 +52,13 @@ class MediaAndDefaultsTest {
     fun extractsSafeRelativeMarkdownImagesAndRejectsUrlsOrTraversal() {
         val md = """
             生成好了：
-            ![banner](.xiaoman/images/banner.png)
+            ![banner](.codekiln/images/banner.png)
             ![remote](https://example.com/a.png)
             ![bad](../etc/passwd.png)
             ![doc](docs/diagram.webp "title")
         """.trimIndent()
         assertEquals(
-            listOf(".xiaoman/images/banner.png", "docs/diagram.webp"),
+            listOf(".codekiln/images/banner.png", "docs/diagram.webp"),
             extractMarkdownImageRels(md),
         )
         assertNull(normalizeImageRel("/abs/path.png"))

@@ -46,16 +46,24 @@ describe('生图参数', () => {
   });
 
   it('图片引用只接受 id 和 MIME 对应的固定项目内文件', () => {
-    const image = { id, path: `.xiaoman/images/${id}.png`, mimeType: 'image/png' };
+    const image = { id, path: `.codekiln/images/${id}.png`, mimeType: 'image/png' };
     expect(images.parseGeneratedImage(image)).toEqual(image);
+    // 旧名「小满」时期的产物目录继续兼容读取。
+    const legacy = { id, path: `.xiaoman/images/${id}.png`, mimeType: 'image/png' };
+    expect(images.parseGeneratedImage(legacy)).toEqual(legacy);
     expect(images.parseGeneratedImage({ ...image, path: '../outside.png' })).toBeNull();
+    expect(images.parseGeneratedImage({ ...image, path: `.other/images/${id}.png` })).toBeNull();
     expect(images.parseGeneratedImage({ ...image, mimeType: 'image/jpeg' })).toBeNull();
     expect(images.parseGeneratedImage({ ...image, bytes: '...' })).toBeNull();
   });
 
   it('只从成功工具输出解析图片，失败和伪造路径不生成预览', () => {
-    const image = { id, path: `.xiaoman/images/${id}.png`, mimeType: 'image/png' };
+    const image = { id, path: `.codekiln/images/${id}.png`, mimeType: 'image/png' };
     expect(images.generatedImageFromOutput(JSON.stringify({ ok: true, image }))).toEqual(image);
+    const legacy = { id, path: `.xiaoman/images/${id}.png`, mimeType: 'image/png' };
+    expect(images.generatedImageFromOutput(JSON.stringify({ ok: true, image: legacy }))).toEqual(
+      legacy
+    );
     expect(images.generatedImageFromOutput(JSON.stringify({ ok: false, image }))).toBeNull();
     expect(
       images.generatedImageFromOutput(

@@ -5,7 +5,7 @@ import { createImageGenerationTools, ImageGenerationInvoker } from './imageGener
 const identity = { sessionId: 'test', generation: 'g1' };
 const image = {
   id: '12345678-1234-4123-8123-123456789abc',
-  path: '.xiaoman/images/12345678-1234-4123-8123-123456789abc.png',
+  path: '.codekiln/images/12345678-1234-4123-8123-123456789abc.png',
   mimeType: 'image/png',
 };
 const execute = (tool: ToolDefinition, args: unknown) =>

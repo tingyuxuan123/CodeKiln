@@ -4,7 +4,7 @@ import { normalizeSessionImageRel } from './imageRel';
 describe('normalizeSessionImageRel', () => {
   it('接受工作区内的相对路径并去掉多余的 ./ 与空段', () => {
     expect(normalizeSessionImageRel('shot.png')).toBe('shot.png');
-    expect(normalizeSessionImageRel('./.xiaoman/images/a.png')).toBe('.xiaoman/images/a.png');
+    expect(normalizeSessionImageRel('./.codekiln/images/a.png')).toBe('.codekiln/images/a.png');
     expect(normalizeSessionImageRel('a//b.png')).toBe('a/b.png');
     expect(normalizeSessionImageRel('截图 1.png')).toBe('截图 1.png');
   });

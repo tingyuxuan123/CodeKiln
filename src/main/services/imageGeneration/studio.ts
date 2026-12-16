@@ -18,6 +18,7 @@ import path from 'node:path';
 import {
   GENERATED_IMAGE_DIR,
   type GeneratedImage,
+  LEGACY_GENERATED_IMAGE_DIR,
   parseGeneratedImage,
   validImageSize,
 } from '@shared/imageGeneration';
@@ -51,11 +52,12 @@ import { generateImage, type ImageProviderConfig } from './service';
  * 图片工作台会话（独立生图）的 Main 侧实现。
  *
  * 一个会话 = `userData/image-studio/<uuid>/` 下一个目录，产物仍由现有 `generateImage`
- * 落到 `<会话目录>/.xiaoman/images/<uuid>.<ext>`，不经过聊天 worker，也不改既有工具行为。
+ * 落到 `<会话目录>/.codekiln/images/<uuid>.<ext>`，不经过聊天 worker，也不改既有工具行为。
+ * 旧会话记录里的 `.xiaoman/images/<uuid>.<ext>` 仍可兼容读取。
  *
  * 边界：
  * - 只接受 UUID 形式的会话/图片 id；路径一律由 Main 用权威记录推导，绝不接受渲染层路径。
- * - 会话目录、`.xiaoman`、`images` 必须是真实目录（realpath 与自身相等），读写都不跟随
+ * - 会话目录、`.codekiln`、`images` 必须是真实目录（realpath 与自身相等），读写都不跟随
  *   符号链接写到目录之外。
  * - `session.json` 有大小上限、严格字段校验、同目录 tmp + rename 原子写；
  *   坏文件 fail closed，不覆盖。
@@ -845,7 +847,7 @@ function writeReferenceImage(dir: string, imageId: string, bytes: Buffer): strin
   return mimeType;
 }
 
-/** 会话内的 `.xiaoman/images`：逐段同步创建，每段都必须是真实目录。 */
+/** 会话内的 `.codekiln/images`：逐段同步创建，每段都必须是真实目录。 */
 function ensureOutputDir(dir: string): string {
   if (lstatSync(dir).isSymbolicLink() || realpathSync(dir) !== dir) {
     throw new Error('image studio dir is not a real directory');
@@ -868,7 +870,10 @@ function ensureOutputDir(dir: string): string {
 
 /** 只读取权威记录里登记过的图片；路径由记录 id + mime 推导，不信任外部路径。 */
 function readRecordedImage(dir: string, record: GeneratedImage): Buffer {
-  const outputDir = path.join(dir, ...OUTPUT_SEGMENTS);
+  const outputSegments = record.path.startsWith(`${LEGACY_GENERATED_IMAGE_DIR}/`)
+    ? LEGACY_GENERATED_IMAGE_DIR.split('/')
+    : OUTPUT_SEGMENTS;
+  const outputDir = path.join(dir, ...outputSegments);
   if (realpathSync(outputDir) !== outputDir) throw new Error('image output dir is a symlink');
   const canonical = realpathSync(path.join(dir, record.path));
   const relative = path.relative(outputDir, canonical);

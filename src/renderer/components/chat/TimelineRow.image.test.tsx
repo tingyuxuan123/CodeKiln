@@ -73,7 +73,7 @@ const generated = (
   imagePath: undefined,
 });
 const imageId = '12345678-1234-4123-8123-123456789abc';
-const imagePath = `.xiaoman/images/${imageId}.png`;
+const imagePath = `.codekiln/images/${imageId}.png`;
 const imageOutput = JSON.stringify({
   ok: true,
   image: { id: imageId, path: imagePath, mimeType: 'image/png' },

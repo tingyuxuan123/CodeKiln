@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { buildTimeline, canRenderNestedRow, foldTimeline, isCoreToolRow } from './timeline';
 
 const id = '12345678-1234-4123-8123-123456789abc';
-const image = { id, path: `.xiaoman/images/${id}.png`, mimeType: 'image/png' };
+const image = { id, path: `.codekiln/images/${id}.png`, mimeType: 'image/png' };
 const messages: ProjectedMessage[] = [
   { role: 'user', content: [{ type: 'text', text: 'draw a cat' }] },
   {

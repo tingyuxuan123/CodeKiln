@@ -98,14 +98,14 @@ function b64Response(bytes: Buffer): Response {
 
 async function outputFiles(cwd: string): Promise<string[]> {
   try {
-    return await readdir(path.join(cwd, '.xiaoman', 'images'));
+    return await readdir(path.join(cwd, '.codekiln', 'images'));
   } catch {
     return [];
   }
 }
 
 async function putSourceImage(cwd: string, name: string, bytes: Buffer): Promise<string> {
-  const dir = path.join(cwd, '.xiaoman', 'images');
+  const dir = path.join(cwd, '.codekiln', 'images');
   await mkdir(dir, { recursive: true });
   const file = path.join(dir, name);
   await writeFile(file, bytes);
@@ -189,7 +189,7 @@ describe('generateImage · 请求形态', () => {
     expect(JSON.parse(String(calls[0].init.body))).not.toHaveProperty('size');
     expect((calls[1].init.body as FormData).has('size')).toBe(false);
   });
-  it('文本生图走 JSON generations，并把图片落到 .xiaoman/images/<uuid>.png', async () => {
+  it('文本生图走 JSON generations，并把图片落到 .codekiln/images/<uuid>.png', async () => {
     const cwd = await makeDir();
     const { impl, calls } = fakeFetch(() => b64Response(PNG));
 
@@ -212,7 +212,7 @@ describe('generateImage · 请求形态', () => {
     if (!result.ok) return;
     expect(result.image.id).toMatch(UUID);
     expect(result.image.mimeType).toBe('image/png');
-    expect(result.image.path).toBe(`.xiaoman/images/${result.image.id}.png`);
+    expect(result.image.path).toBe(`.codekiln/images/${result.image.id}.png`);
     expect(result.image.parentId).toBeUndefined();
     expect(await outputFiles(cwd)).toEqual([`${result.image.id}.png`]);
     expect(await readFile(path.join(cwd, result.image.path))).toEqual(PNG);
@@ -281,7 +281,30 @@ describe('generateImage · 请求形态', () => {
     if (!result.ok) return;
     expect(result.image.parentId).toBe(id);
     expect(result.image.mimeType).toBe('image/jpeg');
-    expect(result.image.path).toBe(`.xiaoman/images/${result.image.id}.jpg`);
+    expect(result.image.path).toBe(`.codekiln/images/${result.image.id}.jpg`);
+  });
+
+  it('sourceImageId 兼容读取旧 .xiaoman/images 产物', async () => {
+    const cwd = await makeDir();
+    const id = randomUUID();
+    const legacyDir = path.join(cwd, '.xiaoman', 'images');
+    await mkdir(legacyDir, { recursive: true });
+    await writeFile(path.join(legacyDir, `${id}.png`), PNG);
+    const { impl, calls } = fakeFetch(() => b64Response(PNG));
+
+    const result = await generateImage(
+      { prompt: '加一顶帽子', sourceImageId: id },
+      cwd,
+      CONFIG,
+      undefined,
+      { fetch: impl }
+    );
+
+    expect(calls).toHaveLength(1);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.image.parentId).toBe(id);
+    expect(result.image.path).toBe(`.codekiln/images/${result.image.id}.png`);
   });
 
   it('本机 http 端点允许（用户自建服务），尾斜杠被归一化', async () => {
@@ -711,10 +734,10 @@ describe('generateImage · 路径安全', () => {
     expect(blocked.calls).toHaveLength(0);
   });
 
-  it('.xiaoman 是指向 cwd 外的符号链接时拒绝生成，外部目录不落文件', async () => {
+  it('.codekiln 是指向 cwd 外的符号链接时拒绝生成，外部目录不落文件', async () => {
     const cwd = await makeDir();
     const outside = await makeDir();
-    await symlink(outside, path.join(cwd, '.xiaoman'), 'dir');
+    await symlink(outside, path.join(cwd, '.codekiln'), 'dir');
     const { impl, calls } = fakeFetch(() => b64Response(PNG));
     const result = await generateImage({ prompt: 'x' }, cwd, CONFIG, undefined, { fetch: impl });
     expect(result.ok).toBe(false);
@@ -722,15 +745,33 @@ describe('generateImage · 路径安全', () => {
     expect(await readdir(outside)).toEqual([]);
   });
 
-  it('.xiaoman/images 是指向 cwd 外的符号链接时拒绝生成', async () => {
+  it('.codekiln/images 是指向 cwd 外的符号链接时拒绝生成', async () => {
     const cwd = await makeDir();
     const outside = await makeDir();
-    await mkdir(path.join(cwd, '.xiaoman'));
-    await symlink(outside, path.join(cwd, '.xiaoman', 'images'), 'dir');
+    await mkdir(path.join(cwd, '.codekiln'));
+    await symlink(outside, path.join(cwd, '.codekiln', 'images'), 'dir');
     const { impl } = fakeFetch(() => b64Response(PNG));
     const result = await generateImage({ prompt: 'x' }, cwd, CONFIG, undefined, { fetch: impl });
     expect(result.ok).toBe(false);
     expect(await readdir(outside)).toEqual([]);
+  });
+
+  it('旧 .xiaoman/images 是指向 cwd 外的符号链接时拒绝按 id 读取', async () => {
+    const cwd = await makeDir();
+    const outside = await makeDir();
+    const id = randomUUID();
+    await writeFile(path.join(outside, `${id}.png`), PNG);
+    await symlink(outside, path.join(cwd, '.xiaoman'), 'dir');
+    const { impl, calls } = fakeFetch(() => b64Response(PNG));
+    const result = await generateImage(
+      { prompt: '改图', sourceImageId: id },
+      cwd,
+      CONFIG,
+      undefined,
+      { fetch: impl }
+    );
+    expect(result.ok).toBe(false);
+    expect(calls).toHaveLength(0);
   });
 
   it('目标文件已存在时不覆盖（wx），保留原内容', async () => {
@@ -780,8 +821,8 @@ describe('generateImage · 取消', () => {
     const cwd = await makeDir();
     const outside = await makeDir();
     const { impl } = fakeFetch(async () => {
-      await rm(path.join(cwd, '.xiaoman', 'images'), { recursive: true });
-      await symlink(outside, path.join(cwd, '.xiaoman', 'images'), 'dir');
+      await rm(path.join(cwd, '.codekiln', 'images'), { recursive: true });
+      await symlink(outside, path.join(cwd, '.codekiln', 'images'), 'dir');
       return b64Response(PNG);
     });
     const result = await generateImage({ prompt: 'cat' }, cwd, CONFIG, undefined, { fetch: impl });

@@ -6,6 +6,7 @@ import {
   mkdtemp,
   readFile,
   realpath,
+  rename,
   rm,
   symlink,
   writeFile,
@@ -79,7 +80,7 @@ async function fixture(
   return { service, root, generate, provider: providerConfig, changed };
 }
 
-const imageFile = (id: string) => `.xiaoman/images/${id}.png`;
+const imageFile = (id: string) => `.codekiln/images/${id}.png`;
 
 /** 只返回结果，不落盘；测试 image() 时单独写文件。 */
 const defaultGenerate = async (): Promise<ImageGenerationResult> => {
@@ -93,7 +94,7 @@ async function withGeneratedPng(options: { thumbnail?: ImageStudioDeps['thumbnai
     ...(options.thumbnail ? { thumbnail: options.thumbnail } : {}),
     generate: async (_input, cwd) => {
       const id = randomUUID();
-      await mkdir(path.join(cwd, '.xiaoman/images'), { recursive: true });
+      await mkdir(path.join(cwd, '.codekiln/images'), { recursive: true });
       await writeFile(path.join(cwd, imageFile(id)), PNG);
       return { ok: true, image: { id, path: imageFile(id), mimeType: 'image/png' } };
     },
@@ -125,7 +126,7 @@ describe('ImageStudioService · 会话目录', () => {
         if (!snapshot.ok) throw new Error('list failed');
         expect(snapshot.value[0].imageCount).toBe(calls);
         const id = randomUUID();
-        await mkdir(path.join(cwd, '.xiaoman/images'), { recursive: true });
+        await mkdir(path.join(cwd, '.codekiln/images'), { recursive: true });
         await writeFile(path.join(cwd, imageFile(id)), PNG);
         calls++;
         return { ok: true, image: { id, path: imageFile(id), mimeType: 'image/png' } };
@@ -537,7 +538,7 @@ describe('ImageStudioService · 生成', () => {
     const { service, root, generate } = await fixture({
       generate: async (input, cwd) => {
         const id = randomUUID();
-        await mkdir(path.join(cwd, '.xiaoman/images'), { recursive: true });
+        await mkdir(path.join(cwd, '.codekiln/images'), { recursive: true });
         await writeFile(path.join(cwd, imageFile(id)), PNG);
         writes.push(JSON.stringify(input));
         return { ok: true, image: { id, path: imageFile(id), mimeType: 'image/png' } };
@@ -784,7 +785,7 @@ describe('ImageStudioService · 参考图与图片读取', () => {
     const missing = randomUUID();
     expect((await service.importPastedReference(missing, PNG)).ok).toBe(false);
     expect(existsSync(path.join(root, missing))).toBe(false);
-    expect(existsSync(path.join(root, sessionId, '.xiaoman'))).toBe(false);
+    expect(existsSync(path.join(root, sessionId, '.codekiln'))).toBe(false);
     expect(await service.read(sessionId)).toMatchObject({ ok: true, value: { references: [] } });
     expect(generate).not.toHaveBeenCalled();
   });
@@ -837,7 +838,7 @@ describe('ImageStudioService · 参考图与图片读取', () => {
     const { service, root } = await fixture({
       generate: async (_input, cwd) => {
         const id = randomUUID();
-        await mkdir(path.join(cwd, '.xiaoman/images'), { recursive: true });
+        await mkdir(path.join(cwd, '.codekiln/images'), { recursive: true });
         await writeFile(path.join(cwd, imageFile(id)), PNG);
         return { ok: true, image: { id, path: imageFile(id), mimeType: 'image/png' } };
       },
@@ -868,7 +869,7 @@ describe('ImageStudioService · 参考图与图片读取', () => {
       generate: async (_input, cwd) => {
         const id = randomUUID();
         images.push(id);
-        await mkdir(path.join(cwd, '.xiaoman/images'), { recursive: true });
+        await mkdir(path.join(cwd, '.codekiln/images'), { recursive: true });
         await writeFile(path.join(cwd, imageFile(id)), PNG);
         return { ok: true, image: { id, path: imageFile(id), mimeType: 'image/png' } };
       },
@@ -894,7 +895,7 @@ describe('ImageStudioService · 参考图与图片读取', () => {
     const { service, root } = await fixture({
       generate: async (_input, cwd) => {
         const id = randomUUID();
-        await mkdir(path.join(cwd, '.xiaoman/images'), { recursive: true });
+        await mkdir(path.join(cwd, '.codekiln/images'), { recursive: true });
         await writeFile(path.join(cwd, imageFile(id)), PNG);
         return { ok: true, image: { id, path: imageFile(id), mimeType: 'image/png' } };
       },
@@ -960,31 +961,44 @@ describe('ImageStudioService · 图片变体', () => {
 });
 
 describe('ImageStudioService · 符号链接边界', () => {
-  it('.xiaoman/images 被换成外部符号链接时拒绝读取', async () => {
+  it('旧会话记录里的 .xiaoman/images 产物仍可读取', async () => {
+    const { root, sessionId, imageId, sessionDir } = await withGeneratedPng();
+    await rename(path.join(sessionDir, '.codekiln'), path.join(sessionDir, '.xiaoman'));
+    const sessionFile = path.join(sessionDir, 'session.json');
+    const raw = await readFile(sessionFile, 'utf8');
+    await writeFile(sessionFile, raw.replaceAll('.codekiln/images', '.xiaoman/images'));
+
+    const restarted = new ImageStudioService({ root, provider: () => provider() });
+    const read = await restarted.read(sessionId);
+    expect(read.ok && read.value.imageCount).toBe(1);
+    expect((await restarted.image(sessionId, imageId)).ok).toBe(true);
+  });
+
+  it('.codekiln/images 被换成外部符号链接时拒绝读取', async () => {
     const { service, sessionId, imageId, sessionDir } = await withGeneratedPng();
     const outside = await makeRoot();
     await mkdir(path.join(outside, 'images'), { recursive: true });
     await writeFile(path.join(outside, 'images', path.basename(imageFile(imageId))), PNG);
-    await rm(path.join(sessionDir, '.xiaoman/images'), { recursive: true, force: true });
-    await symlink(path.join(outside, 'images'), path.join(sessionDir, '.xiaoman/images'));
+    await rm(path.join(sessionDir, '.codekiln/images'), { recursive: true, force: true });
+    await symlink(path.join(outside, 'images'), path.join(sessionDir, '.codekiln/images'));
     expect((await service.image(sessionId, imageId)).ok).toBe(false);
   });
 
-  it('.xiaoman 被换成外部符号链接时拒绝读取', async () => {
+  it('.codekiln 被换成外部符号链接时拒绝读取', async () => {
     const { service, sessionId, imageId, sessionDir } = await withGeneratedPng();
     const outside = await makeRoot();
     await mkdir(path.join(outside, 'images'), { recursive: true });
     await writeFile(path.join(outside, 'images', path.basename(imageFile(imageId))), PNG);
-    await rm(path.join(sessionDir, '.xiaoman'), { recursive: true, force: true });
-    await symlink(outside, path.join(sessionDir, '.xiaoman'));
+    await rm(path.join(sessionDir, '.codekiln'), { recursive: true, force: true });
+    await symlink(outside, path.join(sessionDir, '.codekiln'));
     expect((await service.image(sessionId, imageId)).ok).toBe(false);
   });
 
   it('会话内的受控符号链接（解析后仍在输出目录）允许', async () => {
     const { service, sessionId, imageId, sessionDir } = await withGeneratedPng();
     const target = path.join(sessionDir, imageFile(imageId));
-    const moved = path.join(sessionDir, '.xiaoman/images', 'moved.png');
-    await mkdir(path.join(sessionDir, '.xiaoman/images'), { recursive: true });
+    const moved = path.join(sessionDir, '.codekiln/images', 'moved.png');
+    await mkdir(path.join(sessionDir, '.codekiln/images'), { recursive: true });
     await rm(target);
     await writeFile(moved, PNG);
     await symlink(moved, target);

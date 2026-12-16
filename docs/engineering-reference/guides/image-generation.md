@@ -16,8 +16,9 @@
 4. 也可要求编辑工作区内的图片：`sourceImagePath` 接受工作区内相对/绝对路径。
    工作区外上传附件需要先由用户允许复制到项目，再把路径交给改图工具。
 
-结果写到当前会话的权威工作目录（含 worktree）的 `.xiaoman/images/<UUID>.<ext>`，
+结果写到当前会话的权威工作目录（含 worktree）的 `.codekiln/images/<UUID>.<ext>`，
 不会覆盖旧图。历史预览从 JSONL 工具结果里的小引用重新构建，不依赖内存或大段 base64。
+旧会话记录里的 `.xiaoman/images/...` 仍按原路径兼容读取，不迁移旧文件。
 删除/移动文件后预览会提示不可用，不重新收费生成。
 
 ## 独立图片工作台
@@ -45,7 +46,7 @@ Code、图片工作台与设计画廊由左侧图标轨切换，点击 Code 回�
 旧单图记录仍可读取，缺少数量时按 1 张处理；批次历史计数、预览和改图均按实际成图计算。
 
 - 工作目录由 Main 创建为 `userData/image-studio/<session UUID>/`；`session.json` 保存会话，
-  成图仍在其 `.xiaoman/images/` 中。会话正文不写入全局设置或 localStorage。
+  成图仍在其 `.codekiln/images/` 中（旧 `.xiaoman/images/` 记录兼容读取）。会话正文不写入全局设置或 localStorage。
 - `imageStudio` typed IPC 仅主界面 top frame 可用。路径只来自 Main 原生选图框；
   粘贴入口只提交目标会话 ID 和该次粘贴事件里的图片字节，不读取系统剪贴板或接收磁盘路径。
   两个入口共用 Main 的大小、图片魔数和会话目录检查，保存为本会话 UUID，不能跨会话引用。

@@ -19,6 +19,7 @@ import {
   type ImageGenerationInput,
   type ImageGenerationResult,
   isGeneratedImageId,
+  LEGACY_GENERATED_IMAGE_DIR,
 } from '@shared/imageGeneration';
 import {
   type ImageProviderSettings,
@@ -46,9 +47,10 @@ import {
  *   （由 `fetch` 默认行为 + `redirect: 'error'` 保证）。URL 结果一律走现有公网图片代理
  *   （`fetchRemoteImageDataUrl`），复用它的 SSRF/重定向/DNS rebinding 防护，也不向 CDN 带 key。
  * - 不自动重试（上游按次收费）；429 / 5xx / 超时 / 网络错误只把 `retryable` 报给调用方。
- * - 产物固定落 `cwd/.xiaoman/images/<uuid>.<png|jpg|webp|gif>`，返回 cwd 相对路径。
+ * - 产物固定落 `cwd/.codekiln/images/<uuid>.<png|jpg|webp|gif>`，返回 cwd 相对路径。
  * - 参考图只允许 cwd 内的普通文件（含解析后仍在 cwd 内的符号链接）；
- *   `.xiaoman` / `images` 本身不允许是符号链接，避免写出工作区。
+ *   `.codekiln` / `images` 本身不允许是符号链接，避免写出工作区。
+ *   旧 `.xiaoman/images` 产物仍按 id 兼容读取，但不再写入。
  */
 
 export interface ImageProviderConfig {
@@ -78,6 +80,7 @@ const MAX_UPSTREAM_ERROR_BYTES = 64 * 1024;
 const ERROR_MAX_LENGTH = 300;
 const MAX_SOURCE_PATH_LENGTH = 4096;
 const OUTPUT_SEGMENTS = GENERATED_IMAGE_DIR.split('/');
+const LEGACY_OUTPUT_SEGMENTS = LEGACY_GENERATED_IMAGE_DIR.split('/');
 const ALLOWED_MIME_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
 const EXTENSIONS: Record<string, string> = {
   'image/png': 'png',
@@ -318,7 +321,7 @@ async function resolveWorkspace(cwd: string): Promise<Workspace> {
     );
     if (!created) throw new GenerationError('Cannot create the image output directory');
     const canonical = await realpath(outputDir).catch(() => null);
-    // 拒绝符号链接（含指向工作区外的 .xiaoman / images），避免产物写到工作区之外。
+    // 拒绝符号链接（含指向工作区外的 .codekiln / images），避免产物写到工作区之外。
     if (canonical !== outputDir) {
       throw new GenerationError('The image output directory must not be a symlink');
     }
@@ -352,15 +355,25 @@ async function resolveGeneratedSource(
   sourceImageId: string
 ): Promise<string> {
   const id = sourceImageId.toLowerCase();
-  for (const extension of ALLOWED_EXTENSIONS) {
-    const candidate = path.join(workspace.outputDir, `${id}.${extension}`);
-    const info = await stat(candidate).catch(() => null);
-    if (!info?.isFile()) continue;
-    const canonical = await realpath(candidate).catch(() => null);
-    if (!canonical || !isInsideOrEqual(workspace.root, canonical)) {
-      throw new GenerationError('The source image must stay inside the workspace');
+  const legacyDir = path.join(workspace.root, ...LEGACY_OUTPUT_SEGMENTS);
+  for (const dir of [workspace.outputDir, legacyDir]) {
+    if (dir !== workspace.outputDir) {
+      const canonicalDir = await realpath(dir).catch(() => null);
+      if (!canonicalDir) continue;
+      if (canonicalDir !== dir) {
+        throw new GenerationError('The image output directory must not be a symlink');
+      }
     }
-    return canonical;
+    for (const extension of ALLOWED_EXTENSIONS) {
+      const candidate = path.join(dir, `${id}.${extension}`);
+      const info = await stat(candidate).catch(() => null);
+      if (!info?.isFile()) continue;
+      const canonical = await realpath(candidate).catch(() => null);
+      if (!canonical || !isInsideOrEqual(workspace.root, canonical)) {
+        throw new GenerationError('The source image must stay inside the workspace');
+      }
+      return canonical;
+    }
   }
   throw new GenerationError('The source image was not found in the image output directory');
 }

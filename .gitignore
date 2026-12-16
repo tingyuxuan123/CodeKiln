@@ -39,7 +39,9 @@ docs/plans/
 # 误配 store-dir 时落在仓库里的 pnpm 缓存
 .pnpm-store/
 
-# 出图产物目录（工作区 .xiaoman/images/<uuid>），属运行期数据不入库
+# 出图产物目录（工作区 .codekiln/images/<uuid>），属运行期数据不入库
+.codekiln/
+# 旧名遗留的出图目录，保留忽略以兼容旧工作区
 .xiaoman/
 
 # agent 与调查的 scratch 产物（约定：temp/<工作标识>/），不进版本库也不进门禁
