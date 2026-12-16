@@ -1,26 +1,27 @@
-version: 0.3.39
+version: 0.3.40
 files:
-  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.39/CodeKiln-0.3.39-arm64-mac.zip
-    sha512: PMtZXj9+4gA3IWSexk+cM/LE7ijKCpeGg5llRjh5Phe+Cqr1GTTkvPlcQn+ttb9E35RAJ3eESkxJ24KTk3nnzg==
-    size: 189036663
-  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.39/CodeKiln-0.3.39-arm64.dmg
-    sha512: vNaJ7uP/uyw2VCUan7VhWwQbA93AE7GiWGYJngtm9PPUcJKWBzHPAeLqYjDe3nBZAcW80f0l9BPLMmkaZ+q3lQ==
-    size: 183304741
-path: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.39/CodeKiln-0.3.39-arm64-mac.zip
-sha512: PMtZXj9+4gA3IWSexk+cM/LE7ijKCpeGg5llRjh5Phe+Cqr1GTTkvPlcQn+ttb9E35RAJ3eESkxJ24KTk3nnzg==
-releaseDate: 2026-12-15T07:49:11.834Z
-releaseName: CodeKiln 0.3.39 — 个人测试
+  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.40/CodeKiln-0.3.40-arm64-mac.zip
+    sha512: CysWcXPKefzXCzr1pdC/toOgnTcQDdz073th8MiNMRjqJeczMKYiHgE4hNvQFnx0JNC6vgj0pnXU/WugDGiz/Q==
+    size: 189038764
+  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.40/CodeKiln-0.3.40-arm64.dmg
+    sha512: pWhdUJim9kPpxYR44f32QJIAJlReF1xiGgzS2MwjpbrH0OS38AGmOaUhYpOp5Q9qfDb4/hx0fMj7UvoFYQUkCw==
+    size: 183298169
+path: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.40/CodeKiln-0.3.40-arm64-mac.zip
+sha512: CysWcXPKefzXCzr1pdC/toOgnTcQDdz073th8MiNMRjqJeczMKYiHgE4hNvQFnx0JNC6vgj0pnXU/WugDGiz/Q==
+releaseDate: 2026-12-16T07:35:20.675Z
+releaseName: CodeKiln 0.3.40 — 个人测试
 releaseNotes: >
-  # CodeKiln 0.3.39
+  # CodeKiln 0.3.40
 
 
-  - 统一预设服务商管理：预设发现区仅展示未配置的服务商，模型刷新与端口修改移至已配置列表；提取预设服务商操作逻辑，优化 OAuth 账户用量与重置时间布局。
+  - 扩展页支持按全局与当前项目来源列出发现的技能，并逐项开关启停；关闭的目录不再扫描，同名技能只加载优先级最高的一份，本机应用技能可在开启时导入。
 
-  - 修复设计子会话根目录解析：子会话统一使用根会话的项目目录，并补充相关回归测试。
+  - 生图产物目录迁移到 `.codekiln/images`；旧 `.xiaoman/images` 的历史图片、图片工作台记录和按图片 id
+  改图继续兼容读取。
 
 
   ---
 
 
-  个人测试通道 0.3.39：仅供信任 EnsoCode Local Signing 证书的 Mac arm64
+  个人测试通道 0.3.40：仅供信任 EnsoCode Local Signing 证书的 Mac arm64
   使用。不是正式发布（latest），未公证。安装与重启由用户操作。
