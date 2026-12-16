@@ -1,9 +1,50 @@
+import { createHash } from 'node:crypto';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import type { ModelRuntime } from '@earendil-works/pi-coding-agent';
 import { ANTIGRAVITY_PROVIDER_ID } from '@shared/providers/antigravity';
 import { DEVIN_PROVIDER_ID } from '@shared/providers/devin';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { CURSOR_PROVIDER_ID, loadCursorProvider } from './cursor/loadProvider';
-import { initializeWorkerRuntime } from './supervisor';
+import { createSessionResourceLoader, initializeWorkerRuntime } from './supervisor';
+
+it('真实会话加载器按项目相对文件关闭技能，保留同名全局来源，重载仍不泄漏', async () => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'skill-loader-'));
+  try {
+    vi.stubEnv('HOME', path.join(tmp, 'home'));
+    const cwd = path.join(tmp, 'another-worktree');
+    const agentDir = path.join(tmp, 'pi-agent');
+    for (const [root, desc] of [
+      [path.join(cwd, '.agents'), 'local'],
+      [agentDir, 'global'],
+    ]) {
+      const dir = path.join(root, 'skills/review');
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(path.join(dir, 'SKILL.md'), `---\nname: review\ndescription: ${desc}\n---\n`);
+    }
+    expect(createSessionResourceLoader).toBeTypeOf('function');
+    const loader = await createSessionResourceLoader({
+      cwd,
+      agentDir,
+      noSkills: false,
+      noExtensions: true,
+      skillPaths: [],
+      branchContext: { name: 'branch', factory: () => {} },
+      silentTurnRecovery: { name: 'recovery', factory: () => {} },
+      disabledSkillKeys: [
+        `project:${createHash('sha256').update('.agents/skills/review/SKILL.md').digest('hex')}`,
+      ],
+    });
+    await loader.reload();
+    expect(loader.getSkills().skills.map((s) => s.description)).toEqual(['global']);
+    await loader.reload();
+    expect(loader.getSkills().skills.map((s) => s.description)).toEqual(['global']);
+  } finally {
+    vi.unstubAllEnvs();
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
 
 vi.mock('./cursor/loadProvider', () => ({
   CURSOR_PROVIDER_ID: 'cursor',

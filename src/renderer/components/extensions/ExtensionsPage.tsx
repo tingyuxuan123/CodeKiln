@@ -1,5 +1,6 @@
 import type { ExtensionPluginSummary } from '@shared/extensionPlugins/types';
 import type { InstalledPluginInfo, McpServerEntry, PluginEntry, SkillEntry } from '@shared/types';
+import type { SkillCatalogItem } from '@shared/types/assets';
 import {
   ArrowLeft,
   ChevronDown,
@@ -80,6 +81,7 @@ import {
 } from './extensionCatalog';
 import { PluginAuthoringDialog } from './PluginAuthoringDialog';
 import { ExtensionMarketActions, PublicExtensionCatalog } from './PublicExtensionCatalog';
+import { useSkillCatalog } from './useSkillCatalog';
 
 const presentation = {
   skill: { label: 'Skills', icon: FileCode2 },
@@ -87,18 +89,26 @@ const presentation = {
   plugin: { label: 'Plugins', icon: Puzzle },
 } as const;
 
+type Skill = SkillEntry | SkillCatalogItem;
+const isProjectSkill = (skill: Skill) => 'scope' in skill && skill.scope === 'project';
+const isImportableSkill = (skill: Skill) => 'importPath' in skill && !!skill.importPath;
+const skillLocation = (skill: Skill) => ('location' in skill ? skill.location : skill.path);
+
 type Entry = ExtensionCatalogEntry &
   (
-    | { kind: 'skill'; skill: SkillEntry }
+    | { kind: 'skill'; skill: Skill; enabled: boolean }
     | { kind: 'mcp'; server: McpServerEntry }
     | { kind: 'plugin'; plugin: ExtensionPluginSummary }
     | { kind: 'plugin'; claudePlugin: PluginEntry }
     // 已装在 Claude Code、但还没在 CodeKiln 登记的插件：只能在扩展页里首次启用。
     | { kind: 'plugin'; claudeInstalled: InstalledPluginInfo }
   );
+type SkillRow = Extract<Entry, { kind: 'skill' }>;
 
-const entryKey = (entry: Entry) =>
-  `${entry.kind}:${'claudePlugin' in entry || 'claudeInstalled' in entry ? 'claude:' : ''}${entry.id}`;
+const entryKey = (entry: Entry) => {
+  if (entry.kind === 'skill' && 'scope' in entry.skill) return `skill:catalog:${entry.id}`;
+  return `${entry.kind}:${'claudePlugin' in entry || 'claudeInstalled' in entry ? 'claude:' : ''}${entry.id}`;
+};
 
 const NEW_SESSION_NOTE =
   'Changes apply to new conversations. The current conversation keeps what it already loaded.';
@@ -138,15 +148,27 @@ function EntryIcon({ entry, className }: { entry: Entry; className: string }) {
   return <Icon aria-hidden className={className} />;
 }
 
-function ExtensionItem({ entry, onOpen }: { entry: Entry; onOpen: () => void }) {
+function ExtensionItem({
+  entry,
+  onOpen,
+  onSkillChange,
+}: {
+  entry: Entry;
+  onOpen: () => void;
+  onSkillChange: (entry: SkillRow, enabled: boolean) => void;
+}) {
   const { t } = useI18n();
-  return (
+  const importable = entry.kind === 'skill' && isImportableSkill(entry.skill);
+  const details = (
     <button
       type="button"
       data-slot="extension-item"
       data-kind={entry.kind}
       onClick={onOpen}
-      className="group flex min-w-0 items-center gap-3 rounded-xl px-2 py-2.5 text-left transition-colors hover:bg-accent/65 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none"
+      className={cn(
+        'group flex min-w-0 items-center gap-3 rounded-xl px-2 py-2.5 text-left transition-colors hover:bg-accent/65 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none',
+        entry.kind === 'skill' && 'flex-1'
+      )}
     >
       <span className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-muted text-foreground/80">
         <EntryIcon entry={entry} className="size-5" />
@@ -165,13 +187,31 @@ function ExtensionItem({ entry, onOpen }: { entry: Entry; onOpen: () => void }) 
           {entry.description || t(presentation[entry.kind].label)}
         </span>
         <span className="mt-1 flex min-w-0 items-center gap-2 text-muted-foreground text-xs">
-          <span className="shrink-0 truncate" title={t(entry.source)}>
+          <span
+            className={cn('truncate', entry.kind !== 'skill' && 'shrink-0')}
+            title={entry.kind === 'skill' ? skillLocation(entry.skill) : t(entry.source)}
+          >
             {entry.version || t(entry.source)}
           </span>
-          <EntryStatus status={entry.status} />
+          {entry.kind !== 'skill' && <EntryStatus status={entry.status} />}
+          {importable && <span className="shrink-0">{t('Import on enable')}</span>}
         </span>
       </span>
     </button>
+  );
+  if (entry.kind !== 'skill') return details;
+  return (
+    <div className="flex min-w-0 items-center gap-2 pr-2">
+      {details}
+      <Switch
+        aria-label={[entry.name, entry.source, importable && t('Import on enable')]
+          .filter(Boolean)
+          .join(' · ')}
+        aria-description={skillLocation(entry.skill)}
+        checked={entry.enabled}
+        onCheckedChange={(enabled) => onSkillChange(entry, enabled)}
+      />
+    </div>
   );
 }
 
@@ -188,16 +228,21 @@ export interface ExtensionPageRequest {
 export function ExtensionsPage({
   onBack,
   request,
+  projectId = null,
 }: {
   onBack: () => void;
   request?: ExtensionPageRequest;
+  projectId?: string | null;
 }) {
   const { t } = useI18n();
   const native = useNativePluginManager();
   const skills = useSettingsStore((state) => state.skills);
   const mcpServers = useSettingsStore((state) => state.mcpServers);
   const claudePlugins = useSettingsStore((state) => state.plugins);
+  const addSkills = useSettingsStore((state) => state.addSkills);
   const updateSkill = useSettingsStore((state) => state.updateSkill);
+  const disabledSkillKeys = useSettingsStore((state) => state.disabledSkillKeys);
+  const setDiscoveredSkillEnabled = useSettingsStore((state) => state.setDiscoveredSkillEnabled);
   const updateMcp = useSettingsStore((state) => state.updateMcpServer);
   const setClaudePlugin = useSettingsStore((state) => state.setPluginEnabled);
   const removeSkill = useSettingsStore((state) => state.removeSkill);
@@ -234,6 +279,15 @@ export function ExtensionsPage({
   const setLoadLocalSkills = useSettingsStore((state) => state.setLoadLocalSkills);
   const loadHarnessAssets = useSettingsStore((state) => state.loadHarnessAssets);
   const setLoadHarnessAssets = useSettingsStore((state) => state.setLoadHarnessAssets);
+  const designEnabled = useSettingsStore((state) => state.designEnabled);
+  const discovered = useSkillCatalog(!marketOpen, projectId, {
+    skills,
+    plugins: claudePlugins,
+    nativePlugins: native.plugins,
+    loadLocalSkills,
+    loadHarnessAssets,
+    designEnabled,
+  });
   const addPlugins = useSettingsStore((state) => state.addPlugins);
   const removePlugin = useSettingsStore((state) => state.removePlugin);
   const [discoveryOpen, setDiscoveryOpen] = useState(false);
@@ -257,8 +311,34 @@ export function ExtensionsPage({
   const dropDepth = useRef(0);
   const canDrop = native.canManage && !native.busy;
 
-  const changeSkillEnabled = (id: string, enabled: boolean) => {
-    updateSkill(id, { enabled });
+  const changeSkillEnabled = (entry: SkillRow, enabled: boolean) => {
+    const { skill } = entry;
+    if ('enabled' in skill) {
+      updateSkill(skill.id, { enabled });
+    } else if (skill.importPath) {
+      if (!enabled) return;
+      const id = crypto.randomUUID();
+      const added = addSkills([
+        {
+          id,
+          name: skill.name,
+          description: skill.description,
+          path: skill.importPath,
+          source: skill.source,
+          enabled: true,
+        },
+      ]);
+      if (!added) {
+        addToast({
+          type: 'error',
+          title: t('A skill with this name or path is already registered.'),
+        });
+        return;
+      }
+      if (selection === entryKey(entry)) setSelection(`skill:${id}`);
+    } else {
+      setDiscoveredSkillEnabled(skill.id, enabled);
+    }
     setSyncNotice(true);
   };
   const changeMcpEnabled = (id: string, enabled: boolean) => {
@@ -362,18 +442,31 @@ export function ExtensionsPage({
     native.stage,
   ]);
 
-  const catalog: Entry[] = [
-    ...skills.map(
-      (skill): Entry => ({
+  const skillEntries = [...skills, ...discovered.skills]
+    .sort((a, b) => Number(isProjectSkill(b)) - Number(isProjectSkill(a)))
+    .map((skill): SkillRow => {
+      const enabled =
+        'enabled' in skill
+          ? skill.enabled
+          : !skill.importPath && !disabledSkillKeys.includes(skill.id);
+      const scope = t(isProjectSkill(skill) ? 'Current project' : 'Global');
+      return {
         kind: 'skill',
         id: skill.id,
         name: skill.name,
         description: skill.description,
-        source: skill.source,
-        status: skill.enabled ? 'Enabled' : 'Disabled',
+        source: `${scope} · ${t(skill.source)}`,
+        status: enabled ? 'Enabled' : 'Disabled',
+        enabled,
         skill,
-      })
-    ),
+      };
+    });
+  const enabledNames = skillEntries
+    .filter((entry) => entry.enabled)
+    .map((entry) => entry.name.trim().toLowerCase());
+  const duplicateSkills = new Set(enabledNames).size < enabledNames.length;
+  const catalog: Entry[] = [
+    ...skillEntries,
     ...mcpServers.map(
       (server): Entry => ({
         kind: 'mcp',
@@ -439,10 +532,16 @@ export function ExtensionsPage({
     query
   );
   const selected = catalog.find((entry) => entryKey(entry) === selection);
+  const skillToggleLabel = t(
+    selected?.kind === 'skill' && isImportableSkill(selected.skill) ? 'Import on enable' : 'Enabled'
+  );
   const installDisabled = !native.canManage || Boolean(native.busy);
   const showingPlugins = filter === 'all' || filter === 'plugin';
+  const showingSkills = filter === 'all' || filter === 'skill';
   const emptyState =
-    visible.length || (showingPlugins && (native.loading || native.registryError))
+    visible.length ||
+    (showingPlugins && (native.loading || native.registryError)) ||
+    (showingSkills && (discovered.loading || discovered.failed))
       ? null
       : resolveExtensionEmptyState({
           total: catalog.length,
@@ -743,6 +842,23 @@ export function ExtensionsPage({
               {showingPlugins && native.registryError && (
                 <PluginRegistryAlert error={native.registryError} />
               )}
+              {showingSkills && discovered.loading && (
+                <div
+                  role="status"
+                  className="flex items-center gap-2 text-muted-foreground text-sm"
+                >
+                  <Spinner />
+                  {t('Loading skills…')}
+                </div>
+              )}
+              {showingSkills && discovered.failed && (
+                <div role="alert" className="flex items-center gap-2 text-sm">
+                  <span className="text-destructive">{t('Could not load discovered skills.')}</span>
+                  <Button size="sm" variant="outline" onClick={discovered.retry}>
+                    {t('Retry')}
+                  </Button>
+                </div>
+              )}
               {showingPlugins && native.loading && (
                 <div
                   role="status"
@@ -764,11 +880,23 @@ export function ExtensionsPage({
                             {entries.length}
                           </span>
                         </div>
+                        {kind === 'skill' && (
+                          <p className="mt-2 text-muted-foreground text-xs leading-relaxed">
+                            {t(
+                              'Switches apply to the default preset. Folders disabled in Skill discovery are not scanned.'
+                            )}{' '}
+                            {duplicateSkills &&
+                              t(
+                                'When enabled skills share a name, only the highest-priority skill loads.'
+                              )}
+                          </p>
+                        )}
                         <div className="-mx-2 mt-2 grid gap-x-5 gap-y-1 @min-[570px]:grid-cols-2">
                           {entries.map((entry) => (
                             <ExtensionItem
                               key={entryKey(entry)}
                               entry={entry}
+                              onSkillChange={changeSkillEnabled}
                               onOpen={() => {
                                 if ('plugin' in entry) openShowcase('installed', entry.plugin.id);
                                 else setSelection(entryKey(entry));
@@ -966,11 +1094,11 @@ export function ExtensionsPage({
               {selected.kind === 'skill' && (
                 <>
                   <div className="flex items-center justify-between gap-3 text-sm">
-                    <span>{t('Enabled')}</span>
+                    <span>{skillToggleLabel}</span>
                     <Switch
-                      aria-label={t('Enabled')}
-                      checked={selected.skill.enabled}
-                      onCheckedChange={(enabled) => changeSkillEnabled(selected.id, enabled)}
+                      aria-label={skillToggleLabel}
+                      checked={selected.enabled}
+                      onCheckedChange={(enabled) => changeSkillEnabled(selected, enabled)}
                     />
                   </div>
                   <p className="text-muted-foreground text-xs">{t(NEW_SESSION_NOTE)}</p>
@@ -997,7 +1125,9 @@ export function ExtensionsPage({
                       {t('Start a new conversation to use newly enabled skills.')}
                     </p>
                   </div>
-                  <p className="break-all text-muted-foreground text-xs">{selected.skill.path}</p>
+                  <p className="break-all text-muted-foreground text-xs">
+                    {skillLocation(selected.skill)}
+                  </p>
                 </>
               )}
               {selectedMcp && (
@@ -1218,7 +1348,8 @@ export function ExtensionsPage({
                   />
                 </>
               )}
-              {(selected.kind === 'skill' || selected.kind === 'mcp') && (
+              {((selected.kind === 'skill' && 'enabled' in selected.skill) ||
+                selected.kind === 'mcp') && (
                 <Button
                   size="sm"
                   variant="outline"

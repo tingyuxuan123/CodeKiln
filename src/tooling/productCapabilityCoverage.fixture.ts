@@ -39,6 +39,9 @@ export const SETTINGS_DATA_COVERAGE = {
   favoriteTerminalThemes: surfaces('appearance.favorite-terminal-themes'),
   statusLineSegments: excluded('Legacy sync data; desktop usage indicators are fixed.'),
   loadLocalSkills: surfaces('general.load-local-skills'),
+  disabledSkillKeys: excluded(
+    'Desktop discovery overrides are scoped to local files and projects.'
+  ),
   loadHarnessAssets: surfaces('general.load-harness-assets'),
   windowsLocalShell: surfaces('general.windows-local-shell'),
   exploreFoldEnabled: excluded(
@@ -284,6 +287,7 @@ export const SETTINGS_ACTION_COVERAGE = {
   addSkills: surfaces('skills.import-local'),
   updateSkill: surfaces('skills.toggle'),
   setSkillsEnabled: surfaces('skills.toggle'),
+  setDiscoveredSkillEnabled: excluded('Desktop-only controls for discovered skill files.'),
   removeSkill: surfaces('skills.remove'),
   addPlugins: excluded('Desktop-only Claude Code plugin import; plugin code runs on this device.'),
   setPluginEnabled: excluded(
@@ -494,6 +498,7 @@ export const IPC_PRODUCT_COVERAGE = {
   ),
   ASSETS_COLLECT_IMPORT: excluded('Second phase of the reviewed asset import flow.'),
   ASSETS_LIST_PROJECT_SKILLS: surfaces('skills.list'),
+  ASSETS_LIST_SKILL_CATALOG: excluded('Desktop review of discovered and importable skill sources.'),
   ASSETS_SKILL_OCCUPANCY: excluded('Settings occupancy estimate from local skill files.'),
   ASSETS_INSTRUCTION_OCCUPANCY: excluded('Settings occupancy estimate from instruction files.'),
   ASSETS_MCP_OCCUPANCY: excluded('Settings occupancy estimate from MCP listTools.'),

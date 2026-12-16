@@ -1,4 +1,32 @@
 import type { SlashCommand } from '@shared/types/agent';
+import type { ProjectSkillPreview } from '@shared/types/assets';
+
+/** A live loader owns its commands, even when it loaded zero skills. Never add a new
+ * suggestion to an existing conversation just because discovery settings changed. */
+export function sessionSkillCommands(
+  started: boolean,
+  commands: readonly SlashCommand[],
+  preview: readonly ProjectSkillPreview[]
+) {
+  if (started) {
+    const bundled = new Map(
+      preview.filter((s) => s.bundled).map((s) => [`/skill:${s.name}`, s.description])
+    );
+    return commands.map((command) =>
+      bundled.get(command.name) === command.description
+        ? { ...command, bundled: true as const }
+        : command
+    );
+  }
+  return [
+    ...preview.map(({ name, description, bundled }) => ({
+      name: `/skill:${name}`,
+      description,
+      bundled,
+    })),
+    ...commands.filter((command) => !command.name.startsWith('/skill:')),
+  ];
+}
 
 export function extractSkillQuery(text: string, cursor: number): string | null {
   return /(?:^|\s)\$([^\s$]*)$/.exec(text.slice(0, cursor))?.[1] ?? null;

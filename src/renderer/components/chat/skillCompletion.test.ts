@@ -1,6 +1,35 @@
 import type { SlashCommand } from '@shared/types/agent';
 import { describe, expect, it } from 'vitest';
-import { dedupeSlashCommands, extractSkillQuery, filterComposerCommands } from './skillCompletion';
+import {
+  dedupeSlashCommands,
+  extractSkillQuery,
+  filterComposerCommands,
+  sessionSkillCommands,
+} from './skillCompletion';
+
+it('已启动会话的技能只取 worker 快照，新会话用当前发现结果；内置来源标记不丢失', () => {
+  const preview = [
+    { name: 'new', description: 'recent' },
+    { name: 'design', description: 'canvas', bundled: true as const },
+  ];
+  const commands = [
+    { name: '/skill:old', description: 'old' },
+    { name: '/skill:design', description: 'canvas' },
+    { name: '/template', description: 'tpl' },
+  ];
+  expect(sessionSkillCommands).toBeTypeOf('function');
+  expect(sessionSkillCommands(true, commands, preview)).toEqual([
+    commands[0],
+    { ...commands[1], bundled: true },
+    commands[2],
+  ]);
+  expect(sessionSkillCommands(true, [], preview)).toEqual([]);
+  expect(sessionSkillCommands(false, commands, preview).map((item) => item.name)).toEqual([
+    '/skill:new',
+    '/skill:design',
+    '/template',
+  ]);
+});
 
 describe('extractSkillQuery', () => {
   it.each([

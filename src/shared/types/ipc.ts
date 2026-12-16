@@ -204,6 +204,7 @@ export const IPC_CHANNELS = {
   ASSETS_SCAN_LOCAL: 'assets:scan-local',
   ASSETS_COLLECT_IMPORT: 'assets:collect-import',
   ASSETS_LIST_PROJECT_SKILLS: 'assets:list-project-skills',
+  ASSETS_LIST_SKILL_CATALOG: 'assets:list-skill-catalog',
   ASSETS_SKILL_OCCUPANCY: 'assets:skill-occupancy',
   ASSETS_INSTRUCTION_OCCUPANCY: 'assets:instruction-occupancy',
   ASSETS_MCP_OCCUPANCY: 'assets:mcp-occupancy',

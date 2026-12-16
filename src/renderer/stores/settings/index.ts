@@ -40,6 +40,7 @@ import { applyProjectGroupPatch } from '@shared/projectGroups';
 import { projectNameFromPath } from '@shared/projectName';
 import { applyIncomingProviders } from '@shared/providerIdentity';
 import { normalizeProxyMode, type ProxyMode } from '@shared/proxy';
+import { normalizeDisabledSkillKeys } from '@shared/skillPreferences';
 import { parseSmartCompactMode } from '@shared/smartCompactMode';
 import { DEFAULT_SSH_TIMEOUT_SECONDS, normalizeSshTimeoutSeconds } from '@shared/sshTimeout';
 import {
@@ -168,6 +169,7 @@ const initialState = {
   favoriteTerminalThemes: [] as string[],
   statusLineSegments: [...DEFAULT_STATUS_LINE_SEGMENTS] as StatusLineSegmentId[],
   loadLocalSkills: true,
+  disabledSkillKeys: [] as string[],
   loadHarnessAssets: false,
   windowsLocalShell: 'auto' as const,
   exploreFoldEnabled: false,
@@ -333,6 +335,12 @@ export const useSettingsStore = create<SettingsState>()(
         })),
 
       setLoadLocalSkills: (loadLocalSkills) => set({ loadLocalSkills }),
+      setDiscoveredSkillEnabled: (key, enabled) =>
+        set(({ disabledSkillKeys }) => ({
+          disabledSkillKeys: enabled
+            ? disabledSkillKeys.filter((id) => id !== key)
+            : normalizeDisabledSkillKeys([...disabledSkillKeys, key]),
+        })),
       setLoadHarnessAssets: (loadHarnessAssets) => set({ loadHarnessAssets }),
       setWindowsLocalShell: (windowsLocalShell) =>
         set({ windowsLocalShell: parseWindowsLocalShell(windowsLocalShell) }),

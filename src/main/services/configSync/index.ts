@@ -78,6 +78,10 @@ export const CONFIG_SYNC_FIELD_POLICY = {
   favoriteTerminalThemes: { mode: 'portable' },
   statusLineSegments: { mode: 'portable' },
   loadLocalSkills: { mode: 'portable' },
+  disabledSkillKeys: {
+    mode: 'excluded',
+    reason: 'device-local skill locations and project identities',
+  },
   loadHarnessAssets: { mode: 'portable' },
   windowsLocalShell: { mode: 'excluded', reason: 'platform-specific shell selection' },
   exploreFoldEnabled: { mode: 'portable' },

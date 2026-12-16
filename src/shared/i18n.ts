@@ -4051,6 +4051,15 @@ export const zhTranslations: Record<string, string> = {
   'Execution & safety policy': '执行与安全策略',
   'Local discovery': '本地发现',
   'Skill discovery': '技能发现',
+  'Current project': '当前项目',
+  'Loading skills…': '正在加载技能…',
+  'Could not load discovered skills.': '无法加载发现的技能。',
+  'Import on enable': '开启即导入',
+  'A skill with this name or path is already registered.': '已有同名或同路径的技能，未重复导入。',
+  'Switches apply to the default preset. Folders disabled in Skill discovery are not scanned.':
+    '开关对默认预设生效。「技能发现」中关闭的目录不会被扫描。',
+  'When enabled skills share a name, only the highest-priority skill loads.':
+    '同名技能同时开启时，只加载优先级最高的一份。',
   'Open in Extensions': '在扩展中打开',
   'Managed in Extensions.': '这些设置已移到扩展页。',
   'Not enabled': '未启用',

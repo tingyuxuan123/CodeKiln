@@ -958,6 +958,16 @@ describe('parent/child commands', () => {
     ).toBeNull();
   });
 
+  it('spawn-parent 接受当前作用域的技能文件指纹，不接受路径或未收窄的设置', () => {
+    const command = { type: 'spawn-parent', identity: parent, cwd: '/repo', model };
+    const disabledSkillKeys = [`global:${'f'.repeat(64)}`, `project:${'1'.repeat(64)}`];
+    const next = { ...command, disabledSkillKeys };
+    expect(parseAgentCommand(next)).toEqual(next);
+    for (const bad of [null, {}, [null], [''], ['/etc/secret'], ['project:id:bad']]) {
+      expect(parseAgentCommand({ ...command, disabledSkillKeys: bad })).toBeNull();
+    }
+  });
+
   it('spawn-parent 必须 exact generation；旧 spawn/sessionId shape 拒绝', () => {
     const command = { type: 'spawn-parent', identity: parent, cwd: '/repo', model };
     expect(parseAgentCommand(command)).toEqual(command);

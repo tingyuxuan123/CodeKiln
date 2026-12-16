@@ -16,7 +16,7 @@ vi.mock('../../ipc/settings', () => ({
 }));
 vi.mock('../providerScan/locations', () => ({ locateApp: () => ({ filePath: fixture.file }) }));
 
-import { collectAssetImport, scanLocalAssets } from './index';
+import { collectAssetImport, readImportableSkills, scanLocalAssets } from './index';
 
 beforeEach(() => {
   fs.mkdirSync(fixture.dir, { recursive: true });
@@ -33,6 +33,14 @@ function skill(source: '.agents' | '.claude', dir: string, name: string) {
   );
   return root;
 }
+
+it('管理页只读取可导入技能，不顶掉正在确认的导入批次', () => {
+  const dir = skill('.claude', 'check', 'check');
+  const scan = scanLocalAssets();
+  expect(readImportableSkills).toBeTypeOf('function');
+  expect(readImportableSkills()).toEqual([expect.objectContaining({ name: 'check', path: dir })]);
+  expect(collectAssetImport(scan.scanId, [scan.candidates[0].id])).toHaveLength(1);
+});
 
 it('Agents 来源报告缺目录，目录存在时扫描并显式收集，不自动启用', () => {
   expect(ASSET_SOURCE_IDS).toContain('agents');

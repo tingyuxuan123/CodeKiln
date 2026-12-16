@@ -50,6 +50,7 @@ import { selectChatChrome } from '@/stores/sessions/chatChrome';
 import { canSelectCoworkerTab } from '@/stores/sessions/coworkerTabPolicy';
 import { selectChatCandidateConversations } from '@/stores/sessions/sidebarDirectory';
 import { useSettingsStore } from '@/stores/settings';
+import { flushElectronPersist } from '@/stores/settings/storage';
 import { ApprovalBar } from './ApprovalBar';
 import { ApprovalModePicker } from './ApprovalModePicker';
 import { AskBar } from './AskBar';
@@ -73,7 +74,7 @@ import { RetryBar } from './RetryBar';
 import { StatsLine } from './StatsLine';
 import { SubagentInput } from './SubagentObservation';
 import { resolveSessionUsageAccount } from './sessionUsageAccount';
-import { dedupeSlashCommands } from './skillCompletion';
+import { dedupeSlashCommands, sessionSkillCommands } from './skillCompletion';
 import { TaskBar } from './TaskBar';
 import { usePinnedTodos } from './TodoBar';
 import { WorktreeMissingDialog } from './WorktreeMissingDialog';
@@ -282,8 +283,16 @@ export function ChatView({
               );
 
   const project = projects.find((p) => p.id === chrome?.projectId);
-  const skills = useSettingsStore((state) => state.skills);
-  const loadLocalSkills = useSettingsStore((state) => state.loadLocalSkills);
+  const skillSources = useSettingsStore(
+    useShallow((state) => ({
+      skills: state.skills,
+      plugins: state.plugins,
+      disabled: state.disabledSkillKeys,
+      local: state.loadLocalSkills,
+      harness: state.loadHarnessAssets,
+      design: state.designEnabled,
+    }))
+  );
   const designEnabled = useSettingsStore((state) => state.designEnabled);
   const planAvailable = useSettingsStore((state) =>
     isBuiltinToolEnabledForProject(
@@ -303,6 +312,7 @@ export function ChatView({
   );
   const [skillPreview, setSkillPreview] = useState<{
     projectId: string;
+    sources: typeof skillSources;
     skills: ProjectSkillPreview[];
   }>();
   const projectId = project?.id;
@@ -311,18 +321,17 @@ export function ChatView({
   useEffect(() => {
     setSkillPreview(undefined);
     if (!projectId || projectKind === 'ssh') return;
-    if (!designEnabled && (projectKind === 'scratch' || !loadLocalSkills)) return;
     let cancelled = false;
-    window.electronAPI.assets
-      .listProjectSkills(projectId)
+    flushElectronPersist()
+      .then(() => window.electronAPI.assets.listProjectSkills(projectId))
       .then((listed) => {
-        if (!cancelled) setSkillPreview({ projectId, skills: listed });
+        if (!cancelled) setSkillPreview({ projectId, sources: skillSources, skills: listed });
       })
       .catch(() => {});
     return () => {
       cancelled = true;
     };
-  }, [projectId, projectKind, loadLocalSkills, designEnabled]);
+  }, [projectId, projectKind, skillSources]);
 
   const chromeCommands = chrome?.commands;
   const slashCommands = useMemo(() => {
@@ -339,28 +348,17 @@ export function ChatView({
       name: '/plan',
       description: t('Plan mode: research read-only, then approve a plan (/plan [task] · off)'),
     };
-    const fromSettings = skills
-      .filter((skill) => skill.enabled !== false)
-      .map((skill) => ({
-        name: `/skill:${skill.name}`,
-        description: skill.description,
-      }));
-    const preview = skillPreview && skillPreview.projectId === projectId ? skillPreview.skills : [];
-    const fromProject = preview.map((skill) => ({
-      name: `/skill:${skill.name}`,
-      description: skill.description,
-      bundled: designEnabled ? skill.bundled : undefined,
-    }));
-    // 设置里登记的同名技能优先；项目扫描和会话命令里的副本不再各占一行
+    const preview =
+      skillPreview && skillPreview.projectId === projectId && skillPreview.sources === skillSources
+        ? skillPreview.skills
+        : skillSources.skills.filter((skill) => skill.enabled !== false);
     return dedupeSlashCommands([
       goal,
       compact,
       ...(planAvailable ? [plan] : []),
-      ...fromSettings,
-      ...fromProject,
-      ...chromeCommands,
+      ...sessionSkillCommands(!!chrome?.started, chromeCommands, preview),
     ]);
-  }, [t, skills, skillPreview, projectId, chromeCommands, planAvailable, designEnabled]);
+  }, [t, skillSources, skillPreview, projectId, chromeCommands, chrome?.started, planAvailable]);
 
   const commandPrompts: ComposerCommandPrompt[] = [];
   if (chrome && !chrome.displayedParentId) {

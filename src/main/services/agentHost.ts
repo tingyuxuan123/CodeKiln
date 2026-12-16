@@ -119,6 +119,7 @@ import agentWorkerPath from '../../agent/index?modulePath';
 import { readSettings } from '../ipc/settings';
 import { agentCommandDispatch } from './agentCommandDispatch';
 import { beginAgentWorkerDiagnostics } from './agentWorkerDiagnostics';
+import { sessionDisabledSkillKeys } from './assetScan/skillPreferences';
 import { BuiltinToolScopes, sessionDisabledTools } from './builtinToolScopes';
 import type { ResolvedPlugins } from './claudePlugins';
 import { isComputerPlatformSupported } from './computer/support';
@@ -1061,6 +1062,7 @@ export function spawnSession(
   // Claude 插件：按各自开关现读安装目录，不受预设影响
   const plugins = enabledPlugins(state);
   const activePluginPreset = pluginPreset ? overlay?.pluginPresetId : undefined;
+  const disabledSkillKeys = sessionDisabledSkillKeys(state, projectId, preset);
   const skillPaths = [
     ...enabledSkillPaths(preset),
     ...plugins.skillPaths,
@@ -1170,6 +1172,7 @@ export function spawnSession(
     ...(smartCompactSummaryModel ? { smartCompactSummaryModel } : {}),
     ...(smartCompactMode ? { smartCompactMode } : {}),
     ...(skillPaths.length > 0 ? { skillPaths } : {}),
+    ...(disabledSkillKeys.length > 0 ? { disabledSkillKeys } : {}),
     ...(mcpServers.length > 0 ? { mcpServers } : {}),
     ...(plugins.commands.length > 0 ? { pluginCommands: plugins.commands } : {}),
     ...(pluginHooks.length > 0 ? { pluginHooks } : {}),

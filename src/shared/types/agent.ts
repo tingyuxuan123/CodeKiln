@@ -1241,6 +1241,8 @@ export type AgentCommand =
       /** 验证式压缩档位；缺省 auto（按占用跳档） */
       smartCompactMode?: import('../smartCompactMode').SmartCompactMode;
       skillPaths?: string[];
+      /** Main 已筛到当前项目，不含项目 ID 或用户提供的路径。 */
+      disabledSkillKeys?: string[];
       mcpServers?: McpServerSpawnConfig[];
       /** 已启用 Claude 插件的命令（作为 `/plugin:command` 提示词模板） */
       pluginCommands?: PluginCommandSpawn[];
@@ -3736,6 +3738,7 @@ export function parseAgentCommand(value: unknown): AgentCommand | null {
           'smartCompactSummaryModel',
           'smartCompactMode',
           'skillPaths',
+          'disabledSkillKeys',
           'mcpServers',
           'pluginCommands',
           'pluginHooks',
@@ -3767,6 +3770,11 @@ export function parseAgentCommand(value: unknown): AgentCommand | null {
         !parseSessionModelConfig(value.model) ||
         (value.resumeFile !== undefined && !isNonEmptyString(value.resumeFile)) ||
         (value.loadHarnessAssets !== undefined && typeof value.loadHarnessAssets !== 'boolean') ||
+        (value.disabledSkillKeys !== undefined &&
+          (!Array.isArray(value.disabledSkillKeys) ||
+            !Array.from(value.disabledSkillKeys).every(
+              (key) => typeof key === 'string' && /^(global|project):[a-f0-9]{64}$/.test(key)
+            ))) ||
         (value.trustedProjectCode !== undefined &&
           !(
             Array.isArray(value.trustedProjectCode) &&

@@ -1,10 +1,15 @@
 import path from 'node:path';
-import type { InstructionEntry, McpServerEntry, SkillEntry } from '@shared/types';
+import type {
+  InstructionEntry,
+  McpServerEntry,
+  SkillCatalogResult,
+  SkillEntry,
+} from '@shared/types';
 import { IPC_CHANNELS } from '@shared/types';
 import { projectTrustedCode } from '@shared/types/project';
 import { ipcMain } from 'electron';
 import { snapshotBuiltinOccupancyTools } from '../../agent/builtinOccupancy';
-import { agentDataDir, readSettingsState } from '../services/agentHost';
+import { agentDataDir, menuPluginSkillPaths, readSettingsState } from '../services/agentHost';
 import {
   instructionReader,
   occupancyForBuiltinTools,
@@ -13,8 +18,9 @@ import {
   occupancyForSkills,
   parseOccupancyIds,
 } from '../services/assetOccupancy';
-import { collectAssetImport, scanLocalAssets } from '../services/assetScan';
-import { listProjectSkills } from '../services/assetScan/skills';
+import { collectAssetImport, readImportableSkills, scanLocalAssets } from '../services/assetScan';
+import { registeredSkills, sessionDisabledSkillKeys } from '../services/assetScan/skillPreferences';
+import { listProjectSkills, listSkillCatalog } from '../services/assetScan/skills';
 import { listInstalledPluginInfo } from '../services/claudePlugins';
 import { bundledDesignSkillPaths } from '../services/design/appPaths';
 import {
@@ -70,6 +76,18 @@ function asInstructions(value: unknown): InstructionEntry[] {
   );
 }
 
+function skillScanOptions(state: Record<string, unknown> | undefined, projectId?: string) {
+  return {
+    agentDir: path.join(agentDataDir(), 'pi-agent'),
+    trustedProjectCode: projectId ? projectTrustedCode(state?.projects, projectId) : [],
+    includeLocal: state?.loadLocalSkills !== false,
+    includeHarness: !!projectId && state?.loadHarnessAssets === true,
+    additionalSkillPaths: bundledDesignSkillPaths(state),
+    pluginSkillPaths: menuPluginSkillPaths(),
+    registered: registeredSkills(state),
+  };
+}
+
 export function registerAssetHandlers(): void {
   ipcMain.handle(IPC_CHANNELS.ASSETS_SCAN_LOCAL, () => scanLocalAssets());
 
@@ -86,6 +104,32 @@ export function registerAssetHandlers(): void {
     }
   );
 
+  ipcMain.handle(
+    IPC_CHANNELS.ASSETS_LIST_SKILL_CATALOG,
+    async (_event, id: unknown): Promise<SkillCatalogResult> => {
+      if (id !== null && (typeof id !== 'string' || !/^[\w-]{1,128}$/.test(id)))
+        return { ok: false, error: 'Invalid project' };
+      try {
+        const project = id === null ? null : getSourceAuthorityRegistry()?.project(id);
+        if (id !== null && project?.state !== 'active')
+          return { ok: false, error: 'Unknown project' };
+        const local = project && (!project.kind || project.kind === 'local') ? project : null;
+        const options = skillScanOptions(readSettingsState(), local?.projectId);
+        // No chat, scratch and SSH all have a global catalog; never scan their cwd on this host.
+        const skills = await listSkillCatalog(
+          local?.canonicalPath ?? options.agentDir,
+          local?.projectId ?? null,
+          options,
+          readImportableSkills()
+        );
+        return { ok: true, skills };
+      } catch (error) {
+        console.error('[assets] skill catalog failed:', error);
+        return { ok: false, error: 'Skill discovery failed' };
+      }
+    }
+  );
+
   ipcMain.handle(IPC_CHANNELS.ASSETS_LIST_PROJECT_SKILLS, (_event, projectId: unknown) => {
     if (typeof projectId !== 'string' || !projectId) return [];
     const project = getSourceAuthorityRegistry()?.project(projectId);
@@ -94,13 +138,11 @@ export function registerAssetHandlers(): void {
     }
     const state = readSettingsState();
     // 临时会话只预览内置技能，不扫描共用的 scratch 父目录。
-    const includeLocal = project.kind !== 'scratch' && state?.loadLocalSkills !== false;
+    const options = skillScanOptions(state, projectId);
     return listProjectSkills(project.canonicalPath, {
-      agentDir: path.join(agentDataDir(), 'pi-agent'),
-      trustedProjectCode: projectTrustedCode(state?.projects, projectId),
-      includeLocal,
-      includeHarness: includeLocal && state?.loadHarnessAssets === true,
-      additionalSkillPaths: bundledDesignSkillPaths(state),
+      ...options,
+      ...(project.kind === 'scratch' ? { includeLocal: false, includeHarness: false } : {}),
+      disabledSkillKeys: sessionDisabledSkillKeys(state, projectId),
     }).catch((error: unknown) => {
       console.error('[assets] list project skills failed:', error);
       return [];

@@ -124,6 +124,8 @@ export interface SettingsState {
 
   /** 是否让 agent 加载本机 skill（.agents/skills、.pi/skills）；缺省视为 true */
   loadLocalSkills: boolean;
+  /** 仅保存用户关闭的发现项；登记项继续使用 SkillEntry.enabled。 */
+  disabledSkillKeys: string[];
 
   /** 是否同时加载项目内 .claude/.codex/.cursor 的 skills 与规则文件（.cursorrules、.cursor/rules）；缺省 false */
   loadHarnessAssets: boolean;
@@ -352,6 +354,7 @@ export interface SettingsState {
   setContextMenuOpen: (value: unknown) => void;
   toggleFavoriteTerminalTheme: (theme: string) => void;
   setLoadLocalSkills: (value: boolean) => void;
+  setDiscoveredSkillEnabled: (key: string, enabled: boolean) => void;
   setLoadHarnessAssets: (value: boolean) => void;
   setWindowsLocalShell: (value: WindowsLocalShell) => void;
   setExploreFoldEnabled: (value: boolean) => void;

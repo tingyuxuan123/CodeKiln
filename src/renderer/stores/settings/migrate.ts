@@ -8,6 +8,7 @@ import { resolveCompactStrategy } from '@shared/compactStrategy';
 import { normalizeContextMenuOpen, normalizeFileOpenRules } from '@shared/fileOpening';
 import { parseImageGenerationSettings } from '@shared/imageGeneration';
 import { extractModelOverrides, referencedModelIds } from '@shared/modelDirectory';
+import { normalizeDisabledSkillKeys } from '@shared/skillPreferences';
 import { STATUS_LINE_PRESETS, STATUS_LINE_SEGMENT_IDS } from '@shared/statusLine';
 import { type EditMode, type ModelEntry, resolveEditMode } from '@shared/types';
 import {
@@ -78,6 +79,9 @@ export function mergeSettingsState<T extends { editMode: EditMode; accentColor: 
   return {
     ...current,
     ...rest,
+    ...('disabledSkillKeys' in source || 'disabledSkillKeys' in current
+      ? { disabledSkillKeys: normalizeDisabledSkillKeys(source.disabledSkillKeys) }
+      : {}),
     ...search,
     ...codeSearch,
     ...('modelReasoningPreferences' in source

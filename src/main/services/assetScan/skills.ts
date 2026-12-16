@@ -2,10 +2,15 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DefaultPackageManager, loadSkills } from '@earendil-works/pi-coding-agent';
-import type { ProjectSkillPreview } from '@shared/types/assets';
+import type { ProjectSkillPreview, SkillCatalogItem, SkillEntry } from '@shared/types/assets';
 import { parse as parseYaml } from 'yaml';
 import { resolveHarnessSkillRoots } from '../../../agent/harnessAssets';
 import { createProjectSettingsManager } from '../../../agent/projectCode';
+import {
+  globalSkillKey,
+  projectSkillFingerprint,
+  selectEnabledSkills,
+} from '../../../agent/skillSelection';
 
 const HOME = os.homedir();
 
@@ -64,39 +69,142 @@ export function readSkillsRoot(root: string, groupName: string): DiscoveredSkill
   return skills;
 }
 
-/** spawn 前斜杠菜单用：与 worker 使用同一套 pi 发现规则，未安装的包跳过不装。
- * 显式路径排在 pi 默认发现之后、harness 根之前，并且不受本地扫描开关影响。 */
-export async function listProjectSkills(
-  cwd: string,
-  options: {
-    agentDir: string;
-    trustedProjectCode?: readonly string[];
-    includeLocal?: boolean;
-    includeHarness?: boolean;
-    additionalSkillPaths?: readonly string[];
-  }
-): Promise<ProjectSkillPreview[]> {
+interface SkillScanOptions {
+  agentDir: string;
+  trustedProjectCode?: readonly string[];
+  includeLocal?: boolean;
+  includeHarness?: boolean;
+  globalOnly?: boolean;
+  additionalSkillPaths?: readonly string[];
+  pluginSkillPaths?: readonly string[];
+  registered?: readonly SkillEntry[];
+  disabledSkillKeys?: readonly string[];
+}
+
+interface SkillRoot {
+  path: string;
+  scope: SkillCatalogItem['scope'];
+  source?: string;
+}
+
+/** Preserve SDK precedence and the scope declared by settings/packages, even outside cwd. */
+async function skillRoots(cwd: string, options: SkillScanOptions): Promise<SkillRoot[]> {
   const { agentDir } = options;
-  const localSkillPaths: string[] = [];
+  const roots: SkillRoot[] = [];
   if (options.includeLocal !== false) {
     const { settingsManager } = createProjectSettingsManager(
       cwd,
       agentDir,
       options.trustedProjectCode ?? []
     );
+    if (options.globalOnly) settingsManager.setProjectTrusted(false);
     const resolved = await new DefaultPackageManager({ cwd, agentDir, settingsManager }).resolve(
       async () => 'skip'
     );
     for (const entry of resolved.skills) {
-      if (entry.enabled) localSkillPaths.push(entry.path);
+      if (!entry.enabled) continue;
+      const project = entry.metadata.scope === 'project';
+      if (project && options.globalOnly) continue;
+      roots.push({ path: entry.path, scope: project ? 'project' : 'global' });
     }
   }
-  const skillPaths = [
-    ...localSkillPaths,
-    ...(options.additionalSkillPaths ?? []),
-    ...(options.includeHarness ? resolveHarnessSkillRoots(cwd) : []),
-  ];
-  return loadSkills({ cwd, agentDir, skillPaths, includeDefaults: false }).skills.map(
+  for (const skill of options.registered ?? []) {
+    if (skill.enabled !== false)
+      roots.push({ path: skill.path, scope: 'global', source: skill.source });
+  }
+  for (const dir of options.pluginSkillPaths ?? [])
+    roots.push({ path: dir, scope: 'global', source: 'Plugin' });
+  for (const dir of options.additionalSkillPaths ?? [])
+    roots.push({ path: dir, scope: 'global', source: 'Built-in' });
+  if (!options.globalOnly && options.includeHarness) {
+    for (const dir of resolveHarnessSkillRoots(cwd)) roots.push({ path: dir, scope: 'project' });
+  }
+  return roots;
+}
+
+/** Expansion is per root here so a shadowed global skill remains independently manageable. */
+export async function listSkillCatalog(
+  cwd: string,
+  projectId: string | null,
+  options: SkillScanOptions,
+  importable: DiscoveredSkill[]
+): Promise<SkillCatalogItem[]> {
+  const result: SkillCatalogItem[] = [];
+  const files = new Set<string>();
+  const registeredNames = new Set<string>();
+  for (const skill of options.registered ?? []) {
+    files.add(globalSkillKey(path.join(skill.path, 'SKILL.md')));
+    if (typeof skill.name === 'string') registeredNames.add(skill.name.trim().toLowerCase());
+  }
+  const roots = await skillRoots(cwd, { ...options, registered: [], globalOnly: !projectId });
+  for (const root of roots) {
+    const { skills, diagnostics } = loadSkills({
+      cwd,
+      agentDir: options.agentDir,
+      skillPaths: [root.path],
+      includeDefaults: false,
+    });
+    // A directory root can itself contain multiple copies of one skill. Any loser the
+    // worker could promote after a toggle must also have its own row in the catalog.
+    for (const { collision } of diagnostics) {
+      if (collision?.resourceType !== 'skill') continue;
+      const [other] = loadSkills({
+        cwd,
+        agentDir: options.agentDir,
+        skillPaths: [collision.loserPath],
+        includeDefaults: false,
+      }).skills;
+      if (other?.name === collision.name) skills.push(other);
+    }
+    for (const { name, description, filePath } of skills) {
+      const fileKey = globalSkillKey(filePath);
+      if (files.has(fileKey)) continue;
+      files.add(fileKey);
+      const project = root.scope === 'project';
+      const location = project
+        ? path.relative(cwd, filePath).split(path.sep).join('/')
+        : displayPath(filePath);
+      const source = root.source ?? location.match(/(?:^|\/)(\.[\w-]+\/skills)\//)?.[1] ?? 'Local';
+      result.push({
+        id: project ? `project:${projectId}:${projectSkillFingerprint(cwd, filePath)}` : fileKey,
+        scope: root.scope,
+        name,
+        description,
+        source,
+        location,
+      });
+    }
+  }
+  for (const skill of importable) {
+    const key = skill.name.trim().toLowerCase();
+    if (!key || !skill.description || registeredNames.has(key) || !path.isAbsolute(skill.path))
+      continue;
+    const file = path.join(skill.path, 'SKILL.md');
+    const id = globalSkillKey(file);
+    if (files.has(id) || !fs.existsSync(file)) continue;
+    files.add(id);
+    result.push({
+      id,
+      scope: 'global',
+      name: skill.name,
+      description: skill.description,
+      source: skill.groupName,
+      location: displayPath(file),
+      importPath: skill.path,
+    });
+  }
+  return result;
+}
+
+/** Pre-spawn slash menu: same order, selection and name collisions as the worker. */
+export async function listProjectSkills(
+  cwd: string,
+  options: SkillScanOptions
+): Promise<ProjectSkillPreview[]> {
+  const { agentDir } = options;
+  const skillPaths = (await skillRoots(cwd, options)).map((root) => root.path);
+  const loaded = loadSkills({ cwd, agentDir, skillPaths, includeDefaults: false });
+  return selectEnabledSkills(loaded, cwd, agentDir, options.disabledSkillKeys ?? []).skills.map(
     ({ name, description, filePath }) => {
       const bundled = options.additionalSkillPaths?.some((root) => {
         const relative = path.relative(root, filePath);

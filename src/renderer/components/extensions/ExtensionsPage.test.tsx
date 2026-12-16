@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import type { SkillCatalogItem, SkillEntry } from '@shared/types/assets';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -24,6 +25,16 @@ const fixture = vi.hoisted(() => ({
     icon: 'icon.svg' as string | undefined,
   },
   asset: vi.fn(),
+  listSkillCatalog: vi.fn(),
+  addSkills: vi.fn<(entries: SkillEntry[]) => number>(),
+  imported: [] as SkillEntry[],
+  disabledSkillKeys: [] as string[],
+  setDiscoveredSkillEnabled: vi.fn(),
+  pluginEnabled: true,
+  loadLocalSkills: true,
+  loadHarnessAssets: false,
+  designEnabled: true,
+  toast: vi.fn(),
   updateSkill: vi.fn(),
   updateMcp: vi.fn(),
   addPlugins: vi.fn(),
@@ -34,6 +45,7 @@ const fixture = vi.hoisted(() => ({
 }));
 
 vi.mock('@/i18n', () => ({ useI18n: () => ({ t: (key: string) => key, locale: 'en' }) }));
+vi.mock('@/components/ui/toast', () => ({ addToast: fixture.toast }));
 vi.mock('@/stores/settings', () => ({
   useSettingsStore: (select: (state: object) => unknown) =>
     select({
@@ -48,6 +60,7 @@ vi.mock('@/stores/settings', () => ({
               source: 'Local',
               enabled: true,
             },
+            ...fixture.imported,
           ],
       mcpServers: fixture.empty
         ? []
@@ -72,9 +85,12 @@ vi.mock('@/stores/settings', () => ({
               key: 'review@example',
               name: 'Claude review',
               source: 'Claude Code',
-              enabled: true,
+              enabled: fixture.pluginEnabled,
             },
           ],
+      addSkills: fixture.addSkills,
+      disabledSkillKeys: fixture.disabledSkillKeys,
+      setDiscoveredSkillEnabled: fixture.setDiscoveredSkillEnabled,
       updateSkill: fixture.updateSkill,
       updateMcpServer: fixture.updateMcp,
       setPluginEnabled: vi.fn(),
@@ -82,10 +98,11 @@ vi.mock('@/stores/settings', () => ({
       setPluginAutoUpdate: fixture.setPluginAutoUpdate,
       addPlugins: fixture.addPlugins,
       removePlugin: fixture.removePlugin,
-      loadLocalSkills: true,
+      loadLocalSkills: fixture.loadLocalSkills,
       setLoadLocalSkills: fixture.setLoadLocalSkills,
-      loadHarnessAssets: false,
+      loadHarnessAssets: fixture.loadHarnessAssets,
       setLoadHarnessAssets: fixture.setLoadHarnessAssets,
+      designEnabled: fixture.designEnabled,
       removeSkill: vi.fn(),
       removeMcpServer: vi.fn(),
     }),
@@ -162,6 +179,8 @@ beforeEach(async () => {
   vi.clearAllMocks();
   fixture.empty = false;
   fixture.nativeError = '';
+  fixture.native.id = 'enso.example.notes';
+  fixture.native.version = '1.0.0';
   fixture.native.icon = 'icon.svg';
   fixture.native.state = 'disabled';
   fixture.asset.mockReset();
@@ -172,6 +191,14 @@ beforeEach(async () => {
   });
   fixture.stageFile.mockClear();
   fixture.listInstalled.mockResolvedValue([]);
+  fixture.listSkillCatalog.mockReset().mockResolvedValue({ ok: true, skills: [] });
+  fixture.addSkills.mockReset();
+  fixture.imported = [];
+  fixture.disabledSkillKeys = [];
+  fixture.pluginEnabled = true;
+  fixture.loadLocalSkills = true;
+  fixture.loadHarnessAssets = false;
+  fixture.designEnabled = true;
   fixture.marketList.mockResolvedValue({
     ok: true,
     stale: false,
@@ -212,7 +239,10 @@ beforeEach(async () => {
         marketSetChinaMirror: fixture.marketSetChinaMirror,
         onChanged: vi.fn(() => () => {}),
       },
-      assets: { listInstalledPlugins: fixture.listInstalled },
+      assets: {
+        listInstalledPlugins: fixture.listInstalled,
+        listSkillCatalog: fixture.listSkillCatalog,
+      },
       window: { openSettings: vi.fn() },
     },
   });
@@ -623,6 +653,206 @@ const rowIconSrc = (name: string) =>
   rowOf(name).querySelector<HTMLImageElement>('[data-slot="plugin-icon"]')?.getAttribute('src') ??
   null;
 const rerender = async () => act(async () => root.render(<ExtensionsPage onBack={() => {}} />));
+
+const projectReview: SkillCatalogItem = {
+  id: 'project:alpha:review',
+  name: 'review',
+  description: 'Review project changes',
+  scope: 'project',
+  source: '.agents/skills',
+  location: '.agents/skills/review/SKILL.md',
+};
+const importable: SkillCatalogItem = {
+  id: 'local:format',
+  name: 'format',
+  description: 'Format changes',
+  scope: 'global',
+  source: 'Codex',
+  location: '~/.codex/skills/format',
+  importPath: '/example/.codex/skills/format',
+};
+const renderProject = (projectId: string | null) =>
+  act(async () => root.render(<ExtensionsPage onBack={() => {}} projectId={projectId} />));
+const skillSwitches = () => [
+  ...container.querySelectorAll<HTMLElement>('section[aria-label="Skills"] [role="switch"]'),
+];
+
+it('我的全部和技能分类按项目优先展示同名技能，独立开关不打开详情，支持来源搜索', async () => {
+  fixture.listSkillCatalog.mockResolvedValue({
+    ok: true,
+    skills: [
+      { ...projectReview, id: 'built-in', name: 'design', scope: 'global', source: 'Built-in' },
+      projectReview,
+    ],
+  });
+  fixture.disabledSkillKeys = [projectReview.id];
+  await renderProject('alpha');
+  expect(skillSwitches()).toHaveLength(3);
+  expect(container.querySelector('button [role="switch"]')).toBeNull();
+  expect(itemRows()[0].textContent).toContain('Current project');
+  expect(itemRows()[0].textContent).toContain(projectReview.source);
+  expect(rowOf('Review code changes').textContent).toContain('Global');
+  expect(skillSwitches().map((toggle) => toggle.getAttribute('aria-checked'))).toEqual([
+    'false',
+    'true',
+    'true',
+  ]);
+  const labels = skillSwitches().map((toggle) => toggle.getAttribute('aria-label'));
+  expect(labels[0]).toContain('review');
+  expect(new Set(labels).size).toBe(3);
+  expect(container.textContent).not.toContain('only the highest-priority skill loads');
+  fixture.setDiscoveredSkillEnabled.mockImplementationOnce(() => {
+    fixture.disabledSkillKeys = [];
+  });
+  await act(async () => skillSwitches()[0].click());
+  expect(fixture.setDiscoveredSkillEnabled).toHaveBeenCalledExactlyOnceWith(projectReview.id, true);
+  expect(container.textContent).toContain('only the highest-priority skill loads');
+  expect(skillSwitches().every((toggle) => toggle.getAttribute('aria-checked') === 'true')).toBe(
+    true
+  );
+  expect(document.querySelector('[data-slot="sheet-popup"]')).toBeNull();
+  expect(container.querySelector('[data-slot="extension-notice"]')).not.toBeNull();
+  await act(async () => button('Skills').click());
+  expect(skillSwitches()).toHaveLength(3);
+  await typeSearch('review Local');
+  expect(itemRows()).toHaveLength(1);
+  await act(async () => skillSwitches()[0].click());
+  expect(fixture.updateSkill).toHaveBeenCalledExactlyOnceWith('skill', { enabled: false });
+  await typeSearch('Built-in');
+  await act(async () => skillSwitches()[0].click());
+  expect(fixture.setDiscoveredSkillEnabled).toHaveBeenLastCalledWith('built-in', false);
+  expect(fixture.addSkills).not.toHaveBeenCalled();
+});
+
+it('发现项详情展示位置和作用域，可开关但不可移除', async () => {
+  fixture.listSkillCatalog.mockResolvedValue({ ok: true, skills: [projectReview] });
+  await renderProject('alpha');
+  expect(container.textContent).toContain('only the highest-priority skill loads');
+  expect(container.textContent).not.toContain('Project skills take precedence.');
+  expect(rowOf(projectReview.description)).toBeDefined();
+  await act(async () => rowOf(projectReview.description).click());
+  const drawer = document.querySelector('[data-slot="sheet-popup"]')!;
+  expect(drawer.textContent).toContain(projectReview.location);
+  expect(drawer.textContent).toContain('Current project');
+  expect(drawer.textContent).toContain('/skill:review');
+  expect(drawer.textContent).not.toContain('Remove');
+  await act(async () => drawer.querySelector<HTMLElement>('[role="switch"]')!.click());
+  expect(fixture.setDiscoveredSkillEnabled).toHaveBeenCalledExactlyOnceWith(
+    projectReview.id,
+    false
+  );
+});
+
+it('可导入项默认关闭；重复时不宣称成功，成功后重查并切换到可移除的登记项', async () => {
+  fixture.listSkillCatalog.mockResolvedValueOnce({ ok: true, skills: [importable] });
+  await renderProject('alpha');
+  await typeSearch('format');
+  expect(skillSwitches()).toHaveLength(1);
+  expect(skillSwitches()[0].getAttribute('aria-checked')).toBe('false');
+  expect(rowOf('format').textContent).toContain('Import');
+  fixture.addSkills.mockReturnValueOnce(0);
+  await act(async () => skillSwitches()[0].click());
+  expect(fixture.toast).toHaveBeenCalledWith(expect.objectContaining({ type: 'error' }));
+  expect(skillSwitches()[0].getAttribute('aria-checked')).toBe('false');
+  expect(container.querySelector('[data-slot="extension-notice"]')).toBeNull();
+  fixture.addSkills.mockImplementationOnce((skills) => fixture.imported.push(...skills));
+  await act(async () => rowOf('format').click());
+  const detailSwitch = document.querySelector<HTMLElement>(
+    '[data-slot="sheet-popup"] [role="switch"]'
+  )!;
+  expect(detailSwitch.getAttribute('aria-label')).toContain('Import');
+  await act(async () => detailSwitch.click());
+  expect(fixture.imported).toEqual([
+    {
+      id: expect.any(String),
+      name: importable.name,
+      description: importable.description,
+      path: importable.importPath,
+      source: importable.source,
+      enabled: true,
+    },
+  ]);
+  expect(fixture.imported[0].id).not.toBe(importable.id);
+  expect(fixture.setDiscoveredSkillEnabled).not.toHaveBeenCalled();
+  expect(skillSwitches()).toHaveLength(1);
+  expect(skillSwitches()[0].getAttribute('aria-checked')).toBe('true');
+  expect(document.querySelector('[data-slot="sheet-popup"]')?.textContent).toContain('Remove');
+  expect(container.querySelector('[data-slot="extension-notice"]')).not.toBeNull();
+});
+
+it('只在我的加载技能，切换项目后忽略旧响应并立即隐藏旧目录', async () => {
+  expect(fixture.listSkillCatalog).toHaveBeenCalledExactlyOnceWith(null);
+  await act(async () => button('Public').click());
+  await renderProject('alpha');
+  expect(fixture.listSkillCatalog).toHaveBeenCalledTimes(1);
+  const stale = Promise.withResolvers<unknown>();
+  fixture.listSkillCatalog.mockReturnValueOnce(stale.promise).mockResolvedValueOnce({
+    ok: true,
+    skills: [{ ...projectReview, id: 'beta', name: 'beta-only' }],
+  });
+  await act(async () => button('My extensions').click());
+  expect(fixture.listSkillCatalog).toHaveBeenLastCalledWith('alpha');
+  await renderProject('beta');
+  expect(rowOf('beta-only')).toBeDefined();
+  await act(async () => stale.resolve({ ok: true, skills: [{ ...projectReview, name: 'late' }] }));
+  expect(rowOf('late')).toBeUndefined();
+  expect(rowOf('beta-only')).toBeDefined();
+  fixture.listSkillCatalog.mockReturnValueOnce(new Promise(() => {}));
+  await renderProject(null);
+  expect(rowOf('beta-only')).toBeUndefined();
+  expect(container.textContent).toContain('Loading skills');
+});
+
+it('仅发现设置、插件和登记清单变化触发重查，不因搜索与新数组引用循环加载', async () => {
+  await rerender();
+  await typeSearch('review');
+  expect(fixture.listSkillCatalog).toHaveBeenCalledTimes(1);
+  for (const key of [
+    'loadLocalSkills',
+    'loadHarnessAssets',
+    'designEnabled',
+    'pluginEnabled',
+  ] as const) {
+    fixture[key] = !fixture[key];
+    fixture.listSkillCatalog.mockClear();
+    await rerender();
+    expect(fixture.listSkillCatalog).toHaveBeenCalledExactlyOnceWith(null);
+  }
+  fixture.empty = true;
+  fixture.listSkillCatalog.mockResolvedValue({ ok: true, skills: [importable] });
+  await rerender();
+  await typeSearch('');
+  expect(rowOf('format')).toBeDefined();
+});
+
+it.each([
+  ['id', 'enso.example.notes2'],
+  ['version', '2.0.0'],
+  ['state', 'enabled'],
+] as const)('原生插件 %s 变化时重扫技能，不随数组引用重复加载', async (field, value) => {
+  fixture.listSkillCatalog.mockClear().mockResolvedValue({ ok: true, skills: [importable] });
+  fixture.native[field] = value;
+  await rerender();
+  expect(rowOf(importable.name)).toBeDefined();
+  await rerender();
+  expect(fixture.listSkillCatalog).toHaveBeenCalledExactlyOnceWith(null);
+});
+
+it('目录加载失败后仍能管理已登记技能，可重试；失败不展示首次空态', async () => {
+  fixture.listSkillCatalog
+    .mockResolvedValueOnce({ ok: false, error: 'unavailable' })
+    .mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValueOnce({ ok: true, skills: [projectReview] });
+  await renderProject('alpha');
+  expect(container.querySelector('[role="alert"]')).not.toBeNull();
+  expect(rowOf('Review code changes')).toBeDefined();
+  fixture.empty = true;
+  await rerender();
+  expect(container.querySelector('[data-slot="extensions-empty"]')).toBeNull();
+  await act(async () => button('Retry').click());
+  expect(rowOf(projectReview.description)).toBeDefined();
+  expect(container.querySelector('[role="alert"]')).toBeNull();
+});
 
 it('原生插件列表用安装包里的清单图标，停用状态不依赖运行期也能读到', async () => {
   expect(fixture.native.state).toBe('disabled');

@@ -124,6 +124,7 @@ import type {
   RemoteStatus,
   SaveFileCitationRequest,
   SaveFileCitationResult,
+  SkillCatalogResult,
   SshConnection,
   SshHostKeyChallenge,
   TestProviderResult,
@@ -543,6 +544,8 @@ const electronAPI = {
       ipcRenderer.invoke(IPC_CHANNELS.ASSETS_COLLECT_IMPORT, scanId, candidateIds),
     listProjectSkills: (projectId: string): Promise<ProjectSkillPreview[]> =>
       ipcRenderer.invoke(IPC_CHANNELS.ASSETS_LIST_PROJECT_SKILLS, projectId),
+    listSkillCatalog: (projectId: string | null): Promise<SkillCatalogResult> =>
+      ipcRenderer.invoke(IPC_CHANNELS.ASSETS_LIST_SKILL_CATALOG, projectId),
     skillOccupancy: (ids: string[]): Promise<AssetOccupancyRow[]> =>
       ipcRenderer.invoke(IPC_CHANNELS.ASSETS_SKILL_OCCUPANCY, ids),
     instructionOccupancy: (ids: string[]): Promise<AssetOccupancyRow[]> =>

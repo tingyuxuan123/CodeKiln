@@ -272,6 +272,7 @@ import { createSessionCommandTool } from './sessionShell';
 import { MAX_SHELL_TIMEOUT_SEC } from './shell/policy';
 import { type SilentTurnKind, silentTurnKind } from './silentTurn';
 import { skillChainExtension } from './skillChainExtension';
+import { selectEnabledSkills } from './skillSelection';
 import { assignCompactRoute, providerKeyFor, smartCompactInlineExtension } from './smartCompact';
 import {
   createSshExecutor,
@@ -590,7 +591,7 @@ function sessionAgentsFilesOverride(
   });
 }
 
-async function createSessionResourceLoader(options: {
+export async function createSessionResourceLoader(options: {
   branchContext: InlineExtension;
   silentTurnRecovery: InlineExtension;
   oauthPoolRecovery?: InlineExtension;
@@ -601,6 +602,7 @@ async function createSessionResourceLoader(options: {
   /** 类型化子代理:不装项目扩展(扩展注册的工具与 systemPrompt 注入是给主会话的,漏进去会让它误以为要再委派) */
   noExtensions?: boolean;
   skillPaths: string[];
+  disabledSkillKeys?: readonly string[];
   instruction?: { path: string; content: string };
   /** 远程会话:替换掉本地 cwd 扫描出的 AGENTS.md(cwd 在本机不存在),只用预取的远端文件 */
   remoteAgentsFiles?: Array<{ path: string; content: string }>;
@@ -668,6 +670,17 @@ async function createSessionResourceLoader(options: {
     noSkills: readOnly || options.noSkills,
     ...(options.noExtensions ? { noExtensions: true } : {}),
     ...(skillPaths.length > 0 && !readOnly ? { additionalSkillPaths: skillPaths } : {}),
+    ...(!readOnly && options.disabledSkillKeys?.length
+      ? {
+          skillsOverride: (base) =>
+            selectEnabledSkills(
+              base,
+              options.cwd,
+              options.agentDir,
+              options.disabledSkillKeys ?? []
+            ),
+        }
+      : {}),
     ...(pluginCommands.length > 0 && !readOnly
       ? { promptsOverride: (base) => withPluginPrompts(base, pluginCommands) }
       : {}),
@@ -1842,7 +1855,8 @@ export class SessionSupervisor {
           command.protectedActions,
           command.pluginEvents,
           command.systemPromptAppend,
-          command.collaboration
+          command.collaboration,
+          command.disabledSkillKeys
         );
         return;
       case 'spawn-child':
@@ -2517,7 +2531,8 @@ export class SessionSupervisor {
     protectedActions = false,
     pluginEventPlan?: PluginEventPlan,
     systemPromptAppend?: string,
-    collaboration: CollaborationPolicy = DEFAULT_COLLABORATION
+    collaboration: CollaborationPolicy = DEFAULT_COLLABORATION,
+    disabledSkillKeys: readonly string[] = []
   ): Promise<void> {
     const sessionId = identity.sessionId;
     const sessionEditMode = resolveEditMode(requestedEditMode, hashlineEditEnabled);
@@ -2633,6 +2648,7 @@ export class SessionSupervisor {
       agentDir: this.options.agentDir,
       noSkills: loadLocalSkills === false,
       skillPaths,
+      disabledSkillKeys,
       instruction,
       remoteAgentsFiles,
       ...(remote ? { remoteSsh: { host: remote.host } } : {}),
@@ -3130,6 +3146,7 @@ export class SessionSupervisor {
               noSkills: resolved || agentType ? true : loadLocalSkills === false,
               noExtensions: Boolean(resolved || agentType),
               skillPaths: resolved || agentType ? [...selectedSkillPaths] : skillPaths,
+              disabledSkillKeys: typed ? undefined : disabledSkillKeys,
               instruction,
               remoteAgentsFiles,
               ...(remote ? { remoteSsh: { host: remote.host } } : {}),

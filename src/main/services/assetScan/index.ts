@@ -189,6 +189,22 @@ type Cached =
 // 仅保留最近一次扫描，供确认导入时取回完整数据（含 env 明文）
 let lastScan: { scanId: string; byId: Map<string, Cached> } | null = null;
 
+/** Do not scan MCP secrets/instructions or overwrite a pending import's scanId. */
+export function readImportableSkills(): DiscoveredSkill[] {
+  const skills: DiscoveredSkill[] = [];
+  for (const id of Object.keys(SOURCE_NAMES) as AssetSourceId[]) {
+    // ~/.agents is owned by automatic discovery, not an independent off-by-default source.
+    if (id === 'agents') continue;
+    try {
+      const spec = sourceSpec(id);
+      if (spec.readSkills && fs.existsSync(spec.probe)) skills.push(...spec.readSkills());
+    } catch (error) {
+      console.warn(`[AssetScan] Failed reading skills from ${id}:`, error);
+    }
+  }
+  return skills;
+}
+
 export function scanLocalAssets(): LocalAssetScanResult {
   const known = existingKeys();
   const scanId = randomUUID();

@@ -28,6 +28,21 @@ export interface ProjectSkillPreview {
   bundled?: true;
 }
 
+/** 扩展页只补充登记表之外的来源。只有待导入的本机应用技能提供登记所需的目录。 */
+export interface SkillCatalogItem {
+  id: string;
+  name: string;
+  description: string;
+  scope: 'global' | 'project';
+  source: string;
+  location: string;
+  importPath?: string;
+}
+
+export type SkillCatalogResult =
+  | { ok: true; skills: SkillCatalogItem[] }
+  | { ok: false; error: string };
+
 export const MCP_TRANSPORTS = ['stdio', 'http', 'sse'] as const;
 export type McpTransport = (typeof MCP_TRANSPORTS)[number];
 

@@ -818,7 +818,11 @@ export default function App() {
                       data-workbench-pane=""
                       className="flex min-h-0 min-w-0 flex-1 overflow-hidden"
                     >
-                      <ExtensionsPage onBack={closeWorkspacePage} request={extensionRequest} />
+                      <ExtensionsPage
+                        onBack={closeWorkspacePage}
+                        request={extensionRequest}
+                        projectId={activeProjectId ?? null}
+                      />
                     </div>
                   )}
                   {pluginActive && activePluginView && pluginWorkspace && (
