@@ -25,6 +25,7 @@ import {
 } from '@/stores/sessions/timeline';
 import { useSettingsStore } from '@/stores/settings';
 import { type BusyPhase, busyPhaseFor } from './busyStatus';
+import { type ReadImageZoom, ReadImageZoomContext, useChatHost } from './chatHost';
 import { EnsoMark } from './EnsoMark';
 import { diffFoldMotion, EMPTY_FOLD_MOTION } from './foldMotion';
 import { ChatSearchHighlightContext } from './highlightQuery';
@@ -48,6 +49,7 @@ import {
 import { WelcomeSuggestions } from './WelcomeSuggestions';
 import { WorkingStatus } from './WorkingStatus';
 import { isCompactingTurn, isReviewingTurn, type MusingCue, musingCueFor } from './workingMusings';
+import { ImageLightbox } from './ZoomableImage';
 
 /** 消息和输入共用阅读列；padding 放在列上，保持容器查询断点与两侧对齐。全宽模式仍由 enso-chat-wide 覆盖。 */
 export const CHAT_COL =
@@ -226,11 +228,36 @@ interface MessageTimelineProps {
   activeHit?: { key: string; nth: number } | null;
 }
 
+/** 用未折叠的调用定位原图：行合并、虚拟化不打断预览，调用消失或资源换代则关闭。 */
+export function MessageTimeline(props: MessageTimelineProps) {
+  const [zoom, setZoom] = useState<ReadImageZoom | null>(null);
+  const scope = useChatHost()?.localImageScope;
+  const source =
+    zoom &&
+    zoom.scope === scope &&
+    props.items.find(
+      (item) =>
+        item.kind === 'tool' &&
+        item.imageToolCallId === zoom.toolCallId &&
+        item.imagePath === zoom.path &&
+        item.state !== 'error'
+    );
+  if (zoom && !source) setZoom(null);
+  return (
+    <ReadImageZoomContext.Provider value={setZoom}>
+      <MessageTimelineBody {...props} />
+      {zoom && source && source.kind === 'tool' && (
+        <ImageLightbox src={zoom.src} alt={source.summary} onClose={() => setZoom(null)} />
+      )}
+    </ReadImageZoomContext.Provider>
+  );
+}
+
 /**
  * 虚拟化消息时间线：Virtuoso 动态测高 + 贴底跟随。
  * 跟随语义（ref-chat-b）：贴底时内容更新自动滚底；用户上滚脱离后停止，滚回底部恢复。
  */
-export function MessageTimeline({
+function MessageTimelineBody({
   ref,
   items,
   busy,

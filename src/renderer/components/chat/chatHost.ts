@@ -38,6 +38,15 @@ export const ChatHostContext = createContext<ChatHost | null>(null);
 /** 正文宿主的真实会话，不依赖全局正在显示的主聊天；侧栏也使用同一标识。 */
 export const ChatSessionContext = createContext<string | null>(null);
 
+/** 看图行可能随回执重新分组，放大图绑定原始调用而不是临时行。 */
+export interface ReadImageZoom {
+  toolCallId: string;
+  path: string;
+  src: string;
+  scope?: string;
+}
+export const ReadImageZoomContext = createContext<((image: ReadImageZoom) => void) | null>(null);
+
 export function useChatHost(): ChatHost | null {
   return useContext(ChatHostContext);
 }

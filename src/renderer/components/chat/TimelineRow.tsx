@@ -30,6 +30,7 @@ import {
   GitCompare,
   Globe,
   History,
+  Images,
   Layers,
   ListTodo,
   LoaderCircle,
@@ -50,6 +51,7 @@ import {
   Wrench,
 } from 'lucide-react';
 import {
+  Fragment,
   memo,
   type ReactNode,
   useCallback,
@@ -92,6 +94,8 @@ import { canRequestSteerWithdrawal, canWithdrawMessage } from '@/stores/sessions
 import { formatDuration, formatTokens } from '@/stores/sessions/stats';
 import {
   exploreStepsKey,
+  type ImageRead,
+  isCompletedImageRead,
   isReadOnlyTool,
   isSandboxTool,
   type SandboxView,
@@ -121,7 +125,7 @@ import { ComposerCommandIcon } from './ComposerCommandIcon';
 import { commandLabel } from './ComposerCommandTray';
 import { ConfirmDialog } from './ConfirmDialog';
 import { CopyButton } from './CopyButton';
-import { ChatSessionContext, useChatHost } from './chatHost';
+import { ChatSessionContext, ReadImageZoomContext, useChatHost } from './chatHost';
 import {
   COMMAND_PROMPTS,
   type ComposerCommandPrompt,
@@ -178,6 +182,27 @@ interface TimelineRowProps {
   onToggleTurn?: (key: string, collapsed: boolean) => void;
 }
 
+function sameImageReads(a: ImageRead[], b: ImageRead[]): boolean {
+  return (
+    a.length === b.length &&
+    a.every((image, i) => {
+      const next = b[i];
+      return (
+        image === next ||
+        (image.key === next.key &&
+          image.imagePath === next.imagePath &&
+          image.imageToolCallId === next.imageToolCallId &&
+          image.summary === next.summary &&
+          image.output === next.output &&
+          image.approvalReview === next.approvalReview &&
+          image.pluginArtifacts === next.pluginArtifacts &&
+          image.rtk === next.rtk &&
+          image.notices === next.notices)
+      );
+    })
+  );
+}
+
 /**
  * 按内容字段比较：buildTimeline 每次产出新 item 对象，直接 memo 无效。
  * 长对话下这层比较挡住了未变行的 markdown 重解析与 DOM 重建。
@@ -221,6 +246,9 @@ function itemEqual(prev: TimelineRowProps, next: TimelineRowProps): boolean {
         (a.kind !== 'thinking' || (b.kind === 'thinking' && a.durationMs === b.durationMs))
       );
     case 'tool':
+      if (isCompletedImageRead(a) && isCompletedImageRead(b)) {
+        return sameImageReads(a.imageReads ?? [a], b.imageReads ?? [b]);
+      }
       return (
         b.kind === 'tool' &&
         a.state === b.state &&
@@ -234,6 +262,7 @@ function itemEqual(prev: TimelineRowProps, next: TimelineRowProps): boolean {
         a.writeContent === b.writeContent &&
         a.fileChanges === b.fileChanges &&
         a.imagePath === b.imagePath &&
+        a.imageToolCallId === b.imageToolCallId &&
         a.todos === b.todos &&
         a.durationMs === b.durationMs &&
         a.startedAt === b.startedAt &&
@@ -1125,6 +1154,7 @@ export const TimelineRow = memo(function TimelineRow({
         />
       );
     case 'tool':
+      if (isCompletedImageRead(item)) return <ReadImagesRow images={item.imageReads ?? [item]} />;
       return item.browser ? (
         <BrowserActivityRow item={item} view={item.browser} />
       ) : (
@@ -2564,6 +2594,68 @@ function SandboxOutput({
   );
 }
 
+/** 连续看图共用一个展开入口，不再为每张缩略图套一层工具详情卡。 */
+function ReadImagesRow({ images }: { images: ImageRead[] }) {
+  const { t } = useI18n();
+  const [expanded, setExpanded] = useState(true);
+  return (
+    <div data-slot="read-images" className="min-w-0">
+      <button
+        type="button"
+        aria-expanded={expanded}
+        onClick={() => setExpanded((open) => !open)}
+        className="codekiln-step-trigger flex min-h-[calc(30rem/14)] items-center gap-1.5 rounded-[8px] text-[calc(13rem/14)] text-muted-foreground tabular-nums transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        <span className="inline-flex size-[calc(22rem/14)] shrink-0 items-center justify-center">
+          <Images aria-hidden className="size-[calc(15rem/14)]" />
+        </span>
+        {images.length === 1
+          ? t('Viewed 1 image')
+          : t('Viewed {{count}} images', { count: images.length })}
+        <ChevronRight
+          aria-hidden
+          className={cn(
+            'size-3.5 shrink-0 transition-transform motion-reduce:transition-none',
+            expanded && 'rotate-90'
+          )}
+        />
+      </button>
+      <AnimatedCollapse open={expanded}>
+        <div className="ml-[calc(10rem/14)] border-l border-border/75 py-1 pl-[calc(16rem/14)]">
+          <div className="flex min-w-0 flex-wrap items-start gap-1.5">
+            {images.map((image) => (
+              <ReadImagePreview
+                key={`${image.key}:${image.imagePath}`}
+                path={image.imagePath}
+                toolCallId={image.imageToolCallId}
+                thumbnailLabel={image.summary}
+                fallback={
+                  <div className="max-h-48 min-w-0 max-w-full overflow-auto rounded-[8px] border border-border/75">
+                    <p className="truncate px-3 py-1 text-xs text-muted-foreground">
+                      {image.summary} · {t('Image file unavailable')}
+                    </p>
+                    <ReadFileView path={image.summary} contents={image.output ?? ''} />
+                  </div>
+                }
+              />
+            ))}
+          </div>
+          {images.map((image) => (
+            <Fragment key={image.key}>
+              {image.approvalReview && <ApprovalReviewBar value={image.approvalReview} />}
+              {!!image.pluginArtifacts?.length && (
+                <PluginArtifactsCard artifacts={image.pluginArtifacts} />
+              )}
+              {image.rtk && <RtkToolStatsBar value={image.rtk} />}
+              {image.notices && <ToolNotices notices={image.notices} />}
+            </Fragment>
+          ))}
+        </div>
+      </AnimatedCollapse>
+    </div>
+  );
+}
+
 /**
  * read 图片：按原文件渲染，限制最大边，点开看全图。
  * 本机（Electron）走 local-image:// 特权协议，读不到时退回文本详情；
@@ -2573,19 +2665,29 @@ function SandboxOutput({
 export function ReadImagePreview({
   path,
   toolCallId,
+  thumbnailLabel,
   fallback,
 }: {
   path: string;
   toolCallId?: string;
+  thumbnailLabel?: string;
   fallback: ReactNode;
 }) {
-  const { state, retry, invalidate } = useLocalImageSource(path, toolCallId);
+  const { state, remote, retry, invalidate } = useLocalImageSource(path, toolCallId);
+  const zoom = useContext(ReadImageZoomContext);
+  const scope = useChatHost()?.localImageScope;
   return (
     <ReadImagePreviewView
       state={state}
       path={path}
+      thumbnailLabel={thumbnailLabel}
       fallback={fallback}
-      remote={Boolean(useChatHost()?.readLocalImage)}
+      remote={remote}
+      onZoom={
+        zoom && toolCallId && (state.status === 'local' || state.status === 'ready')
+          ? () => zoom({ toolCallId, path, src: state.src, scope })
+          : undefined
+      }
       onRetry={retry}
       onBroken={invalidate}
     />
@@ -2597,15 +2699,19 @@ export function ReadImagePreviewView({
   state,
   // path 仅用于调用方定位（失败绑定改按 src 判定），这里不再参与渲染
   path: _path,
+  thumbnailLabel,
   fallback,
   remote,
+  onZoom,
   onRetry,
   onBroken,
 }: {
   state: LocalImageSource;
   path: string;
+  thumbnailLabel?: string;
   fallback: ReactNode;
   remote: boolean;
+  onZoom?: () => void;
   onRetry: () => void;
   onBroken?: () => void;
 }) {
@@ -2649,10 +2755,16 @@ export function ReadImagePreviewView({
   }
   // 本机读不到原文件时保持旧行为：退回文本详情
   if (failed) return fallback;
+  const thumbnail = thumbnailLabel !== undefined;
   return (
-    <div data-slot="read-image" className="w-full min-w-0 px-3 py-3">
+    <div
+      data-slot="read-image"
+      className={thumbnail ? 'min-w-0 max-w-full' : 'w-full min-w-0 px-3 py-3'}
+    >
       <ZoomableImage
         src={state.src}
+        alt={thumbnailLabel}
+        onZoom={onZoom}
         onLoad={(event) => {
           // 远程宿主是浏览器自己解码的 data URL：complete 但 0 宽就是解不出，不能当成功
           // （本机走 local-image:// 特权协议，保持原有「load 即可」语义）
@@ -2666,8 +2778,16 @@ export function ReadImagePreviewView({
           // 坏像素不能留在宿主缓存里，重试必须重新取一张
           onBroken?.();
         }}
-        frameClassName="block w-full"
-        className="mx-auto block max-h-80 max-w-full rounded-md bg-muted/40 object-contain"
+        frameClassName={
+          thumbnail
+            ? 'block max-w-full overflow-hidden rounded-[8px] border border-border bg-muted/40 transition-colors hover:border-muted-foreground/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
+            : 'block w-full'
+        }
+        className={
+          thumbnail
+            ? 'block h-24 w-auto max-w-full object-contain'
+            : 'mx-auto block max-h-80 max-w-full rounded-md bg-muted/40 object-contain'
+        }
       />
       {/*
        * 远程宿主（手机）没有文件监视：同名图片被覆盖后只能由用户主动取新版本。

@@ -98,6 +98,8 @@ export type TimelineItem =
       imagePath?: string;
       /** 目录外 read 图片在手机上的授权引用；工作区图片不需要 */
       imageToolCallId?: string;
+      /** 仅折叠展示时附在首条 read 上，包含首条在内的原始图片读取记录。 */
+      imageReads?: ImageRead[];
       /** edit 工具的替换块，用于渲染 diff；非 edit 为 null */
       edits: EditBlock[] | null;
       /** write 工具写入的文件内容,展开即可查看;非 write 为 null */
@@ -1367,7 +1369,7 @@ function buildMessageTimeline(
               : null;
           const imagePath = generatedImage
             ? readImagePreviewPath({ path: generatedImage.path }, cwd)
-            : part.name === 'read' && !result?.isError
+            : part.name === 'read' && (result ? !result.isError : live)
               ? readImagePreviewPath(part.arguments, cwd)
               : null;
           const codeSearchQuery =
@@ -1980,6 +1982,37 @@ export function isReadOnlyTool(item: { name: string; summary: string; command?: 
   );
 }
 
+export type ImageRead = Extract<TimelineItem, { kind: 'tool' }> & {
+  name: 'read';
+  state: 'ok';
+  imagePath: string;
+};
+
+export function isCompletedImageRead(item: TimelineItem): item is ImageRead {
+  return item.kind === 'tool' && item.name === 'read' && item.state === 'ok' && !!item.imagePath;
+}
+
+/** 只合并原本相邻的成功看图记录；沿用首行 key，流式追加图片时不重置折叠状态。 */
+function mergeAdjacentImageReads(rows: readonly TimelineItem[]): TimelineItem[] {
+  const result: TimelineItem[] = [];
+  for (let i = 0; i < rows.length; i++) {
+    const first = rows[i];
+    if (!isCompletedImageRead(first)) {
+      result.push(first);
+      continue;
+    }
+    const imageReads = [first];
+    while (i + 1 < rows.length) {
+      const next = rows[i + 1];
+      if (!isCompletedImageRead(next)) break;
+      imageReads.push(next);
+      i++;
+    }
+    result.push(imageReads.length > 1 ? { ...first, imageReads } : first);
+  }
+  return result;
+}
+
 /** 仅展示层合并同一消息的相邻思考；保留原始 part 行供流式补丁定位。 */
 function mergeAdjacentThinking(items: readonly TimelineItem[]): TimelineItem[] {
   const result: TimelineItem[] = [];
@@ -2252,7 +2285,7 @@ function withExploreChildren(item: TimelineItem): TimelineItem[] {
     ? [
         item,
         ...nestedChildren(
-          item.browser ? browserDetails(item.children) : item.children,
+          item.browser ? browserDetails(item.children) : mergeAdjacentImageReads(item.children),
           item.browser?.tabId
         ),
       ]
@@ -2469,7 +2502,7 @@ function foldSegments(
   compact: boolean,
   flags: { live: boolean; running: boolean }
 ): TimelineItem[] {
-  const normalized = mergeAdjacentThinking(rows);
+  const normalized = mergeAdjacentImageReads(mergeAdjacentThinking(rows));
   if (compact) {
     const result: TimelineItem[] = [];
     let i = 0;

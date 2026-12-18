@@ -600,6 +600,8 @@ export const zhTranslations: Record<string, string> = {
   'Manage image services': '管理模型服务',
   Saved: '已保存',
   'Image file unavailable': '图片文件已移动或不可用',
+  'Viewed 1 image': '已查看 1 张图像',
+  'Viewed {{count}} images': '已查看 {{count}} 张图像',
   'Loading image…': '正在读取图片…',
   'Refresh image': '刷新图片',
   'Image is too large to preview on the phone': '图片太大，手机上预览不了',

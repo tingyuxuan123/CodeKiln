@@ -19,6 +19,8 @@ const LIGHTBOX_SCRIM = 'rgba(0, 0, 0, 0.75)';
 
 interface ZoomableImageProps {
   src: string;
+  alt?: string;
+  onZoom?: () => void;
   className?: string;
   /** 点击区域；需要把图片限制在父级宽度内时传 `block w-full` */
   frameClassName?: string;
@@ -30,6 +32,8 @@ interface ZoomableImageProps {
 /** 消息里的图片：点击全屏预览，点遮罩或 Esc 关闭 */
 export function ZoomableImage({
   src,
+  alt = '',
+  onZoom,
   className,
   frameClassName,
   onError,
@@ -37,17 +41,6 @@ export function ZoomableImage({
 }: ZoomableImageProps) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
-  useOverlayGuard(open);
-  useNativeCaptionScrim(open, LIGHTBOX_SCRIM);
-
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false);
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open]);
 
   const copy = async () => {
     try {
@@ -69,10 +62,11 @@ export function ZoomableImage({
           render={
             <button
               type="button"
-              onClick={() => setOpen(true)}
+              title={alt || undefined}
+              onClick={onZoom ?? (() => setOpen(true))}
               className={cn('cursor-zoom-in', frameClassName)}
             >
-              <img src={src} alt="" className={className} onError={onError} onLoad={onLoad} />
+              <img src={src} alt={alt} className={className} onError={onError} onLoad={onLoad} />
             </button>
           }
           onContextMenu={(event) => event.stopPropagation()}
@@ -83,20 +77,40 @@ export function ZoomableImage({
           </ContextMenuItem>
         </ContextMenuPopup>
       </ContextMenu>
-      {/* 工具卡片的动画会建立 fixed 包含块；顶层 Portal 避免预览被卡片裁剪。 */}
-      {open &&
-        createPortal(
-          <button
-            type="button"
-            onClick={() => setOpen(false)}
-            className="fixed inset-0 flex cursor-zoom-out items-center justify-center bg-black/75"
-            style={{ zIndex: Z_INDEX.NESTED_MODAL_BACKDROP }}
-            data-enso-float=""
-          >
-            <img src={src} alt="" className="max-h-[92vh] max-w-[92vw] rounded-lg object-contain" />
-          </button>,
-          document.body
-        )}
+      {open && <ImageLightbox src={src} alt={alt} onClose={() => setOpen(false)} />}
     </>
+  );
+}
+
+/** 工具卡片的动画会建立 fixed 包含块；顶层 Portal 避免预览被卡片裁剪。 */
+export function ImageLightbox({
+  src,
+  alt,
+  onClose,
+}: {
+  src: string;
+  alt: string;
+  onClose: () => void;
+}) {
+  useOverlayGuard();
+  useNativeCaptionScrim(true, LIGHTBOX_SCRIM);
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
+  return createPortal(
+    <button
+      type="button"
+      onClick={onClose}
+      className="fixed inset-0 flex cursor-zoom-out items-center justify-center bg-black/75"
+      style={{ zIndex: Z_INDEX.NESTED_MODAL_BACKDROP }}
+      data-enso-float=""
+    >
+      <img src={src} alt={alt} className="max-h-[92vh] max-w-[92vw] rounded-lg object-contain" />
+    </button>,
+    document.body
   );
 }
