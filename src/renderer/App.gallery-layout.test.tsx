@@ -411,6 +411,22 @@ it('分栏布局把更新入口放在标题栏，折叠侧栏时保留同一个�
   expect(titleBar?.querySelector('[data-slot="update-rail"]')).toBe(update);
 });
 
+it('仅在 macOS 分栏右面板打开时启用面板顶栏留白拖动', async () => {
+  useSessionsStore.setState({ activeId: 'a' });
+  useSidePanelStore.setState({ uiByConversation: { a: { width: 360, open: true } } });
+  useSettingsStore.setState({ workspaceLayout: 'panes' });
+  await mountApp();
+  const panel = container.querySelector('[data-slot="side-panel"]')!;
+  const dragEnabled = () => panel.closest('[data-side-panel-window-drag]') !== null;
+  expect(dragEnabled()).toBe(true);
+  await act(() => useSidePanelStore.getState().toggleOpen());
+  expect(dragEnabled()).toBe(false);
+  await act(() => useSidePanelStore.getState().toggleOpen());
+  expect(dragEnabled()).toBe(true);
+  await act(() => useSettingsStore.setState({ workspaceLayout: 'classic' }));
+  expect(dragEnabled()).toBe(false);
+});
+
 it('经典布局保留独立标题栏，不把会话页签条当作窗口标题栏', async () => {
   await mountApp();
   expect(container.querySelector('[data-slot="chat-view"][data-window-drag-region]')).toBeNull();

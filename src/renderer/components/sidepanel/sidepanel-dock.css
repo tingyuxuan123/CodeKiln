@@ -47,6 +47,15 @@
   gap: 4px;
 }
 
+/* 居中排列会让空白槽高度归零。只拉伸顶排留白，纵向分组的下方标题栏仍归 Dockview。 */
+[data-side-panel-window-drag] .enso-side-dock .dv-grid-view .dv-void-container:not(
+    .dv-vertical > .dv-view-container > .dv-view:not(:first-child) *
+  ),
+[data-side-panel-window-drag] .enso-side-dock .side-panel-empty-drag {
+  align-self: stretch;
+  -webkit-app-region: drag;
+}
+
 .enso-side-dock .dv-tabs-container {
   height: 100%;
   align-items: center;

@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { parseHTML } from 'linkedom';
 import postcss from 'postcss';
 import { describe, expect, it } from 'vitest';
 
@@ -64,6 +65,29 @@ describe('工作区圆角卡片', () => {
     expect(dockHeader.height).toContain('var(--workbench-header-height');
     expect(dockHeader.background).toBe('var(--color-background)');
     expect(coworkerTabsSource).toContain('h-[var(--workbench-header-height)]');
+  });
+
+  it('only stretches the top Dockview header gap into a window drag region', () => {
+    const header = `<div class="dv-tabs-and-actions-container">
+      <div class="dv-scrollable"><div class="dv-tab"></div></div>
+      <div class="dv-void-container"></div><div class="dv-right-actions-container"></div>
+    </div>`;
+    const { document } = parseHTML(`<main data-side-panel-window-drag>
+      <div class="enso-side-dock"><div class="dv-grid-view">
+        <div class="dv-split-view-container dv-vertical"><div class="dv-view-container">
+          <div class="dv-view">${header}</div><div class="dv-view">${header}</div>
+        </div></div>
+      </div></div>
+    </main>`);
+    const regions: Element[] = [];
+    sideDockRoot.walkRules((rule) => {
+      rule.walkDecls('-webkit-app-region', (decl) => {
+        if (decl.value !== 'drag') return;
+        regions.push(...document.querySelectorAll(rule.selector));
+        expect(declarations(rule.selectors[0], sideDockRoot)['align-self']).toBe('stretch');
+      });
+    });
+    expect(regions).toEqual([document.querySelector('.dv-void-container')]);
   });
 
   it('keeps only the outer window chrome and background layer square', () => {

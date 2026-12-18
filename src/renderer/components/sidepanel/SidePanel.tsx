@@ -736,6 +736,7 @@ function Watermark(props: IWatermarkPanelProps) {
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex h-[var(--workbench-header-height)] shrink-0 items-center justify-end border-b border-line bg-background px-2.5">
+        <div aria-hidden="true" className="side-panel-empty-drag flex-1" />
         <SidePanelHeaderActions containerApi={props.containerApi} />
       </div>
       <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 bg-background px-6 text-center">
