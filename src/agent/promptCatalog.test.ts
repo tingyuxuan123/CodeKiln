@@ -60,14 +60,12 @@ describe('工具目录', () => {
     expect(section.split('\n').at(-1)).toMatch(/tool_/);
   });
 
-  it('仅辅助发现，保留直接读取与语义搜索分流，不冒充 schema 或工具选型指南', () => {
+  it('仅辅助发现，不在静态目录里推荐未启用的代码搜索', () => {
     const section = renderToolCatalogSection([tool('web_search', 'Search web.')]) ?? '';
     expect(section).toContain('discovery');
     expect(section).toContain('schema');
     expect(section).toContain('guidelines');
-    expect(section).toContain('known path → read');
-    expect(section).toContain('exact symbol → grep');
-    expect(section).toContain('unknown behavior → code_search');
+    expect(section).not.toMatch(/code_search|search_context/);
     expect(section).not.toMatch(
       /rather than.*(?:bash|read|grep)|not list|not visible|not secondary/i
     );
@@ -123,11 +121,71 @@ describe('promptCatalogExtension', () => {
     fixture.options.toolSnippets = { read: 'Read', code_search: 'Search by behavior' };
     const before = structuredClone(fixture.options);
     fixture.run();
-    const { tool_catalog: catalog, ...sections } = fixture.options.sections;
+    const {
+      tool_catalog: catalog,
+      code_navigation: navigation,
+      ...sections
+    } = fixture.options.sections;
     expect(catalog).toContain('- mcp__docs__get:');
     expect(catalog).not.toMatch(/- (read|code_search|disabled|unregistered):/);
+    expect(navigation).toContain('known path → read');
+    expect(navigation).toContain('unknown behavior → code_search');
+    expect(navigation).not.toContain('grep');
     expect(sections).toEqual(before.sections);
     expect({ ...fixture.options, sections }).toEqual(before);
+  });
+
+  it('跨文件定位只推荐当前可直调的搜索；内置搜索启用时不同时推荐 BCE', () => {
+    const bce = 'mcp__bce__search_context';
+    const fixture = setup([
+      tool('read', 'Read.'),
+      tool('grep', 'Grep.'),
+      tool('code_search', 'Search code.'),
+      tool(bce, 'Search code.', 'mcp__bce'),
+    ]);
+    const { options } = fixture;
+    options.toolSnippets = { read: 'Read', grep: 'Grep', code_search: 'Search code' };
+    options.selectedTools = ['read', 'grep', bce];
+    fixture.run();
+    expect(options.sections.code_navigation).toContain('known path → read');
+    expect(options.sections.code_navigation).toContain('exact symbol → grep');
+    expect(options.sections.code_navigation).toMatch(/cross-file.*mcp__bce__search_context first/i);
+    // 真机上 DeepSeek 把“先用”理解成同一批次先排 BCE、再排 shell。
+    expect(options.sections.code_navigation).toMatch(/only tool call in (?:the|that) batch/i);
+    expect(options.sections.code_navigation).toMatch(/wait for (?:its|the) result/i);
+    expect(options.sections.code_navigation).toContain('project_root_path');
+    expect(options.sections.code_navigation).toContain('query');
+    expect(Object.values(options.sections).join('\n')).not.toContain('code_search');
+
+    options.selectedTools.push('code_search');
+    fixture.run();
+    expect(options.sections.code_navigation).toContain('unknown behavior → code_search');
+    expect(options.sections.code_navigation).not.toContain(bce);
+    expect(options.sections.tool_catalog).toContain(bce);
+
+    options.hiddenTools = ['code_search', bce];
+    fixture.run();
+    expect(options.sections.code_navigation).toContain('exact symbol → grep');
+    expect(Object.values(options.sections).join('\n')).not.toMatch(/code_search|search_context/);
+    fixture.tools([]);
+    fixture.run();
+    expect(options.sections).not.toHaveProperty('code_navigation');
+  });
+
+  it('未注册的搜索名、增强提示工具和其他 MCP 的同名工具不触发语义搜索指引', () => {
+    const fixture = setup([
+      tool('mcp__docs__search_context', 'Search code.', 'mcp__docs'),
+      tool('mcp__bce__enhance_prompt', 'Enhance.', 'mcp__bce'),
+    ]);
+    fixture.options.selectedTools = [
+      'mcp__docs__search_context',
+      'mcp__bce__enhance_prompt',
+      'mcp__bce__search_context',
+      'code_search',
+    ];
+    fixture.run();
+    expect(fixture.options.sections).not.toHaveProperty('code_navigation');
+    expect(fixture.options.sections.tool_catalog).toContain('mcp__docs__search_context');
   });
 
   it('动态添加、删除、启停每轮重算，复用 options 时清掉旧目录', () => {

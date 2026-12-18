@@ -203,22 +203,33 @@ it.each(models.flatMap((model) => [false, true].map((persona) => ({ model, perso
     ).toEqual(JSON.parse(JSON.stringify(tool('mcp__docs__get').parameters)));
 
     api!.registerTool(tool('mcp__docs__search'));
-    session.setActiveToolsByName([
-      'read',
-      'grep',
-      'code_search',
-      'mcp__docs__search',
-      'vetd_create',
-    ]);
+    const bce = 'mcp__bce__search_context';
+    api!.registerTool({
+      name: bce,
+      label: 'BCE',
+      description: 'Search the codebase.',
+      namespace: { name: 'mcp__bce', description: 'bce' },
+      parameters: Type.Object({ project_root_path: Type.String(), query: Type.String() }),
+      execute: vi.fn(),
+    });
+    session.setActiveToolsByName(['read', 'grep', bce, 'mcp__docs__search', 'vetd_create']);
     await session.prompt('Added and switched');
     const second = getCurrentSystemPrompt(requests[1]!.messages);
     expect(second).not.toContain('<image_generation_routing>');
     expect(second).not.toContain('without a separate confirmation');
     expect(second).toContain('- mcp__docs__search:');
     expect(second).not.toContain('- mcp__docs__get:');
+    const names = getCurrentTools(requests[1]!.messages).map((t) => t.name);
+    expect(names).toContain(bce);
+    expect(names).not.toContain('code_search');
+    expect(second).not.toContain('code_search');
+    expect(second).toMatch(/<code_navigation>[^<]*mcp__bce__search_context first/i);
     api!.registerTool({ ...tool('mcp__docs__search'), exposure: 'hidden' });
     session.setActiveToolsByName(['read', 'grep', 'code_search']);
     await session.prompt('Removed');
-    expect(getCurrentSystemPrompt(requests[2]!.messages)).not.toContain('<tool_catalog>');
+    const third = getCurrentSystemPrompt(requests[2]!.messages);
+    expect(third).not.toContain('<tool_catalog>');
+    expect(third).not.toContain(bce);
+    expect(third).toContain(codeSearch.promptSnippet);
   }
 );

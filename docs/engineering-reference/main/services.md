@@ -396,8 +396,11 @@ wait 只返回 Run 状态；取正文必须用 `operation=report` + runId，task
 
 `promptCatalog.ts` 在 `before_agent_start` 为已激活、已注册且没有 prompt snippet 的工具
 补充有界的 `tool_catalog` 段。每轮从 SDK 当前工具表重算，空目录删除旧段；来源和名称排序稳定。
-它不改 schema、工具使用准则、子代理模型选型说明或完整 skills 描述；代码导航仍遵循
-已知路径用 read、已知符号用 grep、未知行为用 code_search。扩展应先于最终 persona 替换运行。
+目录不改 schema、工具使用准则、子代理模型选型说明或完整 skills 描述。独立的 `code_navigation`
+按本轮实际声明的工具（含有 snippet 的工具，不含 `hiddenTools`）生成：已知路径用 read、精确符号
+用 grep；未知行为优先沿用已启用的 `code_search`。未启用内置搜索且能直调
+`mcp__bce__search_context` 时，提示跨文件流程先单独调用 BCE，等结果再本地核对；无相关命中或失败时回退。
+业务词不等于精确符号。只指导选型，不替模型调用或拦截工具。扩展应先于最终 persona 替换运行。
 回归：`promptCatalog.test.ts` 与真实 SDK 链路 `promptCatalog.session.test.ts`。
 
 ## 扫描器的三件套结构
