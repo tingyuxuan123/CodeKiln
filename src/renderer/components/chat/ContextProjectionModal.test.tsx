@@ -112,15 +112,25 @@ describe('ContextProjectionModal', () => {
     expect(text).toContain('Calibrated');
     expect(text).toContain('1200');
     expect(text).toContain('1150');
-    expect(text).toContain('b00001');
-    expect(text).toContain('b00002');
-    expect(text).toContain('Superseded');
-    expect(text).toContain('Active');
-    expect(text).toContain('m00001');
-    expect(text).toContain('Archived');
-    expect(text).toContain('Visible');
-    expect(text).toContain('Start investigating context engine');
-    expect(text).toContain('Ready to render modal');
+
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-projection-tab="blocks"]')?.click();
+    });
+    const blocksText = host.textContent ?? '';
+    expect(blocksText).toContain('b00001');
+    expect(blocksText).toContain('b00002');
+    expect(blocksText).toContain('Superseded');
+    expect(blocksText).toContain('Active');
+
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-projection-tab="messages"]')?.click();
+    });
+    const messagesText = host.textContent ?? '';
+    expect(messagesText).toContain('m00001');
+    expect(messagesText).toContain('Archived');
+    expect(messagesText).toContain('Visible');
+    expect(messagesText).toContain('Start investigating context engine');
+    expect(messagesText).toContain('Ready to render modal');
 
     await act(async () => {
       root.unmount();

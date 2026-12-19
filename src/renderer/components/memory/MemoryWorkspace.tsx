@@ -1,7 +1,21 @@
 import type { MemoryWikiVersionSummary } from '@shared/contextMemoryIpc';
 import type { Kind, Scope, StoredEntry, StoredPage } from '@shared/memory/types';
-import { AlertTriangle, ArrowLeft, RefreshCw, Search } from 'lucide-react';
+import {
+  AlertTriangle,
+  ArrowLeft,
+  BookOpen,
+  GitPullRequestDraft,
+  Lightbulb,
+  RefreshCw,
+  Search,
+  ShieldCheck,
+  Sparkles,
+  StickyNote,
+  X,
+} from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import ReactMarkdown, { type Components } from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -12,6 +26,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import { Tabs, TabsList, TabsTab } from '@/components/ui/tabs';
 import { useI18n } from '@/i18n';
 import { cn } from '@/lib/utils';
 import { useSettingsStore } from '@/stores/settings';
@@ -19,14 +34,97 @@ import { DreamingPanel } from './DreamingPanel';
 
 type MemoryTab = 'wiki' | 'user_rule' | 'lesson' | 'proposal' | 'note' | 'dreaming';
 
-const TAB_ITEMS: Array<{ id: MemoryTab; label: string }> = [
-  { id: 'wiki', label: 'Wiki' },
-  { id: 'user_rule', label: 'User rules' },
-  { id: 'lesson', label: 'Lessons' },
-  { id: 'proposal', label: 'Proposals' },
-  { id: 'note', label: 'Notes' },
-  { id: 'dreaming', label: 'Dreaming' },
+const TAB_ITEMS: Array<{ id: MemoryTab; label: string; icon: typeof BookOpen }> = [
+  { id: 'wiki', label: 'Wiki', icon: BookOpen },
+  { id: 'user_rule', label: 'User rules', icon: ShieldCheck },
+  { id: 'lesson', label: 'Lessons', icon: Lightbulb },
+  { id: 'proposal', label: 'Proposals', icon: GitPullRequestDraft },
+  { id: 'note', label: 'Notes', icon: StickyNote },
+  { id: 'dreaming', label: 'Dreaming', icon: Sparkles },
 ];
+
+const WIKI_REMARK_PLUGINS = [remarkGfm];
+
+const WIKI_MARKDOWN_COMPONENTS: Components = {
+  h1: ({ children }) => (
+    <h1 className="mt-5 mb-2 font-semibold text-[calc(18rem/14)] tracking-tight text-foreground first:mt-0">
+      {children}
+    </h1>
+  ),
+  h2: ({ children }) => (
+    <h2 className="mt-5 mb-2 border-line border-b pb-1.5 font-semibold text-[calc(15.5rem/14)] tracking-tight text-foreground first:mt-0">
+      {children}
+    </h2>
+  ),
+  h3: ({ children }) => (
+    <h3 className="mt-4 mb-1.5 font-semibold text-[calc(13.5rem/14)] text-foreground first:mt-0">
+      {children}
+    </h3>
+  ),
+  p: ({ children }) => (
+    <p className="my-2 text-[calc(13rem/14)] leading-relaxed text-foreground/90 first:mt-0 last:mb-0">
+      {children}
+    </p>
+  ),
+  ul: ({ children }) => (
+    <ul className="my-2 list-disc space-y-1 pl-5 text-[calc(13rem/14)] leading-relaxed text-foreground/90">
+      {children}
+    </ul>
+  ),
+  ol: ({ children }) => (
+    <ol className="my-2 list-decimal space-y-1 pl-5 text-[calc(13rem/14)] leading-relaxed text-foreground/90">
+      {children}
+    </ol>
+  ),
+  li: ({ children }) => <li className="pl-0.5">{children}</li>,
+  blockquote: ({ children }) => (
+    <blockquote className="my-3 rounded-r-lg border-brand/50 border-l-2 bg-muted/40 px-3.5 py-2 text-[calc(12.5rem/14)] text-foreground/85">
+      {children}
+    </blockquote>
+  ),
+  code: ({ className, children }) => {
+    const isBlock = Boolean(className?.includes('language-'));
+    if (isBlock) {
+      return <code className={cn('font-mono text-[calc(12rem/14)]', className)}>{children}</code>;
+    }
+    return (
+      <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[calc(11.5rem/14)] text-foreground">
+        {children}
+      </code>
+    );
+  },
+  pre: ({ children }) => (
+    <pre className="my-3 overflow-x-auto rounded-lg border border-line bg-muted/45 p-3.5 font-mono text-[calc(12rem/14)] leading-relaxed text-foreground">
+      {children}
+    </pre>
+  ),
+  table: ({ children }) => (
+    <div className="my-3 overflow-x-auto rounded-lg border border-line">
+      <table className="w-full border-collapse text-left text-[calc(12.5rem/14)]">{children}</table>
+    </div>
+  ),
+  th: ({ children }) => (
+    <th className="border-line border-b bg-muted/50 px-3 py-2 font-medium text-foreground">
+      {children}
+    </th>
+  ),
+  td: ({ children }) => (
+    <td className="border-line/70 border-b px-3 py-2 text-foreground/90 last:border-b-0">
+      {children}
+    </td>
+  ),
+  hr: () => <hr className="my-4 border-line" />,
+  a: ({ href, children }) => (
+    <a
+      href={href}
+      target="_blank"
+      rel="noreferrer"
+      className="text-brand underline underline-offset-4 hover:opacity-85"
+    >
+      {children}
+    </a>
+  ),
+};
 
 function entryKindsForTab(tab: MemoryTab): Kind[] {
   switch (tab) {
@@ -41,6 +139,33 @@ function entryKindsForTab(tab: MemoryTab): Kind[] {
     default:
       return [];
   }
+}
+
+function StatusDot({ tone, label }: { tone: 'active' | 'digested' | 'invalid'; label: string }) {
+  return (
+    <span
+      className={cn(
+        'inline-flex shrink-0 items-center gap-1.5 font-medium text-[calc(11.5rem/14)]',
+        tone === 'active' && 'text-success',
+        tone === 'digested' && 'text-info',
+        tone === 'invalid' && 'text-muted-foreground'
+      )}
+    >
+      <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-current" />
+      <span>{label}</span>
+    </span>
+  );
+}
+
+function EmptyState({ icon: Icon, message }: { icon: typeof BookOpen; message: string }) {
+  return (
+    <div className="flex flex-col items-center justify-center rounded-xl border border-line border-dashed bg-card/40 px-6 py-12 text-center">
+      <div className="mb-3 flex size-10 items-center justify-center rounded-xl bg-muted text-muted-foreground">
+        <Icon className="size-5" aria-hidden />
+      </div>
+      <p className="max-w-sm text-[calc(13rem/14)] text-muted-foreground">{message}</p>
+    </div>
+  );
 }
 
 export function MemoryWorkspace({
@@ -259,413 +384,459 @@ export function MemoryWorkspace({
     [versions, currentVersion, t]
   );
 
+  const activeTabMeta = TAB_ITEMS.find((item) => item.id === tab) ?? TAB_ITEMS[0];
+
   return (
-    <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col bg-background text-foreground">
-      <header className="flex shrink-0 flex-wrap items-center gap-2 border-b border-line px-4 py-2.5">
-        {onBack && (
-          <Button variant="ghost" size="icon-sm" onClick={onBack} aria-label={t('Back')}>
-            <ArrowLeft className="size-4" />
-          </Button>
-        )}
-        <h1 className="font-semibold text-[calc(14.5rem/14)]">{t('Memory')}</h1>
-
-        <div className="ml-2 inline-flex rounded-[6px] border border-border bg-muted/40 p-0.5">
-          {(['project', 'global'] as const).map((nextScope) => (
-            <button
-              key={nextScope}
-              type="button"
-              data-memory-scope={nextScope}
-              onClick={() => setScope(nextScope)}
-              className={cn(
-                'rounded-[4px] px-2.5 py-1 text-[calc(11.5rem/14)] font-medium transition-colors',
-                scope === nextScope
-                  ? 'bg-background text-foreground shadow-xs'
-                  : 'text-muted-foreground hover:text-foreground'
+    <main
+      data-slot="memory-workspace"
+      className="relative @container flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-panel text-foreground"
+    >
+      {/* 标题与作用域切换固定在顶部，匹配 ExtensionsPage 的主工作区节奏 */}
+      <div data-slot="memory-header" className="shrink-0 bg-panel pt-5 pb-3">
+        <div className="mx-auto w-full max-w-[1016px] px-5 sm:px-8">
+          <header className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
+            <div className="flex min-w-0 items-center gap-2">
+              {onBack && (
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  className="-ml-1.5 text-muted-foreground"
+                  onClick={onBack}
+                  aria-label={t('Back')}
+                  title={t('Back')}
+                >
+                  <ArrowLeft />
+                </Button>
               )}
-            >
-              {nextScope === 'project' ? t('Project') : t('Global')}
-            </button>
-          ))}
-        </div>
-
-        {scope === 'project' && localProjects.length > 0 && (
-          <Select
-            items={projectItems}
-            value={selectedProjectId ?? ''}
-            onValueChange={(value) => setSelectedProjectId(value ? String(value) : null)}
-          >
-            <SelectTrigger className="w-48" data-slot="memory-project-trigger">
-              <SelectValue placeholder={t('Select project')} />
-            </SelectTrigger>
-            <SelectPopup>
-              {localProjects.map((project) => (
-                <SelectItem key={project.id} value={project.id}>
-                  {project.alias?.trim() || project.name}
-                </SelectItem>
-              ))}
-            </SelectPopup>
-          </Select>
-        )}
-
-        <div className="relative ml-auto flex min-w-[180px] flex-1 max-w-xs items-center">
-          <Search className="pointer-events-none absolute left-2.5 size-3.5 text-muted-foreground" />
-          <Input
-            type="search"
-            size="sm"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder={t('Search memory…')}
-            className="w-full [&_input]:pl-8"
-          />
-        </div>
-
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={() => void loadData()}
-          disabled={loading || tab === 'dreaming'}
-        >
-          <RefreshCw className="size-3.5" />
-          {t('Refresh')}
-        </Button>
-      </header>
-
-      <nav className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-line px-4 py-1.5">
-        {TAB_ITEMS.map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            data-memory-tab={item.id}
-            onClick={() => setTab(item.id)}
-            className={cn(
-              'shrink-0 rounded-[6px] px-2.5 py-1 text-[calc(12rem/14)] font-medium transition-colors',
-              tab === item.id
-                ? 'bg-selection text-brand'
-                : 'text-muted-foreground hover:bg-accent hover:text-foreground'
-            )}
-          >
-            {t(item.label)}
-          </button>
-        ))}
-      </nav>
-
-      <main className="min-h-0 flex-1 overflow-y-auto p-4">
-        {error && (
-          <div className="mb-3 rounded-[6px] border border-destructive/30 bg-destructive/10 px-3 py-2 text-[calc(12rem/14)] text-destructive">
-            {error}
-          </div>
-        )}
-
-        {tab === 'dreaming' ? (
-          scope === 'global' ? (
-            <div className="rounded-[8px] border border-border bg-muted/20 p-4 text-[calc(12.5rem/14)] text-muted-foreground">
-              {t('Dreaming runs per local project. Switch scope to Project to configure it.')}
+              <h1 className="font-semibold text-[calc(26rem/14)] tracking-tight">{t('Memory')}</h1>
             </div>
-          ) : (
-            <DreamingPanel projectId={selectedProjectId} />
-          )
-        ) : !scopeReady ? (
-          <div className="rounded-[8px] border border-border bg-muted/20 p-4 text-[calc(12.5rem/14)] text-muted-foreground">
-            {t('No local projects available. Add a local project or switch to Global scope.')}
-          </div>
-        ) : tab === 'wiki' ? (
-          <div className="flex h-full min-h-[320px] flex-col gap-3">
-            {versions.length === 0 ? (
-              <div className="rounded-[8px] border border-border bg-muted/20 p-4 text-[calc(12.5rem/14)] text-muted-foreground">
-                {loading ? t('Loading…') : t('No wiki versions published yet.')}
-              </div>
-            ) : (
-              <>
-                <div className="flex flex-wrap items-center gap-3 rounded-[6px] border border-border bg-muted/20 px-3 py-2 text-[calc(12rem/14)]">
-                  <span className="font-medium text-muted-foreground">{t('Version')}</span>
-                  <Select
-                    items={versionItems}
-                    value={activeVersion ? String(activeVersion.meta.version) : ''}
-                    onValueChange={(value) => {
-                      const next = Number(value);
-                      if (Number.isFinite(next)) {
-                        setSelectedVersion(next);
-                        const v = versions.find((item) => item.meta.version === next);
-                        setSelectedPageRef(v?.pages[0]?.ref ?? null);
-                      }
-                    }}
+
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              {scope === 'project' && localProjects.length > 0 && (
+                <Select
+                  items={projectItems}
+                  value={selectedProjectId ?? ''}
+                  onValueChange={(value) => setSelectedProjectId(value ? String(value) : null)}
+                >
+                  <SelectTrigger className="w-44" data-slot="memory-project-trigger">
+                    <SelectValue placeholder={t('Select project')} />
+                  </SelectTrigger>
+                  <SelectPopup>
+                    {localProjects.map((project) => (
+                      <SelectItem key={project.id} value={project.id}>
+                        {project.alias?.trim() || project.name}
+                      </SelectItem>
+                    ))}
+                  </SelectPopup>
+                </Select>
+              )}
+
+              <Tabs
+                value={scope}
+                onValueChange={(value) => {
+                  if (value === 'project' || value === 'global') setScope(value);
+                }}
+              >
+                <TabsList aria-label={t('Memory')}>
+                  <TabsTab value="project" data-memory-scope="project">
+                    {t('Project')}
+                  </TabsTab>
+                  <TabsTab value="global" data-memory-scope="global">
+                    {t('Global')}
+                  </TabsTab>
+                </TabsList>
+              </Tabs>
+
+              <Button
+                variant="outline"
+                size="icon-sm"
+                onClick={() => void loadData()}
+                disabled={loading || tab === 'dreaming'}
+                aria-label={t('Refresh')}
+                title={t('Refresh')}
+              >
+                <RefreshCw className={cn('size-3.5', loading && 'animate-spin')} />
+              </Button>
+            </div>
+          </header>
+        </div>
+      </div>
+
+      <div className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
+        <div className="mx-auto w-full max-w-[1016px] space-y-5 px-5 pt-2 pb-10 sm:px-8">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <Tabs
+              value={tab}
+              onValueChange={(value) => {
+                if (TAB_ITEMS.some((item) => item.id === value)) setTab(value as MemoryTab);
+              }}
+              className="min-w-0 max-w-full overflow-x-auto"
+            >
+              <TabsList aria-label={t('Memory')}>
+                {TAB_ITEMS.map((item) => {
+                  const Icon = item.icon;
+                  return (
+                    <TabsTab key={item.id} value={item.id} data-memory-tab={item.id}>
+                      <Icon className="size-3.5" aria-hidden />
+                      {t(item.label)}
+                    </TabsTab>
+                  );
+                })}
+              </TabsList>
+            </Tabs>
+
+            {tab !== 'dreaming' && (
+              <div className="relative min-w-[180px] max-w-[260px] flex-1">
+                <Search className="pointer-events-none absolute top-1/2 left-2.5 z-10 size-3.5 -translate-y-1/2 text-muted-foreground" />
+                <Input
+                  type="search"
+                  size="sm"
+                  value={query}
+                  onChange={(event) => setQuery(event.target.value)}
+                  placeholder={t('Search memory…')}
+                  className="bg-muted/60 [&_input]:pr-8 [&_input]:pl-8"
+                />
+                {query && (
+                  <button
+                    type="button"
+                    aria-label={t('Clear search')}
+                    className="absolute inset-y-0 right-1 flex w-7 items-center justify-center text-muted-foreground hover:text-foreground"
+                    onClick={() => setQuery('')}
                   >
-                    <SelectTrigger className="w-36" data-slot="wiki-version-trigger">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectPopup>
-                      {versions.map((v) => (
-                        <SelectItem key={v.meta.version} value={String(v.meta.version)}>
-                          {`v${v.meta.version}${v.meta.version === currentVersion ? ` (${t('Current')})` : ''}`}
-                        </SelectItem>
-                      ))}
-                    </SelectPopup>
-                  </Select>
-                  {activeVersion && (
-                    <>
-                      <span className="text-muted-foreground">
+                    <X className="size-3.5" />
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+
+          {error && (
+            <div
+              role="alert"
+              className="rounded-xl border border-destructive/30 bg-destructive/10 px-4 py-2.5 text-[calc(12.5rem/14)] text-destructive"
+            >
+              {error}
+            </div>
+          )}
+
+          {tab === 'dreaming' ? (
+            scope === 'global' ? (
+              <EmptyState
+                icon={Sparkles}
+                message={t(
+                  'Dreaming runs per local project. Switch scope to Project to configure it.'
+                )}
+              />
+            ) : (
+              <DreamingPanel projectId={selectedProjectId} />
+            )
+          ) : !scopeReady ? (
+            <EmptyState
+              icon={BookOpen}
+              message={t(
+                'No local projects available. Add a local project or switch to Global scope.'
+              )}
+            />
+          ) : tab === 'wiki' ? (
+            versions.length === 0 ? (
+              <EmptyState
+                icon={BookOpen}
+                message={loading ? t('Loading…') : t('No wiki versions published yet.')}
+              />
+            ) : (
+              <div className="space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-card/80 px-4 py-2.5 text-[calc(12rem/14)]">
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <span className="font-medium text-muted-foreground">{t('Version')}</span>
+                    <Select
+                      items={versionItems}
+                      value={activeVersion ? String(activeVersion.meta.version) : ''}
+                      onValueChange={(value) => {
+                        const next = Number(value);
+                        if (Number.isFinite(next)) {
+                          setSelectedVersion(next);
+                          const v = versions.find((item) => item.meta.version === next);
+                          setSelectedPageRef(v?.pages[0]?.ref ?? null);
+                        }
+                      }}
+                    >
+                      <SelectTrigger className="w-36" data-slot="wiki-version-trigger">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectPopup>
+                        {versions.map((v) => (
+                          <SelectItem key={v.meta.version} value={String(v.meta.version)}>
+                            {`v${v.meta.version}${v.meta.version === currentVersion ? ` (${t('Current')})` : ''}`}
+                          </SelectItem>
+                        ))}
+                      </SelectPopup>
+                    </Select>
+                    {activeVersion && (
+                      <span className="text-[calc(11.5rem/14)] text-muted-foreground tabular-nums">
                         {activeVersion.meta.published_at}
                       </span>
+                    )}
+                  </div>
+                  {activeVersion && (
+                    <div className="flex flex-wrap items-center gap-2">
                       <Badge variant="outline" size="sm">
                         {t('Consumed notes')}: {activeVersion.consumedCount}
                       </Badge>
                       {activeVersion.meta.reviewed_head && (
-                        <Badge variant="secondary" size="sm">
+                        <Badge variant="secondary" size="sm" className="font-mono">
                           {activeVersion.meta.reviewed_head.ref}@
                           {activeVersion.meta.reviewed_head.oid.slice(0, 7)}
                         </Badge>
                       )}
-                    </>
+                    </div>
                   )}
                 </div>
 
-                <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 md:grid-cols-[260px_1fr]">
-                  <aside className="space-y-1.5 overflow-y-auto rounded-[8px] border border-border bg-muted/15 p-2">
-                    {(activeVersion?.pages ?? []).map((page) => (
-                      <button
-                        key={page.ref}
-                        type="button"
-                        data-wiki-page={page.slug}
-                        onClick={() => setSelectedPageRef(page.ref)}
-                        className={cn(
-                          'flex w-full flex-col gap-0.5 rounded-[6px] px-2.5 py-2 text-left transition-colors',
-                          selectedPageRef === page.ref
-                            ? 'bg-selection text-brand'
-                            : 'hover:bg-accent'
-                        )}
-                      >
-                        <div className="flex items-center gap-1.5">
-                          <span className="min-w-0 flex-1 truncate font-medium text-[calc(12rem/14)]">
-                            {page.title}
-                          </span>
-                          {page.listed && (
-                            <Badge variant="info" size="sm">
-                              {t('Listed')}
-                            </Badge>
+                <div className="grid grid-cols-1 items-start gap-4 @min-[760px]:grid-cols-[248px_1fr]">
+                  <aside className="space-y-1 rounded-xl border border-line bg-card p-2">
+                    {(activeVersion?.pages ?? []).map((page) => {
+                      const active = selectedPageRef === page.ref;
+                      return (
+                        <button
+                          key={page.ref}
+                          type="button"
+                          data-wiki-page={page.slug}
+                          onClick={() => setSelectedPageRef(page.ref)}
+                          className={cn(
+                            'flex w-full flex-col gap-0.5 rounded-lg px-3 py-2 text-left transition-colors',
+                            active
+                              ? 'bg-selection text-foreground shadow-[inset_0_0_0_1px_var(--selection-border)]'
+                              : 'hover:bg-accent/70'
                           )}
-                        </div>
-                        <p className="line-clamp-2 text-[calc(11rem/14)] text-muted-foreground">
-                          {page.summary}
-                        </p>
-                      </button>
-                    ))}
+                        >
+                          <div className="flex items-center gap-1.5">
+                            <span className="min-w-0 flex-1 truncate font-medium text-[calc(12.5rem/14)]">
+                              {page.title}
+                            </span>
+                            {page.listed && (
+                              <Badge variant="info" size="sm">
+                                {t('Listed')}
+                              </Badge>
+                            )}
+                          </div>
+                          {page.summary && (
+                            <p className="line-clamp-2 text-[calc(11.5rem/14)] text-muted-foreground">
+                              {page.summary}
+                            </p>
+                          )}
+                        </button>
+                      );
+                    })}
                   </aside>
 
-                  <article className="space-y-3 overflow-y-auto rounded-[8px] border border-border bg-background p-4">
+                  <article className="min-w-0 space-y-4 rounded-xl border border-line bg-card p-5 sm:p-6">
                     {!selectedPage ? (
-                      <p className="text-muted-foreground text-[calc(12rem/14)]">
+                      <p className="text-[calc(12.5rem/14)] text-muted-foreground">
                         {t('Select a wiki page to view its contents.')}
                       </p>
                     ) : (
                       <>
-                        <div className="flex flex-wrap items-center gap-2">
-                          <h2 className="font-semibold text-[calc(15rem/14)]">
-                            {selectedPage.header.title}
-                          </h2>
-                          {selectedPage.header.listed && (
-                            <Badge variant="info" size="sm">
-                              {t('Listed')}
-                            </Badge>
-                          )}
-                          <code className="text-[calc(11rem/14)] text-muted-foreground">
+                        <div className="space-y-1 border-line border-b pb-3.5">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <h2 className="font-semibold text-[calc(18rem/14)] tracking-tight">
+                              {selectedPage.header.title}
+                            </h2>
+                            {selectedPage.header.listed && (
+                              <Badge variant="info" size="sm">
+                                {t('Listed')}
+                              </Badge>
+                            )}
+                          </div>
+                          <code className="block font-mono text-[calc(11rem/14)] text-muted-foreground">
                             {selectedPage.ref}
                           </code>
                         </div>
 
                         {selectedPage.staleSources.length > 0 && (
                           <div
-                            className="space-y-1 rounded-[6px] border border-warning/40 bg-warning/10 p-3 text-[calc(12rem/14)] text-warning-foreground"
+                            className="space-y-1.5 rounded-lg border border-warning/35 bg-warning/10 px-3.5 py-2.5 text-[calc(12rem/14)] text-warning-foreground"
                             data-slot="wiki-stale-warning"
                           >
                             <div className="flex items-center gap-1.5 font-medium">
                               <AlertTriangle className="size-4 shrink-0" />
                               {t('Stale source warning')}
                             </div>
-                            <ul className="list-disc pl-5 text-[calc(11.5rem/14)]">
+                            <ul className="list-disc space-y-0.5 pl-5 text-[calc(11.5rem/14)]">
                               {selectedPage.staleSources.map((stale) => (
                                 <li key={`${stale.ref}:${stale.reason}`}>
-                                  <code>{stale.ref}</code> — {stale.reason}
+                                  <code className="font-mono">{stale.ref}</code> — {stale.reason}
                                 </li>
                               ))}
                             </ul>
                           </div>
                         )}
 
+                        <div className="min-w-0">
+                          <ReactMarkdown
+                            remarkPlugins={WIKI_REMARK_PLUGINS}
+                            components={WIKI_MARKDOWN_COMPONENTS}
+                          >
+                            {selectedPage.body}
+                          </ReactMarkdown>
+                        </div>
+
                         {selectedPage.header.sources.length > 0 && (
-                          <div className="flex flex-wrap items-center gap-1.5">
+                          <div className="flex flex-wrap items-center gap-1.5 border-line border-t pt-3">
                             <span className="text-[calc(11rem/14)] text-muted-foreground">
                               {t('Sources')}:
                             </span>
                             {selectedPage.header.sources.map((src) => (
-                              <Badge key={src} variant="outline" size="sm">
+                              <Badge key={src} variant="outline" size="sm" className="font-mono">
                                 {src}
                               </Badge>
                             ))}
                           </div>
                         )}
-
-                        <pre className="whitespace-pre-wrap rounded-[6px] border border-border bg-muted/20 p-3 font-sans text-[calc(12.5rem/14)] leading-relaxed text-foreground">
-                          {selectedPage.body}
-                        </pre>
                       </>
                     )}
                   </article>
                 </div>
-              </>
-            )}
-          </div>
-        ) : filteredEntries.length === 0 ? (
-          <div className="rounded-[8px] border border-border bg-muted/20 p-4 text-[calc(12.5rem/14)] text-muted-foreground">
-            {loading ? t('Loading…') : t('No matching memory entries.')}
-          </div>
-        ) : (
-          <div className="space-y-3">
-            {filteredEntries.map((item) => {
-              const { entry } = item;
-              const isDigested = entry.kind === 'note' && digestedSet.has(entry.id);
-              const isPendingProposal =
-                entry.kind === 'proposal' &&
-                entry.status === 'active' &&
-                !entry.accepted_as &&
-                !entry.rejected;
-              const busy = mutatingId === entry.id;
+              </div>
+            )
+          ) : filteredEntries.length === 0 ? (
+            <EmptyState
+              icon={activeTabMeta.icon}
+              message={loading ? t('Loading…') : t('No matching memory entries.')}
+            />
+          ) : (
+            <div className="space-y-3">
+              {filteredEntries.map((item) => {
+                const { entry } = item;
+                const isDigested = entry.kind === 'note' && digestedSet.has(entry.id);
+                const isPendingProposal =
+                  entry.kind === 'proposal' &&
+                  entry.status === 'active' &&
+                  !entry.accepted_as &&
+                  !entry.rejected;
+                const busy = mutatingId === entry.id;
+                const statusTone =
+                  entry.status === 'invalid' ? 'invalid' : isDigested ? 'digested' : 'active';
+                const statusLabel =
+                  entry.status === 'invalid'
+                    ? t('Invalid')
+                    : isDigested
+                      ? t('Digested')
+                      : t('Active');
 
-              return (
-                <article
-                  key={item.ref}
-                  data-memory-entry={entry.id}
-                  className="space-y-2 rounded-[8px] border border-border bg-background p-3.5 text-[calc(12rem/14)]"
-                >
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div className="min-w-0 space-y-0.5">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <h3 className="font-semibold text-[calc(13rem/14)] text-foreground">
-                          {entry.title}
-                        </h3>
-                        <Badge
-                          variant={
-                            entry.status === 'invalid'
-                              ? 'outline'
-                              : isDigested
-                                ? 'secondary'
-                                : 'success'
-                          }
-                          size="sm"
-                        >
-                          {entry.status === 'invalid'
-                            ? t('Invalid')
-                            : isDigested
-                              ? t('Digested')
-                              : t('Active')}
-                        </Badge>
-                        {entry.accepted_as && (
-                          <Badge variant="info" size="sm">
-                            {t('Accepted')}: {entry.accepted_as}
-                          </Badge>
-                        )}
-                        {entry.rejected && (
-                          <Badge variant="error" size="sm">
-                            {t('Rejected')}
-                          </Badge>
-                        )}
+                return (
+                  <article
+                    key={item.ref}
+                    data-memory-entry={entry.id}
+                    className="space-y-3 rounded-xl border border-line bg-card p-4 transition-colors hover:border-border sm:p-5"
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h3 className="font-semibold text-[calc(14rem/14)] text-foreground">
+                            {entry.title}
+                          </h3>
+                          <StatusDot tone={statusTone} label={statusLabel} />
+                          {entry.accepted_as && (
+                            <Badge variant="info" size="sm">
+                              {t('Accepted')}: {entry.accepted_as}
+                            </Badge>
+                          )}
+                          {entry.rejected && (
+                            <Badge variant="error" size="sm">
+                              {t('Rejected')}
+                            </Badge>
+                          )}
+                        </div>
                       </div>
-                      <code className="text-[calc(10.5rem/14)] text-muted-foreground">
-                        {item.ref}
-                      </code>
-                    </div>
 
-                    <div className="flex items-center gap-1.5">
-                      {isPendingProposal && (
-                        <>
-                          <Button
-                            size="xs"
-                            disabled={busy}
-                            onClick={() => void handleDecide(entry.id, true)}
-                          >
-                            {t('Accept')}
-                          </Button>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        {isPendingProposal && (
+                          <>
+                            <Button
+                              size="xs"
+                              disabled={busy}
+                              onClick={() => void handleDecide(entry.id, true)}
+                            >
+                              {t('Accept')}
+                            </Button>
+                            <Button
+                              variant="destructive-outline"
+                              size="xs"
+                              disabled={busy}
+                              onClick={() => void handleDecide(entry.id, false)}
+                            >
+                              {t('Reject')}
+                            </Button>
+                          </>
+                        )}
+                        {entry.status === 'active' && !isPendingProposal && (
                           <Button
                             variant="destructive-outline"
                             size="xs"
                             disabled={busy}
-                            onClick={() => void handleDecide(entry.id, false)}
+                            onClick={() => void handleRevoke(entry.id)}
                           >
-                            {t('Reject')}
+                            {t('Revoke')}
                           </Button>
-                        </>
+                        )}
+                      </div>
+                    </div>
+
+                    {entry.quote && (
+                      <blockquote className="rounded-r-lg border-brand/60 border-l-2 bg-muted/40 px-3.5 py-2 text-[calc(12.5rem/14)] italic text-foreground/85">
+                        {entry.quote}
+                      </blockquote>
+                    )}
+
+                    <p className="whitespace-pre-wrap text-[calc(13rem/14)] leading-relaxed text-foreground/90">
+                      {entry.body}
+                    </p>
+
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-line/70 border-t pt-2.5 text-[calc(11.5rem/14)] text-muted-foreground">
+                      <code className="font-mono text-[calc(11rem/14)]">{item.ref}</code>
+                      {entry.applies && (
+                        <span>
+                          {t('Applies')}: {entry.applies}
+                        </span>
                       )}
-                      {entry.status === 'active' && !isPendingProposal && (
-                        <Button
-                          variant="destructive-outline"
-                          size="xs"
-                          disabled={busy}
-                          onClick={() => void handleRevoke(entry.id)}
-                        >
-                          {t('Revoke')}
-                        </Button>
+                      {entry.audience && (
+                        <Badge variant="outline" size="sm">
+                          {t('Audience')}: {entry.audience}
+                        </Badge>
+                      )}
+                      {entry.backends && entry.backends.length > 0 && (
+                        <Badge variant="outline" size="sm">
+                          {t('Backends')}: {entry.backends.join(', ')}
+                        </Badge>
+                      )}
+                      {entry.evidence && entry.evidence.length > 0 && (
+                        <span className="inline-flex flex-wrap items-center gap-1">
+                          <span>{t('Evidence')}:</span>
+                          {entry.evidence.map((ev) => (
+                            <Badge key={ev} variant="secondary" size="sm" className="font-mono">
+                              {ev}
+                            </Badge>
+                          ))}
+                        </span>
+                      )}
+                      {entry.sources.length > 0 && (
+                        <span className="inline-flex flex-wrap items-center gap-1">
+                          <span>{t('Sources')}:</span>
+                          {entry.sources.map((src) => (
+                            <Badge key={src} variant="outline" size="sm" className="font-mono">
+                              {src}
+                            </Badge>
+                          ))}
+                        </span>
                       )}
                     </div>
-                  </div>
-
-                  {entry.quote && (
-                    <blockquote className="border-l-2 border-border pl-3 italic text-muted-foreground">
-                      {entry.quote}
-                    </blockquote>
-                  )}
-
-                  <div className="flex flex-wrap items-center gap-2 text-[calc(11rem/14)] text-muted-foreground">
-                    {entry.applies && (
-                      <span>
-                        {t('Applies')}: {entry.applies}
-                      </span>
-                    )}
-                    {entry.audience && (
-                      <Badge variant="outline" size="sm">
-                        {t('Audience')}: {entry.audience}
-                      </Badge>
-                    )}
-                    {entry.backends && entry.backends.length > 0 && (
-                      <Badge variant="outline" size="sm">
-                        {t('Backends')}: {entry.backends.join(', ')}
-                      </Badge>
-                    )}
-                  </div>
-
-                  {entry.evidence && entry.evidence.length > 0 && (
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-[calc(11rem/14)] text-muted-foreground">
-                        {t('Evidence')}:
-                      </span>
-                      {entry.evidence.map((ev) => (
-                        <Badge key={ev} variant="secondary" size="sm">
-                          {ev}
-                        </Badge>
-                      ))}
-                    </div>
-                  )}
-
-                  {entry.sources.length > 0 && (
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-[calc(11rem/14)] text-muted-foreground">
-                        {t('Sources')}:
-                      </span>
-                      {entry.sources.map((src) => (
-                        <Badge key={src} variant="outline" size="sm">
-                          {src}
-                        </Badge>
-                      ))}
-                    </div>
-                  )}
-
-                  <pre className="whitespace-pre-wrap rounded-[6px] border border-border bg-muted/20 p-2.5 font-sans text-[calc(12rem/14)] leading-relaxed text-foreground">
-                    {entry.body}
-                  </pre>
-                </article>
-              );
-            })}
-          </div>
-        )}
-      </main>
-    </div>
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </div>
+    </main>
   );
 }
