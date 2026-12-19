@@ -88,6 +88,28 @@ describe('AppRail 精简导航', () => {
     );
   });
 
+  it('Memory 入口使用定制知识卡片微标并沿用选中态样式', () => {
+    const props = {
+      imageStudio: { active: false, onToggle: vi.fn() },
+      designGallery: { label: 'Design', active: false, onToggle: vi.fn() },
+      memoryWorkspace: { active: true, onToggle: vi.fn() },
+    };
+    expect(railItems(props)).toEqual([
+      'Image studio',
+      'Design',
+      'Memory',
+      'Ask CodeKiln',
+      'Settings',
+    ]);
+    const document = parseHTML(renderToStaticMarkup(createElement(AppRail, props))).document;
+    const mem = document.querySelector('[aria-label="Memory"]');
+    expect(mem?.getAttribute('data-rail-view')).toBe('memory');
+    expect(mem?.getAttribute('aria-pressed')).toBe('true');
+    expect(mem?.classList.contains('bg-selection')).toBe(true);
+    expect(mem?.classList.contains('text-brand')).toBe(true);
+    expect(mem?.querySelector('svg')?.getAttribute('data-rail-glyph')).toBe('memory');
+  });
+
   it('功能入口使用定制几何微标并统一细描边，不再使用旧通用 Lucide 图标', () => {
     const document = parseHTML(
       renderToStaticMarkup(

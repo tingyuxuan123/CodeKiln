@@ -119,6 +119,42 @@ export function DesignGalleryIcon({ className, active = false }: NavIconProps) {
 }
 
 /**
+ * 永久记忆工作区图标：双层知识卡片轮廓，与设计/图片工作台同描边体系。
+ */
+export function MemoryWorkspaceIcon({ className, active = false }: NavIconProps) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.75}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      data-rail-glyph="memory"
+      className={className}
+    >
+      {active && (
+        <rect
+          data-active-fill=""
+          x="4"
+          y="4.5"
+          width="13.5"
+          height="15"
+          rx="2.5"
+          fill="currentColor"
+          fillOpacity={0.14}
+          stroke="none"
+        />
+      )}
+      <path d="M6.5 4.5H15A2.5 2.5 0 0 1 17.5 7v10a2.5 2.5 0 0 1-2.5 2.5H6.5A2.5 2.5 0 0 1 4 17V7a2.5 2.5 0 0 1 2.5-2.5Z" />
+      <path d="M8 9h5.5M8 12.5h5.5M8 16h3.5" />
+      <path d="M20 8.5v9A3.5 3.5 0 0 1 16.5 21H9" />
+    </svg>
+  );
+}
+
+/**
  * 扩展入口图标：2×2 模块化方块与轻旋置入的右上角单元，保持与侧栏圆圈图标一致的视觉体量。
  */
 export function ExtensionsIcon({ className, active = false }: NavIconProps) {

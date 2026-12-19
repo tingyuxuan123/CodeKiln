@@ -158,6 +158,13 @@ null 删除覆盖字段；留空不改变 pi 默认。设置页标明新启动�
 
 `settings:read`、本地 provider/MCP 导入确认不得返回已保存或扫描到的凭证明文。`settingsSecrets.ts` 在 Main 生成不透明引用，回写时按条目、字段、连接目标还原；未修改的配置不覆盖真实值，更换端点需要重新录入。导入引用短时有效，成功保存后绑定条目，删除凭证后不可重放。`settings.json` 仍存既有权威配置格式，不写入这些进程内引用。新录入的值只经写入或连接测试发送给 Main，写入方也接收脱敏刷新。
 
+## 上下文投影、永久记忆与做梦 IPC
+
+- 通道域：`contextEngine:*`（`CONTEXT_REPORT`、`CONTEXT_PROJECTION`）、`knowledge-memory:*`（`MEMORY_LIST`、`MEMORY_SHOW`、`MEMORY_SEARCH`、`MEMORY_WIKI_VERSIONS`、`MEMORY_WIKI_PAGE`、`MEMORY_REVOKE`、`MEMORY_DECIDE`、`MEMORY_CHANGED`）、`dreaming:*`（`DREAM_STATUS`、`DREAM_CONFIGURE`、`DREAM_BRANCHES`、`DREAM_RUN`、`DREAM_CHANGED`），定义在 `src/shared/types/ipc.ts` 与 `src/shared/contextMemoryIpc.ts`。
+- 全部处理器仅接受主界面与设置窗口（`isMainWebContents || isSettingsWebContents`），入参按 `unknown` 严格收窄，只传 `conversationId` / `projectId` / `scope` / `id` / `ref`，不接受磁盘路径。
+- 返回 `{ ok: true, ... } | { ok: false, error }`；`knowledgeMemory.onChanged` 与 `dreaming.onChanged` 返回取消订阅函数。
+- 回归：`src/main/ipc/contextEngine.test.ts`、`src/main/ipc/memory.test.ts`、`src/main/ipc/dreaming.test.ts`。
+
 ## preload 的构建约束
 
 preload 产物是 **ESM**（`out/preload/index.mjs`），窗口配置里的路径必须与之一致：

@@ -1,5 +1,5 @@
 import {
-  COMPACT_STRATEGIES as ALL_STRATEGIES,
+  COMPACT_STRATEGIES,
   type CompactStrategy,
   resolveCompactStrategy,
 } from '@shared/compactStrategy';
@@ -26,12 +26,12 @@ const MODE_LABEL: Record<SmartCompactMode, string> = {
   thorough: 'Thorough',
 };
 
-const COMPACT_STRATEGIES = ALL_STRATEGIES.filter((strategy) => strategy !== 'autonomous-range');
-const STRATEGY_LABEL: Record<(typeof COMPACT_STRATEGIES)[number], string> = {
+const STRATEGY_LABEL: Record<CompactStrategy, string> = {
   standard: 'Standard',
   smart: 'Smart compaction',
   'codex-native': 'Codex native compaction',
   'continuous-memory': 'Continuous memory (experimental)',
+  'autonomous-range': 'Autonomous range compaction',
 };
 
 /** 验证式智能压缩：开关 + 档位 + 独立摘要模型（null = 跟随当前会话模型）。 */
@@ -41,7 +41,7 @@ export function SmartCompactPicker() {
   const legacyEnabled = useSettingsStore((state) => state.smartCompactEnabled);
   const strategy = resolveCompactStrategy(storedStrategy, legacyEnabled);
   const setStrategy = useSettingsStore((state) => state.setCompactStrategy);
-  const enabled = strategy !== 'standard';
+  const enabled = strategy !== 'standard' && strategy !== 'autonomous-range';
   const model = useSettingsStore((state) => state.smartCompactModel);
   const setModel = useSettingsStore((state) => state.setSmartCompactModel);
   const mode = useSettingsStore((state) => state.smartCompactMode);
@@ -68,7 +68,7 @@ export function SmartCompactPicker() {
             </h4>
             <p className="mt-0.5 text-muted-foreground text-[calc(12rem/14)]">
               {t(
-                'Standard uses default compact. Smart compaction uses CodeKiln verified summary at compact time. Codex native compaction additionally stores an official Codex checkpoint on Codex models and uses smart compaction otherwise. Continuous memory records observations in the background so compact keeps more context; all fall back to default compact on failure. Switching strategy takes effect on the next session. The summary model and compaction mode apply to open conversations on the next compaction.'
+                'Standard uses default compact. Smart compaction uses CodeKiln verified summary at compact time. Codex native compaction additionally stores an official Codex checkpoint on Codex models and uses smart compaction otherwise. Continuous memory records observations in the background so compact keeps more context. Autonomous range compaction lets the model compress settled ranges with a separate working state and knowledge memory prefix. All fall back safely on failure. Switching strategy takes effect on the next session.'
               )}
             </p>
           </div>

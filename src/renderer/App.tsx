@@ -25,6 +25,7 @@ import { ResizeHandle } from '@/components/chat/ResizeHandle';
 import { Sidebar } from '@/components/chat/Sidebar';
 import { type ExtensionPageRequest, ExtensionsPage } from '@/components/extensions/ExtensionsPage';
 import { isExtensionsSessionNavigation } from '@/components/extensions/extensionNavigation';
+import { MemoryWorkspace } from '@/components/memory/MemoryWorkspace';
 import { OauthCredentialBootstrap } from '@/components/oauth/OauthCredentialBootstrap';
 import { Onboarding } from '@/components/onboarding/Onboarding';
 import { WorkspaceSearchDialog } from '@/components/search/WorkspaceSearchDialog';
@@ -121,12 +122,14 @@ export default function App() {
   useEffect(() => bindComposerDraftCleanup(useSessionsStore.subscribe, composerDrafts.delete), []);
   const [searchOpen, setSearchOpen] = useState(false);
   const [extensionsOpen, setExtensionsOpen] = useState(false);
+  const [memoryOpen, setMemoryOpen] = useState(false);
   const [extensionRequest, setExtensionRequest] = useState<ExtensionPageRequest>();
   const extensionRequestSerial = useRef(0);
   const extensionNavigationMounted = useRef(false);
   const closeWorkspacePage = useCallback(() => {
     closePluginWorkspace();
     setExtensionsOpen(false);
+    setMemoryOpen(false);
     setExtensionRequest(undefined);
     closeDesignGallery();
     useImageStudioStore.getState().setOpen(false);
@@ -146,6 +149,7 @@ export default function App() {
         if (!link || !extensionNavigationMounted.current) return;
         closeDesignGallery();
         closePluginWorkspace();
+        setMemoryOpen(false);
         useImageStudioStore.getState().setOpen(false);
         setExtensionRequest({
           serial: ++extensionRequestSerial.current,
@@ -190,6 +194,7 @@ export default function App() {
     if (isExtensionsSessionNavigation(previous, { id: activeConversationId, tab: activeTabId })) {
       closePluginWorkspace();
       setExtensionsOpen(false);
+      setMemoryOpen(false);
       setExtensionRequest(undefined);
     }
     lastSessionSelection.current = { id: activeConversationId, tab: activeTabId };
@@ -359,6 +364,8 @@ export default function App() {
   );
   const studioActive = studioOpen && !galleryActive && !pluginActive;
   const extensionsActive = extensionsOpen && !galleryActive && !studioActive && !pluginActive;
+  const memoryActive =
+    memoryOpen && !galleryActive && !studioActive && !pluginActive && !extensionsActive;
   const splitWorkspace = workspaceLayout === 'panes';
   const activePanelOpen = studioActive ? studioHistoryOpen : sideOpen;
   // 与 Code 共用自动收放：只恢复为当前面板临时收起的侧栏，不覆盖用户手动收起。
@@ -373,11 +380,13 @@ export default function App() {
     collapsed &&
     !galleryActive &&
     !extensionsActive &&
+    !memoryActive &&
     !pluginActive &&
     (studioActive || !sideFullscreen);
   useEffect(() => {
     if (!pluginWorkspace) return;
     setExtensionsOpen(false);
+    setMemoryOpen(false);
     setExtensionRequest(undefined);
     closeDesignGallery();
     useImageStudioStore.getState().setOpen(false);
@@ -389,6 +398,7 @@ export default function App() {
     if (galleryActive) {
       closePluginWorkspace();
       setExtensionsOpen(false);
+      setMemoryOpen(false);
       setExtensionRequest(undefined);
     }
   }, [galleryActive]);
@@ -534,6 +544,7 @@ export default function App() {
       !sideFullscreen ||
       galleryActive ||
       extensionsActive ||
+      memoryActive ||
       studioActive ||
       pluginActive
     )
@@ -545,7 +556,15 @@ export default function App() {
     };
     window.addEventListener('keydown', onEsc);
     return () => window.removeEventListener('keydown', onEsc);
-  }, [sideOpen, sideFullscreen, galleryActive, extensionsActive, studioActive, pluginActive]);
+  }, [
+    sideOpen,
+    sideFullscreen,
+    galleryActive,
+    extensionsActive,
+    memoryActive,
+    studioActive,
+    pluginActive,
+  ]);
 
   // 拖拽：侧栏项目排序 / 会话拖入 Composer / 拖到 Pinned 区。
   // 6px 启动阈值：行点击与行内按钮不受影响。onDragEnd 在 Sidebar 的 useDndMonitor 里。
@@ -557,7 +576,8 @@ export default function App() {
   const codeRail = splitWorkspace
     ? undefined
     : {
-        active: !studioActive && !galleryActive && !extensionsActive && !pluginActive,
+        active:
+          !studioActive && !galleryActive && !extensionsActive && !memoryActive && !pluginActive,
         onToggle: () => {
           closeWorkspacePage();
         },
@@ -649,6 +669,14 @@ export default function App() {
           const next = !studioActive;
           closeWorkspacePage();
           useImageStudioStore.getState().setOpen(next);
+        },
+      }}
+      memoryWorkspace={{
+        active: memoryActive,
+        onToggle: () => {
+          const next = !memoryActive;
+          closeWorkspacePage();
+          setMemoryOpen(next);
         },
       }}
       codeWorkspace={codeRail}
@@ -806,7 +834,7 @@ export default function App() {
                     data-workbench-pane=""
                     className={cn(
                       'min-h-0 min-w-0 flex-1 flex-col overflow-hidden',
-                      extensionsActive || pluginActive ? 'hidden' : 'flex'
+                      extensionsActive || pluginActive || memoryActive ? 'hidden' : 'flex'
                     )}
                   >
                     <ChatView
@@ -826,6 +854,17 @@ export default function App() {
                       />
                     </div>
                   )}
+                  {memoryActive && (
+                    <div
+                      data-workbench-pane=""
+                      className="flex min-h-0 min-w-0 flex-1 overflow-hidden"
+                    >
+                      <MemoryWorkspace
+                        onBack={closeWorkspacePage}
+                        initialProjectId={activeProjectId ?? null}
+                      />
+                    </div>
+                  )}
                   {pluginActive && activePluginView && pluginWorkspace && (
                     <PluginWorkspacePage
                       view={activePluginView}
@@ -836,6 +875,7 @@ export default function App() {
                   {(sideOpen || sideDrag) &&
                     !sideFullscreen &&
                     !extensionsActive &&
+                    !memoryActive &&
                     !pluginActive && (
                       <ResizeHandle
                         key={activeConversationId}
@@ -847,7 +887,7 @@ export default function App() {
                   <SidePanel
                     width={sideWidth}
                     drag={sideDrag}
-                    workspaceHidden={extensionsActive || pluginActive}
+                    workspaceHidden={extensionsActive || pluginActive || memoryActive}
                   />
                 </>
               )}

@@ -1,9 +1,11 @@
 import type { SessionStats } from '@shared/sessionStats';
 import type { ContextOccupancy, ContextOccupancyBucketId } from '@shared/types/agent';
+import { useState } from 'react';
 import { useI18n } from '@/i18n';
 import { cn } from '@/lib/utils';
 import { useSessionsStore } from '@/stores/sessions';
 import { formatTokens } from '@/stores/sessions/stats';
+import { ContextProjectionModal } from './ContextProjectionModal';
 
 const BUCKET_LABELS: Record<Exclude<ContextOccupancyBucketId, 'projectMemory'>, string> = {
   system: 'System prompt',
@@ -62,6 +64,7 @@ export function ContextInspector({
   stats?: SessionStats;
 }) {
   const { t } = useI18n();
+  const [projectionOpen, setProjectionOpen] = useState(false);
   if (!occupancy) {
     return (
       <p className="px-3 py-2 text-[calc(11.5rem/14)] text-muted-foreground">
@@ -212,7 +215,23 @@ export function ContextInspector({
           );
         })}
       </ul>
-      {conversationId && <CompactButton conversationId={conversationId} />}
+      {conversationId && (
+        <div className="flex flex-col gap-1.5">
+          <button
+            type="button"
+            className="w-full rounded-[6px] border border-border px-2.5 py-1.5 text-[calc(11.5rem/14)] font-medium text-foreground/90 transition-colors hover:bg-muted"
+            onClick={() => setProjectionOpen(true)}
+          >
+            {t('Inspect context projection')}
+          </button>
+          <CompactButton conversationId={conversationId} />
+          <ContextProjectionModal
+            open={projectionOpen}
+            onOpenChange={setProjectionOpen}
+            conversationId={conversationId}
+          />
+        </div>
+      )}
     </div>
   );
 }

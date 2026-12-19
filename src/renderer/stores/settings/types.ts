@@ -162,6 +162,7 @@ export interface SettingsState {
   smartCompactEnabled: boolean;
   /** 智能压缩独立模型；null = 跟随当前会话模型 */
   smartCompactModel: DefaultModelRef | null;
+  dreamModel: DefaultModelRef | null;
   /** 验证式压缩档位；缺省 auto */
   smartCompactMode: import('@shared/smartCompactMode').SmartCompactMode;
 
@@ -375,6 +376,7 @@ export interface SettingsState {
   setMicrocompactEnabled: (value: boolean) => void;
   setSmartCompactEnabled: (value: boolean) => void;
   setSmartCompactModel: (value: DefaultModelRef | null) => void;
+  setDreamModel: (value: DefaultModelRef | null) => void;
   setSmartCompactMode: (value: import('@shared/smartCompactMode').SmartCompactMode) => void;
   setAutoUpdate: (value: boolean) => void;
   setAutoRestartWhenIdle: (value: boolean) => void;

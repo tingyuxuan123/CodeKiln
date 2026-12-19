@@ -97,6 +97,7 @@ export const CONFIG_SYNC_FIELD_POLICY = {
   smartCompactEnabled: { mode: 'portable' },
   smartCompactModel: { mode: 'portable' },
   smartCompactMode: { mode: 'portable' },
+  dreamModel: { mode: 'excluded', reason: 'device-local dreaming model reference' },
   memoryModelIdleMinutes: { mode: 'excluded', reason: 'device-local model residency policy' },
   voiceInputEnabled: { mode: 'excluded', reason: 'speech model lives on this device' },
   protectedActionsInCode: { mode: 'excluded', reason: 'device-local safety preference' },

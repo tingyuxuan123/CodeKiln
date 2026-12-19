@@ -10,6 +10,7 @@ import {
   CodeWorkspaceIcon,
   DesignGalleryIcon,
   ImageStudioIcon,
+  MemoryWorkspaceIcon,
   SettingsGearIcon,
 } from './NavIcons';
 import { RailTip } from './RailTip';
@@ -28,6 +29,7 @@ interface AppRailProps {
   /** 仅本机 Code 且设计功能开启时提供；不由图标轨推导路由。 */
   designGallery?: { label: string; active: boolean; onToggle(): void };
   imageStudio?: { active: boolean; onToggle(): void };
+  memoryWorkspace?: { active: boolean; onToggle(): void };
   pluginViews?: {
     pluginId: string;
     id: string;
@@ -54,6 +56,7 @@ export function AppRail({
   codeWorkspace,
   designGallery,
   imageStudio,
+  memoryWorkspace,
   pluginViews,
 }: AppRailProps) {
   const { t } = useI18n();
@@ -159,6 +162,21 @@ export function AppRail({
           >
             <DesignGalleryIcon className="size-[19px]" active={designGallery.active} />
             {showLabels && <span className="truncate">{designGallery.label}</span>}
+          </button>
+        </RailTip>
+      )}
+      {memoryWorkspace && (
+        <RailTip label={t('Memory')}>
+          <button
+            type="button"
+            onClick={memoryWorkspace.onToggle}
+            className={viewButton(memoryWorkspace.active)}
+            aria-label={t('Memory')}
+            data-rail-view="memory"
+            aria-pressed={memoryWorkspace.active}
+          >
+            <MemoryWorkspaceIcon className="size-[19px]" active={memoryWorkspace.active} />
+            {showLabels && <span className="truncate">{t('Memory')}</span>}
           </button>
         </RailTip>
       )}

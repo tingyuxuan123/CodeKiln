@@ -1,0 +1,147 @@
+import type { CompressionBlock, WorkingState } from '@shared/contextEngine';
+import type { DreamConfig, DreamState, DreamStrategy } from '@shared/memory/dreamPolicy';
+import type { Kind, PublishToml, Scope, StoredEntry, StoredPage } from '@shared/memory/types';
+
+export interface ContextProjectionMessageRow {
+  ref: string;
+  role: string;
+  realUser: boolean;
+  archived: boolean;
+  blockId?: string;
+  preview: string;
+  timestamp?: number;
+}
+
+export interface ContextProjectionView {
+  conversationId: string;
+  rawCount: number;
+  visibleCount: number;
+  activeBlockCount: number;
+  supersededBlockCount: number;
+  workingState: WorkingState;
+  blocks: CompressionBlock[];
+  messages: ContextProjectionMessageRow[];
+  calibration: {
+    calibrated: boolean;
+    sampleCount: number;
+    lastActual?: number;
+    lastLocal?: number;
+  };
+}
+
+export type ContextProjectionResult =
+  | { ok: true; projection: ContextProjectionView }
+  | { ok: false; error: string };
+
+export interface MemoryListRequest {
+  scope: Scope;
+  projectId?: string;
+  kind?: Kind;
+}
+
+export interface MemorySearchRequest {
+  scope: Scope;
+  projectId?: string;
+  query: string;
+}
+
+export interface MemoryWikiVersionsRequest {
+  scope: Scope;
+  projectId?: string;
+}
+
+export interface MemoryWikiPageRequest {
+  ref: string;
+  version?: number;
+}
+
+export interface MemoryRevokeRequest {
+  scope: Scope;
+  projectId?: string;
+  id: string;
+}
+
+export interface MemoryDecideRequest {
+  scope: Scope;
+  projectId?: string;
+  id: string;
+  accept: boolean;
+}
+
+export interface MemoryWikiVersionSummary {
+  meta: PublishToml;
+  pages: Array<{
+    ref: string;
+    slug: string;
+    title: string;
+    summary: string;
+    listed: boolean;
+    sources: string[];
+  }>;
+  consumedCount: number;
+}
+
+export interface MemoryChangedEvent {
+  projectKey: string;
+}
+
+export interface DreamChangedEvent {
+  projectKey: string;
+  projectId?: string;
+}
+
+export interface DreamBranchInfo {
+  candidates: string[];
+  reliable: boolean;
+}
+
+export interface DreamStatusView {
+  projectId: string;
+  projectKey: string;
+  isGitRepo: boolean;
+  config: DreamConfig;
+  state: DreamState;
+  branchCandidates: DreamBranchInfo | null;
+  runningGlobal: boolean;
+  activeProjectKey?: string;
+  inCooldown: boolean;
+  cooldownRemainingMs: number;
+}
+
+export interface DreamConfigureRequest {
+  projectId: string;
+  strategy: DreamStrategy;
+  branch?: string;
+}
+
+export type MemoryListResult =
+  | { ok: true; entries: StoredEntry[]; digestedIds: string[] }
+  | { ok: false; error: string };
+
+export type MemoryShowResult =
+  | { ok: true; item: StoredEntry | StoredPage }
+  | { ok: false; error: string };
+
+export type MemoryWikiVersionsResult =
+  | { ok: true; current?: number; versions: MemoryWikiVersionSummary[] }
+  | { ok: false; error: string };
+
+export type MemoryWikiPageResult = { ok: true; page: StoredPage } | { ok: false; error: string };
+
+export type MemoryMutationResult =
+  | { ok: true; ref: string; state: string; lessonRef?: string }
+  | { ok: false; error: string };
+
+export type DreamStatusResult =
+  | { ok: true; status: DreamStatusView }
+  | { ok: false; error: string };
+
+export type DreamBranchesResult =
+  | { ok: true; branches: DreamBranchInfo | null }
+  | { ok: false; error: string };
+
+export type DreamConfigureResult = { ok: true; config: DreamConfig } | { ok: false; error: string };
+
+export type DreamRunResult =
+  | { ok: true; state: 'started' | 'queued' | 'already_running'; runId?: string }
+  | { ok: false; error: string };

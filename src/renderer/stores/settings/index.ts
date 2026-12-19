@@ -181,6 +181,7 @@ const initialState = {
   microcompactEnabled: true,
   smartCompactEnabled: false,
   smartCompactModel: null as import('@shared/defaultModel').DefaultModelRef | null,
+  dreamModel: null as import('@shared/defaultModel').DefaultModelRef | null,
   smartCompactMode: 'auto' as import('@shared/smartCompactMode').SmartCompactMode,
   memoryModelIdleMinutes: DEFAULT_MEMORY_MODEL_IDLE_MINUTES,
   voiceInputEnabled: false,
@@ -368,6 +369,7 @@ export const useSettingsStore = create<SettingsState>()(
       setSmartCompactEnabled: (smartCompactEnabled) =>
         set({ smartCompactEnabled, compactStrategy: smartCompactEnabled ? 'smart' : 'standard' }),
       setSmartCompactModel: (smartCompactModel) => set({ smartCompactModel }),
+      setDreamModel: (dreamModel) => set({ dreamModel }),
       setSmartCompactMode: (smartCompactMode) =>
         set({
           smartCompactMode: parseSmartCompactMode(smartCompactMode) ?? 'auto',

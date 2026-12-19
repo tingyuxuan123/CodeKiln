@@ -20,6 +20,27 @@ import type {
   CompactReserveTokensReadResult,
   CompactReserveTokensResult,
 } from '@shared/compactionSettings';
+import type {
+  ContextProjectionResult,
+  DreamBranchesResult,
+  DreamChangedEvent,
+  DreamConfigureRequest,
+  DreamConfigureResult,
+  DreamRunResult,
+  DreamStatusResult,
+  MemoryChangedEvent,
+  MemoryDecideRequest,
+  MemoryListRequest,
+  MemoryListResult,
+  MemoryMutationResult,
+  MemoryRevokeRequest,
+  MemorySearchRequest,
+  MemoryShowResult,
+  MemoryWikiPageRequest,
+  MemoryWikiPageResult,
+  MemoryWikiVersionsRequest,
+  MemoryWikiVersionsResult,
+} from '@shared/contextMemoryIpc';
 import type { DeviceAccessDecision, DeviceAccessEntry } from '@shared/device-agent';
 import {
   DEVICE_METHODS,
@@ -1807,6 +1828,42 @@ const electronAPI = {
     /** 设计窗口：把派活交给主窗口，按绑定会话发送。 */
     prompt: (input: DesignWindowPromptInput): Promise<DesignWindowPromptResult> =>
       ipcRenderer.invoke(IPC_CHANNELS.DESIGN_WINDOW_PROMPT, input),
+  },
+  contextEngine: {
+    report: (conversationId: string): Promise<ContextProjectionResult> =>
+      ipcRenderer.invoke(IPC_CHANNELS.CONTEXT_REPORT, { conversationId }),
+    projection: (conversationId: string): Promise<ContextProjectionResult> =>
+      ipcRenderer.invoke(IPC_CHANNELS.CONTEXT_PROJECTION, { conversationId }),
+  },
+  knowledgeMemory: {
+    list: (request: MemoryListRequest): Promise<MemoryListResult> =>
+      ipcRenderer.invoke(IPC_CHANNELS.MEMORY_LIST, request),
+    show: (ref: string): Promise<MemoryShowResult> =>
+      ipcRenderer.invoke(IPC_CHANNELS.MEMORY_SHOW, { ref }),
+    search: (request: MemorySearchRequest): Promise<MemoryListResult> =>
+      ipcRenderer.invoke(IPC_CHANNELS.MEMORY_SEARCH, request),
+    wikiVersions: (request: MemoryWikiVersionsRequest): Promise<MemoryWikiVersionsResult> =>
+      ipcRenderer.invoke(IPC_CHANNELS.MEMORY_WIKI_VERSIONS, request),
+    wikiPage: (request: MemoryWikiPageRequest): Promise<MemoryWikiPageResult> =>
+      ipcRenderer.invoke(IPC_CHANNELS.MEMORY_WIKI_PAGE, request),
+    revoke: (request: MemoryRevokeRequest): Promise<MemoryMutationResult> =>
+      ipcRenderer.invoke(IPC_CHANNELS.MEMORY_REVOKE, request),
+    decide: (request: MemoryDecideRequest): Promise<MemoryMutationResult> =>
+      ipcRenderer.invoke(IPC_CHANNELS.MEMORY_DECIDE, request),
+    onChanged: (callback: (event: MemoryChangedEvent) => void): (() => void) =>
+      subscribeDesign(IPC_CHANNELS.MEMORY_CHANGED, callback),
+  },
+  dreaming: {
+    status: (projectId: string): Promise<DreamStatusResult> =>
+      ipcRenderer.invoke(IPC_CHANNELS.DREAM_STATUS, { projectId }),
+    branches: (projectId: string): Promise<DreamBranchesResult> =>
+      ipcRenderer.invoke(IPC_CHANNELS.DREAM_BRANCHES, { projectId }),
+    configure: (request: DreamConfigureRequest): Promise<DreamConfigureResult> =>
+      ipcRenderer.invoke(IPC_CHANNELS.DREAM_CONFIGURE, request),
+    run: (projectId: string): Promise<DreamRunResult> =>
+      ipcRenderer.invoke(IPC_CHANNELS.DREAM_RUN, { projectId }),
+    onChanged: (callback: (event: DreamChangedEvent) => void): (() => void) =>
+      subscribeDesign(IPC_CHANNELS.DREAM_CHANGED, callback),
   },
 };
 

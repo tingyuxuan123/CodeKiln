@@ -169,6 +169,7 @@ export const SETTINGS_DATA_COVERAGE = {
   backgroundCodeOpacity: excluded('Appearance-only background decoration.'),
   backgroundSizeMode: excluded('Appearance-only background decoration.'),
   backgroundRefreshNonce: excluded('Internal repaint nonce; not user-facing state.'),
+  dreamModel: excluded('Local desktop dreaming model reference; metadata only.'),
 } satisfies Record<SettingsDataKey, CoverageDisposition>;
 
 /** SettingsState 新增 action 时，此 Record 会在编译期要求登记或明确排除。 */
@@ -360,6 +361,7 @@ export const SETTINGS_ACTION_COVERAGE = {
   setMicrocompactEnabled: excluded(
     'Microcompaction context clearing is a device-local desktop session preference.'
   ),
+  setDreamModel: excluded('Local desktop dreaming model reference; metadata only.'),
 } satisfies Record<SettingsActionKey, CoverageDisposition>;
 
 export const BUILTIN_TOOL_COVERAGE: Readonly<Record<string, CoverageDisposition>> = {
@@ -936,6 +938,23 @@ export const IPC_PRODUCT_COVERAGE = {
   DESIGN_WINDOW_PROMPT: excluded('Design window note handoff relayed to the main composer.'),
   DESIGN_WINDOW_PROMPT_REQUEST: excluded('Internal design window prompt relay request.'),
   DESIGN_WINDOW_PROMPT_RESPONSE: excluded('Internal design window prompt relay response.'),
+  CONTEXT_REPORT: excluded('Read-only autonomous context projection report for local desktop UI.'),
+  CONTEXT_PROJECTION: excluded(
+    'Read-only autonomous context projection view for local desktop UI.'
+  ),
+  MEMORY_LIST: excluded('Local permanent memory listing for main/settings windows.'),
+  MEMORY_SHOW: excluded('Local permanent memory item read for main/settings windows.'),
+  MEMORY_SEARCH: excluded('Local permanent memory search for main/settings windows.'),
+  MEMORY_WIKI_VERSIONS: excluded('Local immutable wiki version chain for main/settings windows.'),
+  MEMORY_WIKI_PAGE: excluded('Local immutable wiki page read for main/settings windows.'),
+  MEMORY_REVOKE: excluded('Local permanent memory revocation restricted to main/settings windows.'),
+  MEMORY_DECIDE: excluded('Local proposal decision restricted to main/settings windows.'),
+  MEMORY_CHANGED: excluded('Local permanent memory change push notification.'),
+  DREAM_STATUS: excluded('Local project dreaming status query for main/settings windows.'),
+  DREAM_CONFIGURE: excluded('Local project dreaming policy mutation for main/settings windows.'),
+  DREAM_BRANCHES: excluded('Local git branch candidate discovery for dreaming UI.'),
+  DREAM_RUN: excluded('Manual trigger for local project dreaming runner.'),
+  DREAM_CHANGED: excluded('Local project dreaming status change push notification.'),
 } satisfies Record<keyof typeof IPC_CHANNELS, CoverageDisposition>;
 
 export const AUTHORITATIVE_COVERAGE_SOURCES = {

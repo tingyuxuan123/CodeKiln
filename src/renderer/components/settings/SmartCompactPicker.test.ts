@@ -18,11 +18,18 @@ const providers: ModelProvider[] = [
 
 const harness = vi.hoisted(() => ({
   state: {
+    compactStrategy: 'smart' as
+      | 'standard'
+      | 'smart'
+      | 'codex-native'
+      | 'continuous-memory'
+      | 'autonomous-range',
     smartCompactEnabled: true,
     smartCompactModel: null as { providerId: string; modelId: string } | null,
     smartCompactMode: 'auto' as 'auto' | 'fast' | 'balanced' | 'thorough',
     microcompactEnabled: true,
   },
+  setCompactStrategy: vi.fn(),
   setSmartCompactEnabled: vi.fn(),
   setSmartCompactModel: vi.fn(),
   setSmartCompactMode: vi.fn(),
@@ -44,10 +51,12 @@ vi.mock('@/stores/settings', () => ({
   useSettingsStore: (selector: (state: Record<string, unknown>) => unknown) =>
     selector({
       providers,
+      compactStrategy: harness.state.compactStrategy,
       smartCompactEnabled: harness.state.smartCompactEnabled,
       smartCompactModel: harness.state.smartCompactModel,
       smartCompactMode: harness.state.smartCompactMode,
       microcompactEnabled: harness.state.microcompactEnabled,
+      setCompactStrategy: harness.setCompactStrategy,
       setSmartCompactEnabled: harness.setSmartCompactEnabled,
       setSmartCompactModel: harness.setSmartCompactModel,
       setSmartCompactMode: harness.setSmartCompactMode,
@@ -93,6 +102,7 @@ vi.mock('@/components/chat/ModelPicker', () => ({
 
 describe('SmartCompactPicker', () => {
   it('开启时展示模型选择，未选独立模型时跟随会话模型', () => {
+    harness.state.compactStrategy = 'smart';
     harness.state.smartCompactEnabled = true;
     harness.state.smartCompactModel = null;
     const html = renderToStaticMarkup(createElement(SmartCompactPicker));
@@ -109,6 +119,7 @@ describe('SmartCompactPicker', () => {
   });
 
   it('已选独立模型时展示模型名与跟随会话重置入口', () => {
+    harness.state.compactStrategy = 'smart';
     harness.state.smartCompactEnabled = true;
     harness.state.smartCompactModel = { providerId: 'api', modelId: 'model' };
     const html = renderToStaticMarkup(createElement(SmartCompactPicker));
@@ -118,6 +129,7 @@ describe('SmartCompactPicker', () => {
   });
 
   it('关闭时不渲染模型选择行', () => {
+    harness.state.compactStrategy = 'standard';
     harness.state.smartCompactEnabled = false;
     harness.state.smartCompactModel = null;
     harness.pickerProps = null;
@@ -127,14 +139,28 @@ describe('SmartCompactPicker', () => {
   });
 
   it('开启时展示档位选择', () => {
+    harness.state.compactStrategy = 'smart';
     harness.state.smartCompactEnabled = true;
     harness.state.smartCompactMode = 'balanced';
     const html = renderToStaticMarkup(createElement(SmartCompactPicker));
     expect(html).toContain('data-smart-compact-mode="balanced"');
   });
 
+  it('autonomous-range 可选且隐藏摘要模型与档位选择', () => {
+    harness.state.compactStrategy = 'autonomous-range';
+    harness.state.smartCompactEnabled = true;
+    harness.state.smartCompactModel = null;
+    harness.pickerProps = null;
+    const html = renderToStaticMarkup(createElement(SmartCompactPicker));
+    expect(html).toContain('Autonomous range compaction');
+    expect(html).not.toContain('data-smart-compact-picker');
+    expect(html).not.toContain('data-smart-compact-mode');
+    expect(harness.pickerProps).toBeNull();
+  });
+
   it('独立于压缩策略展示 microcompaction 开关并写回设置', () => {
     for (const enabled of [true, false]) {
+      harness.state.compactStrategy = enabled ? 'smart' : 'standard';
       harness.state.smartCompactEnabled = enabled;
       harness.state.microcompactEnabled = true;
       const html = renderToStaticMarkup(createElement(SmartCompactPicker));

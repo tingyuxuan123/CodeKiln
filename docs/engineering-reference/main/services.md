@@ -670,3 +670,9 @@ Correct：`usageProjectLabel(basename, cwd, aliases)` 后再 `aggregateUsage`。
 - 缓存存的是**未套别名**的解析原值，别名仍在读取时套用；账本存的是套过别名的冻结值，两者不能互相替代
 - `parseSessionJsonl` 输出语义变化必须递增 `CACHE_VERSION`，否则旧缓存会继续生效
 - jsonl 消失时 `loadSessions` 同步清掉对应缓存文件
+
+## 自主上下文引擎、永久记忆与后台做梦
+
+- **自主上下文引擎（`autonomous-range`）**：与 `standard | smart | codex-native | continuous-memory` 并存，不覆盖既有默认值；`ensoCompact` 仍作最终溢出兜底。纯校验/引用/工作状态/预算校准在 `src/shared/contextEngine/`，worker 账本与投影在 `src/agent/contextEngine/`；启用时隐藏旧 `todo` 工具，由 `working_state_update` 统一管理 `goal / notes / todos`。
+- **本地事务记忆与授权桥**：权威存储在 Main（`src/main/services/memory/`），通过 RPC + `MemoryQueryBridge` 隔离项目作用域；远端投影对 `global:*` 规则与 wiki 明细做脱敏。
+- **后台做梦与不可变版本 Wiki**：调度与冻结输入在 `src/main/services/dreaming/`。做梦会话在 `agentHost.ts` 拦截，强制 `autonomous-range`、无 `bash`、无 `subagent`、`writeScope` 锁在 `runs/<keyPrefix>/<runId>/candidate/*.md`，用 `publish_wiki` 替代 `memory_write`；`wikiStore.wikiRunCommitted` 沿 `CURRENT -> base` 校验幂等提交。`dreamModel` 只在 `settings.json` 存 `{ providerId, modelId } | null` 元数据。

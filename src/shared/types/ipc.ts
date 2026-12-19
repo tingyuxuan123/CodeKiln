@@ -453,6 +453,27 @@ export const IPC_CHANNELS = {
   COMPACTION_RESERVE_TOKENS_GET: 'compaction:reserve-tokens-get',
   COMPACTION_RESERVE_TOKENS_SET: 'compaction:reserve-tokens-set',
 
+  // Autonomous context engine projection & reporting
+  CONTEXT_REPORT: 'context:report',
+  CONTEXT_PROJECTION: 'context:projection',
+
+  // Authoritative knowledge memory & immutable wiki
+  MEMORY_LIST: 'knowledge-memory:list',
+  MEMORY_SHOW: 'knowledge-memory:show',
+  MEMORY_SEARCH: 'knowledge-memory:search',
+  MEMORY_REVOKE: 'knowledge-memory:revoke',
+  MEMORY_DECIDE: 'knowledge-memory:decide',
+  MEMORY_WIKI_VERSIONS: 'knowledge-memory:wiki-versions',
+  MEMORY_WIKI_PAGE: 'knowledge-memory:wiki-page',
+  MEMORY_CHANGED: 'knowledge-memory:changed',
+
+  // Background dreaming scheduler & status
+  DREAM_STATUS: 'dream:status',
+  DREAM_CONFIGURE: 'dream:configure',
+  DREAM_BRANCHES: 'dream:branches',
+  DREAM_RUN: 'dream:run',
+  DREAM_CHANGED: 'dream:changed',
+
   // Authenticated remote devices. Secrets never cross these IPC channels.
   REMOTE_START: 'remote:start',
   REMOTE_CANCEL: 'remote:cancel',
