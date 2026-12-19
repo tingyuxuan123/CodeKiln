@@ -14,7 +14,12 @@ describe('compact strategy compatibility', () => {
     expect(resolveCompactStrategy('invalid', true)).toBe('smart');
   });
 
-  it('只解析三个互斥值', () => {
+  it('自主分段压缩需显式开启，不改变已有默认值', () => {
+    expect(parseCompactStrategy('autonomous-range')).toBe('autonomous-range');
+    expect(resolveCompactStrategy(undefined, false)).toBe('standard');
+  });
+
+  it('只解析已登记的互斥值', () => {
     expect(parseCompactStrategy('continuous-memory')).toBe('continuous-memory');
     expect(parseCompactStrategy('plugin')).toBeNull();
   });

@@ -1,5 +1,5 @@
 import {
-  COMPACT_STRATEGIES,
+  COMPACT_STRATEGIES as ALL_STRATEGIES,
   type CompactStrategy,
   resolveCompactStrategy,
 } from '@shared/compactStrategy';
@@ -26,7 +26,8 @@ const MODE_LABEL: Record<SmartCompactMode, string> = {
   thorough: 'Thorough',
 };
 
-const STRATEGY_LABEL: Record<CompactStrategy, string> = {
+const COMPACT_STRATEGIES = ALL_STRATEGIES.filter((strategy) => strategy !== 'autonomous-range');
+const STRATEGY_LABEL: Record<(typeof COMPACT_STRATEGIES)[number], string> = {
   standard: 'Standard',
   smart: 'Smart compaction',
   'codex-native': 'Codex native compaction',

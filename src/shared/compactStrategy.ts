@@ -3,6 +3,7 @@ export const COMPACT_STRATEGIES = [
   'smart',
   'codex-native',
   'continuous-memory',
+  'autonomous-range',
 ] as const;
 
 export type CompactStrategy = (typeof COMPACT_STRATEGIES)[number];
