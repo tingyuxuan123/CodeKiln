@@ -11,7 +11,8 @@ import { ContextMapView } from './ContextMapView';
 import type { ContextMapClass } from './contextMapTreemap';
 
 /**
- * Minimalist right SidePanel "Context & todos" tab modeled after ruagent's ContextTab.
+ * Right SidePanel "Context & todos" tab modeled after ruagent's ContextTab.
+ * Adapts smoothly from single-column narrow inspector to balanced two-column layout when wide.
  */
 export function ContextSideView({ conversationId }: { conversationId: string }) {
   const { t } = useI18n();
@@ -77,8 +78,11 @@ export function ContextSideView({ conversationId }: { conversationId: string }) 
   const hasMapData = Boolean(occupancy || (projection && projection.projectedTokens > 0));
 
   return (
-    <div className="h-full overflow-y-auto bg-background pb-6" data-slot="context-side-view">
-      <div className="flex h-8 items-center justify-end gap-1 border-line border-b px-2">
+    <div
+      className="@container flex h-full min-h-0 flex-col bg-background"
+      data-slot="context-side-view"
+    >
+      <div className="flex h-8 shrink-0 items-center justify-end gap-1 border-line border-b px-2.5">
         <button
           type="button"
           data-open-context-visualizer=""
@@ -101,143 +105,150 @@ export function ContextSideView({ conversationId }: { conversationId: string }) 
         </button>
       </div>
 
-      <div className="max-w-[560px]">
-        {error && <p className="px-3 pt-2 text-[calc(11.5rem/14)] text-destructive">{error}</p>}
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        {error && <p className="px-4 pt-3 text-[calc(11.5rem/14)] text-destructive">{error}</p>}
 
-        <section className="border-line border-t px-3 py-3 first:border-t-0">
-          <h3 className="mb-2 font-medium text-[calc(11.5rem/14)] text-muted-foreground">
-            {t('Todos (rev {{rev}})', { rev: working?.revision ?? 0 })}
-          </h3>
-          {todos.length === 0 ? (
-            <p className="text-[calc(12rem/14)] text-muted-foreground">{t('No todos')}</p>
-          ) : (
-            <ul className="space-y-1.5">
-              {todos.map((todo) => (
-                <li key={todo.id} className="flex items-start gap-2 text-[calc(12.5rem/14)]">
-                  <span
-                    aria-hidden
-                    className={cn(
-                      'mt-1.5 size-1.5 shrink-0 rounded-full',
-                      todo.status === 'open' ? 'bg-warning' : 'bg-muted-foreground'
-                    )}
-                  />
-                  <span
-                    className={cn(
-                      'min-w-0 flex-1',
-                      todo.status !== 'open'
-                        ? 'text-muted-foreground line-through'
-                        : 'text-foreground/90'
-                    )}
-                  >
-                    {todo.body}
-                    {todo.before_delivery && (
-                      <span className="ml-1 text-[calc(11rem/14)] text-muted-foreground">
-                        ({t('before_delivery')})
-                      </span>
-                    )}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-
-        {working && (working.goal || working.notes) && (
-          <section className="space-y-2 border-line border-t px-3 py-3">
-            {working.goal && (
-              <div>
-                <h3 className="mb-1 font-medium text-[calc(11.5rem/14)] text-muted-foreground">
-                  {t('Goal')}
-                </h3>
-                <p className="whitespace-pre-wrap text-[calc(12rem/14)] text-foreground/90">
-                  {working.goal}
-                </p>
-              </div>
+        {/* Narrow (<680px): single clean vertical column; Wide (>=680px): balanced two-column grid */}
+        <div className="grid grid-cols-1 divide-y divide-line @min-[680px]:grid-cols-[minmax(0,1.25fr)_minmax(260px,0.75fr)] @min-[680px]:divide-x @min-[680px]:divide-y-0">
+          {/* Primary column: Context composition treemap */}
+          <section className="space-y-3 px-4 py-3.5">
+            <h3 className="font-medium text-[calc(11.5rem/14)] text-muted-foreground">
+              {t('Context composition')}
+            </h3>
+            {hasMapData ? (
+              <ContextMapView
+                estimate={occupancy?.used ?? projection?.projectedTokens ?? 0}
+                capacity={occupancy?.contextWindow ?? 0}
+                estimatedWindow={estimatedWindow}
+                lastActualInput={projection?.calibration.lastActual}
+                cacheHitPercent={sessionStats?.cacheHitPercent ?? null}
+                classes={mapClasses}
+              />
+            ) : (
+              <p className="text-[calc(12rem/14)] text-muted-foreground">
+                {loading ? t('Loading…') : t('No context data yet')}
+              </p>
             )}
-            {working.notes && (
-              <div>
-                <h3 className="mb-1 font-medium text-[calc(11.5rem/14)] text-muted-foreground">
-                  {t('Notes')}
-                </h3>
-                <p className="whitespace-pre-wrap text-[calc(12rem/14)] text-foreground/90">
-                  {working.notes}
-                </p>
+            {projection && (
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-line border-t pt-2.5 text-[calc(11.5rem/14)] text-muted-foreground tabular-nums">
+                <span>
+                  {t('Projected history')} {formatTokenCount(projection.projectedTokens)}
+                </span>
+                <span>
+                  {t('Raw history')} {formatTokenCount(projection.rawTokens)}
+                </span>
+                <span>
+                  {t('Messages')} {projection.rawCount}
+                </span>
+                <span>
+                  {projection.calibration.calibrated
+                    ? `${t('Calibrated')} (${t('Samples')} ${projection.calibration.sampleCount})`
+                    : t('Uncalibrated')}
+                </span>
               </div>
             )}
           </section>
-        )}
 
-        <section className="space-y-3 border-line border-t px-3 py-3">
-          <h3 className="font-medium text-[calc(11.5rem/14)] text-muted-foreground">
-            {t('Context composition')}
-          </h3>
-          {hasMapData ? (
-            <ContextMapView
-              estimate={occupancy?.used ?? projection?.projectedTokens ?? 0}
-              capacity={occupancy?.contextWindow ?? 0}
-              estimatedWindow={estimatedWindow}
-              lastActualInput={projection?.calibration.lastActual}
-              cacheHitPercent={sessionStats?.cacheHitPercent ?? null}
-              classes={mapClasses}
-            />
-          ) : (
-            <p className="text-[calc(12rem/14)] text-muted-foreground">
-              {loading ? t('Loading…') : t('No context data yet')}
-            </p>
-          )}
-          {projection && (
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-line border-t pt-2 text-[calc(11.5rem/14)] text-muted-foreground tabular-nums">
-              <span>
-                {t('Projected history')} {formatTokenCount(projection.projectedTokens)}
-              </span>
-              <span>
-                {t('Raw history')} {formatTokenCount(projection.rawTokens)}
-              </span>
-              <span>
-                {t('Messages')} {projection.rawCount}
-              </span>
-              <span>
-                {projection.calibration.calibrated
-                  ? `${t('Calibrated')} (${t('Samples')} ${projection.calibration.sampleCount})`
-                  : t('Uncalibrated')}
-              </span>
-            </div>
-          )}
-        </section>
+          {/* Secondary column: Todos, Working state, Compression blocks */}
+          <div className="divide-y divide-line">
+            <section className="px-4 py-3.5">
+              <h3 className="mb-2 font-medium text-[calc(11.5rem/14)] text-muted-foreground">
+                {t('Todos (rev {{rev}})', { rev: working?.revision ?? 0 })}
+              </h3>
+              {todos.length === 0 ? (
+                <p className="text-[calc(12rem/14)] text-muted-foreground">{t('No todos')}</p>
+              ) : (
+                <ul className="space-y-1.5">
+                  {todos.map((todo) => (
+                    <li key={todo.id} className="flex items-start gap-2 text-[calc(12.5rem/14)]">
+                      <span
+                        aria-hidden
+                        className={cn(
+                          'mt-1.5 size-1.5 shrink-0 rounded-full',
+                          todo.status === 'open' ? 'bg-warning' : 'bg-muted-foreground'
+                        )}
+                      />
+                      <span
+                        className={cn(
+                          'min-w-0 flex-1',
+                          todo.status !== 'open'
+                            ? 'text-muted-foreground line-through'
+                            : 'text-foreground/90'
+                        )}
+                      >
+                        {todo.body}
+                        {todo.before_delivery && (
+                          <span className="ml-1 text-[calc(11rem/14)] text-muted-foreground">
+                            ({t('before_delivery')})
+                          </span>
+                        )}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
 
-        <section className="border-line border-t px-3 py-3">
-          <h3 className="mb-2 font-medium text-[calc(11.5rem/14)] text-muted-foreground">
-            {t('Compression blocks')} ({projection?.blocks.length ?? 0})
-          </h3>
-          {!projection || projection.blocks.length === 0 ? (
-            <p className="text-[calc(12rem/14)] text-muted-foreground">
-              {t('No compression blocks recorded.')}
-            </p>
-          ) : (
-            <ul className="space-y-1">
-              {projection.blocks.map((block) => (
-                <li key={block.id}>
-                  <button
-                    type="button"
-                    data-context-side-block={block.id}
-                    onClick={() => {
-                      setInitialBlockId(block.id);
-                      setModalOpen(true);
-                    }}
-                    className="flex w-full items-center gap-2 rounded-[5px] px-2 py-1.5 text-left text-[calc(12rem/14)] transition-colors hover:bg-muted"
-                  >
-                    <span className="shrink-0 font-mono text-[calc(11rem/14)] text-muted-foreground">
-                      {block.id}
-                    </span>
-                    <span className="min-w-0 flex-1 truncate text-foreground/90">
-                      {block.topic}
-                    </span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
+            {working && (working.goal || working.notes) && (
+              <section className="space-y-2.5 px-4 py-3.5">
+                {working.goal && (
+                  <div>
+                    <h3 className="mb-1 font-medium text-[calc(11.5rem/14)] text-muted-foreground">
+                      {t('Goal')}
+                    </h3>
+                    <p className="whitespace-pre-wrap text-[calc(12rem/14)] text-foreground/90">
+                      {working.goal}
+                    </p>
+                  </div>
+                )}
+                {working.notes && (
+                  <div>
+                    <h3 className="mb-1 font-medium text-[calc(11.5rem/14)] text-muted-foreground">
+                      {t('Notes')}
+                    </h3>
+                    <p className="whitespace-pre-wrap text-[calc(12rem/14)] text-foreground/90">
+                      {working.notes}
+                    </p>
+                  </div>
+                )}
+              </section>
+            )}
+
+            <section className="px-4 py-3.5">
+              <h3 className="mb-2 font-medium text-[calc(11.5rem/14)] text-muted-foreground">
+                {t('Compression blocks')} ({projection?.blocks.length ?? 0})
+              </h3>
+              {!projection || projection.blocks.length === 0 ? (
+                <p className="text-[calc(12rem/14)] text-muted-foreground">
+                  {t('No compression blocks recorded.')}
+                </p>
+              ) : (
+                <ul className="space-y-1">
+                  {projection.blocks.map((block) => (
+                    <li key={block.id}>
+                      <button
+                        type="button"
+                        data-context-side-block={block.id}
+                        onClick={() => {
+                          setInitialBlockId(block.id);
+                          setModalOpen(true);
+                        }}
+                        className="flex w-full items-center gap-2 rounded-[5px] px-2 py-1.5 text-left text-[calc(12rem/14)] transition-colors hover:bg-muted"
+                      >
+                        <span className="shrink-0 font-mono text-[calc(11rem/14)] text-muted-foreground">
+                          {block.id}
+                        </span>
+                        <span className="min-w-0 flex-1 truncate text-foreground/90">
+                          {block.topic}
+                        </span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          </div>
+        </div>
       </div>
 
       <ContextProjectionModal

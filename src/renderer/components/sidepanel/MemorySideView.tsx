@@ -308,7 +308,7 @@ export function MemorySideView({ projectId }: { projectId?: string }) {
 
   return (
     <div className="h-full overflow-y-auto bg-background px-2 pb-4" data-slot="memory-side-view">
-      <div className="max-w-[560px]">
+      <div className="w-full">
         <div className="px-1 py-2">
           <div className="flex h-7 items-center gap-1.5 rounded-[5px] bg-muted/60 px-2">
             <Search className="size-3.5 shrink-0 text-muted-foreground" />

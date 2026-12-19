@@ -1,11 +1,11 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { formatTokenCount } from '@/components/chat/contextProjectionLayout';
 import { useI18n } from '@/i18n';
 import { cn } from '@/lib/utils';
 import { type ContextMapClass, type ContextMapKind, tilesOf } from './contextMapTreemap';
 
-const MAP_W = 355;
-const MAP_H = 170;
+const DEFAULT_W = 355;
+const MAP_H = 180;
 
 export interface ContextMapViewProps {
   estimate: number;
@@ -49,8 +49,23 @@ export function ContextMapView({
   classes,
 }: ContextMapViewProps) {
   const { t } = useI18n();
+  const mapRef = useRef<HTMLDivElement>(null);
+  const [mapWidth, setMapWidth] = useState(DEFAULT_W);
   const [hoverKind, setHoverKind] = useState<ContextMapKind | null>(null);
   const [pinnedKind, setPinnedKind] = useState<ContextMapKind | null>(null);
+
+  useEffect(() => {
+    const node = mapRef.current;
+    if (!node) return;
+    const measure = () => {
+      if (node.clientWidth > 0) setMapWidth(node.clientWidth);
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
 
   const positiveClasses = useMemo(
     () => classes.filter((c) => c.tokens > 0).sort((a, b) => b.tokens - a.tokens),
@@ -62,8 +77,8 @@ export function ContextMapView({
   );
   const effectiveCapacity = capacity > 0 ? capacity : Math.max(totalUsed, 1);
   const tiles = useMemo(
-    () => tilesOf(positiveClasses, totalUsed, effectiveCapacity, MAP_W, MAP_H),
-    [positiveClasses, totalUsed, effectiveCapacity]
+    () => tilesOf(positiveClasses, totalUsed, effectiveCapacity, mapWidth, MAP_H),
+    [positiveClasses, totalUsed, effectiveCapacity, mapWidth]
   );
 
   const activeKind = hoverKind ?? pinnedKind;
@@ -77,7 +92,7 @@ export function ContextMapView({
       className="flex flex-col gap-3 text-[calc(12rem/14)] text-foreground/85"
       data-slot="context-map"
     >
-      <div className="flex items-start gap-3">
+      <div className="flex items-start gap-4">
         <div className="min-w-0 flex-1">
           <div className="text-[calc(11.5rem/14)] text-muted-foreground">
             {t('Input prediction')}
@@ -105,7 +120,7 @@ export function ContextMapView({
           )}
         </div>
 
-        <div className="w-[120px] shrink-0">
+        <div className="w-[128px] shrink-0">
           <div className="text-[calc(11.5rem/14)] text-muted-foreground">{t('Cache hit')}</div>
           <b className="font-semibold text-[22px] leading-tight text-foreground tabular-nums">
             {cacheHitPercent === null || cacheHitPercent === undefined
@@ -144,7 +159,12 @@ export function ContextMapView({
       )}
 
       {/* Squarified Treemap */}
-      <div className="relative w-full" style={{ height: MAP_H }} data-slot="context-map-treemap">
+      <div
+        ref={mapRef}
+        className="relative w-full"
+        style={{ height: MAP_H }}
+        data-slot="context-map-treemap"
+      >
         {tiles.map((tile) => {
           const bare = tile.w < 54 || tile.h < 30;
           const low = !bare && tile.h < 46;
@@ -172,12 +192,12 @@ export function ContextMapView({
               }}
               className="absolute box-border flex flex-col gap-px overflow-hidden rounded-[7px] text-left transition-opacity"
               style={{
-                left: `calc(${pc(tile.x, MAP_W)}% + 1.5px)`,
+                left: `calc(${pc(tile.x, mapWidth)}% + 1.5px)`,
                 top: `calc(${pc(tile.y, MAP_H)}% + 1.5px)`,
-                width: `max(0px, calc(${pc(tile.w, MAP_W)}% - 3px))`,
+                width: `max(0px, calc(${pc(tile.w, mapWidth)}% - 3px))`,
                 height: `max(0px, calc(${pc(tile.h, MAP_H)}% - 3px))`,
                 padding: bare ? 0 : low ? '5px 9px' : '7px 9px',
-                opacity: dimmed ? 0.32 : 1,
+                opacity: dimmed ? 0.38 : 1,
                 background: tile.free
                   ? 'repeating-linear-gradient(-45deg, color-mix(in srgb, var(--foreground) 6%, transparent) 0 1px, transparent 1px 6px)'
                   : `color-mix(in srgb, ${tokenColor} ${bare ? 30 : 12}%, var(--panel))`,
@@ -190,7 +210,7 @@ export function ContextMapView({
                   style={{
                     color: tile.free
                       ? 'var(--muted-foreground)'
-                      : `color-mix(in srgb, ${tokenColor} 55%, var(--foreground))`,
+                      : `color-mix(in srgb, ${tokenColor} 45%, var(--foreground))`,
                   }}
                 >
                   {tile.free ? subText : tile.label}
@@ -200,7 +220,7 @@ export function ContextMapView({
                 <span
                   className="overflow-hidden text-ellipsis whitespace-nowrap text-[10.5px] leading-tight"
                   style={{
-                    color: `color-mix(in srgb, ${tokenColor} 45%, var(--muted-foreground))`,
+                    color: `color-mix(in srgb, ${tokenColor} 40%, var(--muted-foreground))`,
                   }}
                 >
                   {subText}
