@@ -36,6 +36,8 @@ const h = vi.hoisted(() => ({
   focusOrAddSidePanelBrowser: vi.fn(),
   addSidePanelMobileDevices: vi.fn(),
   addSidePanelBtw: vi.fn(),
+  addSidePanelContext: vi.fn(),
+  addSidePanelMemory: vi.fn(),
   openSidePanelPluginView: vi.fn(),
 }));
 
@@ -70,6 +72,8 @@ vi.mock('@/lib/sidePanelDock', () => ({
   focusOrAddSidePanelBrowser: h.focusOrAddSidePanelBrowser,
   addSidePanelMobileDevices: h.addSidePanelMobileDevices,
   addSidePanelBtw: h.addSidePanelBtw,
+  addSidePanelContext: h.addSidePanelContext,
+  addSidePanelMemory: h.addSidePanelMemory,
   openSidePanelPluginView: h.openSidePanelPluginView,
 }));
 

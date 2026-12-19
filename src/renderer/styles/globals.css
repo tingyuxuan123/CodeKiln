@@ -155,6 +155,26 @@
     --usage-hm-3: #87aefb;
     --usage-hm-4: #5a8af7;
     --usage-hm-5: #3b6ff5;
+    /* Context projection dual-track visualizer tokens (aligned with ruagent-main) */
+    --cp-map-memory: #f59e0b;
+    --cp-map-history: #64748b;
+    --cp-map-conversation: #4f46e5;
+    --cp-map-results: #ea580c;
+    --cp-map-runtime: #10b981;
+    --cp-tint: 13%;
+    --cp-edge: 26%;
+    --cp-collapsed: 0.55;
+    --cp-band-end: 0.05;
+    --cp-band-mid: 0.015;
+    --cp-band-hot-end: 0.10;
+    --cp-band-hot-mid: 0.035;
+    --cp-funnel-top: 0.28;
+    --cp-funnel-bottom: 0.06;
+    --cp-funnel-hot-top: 0.42;
+    --cp-funnel-hot-bottom: 0.10;
+    --cp-soft-top: 0.12;
+    --cp-soft-bottom: 0.03;
+    --cp-stub: 0.12;
     /* modern 几何：卡片/面板/控件统一 6px，胶囊与圆形仍走 rounded-full */
     --radius: 6px;
   }
@@ -215,6 +235,25 @@
     --usage-hm-3: #2f529c;
     --usage-hm-4: #4472d4;
     --usage-hm-5: #5b8cff;
+    --cp-map-memory: #fcd34d;
+    --cp-map-history: #94a3b8;
+    --cp-map-conversation: #a5b4fc;
+    --cp-map-results: #fdba74;
+    --cp-map-runtime: #6ee7b7;
+    --cp-tint: 18%;
+    --cp-edge: 30%;
+    --cp-collapsed: 0.6;
+    --cp-band-end: 0.06;
+    --cp-band-mid: 0.02;
+    --cp-band-hot-end: 0.12;
+    --cp-band-hot-mid: 0.04;
+    --cp-funnel-top: 0.32;
+    --cp-funnel-bottom: 0.08;
+    --cp-funnel-hot-top: 0.46;
+    --cp-funnel-hot-bottom: 0.12;
+    --cp-soft-top: 0.14;
+    --cp-soft-bottom: 0.04;
+    --cp-stub: 0.14;
   }
 }
 

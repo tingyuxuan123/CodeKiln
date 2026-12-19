@@ -1,9 +1,8 @@
 import type { DreamBranchInfo, DreamStatusView } from '@shared/contextMemoryIpc';
 import type { DreamStrategy } from '@shared/memory/dreamPolicy';
 import { Play, RefreshCw, Sparkles } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useState } from 'react';
 import { MODEL_PICKER_FORM_TRIGGER_CLASS, ModelPicker } from '@/components/chat/ModelPicker';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
   Select,
@@ -30,6 +29,32 @@ function formatDurationMs(ms: number): string {
   if (hours > 0) return `${hours}h ${mins}m`;
   if (mins > 0) return `${mins}m`;
   return `${totalSec}s`;
+}
+
+function Section({
+  title,
+  children,
+  dataSlot,
+}: {
+  title: string;
+  children: ReactNode;
+  dataSlot?: string;
+}) {
+  return (
+    <section className="space-y-2" data-slot={dataSlot}>
+      <h3 className="px-0.5 font-medium text-[calc(12.5rem/14)] text-muted-foreground">{title}</h3>
+      <div className="divide-y divide-line rounded-lg bg-muted/40">{children}</div>
+    </section>
+  );
+}
+
+function Row({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="flex min-h-10 flex-col gap-1.5 px-4 py-3 text-[calc(12.5rem/14)] sm:flex-row sm:items-start sm:gap-4">
+      <div className="w-36 shrink-0 text-muted-foreground">{label}</div>
+      <div className="min-w-0 flex-1 break-words text-foreground/90">{children}</div>
+    </div>
+  );
 }
 
 export function DreamingPanel({ projectId }: { projectId: string | null }) {
@@ -153,11 +178,9 @@ export function DreamingPanel({ projectId }: { projectId: string | null }) {
 
   if (!projectId) {
     return (
-      <div className="flex flex-col items-center justify-center rounded-xl border border-line border-dashed bg-card/40 px-6 py-12 text-center">
-        <div className="mb-3 flex size-10 items-center justify-center rounded-xl bg-muted text-muted-foreground">
-          <Sparkles className="size-5" aria-hidden />
-        </div>
-        <p className="text-[calc(13rem/14)] text-muted-foreground">
+      <div className="flex flex-col items-center justify-center rounded-lg bg-muted/35 px-6 py-12 text-center">
+        <Sparkles className="mb-2.5 size-5 text-muted-foreground" aria-hidden />
+        <p className="text-[calc(12.5rem/14)] text-muted-foreground">
           {t('Select a local project to configure and run dreaming.')}
         </p>
       </div>
@@ -169,20 +192,15 @@ export function DreamingPanel({ projectId }: { projectId: string | null }) {
     new Set([...(branchInfo?.candidates ?? []), ...(branch ? [branch] : [])])
   );
   const branchItems = Object.fromEntries(branchOptions.map((ref) => [ref, ref]));
-  const strategyItems = {
-    off: t(STRATEGY_LABEL.off),
-    notes: t(STRATEGY_LABEL.notes),
-    notes_and_branch: t(STRATEGY_LABEL.notes_and_branch),
-  };
-
+  const strategyOrder: DreamStrategy[] = ['off', 'notes', 'notes_and_branch'];
   const isRunning = Boolean(status?.state.running);
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-6">
       {error && (
         <div
           role="alert"
-          className="rounded-xl border border-destructive/30 bg-destructive/10 px-4 py-2.5 text-[calc(12.5rem/14)] text-destructive"
+          className="rounded-lg bg-destructive/10 px-4 py-2.5 text-[calc(12.5rem/14)] text-destructive"
         >
           {error}
         </div>
@@ -190,157 +208,47 @@ export function DreamingPanel({ projectId }: { projectId: string | null }) {
       {feedback && (
         <div
           role="status"
-          className="rounded-xl border border-line bg-card px-4 py-2.5 text-[calc(12.5rem/14)] text-foreground"
+          className="rounded-lg bg-muted/50 px-4 py-2.5 text-[calc(12.5rem/14)] text-foreground"
         >
           {feedback}
         </div>
       )}
 
-      {/* 卡片 1：运行状态与操作 */}
-      <section
-        className="overflow-hidden rounded-xl border border-line bg-card"
-        data-slot="dream-status-card"
-      >
-        <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
-          <div className="flex min-w-0 items-start gap-3">
-            <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted text-foreground/80">
-              <Sparkles className="size-4.5" aria-hidden />
-            </div>
-            <div className="min-w-0 space-y-1">
-              <div className="flex flex-wrap items-center gap-2">
-                <h3 className="font-semibold text-[calc(14.5rem/14)] text-foreground">
-                  {t('Dreaming status')}
-                </h3>
-                <span
-                  className={cn(
-                    'inline-flex items-center gap-1.5 font-medium text-[calc(11.5rem/14)]',
-                    isRunning ? 'text-info' : 'text-muted-foreground'
-                  )}
-                >
-                  <span aria-hidden className="size-1.5 rounded-full bg-current" />
-                  <span>{isRunning ? t('Running') : t('Idle')}</span>
-                </span>
-                {status?.inCooldown && (
-                  <Badge variant="warning" size="sm">
-                    {t('Cooldown')}: {formatDurationMs(status.cooldownRemainingMs)}
-                  </Badge>
-                )}
-                {status?.state.pending.manual && (
-                  <Badge variant="secondary" size="sm">
-                    {t('Manual pending')}
-                  </Badge>
-                )}
-                {status?.state.pending.auto && (
-                  <Badge variant="secondary" size="sm">
-                    {t('Auto pending')}
-                  </Badge>
-                )}
-              </div>
-              <p className="text-[calc(12rem/14)] text-muted-foreground">
-                {status?.state.running
-                  ? `${t('Active run')}: ${status.state.running.run_id} (${
-                      status.state.running.manual ? t('manual') : t('auto')
-                    })`
-                  : t(
-                      'Synthesize project notes and optional branch history into an immutable versioned wiki.'
+      <Section title={t('Dreaming policy')}>
+        <div className="space-y-3 px-4 py-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap gap-1" role="radiogroup" aria-label={t('Strategy')}>
+              {strategyOrder.map((opt) => {
+                const disabled =
+                  saving ||
+                  loading ||
+                  (opt === 'notes_and_branch' && status ? !status.isGitRepo : false);
+                const checked = strategy === opt;
+                return (
+                  <button
+                    key={opt}
+                    type="button"
+                    role="radio"
+                    aria-checked={checked}
+                    disabled={disabled}
+                    onClick={() => {
+                      setStrategy(opt);
+                      if (opt !== 'notes_and_branch') {
+                        void handleSaveConfig(opt, '');
+                      }
+                    }}
+                    className={cn(
+                      'h-7 rounded-[5px] px-2.5 text-[calc(12rem/14)] transition-colors disabled:opacity-40',
+                      checked
+                        ? 'bg-background font-medium text-foreground shadow-xs'
+                        : 'text-muted-foreground hover:bg-muted hover:text-foreground'
                     )}
-              </p>
+                  >
+                    {t(STRATEGY_LABEL[opt])}
+                  </button>
+                );
+              })}
             </div>
-          </div>
-
-          <div className="flex shrink-0 items-center gap-2">
-            <Button
-              variant="outline"
-              size="icon-sm"
-              onClick={() => void load()}
-              disabled={loading}
-              aria-label={t('Refresh')}
-              title={t('Refresh')}
-            >
-              <RefreshCw className={cn('size-3.5', loading && 'animate-spin')} />
-            </Button>
-            <Button
-              size="sm"
-              onClick={() => void handleRunNow()}
-              disabled={running || loading}
-              data-slot="dream-run-now"
-            >
-              <Play className="size-3.5" />
-              {t('Run dream now')}
-            </Button>
-          </div>
-        </div>
-
-        {status && (
-          <dl className="grid grid-cols-2 divide-y divide-line border-line border-t bg-muted/25 sm:grid-cols-4 sm:divide-x sm:divide-y-0">
-            <div className="px-4 py-3">
-              <dt className="text-[calc(11rem/14)] text-muted-foreground">{t('Last outcome')}</dt>
-              <dd className="mt-0.5 truncate font-medium text-[calc(12.5rem/14)] text-foreground">
-                {status.state.last_result
-                  ? status.state.last_result.kind === 'published'
-                    ? `${t('Published')} v${status.state.last_result.version}`
-                    : `${t('No publish')}: ${status.state.last_result.detail}`
-                  : '—'}
-              </dd>
-            </div>
-            <div className="px-4 py-3">
-              <dt className="text-[calc(11rem/14)] text-muted-foreground">{t('Last run ID')}</dt>
-              <dd className="mt-0.5 truncate font-mono text-[calc(12rem/14)] text-foreground">
-                {status.state.last_run_id ?? '—'}
-              </dd>
-            </div>
-            <div className="px-4 py-3">
-              <dt className="text-[calc(11rem/14)] text-muted-foreground">
-                {t('Last auto finish')}
-              </dt>
-              <dd className="mt-0.5 truncate text-[calc(12rem/14)] text-foreground tabular-nums">
-                {status.state.last_auto_finished ?? '—'}
-              </dd>
-            </div>
-            <div className="px-4 py-3">
-              <dt className="text-[calc(11rem/14)] text-muted-foreground">{t('Project key')}</dt>
-              <dd className="mt-0.5 truncate font-mono text-[calc(12rem/14)] text-foreground">
-                {status.projectKey}
-              </dd>
-            </div>
-          </dl>
-        )}
-      </section>
-
-      {/* 卡片 2：策略与模型配置 */}
-      <section className="divide-y divide-line rounded-xl border border-line bg-card">
-        <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
-          <div className="min-w-0 space-y-0.5">
-            <p className="font-medium text-[calc(13.5rem/14)] text-foreground">{t('Strategy')}</p>
-            <p className="text-[calc(12rem/14)] text-muted-foreground">
-              {status && !status.isGitRepo
-                ? t('This project is not a Git repository; only notes-based dreaming is available.')
-                : t('Dreaming policy')}
-            </p>
-          </div>
-          <div className="flex shrink-0 items-center gap-2">
-            <Select
-              items={strategyItems}
-              value={strategy}
-              onValueChange={(value) => {
-                const next = value as DreamStrategy;
-                setStrategy(next);
-                if (next !== 'notes_and_branch') {
-                  void handleSaveConfig(next, '');
-                }
-              }}
-            >
-              <SelectTrigger className="w-48" data-slot="dream-strategy-trigger">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectPopup>
-                <SelectItem value="off">{t(STRATEGY_LABEL.off)}</SelectItem>
-                <SelectItem value="notes">{t(STRATEGY_LABEL.notes)}</SelectItem>
-                <SelectItem value="notes_and_branch" disabled={status ? !status.isGitRepo : false}>
-                  {t(STRATEGY_LABEL.notes_and_branch)}
-                </SelectItem>
-              </SelectPopup>
-            </Select>
             <Button
               variant="outline"
               size="sm"
@@ -351,94 +259,176 @@ export function DreamingPanel({ projectId }: { projectId: string | null }) {
               {t('Apply')}
             </Button>
           </div>
-        </div>
 
-        {strategy === 'notes_and_branch' && status?.isGitRepo && (
-          <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
-            <div className="min-w-0 space-y-1">
-              <div className="flex flex-wrap items-center gap-2">
-                <p className="font-medium text-[calc(13.5rem/14)] text-foreground">
-                  {t('Target local branch')}
-                </p>
-                <Badge variant={branchInfo?.reliable ? 'success' : 'warning'} size="sm">
-                  {branchInfo?.reliable
-                    ? t('Reliable branch candidates')
-                    : t('Unreliable branch detection — confirm branch manually')}
-                </Badge>
-              </div>
-            </div>
-            {branchOptions.length > 0 ? (
-              <Select
-                items={branchItems}
-                value={branch}
-                onValueChange={(value) => setBranch(String(value ?? ''))}
-              >
-                <SelectTrigger className="w-64" data-slot="dream-branch-trigger">
-                  <SelectValue placeholder={t('Select a local branch')} />
-                </SelectTrigger>
-                <SelectPopup>
-                  {branchOptions.map((ref) => (
-                    <SelectItem key={ref} value={ref}>
-                      {ref}
-                    </SelectItem>
-                  ))}
-                </SelectPopup>
-              </Select>
-            ) : (
-              <p className="text-[calc(12rem/14)] text-muted-foreground">
-                {t('No local branch candidates detected.')}
-              </p>
-            )}
-          </div>
-        )}
-
-        <div className="space-y-2.5 px-5 py-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="space-y-0.5">
-              <p className="font-medium text-[calc(13.5rem/14)] text-foreground">
-                {t('Dream model')}
-              </p>
-              <p className="text-[calc(12rem/14)] text-muted-foreground">
-                {t(
-                  'Model used for background dreaming runs. Falls back to the default model if unset.'
-                )}
-              </p>
-            </div>
-            {dreamModel && (
-              <Button variant="ghost" size="sm" onClick={() => setDreamModel(null)}>
-                {t('Follow default model')}
-              </Button>
-            )}
-          </div>
-          {candidates.length > 0 ? (
-            <div className="max-w-md">
-              <ModelPicker
-                providers={candidates}
-                providerId={selectedProvider?.id ?? ''}
-                modelId={selectedModel?.id ?? ''}
-                reasoningEnabled={false}
-                thinkingLevel="medium"
-                showReasoningControls={false}
-                emptyLabel={t('Follows the default model')}
-                side="bottom"
-                triggerClassName={MODEL_PICKER_FORM_TRIGGER_CLASS}
-                onSelect={(providerId, modelId) => setDreamModel({ providerId, modelId })}
-                onReasoningChange={() => {}}
-                onThinkingChange={() => {}}
-              />
-            </div>
-          ) : (
-            <p className="text-[calc(12rem/14)] text-muted-foreground">
-              {t('No usable model providers configured.')}
-            </p>
-          )}
-          {dreamModel && (!selectedProvider || !selectedModel) && (
+          {status && !status.isGitRepo && (
             <p className="text-[calc(11.5rem/14)] text-muted-foreground">
-              {t('Selected model is unavailable — falls back to the default model.')}
+              {t('This project is not a Git repository; only notes-based dreaming is available.')}
             </p>
           )}
+
+          {strategy === 'notes_and_branch' && status?.isGitRepo && (
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              {branchOptions.length > 0 ? (
+                <Select
+                  items={branchItems}
+                  value={branch}
+                  onValueChange={(value) => setBranch(String(value ?? ''))}
+                >
+                  <SelectTrigger className="w-60" data-slot="dream-branch-trigger">
+                    <SelectValue placeholder={t('Select a local branch')} />
+                  </SelectTrigger>
+                  <SelectPopup>
+                    {branchOptions.map((ref) => (
+                      <SelectItem key={ref} value={ref}>
+                        {ref}
+                      </SelectItem>
+                    ))}
+                  </SelectPopup>
+                </Select>
+              ) : (
+                <span className="text-[calc(12rem/14)] text-muted-foreground">
+                  {t('No local branch candidates detected.')}
+                </span>
+              )}
+              <span
+                className={cn(
+                  'text-[calc(11.5rem/14)]',
+                  branchInfo?.reliable ? 'text-muted-foreground' : 'text-warning-foreground'
+                )}
+              >
+                {branchInfo?.reliable
+                  ? t('Reliable branch candidates')
+                  : t('Unreliable branch detection — confirm branch manually')}
+              </span>
+            </div>
+          )}
         </div>
-      </section>
+
+        <Row label={t('Dream model')}>
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center gap-2">
+              {candidates.length > 0 ? (
+                <div className="w-full max-w-sm">
+                  <ModelPicker
+                    providers={candidates}
+                    providerId={selectedProvider?.id ?? ''}
+                    modelId={selectedModel?.id ?? ''}
+                    reasoningEnabled={false}
+                    thinkingLevel="medium"
+                    showReasoningControls={false}
+                    emptyLabel={t('Follows the default model')}
+                    side="bottom"
+                    triggerClassName={MODEL_PICKER_FORM_TRIGGER_CLASS}
+                    onSelect={(providerId, modelId) => setDreamModel({ providerId, modelId })}
+                    onReasoningChange={() => {}}
+                    onThinkingChange={() => {}}
+                  />
+                </div>
+              ) : (
+                <span className="text-[calc(12rem/14)] text-muted-foreground">
+                  {t('No usable model providers configured.')}
+                </span>
+              )}
+              {dreamModel && (
+                <Button variant="ghost" size="sm" onClick={() => setDreamModel(null)}>
+                  {t('Follow default model')}
+                </Button>
+              )}
+            </div>
+            {dreamModel && (!selectedProvider || !selectedModel) && (
+              <p className="text-[calc(11.5rem/14)] text-muted-foreground">
+                {t('Selected model is unavailable — falls back to the default model.')}
+              </p>
+            )}
+          </div>
+        </Row>
+      </Section>
+
+      <Section title={t('Manual')}>
+        <div className="flex flex-wrap items-center gap-3 px-4 py-3">
+          <Button
+            size="sm"
+            onClick={() => void handleRunNow()}
+            disabled={running || loading}
+            data-slot="dream-run-now"
+          >
+            <Play className="size-3.5" />
+            {t('Run dream now')}
+          </Button>
+          <span className="flex-1 text-[calc(12rem/14)] text-muted-foreground">
+            {t(
+              'Synthesize project notes and optional branch history into an immutable versioned wiki.'
+            )}
+          </span>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            onClick={() => void load()}
+            disabled={loading}
+            aria-label={t('Refresh')}
+            title={t('Refresh')}
+          >
+            <RefreshCw className={cn('size-3.5', loading && 'animate-spin')} />
+          </Button>
+        </div>
+      </Section>
+
+      {status && (
+        <Section title={t('Dreaming status')} dataSlot="dream-status-card">
+          <Row label={t('Dreaming status')}>
+            <div className="flex flex-wrap items-center gap-2">
+              <span
+                className={cn(
+                  'inline-flex items-center gap-1.5 font-medium',
+                  isRunning ? 'text-info' : 'text-foreground/90'
+                )}
+              >
+                <span aria-hidden className="size-1.5 rounded-full bg-current" />
+                {isRunning ? t('Running') : t('Idle')}
+              </span>
+              {status.inCooldown && (
+                <span className="rounded bg-warning/15 px-1.5 py-0.5 text-[calc(11rem/14)] text-warning-foreground">
+                  {t('Cooldown')}: {formatDurationMs(status.cooldownRemainingMs)}
+                </span>
+              )}
+              {status.state.pending.manual && (
+                <span className="text-[calc(11.5rem/14)] text-muted-foreground">
+                  {t('Manual pending')}
+                </span>
+              )}
+              {status.state.pending.auto && (
+                <span className="text-[calc(11.5rem/14)] text-muted-foreground">
+                  {t('Auto pending')}
+                </span>
+              )}
+            </div>
+            {status.state.running && (
+              <p className="mt-1 text-[calc(11.5rem/14)] text-muted-foreground">
+                {t('Active run')}: <code>{status.state.running.run_id}</code> (
+                {status.state.running.manual ? t('manual') : t('auto')})
+              </p>
+            )}
+          </Row>
+          <Row label={t('Last outcome')}>
+            {status.state.last_result
+              ? status.state.last_result.kind === 'published'
+                ? `${t('Published')} v${status.state.last_result.version}`
+                : `${t('No publish')}: ${status.state.last_result.detail}`
+              : '—'}
+          </Row>
+          <Row label={t('Last run ID')}>
+            <span className="font-mono text-[calc(12rem/14)]">
+              {status.state.last_run_id ?? '—'}
+            </span>
+          </Row>
+          <Row label={t('Last auto finish')}>
+            <span className="tabular-nums">{status.state.last_auto_finished ?? '—'}</span>
+          </Row>
+          <Row label={t('Project key')}>
+            <span className="font-mono text-[calc(12rem/14)]">{status.projectKey}</span>
+          </Row>
+        </Section>
+      )}
     </div>
   );
 }

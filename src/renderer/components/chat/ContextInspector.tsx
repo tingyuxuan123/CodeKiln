@@ -229,6 +229,7 @@ export function ContextInspector({
             open={projectionOpen}
             onOpenChange={setProjectionOpen}
             conversationId={conversationId}
+            occupancy={occupancy}
           />
         </div>
       )}

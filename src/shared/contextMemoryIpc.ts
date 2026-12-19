@@ -2,6 +2,37 @@ import type { CompressionBlock, WorkingState } from '@shared/contextEngine';
 import type { DreamConfig, DreamState, DreamStrategy } from '@shared/memory/dreamPolicy';
 import type { Kind, PublishToml, Scope, StoredEntry, StoredPage } from '@shared/memory/types';
 
+export type ContextMapClassKey = 'memory' | 'history' | 'conversation' | 'results' | 'runtime';
+
+export interface ContextClassBytes {
+  key: ContextMapClassKey;
+  bytes: number;
+}
+
+export interface ContextProjectionPiece {
+  index: number;
+  startIndex: number;
+  endIndex: number;
+  startRef: string;
+  endRef: string;
+  blockId: string | null;
+  hasSummary: boolean;
+  rawTokens: number;
+  projectedTokens: number;
+  rawClasses: ContextClassBytes[];
+  projectedClasses: ContextClassBytes[];
+  messageCount: number;
+}
+
+export interface ContextProjectionBlockStat {
+  blockId: string;
+  rawTokens: number;
+  summaryTokens: number;
+  messageCount: number;
+  pieceIndices: number[];
+  superseded: boolean;
+}
+
 export interface ContextProjectionMessageRow {
   ref: string;
   role: string;
@@ -10,6 +41,12 @@ export interface ContextProjectionMessageRow {
   blockId?: string;
   preview: string;
   timestamp?: number;
+  rawTokens: number;
+  projectedTokens: number;
+  summaryBefore?: boolean;
+  fullText?: string;
+  calls?: Array<{ callId: string; name: string }>;
+  results?: Array<{ callId: string; isError: boolean }>;
 }
 
 export interface ContextProjectionView {
@@ -18,8 +55,12 @@ export interface ContextProjectionView {
   visibleCount: number;
   activeBlockCount: number;
   supersededBlockCount: number;
+  rawTokens: number;
+  projectedTokens: number;
   workingState: WorkingState;
   blocks: CompressionBlock[];
+  blockStats: ContextProjectionBlockStat[];
+  pieces: ContextProjectionPiece[];
   messages: ContextProjectionMessageRow[];
   calibration: {
     calibrated: boolean;

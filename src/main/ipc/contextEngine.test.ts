@@ -99,13 +99,27 @@ describe('contextEngine IPC', () => {
       ok: boolean;
       projection: {
         rawCount: number;
+        rawTokens: number;
+        projectedTokens: number;
+        pieces: Array<{ startRef: string; endRef: string; messageCount: number }>;
+        blockStats: unknown[];
         workingState: { goal: string };
-        messages: Array<{ ref: string; preview: string }>;
+        messages: Array<{ ref: string; preview: string; rawTokens: number }>;
       };
     };
     expect(res.ok).toBe(true);
     expect(res.projection.rawCount).toBe(1);
+    expect(res.projection.rawTokens).toBeGreaterThan(0);
+    expect(res.projection.projectedTokens).toBe(res.projection.rawTokens);
+    expect(res.projection.pieces).toHaveLength(1);
+    expect(res.projection.pieces[0]).toMatchObject({
+      startRef: 'm00001',
+      endRef: 'm00001',
+      messageCount: 1,
+    });
+    expect(res.projection.blockStats).toEqual([]);
     expect(res.projection.workingState.goal).toBe('Ship Phase 6');
     expect(res.projection.messages[0]).toMatchObject({ ref: 'm00001', preview: 'Hello context' });
+    expect(res.projection.messages[0].rawTokens).toBeGreaterThan(0);
   });
 });

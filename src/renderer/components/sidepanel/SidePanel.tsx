@@ -10,11 +10,13 @@ import { DockviewReact, themeDark, themeLight } from 'dockview-react';
 import { motion, useReducedMotion } from 'framer-motion';
 import {
   AppWindow,
+  BookOpen,
   Bot,
   FileCode2,
   FolderOpen,
   GitCompare,
   Globe,
+  Layers,
   Maximize2,
   MessageCircle,
   Minimize2,
@@ -80,10 +82,12 @@ import {
 import { BrowserView } from './BrowserView';
 import { BtwView } from './BtwView';
 import { ChangesView } from './ChangesView';
+import { ContextSideView } from './ContextSideView';
 import { FileCitationView } from './FileCitationView';
 import { FilesView } from './FilesView';
 import { FileTypeIcon } from './fileIcons';
 import { GitWorkbench, useOpenGitTab } from './GitWorkbench';
+import { MemorySideView } from './MemorySideView';
 import { pluginViewLabel } from './pluginViewLabel';
 import { SubagentSessionView } from './SubagentSessionView';
 import { shouldSkipSidePanelWidthAnim, sidePanelWidthTransition } from './sidePanelWidthAnim';
@@ -238,6 +242,54 @@ function BtwPanel(props: IDockviewPanelProps<{ conversationId?: string; projectI
   const { conversationId } = props.params;
   if (!conversationId) return null;
   return <BtwView conversationId={conversationId} panelApi={props.api} />;
+}
+
+function addContextPanel(
+  api: DockviewApi,
+  conversationId: string | undefined,
+  projectId: string | undefined,
+  label: string
+): void {
+  const existing = api.getPanel('context');
+  if (existing) {
+    existing.focus();
+    return;
+  }
+  api.addPanel({
+    id: 'context',
+    component: 'context',
+    title: label,
+    params: { conversationId, projectId },
+  });
+}
+
+function ContextPanel(props: IDockviewPanelProps<{ conversationId?: string; projectId?: string }>) {
+  const { conversationId } = props.params;
+  if (!conversationId) return null;
+  return <ContextSideView conversationId={conversationId} />;
+}
+
+function addMemoryPanel(
+  api: DockviewApi,
+  conversationId: string | undefined,
+  projectId: string | undefined,
+  label: string
+): void {
+  const existing = api.getPanel('memory');
+  if (existing) {
+    existing.focus();
+    return;
+  }
+  api.addPanel({
+    id: 'memory',
+    component: 'memory',
+    title: label,
+    params: { conversationId, projectId },
+  });
+}
+
+function MemoryPanel(props: IDockviewPanelProps<{ conversationId?: string; projectId?: string }>) {
+  return <MemorySideView projectId={props.params.projectId} />;
 }
 
 function addBrowserPanel(
@@ -463,6 +515,10 @@ function SidePanelTab(
         <Smartphone className="h-3 w-3 shrink-0" />
       ) : props.api.id.startsWith('btw:') ? (
         <MessageCircle className="h-3 w-3 shrink-0" />
+      ) : props.api.id === 'context' ? (
+        <Layers className="h-3 w-3 shrink-0" />
+      ) : props.api.id === 'memory' ? (
+        <BookOpen className="h-3 w-3 shrink-0" />
       ) : isSubagentPanel(props.api.id) ? (
         <Bot className="h-3 w-3 shrink-0" />
       ) : props.api.id === 'design' ? (
@@ -550,6 +606,8 @@ function NewTabMenu({
   onNewBrowser,
   onNewMobileDevices,
   onNewBtw,
+  onNewContext,
+  onNewMemory,
   onNewDesign,
   onNewPluginView,
   compact,
@@ -560,6 +618,8 @@ function NewTabMenu({
   onNewBrowser: () => void;
   onNewMobileDevices: () => void;
   onNewBtw: () => void;
+  onNewContext: () => void;
+  onNewMemory: () => void;
   onNewDesign?: () => void;
   onNewPluginView?: (view: PluginViewRef) => void;
   compact?: boolean;
@@ -610,6 +670,14 @@ function NewTabMenu({
         <MenuItem onClick={onNewBtw}>
           <MessageCircle className="h-4 w-4" />
           {t('Btw')}
+        </MenuItem>
+        <MenuItem onClick={onNewContext}>
+          <Layers className="h-4 w-4" />
+          {t('Context & todos')}
+        </MenuItem>
+        <MenuItem onClick={onNewMemory}>
+          <BookOpen className="h-4 w-4" />
+          {t('Memory')}
         </MenuItem>
         {onNewPluginView &&
           pluginViews.map((view) => (
@@ -710,6 +778,10 @@ function SidePanelHeaderActions({
           }
           addBtwPanel(containerApi, conversationId, projectId, t('Btw'));
         }}
+        onNewContext={() =>
+          addContextPanel(containerApi, conversationId, projectId, t('Context & todos'))
+        }
+        onNewMemory={() => addMemoryPanel(containerApi, conversationId, projectId, t('Memory'))}
       />
       <button
         type="button"
@@ -769,6 +841,12 @@ function Watermark(props: IWatermarkPanelProps) {
           }
           onNewMobileDevices={() => revealMobileDevicesPanel(props.containerApi)}
           onNewBtw={() => addBtwPanel(props.containerApi, conversationId, projectId, t('Btw'))}
+          onNewContext={() =>
+            addContextPanel(props.containerApi, conversationId, projectId, t('Context & todos'))
+          }
+          onNewMemory={() =>
+            addMemoryPanel(props.containerApi, conversationId, projectId, t('Memory'))
+          }
         />
       </div>
     </div>
@@ -791,6 +869,8 @@ const DOCK_COMPONENTS = {
   browser: BrowserPanel,
   design: DesignDockPanel,
   btw: BtwPanel,
+  context: ContextPanel,
+  memory: MemoryPanel,
   'subagent-session': SubagentPanel,
   plugin: PluginViewPanel,
 };
@@ -882,6 +962,8 @@ function ConversationDock({
         panel.id === 'changes' ||
         panel.id.startsWith('git:') ||
         panel.id === 'files' ||
+        panel.id === 'context' ||
+        panel.id === 'memory' ||
         panel.id === 'mobile-devices' ||
         panel.id === 'design' ||
         panel.id.startsWith('plugin:')

@@ -545,7 +545,7 @@ export function MemoryWorkspace({
               />
             ) : (
               <div className="space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-card/80 px-4 py-2.5 text-[calc(12rem/14)]">
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-muted/40 px-4 py-2.5 text-[calc(12rem/14)]">
                   <div className="flex flex-wrap items-center gap-2.5">
                     <span className="font-medium text-muted-foreground">{t('Version')}</span>
                     <Select
@@ -593,7 +593,7 @@ export function MemoryWorkspace({
                 </div>
 
                 <div className="grid grid-cols-1 items-start gap-4 @min-[760px]:grid-cols-[248px_1fr]">
-                  <aside className="space-y-1 rounded-xl border border-line bg-card p-2">
+                  <aside className="space-y-1 rounded-lg bg-muted/35 p-2">
                     {(activeVersion?.pages ?? []).map((page) => {
                       const active = selectedPageRef === page.ref;
                       return (
@@ -629,7 +629,7 @@ export function MemoryWorkspace({
                     })}
                   </aside>
 
-                  <article className="min-w-0 space-y-4 rounded-xl border border-line bg-card p-5 sm:p-6">
+                  <article className="min-w-0 space-y-4 rounded-lg bg-muted/25 p-5 sm:p-6">
                     {!selectedPage ? (
                       <p className="text-[calc(12.5rem/14)] text-muted-foreground">
                         {t('Select a wiki page to view its contents.')}
@@ -704,7 +704,7 @@ export function MemoryWorkspace({
               message={loading ? t('Loading…') : t('No matching memory entries.')}
             />
           ) : (
-            <div className="space-y-3">
+            <div className="divide-y divide-line overflow-hidden rounded-lg bg-muted/35">
               {filteredEntries.map((item) => {
                 const { entry } = item;
                 const isDigested = entry.kind === 'note' && digestedSet.has(entry.id);
@@ -727,7 +727,7 @@ export function MemoryWorkspace({
                   <article
                     key={item.ref}
                     data-memory-entry={entry.id}
-                    className="space-y-3 rounded-xl border border-line bg-card p-4 transition-colors hover:border-border sm:p-5"
+                    className="space-y-2.5 p-4 transition-colors hover:bg-muted/50 sm:px-5"
                   >
                     <div className="flex flex-wrap items-start justify-between gap-3">
                       <div className="min-w-0 space-y-1">

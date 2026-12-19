@@ -1,3 +1,4 @@
+import { BookOpen, Layers } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from '@/components/ui/menu';
 import { addToast } from '@/components/ui/toast';
@@ -10,7 +11,9 @@ import { useI18n } from '@/i18n';
 import {
   addSidePanelBtw,
   addSidePanelChanges,
+  addSidePanelContext,
   addSidePanelFiles,
+  addSidePanelMemory,
   addSidePanelMobileDevices,
   focusOrAddSidePanelBrowser,
   focusOrAddSidePanelTerminal,
@@ -257,6 +260,14 @@ export function SidePanelRail() {
           <MenuItem onClick={() => addSidePanelBtw({ title: t('Btw') })}>
             <RailBtwIcon className="size-4" />
             {t('Btw')}
+          </MenuItem>
+          <MenuItem onClick={() => addSidePanelContext({ title: t('Context & todos') })}>
+            <Layers className="size-4" />
+            {t('Context & todos')}
+          </MenuItem>
+          <MenuItem onClick={() => addSidePanelMemory({ title: t('Memory') })}>
+            <BookOpen className="size-4" />
+            {t('Memory')}
           </MenuItem>
           {pluginViews.map((view) => (
             <MenuItem

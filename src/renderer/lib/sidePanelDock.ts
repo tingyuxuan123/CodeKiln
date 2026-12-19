@@ -74,7 +74,7 @@ type SubagentReveal = {
 };
 const pendingSubagentReveal = new Map<string, Map<string, SubagentReveal>>();
 type PendingPanelOpen = {
-  kind: 'changes' | 'files' | 'terminal' | 'browser' | 'btw';
+  kind: 'changes' | 'files' | 'terminal' | 'browser' | 'btw' | 'context' | 'memory';
   title?: string;
 };
 const pendingPanelOpens = new Map<string, PendingPanelOpen[]>();
@@ -85,7 +85,9 @@ function queuePanelOpen(conversationId: string, item: PendingPanelOpen): void {
     item.kind === 'changes' ||
     item.kind === 'files' ||
     item.kind === 'terminal' ||
-    item.kind === 'browser'
+    item.kind === 'browser' ||
+    item.kind === 'context' ||
+    item.kind === 'memory'
   ) {
     if (list.some((existing) => existing.kind === item.kind)) return;
   }
@@ -175,6 +177,10 @@ export function bindSidePanelDock(conversationId: string, api: DockviewApi): voi
           revealBrowserPanel(api, conversationId, projectId, item.title);
         } else if (item.kind === 'btw') {
           revealBtwPanel(api, conversationId, projectId, item.title);
+        } else if (item.kind === 'context') {
+          revealSingletonSidePanel(api, 'context', conversationId, projectId, item.title);
+        } else if (item.kind === 'memory') {
+          revealSingletonSidePanel(api, 'memory', conversationId, projectId, item.title);
         }
       }
     }
@@ -364,6 +370,50 @@ export function addSidePanelFiles(opts?: { title?: string }): void {
     return;
   }
   revealFilesPanel(api, active.conversationId, active.projectId, opts?.title);
+}
+
+function revealSingletonSidePanel(
+  api: DockviewApi,
+  kind: 'context' | 'memory',
+  conversationId: string,
+  projectId: string,
+  title?: string
+): void {
+  const existing = api.getPanel(kind);
+  if (existing) {
+    existing.focus();
+    return;
+  }
+  api.addPanel({
+    id: kind,
+    component: kind,
+    title: title ?? (kind === 'context' ? 'Context & todos' : 'Memory'),
+    params: { conversationId, projectId },
+  });
+}
+
+export function addSidePanelContext(opts?: { title?: string }): void {
+  const active = activeConversation();
+  if (!active) return;
+  useSidePanelStore.getState().ensureOpen(active.conversationId);
+  const api = docks.get(active.conversationId);
+  if (!api) {
+    queuePanelOpen(active.conversationId, { kind: 'context', title: opts?.title });
+    return;
+  }
+  revealSingletonSidePanel(api, 'context', active.conversationId, active.projectId, opts?.title);
+}
+
+export function addSidePanelMemory(opts?: { title?: string }): void {
+  const active = activeConversation();
+  if (!active) return;
+  useSidePanelStore.getState().ensureOpen(active.conversationId);
+  const api = docks.get(active.conversationId);
+  if (!api) {
+    queuePanelOpen(active.conversationId, { kind: 'memory', title: opts?.title });
+    return;
+  }
+  revealSingletonSidePanel(api, 'memory', active.conversationId, active.projectId, opts?.title);
 }
 
 function revealFilesPanel(

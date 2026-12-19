@@ -24,16 +24,18 @@ vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
 
 const sampleProjection: ContextProjectionView = {
   conversationId: 'conv-1',
-  rawCount: 4,
-  visibleCount: 2,
+  rawCount: 3,
+  visibleCount: 1,
   activeBlockCount: 1,
-  supersededBlockCount: 1,
+  supersededBlockCount: 0,
+  rawTokens: 5200,
+  projectedTokens: 600,
   workingState: {
     revision: 3,
-    goal: 'Ship Phase 6 UI',
-    notes: 'Keep theme tokens only',
+    goal: 'Ship dual-track visualizer',
+    notes: 'Matches ruagent layout',
     todos: [
-      { id: 't1', body: 'Write modal tests', status: 'open', before_delivery: true },
+      { id: 't1', body: 'Verify SVG ribbons', status: 'open', before_delivery: true },
       { id: 't2', body: 'Add i18n strings', status: 'done', before_delivery: false },
     ],
   },
@@ -42,17 +44,49 @@ const sampleProjection: ContextProjectionView = {
       id: 'b00001',
       start_ref: 'm00001',
       end_ref: 'm00002',
-      topic: 'Initial discovery',
-      summary: 'Old summary details',
+      topic: 'Initial discovery summary',
+      summary: 'Consolidated findings from investigation.',
       supersedes: [],
     },
+  ],
+  blockStats: [
     {
-      id: 'b00002',
-      start_ref: 'm00001',
-      end_ref: 'm00002',
-      topic: 'Refined discovery',
-      summary: 'Consolidated summary details',
-      supersedes: ['b00001'],
+      blockId: 'b00001',
+      rawTokens: 4800,
+      summaryTokens: 200,
+      messageCount: 2,
+      pieceIndices: [0],
+      superseded: false,
+    },
+  ],
+  pieces: [
+    {
+      index: 0,
+      startIndex: 0,
+      endIndex: 1,
+      startRef: 'm00001',
+      endRef: 'm00002',
+      blockId: 'b00001',
+      hasSummary: true,
+      rawTokens: 4800,
+      projectedTokens: 200,
+      rawClasses: [{ key: 'conversation', bytes: 16800 }],
+      projectedClasses: [{ key: 'history', bytes: 700 }],
+      messageCount: 2,
+    },
+    {
+      index: 1,
+      startIndex: 2,
+      endIndex: 2,
+      startRef: 'm00003',
+      endRef: 'm00003',
+      blockId: null,
+      hasSummary: false,
+      rawTokens: 400,
+      projectedTokens: 400,
+      rawClasses: [{ key: 'conversation', bytes: 1400 }],
+      projectedClasses: [{ key: 'conversation', bytes: 1400 }],
+      messageCount: 1,
     },
   ],
   messages: [
@@ -61,15 +95,32 @@ const sampleProjection: ContextProjectionView = {
       role: 'user',
       realUser: true,
       archived: true,
-      blockId: 'b00002',
+      blockId: 'b00001',
+      summaryBefore: true,
       preview: 'Start investigating context engine',
+      rawTokens: 2400,
+      projectedTokens: 0,
+    },
+    {
+      ref: 'm00002',
+      role: 'assistant',
+      realUser: false,
+      archived: true,
+      blockId: 'b00001',
+      preview: 'Read files and summarized',
+      calls: [{ callId: 'c1', name: 'read_file' }],
+      rawTokens: 2400,
+      projectedTokens: 0,
     },
     {
       ref: 'm00003',
-      role: 'assistant',
-      realUser: false,
+      role: 'user',
+      realUser: true,
       archived: false,
-      preview: 'Ready to render modal',
+      preview: 'Render dual tracks now',
+      fullText: 'Full prompt text for m00003',
+      rawTokens: 400,
+      projectedTokens: 400,
     },
   ],
   calibration: {
@@ -86,7 +137,7 @@ afterEach(() => {
 });
 
 describe('ContextProjectionModal', () => {
-  it('renders working state, calibration, active/superseded blocks, and raw messages', async () => {
+  it('renders dual-track SVG canvas, KPIs, piece toolbar, member messages, summary and working state', async () => {
     const projectionFn = vi.fn(async () => ({ ok: true as const, projection: sampleProjection }));
     vi.stubGlobal('electronAPI', {
       contextEngine: { projection: projectionFn },
@@ -104,33 +155,36 @@ describe('ContextProjectionModal', () => {
     });
 
     expect(projectionFn).toHaveBeenCalledWith('conv-1');
+    expect(host.querySelector('[data-slot="projection-tracks"] svg')).not.toBeNull();
     const text = host.textContent ?? '';
-    expect(text).toContain('Ship Phase 6 UI');
-    expect(text).toContain('Keep theme tokens only');
-    expect(text).toContain('Write modal tests');
-    expect(text).toContain('before_delivery');
-    expect(text).toContain('Calibrated');
-    expect(text).toContain('1200');
-    expect(text).toContain('1150');
+    expect(text).toContain('600');
+    expect(text).toContain('5,200');
+    expect(text).toContain('b00001');
+    expect(text).toContain('Initial discovery summary');
+    expect(text).toContain('Consolidated findings from investigation.');
+    expect(text).toContain('m00001');
+    expect(text).toContain('read_file');
 
+    // Toggle working state strip
     await act(async () => {
-      host.querySelector<HTMLButtonElement>('[data-projection-tab="blocks"]')?.click();
+      host.querySelector<HTMLButtonElement>('[data-projection-working-toggle]')?.click();
     });
-    const blocksText = host.textContent ?? '';
-    expect(blocksText).toContain('b00001');
-    expect(blocksText).toContain('b00002');
-    expect(blocksText).toContain('Superseded');
-    expect(blocksText).toContain('Active');
+    expect(host.textContent).toContain('Ship dual-track visualizer');
+    expect(host.textContent).toContain('Verify SVG ribbons');
+    expect(host.textContent).toContain('before_delivery');
 
+    // Switch to uncompressed piece and expand message
     await act(async () => {
-      host.querySelector<HTMLButtonElement>('[data-projection-tab="messages"]')?.click();
+      host.querySelector<HTMLButtonElement>('[data-projection-piece="1"]')?.click();
     });
-    const messagesText = host.textContent ?? '';
-    expect(messagesText).toContain('m00001');
-    expect(messagesText).toContain('Archived');
-    expect(messagesText).toContain('Visible');
-    expect(messagesText).toContain('Start investigating context engine');
-    expect(messagesText).toContain('Ready to render modal');
+    expect(host.textContent).toContain('Render dual tracks now');
+    const expandBtn = Array.from(host.querySelectorAll('button')).find(
+      (b) => b.textContent === 'Expand'
+    );
+    await act(async () => {
+      expandBtn?.click();
+    });
+    expect(host.textContent).toContain('Full prompt text for m00003');
 
     await act(async () => {
       root.unmount();
