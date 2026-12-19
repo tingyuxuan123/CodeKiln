@@ -94,6 +94,9 @@ describe('MemorySideView', () => {
     });
     await flush();
 
+    expect(
+      host.querySelector('[data-slot="memory-side-view"]')?.classList.contains('bg-background')
+    ).toBe(true);
     expect(host.textContent).toContain('Proposal one');
     expect(host.textContent).toContain('Always use pnpm');
     expect(host.textContent).toContain('Pending note');

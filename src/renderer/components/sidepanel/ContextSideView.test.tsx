@@ -97,6 +97,9 @@ describe('ContextSideView', () => {
       await Promise.resolve();
     });
 
+    expect(
+      host.querySelector('[data-slot="context-side-view"]')?.classList.contains('bg-background')
+    ).toBe(true);
     expect(host.querySelector('[data-slot="context-map-treemap"]')).not.toBeNull();
     expect(host.textContent).toContain('Todos (rev 2)');
     expect(host.textContent).toContain('Open visualizer');

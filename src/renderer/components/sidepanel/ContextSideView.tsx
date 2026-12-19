@@ -77,7 +77,7 @@ export function ContextSideView({ conversationId }: { conversationId: string }) 
   const hasMapData = Boolean(occupancy || (projection && projection.projectedTokens > 0));
 
   return (
-    <div className="h-full overflow-y-auto pb-6" data-slot="context-side-view">
+    <div className="h-full overflow-y-auto bg-background pb-6" data-slot="context-side-view">
       <div className="flex h-8 items-center justify-end gap-1 border-line border-b px-2">
         <button
           type="button"
