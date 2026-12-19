@@ -8,14 +8,20 @@ import {
   readFileSync,
   rmSync,
   statSync,
-  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { DEFAULT_IMAGE_PROVIDER } from '@shared/imageProvider';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cleanupLinks, linkDirSync, linkFileSync } from '../../../../test/helpers/windowsLink';
 import { ImageProviderStore, type ImageProviderStoreOptions } from './providerStore';
+
+vi.mock('node:fs', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs')>();
+  const { wrapFsSync } = await import('../../../../test/helpers/windowsLink');
+  return wrapFsSync(actual);
+});
 
 const KEY = 'sk-test-secret-abcdef';
 const encrypt = (text: string) =>
@@ -51,6 +57,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  cleanupLinks();
   try {
     chmodSync(root, 0o700);
   } catch {}
@@ -231,7 +238,7 @@ describe('独立图片服务配置存储', () => {
       apiKey: null,
     });
     writeFileSync(outside, outsidePayload);
-    symlinkSync(outside, file);
+    linkFileSync(outside, file);
     const store = makeStore();
     expect(store.read().ok).toBe(false);
     expect(store.update({ quality: 'high' }).ok).toBe(false);
@@ -249,7 +256,7 @@ describe('独立图片服务配置存储', () => {
     const real = path.join(root, 'real');
     mkdirSync(real);
     const link = path.join(root, 'linked');
-    symlinkSync(real, link, 'dir');
+    linkDirSync(real, link);
     const linkedFile = path.join(link, 'image-provider.json');
     const store = makeStore({ file: linkedFile });
     expect(store.update({ quality: 'high' }).ok).toBe(false);

@@ -1,18 +1,16 @@
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { PluginBrowserBridgeInput } from '@shared/extensionPlugins/browserBridge';
 import type { ExtensionPluginManifest } from '@shared/extensionPlugins/manifest';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cleanupLinks, linkDirSync, linkFileSync } from '../../../../test/helpers/windowsLink';
 import { type GateDeps, PluginHostGate } from './gate';
+
+vi.mock('node:fs/promises', async (original) => {
+  const { wrapFsPromises } = await import('../../../../test/helpers/windowsLink');
+  return wrapFsPromises(await original<typeof import('node:fs/promises')>());
+});
 
 const manifest = (patch: Partial<ExtensionPluginManifest> = {}): ExtensionPluginManifest => ({
   schemaVersion: 1,
@@ -85,6 +83,7 @@ beforeEach(() => {
   gate = new PluginHostGate(deps);
 });
 afterEach(() => {
+  cleanupLinks();
   rmSync(root, { recursive: true, force: true });
   rmSync(outside, { recursive: true, force: true });
 });
@@ -177,7 +176,7 @@ describe('PluginHostGate', () => {
   });
 
   it('拒绝经符号链接逃出项目根', async () => {
-    symlinkSync(join(outside, 'x.txt'), join(root, 'docs', 'link.txt'));
+    linkFileSync(join(outside, 'x.txt'), join(root, 'docs', 'link.txt'));
     await expect(
       gate.handle('a.b', 'fs.readText', { path: 'docs/link.txt' }, agentCall())
     ).rejects.toMatchObject({
@@ -186,8 +185,8 @@ describe('PluginHostGate', () => {
   });
 
   it('符号链接解析后仍须落在授权范围内，范围内的正常文件可读', async () => {
-    symlinkSync(join(root, 'secret.txt'), join(root, 'docs', 'leak.txt'));
-    symlinkSync(join(root, 'docs', 'a.md'), join(root, 'docs', 'alias.md'));
+    linkFileSync(join(root, 'secret.txt'), join(root, 'docs', 'leak.txt'));
+    linkFileSync(join(root, 'docs', 'a.md'), join(root, 'docs', 'alias.md'));
     await expect(
       gate.handle('a.b', 'fs.readText', { path: 'docs/leak.txt' }, agentCall())
     ).rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
@@ -202,7 +201,7 @@ describe('PluginHostGate', () => {
   it('写入经符号链接逃出授权范围会被拒绝，范围内正常写入通过', async () => {
     const notes = join(root, 'notes');
     mkdirSync(notes);
-    symlinkSync(notes, join(root, 'out', 'linked'));
+    linkDirSync(notes, join(root, 'out', 'linked'));
     await expect(
       gate.handle('a.b', 'fs.writeText', { path: 'out/linked/p.txt', text: 'x' }, agentCall())
     ).rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
@@ -213,7 +212,7 @@ describe('PluginHostGate', () => {
     expect(existsSync(join(notes, 'sub', 'p.txt'))).toBe(false);
 
     mkdirSync(join(root, 'out', 'real'));
-    symlinkSync(join(root, 'out', 'real'), join(root, 'out', 'alias'));
+    linkDirSync(join(root, 'out', 'real'), join(root, 'out', 'alias'));
     await gate.handle('a.b', 'fs.writeText', { path: 'out/alias/p.txt', text: 'z' }, agentCall());
     expect(readFileSync(join(root, 'out', 'real', 'p.txt'), 'utf8')).toBe('z');
 

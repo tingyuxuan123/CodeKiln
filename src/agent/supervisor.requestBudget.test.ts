@@ -1,4 +1,5 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { ModelRuntime } from '@earendil-works/pi-coding-agent';
@@ -204,8 +205,8 @@ describe('SessionSupervisor 子代理请求预算', () => {
     sessionDir = mkdtempSync(path.join(tmpdir(), 'enso-request-budget-'));
   });
 
-  afterEach(() => {
-    rmSync(sessionDir, { recursive: true, force: true });
+  afterEach(async () => {
+    await rm(sessionDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 30 });
   });
 
   it('ordinary root does not register super_assistant', async () => {

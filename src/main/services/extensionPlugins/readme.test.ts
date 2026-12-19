@@ -1,8 +1,15 @@
-import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { cleanupLinks, linkFileSync } from '../../../../test/helpers/windowsLink';
 import { parseReadmeRequest, README_MAX_BYTES, readPackageReadme } from './readme';
+
+vi.mock('node:fs', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs')>();
+  const { wrapFsSync } = await import('../../../../test/helpers/windowsLink');
+  return wrapFsSync(actual);
+});
 
 const temps: string[] = [];
 const temp = () => {
@@ -11,6 +18,7 @@ const temp = () => {
   return dir;
 };
 afterEach(() => {
+  cleanupLinks();
   for (const dir of temps.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
@@ -51,7 +59,7 @@ describe('readPackageReadme', () => {
     const dir = temp();
     const outside = temp();
     writeFileSync(join(outside, 'secret.md'), 'secret');
-    symlinkSync(join(outside, 'secret.md'), join(dir, 'README.md'));
+    linkFileSync(join(outside, 'secret.md'), join(dir, 'README.md'));
     expect(readPackageReadme(dir)).toEqual({ ok: false, error: '没有使用说明' });
   });
 });

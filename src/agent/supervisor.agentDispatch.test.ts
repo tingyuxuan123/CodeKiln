@@ -305,7 +305,7 @@ describe('SessionSupervisor deterministic child lifecycle', () => {
     } finally {
       vi.unstubAllEnvs();
       await supervisor.shutdown();
-      await rm(root, { recursive: true, force: true });
+      await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 30 });
     }
   });
 
@@ -339,7 +339,7 @@ describe('SessionSupervisor deterministic child lifecycle', () => {
       expect(events.at(-1)).toMatchObject({ type: 'workspace-unlock-result', ok: true });
     } finally {
       await supervisor.shutdown();
-      await rm(root, { recursive: true, force: true });
+      await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 30 });
     }
   });
 
@@ -402,7 +402,7 @@ describe('SessionSupervisor deterministic child lifecycle', () => {
       ).toBe(true);
     } finally {
       await supervisor.shutdown();
-      await rm(root, { recursive: true, force: true });
+      await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 30 });
     }
   });
 
@@ -490,7 +490,7 @@ describe('SessionSupervisor deterministic child lifecycle', () => {
       expect(await execute).toMatchObject({ content: [{ type: 'text', text: 'ok' }] });
     } finally {
       await supervisor.shutdown();
-      await rm(root, { recursive: true, force: true });
+      await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 30 });
     }
   });
 
@@ -1207,7 +1207,7 @@ describe('SessionSupervisor deterministic child lifecycle', () => {
       ]);
     } finally {
       await supervisor.shutdown();
-      rmSync(root, { recursive: true, force: true });
+      await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 30 });
     }
   });
 

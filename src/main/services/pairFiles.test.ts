@@ -208,7 +208,11 @@ describe('device file chunks', () => {
     try {
       const outside = mkdtempSync(path.join(os.tmpdir(), 'codekiln-upload-outside-'));
       try {
-        symlinkSync(outside, path.join(symlinkRoot, '.codekiln'));
+        symlinkSync(
+          outside,
+          path.join(symlinkRoot, '.codekiln'),
+          process.platform === 'win32' ? 'junction' : 'dir'
+        );
         expect(await writeSessionUpload(symlinkRoot, 'a.txt', payload)).toEqual({
           error: 'invalid',
         });

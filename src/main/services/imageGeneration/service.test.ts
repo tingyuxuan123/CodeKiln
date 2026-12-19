@@ -1,29 +1,28 @@
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
-import {
-  mkdir,
-  mkdtemp,
-  readdir,
-  readFile,
-  rm,
-  symlink,
-  truncate,
-  writeFile,
-} from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, truncate, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { parseImageGenerationResult } from '@shared/imageGeneration';
 import { DEFAULT_IMAGE_PROVIDER } from '@shared/imageProvider';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { cleanupLinks, linkDir, linkFileSync } from '../../../../test/helpers/windowsLink';
 import { generateImage, type ImageProviderConfig } from './service';
+
+vi.mock('node:fs/promises', async (original) => {
+  const { wrapFsPromises } = await import('../../../../test/helpers/windowsLink');
+  return wrapFsPromises(await original<typeof import('node:fs/promises')>());
+});
 
 const ioRace = vi.hoisted(() => ({
   beforeOpen: undefined as undefined | ((file: unknown) => void),
 }));
 vi.mock('node:fs', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs')>();
+  const { wrapFsSync } = await import('../../../../test/helpers/windowsLink');
+  const wrapped = wrapFsSync(actual);
   return {
-    ...actual,
+    ...wrapped,
     openSync: (...args: Parameters<typeof actual.openSync>) => {
       ioRace.beforeOpen?.(args[0]);
       return actual.openSync(...args);
@@ -64,6 +63,7 @@ async function makeDir(): Promise<string> {
 afterEach(async () => {
   ioRace.beforeOpen = undefined;
   vi.restoreAllMocks();
+  cleanupLinks();
   for (const dir of roots.splice(0)) await rm(dir, { recursive: true, force: true });
 });
 
@@ -706,8 +706,8 @@ describe('generateImage · 路径安全', () => {
     const outside = await makeDir();
     await writeFile(path.join(cwd, 'real.png'), PNG);
     await writeFile(path.join(outside, 'secret.png'), PNG);
-    await symlink(path.join(cwd, 'real.png'), path.join(cwd, 'inside-link.png'));
-    await symlink(path.join(outside, 'secret.png'), path.join(cwd, 'outside-link.png'));
+    linkFileSync(path.join(cwd, 'real.png'), path.join(cwd, 'inside-link.png'));
+    linkFileSync(path.join(outside, 'secret.png'), path.join(cwd, 'outside-link.png'));
 
     const ok = fakeFetch(() => b64Response(PNG));
     const inside = await generateImage(
@@ -737,7 +737,7 @@ describe('generateImage · 路径安全', () => {
   it('.codekiln 是指向 cwd 外的符号链接时拒绝生成，外部目录不落文件', async () => {
     const cwd = await makeDir();
     const outside = await makeDir();
-    await symlink(outside, path.join(cwd, '.codekiln'), 'dir');
+    await linkDir(outside, path.join(cwd, '.codekiln'));
     const { impl, calls } = fakeFetch(() => b64Response(PNG));
     const result = await generateImage({ prompt: 'x' }, cwd, CONFIG, undefined, { fetch: impl });
     expect(result.ok).toBe(false);
@@ -749,7 +749,7 @@ describe('generateImage · 路径安全', () => {
     const cwd = await makeDir();
     const outside = await makeDir();
     await mkdir(path.join(cwd, '.codekiln'));
-    await symlink(outside, path.join(cwd, '.codekiln', 'images'), 'dir');
+    await linkDir(outside, path.join(cwd, '.codekiln', 'images'));
     const { impl } = fakeFetch(() => b64Response(PNG));
     const result = await generateImage({ prompt: 'x' }, cwd, CONFIG, undefined, { fetch: impl });
     expect(result.ok).toBe(false);
@@ -761,7 +761,7 @@ describe('generateImage · 路径安全', () => {
     const outside = await makeDir();
     const id = randomUUID();
     await writeFile(path.join(outside, `${id}.png`), PNG);
-    await symlink(outside, path.join(cwd, '.xiaoman'), 'dir');
+    await linkDir(outside, path.join(cwd, '.xiaoman'));
     const { impl, calls } = fakeFetch(() => b64Response(PNG));
     const result = await generateImage(
       { prompt: '改图', sourceImageId: id },
@@ -800,9 +800,9 @@ describe('generateImage · 取消', () => {
     let replaced = false;
     ioRace.beforeOpen = (file) => {
       if (String(file) === canonicalSource && !replaced) {
-        replaced = true;
         fs.unlinkSync(source);
-        fs.symlinkSync(secret, source);
+        linkFileSync(secret, source);
+        replaced = true;
       }
     };
     const { impl, calls } = fakeFetch(() => b64Response(PNG));
@@ -822,7 +822,7 @@ describe('generateImage · 取消', () => {
     const outside = await makeDir();
     const { impl } = fakeFetch(async () => {
       await rm(path.join(cwd, '.codekiln', 'images'), { recursive: true });
-      await symlink(outside, path.join(cwd, '.codekiln', 'images'), 'dir');
+      await linkDir(outside, path.join(cwd, '.codekiln', 'images'));
       return b64Response(PNG);
     });
     const result = await generateImage({ prompt: 'cat' }, cwd, CONFIG, undefined, { fetch: impl });

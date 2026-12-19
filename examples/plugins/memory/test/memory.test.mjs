@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import fs, { link, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -121,9 +122,28 @@ test('secrets, malformed arguments, impossible dates and polluted persisted data
 test('rejects state symlinks rather than reading or overwriting another file', async (t) => {
   const { service, dir, a } = await fixture(t);
   const other = join(dir, 'other.json');
+  const state = join(dir, 'memory.json');
   await writeFile(other, '{}');
-  await symlink(other, join(dir, 'memory.json'));
-  await assert.rejects(service.write({ content: '不能写外部文件' }, a));
+  try {
+    await symlink(other, state);
+  } catch (error) {
+    if (process.platform !== 'win32' || error?.code !== 'EPERM') throw error;
+    // Keep a real second name for the target; only the leaf's link metadata is synthetic.
+    await link(other, state);
+    const original = fs.lstat;
+    const probe = t.mock.method(fs, 'lstat', async (path, options) => {
+      const stat = await original(path, options);
+      if (path === state) stat.isSymbolicLink = () => true;
+      return stat;
+    });
+    syncBuiltinESMExports();
+    t.after(() => {
+      probe.mock.restore();
+      syncBuiltinESMExports();
+    });
+  }
+  await assert.rejects(service.write({ content: '不能写外部文件' }, a), /记忆文件不可为链接/);
+  assert.equal(await readFile(state, 'utf8'), '{}');
   assert.equal(await readFile(other, 'utf8'), '{}');
 });
 

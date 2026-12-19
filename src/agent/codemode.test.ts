@@ -1,4 +1,8 @@
-import type { ExtensionAPI, ToolDefinition } from '@earendil-works/pi-coding-agent';
+import {
+  createCodemodeExtension,
+  type ExtensionAPI,
+  type ToolDefinition,
+} from '@earendil-works/pi-coding-agent';
 import type { McpServerSpawnConfig } from '@shared/types/agent';
 import { describe, expect, it, vi } from 'vitest';
 import {
@@ -13,6 +17,11 @@ import {
   withCodemodeTimeout,
 } from './codemode';
 import * as piDocs from './piDocsPrompt';
+
+vi.mock('@earendil-works/pi-coding-agent', async (load) => {
+  const sdk = await load<typeof import('@earendil-works/pi-coding-agent')>();
+  return { ...sdk, createCodemodeExtension: vi.fn(sdk.createCodemodeExtension) };
+});
 
 type Handler = (event: Record<string, unknown>) => unknown;
 
@@ -135,6 +144,15 @@ describe('renderMcpServersSection', () => {
 describe('CodemodeHost', () => {
   it('打包缺文档时，注册和占用估算均不向模型提供失效的 codemode.md 路径', () => {
     const available = vi.spyOn(piDocs, 'piDocsOnDisk').mockReturnValue(true);
+    // Pi 1.10 在 models:false 下已经不附文档。显式提供 1.9 的尾行以保留回归防线。
+    const extension = vi.mocked(createCodemodeExtension);
+    extension.mockImplementation(() => (pi) => {
+      pi.registerTool({
+        ...tool('codemode'),
+        description:
+          'Run JavaScript.\nWhen a script does not work as described: read docs/codemode.md.',
+      });
+    });
     try {
       const original = codemodeToolSnapshot().description;
       expect(original).toContain('codemode.md');
@@ -145,6 +163,19 @@ describe('CodemodeHost', () => {
       expect(description.trim()).not.toBe('');
       expect(original.startsWith(description)).toBe(true);
       expect(codemodeToolSnapshot().description).toBe(description);
+    } finally {
+      extension.mockReset();
+      available.mockRestore();
+    }
+  });
+
+  it('当前 SDK 的真实描述与注册、占用估算一致，打包缺文档时无失效路径', () => {
+    const available = vi.spyOn(piDocs, 'piDocsOnDisk').mockReturnValue(false);
+    try {
+      const { registered } = install(new CodemodeHost({ codemode: true, deferredServers: [] }));
+      expect(registered[0].description).toContain('Run JavaScript');
+      expect(registered[0].description).not.toContain('codemode.md');
+      expect(codemodeToolSnapshot().description).toBe(registered[0].description);
     } finally {
       available.mockRestore();
     }

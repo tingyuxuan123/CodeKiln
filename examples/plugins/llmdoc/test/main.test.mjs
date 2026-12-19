@@ -224,21 +224,9 @@ test('sandbox methods and read-only agent tools share the pinned CLI contract', 
 });
 
 test('agent_end appends a review reminder from the read-only status check', async (t) => {
-  const { handlers, injections, context, projectRoot } = await fixture(t);
-  await rm(join(projectRoot, '.git'), { recursive: true });
-  execFileSync('git', ['init', '-q', projectRoot]);
-  execFileSync('git', ['-C', projectRoot, 'add', id]);
-  execFileSync('git', [
-    '-C',
-    projectRoot,
-    '-c',
-    'user.email=fixture@example.invalid',
-    '-c',
-    'user.name=Fixture',
-    'commit',
-    '-qm',
-    'fixture',
-  ]);
+  const fx = await fixture(t);
+  await gitFixture(t, fx, true);
+  const { handlers, injections, context, projectRoot } = fx;
   await handlers.get('agent_end')({}, context);
   assert.equal(injections.length, 1);
   assert.match(injections[0].text, /1 篇待复核/);
@@ -391,8 +379,8 @@ test('times out a hung subprocess and handles invocation cancellation', async (t
 
 const fixtureGitEnv = () => ({
   GIT_CONFIG_NOSYSTEM: '1',
-  GIT_CONFIG_GLOBAL: devNull,
-  GIT_CONFIG_SYSTEM: devNull,
+  GIT_CONFIG_GLOBAL: process.platform === 'win32' ? 'NUL' : devNull,
+  GIT_CONFIG_SYSTEM: process.platform === 'win32' ? 'NUL' : devNull,
   GIT_AUTHOR_NAME: 'Fixture',
   GIT_AUTHOR_EMAIL: 'fixture@example.invalid',
   GIT_COMMITTER_NAME: 'Fixture',
@@ -402,7 +390,7 @@ const fixtureGitEnv = () => ({
     : {}),
 });
 
-async function gitFixture(t, fx) {
+async function gitFixture(t, fx, required = false) {
   let git;
   for (const path of (process.env.PATH ?? '').split(delimiter).filter(isAbsolute)) {
     const candidate = join(path, process.platform === 'win32' ? 'git.exe' : 'git');
@@ -418,6 +406,7 @@ async function gitFixture(t, fx) {
       // This real-Git fixture is optional on systems without an installed binary.
     }
   }
+  if (required) assert.ok(git, 'Independent Git executable required.');
   if (!git) return t.skip('Independent Git executable not available.');
   fx.config.gitExecutable = git;
   const run = (...args) =>

@@ -1,23 +1,20 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import {
-  lstat,
-  mkdir,
-  mkdtemp,
-  readFile,
-  realpath,
-  rename,
-  rm,
-  symlink,
-  writeFile,
-} from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { ImageGenerationResult } from '@shared/imageGeneration';
 import { DEFAULT_IMAGE_PROVIDER, type ImageProviderSettings } from '@shared/imageProvider';
 import { DEFAULT_IMAGE_STUDIO_OPTIONS, type ImageStudioOptions } from '@shared/imageStudio';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { cleanupLinks, linkDir, linkFile } from '../../../../test/helpers/windowsLink';
 import { type ImageStudioDeps, ImageStudioService } from './studio';
+
+vi.mock('node:fs', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs')>();
+  const { wrapFsSync } = await import('../../../../test/helpers/windowsLink');
+  return wrapFsSync(actual);
+});
 
 const PNG = Buffer.concat([
   Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
@@ -38,6 +35,7 @@ async function makeRoot(): Promise<string> {
 
 afterEach(async () => {
   vi.restoreAllMocks();
+  cleanupLinks();
   for (const dir of roots.splice(0)) await rm(dir, { recursive: true, force: true });
 });
 
@@ -397,7 +395,7 @@ describe('ImageStudioService · 会话目录', () => {
     const outside = await makeRoot();
     await writeFile(path.join(outside, 'session.json'), '{"version":1}', 'utf8');
     await rm(path.join(root, created.value.id), { recursive: true, force: true });
-    await symlink(outside, path.join(root, created.value.id));
+    await linkDir(outside, path.join(root, created.value.id));
     expect((await service.read(created.value.id)).ok).toBe(false);
     const listed = await service.list();
     expect(listed.ok && listed.value.map((row) => row.id)).toEqual([]);
@@ -887,7 +885,7 @@ describe('ImageStudioService · 参考图与图片读取', () => {
     const outside = path.join(await makeRoot(), 'secret.png');
     await writeFile(outside, PNG);
     await rm(target);
-    await symlink(outside, target);
+    await linkFile(outside, target);
     expect((await service.image(created.value.id, imageId)).ok).toBe(false);
   });
 
@@ -980,7 +978,7 @@ describe('ImageStudioService · 符号链接边界', () => {
     await mkdir(path.join(outside, 'images'), { recursive: true });
     await writeFile(path.join(outside, 'images', path.basename(imageFile(imageId))), PNG);
     await rm(path.join(sessionDir, '.codekiln/images'), { recursive: true, force: true });
-    await symlink(path.join(outside, 'images'), path.join(sessionDir, '.codekiln/images'));
+    await linkDir(path.join(outside, 'images'), path.join(sessionDir, '.codekiln/images'));
     expect((await service.image(sessionId, imageId)).ok).toBe(false);
   });
 
@@ -990,7 +988,7 @@ describe('ImageStudioService · 符号链接边界', () => {
     await mkdir(path.join(outside, 'images'), { recursive: true });
     await writeFile(path.join(outside, 'images', path.basename(imageFile(imageId))), PNG);
     await rm(path.join(sessionDir, '.codekiln'), { recursive: true, force: true });
-    await symlink(outside, path.join(sessionDir, '.codekiln'));
+    await linkDir(outside, path.join(sessionDir, '.codekiln'));
     expect((await service.image(sessionId, imageId)).ok).toBe(false);
   });
 
@@ -1001,7 +999,7 @@ describe('ImageStudioService · 符号链接边界', () => {
     await mkdir(path.join(sessionDir, '.codekiln/images'), { recursive: true });
     await rm(target);
     await writeFile(moved, PNG);
-    await symlink(moved, target);
+    await linkFile(moved, target);
     expect((await service.image(sessionId, imageId)).ok).toBe(true);
   });
 
@@ -1016,7 +1014,7 @@ describe('ImageStudioService · 符号链接边界', () => {
     const target = path.join(sessionDir, imported.value.path);
     expect(target.startsWith(path.join(root, sessionId))).toBe(true);
     await rm(target);
-    await symlink(outside, target);
+    await linkFile(outside, target);
     expect((await service.image(sessionId, imported.value.id)).ok).toBe(false);
   });
 
@@ -1038,7 +1036,7 @@ describe('ImageStudioService · 符号链接边界', () => {
     );
     const file = path.join(sessionDir, 'session.json');
     await rm(file);
-    await symlink(outside, file);
+    await linkFile(outside, file);
     expect((await service.read(sessionId)).ok).toBe(false);
   });
 });

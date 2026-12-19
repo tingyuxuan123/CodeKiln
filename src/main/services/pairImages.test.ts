@@ -1,17 +1,10 @@
-import {
-  mkdirSync,
-  mkdtempSync,
-  realpathSync,
-  rmSync,
-  symlinkSync,
-  truncateSync,
-  writeFileSync,
-} from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { PairAdapterResult as HostToPhone } from '@shared/remoteData';
 import type { ProjectedMessage } from '@shared/types/agent';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cleanupLinks, linkFileSync } from '../../../test/helpers/windowsLink';
 import {
   createPairImagePort,
   normalizeSessionImageRel,
@@ -21,6 +14,12 @@ import {
   SESSION_IMAGE_FILE_MAX,
   type SessionImageSource,
 } from './pairImages';
+
+vi.mock('node:fs', async (original) => {
+  const fs = await original<typeof import('node:fs')>();
+  const { wrapFsSync } = await import('../../../test/helpers/windowsLink');
+  return wrapFsSync(fs);
+});
 
 const PNG = Buffer.from(
   '89504e470d0a1a0a0000000d49484452000000010000000108020000009077' +
@@ -39,7 +38,10 @@ describe('会话图片路径边界', () => {
     writeFileSync(path.join(root, 'shots', 'a.png'), PNG);
     writeFileSync(path.join(tmp, 'outside.png'), PNG);
   });
-  afterEach(() => rmSync(tmp, { recursive: true, force: true }));
+  afterEach(() => {
+    cleanupLinks();
+    rmSync(tmp, { recursive: true, force: true });
+  });
 
   it('相对路径在根内才解析成绝对路径', () => {
     expect(resolveSessionImageFile(root, 'shots/a.png')).toBe(
@@ -52,7 +54,9 @@ describe('会话图片路径边界', () => {
 
   it('符号链接逃出根目录时拒绝', () => {
     const link = path.join(root, 'shots', 'escape.png');
-    symlinkSync(path.join(tmp, 'outside.png'), link);
+    const target = path.join(tmp, 'outside.png');
+    linkFileSync(target, link);
+    expect(realpathSync(link)).toBe(realpathSync(target));
     expect(resolveSessionImageFile(root, 'shots/escape.png')).toBeNull();
     expect(normalizeSessionImageRel('shots/escape.png')).toBe('shots/escape.png');
   });
@@ -213,7 +217,7 @@ describe('createPairImagePort', () => {
     });
     expect(port.canAccess?.('s1')).toBe(true);
     expect(port.canAccess?.('s2')).toBe(false);
-    expect(port.accessKey?.('s1')).toContain(root);
+    expect(port.accessKey?.('s1')).toBe(JSON.stringify([root, source.stamp]));
     expect(port.accessKey?.('s2')).toBeNull();
   });
 });

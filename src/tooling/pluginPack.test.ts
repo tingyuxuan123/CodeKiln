@@ -1,16 +1,24 @@
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cleanupLinks, linkFile } from '../../test/helpers/windowsLink';
 import { stagePlugin } from '../main/services/extensionPlugins/install';
 import { packPlugin } from './pluginPack';
+
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>();
+  const { wrapFsPromises } = await import('../../test/helpers/windowsLink');
+  return wrapFsPromises(actual);
+});
 
 let root: string;
 beforeEach(async () => {
   root = await mkdtemp(join(await realpath(tmpdir()), 'collabra-plugin-pack-'));
 });
 afterEach(async () => {
+  cleanupLinks();
   await rm(root, { recursive: true, force: true });
 });
 async function fixture() {
@@ -66,7 +74,7 @@ describe('插件确定性打包', () => {
     await writeFile(out, 'original');
     await expect(packPlugin(dir, { hostVersion: '1.0.0', out })).rejects.toThrow();
     expect(await readFile(out, 'utf8')).toBe('original');
-    await symlink(out, join(dir, 'unreferenced'));
+    await linkFile(out, join(dir, 'unreferenced'));
     await expect(
       packPlugin(dir, { hostVersion: '1.0.0', out: join(root, 'bad.zip') })
     ).rejects.toThrow();

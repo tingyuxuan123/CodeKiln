@@ -1,3 +1,5 @@
+import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { ListRootsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
@@ -64,7 +66,7 @@ it('chooses a published preset and returns the test summary on the original MCP 
     { capabilities: { roots: {} } }
   );
   client.setRequestHandler(ListRootsRequestSchema, () => ({
-    roots: [{ uri: 'file:///Users/dev/githubproject/EnsoCode' }],
+    roots: [{ uri: pathToFileURL(resolve('githubproject', 'EnsoCode')).href }],
   }));
   try {
     await server.connect(internal);

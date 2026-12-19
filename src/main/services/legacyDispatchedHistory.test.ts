@@ -1,8 +1,19 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { cleanupLinks, linkFileSync } from '../../../test/helpers/windowsLink';
 import { resolveLegacyDispatchedHistoryFile } from './legacyDispatchedHistory';
+
+vi.mock('node:fs', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs')>();
+  const { wrapFsSync } = await import('../../../test/helpers/windowsLink');
+  return wrapFsSync(actual);
+});
+
+afterEach(() => {
+  cleanupLinks();
+});
 
 describe('legacy dispatched Code history boundary', () => {
   it('accepts exact registered session files but denies missing/outside/symlink replacements', () => {
@@ -20,7 +31,7 @@ describe('legacy dispatched Code history boundary', () => {
         resolveLegacyDispatchedHistoryFile(sessions, path.join(sessions, 'missing'))
       ).toBeNull();
       const link = path.join(sessions, 'link.jsonl');
-      symlinkSync(outside, link);
+      linkFileSync(outside, link);
       expect(resolveLegacyDispatchedHistoryFile(sessions, link)).toBeNull();
       expect(resolveLegacyDispatchedHistoryFile(sessions, sessions)).toBeNull();
     } finally {

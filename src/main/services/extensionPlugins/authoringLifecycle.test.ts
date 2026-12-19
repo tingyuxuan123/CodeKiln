@@ -187,8 +187,8 @@ it('treats display versions as data, never as export path segments; malformed te
   manifest.version = '../../not-a-path';
   await writeFile(file, JSON.stringify(manifest));
   const packed = await authoring.export(1, 's', draft.id);
-  expect(packed.file.startsWith(`${stateRoot}/export-`)).toBe(true);
-  expect(packed.name).not.toContain('/');
+  expect(packed.file.startsWith(join(stateRoot, 'export-'))).toBe(true);
+  expect(packed.name).not.toMatch(/[/\\]/);
   await packed.cleanup();
   const registry = join(stateRoot, 'projects.json'),
     state = JSON.parse(await readFile(registry, 'utf8'));

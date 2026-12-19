@@ -3,6 +3,10 @@
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
+// libuv on Windows re-adds the parent PATH when a child env omits it; drop it before loading
+// the pinned CLI so the read-only child really runs without host PATH.
+if (process.platform === 'win32') delete process.env.PATH;
+
 try {
   const [entry, ...args] = process.argv.slice(2);
   const { runCli } = await import(pathToFileURL(join(dirname(entry), '..', 'cli.js')).href);

@@ -10,6 +10,7 @@ const spawnSync = cp.spawnSync;
 const root = process.env.LLMDOC_READ_ROOT ?? '';
 const git = process.env.LLMDOC_READ_GIT ?? '';
 const metadata = process.env.LLMDOC_READ_METADATA ?? '';
+const nullDevice = process.platform === 'win32' ? 'NUL' : devNull;
 delete process.env.LLMDOC_READ_ROOT;
 delete process.env.LLMDOC_READ_GIT;
 delete process.env.LLMDOC_READ_METADATA;
@@ -36,8 +37,8 @@ const env = {
   GIT_DIR: metadata,
   GIT_WORK_TREE: root,
   GIT_CONFIG_NOSYSTEM: '1',
-  GIT_CONFIG_GLOBAL: devNull,
-  GIT_CONFIG_SYSTEM: devNull,
+  GIT_CONFIG_GLOBAL: nullDevice,
+  GIT_CONFIG_SYSTEM: nullDevice,
   GIT_ATTR_NOSYSTEM: '1',
   GIT_OPTIONAL_LOCKS: '0',
   GIT_NO_LAZY_FETCH: '1',
@@ -54,11 +55,11 @@ const gitOptions = [
   '-c',
   'core.fsmonitor=false',
   '-c',
-  `core.hooksPath=${devNull}`,
+  `core.hooksPath=${nullDevice}`,
   '-c',
-  `core.attributesFile=${devNull}`,
+  `core.attributesFile=${nullDevice}`,
   '-c',
-  `core.excludesFile=${devNull}`,
+  `core.excludesFile=${nullDevice}`,
   '-c',
   'submodule.recurse=false',
   '-c',

@@ -1,5 +1,5 @@
 import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { networkInterfaces, tmpdir } from 'node:os';
 import path from 'node:path';
 import {
   Channel,
@@ -11,10 +11,15 @@ import {
   type ProtocolMessage,
   parseMessage,
 } from '@enso/remote';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { updateRemoteCatalog } from './catalog';
 import { RemoteHost } from './server';
 import { RemoteStore } from './store';
+
+vi.mock('node:os', async (load) => {
+  const os = await load<typeof import('node:os')>();
+  return { ...os, networkInterfaces: vi.fn(os.networkInterfaces) };
+});
 
 const cleanup: (() => void | Promise<void>)[] = [];
 afterEach(async () => {
@@ -348,6 +353,12 @@ describe('远程 Host 授权边界', () => {
         (m.data as { role?: string }).role === 'standby'
     );
 
+    // 只固定网卡快照：Windows 全量并发下枚举 4400 次网卡耗时超过 30 秒。
+    // 保留真实 TCP、加密帧、序列号与未 ACK 的 Outbox 溢出。
+    vi.mocked(networkInterfaces).mockReturnValue(networkInterfaces());
+    cleanup.push(() => {
+      vi.mocked(networkInterfaces).mockReset();
+    });
     // 超过 Outbox 4096 条上限且未 ACK，制造 replay(0) 缺口（分批让出事件循环避免触发 Channel 单帧队列上限）
     for (let batch = 0; batch < 11; batch++) {
       for (let i = 0; i < 400; i++) server.addressesChanged();

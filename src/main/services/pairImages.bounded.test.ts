@@ -1,8 +1,8 @@
-import { mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import * as realFs from 'node:fs/promises';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cleanupLinks, linkDirSync, linkFileSync } from '../../../test/helpers/windowsLink';
 
 /**
  * 读盘不许「先 stat 再无限读」：文件在读取过程中增长时，必须在固定预算 +1 字节处停下，
@@ -18,11 +18,17 @@ const hooks = {
 
 vi.mock('node:fs/promises', async (original) => {
   const fs = await original<typeof import('node:fs/promises')>();
+  const { wrapFsPromises } = await import('../../../test/helpers/windowsLink');
   return {
-    ...fs,
+    ...wrapFsPromises(fs),
     open: vi.fn(async (file: string, flags: number) => {
       const handle = await fs.open(file, flags);
-      hooks.afterOpen?.();
+      try {
+        hooks.afterOpen?.();
+      } catch (error) {
+        await handle.close();
+        throw error;
+      }
       const read = handle.read.bind(handle);
       (handle as unknown as { read: typeof read }).read = async (
         ...args: Parameters<typeof read>
@@ -53,7 +59,10 @@ describe('readSessionImage 的有界读取', () => {
     hooks.afterOpen = null;
     hooks.beforeRead = null;
   });
-  afterEach(() => rmSync(tmp, { recursive: true, force: true }));
+  afterEach(() => {
+    cleanupLinks();
+    rmSync(tmp, { recursive: true, force: true });
+  });
 
   it('文件边读边长：读到预算+1 字节即判定超限，不把整份增长内容读进来', async () => {
     let reads = 0;
@@ -74,7 +83,7 @@ describe('readSessionImage 的有界读取', () => {
     writeFileSync(outside, PNG_HEAD);
     hooks.afterOpen = () => {
       rmSync(file);
-      symlinkSync(outside, file);
+      linkFileSync(outside, file);
     };
     expect(await readSessionImage(root, 'a.png')).toEqual({ error: 'changed' });
   });
@@ -90,12 +99,15 @@ describe('readSessionImage 的有界读取', () => {
 
   it('读到一半根目录被整体换掉（realpath 变了）：判定 changed', async () => {
     writeFileSync(file, Buffer.concat([PNG_HEAD, Buffer.alloc(64, 1)]));
+    // Windows 不允许移动含打开句柄的目录；换掉上层入口，旧根和已打开的文件仍存在。
+    const entry = path.join(tmp, 'root-entry');
+    linkDirSync(root, entry);
     hooks.afterOpen = () => {
-      renameSync(root, path.join(tmp, 'workspace-old'));
-      mkdirSync(root);
-      writeFileSync(path.join(root, 'a.png'), PNG_HEAD);
+      rmSync(entry);
+      mkdirSync(entry);
+      writeFileSync(path.join(entry, 'a.png'), PNG_HEAD);
     };
-    expect(await readSessionImage(root, 'a.png')).toEqual({ error: 'changed' });
+    expect(await readSessionImage(entry, 'a.png')).toEqual({ error: 'changed' });
   });
 
   it('正常小图仍能读到完整字节', async () => {
@@ -105,6 +117,5 @@ describe('readSessionImage 的有界读取', () => {
     if ('error' in result) throw new Error(`unexpected error ${result.error}`);
     expect(result.mime).toBe('image/png');
     expect(result.data.equals(bytes)).toBe(true);
-    void realFs;
   });
 });
