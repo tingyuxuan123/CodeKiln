@@ -1311,6 +1311,9 @@ export type AgentCommand =
       cwd: string;
       config: ResolvedAgentTypeSpawnConfig;
       resumeFile?: string;
+      /** Main-resolved active worker rules; omitted on resume when the child already has this hash. */
+      systemPromptAppend?: string;
+      memoryRulesHash?: string;
     }
   | {
       type: 'prompt-child';
@@ -1349,6 +1352,8 @@ export type AgentCommand =
       name: string;
       agentType?: string;
       resumeFile: string;
+      systemPromptAppend?: string;
+      memoryRulesHash?: string;
     }
   | {
       type: 'prompt' | 'steer';
@@ -3893,11 +3898,21 @@ export function parseAgentCommand(value: unknown): AgentCommand | null {
       return value as unknown as AgentCommand;
     }
     case 'spawn-child':
-      return hasOnlyKeys(value, ['type', 'identity', 'cwd', 'config', 'resumeFile']) &&
+      return hasOnlyKeys(value, [
+        'type',
+        'identity',
+        'cwd',
+        'config',
+        'resumeFile',
+        'systemPromptAppend',
+        'memoryRulesHash',
+      ]) &&
         parseChildSessionIdentity(value.identity) &&
         typeof value.cwd === 'string' &&
         parseResolvedAgentTypeSpawnConfig(value.config) &&
-        (value.resumeFile === undefined || isNonEmptyString(value.resumeFile))
+        (value.resumeFile === undefined || isNonEmptyString(value.resumeFile)) &&
+        (value.systemPromptAppend === undefined || isNonEmptyString(value.systemPromptAppend)) &&
+        (value.memoryRulesHash === undefined || isNonEmptyString(value.memoryRulesHash))
         ? (value as unknown as AgentCommand)
         : null;
     case 'prompt-child':
@@ -3947,13 +3962,17 @@ export function parseAgentCommand(value: unknown): AgentCommand | null {
         'name',
         'agentType',
         'resumeFile',
+        'systemPromptAppend',
+        'memoryRulesHash',
       ]) &&
         parent &&
         isNonEmptyString(value.coworkerId) &&
         value.coworkerId.startsWith(`${parent.sessionId}::cw-`) &&
         isNonEmptyString(value.name) &&
         (value.agentType === undefined || isNonEmptyString(value.agentType)) &&
-        isNonEmptyString(value.resumeFile)
+        isNonEmptyString(value.resumeFile) &&
+        (value.systemPromptAppend === undefined || isNonEmptyString(value.systemPromptAppend)) &&
+        (value.memoryRulesHash === undefined || isNonEmptyString(value.memoryRulesHash))
         ? (value as unknown as AgentCommand)
         : null;
     }

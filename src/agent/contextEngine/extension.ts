@@ -1,11 +1,13 @@
 import { getCurrentTools, type Tool } from '@earendil-works/pi-ai';
 import type { InlineExtension, SessionManager } from '@earendil-works/pi-coding-agent';
 import { type BudgetConfig, estimateLocalTokens } from '@shared/contextEngine';
+import type { MemoryResident } from '@shared/memory/types';
 import { createCompressContextTool } from '../tools/compressContext';
 import { createContextQueryTools } from '../tools/contextQuery';
 import { createContextStatusTool } from '../tools/contextStatus';
 import { createWorkingStateUpdateTool } from '../tools/workingStateUpdate';
 import { ContextLedger } from './ledger';
+import { type MemoryRequestCandidate, memoryCandidate } from './memoryPrefix';
 import { projectContextMessages } from './projector';
 import { CONTEXT_ENGINE_PROMPT } from './prompt';
 import { RestrictedGate, restrictSystemTools } from './restrictedGate';
@@ -13,6 +15,7 @@ import { RestrictedGate, restrictSystemTools } from './restrictedGate';
 interface Options {
   cwd: string;
   manager: SessionManager;
+  resident?: () => Promise<MemoryResident>;
   config: () => BudgetConfig;
   remote?: Parameters<typeof createContextQueryTools>[0]['remote'];
 }
@@ -28,6 +31,7 @@ export function contextEngineInlineExtension(options: Options) {
   let fullOverhead = 0;
   let normalTools: Tool[] | undefined;
   let failed = false;
+  let candidate: MemoryRequestCandidate | undefined;
   const status = () => {
     if (!measured) throw new Error('No context projection for this session yet');
     return { ...measured, restricted: gate.restricted, cacheReadRatio };
@@ -58,10 +62,14 @@ export function contextEngineInlineExtension(options: Options) {
       pi.on('before_agent_start', (event) => {
         event.systemPromptOptions.sections.context_engine = CONTEXT_ENGINE_PROMPT;
       });
-      pi.on('context', (event, ctx) => {
+      pi.on('context', async (event, ctx) => {
+        candidate = undefined;
         failed = false;
         try {
           const state = snapshot();
+          const memory = options.resident
+            ? await memoryCandidate(options.manager, state, options.resident)
+            : undefined;
           const config = options.config();
           if (!gate.restricted) {
             const active = new Set(pi.getActiveTools());
@@ -79,11 +87,14 @@ export function contextEngineInlineExtension(options: Options) {
               cwd: options.cwd,
               restricted,
               overhead: fullOverhead,
+              memory,
+              memoryErrors: memory?.warnings,
             });
           const normal = project(false);
           gate.update(pi, normal.report.allowed);
           const { messages, report, top } = gate.restricted ? project(true) : normal;
           measured = { report, top };
+          candidate = memory;
           // Restricted declarations are smaller than the baseline cost used to decide
           // when to restore them. Never calibrate normal requests with that sample.
           sampleConfig = gate.restricted ? undefined : config;
@@ -133,7 +144,14 @@ export function contextEngineInlineExtension(options: Options) {
         };
         return { messages: restored };
       });
+      const sent = () => {
+        candidate?.commit(gate.restricted);
+        candidate = undefined;
+      };
+      pi.on('before_provider_request', sent);
+      pi.on('provider_stream_event', sent);
       pi.on('tool_call', (event) => {
+        sent();
         if (
           gate.restricted &&
           event.toolName !== 'compress_context' &&
@@ -146,6 +164,12 @@ export function contextEngineInlineExtension(options: Options) {
       });
       pi.on('turn_end', (event) => {
         const message = event.message;
+        if (
+          message.role === 'assistant' &&
+          message.stopReason !== 'aborted' &&
+          message.stopReason !== 'error'
+        )
+          sent();
         if (
           !measured ||
           !sampleConfig ||
@@ -167,6 +191,7 @@ export function contextEngineInlineExtension(options: Options) {
         sampleConfig = undefined;
       });
       const restore = () => {
+        candidate = undefined;
         gate.reset(pi);
         normalTools = undefined;
         sampleConfig = undefined;

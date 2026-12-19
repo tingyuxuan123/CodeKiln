@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import type { AgentEvent } from '@earendil-works/pi-agent-core';
@@ -161,6 +161,7 @@ import { WindsurfCompletion } from './codeSearch/completion';
 import { runCodeSearch } from './codeSearch/searchLoop';
 import { CodeSearchHost } from './codeSearchHost';
 import { contextEngineInlineExtension } from './contextEngine/extension';
+import { residentSnapshot } from './contextEngine/memoryPrefix';
 import {
   collectContextOccupancy,
   estimateConversationTokens,
@@ -369,6 +370,8 @@ interface SessionFactory {
     pluginSource?: Omit<PluginAgentSource, 'sessionId'>;
     /** No transcript or external resources for plugin side agents. */
     ephemeral?: boolean;
+    /** Main-resolved read-only worker memory rules for child/coworker sessions. */
+    workerRules?: { systemPromptAppend?: string; memoryRulesHash?: string };
   }): Promise<ChildSessionResult>;
 }
 
@@ -598,6 +601,41 @@ function sessionAgentsFilesOverride(
       ...extraFiles,
     ],
   });
+}
+
+function readStoredChildRules(
+  file: string | undefined
+): { hash: string; text: string } | undefined {
+  if (!file) return undefined;
+  try {
+    let found: { hash: string; text: string } | undefined;
+    for (const line of readFileSync(file, 'utf8').split('\n')) {
+      if (!line.trim()) continue;
+      let entry: unknown;
+      try {
+        entry = JSON.parse(line);
+      } catch {
+        continue;
+      }
+      if (!entry || typeof entry !== 'object') continue;
+      const record = entry as Record<string, unknown>;
+      if (record.type !== 'custom' || record.customType !== 'enso.memory-rules') continue;
+      const data = record.data;
+      if (!data || typeof data !== 'object') continue;
+      const value = data as Record<string, unknown>;
+      if (
+        value.version === 1 &&
+        typeof value.hash === 'string' &&
+        value.hash.length > 0 &&
+        typeof value.text === 'string'
+      ) {
+        found = { hash: value.hash, text: value.text };
+      }
+    }
+    return found;
+  } catch {
+    return undefined;
+  }
 }
 
 export async function createSessionResourceLoader(options: {
@@ -1883,7 +1921,9 @@ export class SessionSupervisor {
           command.identity,
           command.cwd,
           command.config,
-          command.resumeFile
+          command.resumeFile,
+          command.systemPromptAppend,
+          command.memoryRulesHash
         );
         return;
       case 'dismiss-child': {
@@ -1920,7 +1960,16 @@ export class SessionSupervisor {
           command.name,
           command.agentType,
           undefined,
-          command.resumeFile
+          command.resumeFile,
+          undefined,
+          {
+            ...(command.systemPromptAppend !== undefined
+              ? { systemPromptAppend: command.systemPromptAppend }
+              : {}),
+            ...(command.memoryRulesHash !== undefined
+              ? { memoryRulesHash: command.memoryRulesHash }
+              : {}),
+          }
         );
         return;
       }
@@ -2643,6 +2692,8 @@ export class SessionSupervisor {
         ? contextEngineInlineExtension({
             cwd,
             manager,
+            resident: async () =>
+              residentSnapshot(await this.memoryClient.call(identity, { type: 'memory-resident' })),
             remote: (tool, args) =>
               this.memoryClient.call(identity, { type: 'context-remote-query', tool, args }),
             config: () => {
@@ -3018,6 +3069,7 @@ export class SessionSupervisor {
         extraTools = [],
         pluginSource,
         ephemeral,
+        workerRules,
       }) => {
         const isLockedEnso = resolved?.tools === 'enso-locked';
         const typedIdentity = 'parent' in childIdentity ? childIdentity : undefined;
@@ -3176,6 +3228,25 @@ export class SessionSupervisor {
         });
         const selectedSkillPaths =
           isDesigner && !childDesign ? [] : (resolved?.skillPaths ?? agentType?.skillPaths ?? []);
+        const storedChildRules = readStoredChildRules(childResume);
+        let childSystemPromptAppend: string | undefined;
+        let childRulesRecord: { hash: string; text: string } | undefined;
+        if (workerRules?.memoryRulesHash !== undefined) {
+          if (workerRules.systemPromptAppend !== undefined) {
+            childSystemPromptAppend = workerRules.systemPromptAppend;
+            childRulesRecord = {
+              hash: workerRules.memoryRulesHash,
+              text: workerRules.systemPromptAppend,
+            };
+          } else if (storedChildRules?.hash === workerRules.memoryRulesHash) {
+            childSystemPromptAppend = storedChildRules.text || undefined;
+          } else {
+            // The hash changed but Main sent no replacement text: the applicable set is now empty.
+            childRulesRecord = { hash: workerRules.memoryRulesHash, text: '' };
+          }
+        } else if (storedChildRules?.text) {
+          childSystemPromptAppend = storedChildRules.text;
+        }
         const branchContext = this.branchContextExtension(() =>
           [...this.sessions.values()].find((managed) => managed.session === session)
         );
@@ -3239,6 +3310,7 @@ export class SessionSupervisor {
               pluginEvents: childEvents,
               ...(childExploreFold ? { exploreFold: childExploreFold } : {}),
               codemode: childCodemode.extension,
+              ...(childSystemPromptAppend ? { systemPromptAppend: childSystemPromptAppend } : {}),
               childContract: true,
             });
         const [mcpToolGroups] = await Promise.all([mcpPending, subLoader.reload()]);
@@ -3377,6 +3449,17 @@ export class SessionSupervisor {
           sessionManager,
         });
         childSession = session;
+        if (childRulesRecord && !ephemeral) {
+          try {
+            session.sessionManager.appendCustomEntry('enso.memory-rules', {
+              version: 1,
+              hash: childRulesRecord.hash,
+              text: childRulesRecord.text,
+            });
+          } catch {
+            // Losing the delivery record only causes a later resume to resend current rules.
+          }
+        }
         const childExtraTools = childCodemode.activeToolNames();
         childCursor = isCursorModel(subModel)
           ? attachCursorBridgeToSession(session, subTools, cwd)
@@ -4181,7 +4264,9 @@ export class SessionSupervisor {
     identity: ChildSessionIdentity,
     cwd: string,
     config: ResolvedAgentTypeSpawnConfig,
-    resumeFile?: string
+    resumeFile?: string,
+    systemPromptAppend?: string,
+    memoryRulesHash?: string
   ): Promise<void> {
     const parent = this.must(identity.parent);
     const factory = parent.factory;
@@ -4277,6 +4362,14 @@ export class SessionSupervisor {
               this.createPeerMessageTool(identity.parent.sessionId, identity.instanceName),
             ],
           }),
+      ...(systemPromptAppend !== undefined || memoryRulesHash !== undefined
+        ? {
+            workerRules: {
+              ...(systemPromptAppend !== undefined ? { systemPromptAppend } : {}),
+              ...(memoryRulesHash !== undefined ? { memoryRulesHash } : {}),
+            },
+          }
+        : {}),
     });
     const metadata: ChildConversationMetadata = {
       parentId: identity.parent.sessionId,
@@ -4353,7 +4446,8 @@ export class SessionSupervisor {
     agentTypeName?: string,
     modelName?: string,
     resumeFile?: string,
-    thinking?: ChildThinkingLevel
+    thinking?: ChildThinkingLevel,
+    workerRules?: { systemPromptAppend?: string; memoryRulesHash?: string }
   ): Promise<CoworkerInfo> {
     const parent = this.mustCurrent(parentId);
     const factory = parent.factory;
@@ -4428,6 +4522,7 @@ export class SessionSupervisor {
         ),
         this.createPeerMessageTool(parentId, name),
       ],
+      ...(workerRules ? { workerRules } : {}),
     });
     const info: CoworkerInfo = {
       id: coworkerId,

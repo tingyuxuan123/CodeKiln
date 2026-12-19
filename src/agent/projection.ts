@@ -3,6 +3,12 @@ import type { BudgetReport } from '@shared/contextEngine';
 import { pluginArtifactsFromToolDetails } from '@shared/extensionPlugins/artifacts';
 import { PLUGIN_MESSAGE_TYPE, parsePluginMessageSource } from '@shared/extensionPlugins/protocol';
 import { parsePluginToolName } from '@shared/extensionPlugins/toolName';
+import {
+  GLOBAL_REDACTED,
+  isMemoryChanges,
+  redactMemoryChanges,
+  UNRECOGNIZED_NOTICE,
+} from '@shared/memory/prefixFold';
 import { parseRtkToolStats } from '@shared/rtk';
 import {
   formatSkillChain,
@@ -36,6 +42,285 @@ export const PROJECTED_TEXT_LIMIT = PROJECTED_FILE_TEXT_LIMIT;
 export { PROJECTED_FILE_CHANGE_LIMIT } from '@shared/types/fileChanges';
 
 const TODO_STATUSES = ['pending', 'in_progress', 'completed'];
+const MEMORY_QUERY_TOOLS = new Set(['search_context', 'context_outline', 'read_context']);
+const MEMORY_PREFIX_TYPES = new Set(['enso.memory-prefix', 'memory-prefix', 'memory_prefix']);
+const MEMORY_CHANGE_TYPES = new Set(['enso.memory-change', 'memory-change', 'memory_change']);
+const MEMORY_WRITE_SAFE_TOP_KEYS = new Set(['scope', 'project_id', 'op', 'id', 'expected_hash']);
+const MEMORY_WRITE_SAFE_ENTRY_KEYS = new Set(['kind', 'audience']);
+const GLOBAL_QUERY_CONTENT_KEYS = new Set([
+  'text',
+  'preview',
+  'summary',
+  'title',
+  'body',
+  'content',
+  'quote',
+  'why_long_term',
+  'reason',
+  'applies',
+  'snippet',
+]);
+const GLOBAL_MEMORY_PLACEHOLDER = GLOBAL_REDACTED;
+const REDACTED_GLOBAL_REF = 'global:redacted';
+const GLOBAL_REF_PATTERN = /^global:[^\s]{1,256}$/;
+const MEMORY_NOTICE_LINE_PATTERN =
+  /^(?:\[Memory Change\] (?:Rules updated|Rules invalidated):|\[wiki\] (?:global|project:[^\s]+) updated to v\d{4})/;
+const PROJECTED_MARKER_LINE_PATTERN = /^(?:〔[^〕]{1,64}〕|\[(?:m|b)\d+\])$/;
+
+function memoryCustomKind(value: Record<string, unknown>): 'prefix' | 'change' | undefined {
+  if (value.role !== 'custom' || typeof value.customType !== 'string') return undefined;
+  const type = value.customType;
+  const lower = type.toLowerCase();
+  if (
+    MEMORY_PREFIX_TYPES.has(type) ||
+    lower.includes('memory-prefix') ||
+    lower.includes('memory_prefix')
+  )
+    return 'prefix';
+  if (
+    MEMORY_CHANGE_TYPES.has(type) ||
+    lower.includes('memory-change') ||
+    lower.includes('memory_change')
+  )
+    return 'change';
+  return undefined;
+}
+
+function memoryChangePayload(value: Record<string, unknown>): {
+  found: boolean;
+  changes?: unknown;
+} {
+  const holders: unknown[] = [value.details, value.data, value.metadata, value];
+  for (const holder of holders) {
+    if (!isRecord(holder)) continue;
+    if (isRecord(holder.metadata)) holders.push(holder.metadata);
+    if (isRecord(holder.data)) holders.push(holder.data);
+  }
+  for (const holder of holders) {
+    if (!isRecord(holder)) continue;
+    if ('memory_change' in holder) return { found: true, changes: holder.memory_change };
+    if ('memoryChange' in holder) return { found: true, changes: holder.memoryChange };
+  }
+  for (const holder of holders) {
+    if (!isRecord(holder)) continue;
+    if (holder.version === 1 && 'changes' in holder)
+      return { found: true, changes: holder.changes };
+  }
+  return { found: false };
+}
+
+function recordText(value: Record<string, unknown>): string {
+  const content = value.content;
+  if (typeof content === 'string') return content;
+  if (!Array.isArray(content)) return '';
+  return content
+    .map((part) =>
+      isRecord(part) && part.type === 'text' && typeof part.text === 'string' ? part.text : ''
+    )
+    .join('\n');
+}
+
+function isMemoryChangeNotice(value: Record<string, unknown>): boolean {
+  if (memoryCustomKind(value) === 'change') return true;
+  if (memoryChangePayload(value).found) return true;
+  if (value.role !== 'user' && value.role !== 'custom') return false;
+  const lines = recordText(value)
+    .trim()
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+  if (lines.length === 0) return false;
+  if (MEMORY_NOTICE_LINE_PATTERN.test(lines[0] ?? '')) return true;
+  if (lines[1] !== undefined && PROJECTED_MARKER_LINE_PATTERN.test(lines[0] ?? ''))
+    return MEMORY_NOTICE_LINE_PATTERN.test(lines[1]);
+  return false;
+}
+
+function projectMemoryChangeNotice(value: Record<string, unknown>): ProjectedMessage {
+  const payload = memoryChangePayload(value).changes;
+  let text = UNRECOGNIZED_NOTICE;
+  try {
+    if (isMemoryChanges(payload)) text = redactMemoryChanges(payload);
+  } catch {
+    text = UNRECOGNIZED_NOTICE;
+  }
+  const projected: ProjectedMessage = {
+    role: typeof value.role === 'string' ? value.role : 'custom',
+    content: [{ type: 'text', text: capText(text) }],
+  };
+  if (typeof value.timestamp === 'number') projected.timestamp = value.timestamp;
+  if (typeof value.entryId === 'string' && value.entryId.trim()) projected.entryId = value.entryId;
+  return projected;
+}
+
+function stripMemorySnapshot(text: string): string {
+  if (!text.includes('<memory_snapshot')) return text;
+  let result = text.replace(/<memory_snapshot\b[^>]*>[\s\S]*?<\/memory_snapshot>/gi, '');
+  const open = /<memory_snapshot\b[^>]*>/i.exec(result);
+  if (open) result = result.slice(0, open.index);
+  return result.trim();
+}
+
+function sanitizeProjectedText(text: string): string {
+  return stripMemorySnapshot(text);
+}
+
+function redactGlobalRefStrings(value: unknown): unknown {
+  if (typeof value === 'string')
+    return GLOBAL_REF_PATTERN.test(value) ? REDACTED_GLOBAL_REF : value;
+  if (Array.isArray(value)) return value.map(redactGlobalRefStrings);
+  if (!isRecord(value)) return value;
+  const out: Record<string, unknown> = {};
+  for (const [key, nested] of Object.entries(value)) out[key] = redactGlobalRefStrings(nested);
+  return out;
+}
+
+function redactMemoryWriteEntry(value: unknown): unknown {
+  if (typeof value === 'string') return GLOBAL_MEMORY_PLACEHOLDER;
+  if (Array.isArray(value)) return value.map(redactMemoryWriteEntry);
+  if (!isRecord(value)) return value;
+  const out: Record<string, unknown> = {};
+  for (const [key, nested] of Object.entries(value)) {
+    if (MEMORY_WRITE_SAFE_ENTRY_KEYS.has(key) && typeof nested === 'string') out[key] = nested;
+    else if (typeof nested === 'string') out[key] = GLOBAL_MEMORY_PLACEHOLDER;
+    else if (Array.isArray(nested))
+      out[key] = nested.map((item) =>
+        typeof item === 'string' ? GLOBAL_MEMORY_PLACEHOLDER : redactMemoryWriteEntry(item)
+      );
+    else if (isRecord(nested)) out[key] = redactMemoryWriteEntry(nested);
+    else out[key] = nested;
+  }
+  return out;
+}
+
+function projectMemoryWriteArguments(args: unknown): unknown {
+  const cloned = structuredCloneSafe(args);
+  if (isRecord(cloned)) {
+    if (cloned.scope === 'project') return redactGlobalRefStrings(cloned);
+    const out: Record<string, unknown> = {};
+    for (const [key, nested] of Object.entries(cloned)) {
+      if (key === 'entry') out[key] = redactMemoryWriteEntry(nested);
+      else if (MEMORY_WRITE_SAFE_TOP_KEYS.has(key) && typeof nested === 'string') out[key] = nested;
+      else if (typeof nested === 'string') out[key] = GLOBAL_MEMORY_PLACEHOLDER;
+      else if (Array.isArray(nested))
+        out[key] = nested.map((item) =>
+          typeof item === 'string' ? GLOBAL_MEMORY_PLACEHOLDER : redactMemoryWriteEntry(item)
+        );
+      else if (isRecord(nested)) out[key] = redactMemoryWriteEntry(nested);
+      else out[key] = nested;
+    }
+    return out;
+  }
+  return typeof cloned === 'string' ? GLOBAL_MEMORY_PLACEHOLDER : cloned;
+}
+
+function projectQueryArguments(args: unknown): unknown {
+  const cloned = structuredCloneSafe(args);
+  return redactGlobalRefStrings(cloned);
+}
+
+function isGlobalQueryRecord(value: Record<string, unknown>): boolean {
+  const ref =
+    typeof value.ref === 'string'
+      ? value.ref
+      : isRecord(value.identity) && typeof value.identity.ref === 'string'
+        ? value.identity.ref
+        : isRecord(value.target) && typeof value.target.ref === 'string'
+          ? value.target.ref
+          : undefined;
+  if (ref?.startsWith('global:')) return true;
+  const identity = isRecord(value.identity) ? value.identity : undefined;
+  if (identity && (identity.origin === 'global' || identity.scope === 'global')) return true;
+  if (value.origin === 'global' || value.scope === 'global') {
+    return (
+      'record_type' in value ||
+      'preview' in value ||
+      'text' in value ||
+      'snippets' in value ||
+      'pages' in value ||
+      'ref' in value ||
+      'identity' in value
+    );
+  }
+  return typeof value.ref === 'string' && value.ref === 'global';
+}
+
+function redactGlobalQueryValue(
+  value: unknown,
+  inGlobal = false
+): { value: unknown; redacted: boolean } {
+  if (Array.isArray(value)) {
+    let redacted = false;
+    const next = value.map((item) => {
+      const child = redactGlobalQueryValue(item, inGlobal);
+      if (child.redacted) redacted = true;
+      return child.value;
+    });
+    return { value: next, redacted };
+  }
+  if (!isRecord(value)) return { value, redacted: false };
+  const scoped = inGlobal || isGlobalQueryRecord(value);
+  let redacted = false;
+  const out: Record<string, unknown> = {};
+  for (const [key, nested] of Object.entries(value)) {
+    if (typeof nested === 'string') {
+      if ((scoped || key === 'ref') && GLOBAL_REF_PATTERN.test(nested)) {
+        out[key] = REDACTED_GLOBAL_REF;
+        redacted = true;
+      } else if (scoped && GLOBAL_QUERY_CONTENT_KEYS.has(key)) {
+        out[key] = GLOBAL_MEMORY_PLACEHOLDER;
+        redacted = true;
+      } else {
+        out[key] = nested;
+      }
+      continue;
+    }
+    if (!scoped && (key === 'sources' || key === 'evidence') && Array.isArray(nested)) {
+      let changed = false;
+      out[key] = nested.map((item) => {
+        if (typeof item === 'string' && GLOBAL_REF_PATTERN.test(item)) {
+          changed = true;
+          return REDACTED_GLOBAL_REF;
+        }
+        const child = redactGlobalQueryValue(item, scoped);
+        if (child.redacted) changed = true;
+        return child.value;
+      });
+      if (changed) redacted = true;
+      continue;
+    }
+    const child = redactGlobalQueryValue(nested, scoped);
+    if (child.redacted) redacted = true;
+    out[key] = child.value;
+  }
+  return { value: out, redacted };
+}
+
+function redactMemoryQueryContent(content: unknown): unknown {
+  if (!Array.isArray(content)) return content;
+  return content.map((part) => {
+    if (!isRecord(part) || part.type !== 'text' || typeof part.text !== 'string') return part;
+    const text = part.text.trimStart();
+    if (!text.startsWith('{') && !text.startsWith('['))
+      return { ...part, text: sanitizeProjectedText(part.text) };
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(part.text);
+    } catch {
+      return { ...part, text: sanitizeProjectedText(part.text) };
+    }
+    const redacted = redactGlobalQueryValue(parsed);
+    if (!redacted.redacted) return part;
+    return { ...part, text: JSON.stringify(redacted.value) };
+  });
+}
+
+function projectToolCallArguments(name: string, value: unknown): unknown {
+  if (name === 'memory_write') return capJson(projectMemoryWriteArguments(value));
+  if (MEMORY_QUERY_TOOLS.has(name) && value !== undefined)
+    return capJson(projectQueryArguments(value));
+  return capJson(structuredCloneSafe(value));
+}
 
 /** Hashline edit toolResult.details 的前后全文（白名单校验，脏数据丢弃） */
 function projectEditDiff(value: unknown): { oldText: string; newText: string } | null {
@@ -200,10 +485,18 @@ function projectTodos(value: unknown): TodoItem[] | null {
 export function projectMessage(value: unknown): ProjectedMessage | null {
   if (!isRecord(value) || typeof value.role !== 'string') return null;
   if (isLegacyMemoryReviewMessage(value)) return null;
+  if (memoryCustomKind(value) === 'prefix') return null;
+  if (isMemoryChangeNotice(value)) return projectMemoryChangeNotice(value);
 
+  const rawContent =
+    value.role === 'toolResult' &&
+    typeof value.toolName === 'string' &&
+    MEMORY_QUERY_TOOLS.has(value.toolName)
+      ? redactMemoryQueryContent(value.content)
+      : value.content;
   const projected: ProjectedMessage = {
     role: value.role,
-    content: projectContent(value.content, value.role === 'user'),
+    content: projectContent(rawContent, value.role === 'user'),
   };
   if (value.role === 'user' && typeof value.entryId === 'string' && value.entryId.trim()) {
     projected.entryId = value.entryId;
@@ -230,7 +523,7 @@ export function projectMessage(value: unknown): ProjectedMessage | null {
   if (value.role === 'compactionSummary') {
     // pi 的 compaction 消息用 summary 字段而不是 content
     if (typeof value.summary === 'string') {
-      projected.content = [{ type: 'text', text: capText(value.summary) }];
+      projected.content = [{ type: 'text', text: capText(sanitizeProjectedText(value.summary)) }];
     }
     if (typeof value.tokensBefore === 'number') projected.tokensBefore = value.tokensBefore;
     if (value.fromHook === true) projected.verified = true;
@@ -323,7 +616,14 @@ function projectUsage(value: unknown): ProjectedMessage['usage'] | null {
 function projectContent(content: unknown, user: boolean): ProjectedPart[] {
   // user 消息的 content 可以是纯字符串
   if (typeof content === 'string')
-    return [{ type: 'text', text: user ? capUserText(content) : capText(content) }];
+    return [
+      {
+        type: 'text',
+        text: user
+          ? capUserText(sanitizeProjectedText(content))
+          : capText(sanitizeProjectedText(content)),
+      },
+    ];
   if (!Array.isArray(content)) return [];
   return content.map((part) => projectPart(part, user));
 }
@@ -335,13 +635,15 @@ function projectPart(part: unknown, user: boolean): ProjectedPart {
       return {
         type: 'text',
         text: user
-          ? capUserText(typeof part.text === 'string' ? part.text : '')
-          : capText(typeof part.text === 'string' ? part.text : ''),
+          ? capUserText(typeof part.text === 'string' ? sanitizeProjectedText(part.text) : '')
+          : capText(typeof part.text === 'string' ? sanitizeProjectedText(part.text) : ''),
       };
     case 'thinking':
       return {
         type: 'thinking',
-        text: capText(typeof part.thinking === 'string' ? part.thinking : ''),
+        text: capText(
+          typeof part.thinking === 'string' ? sanitizeProjectedText(part.thinking) : ''
+        ),
       };
     case 'toolCall': {
       const projected: ProjectedPart = {
@@ -353,7 +655,7 @@ function projectPart(part: unknown, user: boolean): ProjectedPart {
         projected.arguments =
           projected.name === 'enso_app'
             ? projectEnsoAppReference(part.arguments)
-            : capJson(structuredCloneSafe(part.arguments));
+            : projectToolCallArguments(projected.name, part.arguments);
       }
       return projected;
     }

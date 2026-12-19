@@ -8,9 +8,11 @@ import {
   renderBudgetLine,
 } from '@shared/contextEngine';
 import type { LedgerMessage, SessionContextSnapshot } from './ledger';
+import type { MemoryProjection } from './memoryPrefix';
 import { RESTRICTED_REQUEST_NOTICE } from './restrictedGate';
 
 export interface ProjectContextOptions {
+  memory?: MemoryProjection;
   cwd: string;
   config: BudgetConfig;
   now?: number;
@@ -583,7 +585,18 @@ export function projectContextMessages(
     return { ...entry, message };
   });
 
-  const messages = projected.map((entry) => entry.message);
+  const messages = projected.flatMap((entry) => {
+    const notices = entry.ref ? options.memory?.notices.get(entry.ref) : undefined;
+    return notices
+      ? [
+          entry.message,
+          ...notices.map((text) => runtimeMessage(text, messageTimestamp(entry.message) ?? now)),
+        ]
+      : [entry.message];
+  });
+  if (options.memory?.text) messages.unshift(runtimeMessage(options.memory.text, 0));
+  if (options.memory?.pending && !restricted)
+    messages.push(runtimeMessage(options.memory.pending, now));
   const top = projected
     .filter((entry) => entry.ref !== undefined)
     .map((entry) => ({ ref: entry.ref as string, tokens: estimateLocalTokens(entry.message) }))

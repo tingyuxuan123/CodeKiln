@@ -311,6 +311,7 @@ export class ContextLedger {
         type: 'enso.context-refs',
         data: { version: 1, bindings, thinkingCutoff: bindings.at(-1)?.ref },
       });
+    fork.appendCustomEntry('enso.memory-prefix', { version: 1, prefix: { state: 'unfrozen' } });
   }
 
   commit(callId: string, plans: Plans) {

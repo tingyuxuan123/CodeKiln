@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import {
   type ApprovalAllowThreshold,
@@ -133,6 +133,11 @@ import { refreshMcpOAuthAccess } from './mcpOAuthRefresh';
 import { getMcpOAuthStore } from './mcpOAuthStore';
 import { getMcpToolCatalog } from './mcpToolCatalog';
 import type { MemoryHost } from './memory/host';
+import {
+  computeWorkerRules,
+  WORKER_RULES_BACKEND,
+  workerRulesDelivery,
+} from './memory/workerRules';
 import { getModelDirectorySnapshot, onModelDirectoryChanged } from './modelDirectory';
 import { nativePluginResources } from './nativePluginResources';
 import { OAUTH_POOL_EXHAUSTED } from './oauthAccountPool';
@@ -198,6 +203,77 @@ export async function getMemoryHost() {
       );
     });
   return memoryHost;
+}
+
+async function parentStillCurrent(parent: SessionIdentity): Promise<boolean> {
+  try {
+    const { agentSessionIndex } = await import('../ipc/capabilities');
+    const current = agentSessionIndex.currentIdentity(parent.sessionId);
+    if (!current) return true;
+    if ('parent' in current) return false;
+    return current.sessionId === parent.sessionId && current.generation === parent.generation;
+  } catch {
+    return true;
+  }
+}
+
+async function resolveChildMemoryFields(
+  parent: SessionIdentity,
+  childSessionId: string,
+  resumeFile?: string
+): Promise<ChildMemoryFields> {
+  const host = await getMemoryHost();
+  const bound = host.bind(parent.sessionId);
+  const resident = await host.memory.scanResident(bound.projectKey);
+  const current = computeWorkerRules(resident, WORKER_RULES_BACKEND);
+  const delivered =
+    readDeliveredChildRulesHash(resumeFile) ?? deliveredChildRules.get(childSessionId);
+  const delivery = workerRulesDelivery(current, delivered);
+  return {
+    ...(delivery.systemPromptAppend !== undefined
+      ? { systemPromptAppend: delivery.systemPromptAppend }
+      : {}),
+    ...(delivery.memoryRulesHash !== undefined
+      ? { memoryRulesHash: delivery.memoryRulesHash }
+      : {}),
+  };
+}
+
+function scheduleChildSpawn(
+  childSessionId: string,
+  parent: SessionIdentity,
+  resumeFile: string | undefined,
+  command: Extract<AgentCommand, { type: 'spawn-child' | 'resume-coworker' }>
+): { ok: boolean } {
+  const run = (async () => {
+    let fields: ChildMemoryFields = {};
+    try {
+      fields = await withTimeout(
+        resolveChildMemoryFields(parent, childSessionId, resumeFile),
+        CHILD_MEMORY_RULES_TIMEOUT_MS
+      );
+    } catch {
+      // Memory is optional context; an unavailable store must never block spawning.
+    }
+    if (!(await parentStillCurrent(parent))) return;
+    const next = {
+      ...command,
+      ...(fields.systemPromptAppend !== undefined
+        ? { systemPromptAppend: fields.systemPromptAppend }
+        : {}),
+      ...(fields.memoryRulesHash !== undefined ? { memoryRulesHash: fields.memoryRulesHash } : {}),
+    } as AgentCommand;
+    if (fields.memoryRulesHash !== undefined)
+      deliveredChildRules.set(childSessionId, fields.memoryRulesHash);
+    dispatchAgentCommand(next);
+  })();
+  let settled: Promise<void>;
+  settled = run.finally(() => {
+    if (pendingChildSpawns.get(childSessionId) === settled)
+      pendingChildSpawns.delete(childSessionId);
+  });
+  pendingChildSpawns.set(childSessionId, settled);
+  return { ok: true };
 }
 const requestedWorkerStops = new WeakSet<UtilityProcess>();
 
@@ -605,6 +681,77 @@ const pluginAgents = new PluginAgentRuns((command) => sendAgentCommand(command).
 let pluginInjections: PluginInjectionRequests | undefined;
 const workspaceWorkers = new Map<string, UtilityProcess | null>();
 
+const CHILD_MEMORY_RULES_ENTRY = 'enso.memory-rules';
+const CHILD_MEMORY_RULES_TIMEOUT_MS = 2000;
+/** Last rules hash Main delivered to a child session, used when the session file has no record yet. */
+const deliveredChildRules = new Map<string, string>();
+/** Spawn commands waiting for Main memory rules; later child commands must not overtake them. */
+const pendingChildSpawns = new Map<string, Promise<void>>();
+
+interface ChildMemoryFields {
+  systemPromptAppend?: string;
+  memoryRulesHash?: string;
+}
+
+function childCommandTarget(command: AgentCommand): string | undefined {
+  if (
+    command.type === 'spawn-child' ||
+    command.type === 'prompt-child' ||
+    command.type === 'capability-result'
+  ) {
+    return command.type === 'capability-result'
+      ? command.child.sessionId
+      : command.identity.sessionId;
+  }
+  if (command.type === 'dismiss-child') return command.child.sessionId;
+  if (command.type === 'dismiss-coworker' || command.type === 'resume-coworker')
+    return command.coworkerId;
+  return 'identity' in command ? command.identity.sessionId : undefined;
+}
+
+function readDeliveredChildRulesHash(file: string | undefined): string | undefined {
+  if (!file) return undefined;
+  try {
+    let found: string | undefined;
+    for (const line of readFileSync(file, 'utf8').split('\n')) {
+      if (!line.trim()) continue;
+      let entry: unknown;
+      try {
+        entry = JSON.parse(line);
+      } catch {
+        continue;
+      }
+      if (!entry || typeof entry !== 'object') continue;
+      const record = entry as Record<string, unknown>;
+      if (record.type !== 'custom' || record.customType !== CHILD_MEMORY_RULES_ENTRY) continue;
+      const data = record.data;
+      if (!data || typeof data !== 'object') continue;
+      const value = data as Record<string, unknown>;
+      if (value.version === 1 && typeof value.hash === 'string' && value.hash.length > 0) {
+        found = value.hash;
+      }
+    }
+    return found;
+  } catch {
+    return undefined;
+  }
+}
+
+async function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => reject(new Error('Memory rules lookup timed out')), timeoutMs);
+        timer.unref?.();
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 export async function freezeWorkspace(
   requestId: string,
   conversationIds: string[]
@@ -661,6 +808,18 @@ export function setWorkspaceBusyResolver(resolver: WorkspaceBusyResolver): void 
 }
 
 export function sendAgentCommand(command: AgentCommand): { ok: boolean; error?: string } {
+  const target = childCommandTarget(command);
+  const pending = target ? pendingChildSpawns.get(target) : undefined;
+  if (pending) {
+    void pending.then(() => {
+      dispatchAgentCommand(command);
+    });
+    return { ok: true };
+  }
+  return dispatchAgentCommand(command);
+}
+
+function dispatchAgentCommand(command: AgentCommand): { ok: boolean; error?: string } {
   if (workspaceCommandBlocked(command, (id) => workspaceBusy(id, command.type)))
     return { ok: false, error: 'Workspace operation in progress.' };
   if (command.type === 'abort' || command.type === 'release-parent') {
@@ -1485,13 +1644,16 @@ export function spawnChildSession(
   if (resumeFile && !existsSync(resumeFile)) {
     return { ok: false, error: 'coworker 会话文件已丢失，无法恢复' };
   }
-  return sendAgentCommand({
+  const command: Extract<AgentCommand, { type: 'spawn-child' }> = {
     type: 'spawn-child',
     identity,
     cwd,
     config,
     ...(resumeFile ? { resumeFile } : {}),
-  });
+  };
+  if (workspaceCommandBlocked(command, (id) => workspaceBusy(id, command.type)))
+    return { ok: false, error: 'Workspace operation in progress.' };
+  return scheduleChildSpawn(identity.sessionId, identity.parent, resumeFile, command);
 }
 
 export function promptChildSession(
@@ -1533,14 +1695,17 @@ export function resumeCoworkerSession(
   if (!existsSync(resumeFile)) {
     return { ok: false, error: 'coworker 会话文件已丢失，无法恢复' };
   }
-  return sendAgentCommand({
+  const command: Extract<AgentCommand, { type: 'resume-coworker' }> = {
     type: 'resume-coworker',
     parent,
     coworkerId,
     name,
     ...(agentType ? { agentType } : {}),
     resumeFile,
-  });
+  };
+  if (workspaceCommandBlocked(command, (id) => workspaceBusy(id, command.type)))
+    return { ok: false, error: 'Workspace operation in progress.' };
+  return scheduleChildSpawn(coworkerId, parent, resumeFile, command);
 }
 
 /** 解雇 worker 直雇 coworker（双形状过渡：无 ChildSessionIdentity，按裸 id + exact 父代下发） */
