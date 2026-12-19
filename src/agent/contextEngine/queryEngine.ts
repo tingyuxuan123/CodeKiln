@@ -1090,10 +1090,24 @@ const scanPattern = new Script(`{
   ranges;
 }`);
 
+export function boundedRegexRanges(
+  pattern: string,
+  flags: string,
+  text: string,
+  context = createContext({ pattern, flags })
+): Array<[number, number]> {
+  context.text = text;
+  try {
+    return scanPattern.runInContext(context, { timeout: 50 });
+  } catch {
+    invalid('regex search exceeded its time budget');
+  }
+}
+
 export function searchContext(
   snapshot: SessionContextSnapshot,
   rawArgs: unknown,
-  limits: ResultLimits = RESULT_LIMITS.search
+  limits: ResultLimits | 'aggregate' = RESULT_LIMITS.search
 ): SearchResult {
   const args = normalizeSearchArgs(rawArgs);
   assertSessionScope(args.scope, 'search_context');
@@ -1176,18 +1190,11 @@ export function searchContext(
       const ranges: Array<[number, number]> = [];
       for (const pattern of patterns) {
         if (regexContext) {
-          regexContext.text = text;
           if (performance.now() > deadline) invalid('regex search exceeded its time budget');
-          try {
-            const matches: Array<[number, number]> = scanPattern.runInContext(regexContext, {
-              timeout: 50,
-            });
-            if (matches.length) matchedTerms.add(pattern.index);
-            matchCount += matches.length;
-            ranges.push(...matches);
-          } catch {
-            invalid('regex search exceeded its time budget');
-          }
+          const matches = boundedRegexRanges(args.regex!, flags, text, regexContext);
+          if (matches.length) matchedTerms.add(pattern.index);
+          matchCount += matches.length;
+          ranges.push(...matches);
           continue;
         }
         pattern.regex.lastIndex = 0;
@@ -1276,6 +1283,10 @@ export function searchContext(
     matched_terms: hit.matched,
     snippets: hit.snippets,
   }));
+  // Main applies the outer cursor after merging registered sessions. Do not drop
+  // records by applying a second, unrelated, per-session byte budget first.
+  if (limits === 'aggregate')
+    return { items, next_cursor: null, snapshot_revision: snapshot.revision, total: items.length };
   const base = {
     items: [] as unknown[],
     next_cursor: null,
@@ -1316,7 +1327,7 @@ export interface OutlineResult {
 export function outlineContext(
   snapshot: SessionContextSnapshot,
   rawArgs: unknown,
-  limits: ResultLimits = RESULT_LIMITS.outline
+  limits: ResultLimits | 'aggregate' = RESULT_LIMITS.outline
 ): OutlineResult {
   const args = normalizeOutlineArgs(rawArgs);
   assertSessionScope(args.scope, 'context_outline');
@@ -1373,6 +1384,8 @@ export function outlineContext(
     return item;
   });
   const signature = querySignature('context_outline', args);
+  if (limits === 'aggregate')
+    return { items, next_cursor: null, snapshot_revision: snapshot.revision, total: items.length };
   const start = cursorStart(args.cursor, snapshot.revision, signature, false);
   if (start.pos > items.length) throw new Error('CursorExpired: outline position');
   const base = {

@@ -132,6 +132,7 @@ import { resolveGlobalInstruction } from './instructionStore';
 import { refreshMcpOAuthAccess } from './mcpOAuthRefresh';
 import { getMcpOAuthStore } from './mcpOAuthStore';
 import { getMcpToolCatalog } from './mcpToolCatalog';
+import type { MemoryHost } from './memory/host';
 import { getModelDirectorySnapshot, onModelDirectoryChanged } from './modelDirectory';
 import { nativePluginResources } from './nativePluginResources';
 import { OAUTH_POOL_EXHAUSTED } from './oauthAccountPool';
@@ -179,6 +180,25 @@ export type AgentTypeResolution =
 
 /** 管理 agent worker（utilityProcess）的生命周期与命令下发。故障域 A：一个 worker 装全部会话。 */
 let worker: UtilityProcess | null = null;
+let memoryHost: MemoryHost | undefined;
+export async function getMemoryHost() {
+  const [{ getSourceAuthorityRegistry }, { agentSessionIndex }, { MemoryHost }] = await Promise.all(
+    [import('../ipc/agent'), import('../ipc/capabilities'), import('./memory/host')]
+  );
+  const registry = getSourceAuthorityRegistry();
+  if (!registry) throw new Error('Project registry is not ready');
+  if (!memoryHost || memoryHost.registry !== registry)
+    memoryHost = new MemoryHost(app.getPath('userData'), registry, (identity) => {
+      const current = agentSessionIndex.currentIdentity(identity.sessionId);
+      return (
+        !!current &&
+        !('parent' in current) &&
+        agentSessionIndex.isReady(identity) &&
+        !agentSessionIndex.isDetached(identity)
+      );
+    });
+  return memoryHost;
+}
 const requestedWorkerStops = new WeakSet<UtilityProcess>();
 
 /**
@@ -432,6 +452,29 @@ export function startAgentWorker(): void {
     if (worker !== child) return;
     const event = parseAgentWorkerEvent(raw);
     if (event) {
+      if (
+        event.type === 'memory-write' ||
+        event.type === 'memory-resident' ||
+        event.type === 'context-remote-query'
+      ) {
+        void getMemoryHost()
+          .then((host) => {
+            if (worker === child) return host.handle(event);
+          })
+          .catch(
+            () =>
+              ({
+                type: 'memory-rpc-result',
+                identity: event.identity,
+                requestId: event.requestId,
+                result: { ok: false, error: 'Knowledge memory unavailable' },
+              }) satisfies AgentCommand
+          )
+          .then((reply) => {
+            if (worker === child && reply) child.postMessage(reply);
+          });
+        return;
+      }
       if (event.type === 'oauth-pool-select') {
         void selectOauthPoolAccount(event).then((result) => {
           if (worker === child) child.postMessage(result);

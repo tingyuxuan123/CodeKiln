@@ -287,6 +287,7 @@ describe('SessionSupervisor deterministic child lifecycle', () => {
       for (const name of [
         'compress_context',
         'working_state_update',
+        'memory_write',
         'context_outline',
         'read_context',
         'read_delivery',

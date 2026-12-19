@@ -444,6 +444,9 @@ export class AgentSessionIndex {
 
     // 手动读取结果不改变会话生命周期或 seq 权威。
     if (
+      event.type === 'memory-write' ||
+      event.type === 'memory-resident' ||
+      event.type === 'context-remote-query' ||
       event.type === 'session-reloaded' ||
       event.type === 'oauth-pool-select' ||
       event.type === 'workspace-lock-result' ||

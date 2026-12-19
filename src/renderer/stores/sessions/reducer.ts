@@ -441,6 +441,12 @@ export function applyAgentEvent(
     };
   }
 
+  if (
+    event.type === 'memory-write' ||
+    event.type === 'memory-resident' ||
+    event.type === 'context-remote-query'
+  )
+    return state;
   const identity = eventIdentity(event);
   if (event.type === 'title-generated' || event.type === 'title-failed') return state;
   if (

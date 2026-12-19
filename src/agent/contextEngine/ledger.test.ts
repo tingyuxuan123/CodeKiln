@@ -103,6 +103,10 @@ it('real SDK: legacy IDs and off-branch high-water marks survive branch, resume 
   expect(inherited.messages.map((m) => m.ref)).toEqual(['m00001', 'm00003']);
   expect(inherited.thinkingCutoff).toBe('m00003');
   expect(readFileSync(file, 'utf8')).toBe(before);
+  const archived = ledger.readContextSnapshot(SessionManager.open(file, dir).getBranch());
+  expect(archived.messages.map((m) => m.ref)).toEqual(['m00001', 'm00003']);
+  expect(archived.working.goal).toBe('');
+  expect(readFileSync(file, 'utf8')).toBe(before);
   expect(readFileSync(fork, 'utf8')).not.toContain('never read sibling');
 });
 

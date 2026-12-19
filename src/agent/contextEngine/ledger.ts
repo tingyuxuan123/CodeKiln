@@ -180,11 +180,30 @@ function foldCommit(s: SessionContextSnapshot, commit: CompressionCommit) {
     for (let i = start; i <= end; i++) s.messages[i].archived = true;
 }
 
+/** For Main's authorized history reader. No file handle, SDK runtime, or mutable branch. */
+export function readContextSnapshot(entries: SessionEntry[]): SessionContextSnapshot {
+  return new ContextLedger(
+    {
+      getEntries: () => entries,
+      getBranch: () => entries,
+      getEntryCount: () => entries.length,
+      getLeafId: () => entries.at(-1)?.id ?? null,
+      appendCustomEntry() {
+        throw new Error('Read-only history');
+      },
+    },
+    true
+  ).snapshot();
+}
+
 export class ContextLedger {
   private cache?: SessionContextSnapshot;
   private cacheKey?: string;
   private blockHigh = 0;
-  constructor(private readonly manager: Journal) {}
+  constructor(
+    private readonly manager: Journal,
+    private readonly readOnly = false
+  ) {}
   private key() {
     return `${this.manager.getLeafId()}:${this.manager.getEntryCount()}`;
   }
@@ -206,6 +225,13 @@ export class ContextLedger {
     let turn: string | undefined;
     const calls = new Map<string, string>();
     const branch = this.manager.getBranch();
+    const anchoredHere = new Set<string>();
+    for (const entry of branch) {
+      const binding = readCustom(entry);
+      if (binding?.type === 'enso.context-refs')
+        for (const { entryId, ref } of binding.data.bindings)
+          if (refs.get(entryId) === ref) anchoredHere.add(entryId);
+    }
     const hidden = legacyMemoryReviewEntries(branch);
     for (const entry of branch) {
       if (hidden.has(entry)) continue;
@@ -256,8 +282,15 @@ export class ContextLedger {
         }
       }
     }
-    if (missing.length)
-      append(this.manager, { type: 'enso.context-refs', data: { version: 1, bindings: missing } });
+    if (!this.readOnly) {
+      // A branch taken before an old mapping entry needs its own copy of inherited
+      // anchors: branch-only readers must not rely on a sibling's private records.
+      const bindings = s.messages
+        .filter((m) => !anchoredHere.has(m.entryId))
+        .map(({ entryId, ref }) => ({ entryId, ref }));
+      if (bindings.length)
+        append(this.manager, { type: 'enso.context-refs', data: { version: 1, bindings } });
+    }
     this.cacheKey = this.key();
     this.cache = s;
     return s;

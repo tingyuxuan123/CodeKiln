@@ -86,6 +86,7 @@ describe('withPlanGate', () => {
     'apply_patch',
     'todo',
     'working_state_update',
+    'memory_write',
     'generate_image',
     'edit_image',
   ])('规划与待审期间拒绝 %s', async (name) => {

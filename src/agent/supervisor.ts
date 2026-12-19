@@ -316,6 +316,11 @@ import { createDesignTools, DesignInvoker } from './tools/design';
 import { createEnsoAppTool, EnsoAppInvoker } from './tools/ensoApp';
 import { createEnsoCapabilitiesTool } from './tools/ensoCapabilities';
 import { createImageGenerationTools, ImageGenerationInvoker } from './tools/imageGeneration';
+import {
+  createMemoryWriteTool,
+  MemoryClient,
+  rewindIncludesMemoryWrite,
+} from './tools/memoryWrite';
 import { createPluginTools, PluginToolInvoker } from './tools/pluginTools';
 import { createWebTools } from './tools/web';
 import { createVirtualChooser, resolveClassifierModel } from './virtualClassifier';
@@ -392,6 +397,7 @@ function approvedDesignTools(
 }
 
 interface ManagedSession {
+  memoryWritten?: boolean;
   contextEngine?: ReturnType<typeof contextEngineInlineExtension>;
   identity: SessionIdentity;
   forkBase?: PluginForkBase;
@@ -955,6 +961,7 @@ export async function initializeWorkerRuntime(runtime: ModelRuntime): Promise<Mo
 
 /** 故障域 A：本进程持有全部活会话。同一会话的命令串行，不同会话并行。 */
 export class SessionSupervisor {
+  private readonly memoryClient = new MemoryClient((event) => this.options.emit(event));
   private readonly sessions = new Map<string, ManagedSession>();
   private readonly pluginInjections = new PluginInjectionReceiver(
     (id) => this.sessions.get(id),
@@ -1405,6 +1412,7 @@ export class SessionSupervisor {
       releaseOauthPoolSession(managed.session.sessionId);
       managed.session.dispose();
     } catch {}
+    this.memoryClient.release(managed.identity);
     this.sessions.delete(parentId);
     this.mcpHotplug.delete(parentId);
     this.options.emit({
@@ -1449,6 +1457,10 @@ export class SessionSupervisor {
     }
     if (command.type === 'oauth-pool-result') {
       this.oauthPoolPending.get(command.requestId)?.(command);
+      return;
+    }
+    if (command.type === 'memory-rpc-result') {
+      this.memoryClient.resolve(command);
       return;
     }
     if (command.type === 'mcp-oauth-refresh-result') {
@@ -2375,6 +2387,13 @@ export class SessionSupervisor {
           this.rejectRewind(managed, command.restoreFiles);
           return;
         }
+        if (
+          managed.memoryWritten ||
+          rewindIncludesMemoryWrite(managed.session.sessionManager.getBranch(), target.id)
+        ) {
+          this.rejectRewind(managed, command.restoreFiles);
+          return;
+        }
         if (command.entryId && !managed.messages.some((message) => message.entryId === target.id)) {
           this.reconcileMessages(managed, this.transcript(managed));
         }
@@ -2624,6 +2643,8 @@ export class SessionSupervisor {
         ? contextEngineInlineExtension({
             cwd,
             manager,
+            remote: (tool, args) =>
+              this.memoryClient.call(identity, { type: 'context-remote-query', tool, args }),
             config: () => {
               const current = (managedRef && limitsModelOf(managedRef.session)) ?? piModel;
               const level =
@@ -3671,7 +3692,21 @@ export class SessionSupervisor {
           ])
         : []),
       ...(contextEngine
-        ? contextEngine.tools
+        ? [
+            ...contextEngine.tools,
+            createMemoryWriteTool(identity.sessionId, async (request, signal) => {
+              const receipt = await this.memoryClient.call(
+                identity,
+                { type: 'memory-write', request },
+                signal
+              );
+              if (!managedRef || this.sessions.get(identity.sessionId) !== managedRef)
+                throw new Error('Session released');
+              managedRef.memoryWritten = true;
+              manager.appendCustomEntry('enso.memory-written', { version: 1, memoryWritten: true });
+              return receipt;
+            }),
+          ]
         : builtin('todo', [createTodoTool((todos) => todoReminder.update(todos))])),
       ...(computer
         ? builtin('computer', [withComputerApproval(gate, createComputerTool(computer))])
@@ -4934,6 +4969,7 @@ export class SessionSupervisor {
         managed.requestStartMs = Date.now();
         return;
       case 'message_start': {
+        if (event.message.role === 'user') managed.memoryWritten = false;
         const index = managed.messages.length;
         const message = projectMessage(event.message);
         if (message?.role === 'assistant') {

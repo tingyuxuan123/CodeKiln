@@ -80,6 +80,12 @@ import { parsePluginToolName } from '../extensionPlugins/toolName';
 import type { PluginEventPlan, PluginToolDescriptor } from '../extensionPlugins/types';
 import { parseMaxActiveCoworkers } from '../maxActiveCoworkers';
 import {
+  type MemoryRequest,
+  type MemoryResult,
+  parseMemoryRequest,
+  parseMemoryResult,
+} from '../memory/rpc';
+import {
   isCodexAccountKey,
   type OauthPoolFailure,
   parseOauthAccountPool,
@@ -1218,6 +1224,7 @@ export type DispatchMainEvent =
 
 /** Main → worker。所有 session 控制均携 exact generation。 */
 export type AgentCommand =
+  | MemoryResult
   | {
       type: 'oauth-pool-result';
       requestId: string;
@@ -1977,6 +1984,7 @@ export type PluginInterceptRequest =
     }[PluginInterceptEvent];
 
 export type AgentWorkerEvent =
+  | MemoryRequest
   | {
       type: 'plugin-event';
       identity: SessionIdentity;
@@ -3712,6 +3720,7 @@ export function parseSessionSnapshot(value: unknown): SessionSnapshot | null {
 /** 收窄 Main → worker 命令。旧 global/builtin session shape 一律拒绝。 */
 export function parseAgentCommand(value: unknown): AgentCommand | null {
   if (!isRecord(value) || !isNonEmptyString(value.type)) return null;
+  if (value.type === 'memory-rpc-result') return parseMemoryResult(value);
   if (value.type === 'design-canvas') {
     if (
       !hasExactKeys(value, ['type', 'cwds']) ||
@@ -4459,6 +4468,12 @@ const isOptionalTimestamp = (value: unknown): boolean =>
 
 export function parseAgentWorkerEvent(value: unknown): AgentWorkerEvent | null {
   if (!isRecord(value) || !isNonEmptyString(value.type)) return null;
+  if (
+    value.type === 'context-remote-query' ||
+    value.type === 'memory-resident' ||
+    value.type === 'memory-write'
+  )
+    return parseMemoryRequest(value);
   if (value.type === 'plugin-mcp-result') {
     return parseSessionIdentity(value.identity) &&
       isNonEmptyString(value.requestId) &&
