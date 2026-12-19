@@ -5,10 +5,19 @@ import { createRoot } from 'react-dom/client';
 import { describe, expect, it, vi } from 'vitest';
 import { ContextSideView } from './ContextSideView';
 
-vi.mock('@/i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }));
+const h = vi.hoisted(() => ({
+  conversations: {} as Record<string, unknown>,
+}));
+
+vi.mock('@/i18n', () => ({
+  useI18n: () => ({
+    t: (key: string, params?: Record<string, string | number>) =>
+      params ? key.replace(/\{\{(\w+)\}\}/g, (_, token: string) => String(params[token])) : key,
+  }),
+}));
 vi.mock('@/stores/sessions', () => ({
   useSessionsStore: (selector: (s: { conversations: Record<string, unknown> }) => unknown) =>
-    selector({ conversations: {} }),
+    selector({ conversations: h.conversations }),
 }));
 vi.mock('@/components/chat/ContextProjectionModal', () => ({
   ContextProjectionModal: ({
@@ -53,7 +62,27 @@ const projection: ContextProjectionView = {
 };
 
 describe('ContextSideView', () => {
-  it('displays todos, context composition, blocks, and opens the visualizer modal', async () => {
+  it('displays todos, treemap ContextMapView, blocks, and opens the visualizer modal', async () => {
+    h.conversations = {
+      c1: {
+        occupancy: {
+          used: 25500,
+          contextWindow: 128000,
+          percent: 20,
+          buckets: {
+            system: 10000,
+            instructions: 2000,
+            skills: 1000,
+            tools: 8000,
+            conversation: 4000,
+            compaction: 0,
+            projectMemory: 500,
+            reminders: 0,
+          },
+        },
+        messages: [],
+      },
+    };
     vi.stubGlobal('electronAPI', {
       contextEngine: {
         projection: vi.fn(async () => ({ ok: true as const, projection })),
@@ -68,10 +97,12 @@ describe('ContextSideView', () => {
       await Promise.resolve();
     });
 
+    expect(host.querySelector('[data-slot="context-map-treemap"]')).not.toBeNull();
+    expect(host.textContent).toContain('Todos (rev 2)');
     expect(host.textContent).toContain('Open visualizer');
     expect(host.textContent).toContain('Build right pane');
-    expect(host.textContent).toContain('300');
-    expect(host.textContent).toContain('2,000');
+    expect(host.textContent).toContain('System & policy');
+    expect(host.textContent).toContain('25,500');
     expect(host.textContent).toContain('b00001');
 
     await act(async () => {
@@ -79,6 +110,34 @@ describe('ContextSideView', () => {
     });
     expect(host.querySelector('[data-slot="mock-modal"]')?.textContent).toBe('b00001');
 
+    await act(async () => {
+      root.unmount();
+    });
+  });
+
+  it('uses "No todos" instead of the colliding "None" i18n key when empty', async () => {
+    h.conversations = {};
+    vi.stubGlobal('electronAPI', {
+      contextEngine: {
+        projection: vi.fn(async () => ({
+          ok: true as const,
+          projection: {
+            ...projection,
+            workingState: { revision: 0, goal: '', notes: '', todos: [] },
+          },
+        })),
+      },
+    });
+    const host = document.createElement('div');
+    const root = createRoot(host);
+    await act(async () => {
+      root.render(<ContextSideView conversationId="c2" />);
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(host.textContent).toContain('No todos');
+    expect(host.textContent).not.toContain('None');
     await act(async () => {
       root.unmount();
     });

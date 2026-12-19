@@ -156,6 +156,8 @@
     --usage-hm-4: #5a8af7;
     --usage-hm-5: #3b6ff5;
     /* Context projection dual-track visualizer tokens (aligned with ruagent-main) */
+    --cp-map-policy: #8b5cf6;
+    --cp-map-tools: #0ea5e9;
     --cp-map-memory: #f59e0b;
     --cp-map-history: #64748b;
     --cp-map-conversation: #4f46e5;
@@ -235,6 +237,8 @@
     --usage-hm-3: #2f529c;
     --usage-hm-4: #4472d4;
     --usage-hm-5: #5b8cff;
+    --cp-map-policy: #c4b5fd;
+    --cp-map-tools: #7dd3fc;
     --cp-map-memory: #fcd34d;
     --cp-map-history: #94a3b8;
     --cp-map-conversation: #a5b4fc;

@@ -312,7 +312,7 @@ export function ContextProjectionModal({
                           <span className="font-mono">r{projection.workingState.revision}</span>
                         </div>
                         <p className="mt-1 whitespace-pre-wrap text-foreground">
-                          {projection.workingState.goal || t('None')}
+                          {projection.workingState.goal || t('No goal set')}
                         </p>
                       </div>
                       <div>
@@ -320,7 +320,7 @@ export function ContextProjectionModal({
                           {t('Notes')}
                         </div>
                         <p className="mt-1 whitespace-pre-wrap text-foreground">
-                          {projection.workingState.notes || t('None')}
+                          {projection.workingState.notes || t('No notes')}
                         </p>
                       </div>
                     </div>

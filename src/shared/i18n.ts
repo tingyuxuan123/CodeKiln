@@ -4206,6 +4206,18 @@ export const zhTranslations: Record<string, string> = {
   'Context & todos': '上下文与待办',
   'View context': '查看上下文',
   'Context composition': '上下文构成',
+  'No todos': '没有待办',
+  'No goal set': '未设置目标',
+  'No notes': '无备注',
+  'No context data yet': '暂无上下文数据',
+  'Todos (rev {{rev}})': '待办（第 {{rev}} 版）',
+  'Input prediction': '输入预测',
+  'Last actual input': '上次实际输入',
+  'Cache hit': '缓存命中',
+  Unknown: '未知',
+  Unused: '未用',
+  'System & policy': '系统与策略',
+  'Runtime & reminders': '运行时与提醒',
 };
 
 export function normalizeLocale(input?: string): Locale {

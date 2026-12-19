@@ -308,93 +308,32 @@ export function MemorySideView({ projectId }: { projectId?: string }) {
 
   return (
     <div className="h-full overflow-y-auto px-2 pb-4" data-slot="memory-side-view">
-      <div className="px-1 py-2">
-        <div className="flex h-7 items-center gap-1.5 rounded-[5px] bg-muted/60 px-2">
-          <Search className="size-3.5 shrink-0 text-muted-foreground" />
-          <input
-            type="search"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder={t('Search memory…')}
-            className="min-w-0 flex-1 bg-transparent text-[calc(12.5rem/14)] outline-none placeholder:text-muted-foreground"
-          />
+      <div className="max-w-[560px]">
+        <div className="px-1 py-2">
+          <div className="flex h-7 items-center gap-1.5 rounded-[5px] bg-muted/60 px-2">
+            <Search className="size-3.5 shrink-0 text-muted-foreground" />
+            <input
+              type="search"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder={t('Search memory…')}
+              className="min-w-0 flex-1 bg-transparent text-[calc(12.5rem/14)] outline-none placeholder:text-muted-foreground"
+            />
+          </div>
         </div>
-      </div>
 
-      {error && <p className="px-2 pb-2 text-[calc(11.5rem/14)] text-destructive">{error}</p>}
-      {loading && entries.length === 0 && (
-        <p className="px-2 py-4 text-[calc(12rem/14)] text-muted-foreground">{t('Loading…')}</p>
-      )}
+        {error && <p className="px-2 pb-2 text-[calc(11.5rem/14)] text-destructive">{error}</p>}
+        {loading && entries.length === 0 && (
+          <p className="px-2 py-4 text-[calc(12rem/14)] text-muted-foreground">{t('Loading…')}</p>
+        )}
 
-      {proposals.length > 0 && (
-        <section className="mb-3">
-          <h3 className="px-2 pb-1 font-medium text-[calc(11.5rem/14)] text-warning-foreground">
-            {t('Pending proposals')} {proposals.length}
-          </h3>
-          <div className="space-y-1">
-            {proposals.map((scoped) => (
-              <EntryRow
-                key={`${scoped.scope}:${scoped.item.ref}`}
-                scoped={scoped}
-                projectId={localProjectId}
-                onMutated={() => void load(query)}
-              />
-            ))}
-          </div>
-        </section>
-      )}
-
-      {rulesAndLessons.length > 0 && (
-        <section className="mb-3">
-          <h3 className="px-2 pb-1 text-[calc(11.5rem/14)] text-muted-foreground">
-            {t('Rules & lessons')}
-          </h3>
-          <div className="space-y-0.5">
-            {rulesAndLessons.map((scoped) => (
-              <EntryRow
-                key={`${scoped.scope}:${scoped.item.ref}`}
-                scoped={scoped}
-                projectId={localProjectId}
-                onMutated={() => void load(query)}
-              />
-            ))}
-          </div>
-        </section>
-      )}
-
-      {pendingNotes.length > 0 && (
-        <section className="mb-3">
-          <h3 className="px-2 pb-1 text-[calc(11.5rem/14)] text-muted-foreground">
-            {t('Pending notes')} {pendingNotes.length}
-          </h3>
-          <div className="space-y-0.5">
-            {pendingNotes.map((scoped) => (
-              <EntryRow
-                key={`${scoped.scope}:${scoped.item.ref}`}
-                scoped={scoped}
-                projectId={localProjectId}
-                onMutated={() => void load(query)}
-              />
-            ))}
-          </div>
-        </section>
-      )}
-
-      {settledNotes.length > 0 && (
-        <section className="mb-3" data-slot="settled-notes">
-          <button
-            type="button"
-            onClick={() => setSettledOpen((prev) => !prev)}
-            className="flex w-full items-center gap-1 px-2 pb-1 text-[calc(11.5rem/14)] text-muted-foreground hover:text-foreground"
-          >
-            <span>{settledOpen ? '▾' : '▸'}</span>
-            <span>
-              {t('Digested or invalidated notes')} {settledNotes.length}
-            </span>
-          </button>
-          {settledOpen && (
-            <div className="space-y-0.5">
-              {settledNotes.map((scoped) => (
+        {proposals.length > 0 && (
+          <section className="mb-3">
+            <h3 className="px-2 pb-1 font-medium text-[calc(11.5rem/14)] text-warning-foreground">
+              {t('Pending proposals')} {proposals.length}
+            </h3>
+            <div className="space-y-1">
+              {proposals.map((scoped) => (
                 <EntryRow
                   key={`${scoped.scope}:${scoped.item.ref}`}
                   scoped={scoped}
@@ -403,64 +342,127 @@ export function MemorySideView({ projectId }: { projectId?: string }) {
                 />
               ))}
             </div>
-          )}
-        </section>
-      )}
+          </section>
+        )}
 
-      {wikiPages.length > 0 && (
-        <section className="mb-3">
-          <h3 className="px-2 pb-1 text-[calc(11.5rem/14)] text-muted-foreground">{t('Wiki')}</h3>
-          <div className="space-y-0.5">
-            {wikiPages.map((page) => (
-              <div key={page.ref} className="rounded-[5px] px-2.5 py-1.5">
-                <div className="flex items-center gap-2 text-[calc(12.5rem/14)]">
-                  <span className="shrink-0 text-[calc(11.5rem/14)] text-muted-foreground">
-                    wiki
-                  </span>
-                  <span className="min-w-0 flex-1 truncate text-foreground/90">{page.title}</span>
-                  <span className="shrink-0 text-[calc(11rem/14)] text-muted-foreground">
-                    {t('Project')}
-                  </span>
-                </div>
-                {page.summary && (
-                  <p className="mt-0.5 line-clamp-2 pl-8 text-[calc(11rem/14)] text-muted-foreground">
-                    {page.summary}
-                  </p>
-                )}
+        {rulesAndLessons.length > 0 && (
+          <section className="mb-3">
+            <h3 className="px-2 pb-1 text-[calc(11.5rem/14)] text-muted-foreground">
+              {t('Rules & lessons')}
+            </h3>
+            <div className="space-y-0.5">
+              {rulesAndLessons.map((scoped) => (
+                <EntryRow
+                  key={`${scoped.scope}:${scoped.item.ref}`}
+                  scoped={scoped}
+                  projectId={localProjectId}
+                  onMutated={() => void load(query)}
+                />
+              ))}
+            </div>
+          </section>
+        )}
+
+        {pendingNotes.length > 0 && (
+          <section className="mb-3">
+            <h3 className="px-2 pb-1 text-[calc(11.5rem/14)] text-muted-foreground">
+              {t('Pending notes')} {pendingNotes.length}
+            </h3>
+            <div className="space-y-0.5">
+              {pendingNotes.map((scoped) => (
+                <EntryRow
+                  key={`${scoped.scope}:${scoped.item.ref}`}
+                  scoped={scoped}
+                  projectId={localProjectId}
+                  onMutated={() => void load(query)}
+                />
+              ))}
+            </div>
+          </section>
+        )}
+
+        {settledNotes.length > 0 && (
+          <section className="mb-3" data-slot="settled-notes">
+            <button
+              type="button"
+              onClick={() => setSettledOpen((prev) => !prev)}
+              className="flex w-full items-center gap-1 px-2 pb-1 text-[calc(11.5rem/14)] text-muted-foreground hover:text-foreground"
+            >
+              <span>{settledOpen ? '▾' : '▸'}</span>
+              <span>
+                {t('Digested or invalidated notes')} {settledNotes.length}
+              </span>
+            </button>
+            {settledOpen && (
+              <div className="space-y-0.5">
+                {settledNotes.map((scoped) => (
+                  <EntryRow
+                    key={`${scoped.scope}:${scoped.item.ref}`}
+                    scoped={scoped}
+                    projectId={localProjectId}
+                    onMutated={() => void load(query)}
+                  />
+                ))}
               </div>
-            ))}
-          </div>
-        </section>
-      )}
+            )}
+          </section>
+        )}
 
-      {archived.length > 0 && (
-        <section className="mb-3">
-          <h3 className="px-2 pb-1 text-[calc(11.5rem/14)] text-muted-foreground">
-            {t('Archived')}
-          </h3>
-          <div className="space-y-0.5">
-            {archived.map((scoped) => (
-              <EntryRow
-                key={`${scoped.scope}:${scoped.item.ref}`}
-                scoped={scoped}
-                projectId={localProjectId}
-                onMutated={() => void load(query)}
-              />
-            ))}
-          </div>
-        </section>
-      )}
+        {wikiPages.length > 0 && (
+          <section className="mb-3">
+            <h3 className="px-2 pb-1 text-[calc(11.5rem/14)] text-muted-foreground">{t('Wiki')}</h3>
+            <div className="space-y-0.5">
+              {wikiPages.map((page) => (
+                <div key={page.ref} className="rounded-[5px] px-2.5 py-1.5">
+                  <div className="flex items-center gap-2 text-[calc(12.5rem/14)]">
+                    <span className="shrink-0 text-[calc(11.5rem/14)] text-muted-foreground">
+                      wiki
+                    </span>
+                    <span className="min-w-0 flex-1 truncate text-foreground/90">{page.title}</span>
+                    <span className="shrink-0 text-[calc(11rem/14)] text-muted-foreground">
+                      {t('Project')}
+                    </span>
+                  </div>
+                  {page.summary && (
+                    <p className="mt-0.5 line-clamp-2 pl-8 text-[calc(11rem/14)] text-muted-foreground">
+                      {page.summary}
+                    </p>
+                  )}
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
 
-      {!loading && !error && entries.length === 0 && wikiPages.length === 0 && (
-        <div className="px-3 py-8 text-center">
-          <p className="font-medium text-[calc(12.5rem/14)] text-foreground/85">
-            {t('No memory yet')}
-          </p>
-          <p className="mt-1 text-[calc(11.5rem/14)] text-muted-foreground">
-            {t('Rules, notes, wiki pages, and proposals captured by the agent appear here.')}
-          </p>
-        </div>
-      )}
+        {archived.length > 0 && (
+          <section className="mb-3">
+            <h3 className="px-2 pb-1 text-[calc(11.5rem/14)] text-muted-foreground">
+              {t('Archived')}
+            </h3>
+            <div className="space-y-0.5">
+              {archived.map((scoped) => (
+                <EntryRow
+                  key={`${scoped.scope}:${scoped.item.ref}`}
+                  scoped={scoped}
+                  projectId={localProjectId}
+                  onMutated={() => void load(query)}
+                />
+              ))}
+            </div>
+          </section>
+        )}
+
+        {!loading && !error && entries.length === 0 && wikiPages.length === 0 && (
+          <div className="px-3 py-8 text-center">
+            <p className="font-medium text-[calc(12.5rem/14)] text-foreground/85">
+              {t('No memory yet')}
+            </p>
+            <p className="mt-1 text-[calc(11.5rem/14)] text-muted-foreground">
+              {t('Rules, notes, wiki pages, and proposals captured by the agent appear here.')}
+            </p>
+          </div>
+        )}
+      </div>
     </div>
   );
 }
