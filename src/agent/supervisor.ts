@@ -160,11 +160,13 @@ import { CodemodeHost, isDeferredMcp } from './codemode';
 import { WindsurfCompletion } from './codeSearch/completion';
 import { runCodeSearch } from './codeSearch/searchLoop';
 import { CodeSearchHost } from './codeSearchHost';
+import { contextEngineInlineExtension } from './contextEngine/extension';
 import {
   collectContextOccupancy,
   estimateConversationTokens,
   type OccupancyBranchEntry,
   type OccupancySkill,
+  withAutonomousOccupancy,
 } from './contextOccupancy';
 import {
   type ContextUsageTracker,
@@ -390,6 +392,7 @@ function approvedDesignTools(
 }
 
 interface ManagedSession {
+  contextEngine?: ReturnType<typeof contextEngineInlineExtension>;
   identity: SessionIdentity;
   forkBase?: PluginForkBase;
   /** 停止/释放期间禁止扩展重开交互；代币防止旧 abort 的 finally 解开新关闭门。 */
@@ -627,6 +630,7 @@ export async function createSessionResourceLoader(options: {
   codemode?: InlineExtension;
   /** 仅父会话：互斥压缩策略。 */
   compactStrategy?: CompactStrategy;
+  contextEngine?: InlineExtension;
   smartCompactSummaryModel?: SpawnModelConfig;
   smartCompactMode?: SmartCompactMode;
   /** 已打开会话共用；设置变更后原地改，下一次压缩读最新模型 */
@@ -736,7 +740,9 @@ export async function createSessionResourceLoader(options: {
             }),
           ]
         : !options.noExtensions &&
-            (options.compactStrategy === 'smart' || options.compactStrategy === 'codex-native')
+            (options.compactStrategy === 'smart' ||
+              options.compactStrategy === 'codex-native' ||
+              options.compactStrategy === 'autonomous-range')
           ? [
               smartCompactInlineExtension(
                 options.compactRoute
@@ -769,6 +775,7 @@ export async function createSessionResourceLoader(options: {
         ? [appendSystemPromptExtension('spawn-append', options.systemPromptAppend)]
         : []),
       ...(options.progressPreamble ? [progressPreambleExtension] : []),
+      ...(options.contextEngine ? [options.contextEngine] : []),
       // Last input hook: disk/plugin transforms run first and `handled` short-circuits.
       // custom-persona remains last overall for its before_agent_start contract.
       skillChainExtension(() => loader.getSkills().skills),
@@ -2316,6 +2323,11 @@ export class SessionSupervisor {
           // pi 1.8 起省略目录会把分支写到按 cwd 分组的默认目录，超出 Main 的历史读取边界。
           (sessionFile) => SessionManager.open(sessionFile, this.options.sessionDir)
         );
+        if (branched.ok && managed.contextEngine) {
+          managed.contextEngine.ledger.bindFork(
+            SessionManager.open(branched.sessionFile, this.options.sessionDir)
+          );
+        }
         this.options.emit({
           type: 'fork-done',
           identity: managed.identity,
@@ -2604,6 +2616,43 @@ export class SessionSupervisor {
     let visibleDesignNames = designToolNames(!disabledTools.includes('design') && !remote, false);
     let refreshDesignTools = () => {};
     let managedRef: ManagedSession | undefined;
+    const manager = resumeFile
+      ? SessionManager.open(resumeFile, this.options.sessionDir, cwd)
+      : SessionManager.create(cwd, this.options.sessionDir);
+    const contextEngine =
+      compactStrategy === 'autonomous-range'
+        ? contextEngineInlineExtension({
+            cwd,
+            manager,
+            config: () => {
+              const current = (managedRef && limitsModelOf(managedRef.session)) ?? piModel;
+              const level =
+                managedRef?.session.thinkingLevel ??
+                (reasoningEnabled ? (thinkingLevel ?? 'medium') : 'off');
+              const adaptive =
+                current.compat &&
+                'forceAdaptiveThinking' in current.compat &&
+                current.compat.forceAdaptiveThinking;
+              return {
+                provider: current.provider,
+                baseUrl: current.baseUrl,
+                model: current.id,
+                api: current.api,
+                contextWindow: positiveContextWindow(current) ?? 128000,
+                maxTokens: current.maxTokens,
+                thinking: {
+                  level,
+                  mode:
+                    level === 'off' || !current.reasoning
+                      ? 'off'
+                      : adaptive
+                        ? 'adaptive'
+                        : 'enabled',
+                },
+              };
+            },
+          })
+        : undefined;
     const pluginEventInvoker = remote
       ? undefined
       : new PluginEventInvoker(
@@ -2616,6 +2665,7 @@ export class SessionSupervisor {
           }
         );
     const resourceLoader = await createSessionResourceLoader({
+      contextEngine: contextEngine?.extension,
       microcompact: this.microcompactOptions,
       designGate: designGateExtension({
         cwd,
@@ -3620,7 +3670,9 @@ export class SessionSupervisor {
             }),
           ])
         : []),
-      ...builtin('todo', [createTodoTool((todos) => todoReminder.update(todos))]),
+      ...(contextEngine
+        ? contextEngine.tools
+        : builtin('todo', [createTodoTool((todos) => todoReminder.update(todos))])),
       ...(computer
         ? builtin('computer', [withComputerApproval(gate, createComputerTool(computer))])
         : []),
@@ -3714,9 +3766,7 @@ export class SessionSupervisor {
       resourceLoader,
       noTools: 'builtin',
       ...(customTools.length > 0 ? { customTools } : {}),
-      sessionManager: resumeFile
-        ? SessionManager.open(resumeFile, this.options.sessionDir, cwd)
-        : SessionManager.create(cwd, this.options.sessionDir),
+      sessionManager: manager,
     });
     const codemodeTools = codemodeHost.activeToolNames();
     const cursorBridge = isCursorModel(piModel)
@@ -3736,6 +3786,7 @@ export class SessionSupervisor {
       checkpoints,
       runawayGuard: runaway,
     });
+    managedRef.contextEngine = contextEngine;
     managedRef.reviewSecrets = accumulateApprovalReviewSecrets(
       undefined,
       approvalModelSecrets(model)
@@ -5860,6 +5911,7 @@ export class SessionSupervisor {
           ? { percent: Math.min(100, Math.round((breakdown.usedTokens / contextWindow) * 100)) }
           : {}),
       };
+      occupancy = withAutonomousOccupancy(occupancy, managed.contextEngine?.occupancy);
     } catch {
       occupancy = undefined;
     }

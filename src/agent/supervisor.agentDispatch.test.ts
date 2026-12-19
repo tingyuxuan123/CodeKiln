@@ -262,6 +262,51 @@ describe('SessionSupervisor deterministic child lifecycle', () => {
     }));
   });
 
+  it('自主压缩仅注册新工作状态工具，保留兜底压缩，persona 最后生效', async () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'enso-context-'));
+    const events: AgentWorkerEvent[] = [];
+    const supervisor = new SessionSupervisor({
+      emit: (e) => events.push(e),
+      agentDir: root,
+      sessionDir: root,
+    });
+    try {
+      supervisor.handleCommand({
+        type: 'spawn-parent',
+        identity: parent,
+        cwd: root,
+        model,
+        compactStrategy: 'autonomous-range',
+        systemPrompt: 'persona',
+      });
+      await waitFor(events, 'parent-ready');
+      const tools = mocks.createAgentSession.mock.calls[0][0].customTools.map(
+        (t: ToolDefinition) => t.name
+      );
+      expect(tools).not.toContain('todo');
+      for (const name of [
+        'compress_context',
+        'working_state_update',
+        'context_outline',
+        'read_context',
+        'read_delivery',
+        'search_context',
+        'context_status',
+      ])
+        expect(tools).toContain(name);
+      const names = Array.from(
+        mocks.loaderOptions[0].extensionFactories as { name: string }[],
+        (f) => f.name
+      );
+      expect(names).toContain('enso-compact');
+      expect(names).toContain('enso-context-engine');
+      expect(names.at(-1)).toBe('custom-persona');
+    } finally {
+      await supervisor.shutdown();
+      await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 30 });
+    }
+  });
+
   it('分叉写进应用的 sessions 目录，源会话不变，新文件可重开', async () => {
     const root = mkdtempSync(path.join(tmpdir(), 'enso-fork-'));
     const agentDir = path.join(root, 'pi-agent');

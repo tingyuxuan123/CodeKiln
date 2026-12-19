@@ -1,4 +1,5 @@
 import { estimateTokens } from '@earendil-works/pi-coding-agent';
+import { type BudgetReport, estimateLocalTokens } from '@shared/contextEngine';
 import {
   charsToTokens,
   type OccupancySkill,
@@ -11,7 +12,9 @@ import {
   type ContextOccupancy,
   type ContextOccupancyBuckets,
 } from '@shared/types/agent';
+import type { SessionContextSnapshot } from './contextEngine/ledger';
 import { collectMicrocompactStats } from './microcompact';
+import { projectAutonomousContext } from './projection';
 
 export type { ContextOccupancy, ContextOccupancyBuckets, OccupancySkill, OccupancyTool };
 export { CONTEXT_OCCUPANCY_BUCKETS, charsToTokens };
@@ -149,6 +152,50 @@ export function collectContextOccupancy(input: CollectContextOccupancyInput): Co
   });
   const microcompact = collectMicrocompactStats(input.branch);
   return microcompact.results > 0 ? { ...occupancy, microcompact } : occupancy;
+}
+
+/** Use the same measured projection as context_status, never the original archived text. */
+export function withAutonomousOccupancy(
+  base: ContextOccupancy,
+  read?: () =>
+    | { snapshot: SessionContextSnapshot; report: BudgetReport; restricted: boolean }
+    | undefined
+): ContextOccupancy {
+  try {
+    const context = read?.();
+    return context
+      ? autonomousOccupancy(base, context.snapshot, context.report, context.restricted)
+      : base;
+  } catch {
+    return { ...base, autonomousUnavailable: true };
+  }
+}
+
+function autonomousOccupancy(
+  base: ContextOccupancy,
+  snapshot: SessionContextSnapshot,
+  report: BudgetReport,
+  restricted: boolean
+): ContextOccupancy {
+  const buckets = { ...base.buckets };
+  buckets.compaction += snapshot.blocks.reduce((n, b) => n + estimateLocalTokens(b.summary), 0);
+  buckets.conversation = 0;
+  buckets.conversation = Math.max(
+    0,
+    report.estimate - Object.values(buckets).reduce((n, t) => n + t, 0)
+  );
+  return {
+    ...base,
+    used: report.estimate,
+    estimated: true,
+    buckets,
+    percent: Math.min(100, Math.round(report.occupancy * 100)),
+    compactedMessageCount: Math.max(
+      base.compactedMessageCount,
+      snapshot.messages.filter((m) => m.archived).length
+    ),
+    autonomous: projectAutonomousContext(snapshot, report, restricted),
+  };
 }
 
 /** Pi system 消息承载系统提示与工具定义，已计入 system/tools 桶，不算对话。 */

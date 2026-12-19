@@ -35,6 +35,13 @@ import {
   validStrengths,
 } from '../collaboration';
 import { type CompactStrategy, parseCompactStrategy } from '../compactStrategy';
+import {
+  type BudgetZone,
+  type CompressionBlock,
+  isCompressionBlock,
+  isWorkingTodo,
+  type WorkingState,
+} from '../contextEngine';
 import type { DefaultModelRef } from '../defaultModel';
 import { type DesignActivityCall, isDesignActivityCalls } from '../design/toolActivity';
 import { isDesignToolResult } from '../design/toolResult';
@@ -920,6 +927,16 @@ export type ContextOccupancyBucketId = (typeof CONTEXT_OCCUPANCY_BUCKETS)[number
 export type ContextOccupancyBuckets = Record<ContextOccupancyBucketId, number>;
 
 export interface ContextOccupancy {
+  autonomousUnavailable?: boolean;
+  autonomous?: {
+    blocks: CompressionBlock[];
+    working: WorkingState;
+    zone: BudgetZone;
+    capacity: number;
+    calibrated: boolean;
+    restricted: boolean;
+    remaining: number;
+  };
   buckets: ContextOccupancyBuckets;
   used: number;
   estimated: boolean;
@@ -2841,6 +2858,37 @@ export function parseTitleSummaryInput(value: unknown): TitleSummaryInput | null
 
 export function parseContextOccupancy(value: unknown): ContextOccupancy | null {
   if (!isRecord(value) || !isRecord(value.buckets) || typeof value.estimated !== 'boolean')
+    return null;
+  const a = value.autonomous;
+  if (value.autonomousUnavailable !== undefined && typeof value.autonomousUnavailable !== 'boolean')
+    return null;
+  if (
+    a !== undefined &&
+    (!isRecord(a) ||
+      !hasOnlyKeys(a, [
+        'blocks',
+        'working',
+        'zone',
+        'capacity',
+        'calibrated',
+        'restricted',
+        'remaining',
+      ]) ||
+      !Array.isArray(a.blocks) ||
+      !a.blocks.every(isCompressionBlock) ||
+      !isRecord(a.working) ||
+      !hasOnlyKeys(a.working, ['goal', 'notes', 'todos', 'revision']) ||
+      !isSequence(a.working.revision) ||
+      typeof a.working.goal !== 'string' ||
+      typeof a.working.notes !== 'string' ||
+      !Array.isArray(a.working.todos) ||
+      !a.working.todos.every(isWorkingTodo) ||
+      (a.zone !== 'normal' && a.zone !== 'warning' && a.zone !== 'high') ||
+      !isSequence(a.capacity) ||
+      !Number.isSafeInteger(a.remaining) ||
+      typeof a.calibrated !== 'boolean' ||
+      typeof a.restricted !== 'boolean')
+  )
     return null;
   const buckets = {} as ContextOccupancyBuckets;
   for (const id of CONTEXT_OCCUPANCY_BUCKETS) {

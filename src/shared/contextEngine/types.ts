@@ -24,7 +24,10 @@ export type ContextEntry =
   | { type: 'enso.context-block'; data: CompressionCommit }
   | { type: 'enso.working-state'; data: WorkingState & { version: 1 } }
   | { type: 'enso.budget-calibration'; data: BudgetState & { version: 1 } }
-  | { type: 'enso.context-refs'; data: { version: 1; bindings: RefBinding[] } };
+  | {
+      type: 'enso.context-refs';
+      data: { version: 1; bindings: RefBinding[]; thinkingCutoff?: MessageRef };
+    };
 
 function shape<K extends string>(value: unknown, keys: K[]): value is Record<K, unknown> {
   return (
@@ -50,7 +53,7 @@ function binding(v: unknown): v is RefBinding {
 function sequence(ref: BlockRef | MessageRef) {
   return Number(ref.slice(1));
 }
-function block(v: unknown): v is CompressionBlock {
+export function isCompressionBlock(v: unknown): v is CompressionBlock {
   return (
     shape(v, ['id', 'start_ref', 'end_ref', 'topic', 'summary', 'supersedes']) &&
     isBlockRef(v.id) &&
@@ -86,7 +89,11 @@ export function parseContextEntry(type: unknown, data: unknown): ContextEntry | 
   switch (type) {
     case 'enso.ref-map':
     case 'enso.context-refs': {
-      if (!shape(data, ['version', 'bindings'])) return null;
+      if (
+        !shape(data, ['version', 'bindings']) &&
+        !shape(data, ['version', 'bindings', 'thinkingCutoff'])
+      )
+        return null;
       const { bindings } = data;
       if (
         Array.isArray(bindings) &&
@@ -94,8 +101,14 @@ export function parseContextEntry(type: unknown, data: unknown): ContextEntry | 
         bindings.every(binding) &&
         unique(bindings.map((v) => v.ref)) &&
         unique(bindings.map((v) => v.entryId))
-      )
+      ) {
+        if ('thinkingCutoff' in data) {
+          const { thinkingCutoff } = data;
+          if (!isMessageRef(thinkingCutoff) || thinkingCutoff !== bindings.at(-1)?.ref) return null;
+          return { type: 'enso.context-refs', data: { version: 1, bindings, thinkingCutoff } };
+        }
         return { type: 'enso.context-refs', data: { version: 1, bindings } };
+      }
       break;
     }
     case 'enso.context-block': {
@@ -106,7 +119,7 @@ export function parseContextEntry(type: unknown, data: unknown): ContextEntry | 
         isMessageRef(thinkingCutoff) &&
         Array.isArray(blocks) &&
         blocks.length &&
-        blocks.every(block) &&
+        blocks.every(isCompressionBlock) &&
         blocks.every(
           (b) =>
             sequence(b.end_ref) <= sequence(thinkingCutoff) &&

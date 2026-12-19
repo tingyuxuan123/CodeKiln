@@ -169,7 +169,7 @@ function executionDone(entries: readonly unknown[], planId: string): boolean {
       interrupted = message.stopReason === 'aborted' || message.stopReason === 'error';
     } else if (
       message.role === 'toolResult' &&
-      message.toolName === 'todo' &&
+      (message.toolName === 'todo' || message.toolName === 'working_state_update') &&
       !message.isError &&
       isRecord(message.details) &&
       Array.isArray(message.details.todos)
@@ -188,6 +188,7 @@ const DENIED_TOOLS = new Set([
   'write',
   'apply_patch',
   'todo',
+  'working_state_update',
   ...DESIGN_TOOL_NAMES.filter((name) => !DESIGN_PLAN_ALLOWED_TOOLS.includes(name)),
 ]);
 const SUBAGENT_PASSIVE_OPS = new Set(['wait', 'report', 'list', 'stop', 'dismiss']);

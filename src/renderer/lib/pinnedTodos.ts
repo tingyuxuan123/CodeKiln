@@ -6,7 +6,12 @@ export function latestUnfinishedTodos(
 ): { id: string; todos: TodoItem[] } | null {
   for (let index = messages.length - 1; index >= 0; index -= 1) {
     const message = messages[index];
-    if (message.role !== 'toolResult' || message.toolName !== 'todo' || !message.todos) continue;
+    if (
+      message.role !== 'toolResult' ||
+      (message.toolName !== 'todo' && message.toolName !== 'working_state_update') ||
+      !message.todos
+    )
+      continue;
     return message.todos.some((todo) => todo.status !== 'completed')
       ? { id: message.toolCallId ?? String(index), todos: message.todos }
       : null;
@@ -28,7 +33,12 @@ export function latestPinnedTodos(
       seenUserAfter = true;
       continue;
     }
-    if (message.role !== 'toolResult' || message.toolName !== 'todo' || !message.todos) continue;
+    if (
+      message.role !== 'toolResult' ||
+      (message.toolName !== 'todo' && message.toolName !== 'working_state_update') ||
+      !message.todos
+    )
+      continue;
     if (message.todos.length === 0) return null;
     const hasUnfinished = message.todos.some((todo) => todo.status !== 'completed');
     if (hasUnfinished || !seenUserAfter) {

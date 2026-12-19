@@ -80,17 +80,22 @@ describe('withPlanGate', () => {
     expect(edit.execute).toHaveBeenCalled();
   });
 
-  it.each(['edit', 'write', 'apply_patch', 'todo', 'generate_image', 'edit_image'])(
-    '规划与待审期间拒绝 %s',
-    async (name) => {
-      for (const state of [planning, reviewing]) {
-        const { run } = setup(state);
-        const definition = tool(name);
-        await expect(run(definition, {})).rejects.toThrow(/Plan mode is active/);
-        expect(definition.execute).not.toHaveBeenCalled();
-      }
+  it.each([
+    'edit',
+    'write',
+    'apply_patch',
+    'todo',
+    'working_state_update',
+    'generate_image',
+    'edit_image',
+  ])('规划与待审期间拒绝 %s', async (name) => {
+    for (const state of [planning, reviewing]) {
+      const { run } = setup(state);
+      const definition = tool(name);
+      await expect(run(definition, {})).rejects.toThrow(/Plan mode is active/);
+      expect(definition.execute).not.toHaveBeenCalled();
     }
-  );
+  });
 
   it('full 档：非只读 bash 与 MCP 直接执行，不额外询问', async () => {
     const { run, requests, gate } = setup(planning, 'full');
@@ -296,6 +301,15 @@ describe('PlanController', () => {
       made.controller.respond('p1', 'approve');
       return made;
     };
+
+    it('新待办工具与旧清单的执行完成语义相同', () => {
+      const { controller, entries } = approved([]);
+      const updated = todo(['completed']);
+      updated.message.toolName = 'working_state_update';
+      entries.push(updated, assistant('stop'));
+      controller.turnSettled();
+      expect(planPhase(controller.state())).not.toBe('executing');
+    });
 
     it('批准后建过 todo 且最新清单全部完成才结束', () => {
       const { controller, entries, changes } = approved([todo(['completed'])]);

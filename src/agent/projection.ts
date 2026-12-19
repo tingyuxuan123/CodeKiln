@@ -1,4 +1,5 @@
 import { parseApprovalReviewRecord } from '@shared/approvalReviewRecord';
+import type { BudgetReport } from '@shared/contextEngine';
 import { pluginArtifactsFromToolDetails } from '@shared/extensionPlugins/artifacts';
 import { PLUGIN_MESSAGE_TYPE, parsePluginMessageSource } from '@shared/extensionPlugins/protocol';
 import { parsePluginToolName } from '@shared/extensionPlugins/toolName';
@@ -9,6 +10,7 @@ import {
   restoreSkillCommands,
   splitSkillCommandPrefix,
 } from '@shared/skillCommands';
+import type { ContextOccupancy } from '@shared/types/agent';
 import {
   isBackgroundTaskId,
   type ProjectedCodemodeCall,
@@ -26,6 +28,7 @@ import {
   type ProjectedApplyPatchOutcome,
   type ProjectedFileChange,
 } from '@shared/types/fileChanges';
+import type { SessionContextSnapshot } from './contextEngine/ledger';
 import { isLegacyMemoryReviewMessage } from './legacyMemoryReviewHistory';
 
 /** 渲染层单段文本上限。worker 里模型上下文仍是全文，只截投影。 */
@@ -143,6 +146,40 @@ function projectApplyPatchOutcome(
   };
 }
 
+export function projectAutonomousContext(
+  snapshot: SessionContextSnapshot,
+  report: BudgetReport,
+  restricted: boolean
+): NonNullable<ContextOccupancy['autonomous']> {
+  const { goal, revision, notes, todos } = snapshot.working;
+  return {
+    blocks: snapshot.blocks.map(({ id, start_ref, end_ref, topic, summary, supersedes }) => ({
+      id,
+      start_ref,
+      end_ref,
+      topic,
+      summary,
+      supersedes: [...supersedes],
+    })),
+    working: {
+      goal,
+      revision,
+      notes,
+      todos: todos.map(({ id, body, status, before_delivery }) => ({
+        id,
+        body,
+        status,
+        before_delivery,
+      })),
+    },
+    zone: report.zone,
+    capacity: report.capacity,
+    remaining: report.remaining,
+    calibrated: report.calibrated,
+    restricted,
+  };
+}
+
 /** todo 工具 toolResult.details 的清单快照（白名单校验，脏数据丢弃） */
 function projectTodos(value: unknown): TodoItem[] | null {
   if (!isRecord(value) || !Array.isArray(value.todos)) return null;
@@ -227,7 +264,10 @@ export function projectMessage(value: unknown): ProjectedMessage | null {
     const approvalReview = parseApprovalReviewRecord(value.details.approvalReview);
     if (approvalReview) projected.approvalReview = approvalReview;
   }
-  if (value.role === 'toolResult' && value.toolName === 'todo') {
+  if (
+    value.role === 'toolResult' &&
+    (value.toolName === 'todo' || value.toolName === 'working_state_update')
+  ) {
     const todos = projectTodos(value.details);
     if (todos) projected.todos = todos;
   }

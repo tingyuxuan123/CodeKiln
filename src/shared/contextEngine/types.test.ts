@@ -23,6 +23,14 @@ const state = { version: 1, revision: 0, goal: '', notes: '', todos: [todo] };
 const budget = { version: 1, modelConfigIdentity: 'c', samples: [sample] };
 const anchors = { version: 1, bindings: [binding] };
 
+it('只允许分叉水位线指向同一条映射的末项', () => {
+  const fork = { ...anchors, thinkingCutoff: binding.ref };
+  expect(codec.parseContextEntry('enso.context-refs', fork)?.data).toEqual(fork);
+  expect(
+    codec.parseContextEntry('enso.context-refs', { ...fork, thinkingCutoff: 'm00099' })
+  ).toBeNull();
+});
+
 it('状态、校准和编号可直接往返 JSONL，不需要有损的补字段操作', () => {
   const working = applyWorkingStateUpdate(emptyWorkingState(), {
     goal: '恢复测试',
