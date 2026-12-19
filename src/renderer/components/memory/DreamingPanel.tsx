@@ -1,6 +1,6 @@
 import type { DreamBranchInfo, DreamStatusView } from '@shared/contextMemoryIpc';
 import type { DreamStrategy } from '@shared/memory/dreamPolicy';
-import { Play, RefreshCw, Sparkles } from 'lucide-react';
+import { Play, Sparkles } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useState } from 'react';
 import { MODEL_PICKER_FORM_TRIGGER_CLASS, ModelPicker } from '@/components/chat/ModelPicker';
 import { Button } from '@/components/ui/button';
@@ -57,7 +57,13 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-export function DreamingPanel({ projectId }: { projectId: string | null }) {
+export function DreamingPanel({
+  projectId,
+  refreshNonce = 0,
+}: {
+  projectId: string | null;
+  refreshNonce?: number;
+}) {
   const { t } = useI18n();
   const [status, setStatus] = useState<DreamStatusView | null>(null);
   const [branches, setBranches] = useState<DreamBranchInfo | null>(null);
@@ -109,8 +115,9 @@ export function DreamingPanel({ projectId }: { projectId: string | null }) {
   }, [projectId]);
 
   useEffect(() => {
+    void refreshNonce;
     void load();
-  }, [load]);
+  }, [load, refreshNonce]);
 
   useEffect(() => {
     if (!projectId) return;
@@ -249,15 +256,17 @@ export function DreamingPanel({ projectId }: { projectId: string | null }) {
                 );
               })}
             </div>
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={saving || loading}
-              onClick={() => void handleSaveConfig(strategy, branch)}
-              data-slot="dream-save-config"
-            >
-              {t('Apply')}
-            </Button>
+            {strategy === 'notes_and_branch' && (
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={saving || loading}
+                onClick={() => void handleSaveConfig(strategy, branch)}
+                data-slot="dream-save-config"
+              >
+                {t('Apply')}
+              </Button>
+            )}
           </div>
 
           {status && !status.isGitRepo && (
@@ -360,16 +369,6 @@ export function DreamingPanel({ projectId }: { projectId: string | null }) {
               'Synthesize project notes and optional branch history into an immutable versioned wiki.'
             )}
           </span>
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            onClick={() => void load()}
-            disabled={loading}
-            aria-label={t('Refresh')}
-            title={t('Refresh')}
-          >
-            <RefreshCw className={cn('size-3.5', loading && 'animate-spin')} />
-          </Button>
         </div>
       </Section>
 
@@ -425,7 +424,11 @@ export function DreamingPanel({ projectId }: { projectId: string | null }) {
             <span className="tabular-nums">{status.state.last_auto_finished ?? '—'}</span>
           </Row>
           <Row label={t('Project key')}>
-            <span className="font-mono text-[calc(12rem/14)]">{status.projectKey}</span>
+            <span className="font-mono text-[calc(12rem/14)]" title={status.projectKey}>
+              {status.projectKey.length > 16
+                ? `${status.projectKey.slice(0, 12)}…`
+                : status.projectKey}
+            </span>
           </Row>
         </Section>
       )}

@@ -19,6 +19,8 @@ export function ContextSideView({ conversationId }: { conversationId: string }) 
   const conversation = useSessionsStore((s) => s.conversations[conversationId]);
   const occupancy = conversation?.occupancy;
   const messages = conversation?.messages;
+  const messageCount = messages?.length ?? 0;
+  const status = conversation?.status;
   const estimatedWindow = conversation?.contextWindowEstimated === true;
   const sessionStats = useMemo(() => (messages ? computeStats(messages) : undefined), [messages]);
   const [projection, setProjection] = useState<ContextProjectionView | null>(null);
@@ -45,9 +47,12 @@ export function ContextSideView({ conversationId }: { conversationId: string }) 
     }
   }, [conversationId]);
 
+  // Auto-refresh projection when messages arrive or a turn settles.
   useEffect(() => {
+    void messageCount;
+    void status;
     void load();
-  }, [load]);
+  }, [load, messageCount, status]);
 
   const mapClasses = useMemo<ContextMapClass[]>(() => {
     if (occupancy?.buckets) {

@@ -4218,6 +4218,12 @@ export const zhTranslations: Record<string, string> = {
   Unused: '未用',
   'System & policy': '系统与策略',
   'Runtime & reminders': '运行时与提醒',
+  'Assistant role': '助手',
+  'In effect': '生效中',
+  'Listed in TOC': '目录常驻',
+  'Message count': '消息',
+  'Go to Dreaming': '前往做梦整理',
+  'No matching wiki pages.': '没有匹配的知识库页面。',
 };
 
 export function normalizeLocale(input?: string): Locale {

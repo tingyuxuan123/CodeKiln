@@ -13,7 +13,7 @@ import {
   StickyNote,
   X,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { Badge } from '@/components/ui/badge';
@@ -157,13 +157,22 @@ function StatusDot({ tone, label }: { tone: 'active' | 'digested' | 'invalid'; l
   );
 }
 
-function EmptyState({ icon: Icon, message }: { icon: typeof BookOpen; message: string }) {
+function EmptyState({
+  icon: Icon,
+  message,
+  action,
+}: {
+  icon: typeof BookOpen;
+  message: string;
+  action?: ReactNode;
+}) {
   return (
     <div className="flex flex-col items-center justify-center rounded-xl border border-line border-dashed bg-card/40 px-6 py-12 text-center">
       <div className="mb-3 flex size-10 items-center justify-center rounded-xl bg-muted text-muted-foreground">
         <Icon className="size-5" aria-hidden />
       </div>
       <p className="max-w-sm text-[calc(13rem/14)] text-muted-foreground">{message}</p>
+      {action && <div className="mt-3">{action}</div>}
     </div>
   );
 }
@@ -201,6 +210,7 @@ export function MemoryWorkspace({
   const [selectedPageRef, setSelectedPageRef] = useState<string | null>(null);
   const [selectedPage, setSelectedPage] = useState<StoredPage | null>(null);
   const [loading, setLoading] = useState(false);
+  const [dreamRefreshNonce, setDreamRefreshNonce] = useState(0);
   const [mutatingId, setMutatingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -368,6 +378,15 @@ export function MemoryWorkspace({
     [versions, selectedVersion]
   );
 
+  const visibleWikiPages = useMemo(() => {
+    const pages = activeVersion?.pages ?? [];
+    const q = query.trim().toLowerCase();
+    if (!q) return pages;
+    return pages.filter((p) =>
+      `${p.title}\n${p.summary}\n${p.slug}\n${p.ref}`.toLowerCase().includes(q)
+    );
+  }, [activeVersion?.pages, query]);
+
   const projectItems = useMemo(
     () => Object.fromEntries(localProjects.map((p) => [p.id, p.alias?.trim() || p.name])),
     [localProjects]
@@ -402,8 +421,8 @@ export function MemoryWorkspace({
                   size="icon-sm"
                   className="-ml-1.5 text-muted-foreground"
                   onClick={onBack}
-                  aria-label={t('Back')}
-                  title={t('Back')}
+                  aria-label={t('Back to conversation')}
+                  title={t('Back to conversation')}
                 >
                   <ArrowLeft />
                 </Button>
@@ -450,8 +469,11 @@ export function MemoryWorkspace({
               <Button
                 variant="outline"
                 size="icon-sm"
-                onClick={() => void loadData()}
-                disabled={loading || tab === 'dreaming'}
+                onClick={() => {
+                  if (tab === 'dreaming') setDreamRefreshNonce((n) => n + 1);
+                  else void loadData();
+                }}
+                disabled={loading}
                 aria-label={t('Refresh')}
                 title={t('Refresh')}
               >
@@ -528,7 +550,7 @@ export function MemoryWorkspace({
                 )}
               />
             ) : (
-              <DreamingPanel projectId={selectedProjectId} />
+              <DreamingPanel projectId={selectedProjectId} refreshNonce={dreamRefreshNonce} />
             )
           ) : !scopeReady ? (
             <EmptyState
@@ -542,6 +564,14 @@ export function MemoryWorkspace({
               <EmptyState
                 icon={BookOpen}
                 message={loading ? t('Loading…') : t('No wiki versions published yet.')}
+                action={
+                  !loading && scope === 'project' ? (
+                    <Button variant="outline" size="sm" onClick={() => setTab('dreaming')}>
+                      <Sparkles className="size-3.5" />
+                      {t('Go to Dreaming')}
+                    </Button>
+                  ) : undefined
+                }
               />
             ) : (
               <div className="space-y-4">
@@ -594,39 +624,45 @@ export function MemoryWorkspace({
 
                 <div className="grid grid-cols-1 items-start gap-4 @min-[760px]:grid-cols-[248px_1fr]">
                   <aside className="space-y-1 rounded-lg bg-muted/35 p-2">
-                    {(activeVersion?.pages ?? []).map((page) => {
-                      const active = selectedPageRef === page.ref;
-                      return (
-                        <button
-                          key={page.ref}
-                          type="button"
-                          data-wiki-page={page.slug}
-                          onClick={() => setSelectedPageRef(page.ref)}
-                          className={cn(
-                            'flex w-full flex-col gap-0.5 rounded-lg px-3 py-2 text-left transition-colors',
-                            active
-                              ? 'bg-selection text-foreground shadow-[inset_0_0_0_1px_var(--selection-border)]'
-                              : 'hover:bg-accent/70'
-                          )}
-                        >
-                          <div className="flex items-center gap-1.5">
-                            <span className="min-w-0 flex-1 truncate font-medium text-[calc(12.5rem/14)]">
-                              {page.title}
-                            </span>
-                            {page.listed && (
-                              <Badge variant="info" size="sm">
-                                {t('Listed')}
-                              </Badge>
+                    {visibleWikiPages.length === 0 ? (
+                      <p className="px-2.5 py-4 text-center text-[calc(12rem/14)] text-muted-foreground">
+                        {t('No matching wiki pages.')}
+                      </p>
+                    ) : (
+                      visibleWikiPages.map((page) => {
+                        const active = selectedPageRef === page.ref;
+                        return (
+                          <button
+                            key={page.ref}
+                            type="button"
+                            data-wiki-page={page.slug}
+                            onClick={() => setSelectedPageRef(page.ref)}
+                            className={cn(
+                              'flex w-full flex-col gap-0.5 rounded-lg px-3 py-2 text-left transition-colors',
+                              active
+                                ? 'bg-selection text-foreground shadow-[inset_0_0_0_1px_var(--selection-border)]'
+                                : 'hover:bg-accent/70'
                             )}
-                          </div>
-                          {page.summary && (
-                            <p className="line-clamp-2 text-[calc(11.5rem/14)] text-muted-foreground">
-                              {page.summary}
-                            </p>
-                          )}
-                        </button>
-                      );
-                    })}
+                          >
+                            <div className="flex items-center gap-1.5">
+                              <span className="min-w-0 flex-1 truncate font-medium text-[calc(12.5rem/14)]">
+                                {page.title}
+                              </span>
+                              {page.listed && (
+                                <Badge variant="info" size="sm">
+                                  {t('Listed in TOC')}
+                                </Badge>
+                              )}
+                            </div>
+                            {page.summary && (
+                              <p className="line-clamp-2 text-[calc(11.5rem/14)] text-muted-foreground">
+                                {page.summary}
+                              </p>
+                            )}
+                          </button>
+                        );
+                      })
+                    )}
                   </aside>
 
                   <article className="min-w-0 space-y-4 rounded-lg bg-muted/25 p-5 sm:p-6">
@@ -643,7 +679,7 @@ export function MemoryWorkspace({
                             </h2>
                             {selectedPage.header.listed && (
                               <Badge variant="info" size="sm">
-                                {t('Listed')}
+                                {t('Listed in TOC')}
                               </Badge>
                             )}
                           </div>
@@ -721,7 +757,7 @@ export function MemoryWorkspace({
                     ? t('Invalid')
                     : isDigested
                       ? t('Digested')
-                      : t('Active');
+                      : t('In effect');
 
                 return (
                   <article

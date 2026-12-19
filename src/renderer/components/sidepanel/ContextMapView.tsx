@@ -166,7 +166,8 @@ export function ContextMapView({
         data-slot="context-map-treemap"
       >
         {tiles.map((tile) => {
-          const bare = tile.w < 54 || tile.h < 30;
+          const bare = tile.w < 46 || tile.h < 28;
+          const narrow = tile.w < 96;
           const low = !bare && tile.h < 46;
           const tokenColor = tile.free ? 'var(--foreground)' : `var(--cp-map-${tile.kind})`;
           const dimmed = activeKind !== null && (tile.free || tile.kind !== activeKind);
@@ -177,7 +178,9 @@ export function ContextMapView({
             : `${tile.label} · ${formatTokenCount(tile.tokens)} tokens · ${sharePct(tile.tokens, Math.max(totalUsed, 1))}`;
           const subText = tile.free
             ? `${t('Unused')} ${compactNum(freeRoom)} · ${sharePct(freeRoom, effectiveCapacity)}`
-            : `${compactNum(tile.tokens)} · ${sharePct(tile.tokens, Math.max(totalUsed, 1))}`;
+            : narrow
+              ? compactNum(tile.tokens)
+              : `${compactNum(tile.tokens)} · ${sharePct(tile.tokens, Math.max(totalUsed, 1))}`;
 
           return (
             <button
@@ -196,7 +199,7 @@ export function ContextMapView({
                 top: `calc(${pc(tile.y, MAP_H)}% + 1.5px)`,
                 width: `max(0px, calc(${pc(tile.w, mapWidth)}% - 3px))`,
                 height: `max(0px, calc(${pc(tile.h, MAP_H)}% - 3px))`,
-                padding: bare ? 0 : low ? '5px 9px' : '7px 9px',
+                padding: bare ? 0 : narrow || low ? '5px 6px' : '7px 9px',
                 opacity: dimmed ? 0.38 : 1,
                 background: tile.free
                   ? 'repeating-linear-gradient(-45deg, color-mix(in srgb, var(--foreground) 6%, transparent) 0 1px, transparent 1px 6px)'

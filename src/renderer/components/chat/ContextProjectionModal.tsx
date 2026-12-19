@@ -47,7 +47,7 @@ const SUMMARY_MARKDOWN: Components = {
 
 const ROLE_LABEL: Record<string, string> = {
   user: 'User',
-  assistant: 'Assistant',
+  assistant: 'Assistant role',
   toolResult: 'Tool',
   tool: 'Tool',
   system: 'System',
@@ -175,7 +175,7 @@ export function ContextProjectionModal({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogPopup
         showCloseButton={false}
-        className="h-[88vh] max-h-[90vh] w-[94vw] max-w-[1160px] gap-0 overflow-hidden bg-background p-0"
+        className="max-h-[88vh] min-h-[520px] w-[94vw] max-w-[1120px] gap-0 overflow-hidden rounded-[10px] bg-background p-0"
       >
         {/* Minimal top bar matching ruagent ContextPage */}
         <header className="flex h-12 shrink-0 items-center gap-2 border-line border-b px-5">
@@ -276,7 +276,7 @@ export function ContextProjectionModal({
                   </div>
                   <div>
                     <dt className="text-[calc(11.5rem/14)] text-muted-foreground">
-                      {t('Messages')}
+                      {t('Message count')}
                     </dt>
                     <dd className="mt-1 font-medium text-[20px] leading-none text-foreground/80 tabular-nums">
                       {projection.rawCount}
@@ -568,8 +568,8 @@ export function ContextProjectionModal({
                               {selectedBlock.topic}
                             </h4>
                             <p className="text-[calc(11.5rem/14)] text-muted-foreground">
-                              {memberMessages.length} {t('Messages')} ·{' '}
-                              <span className="text-foreground/80">{t('Active')}</span>
+                              {t('{{count}} messages', { count: memberMessages.length })} ·{' '}
+                              <span className="text-foreground/80">{t('In effect')}</span>
                             </p>
                           </div>
                           <div className="max-h-[380px] overflow-y-auto border-line border-t pt-2.5">
