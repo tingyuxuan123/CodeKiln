@@ -4224,6 +4224,7 @@ export const zhTranslations: Record<string, string> = {
   'Message count': '消息',
   'Go to Dreaming': '前往做梦整理',
   'No matching wiki pages.': '没有匹配的知识库页面。',
+  'Send a message to start tracking context.': '发送首条消息后即可查看上下文构成。',
 };
 
 export function normalizeLocale(input?: string): Locale {

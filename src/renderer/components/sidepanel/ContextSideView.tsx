@@ -20,7 +20,9 @@ export function ContextSideView({ conversationId }: { conversationId: string }) 
   const occupancy = conversation?.occupancy;
   const messages = conversation?.messages;
   const messageCount = messages?.length ?? 0;
+  const started = conversation?.started === true;
   const status = conversation?.status;
+  const unstarted = Boolean(conversation && !started && messageCount === 0 && !occupancy);
   const estimatedWindow = conversation?.contextWindowEstimated === true;
   const sessionStats = useMemo(() => (messages ? computeStats(messages) : undefined), [messages]);
   const [projection, setProjection] = useState<ContextProjectionView | null>(null);
@@ -30,13 +32,24 @@ export function ContextSideView({ conversationId }: { conversationId: string }) 
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
+    if (unstarted) {
+      setError(null);
+      setProjection(null);
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setError(null);
     try {
       const res = await window.electronAPI.contextEngine.projection(conversationId);
       if (!res.ok) {
-        setError(res.error);
-        setProjection(null);
+        if (res.error === 'Conversation not found' && messageCount === 0) {
+          setError(null);
+          setProjection(null);
+        } else {
+          setError(res.error);
+          setProjection(null);
+        }
       } else {
         setProjection(res.projection);
       }
@@ -45,14 +58,15 @@ export function ContextSideView({ conversationId }: { conversationId: string }) 
     } finally {
       setLoading(false);
     }
-  }, [conversationId]);
+  }, [conversationId, unstarted, messageCount]);
 
-  // Auto-refresh projection when messages arrive or a turn settles.
+  // Auto-refresh projection when a session starts, messages arrive, or a turn settles.
   useEffect(() => {
+    void started;
     void messageCount;
     void status;
     void load();
-  }, [load, messageCount, status]);
+  }, [load, started, messageCount, status]);
 
   const mapClasses = useMemo<ContextMapClass[]>(() => {
     if (occupancy?.buckets) {
@@ -131,7 +145,11 @@ export function ContextSideView({ conversationId }: { conversationId: string }) 
               />
             ) : (
               <p className="text-[calc(12rem/14)] text-muted-foreground">
-                {loading ? t('Loading…') : t('No context data yet')}
+                {loading
+                  ? t('Loading…')
+                  : unstarted
+                    ? t('Send a message to start tracking context.')
+                    : t('No context data yet')}
               </p>
             )}
             {projection && (

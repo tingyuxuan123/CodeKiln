@@ -122,4 +122,20 @@ describe('contextEngine IPC', () => {
     expect(res.projection.messages[0]).toMatchObject({ ref: 'm00001', preview: 'Hello context' });
     expect(res.projection.messages[0].rawTokens).toBeGreaterThan(0);
   });
+
+  it('returns an empty projection instead of an error for an unstarted conversation without a session file', async () => {
+    mocks.registry = {
+      conversation: (id: string) =>
+        id === 'c-new' ? { conversationId: 'c-new', sessionFile: undefined } : undefined,
+    };
+    const handler = mocks.handlers.get(IPC_CHANNELS.CONTEXT_PROJECTION)!;
+    const res = (await handler({ sender: { id: 1 } }, { conversationId: 'c-new' })) as {
+      ok: boolean;
+      projection: { rawCount: number; pieces: unknown[]; blocks: unknown[] };
+    };
+    expect(res.ok).toBe(true);
+    expect(res.projection.rawCount).toBe(0);
+    expect(res.projection.pieces).toEqual([]);
+    expect(res.projection.blocks).toEqual([]);
+  });
 });

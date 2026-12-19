@@ -89,8 +89,13 @@ export function ContextProjectionModal({
     try {
       const result = await window.electronAPI.contextEngine.projection(conversationId);
       if (!result.ok) {
-        setError(result.error);
-        setProjection(null);
+        if (result.error === 'Conversation not found') {
+          setError(null);
+          setProjection(null);
+        } else {
+          setError(result.error);
+          setProjection(null);
+        }
       } else {
         setProjection(result.projection);
       }

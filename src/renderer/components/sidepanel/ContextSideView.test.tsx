@@ -145,4 +145,31 @@ describe('ContextSideView', () => {
       root.unmount();
     });
   });
+
+  it('shows a calm empty hint without firing IPC on a brand-new unstarted conversation', async () => {
+    h.conversations = {
+      'c-fresh': {
+        started: false,
+        messages: [],
+      },
+    };
+    const projectionFn = vi.fn();
+    vi.stubGlobal('electronAPI', {
+      contextEngine: { projection: projectionFn },
+    });
+    const host = document.createElement('div');
+    const root = createRoot(host);
+    await act(async () => {
+      root.render(<ContextSideView conversationId="c-fresh" />);
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(projectionFn).not.toHaveBeenCalled();
+    expect(host.textContent).toContain('Send a message to start tracking context.');
+    expect(host.textContent).not.toContain('Conversation not found');
+    await act(async () => {
+      root.unmount();
+    });
+  });
 });

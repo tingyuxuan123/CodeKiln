@@ -1,4 +1,5 @@
 import { readFile } from 'node:fs/promises';
+import { emptyWorkingState } from '@shared/contextEngine';
 import type {
   ContextClassBytes,
   ContextMapClassKey,
@@ -115,19 +116,46 @@ function toClassBytesArray(map: Map<ContextMapClassKey, number>): ContextClassBy
   return order.map((key) => ({ key, bytes: map.get(key) ?? 0 })).filter((entry) => entry.bytes > 0);
 }
 
+function emptyProjection(conversationId: string): ContextProjectionView {
+  return {
+    conversationId,
+    rawCount: 0,
+    visibleCount: 0,
+    activeBlockCount: 0,
+    supersededBlockCount: 0,
+    rawTokens: 0,
+    projectedTokens: 0,
+    workingState: emptyWorkingState(),
+    blocks: [],
+    blockStats: [],
+    pieces: [],
+    messages: [],
+    calibration: {
+      calibrated: false,
+      sampleCount: 0,
+    },
+  };
+}
+
 export async function buildContextProjectionForConversation(
   conversationId: string
 ): Promise<ContextProjectionResult> {
   const registry = getSourceAuthorityRegistry();
   if (!registry) return { ok: false, error: 'Project registry is not ready' };
   const conversation = registry.conversation(conversationId);
-  if (!conversation?.sessionFile) {
+  if (!conversation) {
     return { ok: false, error: 'Conversation not found' };
+  }
+  if (!conversation.sessionFile) {
+    return { ok: true, projection: emptyProjection(conversationId) };
   }
   let raw: string;
   try {
     raw = await readFile(conversation.sessionFile, 'utf8');
-  } catch {
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') {
+      return { ok: true, projection: emptyProjection(conversationId) };
+    }
     return { ok: false, error: 'Session history file is unavailable' };
   }
   const parsed: unknown[] = [];
