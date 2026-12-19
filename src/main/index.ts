@@ -7,7 +7,13 @@ import { registerIpcHandlers } from './ipc';
 import { disposeDeviceRequests } from './ipc/agent';
 import { consumeTrayReenterAfterUpdate, readSettings } from './ipc/settings';
 import { createPluginInstallInbox } from './protocol/pluginInstall';
-import { agentWorkerAlive, startAgentWorker, stopAgentWorkerForQuit } from './services/agentHost';
+import {
+  agentWorkerAlive,
+  startAgentWorker,
+  startDreamRunner,
+  stopAgentWorkerForQuit,
+  stopDreamRunner,
+} from './services/agentHost';
 import { recordAgentWorkerGone } from './services/agentWorkerDiagnostics';
 import { installAppMenu } from './services/appMenu';
 import { attachAppQuitDrain } from './services/appQuitDrain';
@@ -156,6 +162,7 @@ if (!gotTheLock) {
       }
       // 手机第二屏：恢复已配对设备的中继连接
       void startRemoteHost();
+      void startDreamRunner();
       const platform = process.platform;
       if (
         app.isPackaged &&
@@ -186,6 +193,7 @@ if (!gotTheLock) {
   // Electron 退出即断开中继，手机侧收到 host-offline
   app.on('before-quit', () => {
     stopTrayToggleShortcut();
+    stopDreamRunner();
     disposeDeviceRequests();
     void deviceHost.stop();
     stopRemoteHost();

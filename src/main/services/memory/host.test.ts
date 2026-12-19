@@ -166,3 +166,104 @@ it('Main binds the live generation, authoritative project and quote to a registe
     rmSync(root, { force: true, recursive: true, maxRetries: 5 });
   }
 });
+
+it('binds dream sessions read-only to the source project, rejects memory-write, and routes publish-wiki', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'memory-host-dream-'));
+  try {
+    const sessionRoot = join(root, 'agent', 'sessions');
+    mkdirSync(sessionRoot, { recursive: true });
+    const code = join(root, 'repo');
+    mkdirSync(code);
+    const projectId = randomUUID();
+    const dreamSessionId = `dream-test-${randomUUID()}`;
+    const registryFile = join(root, 'registry.json');
+    writeFileSync(
+      registryFile,
+      JSON.stringify({
+        migrationVersion: 1,
+        projects: [{ projectId, kind: 'local', canonicalPath: code, version: 1, state: 'active' }],
+        conversations: [],
+      })
+    );
+    const registry = new SourceAuthorityRegistry({ registryFile, safeSessionRoot: sessionRoot });
+    const host = new api.MemoryHost(root, registry, () => false);
+    const { projectKey } = host.project(projectId);
+    const dreamIdentity = { sessionId: dreamSessionId, generation: randomUUID() };
+    const reqId = randomUUID();
+
+    // Seed a note in the source project.
+    const created = await host.memory.write(
+      {
+        scope: 'project',
+        project_id: projectKey,
+        op: 'create',
+        entry: { kind: 'note', title: 'Dream seed', body: 'Important rationale' },
+        created_session: randomUUID(),
+      },
+      async () => ({ isRealUserInput: false, text: '' })
+    );
+
+    let publishedArgs: unknown;
+    const fakeDream = {
+      getTargetForSession: (sid: string) =>
+        sid === dreamSessionId
+          ? { userData: root, projectId, projectKey, runId: 'run-1', runDir: root, sessionId: sid }
+          : undefined,
+      publishForSession: async (_sid: string, args: unknown) => {
+        publishedArgs = args;
+        return { state: 'published', version: 1, content_version: 'a'.repeat(64) };
+      },
+    };
+    host.setDreamRunner(
+      fakeDream as never,
+      (id) => id.sessionId === dreamSessionId && id.generation === dreamIdentity.generation
+    );
+
+    // memory-write is denied for dream sessions.
+    const writeRes = await host.handle({
+      type: 'memory-write',
+      identity: dreamIdentity,
+      requestId: reqId,
+      request: {
+        scope: 'project',
+        op: 'create',
+        entry: { kind: 'note', title: 'Bad', body: 'Nope' },
+      },
+    });
+    expect(writeRes.result).toMatchObject({ ok: false, code: 'ScopeDenied' });
+
+    // Read-only source query works for the source project.
+    const queryRes = await host.handle({
+      type: 'context-remote-query',
+      identity: dreamIdentity,
+      requestId: reqId,
+      tool: 'resolve-source',
+      args: { ref: created.ref },
+    });
+    expect(queryRes.result, JSON.stringify(queryRes.result)).toMatchObject({
+      ok: true,
+      value: { text: expect.stringContaining('Important rationale') },
+    });
+
+    // publish-wiki routes through the dream runner.
+    const pubRes = await host.handle({
+      type: 'publish-wiki',
+      identity: dreamIdentity,
+      requestId: reqId,
+      consumed: [created.id],
+      manifest_revision: 0,
+      summary: 'Published v1',
+    });
+    expect(pubRes.result).toMatchObject({
+      ok: true,
+      value: { state: 'published', version: 1 },
+    });
+    expect(publishedArgs).toEqual({
+      consumed: [created.id],
+      manifest_revision: 0,
+      summary: 'Published v1',
+    });
+  } finally {
+    rmSync(root, { force: true, recursive: true, maxRetries: 5 });
+  }
+});

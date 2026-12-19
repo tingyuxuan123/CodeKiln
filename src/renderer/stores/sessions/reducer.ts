@@ -444,7 +444,8 @@ export function applyAgentEvent(
   if (
     event.type === 'memory-write' ||
     event.type === 'memory-resident' ||
-    event.type === 'context-remote-query'
+    event.type === 'context-remote-query' ||
+    event.type === 'publish-wiki'
   )
     return state;
   const identity = eventIdentity(event);

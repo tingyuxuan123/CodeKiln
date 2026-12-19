@@ -1304,6 +1304,12 @@ export type AgentCommand =
       protectedActions?: boolean;
       /** 期望的 Plan 模式；与会话 jsonl 折叠结果不同时由 worker 追加切换条目 */
       planMode?: boolean;
+      /** 做梦后台会话：硬锁 writeScope 到 candidate/*.md，禁用 bash/memory_write/subagent，改用 publish_wiki。 */
+      dream?: {
+        runId: string;
+        projectKey: string;
+        writeScope: string[];
+      };
     }
   | {
       type: 'spawn-child';
@@ -3826,6 +3832,7 @@ export function parseAgentCommand(value: unknown): AgentCommand | null {
           'refusalRetryPrompt',
           'protectedActions',
           'planMode',
+          'dream',
         ]) ||
         !parseSessionIdentity(value.identity) ||
         typeof value.cwd !== 'string' ||
@@ -3891,7 +3898,16 @@ export function parseAgentCommand(value: unknown): AgentCommand | null {
         (value.systemPromptAppend !== undefined && !isNonEmptyString(value.systemPromptAppend)) ||
         (value.systemPromptBoost !== undefined && !isNonEmptyString(value.systemPromptBoost)) ||
         (value.refusalRetryPrompt !== undefined && !isNonEmptyString(value.refusalRetryPrompt)) ||
-        (value.protectedActions !== undefined && typeof value.protectedActions !== 'boolean')
+        (value.protectedActions !== undefined && typeof value.protectedActions !== 'boolean') ||
+        (value.dream !== undefined &&
+          (!isRecord(value.dream) ||
+            !hasOnlyKeys(value.dream, ['runId', 'projectKey', 'writeScope']) ||
+            !isNonEmptyString(value.dream.runId) ||
+            typeof value.dream.projectKey !== 'string' ||
+            !/^[0-9a-f]{64}$/.test(value.dream.projectKey) ||
+            !Array.isArray(value.dream.writeScope) ||
+            value.dream.writeScope.length === 0 ||
+            !value.dream.writeScope.every((glob) => isNonEmptyString(glob))))
       ) {
         return null;
       }
@@ -4490,7 +4506,8 @@ export function parseAgentWorkerEvent(value: unknown): AgentWorkerEvent | null {
   if (
     value.type === 'context-remote-query' ||
     value.type === 'memory-resident' ||
-    value.type === 'memory-write'
+    value.type === 'memory-write' ||
+    value.type === 'publish-wiki'
   )
     return parseMemoryRequest(value);
   if (value.type === 'plugin-mcp-result') {

@@ -350,19 +350,30 @@ export class WikiStore {
       }
     });
   }
-  async publishWikiDream(input: WikiCommit, verify: () => Promise<void>) {
-    let meta = await this.readWikiMeta(input.scope, input.projectKey);
+  /** Walk the CURRENT -> base version chain and return metadata if `runId` committed. */
+  async wikiRunCommitted(
+    scope: Scope,
+    projectKey: string | undefined,
+    runId: string
+  ): Promise<PublishToml | undefined> {
+    let meta = await this.readWikiMeta(scope, projectKey);
+    const seen = new Set<number>();
     while (meta) {
-      if (meta.run_id === input.runId)
-        return {
-          state: 'already_committed' as const,
-          version: meta.version,
-          content_version: meta.content_version,
-        };
-      meta = meta.base
-        ? await this.readWikiMeta(input.scope, input.projectKey, meta.base)
-        : undefined;
+      if (seen.has(meta.version)) broken();
+      seen.add(meta.version);
+      if (meta.run_id === runId) return meta;
+      meta = meta.base ? await this.readWikiMeta(scope, projectKey, meta.base) : undefined;
     }
+    return undefined;
+  }
+  async publishWikiDream(input: WikiCommit, verify: () => Promise<void>) {
+    const existing = await this.wikiRunCommitted(input.scope, input.projectKey, input.runId);
+    if (existing)
+      return {
+        state: 'already_committed' as const,
+        version: existing.version,
+        content_version: existing.content_version,
+      };
     const saved = await this.commitWikiVersion(input, verify);
     return {
       state: 'published' as const,

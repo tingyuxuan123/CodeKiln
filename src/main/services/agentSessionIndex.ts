@@ -447,6 +447,7 @@ export class AgentSessionIndex {
       event.type === 'memory-write' ||
       event.type === 'memory-resident' ||
       event.type === 'context-remote-query' ||
+      event.type === 'publish-wiki' ||
       event.type === 'session-reloaded' ||
       event.type === 'oauth-pool-select' ||
       event.type === 'workspace-lock-result' ||

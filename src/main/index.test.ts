@@ -74,6 +74,8 @@ vi.mock('./services/remoteHost', () => ({
 }));
 vi.mock('./services/agentHost', () => ({
   startAgentWorker: mocks.startAgentWorker,
+  startDreamRunner: vi.fn(async () => undefined),
+  stopDreamRunner: vi.fn(),
   agentWorkerAlive: () => false,
   stopAgentWorkerForQuit: vi.fn(async () => undefined),
 }));

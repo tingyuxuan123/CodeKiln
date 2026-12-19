@@ -48,6 +48,8 @@ export interface MemoryQueryBridgeOptions {
   projectKey: string;
   conversationId: string;
   projectId: string;
+  /** True only for Main-owned read-only dream sessions querying their source project. */
+  readOnlyProjectSession?: boolean;
 }
 
 const MAX_SESSION_BYTES = 64 * 1024 * 1024;
@@ -414,13 +416,15 @@ export class MemoryQueryBridge {
     if (!project || project.state === 'removed') {
       fail('ScopeDenied', 'project authority is unavailable');
     }
-    const conversation = options.registry.conversation(options.conversationId);
-    if (
-      !conversation ||
-      conversation.projectId !== options.projectId ||
-      conversation.superAssistant
-    ) {
-      fail('ScopeDenied', 'conversation is not bound to this project');
+    if (!options.readOnlyProjectSession) {
+      const conversation = options.registry.conversation(options.conversationId);
+      if (
+        !conversation ||
+        conversation.projectId !== options.projectId ||
+        conversation.superAssistant
+      ) {
+        fail('ScopeDenied', 'conversation is not bound to this project');
+      }
     }
     this.registry = options.registry;
     this.memory = options.memory;

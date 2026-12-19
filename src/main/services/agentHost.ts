@@ -124,6 +124,7 @@ import { BuiltinToolScopes, sessionDisabledTools } from './builtinToolScopes';
 import type { ResolvedPlugins } from './claudePlugins';
 import { isComputerPlatformSupported } from './computer/support';
 import { bundledDesignSkillPaths, getDesignPaths } from './design/appPaths';
+import type { DreamRunner, DreamSessionRequest, DreamSessionResult } from './dreaming/runner';
 import { PluginAgentRuns } from './extensionPlugins/agentRuns';
 import { PluginInjectionRequests } from './extensionPlugins/injectionRequests';
 import { independentImageProvider } from './imageGeneration/providerHost';
@@ -186,23 +187,265 @@ export type AgentTypeResolution =
 /** 管理 agent worker（utilityProcess）的生命周期与命令下发。故障域 A：一个 worker 装全部会话。 */
 let worker: UtilityProcess | null = null;
 let memoryHost: MemoryHost | undefined;
+let dreamRunner: DreamRunner | undefined;
+let memoryChangedListener: ((projectKey: string) => void) | undefined;
+let dreamChangedListener: ((projectKey: string, projectId?: string) => void) | undefined;
+
+interface ActiveDreamSession {
+  identity: SessionIdentity;
+  openingPrompt: string;
+  prompted: boolean;
+  settled: boolean;
+  timer?: ReturnType<typeof setTimeout>;
+  finish: (result: DreamSessionResult) => void;
+}
+const dreamSessions = new Map<string, ActiveDreamSession>();
+const dreamSessionFiles = new Map<string, string>();
+const DREAM_SESSION_TIMEOUT_MS = 30 * 60 * 1000;
+const DREAM_DISABLED_TOOLS = [
+  'subagent',
+  'todo',
+  'plan',
+  'ask_user',
+  'browser',
+  'design',
+  'web',
+  'code_search',
+  'image_generation',
+  'background_tasks',
+  'isolated_sandbox',
+  'computer',
+  'mobile_devices',
+] as const;
+
+export function setMemoryChangedListener(listener: ((projectKey: string) => void) | undefined) {
+  memoryChangedListener = listener;
+  memoryHost?.setChanged(listener);
+}
+
+export function setDreamChangedListener(
+  listener: ((projectKey: string, projectId?: string) => void) | undefined
+) {
+  dreamChangedListener = listener;
+}
+
+function isDreamSessionLive(identity: SessionIdentity): boolean {
+  const active = dreamSessions.get(identity.sessionId);
+  return (
+    !!active &&
+    !active.settled &&
+    active.identity.sessionId === identity.sessionId &&
+    active.identity.generation === identity.generation
+  );
+}
+
+function finishDreamSession(sessionId: string, error?: string): void {
+  const active = dreamSessions.get(sessionId);
+  if (!active || active.settled) return;
+  active.settled = true;
+  if (active.timer) clearTimeout(active.timer);
+  dreamSessions.delete(sessionId);
+  active.finish({ sessionId, ...(error ? { error } : {}) });
+}
+
+function failAllDreamSessions(error: string): void {
+  for (const sessionId of [...dreamSessions.keys()]) {
+    finishDreamSession(sessionId, error);
+  }
+}
+
+function settleDreamEvent(event: AgentWorkerEvent): boolean {
+  if (!('identity' in event) || !event.identity) return false;
+  const active = dreamSessions.get(event.identity.sessionId);
+  if (!active) return false;
+  if (
+    active.identity.sessionId !== event.identity.sessionId ||
+    active.identity.generation !== event.identity.generation
+  ) {
+    return true;
+  }
+  if (event.type === 'parent-ready' && !active.prompted) {
+    active.prompted = true;
+    if (event.sessionFile) dreamSessionFiles.set(event.identity.sessionId, event.sessionFile);
+    sendAgentCommand({
+      type: 'prompt',
+      identity: active.identity,
+      text: active.openingPrompt,
+    });
+    return true;
+  }
+  if (event.type === 'parent-rejected') {
+    finishDreamSession(event.identity.sessionId, event.reason);
+    return true;
+  }
+  if (event.type === 'turn-failed') {
+    const err =
+      'error' in event && typeof event.error === 'string' ? event.error : 'dream turn failed';
+    finishDreamSession(event.identity.sessionId, err);
+    return true;
+  }
+  if (event.type === 'turn-completed') {
+    finishDreamSession(event.identity.sessionId);
+    return true;
+  }
+  return true;
+}
+
+async function resolveDreamModel(
+  authenticatedAccountKeys: ReadonlySet<string>
+): Promise<SpawnModelConfig | undefined> {
+  const state = readSettingsState();
+  const candidates: Array<DefaultModelRef | null> = [
+    asModelRef(state?.dreamModel),
+    asModelRef(state?.smartCompactModel),
+    asModelRef(state?.defaultModel),
+  ];
+  for (const ref of candidates) {
+    if (!ref) continue;
+    const resolved = resolveModelSelection(ref.providerId, ref.modelId, authenticatedAccountKeys, {
+      allowVirtual: false,
+    });
+    if (resolved.ok) return resolved.selection.config;
+  }
+  const providers = Array.isArray(state?.providers) ? state.providers : [];
+  for (const entry of providers) {
+    if (!entry || typeof entry !== 'object') continue;
+    const record = entry as { id?: unknown; models?: unknown };
+    if (typeof record.id !== 'string' || !Array.isArray(record.models)) continue;
+    for (const model of record.models) {
+      if (!model || typeof model !== 'object') continue;
+      const modelId = (model as { id?: unknown }).id;
+      if (typeof modelId !== 'string') continue;
+      const resolved = resolveModelSelection(record.id, modelId, authenticatedAccountKeys, {
+        allowVirtual: false,
+      });
+      if (resolved.ok) return resolved.selection.config;
+    }
+  }
+  return undefined;
+}
+
+async function executeDreamSession(request: DreamSessionRequest): Promise<DreamSessionResult> {
+  const accountKeys = await readStoredOauthCredentialKeys().catch(() => new Set<string>());
+  const model = await resolveDreamModel(accountKeys);
+  if (!model) {
+    return {
+      sessionId: request.sessionId ?? '',
+      error: 'No usable model configured for dreaming',
+    };
+  }
+  if (!worker && workerExited) startAgentWorker();
+  const sessionId = request.sessionId?.startsWith('dream-')
+    ? request.sessionId
+    : `dream-${request.projectKey.slice(0, 12)}-${randomUUID()}`;
+  const identity: SessionIdentity = { sessionId, generation: randomUUID() };
+  const knownFile = dreamSessionFiles.get(sessionId);
+  const resumeFile = knownFile && existsSync(knownFile) ? knownFile : undefined;
+
+  // Bind BEFORE spawn-parent so the very first memory/publish RPC resolves the source project.
+  request.bindSession(sessionId);
+
+  const result = await new Promise<DreamSessionResult>((resolve) => {
+    const timer = setTimeout(() => {
+      finishDreamSession(sessionId, 'dream session timed out');
+    }, DREAM_SESSION_TIMEOUT_MS);
+    dreamSessions.set(sessionId, {
+      identity,
+      openingPrompt: request.openingPrompt,
+      prompted: false,
+      settled: false,
+      timer,
+      finish: resolve,
+    });
+    const sent = sendAgentCommand({
+      type: 'spawn-parent',
+      identity,
+      cwd: request.dreamingRoot,
+      model,
+      ...(resumeFile ? { resumeFile } : {}),
+      loadLocalSkills: false,
+      compactStrategy: 'autonomous-range',
+      approvalMode: 'auto-edits',
+      disabledTools: [...DREAM_DISABLED_TOOLS],
+      dream: {
+        runId: request.runId,
+        projectKey: request.projectKey,
+        writeScope: request.writeScope,
+      },
+    });
+    if (!sent.ok) {
+      finishDreamSession(sessionId, sent.error ?? 'failed to spawn dream session');
+    }
+  }).finally(() => {
+    sendAgentCommand({ type: 'release-parent', identity });
+  });
+
+  return result;
+}
+
 export async function getMemoryHost() {
   const [{ getSourceAuthorityRegistry }, { agentSessionIndex }, { MemoryHost }] = await Promise.all(
     [import('../ipc/agent'), import('../ipc/capabilities'), import('./memory/host')]
   );
   const registry = getSourceAuthorityRegistry();
   if (!registry) throw new Error('Project registry is not ready');
-  if (!memoryHost || memoryHost.registry !== registry)
-    memoryHost = new MemoryHost(app.getPath('userData'), registry, (identity) => {
-      const current = agentSessionIndex.currentIdentity(identity.sessionId);
-      return (
-        !!current &&
-        !('parent' in current) &&
-        agentSessionIndex.isReady(identity) &&
-        !agentSessionIndex.isDetached(identity)
-      );
-    });
+  if (!memoryHost || memoryHost.registry !== registry) {
+    memoryHost = new MemoryHost(
+      app.getPath('userData'),
+      registry,
+      (identity) => {
+        const current = agentSessionIndex.currentIdentity(identity.sessionId);
+        return (
+          !!current &&
+          !('parent' in current) &&
+          agentSessionIndex.isReady(identity) &&
+          !agentSessionIndex.isDetached(identity)
+        );
+      },
+      memoryChangedListener
+    );
+    if (dreamRunner) memoryHost.setDreamRunner(dreamRunner, isDreamSessionLive);
+  }
   return memoryHost;
+}
+
+export async function getDreamRunner(): Promise<DreamRunner> {
+  const [host, { DreamRunner }] = await Promise.all([getMemoryHost(), import('./dreaming/runner')]);
+  if (!dreamRunner) {
+    dreamRunner = new DreamRunner({
+      userData: app.getPath('userData'),
+      memory: host.memory,
+      registry: host.registry,
+      executeSession: executeDreamSession,
+      resolveSource: async (projectId, projectKey, ref) => {
+        const { query } = host.bindProjectReadOnly(
+          projectId,
+          `dream-resolve-${projectKey.slice(0, 8)}`
+        );
+        return query.resolveSource(ref);
+      },
+      onChanged: (projectKey, projectId) => {
+        dreamChangedListener?.(projectKey, projectId);
+        memoryChangedListener?.(projectKey);
+      },
+    });
+    host.setDreamRunner(dreamRunner, isDreamSessionLive);
+  }
+  return dreamRunner;
+}
+
+export async function startDreamRunner(): Promise<void> {
+  try {
+    const runner = await getDreamRunner();
+    runner.start();
+  } catch (error) {
+    console.warn('[dream] failed to start runner:', error);
+  }
+}
+
+export function stopDreamRunner(): void {
+  dreamRunner?.stop();
+  failAllDreamSessions('dream runner stopped');
 }
 
 async function parentStillCurrent(parent: SessionIdentity): Promise<boolean> {
@@ -531,7 +774,8 @@ export function startAgentWorker(): void {
       if (
         event.type === 'memory-write' ||
         event.type === 'memory-resident' ||
-        event.type === 'context-remote-query'
+        event.type === 'context-remote-query' ||
+        event.type === 'publish-wiki'
       ) {
         void getMemoryHost()
           .then((host) => {
@@ -583,6 +827,7 @@ export function startAgentWorker(): void {
       // snapshot 分支会顺手改 started / 清 asks，手动刷新不能有这些副作用）
       if (pendingReloads.settle(event) || workspaceLocks.settle(event)) return;
       if (pluginAgents.settle(event)) return;
+      if (settleDreamEvent(event)) return;
       if (pluginInjections?.settle(event)) return;
       if (settleCompletion(event) || settleChoice(event)) return;
       onEvent?.(event);
@@ -606,6 +851,7 @@ export function startAgentWorker(): void {
     releaseWaiters.clear();
     workspaceLocks.failAll('agent worker exited');
     pluginAgents.failAll('agent worker exited');
+    failAllDreamSessions('agent worker exited');
     pluginInjections?.failAll('agent worker exited');
     for (const [id, p] of pendingCompletions) {
       pendingCompletions.delete(id);
@@ -627,6 +873,7 @@ export function stopAgentWorker(): void {
   parentPluginScopes.clear();
   workspaceLocks.failAll('agent worker stopped');
   pluginAgents.failAll('agent worker stopped');
+  failAllDreamSessions('agent worker stopped');
   pluginInjections?.failAll('agent worker stopped');
   if (worker) {
     requestedWorkerStops.add(worker);

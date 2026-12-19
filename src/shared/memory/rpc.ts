@@ -5,7 +5,8 @@ import { parseMemoryWriteRequest } from './validate';
 export type MemoryAction =
   | { type: 'memory-write'; request: MemoryWriteRequest }
   | { type: 'memory-resident' }
-  | { type: 'context-remote-query'; tool: string; args: Record<string, unknown> };
+  | { type: 'context-remote-query'; tool: string; args: Record<string, unknown> }
+  | { type: 'publish-wiki'; consumed: string[]; manifest_revision: number; summary: string };
 export type MemoryRequest = MemoryAction & { identity: SessionIdentity; requestId: string };
 export type MemoryResult = {
   type: 'memory-rpc-result';
@@ -62,6 +63,27 @@ export function parseMemoryRequest(v: unknown): MemoryRequest | null {
     !('sessionFile' in v.args)
   )
     return { ...id, type: v.type, tool: v.tool, args: v.args };
+  if (
+    v.type === 'publish-wiki' &&
+    only(v, [...baseKeys, 'consumed', 'manifest_revision', 'summary']) &&
+    Array.isArray(v.consumed) &&
+    v.consumed.length <= 4096 &&
+    v.consumed.every((item) => typeof item === 'string' && /^n\d{4,}$/.test(item)) &&
+    typeof v.manifest_revision === 'number' &&
+    Number.isSafeInteger(v.manifest_revision) &&
+    v.manifest_revision >= 0 &&
+    typeof v.summary === 'string' &&
+    v.summary.trim().length > 0 &&
+    v.summary.length <= 1024
+  ) {
+    return {
+      ...id,
+      type: v.type,
+      consumed: [...v.consumed],
+      manifest_revision: v.manifest_revision,
+      summary: v.summary,
+    };
+  }
   return null;
 }
 export function parseMemoryResult(v: unknown): MemoryResult | null {

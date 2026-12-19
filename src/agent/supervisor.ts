@@ -160,6 +160,7 @@ import { CodemodeHost, isDeferredMcp } from './codemode';
 import { WindsurfCompletion } from './codeSearch/completion';
 import { runCodeSearch } from './codeSearch/searchLoop';
 import { CodeSearchHost } from './codeSearchHost';
+import { DREAM_PROMPT } from './contextEngine/dreamPrompt';
 import { contextEngineInlineExtension } from './contextEngine/extension';
 import { residentSnapshot } from './contextEngine/memoryPrefix';
 import {
@@ -323,6 +324,7 @@ import {
   rewindIncludesMemoryWrite,
 } from './tools/memoryWrite';
 import { createPluginTools, PluginToolInvoker } from './tools/pluginTools';
+import { createPublishWikiTool } from './tools/publishWiki';
 import { createWebTools } from './tools/web';
 import { createVirtualChooser, resolveClassifierModel } from './virtualClassifier';
 import { registerVirtualModel } from './virtualModels';
@@ -1913,7 +1915,8 @@ export class SessionSupervisor {
           command.pluginEvents,
           command.systemPromptAppend,
           command.collaboration,
-          command.disabledSkillKeys
+          command.disabledSkillKeys,
+          command.dream
         );
         return;
       case 'spawn-child':
@@ -2612,8 +2615,13 @@ export class SessionSupervisor {
     pluginEventPlan?: PluginEventPlan,
     systemPromptAppend?: string,
     collaboration: CollaborationPolicy = DEFAULT_COLLABORATION,
-    disabledSkillKeys: readonly string[] = []
+    disabledSkillKeys: readonly string[] = [],
+    dream?: { runId: string; projectKey: string; writeScope: string[] }
   ): Promise<void> {
+    const effectiveCompactStrategy: CompactStrategy = dream ? 'autonomous-range' : compactStrategy;
+    const effectiveSystemPromptAppend = dream
+      ? [systemPromptAppend, DREAM_PROMPT].filter(Boolean).join('\n\n')
+      : systemPromptAppend;
     const sessionId = identity.sessionId;
     const sessionEditMode = resolveEditMode(requestedEditMode, hashlineEditEnabled);
     const toolEnabled = (id: string) => !disabledTools.includes(id);
@@ -2688,7 +2696,7 @@ export class SessionSupervisor {
       ? SessionManager.open(resumeFile, this.options.sessionDir, cwd)
       : SessionManager.create(cwd, this.options.sessionDir);
     const contextEngine =
-      compactStrategy === 'autonomous-range'
+      effectiveCompactStrategy === 'autonomous-range'
         ? contextEngineInlineExtension({
             cwd,
             manager,
@@ -2782,11 +2790,11 @@ export class SessionSupervisor {
       exploreFold,
       codemode: codemodeHost.extension,
       persona: systemPrompt,
-      ...(systemPromptAppend ? { systemPromptAppend } : {}),
-      progressPreamble: true,
-      ...(compactStrategy !== 'standard'
+      ...(effectiveSystemPromptAppend ? { systemPromptAppend: effectiveSystemPromptAppend } : {}),
+      progressPreamble: !dream,
+      ...(effectiveCompactStrategy !== 'standard'
         ? {
-            compactStrategy,
+            compactStrategy: effectiveCompactStrategy,
             compactRoute: this.compactRoute,
             smartCompactSummaryModel,
             smartCompactMode,
@@ -2947,7 +2955,8 @@ export class SessionSupervisor {
       toolGate: ApprovalGate,
       cp?: CheckpointManager,
       writeScope?: readonly string[],
-      foregroundSessionId = sessionId
+      foregroundSessionId = sessionId,
+      allowBash = true
     ): Def[] => {
       const guarded = (definition: Def): Def => (cp ? withCheckpoint(definition, cp) : definition);
       // scope 与完整只读预检都在审批之外；checkpoint 仅在批准后触发。
@@ -2988,34 +2997,38 @@ export class SessionSupervisor {
           : [scoped('file-edit', stockEdit), scoped('file-write', stockWrite)];
       return [
         ...readOnlyTools(toolGate),
-        withApproval(
-          toolGate,
-          'command',
-          guarded(
-            withBackground(
-              withRtkOptimization(
-                createSessionCommandTool({
-                  cwd,
-                  remote: Boolean(remoteOps),
-                  preference: windowsLocalShell,
-                  operations: remoteOps?.bash,
-                }) as unknown as Def,
-                {
-                  binaryPath: process.env.ENSO_RTK_PATH,
-                  dataDir: path.join(this.options.agentDir, 'rtk'),
-                  cwd,
-                  remote: Boolean(remoteOps),
-                  enabled: rtkEnabled,
-                }
+        ...(allowBash
+          ? [
+              withApproval(
+                toolGate,
+                'command',
+                guarded(
+                  withBackground(
+                    withRtkOptimization(
+                      createSessionCommandTool({
+                        cwd,
+                        remote: Boolean(remoteOps),
+                        preference: windowsLocalShell,
+                        operations: remoteOps?.bash,
+                      }) as unknown as Def,
+                      {
+                        binaryPath: process.env.ENSO_RTK_PATH,
+                        dataDir: path.join(this.options.agentDir, 'rtk'),
+                        cwd,
+                        remote: Boolean(remoteOps),
+                        enabled: rtkEnabled,
+                      }
+                    ),
+                    this.bgTasks,
+                    sessionId,
+                    cwd,
+                    backgroundTransform,
+                    foregroundSessionId
+                  )
+                )
               ),
-              this.bgTasks,
-              sessionId,
-              cwd,
-              backgroundTransform,
-              foregroundSessionId
-            )
-          )
-        ),
+            ]
+          : []),
         ...mutations,
       ];
     };
@@ -3032,7 +3045,7 @@ export class SessionSupervisor {
       };
     const buildCoreTools = (): Def[] => [
       ...(toolEnabled(WORKSPACE_WRITE_TOOL_ID)
-        ? buildBaseTools(gate, checkpoints)
+        ? buildBaseTools(gate, checkpoints, dream?.writeScope, sessionId, !dream)
         : readOnlyTools(gate)),
       ...wrapMcpTools(gate),
     ];
@@ -3777,18 +3790,34 @@ export class SessionSupervisor {
       ...(contextEngine
         ? [
             ...contextEngine.tools,
-            createMemoryWriteTool(identity.sessionId, async (request, signal) => {
-              const receipt = await this.memoryClient.call(
-                identity,
-                { type: 'memory-write', request },
-                signal
-              );
-              if (!managedRef || this.sessions.get(identity.sessionId) !== managedRef)
-                throw new Error('Session released');
-              managedRef.memoryWritten = true;
-              manager.appendCustomEntry('enso.memory-written', { version: 1, memoryWritten: true });
-              return receipt;
-            }),
+            dream
+              ? createPublishWikiTool(
+                  (args, signal) =>
+                    this.memoryClient.call(identity, { type: 'publish-wiki', ...args }, signal),
+                  () => {
+                    if (!managedRef || this.sessions.get(identity.sessionId) !== managedRef) return;
+                    managedRef.memoryWritten = true;
+                    manager.appendCustomEntry('enso.memory-written', {
+                      version: 1,
+                      memoryWritten: true,
+                    });
+                  }
+                )
+              : createMemoryWriteTool(identity.sessionId, async (request, signal) => {
+                  const receipt = await this.memoryClient.call(
+                    identity,
+                    { type: 'memory-write', request },
+                    signal
+                  );
+                  if (!managedRef || this.sessions.get(identity.sessionId) !== managedRef)
+                    throw new Error('Session released');
+                  managedRef.memoryWritten = true;
+                  manager.appendCustomEntry('enso.memory-written', {
+                    version: 1,
+                    memoryWritten: true,
+                  });
+                  return receipt;
+                }),
           ]
         : builtin('todo', [createTodoTool((todos) => todoReminder.update(todos))])),
       ...(computer
@@ -3803,7 +3832,7 @@ export class SessionSupervisor {
           )
         : []),
       ...builtin('ask_user', [createAskTool(askManager)]),
-      ...builtin('subagent', [unifiedSubagentTool]),
+      ...(dream ? [] : builtin('subagent', [unifiedSubagentTool])),
       ...(exploreFold ? createExploreFoldTools(exploreFold) : []),
       ...builtin('background_tasks', createTaskTools(this.bgTasks, sessionId)),
       ...(toolEnabled('goal')
