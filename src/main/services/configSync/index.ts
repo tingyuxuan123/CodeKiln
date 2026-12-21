@@ -57,6 +57,7 @@ type ConfigSyncFieldPolicy = { mode: 'portable' } | { mode: 'excluded'; reason: 
 /** Every persisted settings field must be deliberately classified before it can drift into sync. */
 export const CONFIG_SYNC_FIELD_POLICY = {
   theme: { mode: 'portable' },
+  builtinTheme: { mode: 'portable' },
   pluginTheme: { mode: 'excluded', reason: 'references a device-local installed plugin theme' },
   pluginAutoUpdate: { mode: 'excluded', reason: 'device-local installed plugin update policy' },
   workspaceLayout: { mode: 'portable' },

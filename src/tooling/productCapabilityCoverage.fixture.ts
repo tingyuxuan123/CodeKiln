@@ -23,6 +23,7 @@ type SettingsDataKey = Exclude<keyof SettingsState, SettingsActionKey>;
 /** SettingsState 新增持久字段时，此 Record 会在编译期要求说明对应产品面。 */
 export const SETTINGS_DATA_COVERAGE = {
   theme: surfaces('appearance.theme'),
+  builtinTheme: surfaces('appearance.theme'),
   pluginTheme: excluded('用户选择的本机插件主题，插件代码与样式授权不能由 Agent 修改。'),
   pluginAutoUpdate: excluded('本机已安装插件自动更新策略，保留用户决定。'),
   workspaceLayout: excluded('User-selected desktop workspace layout.'),
@@ -175,6 +176,7 @@ export const SETTINGS_DATA_COVERAGE = {
 /** SettingsState 新增 action 时，此 Record 会在编译期要求登记或明确排除。 */
 export const SETTINGS_ACTION_COVERAGE = {
   setTheme: surfaces('appearance.theme'),
+  setBuiltinTheme: surfaces('appearance.theme'),
   setWorkspaceLayout: excluded('User-selected desktop workspace layout.'),
   setPluginTheme: excluded('用户选择的本机插件主题。'),
   setPluginAutoUpdate: excluded('本机插件更新策略由用户设置。'),

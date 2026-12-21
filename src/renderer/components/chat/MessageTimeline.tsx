@@ -1250,6 +1250,7 @@ function MessageTimelineBody({
           {!atBottom && items.length > 0 && (
             <button
               type="button"
+              data-slot="scroll-to-bottom"
               onClick={scrollToBottom}
               className="absolute bottom-4 left-1/2 z-10 inline-flex h-7 -translate-x-1/2 items-center gap-1.5 rounded-full border border-border/80 bg-card/90 px-3 text-[calc(11rem/14)] font-medium text-muted-foreground shadow-float backdrop-blur-md transition-[background-color,border-color,color,transform] duration-150 hover:border-border hover:bg-card hover:text-foreground active:scale-[0.97]"
             >

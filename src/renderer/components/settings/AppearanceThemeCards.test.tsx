@@ -3,7 +3,7 @@ import { parseHTML } from 'linkedom';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ThemeEntry } from './appearanceThemes';
+import { AURORA_FROST_DARK_PREVIEW, type ThemeEntry } from './appearanceThemes';
 
 vi.mock('@/i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }));
 
@@ -100,5 +100,31 @@ describe('AppearanceThemeCards', () => {
     expect((card('plugin-unavailable') as HTMLButtonElement).disabled).toBe(true);
     act(() => card('plugin-unavailable').click());
     expect(onSelect).not.toHaveBeenCalled();
+  });
+
+  it('renders custom built-in labelKey and optional glow preview', () => {
+    const onSelect = vi.fn();
+    act(() =>
+      root.render(
+        <AppearanceThemeCards
+          entries={[
+            {
+              kind: 'builtin',
+              id: 'builtin:aurora-frost',
+              preset: 'aurora-frost',
+              labelKey: 'Aurora Frost',
+              preview: AURORA_FROST_DARK_PREVIEW,
+            },
+          ]}
+          selectedId="builtin:aurora-frost"
+          onSelect={onSelect}
+        />
+      )
+    );
+    const auroraCard = card('builtin');
+    expect(auroraCard.textContent).toContain('Aurora Frost');
+    expect(auroraCard.textContent).toContain('Built-in');
+    expect(auroraCard.getAttribute('aria-pressed')).toBe('true');
+    expect(auroraCard.innerHTML).toContain('radial-gradient');
   });
 });

@@ -86,6 +86,7 @@ import { electronStorage, getWriteGeneration, openPersistWriteGate } from './sto
 import type {
   BackgroundSizeMode,
   BackgroundSourceType,
+  BuiltinTheme,
   DefaultModelRevalidation,
   FontWeight,
   SettingsState,
@@ -111,19 +112,20 @@ function applyChatTypography(value: unknown): void {
   }
 }
 
-function applyAppTheme(theme: Theme): void {
+function applyAppTheme(theme: Theme, builtinTheme: BuiltinTheme = 'kiln'): void {
   const root = document.documentElement;
   const scheme = resolveColorScheme(
     theme,
     window.matchMedia('(prefers-color-scheme: dark)').matches
   );
   root.classList.toggle('dark', scheme === 'dark');
-  root.dataset.builtinTheme = `kiln-${scheme}`;
+  root.dataset.builtinTheme = `${builtinTheme}-${scheme}`;
 }
 
 // Apply settings side effects (theme / font / lang) — 初次加载与多窗口同步时调用
 function applySettings(state: {
   theme: Theme;
+  builtinTheme?: BuiltinTheme;
   accentColor?: AccentColor;
   chatTypography?: unknown;
   terminalFontFamily: string;
@@ -131,7 +133,7 @@ function applySettings(state: {
   language: Locale;
   chatWide?: boolean;
 }): void {
-  applyAppTheme(state.theme);
+  applyAppTheme(state.theme, state.builtinTheme ?? 'kiln');
   applyTerminalFont(state.terminalFontFamily, state.terminalFontSize);
   applyChatTypography(state.chatTypography);
   document.documentElement.lang = normalizeLocale(state.language) === 'zh' ? 'zh-CN' : 'en';
@@ -151,6 +153,7 @@ function clampNumber(value: number, min: number, max: number, fallback: number):
 
 const initialState = {
   theme: 'light' as Theme,
+  builtinTheme: 'kiln' as BuiltinTheme,
   pluginTheme: '',
   pluginAutoUpdate: true,
   accentColor: DEFAULT_ACCENT_COLOR,
@@ -286,8 +289,13 @@ export const useSettingsStore = create<SettingsState>()(
       setWorkspaceLayout: (workspaceLayout) => set({ workspaceLayout }),
 
       setTheme: (theme) => {
-        applyAppTheme(theme);
+        applyAppTheme(theme, get().builtinTheme);
         set({ theme });
+      },
+
+      setBuiltinTheme: (builtinTheme) => {
+        applyAppTheme(get().theme, builtinTheme);
+        set({ builtinTheme });
       },
 
       setAccentColor: (accentColor) => {
@@ -1275,7 +1283,7 @@ void refreshProjectAuthorityProjection();
 window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
   const state = useSettingsStore.getState();
   if (state.theme === 'system') {
-    applyAppTheme('system');
+    applyAppTheme('system', state.builtinTheme);
   }
 });
 

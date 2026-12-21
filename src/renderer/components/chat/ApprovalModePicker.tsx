@@ -68,6 +68,8 @@ export function ApprovalModePicker({ mode, onSelect, compact = false }: Approval
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger
+        data-slot="approval-mode-trigger"
+        data-approval-mode={mode}
         className={cn(
           'flex h-[calc(28rem/14)] min-w-0 max-w-full shrink-0 items-center gap-[4px] rounded-[6px] text-[calc(12rem/14)] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground',
           compact ? 'px-[7px]' : 'px-[8px]'

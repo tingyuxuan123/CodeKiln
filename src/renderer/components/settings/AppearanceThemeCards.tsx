@@ -31,11 +31,18 @@ function ThemeCardPreview({ preview }: { preview: ThemePreviewPalette }) {
         {line('b', '86%')}
         {line('c', '60%')}
       </div>
-      <div className="flex flex-1 flex-col gap-[4px] px-[6px] py-[6px]">
+      <div className="relative flex flex-1 flex-col gap-[4px] overflow-hidden px-[6px] py-[6px]">
+        {preview.glow && (
+          <div
+            aria-hidden
+            className="pointer-events-none absolute inset-0"
+            style={{ backgroundImage: preview.glow }}
+          />
+        )}
         {line('d', '78%')}
         {line('e', '56%')}
         <div
-          className="mt-auto flex items-center gap-[4px] rounded-[3px] border px-[4px] py-[3px]"
+          className="relative mt-auto flex items-center gap-[4px] rounded-[3px] border px-[4px] py-[3px]"
           style={{ backgroundColor: preview.sunken, borderColor: preview.border }}
         >
           {line('f', '40%')}
@@ -72,7 +79,7 @@ export function AppearanceThemeCards({
         const unavailable = entry.kind === 'plugin-unavailable';
         const label =
           entry.kind === 'builtin'
-            ? t('Default')
+            ? t(entry.labelKey ?? 'Default')
             : entry.kind === 'plugin'
               ? entry.name
               : t('Plugin theme unavailable');

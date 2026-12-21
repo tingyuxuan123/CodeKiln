@@ -54,7 +54,7 @@ import {
   useSettingsStore,
 } from '@/stores/settings';
 import { AppearanceThemeCards } from './AppearanceThemeCards';
-import { BUILTIN_THEME_ID, buildThemeEntries } from './appearanceThemes';
+import { BUILTIN_THEME_ID, buildThemeEntries, builtinThemeId } from './appearanceThemes';
 import { ChatTypographySettings } from './ChatTypographySettings';
 import { fontWeightOptions } from './constants';
 import { SettingsPageHeader, SettingsRow } from './SettingsLayout';
@@ -706,6 +706,8 @@ export function AppearanceSettings({
   const setWorkspaceLayout = useSettingsStore((state) => state.setWorkspaceLayout);
   const pluginTheme = useSettingsStore((state) => state.pluginTheme);
   const setPluginTheme = useSettingsStore((state) => state.setPluginTheme);
+  const builtinTheme = useSettingsStore((state) => state.builtinTheme);
+  const setBuiltinTheme = useSettingsStore((state) => state.setBuiltinTheme);
   const pluginThemes = usePluginThemesStore((state) => state.themes);
   const {
     theme,
@@ -940,10 +942,17 @@ export function AppearanceSettings({
               <h4 className="text-[calc(14rem/14)] font-medium">{t('Themes')}</h4>
               <AppearanceThemeCards
                 entries={themeEntries}
-                selectedId={pluginTheme || BUILTIN_THEME_ID}
+                selectedId={
+                  pluginTheme || (builtinTheme ? builtinThemeId(builtinTheme) : BUILTIN_THEME_ID)
+                }
                 onSelect={(entry) => {
-                  if (entry.kind !== 'plugin-unavailable')
-                    setPluginTheme(entry.kind === 'plugin' ? entry.id : '');
+                  if (entry.kind === 'plugin-unavailable') return;
+                  if (entry.kind === 'builtin') {
+                    setPluginTheme('');
+                    setBuiltinTheme(entry.preset ?? 'kiln');
+                  } else {
+                    setPluginTheme(entry.id);
+                  }
                 }}
               />
             </section>

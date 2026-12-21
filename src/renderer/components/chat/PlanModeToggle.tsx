@@ -17,6 +17,7 @@ export function PlanModeToggle({
   return (
     <button
       type="button"
+      data-slot="plan-mode-toggle"
       aria-pressed={active}
       aria-label={t('Plan')}
       title={

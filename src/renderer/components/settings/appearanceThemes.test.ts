@@ -2,7 +2,13 @@ import { readFileSync } from 'node:fs';
 import type { ThemeDefinition } from '@shared/theme/types';
 import postcss from 'postcss';
 import { describe, expect, it } from 'vitest';
-import { BUILTIN_DARK_PREVIEW, BUILTIN_LIGHT_PREVIEW, buildThemeEntries } from './appearanceThemes';
+import {
+  AURORA_FROST_DARK_PREVIEW,
+  AURORA_FROST_LIGHT_PREVIEW,
+  BUILTIN_DARK_PREVIEW,
+  BUILTIN_LIGHT_PREVIEW,
+  buildThemeEntries,
+} from './appearanceThemes';
 
 function pluginTheme(id: string, name: string, pluginName = 'Demo plugin'): ThemeDefinition {
   return {
@@ -35,9 +41,22 @@ function pluginTheme(id: string, name: string, pluginName = 'Demo plugin'): Them
 }
 
 describe('buildThemeEntries', () => {
-  it('offers a single default to restore Kiln when a plugin is installed', () => {
+  it('offers Kiln default and Aurora Frost built-in entries in both light and dark modes', () => {
     expect(buildThemeEntries({ pluginThemes: [], pluginTheme: '', mode: 'light' })).toEqual([
-      { kind: 'builtin', id: 'builtin:kiln', preview: BUILTIN_LIGHT_PREVIEW },
+      {
+        kind: 'builtin',
+        id: 'builtin:kiln',
+        preset: 'kiln',
+        labelKey: 'Default',
+        preview: BUILTIN_LIGHT_PREVIEW,
+      },
+      {
+        kind: 'builtin',
+        id: 'builtin:aurora-frost',
+        preset: 'aurora-frost',
+        labelKey: 'Aurora Frost',
+        preview: AURORA_FROST_LIGHT_PREVIEW,
+      },
     ]);
   });
 
@@ -46,7 +65,7 @@ describe('buildThemeEntries', () => {
     const light = buildThemeEntries({ pluginThemes: [theme], pluginTheme: '', mode: 'light' });
     const dark = buildThemeEntries({ pluginThemes: [theme], pluginTheme: '', mode: 'dark' });
 
-    expect(light).toHaveLength(2);
+    expect(light).toHaveLength(3);
     expect(light.at(-1)).toEqual({
       kind: 'plugin',
       id: 'local.demo/mint',
@@ -63,10 +82,11 @@ describe('buildThemeEntries', () => {
     expect(dark.at(-1)?.preview).toMatchObject({ canvas: '#111113', accent: '#a78bfa' });
   });
 
-  it('深色外观预览 Kiln Dark', () => {
+  it('深色外观预览 Kiln Dark 与极光磨砂', () => {
     const entries = buildThemeEntries({ pluginThemes: [], pluginTheme: '', mode: 'dark' });
-    expect(entries).toHaveLength(1);
-    for (const entry of entries) expect(entry.preview).toEqual(BUILTIN_DARK_PREVIEW);
+    expect(entries).toHaveLength(2);
+    expect(entries[0].preview).toEqual(BUILTIN_DARK_PREVIEW);
+    expect(entries[1].preview).toEqual(AURORA_FROST_DARK_PREVIEW);
     expect(BUILTIN_DARK_PREVIEW).toMatchObject({
       canvas: '#121214',
       surface: '#1b1b1d',
@@ -123,6 +143,23 @@ describe('built-in preview palettes', () => {
   function normalize(value: string): string {
     return value.trim().toLowerCase().replace(/\s+/g, ' ');
   }
+
+  it('keeps the dark Aurora Frost thumbnail in sync with the workspace and composer', () => {
+    const vars = declarations(
+      './../../styles/auroraFrost.css',
+      "html[data-builtin-theme='aurora-frost-dark']:not([data-plugin-theme-active='true'])"
+    );
+    expect(AURORA_FROST_DARK_PREVIEW).toMatchObject({
+      canvas: vars['--shell'],
+      surface: vars['--background'],
+      sunken: vars['--aurora-composer-base'],
+      border: vars['--aurora-composer-border'],
+      accent: vars['--aurora-highlight'],
+    });
+    expect(AURORA_FROST_DARK_PREVIEW.glow).toContain(vars['--aurora-glow-left']);
+    expect(AURORA_FROST_DARK_PREVIEW.glow).toContain(vars['--aurora-glow-mid']);
+    expect(AURORA_FROST_DARK_PREVIEW.glow).toContain(vars['--aurora-glow-right']);
+  });
 
   it.each([
     [':root', BUILTIN_LIGHT_PREVIEW],

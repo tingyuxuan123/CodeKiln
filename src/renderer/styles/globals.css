@@ -4,6 +4,7 @@
 @import "@fontsource-variable/jetbrains-mono/wght.css";
 @import "./shared.css";
 @import "./kilnLight.css";
+@import "./auroraFrost.css";
 /* The plugin owns a separately compiled, scoped utilities/theme sheet. */
 @source not "../features/design/vetta";
 

@@ -826,6 +826,7 @@ export const markdownComponents: Components = {
       const chip = (
         <button
           type="button"
+          data-slot="inline-file-chip"
           onClick={onClick}
           title={value}
           style={chatInlineCodeTypographyStyle}

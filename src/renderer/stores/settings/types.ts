@@ -66,6 +66,9 @@ export type DefaultModelRevalidation =
 
 export type Theme = 'light' | 'dark' | 'system';
 
+export const BUILTIN_THEMES = ['kiln', 'aurora-frost'] as const;
+export type BuiltinTheme = (typeof BUILTIN_THEMES)[number];
+
 export { ACCENT_COLORS, type AccentColor } from '@shared/accentColor';
 
 export type FontWeight =
@@ -90,6 +93,8 @@ export type BackgroundSizeMode = 'cover' | 'contain' | 'repeat' | 'center';
 export interface SettingsState {
   // UI
   theme: Theme;
+  /** Built-in visual preset when no plugin theme overrides it. */
+  builtinTheme: BuiltinTheme;
   /** Explicit plugin palette; empty uses Kiln. */
   pluginTheme: string;
   /** Device-local; expanded permissions still require explicit approval. */
@@ -338,6 +343,7 @@ export interface SettingsState {
 
   // Setters
   setTheme: (theme: Theme) => void;
+  setBuiltinTheme: (builtinTheme: BuiltinTheme) => void;
   setWorkspaceLayout: (layout: WorkspaceLayout) => void;
   setPluginTheme: (theme: string) => void;
   setPluginAutoUpdate: (enabled: boolean) => void;

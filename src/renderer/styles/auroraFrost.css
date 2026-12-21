@@ -1,0 +1,677 @@
+/*
+ * Aurora Frost（极光磨砂）：石墨灰 / 霜白琉璃基底 + 极光微点阵 + 玻璃浮岛输入区。
+ * - 所有规则严格限定在 html[data-builtin-theme^='aurora-frost']:not([data-plugin-theme-active='true'])，
+ *   不影响 Kiln Light / Kiln Dark，也不侵入任何插件主题。
+ * - 不覆盖 --brand / --brand-foreground，保留用户自选强调色（data-accent）。
+ * - --color-nav 仅在 :not(.bg-image-enabled) 下覆写，确保壁纸透明通道正常工作。
+ * - 全部色值统一沉淀为 --aurora-* 主题令牌，样式声明只引用 var(--...)。
+ */
+
+@property --aurora-angle {
+  syntax: '<angle>';
+  inherits: false;
+  initial-value: 0deg;
+}
+
+@keyframes aurora-frost-breathe {
+  0% {
+    opacity: 0.84;
+    transform: translate3d(-1.5%, 2%, 0) scale(1);
+  }
+  50% {
+    opacity: 1;
+    transform: translate3d(1%, -1%, 0) scale(1.035);
+  }
+  100% {
+    opacity: 0.88;
+    transform: translate3d(2%, 1.5%, 0) scale(1.015);
+  }
+}
+
+@keyframes aurora-frost-rim {
+  0% {
+    opacity: 0.72;
+    transform: translateX(-8%);
+  }
+  50% {
+    opacity: 1;
+    transform: translateX(8%);
+  }
+  100% {
+    opacity: 0.72;
+    transform: translateX(-8%);
+  }
+}
+
+@keyframes aurora-frost-ring-spin {
+  to {
+    --aurora-angle: 360deg;
+  }
+}
+
+@layer base {
+  /* ── 深色：石墨灰阅读面，暮紫与杏色只在输入区下方交汇 ── */
+  html[data-builtin-theme='aurora-frost-dark']:not([data-plugin-theme-active='true']) {
+    color-scheme: dark;
+    --shell: #1a1b21;
+    --background: #22232a;
+    --panel: var(--background);
+    --card: #2b2c35;
+    --popover: #33343e;
+    --foreground: #ebebef;
+    --card-foreground: var(--foreground);
+    --popover-foreground: var(--foreground);
+    --primary: var(--foreground);
+    --primary-foreground: var(--background);
+    --secondary: #34353f;
+    --secondary-foreground: var(--foreground);
+    --muted: #2c2d36;
+    --muted-foreground: #adaeba;
+    --accent: rgb(240 240 255 / 6%);
+    --accent-foreground: var(--foreground);
+    --border: rgb(234 235 255 / 9%);
+    --input: rgb(240 240 255 / 16%);
+    --ring: color-mix(in oklch, var(--brand) 55%, transparent);
+    --selection: rgb(230 232 255 / 10%);
+    --selection-foreground: #f4f3fb;
+    --selection-border: rgb(232 235 255 / 16%);
+    --success: #4de2a8;
+    --success-foreground: #091310;
+    --destructive: #ff8f9f;
+    --destructive-foreground: #14090d;
+    --warning: #f4c06a;
+    --warning-foreground: #141008;
+    --info: #7cc4ff;
+    --info-foreground: #09121a;
+    --color-faint: #a0a1ae;
+    --elevation-float: 0 8px 24px -8px rgb(8 8 16 / 36%);
+    --kiln-composer-shadow:
+      0 6px 16px -8px rgb(8 8 16 / 30%),
+      0 16px 36px -16px rgb(7 7 12 / 26%),
+      inset 0 1px 0 rgb(255 255 255 / 4%);
+    --radius: 8px;
+    --radius-xl: 12px;
+    --radius-2xl: 14px;
+    --radius-3xl: 16px;
+
+    /* Aurora Frost 专属装饰与琉璃令牌 */
+    --aurora-highlight: #c7bdff;
+    --aurora-glow-left: rgb(150 137 255 / 32%);
+    --aurora-glow-mid: rgb(238 131 173 / 19%);
+    --aurora-glow-right: rgb(255 178 123 / 26%);
+    --aurora-horizon:
+      radial-gradient(ellipse 62% 60% at 12% 102%, var(--aurora-glow-left), transparent 74%),
+      radial-gradient(ellipse 40% 70% at 80% 114%, var(--aurora-glow-mid), transparent 72%),
+      radial-gradient(ellipse 47% 41% at 101% 97%, var(--aurora-glow-right), transparent 68%);
+    --aurora-dot-color: rgb(225 226 255 / 14%);
+    --aurora-composer-base: #32333d;
+    --aurora-composer-bg: linear-gradient(178deg, rgb(58 59 69 / 88%), rgb(42 43 51 / 65%));
+    --aurora-composer-border: rgb(245 245 255 / 14%);
+    --aurora-composer-focus-border: rgb(204 196 255 / 48%);
+    --aurora-composer-focus-shadow:
+      var(--kiln-composer-shadow),
+      0 0 0 2px rgb(199 189 255 / 9%);
+    --aurora-rim-gradient: linear-gradient(
+      90deg,
+      transparent 0%,
+      rgb(170 155 255 / 62%) 25%,
+      rgb(255 250 255 / 68%) 46%,
+      rgb(255 191 154 / 54%) 78%,
+      transparent 100%
+    );
+    --aurora-stop-core: var(--background);
+    --aurora-stop-fg: var(--selection-foreground);
+    --aurora-stop-ring: conic-gradient(
+      from var(--aurora-angle),
+      var(--aurora-highlight) 0deg,
+      #f3aed1 105deg,
+      #ffca9f 205deg,
+      #98c6ff 290deg,
+      var(--aurora-highlight) 360deg
+    );
+    --aurora-stop-shadow:
+      0 0 14px -4px rgb(182 164 255 / 35%),
+      inset 0 1px 0 rgb(255 255 255 / 14%);
+    --aurora-send-disabled-bg: rgb(240 240 255 / 8%);
+    --aurora-send-disabled-fg: #999ba7;
+    --aurora-send-active-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 26%),
+      0 3px 8px -4px rgb(8 8 16 / 30%);
+    --aurora-row-active-bg: linear-gradient(
+      105deg,
+      rgb(168 159 255 / 16%),
+      rgb(178 166 249 / 9%)
+    );
+    --aurora-row-active-fg: var(--selection-foreground);
+    --aurora-row-active-shadow: inset 0 0 0 1px rgb(201 195 255 / 6%);
+    --aurora-status-glow: drop-shadow(0 0 4px rgb(178 166 255 / 28%));
+    --aurora-tabs-bg: rgb(240 240 250 / 5%);
+    --aurora-tabs-shadow: none;
+    --aurora-tab-indicator-bg: rgb(248 248 255 / 11%);
+    --aurora-tab-indicator-shadow:
+      inset 0 0 0 1px rgb(255 255 255 / 6%),
+      0 1px 3px rgb(0 0 0 / 12%);
+    --aurora-rail-active-bg: var(--aurora-highlight);
+    --aurora-rail-active-shadow: none;
+    --aurora-ruby-border: rgb(255 128 134 / 18%);
+    --aurora-ruby-bg: rgb(255 128 134 / 8%);
+    --aurora-ruby-fg: #ffabb0;
+    --aurora-ruby-hover-border: rgb(255 128 134 / 34%);
+    --aurora-ruby-hover-bg: rgb(255 128 134 / 14%);
+    --aurora-ruby-hover-fg: #ffc5ca;
+    --aurora-ice-border: rgb(124 196 255 / 26%);
+    --aurora-ice-bg: rgb(124 196 255 / 10%);
+    --aurora-ice-fg: #b4dcff;
+    --aurora-plan-border: rgb(199 189 255 / 24%);
+    --aurora-plan-bg: rgb(176 157 255 / 12%);
+    --aurora-plan-fg: #e0d9ff;
+    --aurora-pill-border: rgb(242 242 255 / 7%);
+    --aurora-pill-bg: rgb(242 242 255 / 6%);
+    --aurora-pill-hover-border: var(--input);
+    --aurora-pill-hover-bg: var(--selection);
+    --aurora-image-frame-border: var(--border);
+    --aurora-image-frame-bg: rgb(44 45 54 / 85%);
+    --aurora-image-frame-shadow: inset 0 1px 0 rgb(255 255 255 / 6%);
+    --aurora-glass-border: var(--border);
+    --aurora-glass-bg: rgb(48 49 57 / 88%);
+  }
+
+  html[data-builtin-theme='aurora-frost-dark']:not([data-plugin-theme-active='true']):not(
+      .bg-image-enabled
+    ) {
+    --color-nav: var(--shell);
+  }
+
+  /* ── 浅色：霜白琉璃基底 + 淡紫/暖桃微光 ── */
+  html[data-builtin-theme='aurora-frost-light']:not([data-plugin-theme-active='true']) {
+    color-scheme: light;
+    --shell: #eef1f8;
+    --background: #f8f9fd;
+    --panel: #f8f9fd;
+    --card: #ffffff;
+    --popover: #ffffff;
+    --foreground: #181b2a;
+    --card-foreground: var(--foreground);
+    --popover-foreground: var(--foreground);
+    --primary: #181b2a;
+    --primary-foreground: #ffffff;
+    --secondary: #edf0f8;
+    --secondary-foreground: var(--foreground);
+    --muted: #edf0f8;
+    --muted-foreground: #5e6682;
+    --accent: rgb(88 102 180 / 6%);
+    --accent-foreground: var(--foreground);
+    --border: rgb(74 88 140 / 12%);
+    --input: rgb(74 88 140 / 18%);
+    --ring: color-mix(in oklch, var(--brand) 50%, transparent);
+    --selection: rgb(120 104 240 / 10%);
+    --selection-foreground: #1b1838;
+    --selection-border: rgb(120 104 240 / 28%);
+    --success: #169c6d;
+    --success-foreground: #ffffff;
+    --destructive: #d94862;
+    --destructive-foreground: #ffffff;
+    --warning: #b3730c;
+    --warning-foreground: #ffffff;
+    --info: #2d74c4;
+    --info-foreground: #ffffff;
+    --color-faint: #78809c;
+    --elevation-float:
+      0 0 0 0.5px rgb(74 88 140 / 10%),
+      0 14px 36px -12px rgb(34 44 88 / 18%);
+    --kiln-composer-shadow:
+      0 8px 28px -12px rgb(34 44 88 / 16%),
+      0 0 0 0.5px rgb(74 88 140 / 10%),
+      inset 0 1px 0 rgb(255 255 255 / 90%);
+    --radius: 8px;
+    --radius-xl: 12px;
+    --radius-2xl: 14px;
+    --radius-3xl: 16px;
+
+    /* Aurora Frost 浅色专属装饰与琉璃令牌 */
+    --aurora-glow-left: rgb(124 106 246 / 14%);
+    --aurora-glow-mid: rgb(96 146 248 / 10%);
+    --aurora-glow-right: rgb(245 154 98 / 13%);
+    --aurora-horizon:
+      radial-gradient(ellipse 46% 78% at 18% 96%, var(--aurora-glow-left), transparent 72%),
+      radial-gradient(ellipse 44% 72% at 84% 96%, var(--aurora-glow-right), transparent 70%),
+      radial-gradient(ellipse 52% 60% at 50% 102%, var(--aurora-glow-mid), transparent 74%);
+    --aurora-dot-color: rgb(86 98 158 / 18%);
+    --aurora-composer-base: #ffffff;
+    --aurora-composer-bg: linear-gradient(180deg, rgb(255 255 255 / 88%) 0%, rgb(247 249 254 / 94%) 100%);
+    --aurora-composer-border: rgb(74 88 140 / 15%);
+    --aurora-composer-focus-border: rgb(120 104 240 / 36%);
+    --aurora-composer-focus-shadow:
+      0 10px 32px -12px rgb(46 54 110 / 22%),
+      0 0 0 2px rgb(120 104 240 / 12%),
+      inset 0 1px 0 rgb(255 255 255 / 95%);
+    --aurora-rim-gradient: linear-gradient(
+      90deg,
+      transparent 0%,
+      rgb(124 106 246 / 35%) 24%,
+      rgb(255 255 255 / 92%) 50%,
+      rgb(245 154 98 / 35%) 76%,
+      transparent 100%
+    );
+    --aurora-stop-core: #ffffff;
+    --aurora-stop-fg: #21253a;
+    --aurora-stop-ring: conic-gradient(
+      from var(--aurora-angle),
+      #7c6af6 0deg,
+      #e6689b 105deg,
+      #ee9c56 205deg,
+      #3faee8 290deg,
+      #7c6af6 360deg
+    );
+    --aurora-stop-shadow: 0 2px 14px -2px rgb(124 106 246 / 35%);
+    --aurora-send-disabled-bg: rgb(74 88 140 / 8%);
+    --aurora-send-disabled-fg: rgb(94 102 130 / 62%);
+    --aurora-send-active-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 30%),
+      0 4px 14px -4px color-mix(in srgb, var(--brand) 42%, transparent);
+    --aurora-row-active-bg: linear-gradient(
+      90deg,
+      rgb(124 106 246 / 14%) 0%,
+      rgb(100 132 248 / 7%) 68%,
+      rgb(100 132 248 / 2%) 100%
+    );
+    --aurora-row-active-fg: #1c1938;
+    --aurora-row-active-shadow: inset 0 0 0 1px rgb(124 106 246 / 24%);
+    --aurora-row-bar: linear-gradient(180deg, #9d8df8 0%, #7c6af6 55%, #e678a0 100%);
+    --aurora-row-bar-shadow: 0 0 8px rgb(124 106 246 / 45%);
+    --aurora-status-glow: drop-shadow(0 0 4px rgb(124 106 246 / 40%));
+    --aurora-tabs-bg: rgb(74 88 140 / 6%);
+    --aurora-tabs-shadow: inset 0 0 0 1px rgb(74 88 140 / 8%);
+    --aurora-tab-indicator-bg: rgb(255 255 255 / 92%);
+    --aurora-tab-indicator-shadow:
+      inset 0 0 0 1px rgb(124 106 246 / 20%),
+      0 2px 6px -2px rgb(34 44 88 / 12%);
+    --aurora-rail-active-bg: linear-gradient(90deg, #7c6af6, #4c88f6);
+    --aurora-rail-active-shadow: 0 0 8px rgb(124 106 246 / 45%);
+    --aurora-ruby-border: rgb(217 72 98 / 26%);
+    --aurora-ruby-bg: rgb(217 72 98 / 9%);
+    --aurora-ruby-fg: #be304b;
+    --aurora-ruby-hover-border: rgb(217 72 98 / 40%);
+    --aurora-ruby-hover-bg: rgb(217 72 98 / 14%);
+    --aurora-ruby-hover-fg: #a12039;
+    --aurora-ice-border: rgb(45 116 196 / 22%);
+    --aurora-ice-bg: rgb(45 116 196 / 8%);
+    --aurora-ice-fg: #245da3;
+    --aurora-plan-border: rgb(120 104 240 / 30%);
+    --aurora-plan-bg: rgb(120 104 240 / 11%);
+    --aurora-plan-fg: #4f41b8;
+    --aurora-pill-border: rgb(74 88 140 / 14%);
+    --aurora-pill-bg: rgb(74 88 140 / 5%);
+    --aurora-pill-hover-border: rgb(74 88 140 / 24%);
+    --aurora-pill-hover-bg: rgb(74 88 140 / 10%);
+    --aurora-image-frame-border: rgb(74 88 140 / 14%);
+    --aurora-image-frame-bg: rgb(242 244 251 / 92%);
+    --aurora-image-frame-shadow: inset 0 1px 0 rgb(255 255 255 / 80%);
+    --aurora-glass-border: rgb(74 88 140 / 13%);
+    --aurora-glass-bg: rgb(255 255 255 / 86%);
+  }
+
+  html[data-builtin-theme='aurora-frost-light']:not([data-plugin-theme-active='true']):not(
+      .bg-image-enabled
+    ) {
+    --color-nav: #f2f4fb;
+  }
+}
+
+/* ── 底部极光 + 微点阵层（挂在 chat-stage，避免裁切 Mention / Slash 上弹浮层） ── */
+html[data-builtin-theme^='aurora-frost']:not([data-plugin-theme-active='true'])
+  [data-slot='chat-stage'] {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+}
+
+html[data-builtin-theme^='aurora-frost']:not([data-plugin-theme-active='true'])
+  [data-slot='chat-stage']
+  > [data-enso='timeline'] {
+  position: relative;
+  z-index: 1;
+}
+
+html[data-builtin-theme^='aurora-frost']:not([data-plugin-theme-active='true'])
+  [data-slot='chat-stage']
+  > [data-slot='chat-composer-dock'] {
+  position: relative;
+  z-index: 2;
+}
+
+html[data-builtin-theme^='aurora-frost']:not([data-plugin-theme-active='true'])
+  [data-slot='chat-stage']::before {
+  content: '';
+  position: absolute;
+  inset: auto -4% -24px -4%;
+  height: min(360px, 54%);
+  z-index: 0;
+  pointer-events: none;
+  background-image: var(--aurora-horizon);
+  opacity: 0.78;
+  transition: opacity 320ms ease-out;
+}
+
+html[data-builtin-theme^='aurora-frost']:not([data-plugin-theme-active='true'])
+  [data-slot='chat-stage']::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 0 0;
+  height: min(300px, 46%);
+  z-index: 0;
+  pointer-events: none;
+  background-image: radial-gradient(var(--aurora-dot-color) 1px, transparent 1px);
+  background-size: 14px 14px;
+  -webkit-mask-image: radial-gradient(ellipse 84% 88% at 50% 100%, black 18%, transparent 82%);
+  mask-image: radial-gradient(ellipse 84% 88% at 50% 100%, black 18%, transparent 82%);
+  opacity: 0.72;
+}
+
+html[data-builtin-theme='aurora-frost-dark']:not([data-plugin-theme-active='true']).bg-image-enabled
+  [data-slot='chat-stage']::before {
+  mix-blend-mode: screen;
+  opacity: 0.68;
+}
+
+html[data-builtin-theme='aurora-frost-light']:not([data-plugin-theme-active='true']).bg-image-enabled
+  [data-slot='chat-stage']::before {
+  opacity: 0.56;
+}
+
+html[data-builtin-theme^='aurora-frost']:not([data-plugin-theme-active='true']).bg-image-enabled
+  [data-slot='chat-stage']::after {
+  opacity: 0.45;
+}
+
+/* 运行中：底部极光轻轻呼吸流动 */
+html[data-builtin-theme^='aurora-frost'][data-enso-session='running']:not(
+    [data-plugin-theme-active='true']
+  )
+  [data-slot='chat-stage']::before {
+  opacity: 1;
+  animation: aurora-frost-breathe 8s ease-in-out infinite alternate;
+}
+
+/* ── 对话区底部柔和羽化遮罩（排除左缘导航轨与回到底部按钮） ── */
+html[data-builtin-theme^='aurora-frost']:not([data-plugin-theme-active='true'])
+  [data-enso='timeline']
+  > :not([data-slot='nav-rail']):not([data-slot='scroll-to-bottom']) {
+  -webkit-mask-image: linear-gradient(to bottom, black 0%, black calc(100% - 34px), transparent 100%);
+  mask-image: linear-gradient(to bottom, black 0%, black calc(100% - 34px), transparent 100%);
+}
+
+/* ── 玻璃浮岛输入区 + 顶部高光棱线 ── */
+html[data-builtin-theme^='aurora-frost']:not([data-plugin-theme-active='true'])
+  [data-slot='composer'] {
+  position: relative;
+  border-radius: 16px;
+  border-color: var(--aurora-composer-border);
+  background: var(--aurora-composer-bg);
+  -webkit-backdrop-filter: blur(20px) saturate(145%);
+  backdrop-filter: blur(20px) saturate(145%);
+  box-shadow: var(--kiln-composer-shadow);
+}
+
+html[data-builtin-theme^='aurora-frost']:not([data-plugin-theme-active='true']).bg-image-enabled
+  [data-slot='composer'] {
+  background: oklch(from var(--aurora-composer-base) l c h / var(--bg-composer-alpha, 0.72));
+}
+
+html[data-builtin-theme^='aurora-frost']:not([data-plugin-theme-active='true'])
+  [data-slot='composer']:focus-within {
+  border-color: var(--aurora-composer-focus-border);
+  box-shadow: var(--aurora-composer-focus-shadow);
+}
+
+html[data-builtin-theme^='aurora-frost']:not([data-plugin-theme-active='true'])
+  [data-slot='composer']::before {
+  content: '';
+  position: absolute;
+  top: -1px;
+  left: 10%;
+  right: 10%;
+  height: 1px;
+  border-radius: 9999px;
+  pointer-events: none;
+  background: var(--aurora-rim-gradient);
+  opacity: 0.6;
+  transition: opacity 220ms ease-out;
+}
+
+html[data-builtin-theme^='aurora-frost']:not([data-plugin-theme-active='true'])
+  [data-slot='composer']:focus-within::before {
+  opacity: 0.92;
+}
+
+html[data-builtin-theme^='aurora-frost'][data-enso-session='running']:not(
+    [data-plugin-theme-active='true']
+  )
+  [data-slot='composer']::before {
+  opacity: 1;
+  animation: aurora-frost-rim 3.6s ease-in-out infinite;
+}
+
+/* ── 虹彩流光停止键 + 精致发送键 ── */
+html[data-builtin-theme^='aurora-frost']:not([data-plugin-theme-active='true'])
+  [data-slot='composer']
+  [data-composer-action-button='stop'] {
+  border: 2px solid transparent;
+  background:
+    linear-gradient(var(--aurora-stop-core), var(--aurora-stop-core)) padding-box,
+    var(--aurora-stop-ring) border-box;
+  color: var(--aurora-stop-fg);
+  box-shadow: var(--aurora-stop-shadow);
+  animation: aurora-frost-ring-spin 3.2s linear infinite;
+}
+
+html[data-builtin-theme^='aurora-frost']:not([data-plugin-theme-active='true'])
+  [data-slot='composer']
+  [data-composer-action-button='stop']:hover {
+  filter: brightness(1.08);
+}
+
+html[data-builtin-theme^='aurora-frost']:not([data-plugin-theme-active='true'])
+  [data-slot='composer']
+  [data-composer-action-button='send']:disabled {
+  background-color: var(--aurora-send-disabled-bg);
+  color: var(--aurora-send-disabled-fg);
+}
+
+html[data-builtin-theme^='aurora-frost']:not([data-plugin-theme-active='true'])
+  [data-slot='composer']
+  [data-composer-action-button='send']:not(:disabled) {
+  box-shadow: var(--aurora-send-active-shadow);
+}
+
+/* ── 侧栏选中态：深色复用空闲圆点，浅色保留原有光条 ── */
+html[data-builtin-theme^='aurora-frost']:not([data-plugin-theme-active='true'])
+  [data-slot='conversation-row'][data-active='true'] {
+  background: var(--aurora-row-active-bg);
+  color: var(--aurora-row-active-fg);
+  box-shadow: var(--aurora-row-active-shadow);
+}
+
+html[data-builtin-theme='aurora-frost-dark']:not([data-plugin-theme-active='true'])
+  [data-slot='conversation-row'][data-active='true']
+  [data-slot='conversation-status'][data-tone='idle'] {
+  background-color: var(--aurora-highlight);
+}
+
+html[data-builtin-theme='aurora-frost-light']:not([data-plugin-theme-active='true'])
+  [data-slot='conversation-row'][data-active='true'] {
+  position: relative;
+  padding-left: 11px;
+}
+
+html[data-builtin-theme='aurora-frost-light']:not([data-plugin-theme-active='true'])
+  [data-slot='conversation-row'][data-active='true']::before {
+  content: '';
+  position: absolute;
+  left: 2px;
+  top: 6px;
+  bottom: 6px;
+  width: 3px;
+  border-radius: 9999px;
+  background: var(--aurora-row-bar);
+  box-shadow: var(--aurora-row-bar-shadow);
+}
+
+html[data-builtin-theme^='aurora-frost']:not([data-plugin-theme-active='true'])
+  [data-slot='conversation-status'][data-tone='running'] {
+  filter: var(--aurora-status-glow);
+}
+
+html[data-builtin-theme^='aurora-frost']:not([data-plugin-theme-active='true'])
+  [data-slot='project-sidebar']
+  [data-slot='tabs-list'] {
+  background-color: var(--aurora-tabs-bg);
+  box-shadow: var(--aurora-tabs-shadow);
+}
+
+html[data-builtin-theme^='aurora-frost']:not([data-plugin-theme-active='true'])
+  [data-slot='project-sidebar']
+  [data-slot='tab-indicator'] {
+  background-color: var(--aurora-tab-indicator-bg);
+  box-shadow: var(--aurora-tab-indicator-shadow);
+}
+
+/* ── 左侧轮次刻度条：低对比常驻 + 当前轮次极光点亮 ── */
+html[data-builtin-theme^='aurora-frost']:not([data-plugin-theme-active='true'])
+  [data-slot='nav-rail']
+  [data-slot='nav-rail-track'] {
+  opacity: 0.36;
+}
+
+html[data-builtin-theme^='aurora-frost']:not([data-plugin-theme-active='true'])
+  [data-slot='nav-rail']:hover
+  [data-slot='nav-rail-track'] {
+  opacity: 1;
+}
+
+html[data-builtin-theme^='aurora-frost']:not([data-plugin-theme-active='true'])
+  [data-slot='nav-rail']
+  [data-active='true'] {
+  background: var(--aurora-rail-active-bg);
+  box-shadow: var(--aurora-rail-active-shadow);
+}
+
+/* ── 宝石色调微控件（暗红权限徽标 / 冰蓝计划切换 / 磨砂模型胶囊） ── */
+html[data-builtin-theme^='aurora-frost']:not([data-plugin-theme-active='true'])
+  [data-slot='approval-mode-trigger'][data-approval-mode='full'] {
+  border-radius: 9999px;
+  border: 1px solid var(--aurora-ruby-border);
+  background-color: var(--aurora-ruby-bg);
+  color: var(--aurora-ruby-fg);
+}
+
+html[data-builtin-theme^='aurora-frost']:not([data-plugin-theme-active='true'])
+  [data-slot='approval-mode-trigger'][data-approval-mode='full']:hover {
+  border-color: var(--aurora-ruby-hover-border);
+  background-color: var(--aurora-ruby-hover-bg);
+  color: var(--aurora-ruby-hover-fg);
+}
+
+html[data-builtin-theme^='aurora-frost']:not([data-plugin-theme-active='true'])
+  [data-slot='approval-mode-trigger'][data-approval-mode='supervised'],
+html[data-builtin-theme^='aurora-frost']:not([data-plugin-theme-active='true'])
+  [data-slot='approval-mode-trigger'][data-approval-mode='assistant'] {
+  border-radius: 9999px;
+  border: 1px solid var(--aurora-ice-border);
+  background-color: var(--aurora-ice-bg);
+  color: var(--aurora-ice-fg);
+}
+
+html[data-builtin-theme^='aurora-frost']:not([data-plugin-theme-active='true'])
+  [data-slot='plan-mode-toggle'][aria-pressed='true'] {
+  border-radius: 9999px;
+  border: 1px solid var(--aurora-plan-border);
+  background-color: var(--aurora-plan-bg);
+  color: var(--aurora-plan-fg);
+}
+
+html[data-builtin-theme^='aurora-frost']:not([data-plugin-theme-active='true'])
+  [data-slot='composer']
+  [data-model-picker='trigger'] {
+  border-radius: 9999px;
+  border: 1px solid var(--aurora-pill-border);
+  background-color: var(--aurora-pill-bg);
+}
+
+html[data-builtin-theme^='aurora-frost']:not([data-plugin-theme-active='true'])
+  [data-slot='composer']
+  [data-model-picker='trigger']:hover {
+  border-color: var(--aurora-pill-hover-border);
+  background-color: var(--aurora-pill-hover-bg);
+}
+
+/* ── 看图缩略图统一磨砂相框 ── */
+html[data-builtin-theme^='aurora-frost']:not([data-plugin-theme-active='true'])
+  [data-slot='read-images']
+  [data-slot='read-image']
+  button {
+  width: 112px;
+  height: 70px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px;
+  border-radius: 10px;
+  border-color: var(--aurora-image-frame-border);
+  background-color: var(--aurora-image-frame-bg);
+  box-shadow: var(--aurora-image-frame-shadow);
+}
+
+html[data-builtin-theme^='aurora-frost']:not([data-plugin-theme-active='true'])
+  [data-slot='read-images']
+  [data-slot='read-image']
+  button
+  img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  border-radius: 6px;
+}
+
+/* ── 浮层、侧栏悬浮轨与回到底部按钮的磨砂琉璃统一质感 ── */
+html[data-builtin-theme^='aurora-frost']:not([data-plugin-theme-active='true'])
+  :is(
+    [data-slot='menu-popup'],
+    [data-slot='context-menu-popup'],
+    [data-slot='context-menu-sub-popup'],
+    [data-slot='combobox-popup'],
+    [data-slot='popover-popup']:not(.text-balance),
+    [data-slot='select-popup'] > span,
+    [data-slot='dialog-popup'],
+    [data-slot='alert-dialog-popup'],
+    [data-slot='command-dialog-popup'],
+    [data-slot='toast-popup'],
+    [data-slot='side-panel-rail'],
+    [data-slot='scroll-to-bottom']
+  ) {
+  border-color: var(--aurora-glass-border);
+  background-color: var(--aurora-glass-bg);
+  -webkit-backdrop-filter: blur(20px) saturate(145%);
+  backdrop-filter: blur(20px) saturate(145%);
+  box-shadow: var(--elevation-float);
+}
+
+/* ── Diff 翡翠绿 / 玫瑰红柔和微调（兼容壁纸透明通道） ── */
+html[data-builtin-theme^='aurora-frost']:not([data-plugin-theme-active='true'])
+  diffs-container {
+  --diffs-addition-color-override: var(--success);
+  --diffs-deletion-color-override: var(--destructive);
+}
+
+/* ── 减少动态效果 ── */
+@media (prefers-reduced-motion: reduce) {
+  html[data-builtin-theme^='aurora-frost']:not([data-plugin-theme-active='true'])
+    [data-slot='chat-stage']::before,
+  html[data-builtin-theme^='aurora-frost']:not([data-plugin-theme-active='true'])
+    [data-slot='composer']::before,
+  html[data-builtin-theme^='aurora-frost']:not([data-plugin-theme-active='true'])
+    [data-slot='composer']
+    [data-composer-action-button='stop'] {
+    animation: none;
+  }
+}

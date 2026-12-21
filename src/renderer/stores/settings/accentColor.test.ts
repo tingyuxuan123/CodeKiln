@@ -65,6 +65,12 @@ describe('Kiln desktop appearance', () => {
     store.setTerminalTheme('GitHub Light Default');
     expect(documentElement.dataset.builtinTheme).toBe('kiln-dark');
     expect(rootClasses.has('dark')).toBe(true);
+    store.setBuiltinTheme('aurora-frost');
+    expect(documentElement.dataset.builtinTheme).toBe('aurora-frost-dark');
+    store.setTheme('light');
+    expect(documentElement.dataset.builtinTheme).toBe('aurora-frost-light');
+    store.setBuiltinTheme('kiln');
+    expect(documentElement.dataset.builtinTheme).toBe('kiln-light');
   });
 
   it.each(['kettu-light', 'mint-light', 'cloud-light', 'ocean'])(

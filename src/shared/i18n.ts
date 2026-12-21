@@ -433,6 +433,7 @@ export const zhTranslations: Record<string, string> = {
   'Plugin suggestions': '插件建议',
   'Shortcut conflict': '快捷键冲突',
   'Plugin theme unavailable': '插件主题当前不可用',
+  'Aurora Frost': '极光磨砂',
   'Theme CSS can change the entire interface': '主题 CSS 可以修改整个界面',
   'Image studio': '图片工作台',
   'Follow current session': '跟随当前会话',

@@ -484,7 +484,7 @@ export function ChatView({
     <div data-slot="chat-view" className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
       {tabs}
       <WorktreeMissingDialog conversationId={chrome.parentId} />
-      <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+      <div data-slot="chat-stage" className="relative flex min-h-0 min-w-0 flex-1 flex-col">
         <SidePanelRail />
         <SubagentTabContext.Provider value={chrome.displayedParentId ? null : openSubagentTab}>
           <ChatSessionTimeline
@@ -504,7 +504,10 @@ export function ChatView({
         </SubagentTabContext.Provider>
 
         {/* 第二列对齐时间线的 scroll-stable 槽，容器查询仍按整栏宽度判断断点。 */}
-        <div className="@container grid shrink-0 grid-cols-[minmax(0,1fr)_var(--scrollbar-size)] pt-[4px] pb-[12px]">
+        <div
+          data-slot="chat-composer-dock"
+          className="@container grid shrink-0 grid-cols-[minmax(0,1fr)_var(--scrollbar-size)] pt-[4px] pb-[12px]"
+        >
           <div className={CHAT_COL}>
             {project &&
               project.kind !== 'ssh' &&

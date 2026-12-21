@@ -79,6 +79,7 @@ const STATE_KEYS = [
   'disabledBuiltinTools',
   'subagentAllowedModes',
   'theme',
+  'builtinTheme',
   'lightPalette',
   'workspaceLayout',
   'accentColor',
@@ -980,6 +981,12 @@ export function validateBundle(value: unknown): ConfigSyncBundle {
       !['kettu-light', 'ocean', 'mint-light', 'cloud-light'].includes(state.lightPalette))
   )
     throw new Error('Invalid state.lightPalette');
+  if (
+    state.builtinTheme !== undefined &&
+    state.builtinTheme !== 'kiln' &&
+    state.builtinTheme !== 'aurora-frost'
+  )
+    throw new Error('Invalid state.builtinTheme');
   if (state.workspaceLayout !== undefined && parseWorkspaceLayout(state.workspaceLayout) === null)
     throw new Error('Invalid state.workspaceLayout');
   if (state.accentColor !== undefined && parseAccentColor(state.accentColor) === null)

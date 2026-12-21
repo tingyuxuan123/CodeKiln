@@ -118,6 +118,16 @@ describe('Kiln settings migration', () => {
   it('rejects dirty mode and palette fields on rehydration', () => {
     expect(mergeSettingsState({ theme: ['dark'], lightPalette: {} }, current)).toEqual(current);
   });
+  it('accepts aurora-frost builtinTheme and falls back invalid values to kiln', () => {
+    expect(mergeSettingsState({ builtinTheme: 'aurora-frost' }, current)).toEqual({
+      ...current,
+      builtinTheme: 'aurora-frost',
+    });
+    expect(mergeSettingsState({ builtinTheme: 'unknown-preset' }, current)).toEqual({
+      ...current,
+      builtinTheme: 'kiln',
+    });
+  });
 });
 
 describe('代码搜索设置迁移与水合', () => {

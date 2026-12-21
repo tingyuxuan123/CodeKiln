@@ -92,6 +92,7 @@ export interface ConfigSyncState {
   disabledBuiltinTools?: string[];
   subagentAllowedModes?: ('task' | 'coworker')[];
   theme?: 'light' | 'dark' | 'system';
+  builtinTheme?: 'kiln' | 'aurora-frost';
   workspaceLayout?: WorkspaceLayout;
   accentColor?: AccentColor;
   chatTypography?: ChatTypography;

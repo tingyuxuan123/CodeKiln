@@ -21,6 +21,11 @@ import { parseWebSearchChain } from '@shared/webSearchChain';
 import { parseWorkspaceLayout } from '@shared/workspaceLayout';
 import { DEFAULT_MONO_FONT_FAMILY, normalizeDesktopChatTypography } from '@/lib/desktopTypography';
 import { normalizeModelReasoningPreferences } from './modelReasoningPreferences';
+import type { BuiltinTheme } from './types';
+
+export function normalizeBuiltinTheme(value: unknown): BuiltinTheme {
+  return value === 'aurora-frost' ? 'aurora-frost' : 'kiln';
+}
 
 /**
  * 持久化数据的版本迁移。
@@ -112,6 +117,9 @@ export function mergeSettingsState<T extends { editMode: EditMode; accentColor: 
               ? source.pluginTheme
               : '',
         }
+      : {}),
+    ...('builtinTheme' in source || 'builtinTheme' in current
+      ? { builtinTheme: normalizeBuiltinTheme(source.builtinTheme) }
       : {}),
     ...('chatTypography' in source || 'chatTypography' in current
       ? { chatTypography: normalizeDesktopChatTypography(source.chatTypography) }

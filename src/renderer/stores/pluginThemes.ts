@@ -94,6 +94,11 @@ export function startPluginThemes(): () => void {
     const theme = usePluginThemesStore
       .getState()
       .themes?.find((item) => item.id === useSettingsStore.getState().pluginTheme);
+    if (theme) {
+      document.documentElement.dataset.pluginThemeActive = 'true';
+    } else {
+      delete document.documentElement.dataset.pluginThemeActive;
+    }
     const important = (values: Record<string, string>) =>
       Object.fromEntries(
         Object.entries(values).map(([key, value]) => [key, `${value} !important`])
@@ -141,6 +146,7 @@ export function startPluginThemes(): () => void {
     generation++;
     unsubscribe();
     unsubscribeSettings();
+    delete document.documentElement.dataset.pluginThemeActive;
     style.remove();
   };
 }

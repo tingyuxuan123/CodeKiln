@@ -8,8 +8,10 @@ import { describe, expect, it, vi } from 'vitest';
 const state = vi.hoisted(() => ({
   workspaceLayout: 'classic',
   theme: 'light',
+  builtinTheme: 'kiln',
   accentColor: 'ocean',
   pluginTheme: '',
+  setBuiltinTheme: vi.fn(),
   terminalTheme: 'Dracula',
   terminalFontSize: 14,
   terminalFontFamily: 'monospace',
@@ -58,7 +60,12 @@ describe('Kiln appearance settings', () => {
       expect(modes.map((button) => button.getAttribute('aria-pressed'))).toEqual(
         ['light', 'dark', 'system'].map((value) => String(value === mode))
       );
-      expect(doc.querySelector('[data-theme-card]')).toBeNull();
+      const cards = [...doc.querySelectorAll('[data-theme-card]')];
+      expect(cards.map((card) => card.getAttribute('data-theme-id'))).toEqual([
+        'builtin:kiln',
+        'builtin:aurora-frost',
+      ]);
+      expect(cards.map((card) => card.getAttribute('aria-pressed'))).toEqual(['true', 'false']);
       for (const label of [
         'Fox',
         'Ocean',
