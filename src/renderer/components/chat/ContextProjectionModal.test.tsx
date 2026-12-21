@@ -26,6 +26,7 @@ const sampleProjection: ContextProjectionView = {
   conversationId: 'conv-1',
   rawCount: 3,
   visibleCount: 1,
+  pendingCalls: 0,
   activeBlockCount: 1,
   supersededBlockCount: 0,
   rawTokens: 5200,
@@ -49,6 +50,7 @@ const sampleProjection: ContextProjectionView = {
       supersedes: [],
     },
   ],
+  supersededBlocks: [],
   blockStats: [
     {
       blockId: 'b00001',
@@ -57,6 +59,7 @@ const sampleProjection: ContextProjectionView = {
       messageCount: 2,
       pieceIndices: [0],
       superseded: false,
+      commit: null,
     },
   ],
   pieces: [
@@ -73,6 +76,7 @@ const sampleProjection: ContextProjectionView = {
       rawClasses: [{ key: 'conversation', bytes: 16800 }],
       projectedClasses: [{ key: 'history', bytes: 700 }],
       messageCount: 2,
+      pendingCalls: 0,
     },
     {
       index: 1,
@@ -87,6 +91,7 @@ const sampleProjection: ContextProjectionView = {
       rawClasses: [{ key: 'conversation', bytes: 1400 }],
       projectedClasses: [{ key: 'conversation', bytes: 1400 }],
       messageCount: 1,
+      pendingCalls: 0,
     },
   ],
   messages: [
@@ -137,6 +142,102 @@ afterEach(() => {
 });
 
 describe('ContextProjectionModal', () => {
+  it('follows direct replacements and batch siblings, then jumps to the exact call/result page', async () => {
+    const projection = structuredClone(sampleProjection);
+    const active = projection.blocks[0];
+    const stat = projection.blockStats[0];
+    active.supersedes = ['b00002'];
+    projection.supersededBlocks = [
+      { ...active, id: 'b00002', topic: 'Previous pass', summary: 'Older facts', supersedes: [] },
+      {
+        ...active,
+        id: 'b00003',
+        topic: 'Earlier sibling',
+        summary: 'Sibling facts',
+        supersedes: [],
+      },
+    ];
+    stat.commit = { callId: 'cc', callRef: 'm00023', resultRef: 'm00024', batch: [active.id] };
+    for (const block of projection.supersededBlocks) {
+      projection.blockStats.push({
+        ...stat,
+        blockId: block.id,
+        pieceIndices: [],
+        superseded: true,
+        commit: {
+          callId: 'old',
+          callRef: 'm00004',
+          resultRef: 'm00005',
+          batch: ['b00002', 'b00003'],
+        },
+      });
+    }
+    projection.messages[2].protected = true;
+    projection.pendingCalls = 1;
+    Object.assign(projection.pieces[1], {
+      endIndex: 23,
+      endRef: 'm00024',
+      messageCount: 22,
+      pendingCalls: 1,
+      protectedRef: 'm00003',
+    });
+    for (let i = 4; i <= 24; i++) {
+      projection.messages.push({
+        ref: `m${String(i).padStart(5, '0')}`,
+        role: i === 24 ? 'toolResult' : 'assistant',
+        realUser: false,
+        archived: false,
+        preview: `entry ${i}`,
+        rawTokens: 5,
+        projectedTokens: 2,
+      });
+    }
+    projection.messages[22].calls = [
+      { callId: 'cc', name: 'compress_context', inputOmitted: true, resultRef: 'm00024' },
+      { callId: 'waiting', name: 'read', pending: true },
+    ];
+    projection.messages[23].results = [{ callId: 'cc', callRef: 'm00023', isError: false }];
+    vi.stubGlobal('electronAPI', {
+      contextEngine: { projection: async () => ({ ok: true, projection }) },
+    });
+    const host = document.createElement('div');
+    const root = createRoot(host);
+    await act(async () => {
+      root.render(<ContextProjectionModal open onOpenChange={() => {}} conversationId="conv-1" />);
+    });
+    const click = async (selector: string) => {
+      const button = host.querySelector<HTMLButtonElement>(selector);
+      expect(button, selector).not.toBeNull();
+      await act(async () => button?.click());
+    };
+    const detail = () => host.querySelector('[data-slot="projection-detail"]')?.textContent;
+    const chip = host.querySelector('[data-projection-piece="1"]');
+    expect(chip?.getAttribute('title')).toContain('Latest user message protected');
+    expect(chip?.getAttribute('title')).toContain('Pending tool calls');
+    expect(host.querySelector('[data-slot="projection-summary"]')?.textContent).toContain(
+      'Pending tool calls'
+    );
+    expect(host.querySelector('svg [data-projection-marker="protected"]')).not.toBeNull();
+    expect(host.querySelector('svg [data-projection-marker="pending"]')).not.toBeNull();
+    await click('[data-projection-block="b00002"]');
+    expect(detail()).toContain('Older facts');
+    expect(detail()).toContain('Superseded');
+    expect(detail()).toContain('Same batch');
+    await click('[data-projection-block="b00003"]');
+    expect(detail()).toContain('Sibling facts');
+    await click('[data-projection-jump="m00023"]');
+    expect(chip?.getAttribute('aria-pressed')).toBe('true');
+    expect(host.textContent).toContain('2/2');
+    expect(host.textContent).toContain('Input omitted');
+    expect(host.textContent).toContain('Awaiting result');
+    expect(detail()).toContain('entry 23');
+    await click('[data-projection-jump="m00024"]');
+    expect(detail()).toContain('entry 24');
+    await click('[data-projection-piece="1"]');
+    expect(host.textContent).toContain('Latest user message protected');
+    await act(async () => root.unmount());
+  });
+
   it('renders dual-track SVG canvas, KPIs, piece toolbar, member messages, summary and working state', async () => {
     const projectionFn = vi.fn(async () => ({ ok: true as const, projection: sampleProjection }));
     vi.stubGlobal('electronAPI', {

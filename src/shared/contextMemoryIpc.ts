@@ -1,4 +1,5 @@
 import type { CompressionBlock, WorkingState } from '@shared/contextEngine';
+import type { RequestManifest } from '@shared/contextEngine/requestManifest';
 import type { DreamConfig, DreamState, DreamStrategy } from '@shared/memory/dreamPolicy';
 import type { Kind, PublishToml, Scope, StoredEntry, StoredPage } from '@shared/memory/types';
 
@@ -22,6 +23,10 @@ export interface ContextProjectionPiece {
   rawClasses: ContextClassBytes[];
   projectedClasses: ContextClassBytes[];
   messageCount: number;
+  pendingCalls: number;
+  protectedRef?: string;
+  /** Pi inserts a projected record without a raw message or Enso block ref. */
+  nativeSummary?: 'compaction' | 'branch';
 }
 
 export interface ContextProjectionBlockStat {
@@ -31,6 +36,9 @@ export interface ContextProjectionBlockStat {
   messageCount: number;
   pieceIndices: number[];
   superseded: boolean;
+  /** Only a matching successful tool receipt can identify the submitting pair.
+   * Direct replacements are the corresponding ledger block's `supersedes`. */
+  commit: { callId: string; callRef: string; resultRef: string; batch: string[] } | null;
 }
 
 export interface ContextProjectionMessageRow {
@@ -38,6 +46,8 @@ export interface ContextProjectionMessageRow {
   role: string;
   realUser: boolean;
   archived: boolean;
+  protected?: boolean;
+  contextChange?: 'compacted' | 'deleted' | 'replaced';
   blockId?: string;
   preview: string;
   timestamp?: number;
@@ -45,20 +55,29 @@ export interface ContextProjectionMessageRow {
   projectedTokens: number;
   summaryBefore?: boolean;
   fullText?: string;
-  calls?: Array<{ callId: string; name: string }>;
-  results?: Array<{ callId: string; isError: boolean }>;
+  calls?: Array<{
+    callId: string;
+    name: string;
+    inputOmitted?: boolean;
+    pending?: boolean;
+    resultRef?: string;
+    isError?: boolean;
+  }>;
+  results?: Array<{ callId: string; isError: boolean; callRef?: string }>;
 }
 
 export interface ContextProjectionView {
   conversationId: string;
   rawCount: number;
   visibleCount: number;
+  pendingCalls: number;
   activeBlockCount: number;
   supersededBlockCount: number;
   rawTokens: number;
   projectedTokens: number;
   workingState: WorkingState;
   blocks: CompressionBlock[];
+  supersededBlocks: CompressionBlock[];
   blockStats: ContextProjectionBlockStat[];
   pieces: ContextProjectionPiece[];
   messages: ContextProjectionMessageRow[];
@@ -72,6 +91,56 @@ export interface ContextProjectionView {
 
 export type ContextProjectionResult =
   | { ok: true; projection: ContextProjectionView }
+  | { ok: false; error: string };
+
+/** Aggregate data only. The report never needs message previews, arguments or tool schemas. */
+export interface ContextReportItem {
+  kind:
+    | 'system'
+    | 'definition'
+    | 'userText'
+    | 'modelText'
+    | 'thinking'
+    | 'call'
+    | 'result'
+    | 'image'
+    | 'summary'
+    | 'memory'
+    | 'runtime'
+    | 'wrapper';
+  name?: string;
+  count: number;
+  tokens: number;
+}
+
+export interface ContextReport {
+  lastSent?: RequestManifest;
+  nextPreview?: RequestManifest;
+  conversationId: string;
+  rawCount: number;
+  visibleCount: number;
+  rawTokens: number;
+  projectedTokens: number;
+  activeBlockCount: number;
+  supersededBlockCount: number;
+  items: ContextReportItem[];
+  largest: Array<{ ref: string; tokens: number }>;
+  lastRequest?: { actualInput: number; cachedRead?: number; cacheWrite?: number };
+  calibration: ContextProjectionView['calibration'];
+  series: number[];
+  seriesSource: 'recorded' | 'reconstructed';
+  beforeDeliveryIntents: WorkingState['todos'];
+  intentReminders: string[];
+  warnings: string[];
+}
+
+export type ContextReportResult =
+  | {
+      ok: true;
+      report: ContextReport;
+      workingState: WorkingState;
+      blocks: Pick<CompressionBlock, 'id' | 'topic'>[];
+    }
   | { ok: false; error: string };
 
 export interface MemoryListRequest {

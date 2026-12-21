@@ -20,12 +20,16 @@ afterEach(() => {
   for (const dispose of cleanup.splice(0).reverse()) dispose();
   vi.restoreAllMocks();
 });
-type Step = { name: string; args: ToolCall['arguments'] } | string;
+type Step =
+  | { name: string; args: ToolCall['arguments']; preamble?: string }
+  | string
+  | { authFailure: true };
 export async function sdk(
   steps: Step[],
   capacity = 100000,
   initial?: string,
-  resident?: () => Promise<import('@shared/memory/types').MemoryResident>
+  resident?: () => Promise<import('@shared/memory/types').MemoryResident>,
+  extraToolBytes = 0
 ) {
   const root = mkdtempSync(join(tmpdir(), 'enso-context-sdk-'));
   cleanup.push(() =>
@@ -46,6 +50,33 @@ export async function sdk(
     if (options?.signal?.aborted) cancelled.add(requests.at(-1)!);
     const stream = createAssistantMessageEventStream();
     const step = steps.shift() ?? 'end';
+    if (typeof step !== 'string' && 'authFailure' in step) {
+      queueMicrotask(() =>
+        stream.push({
+          type: 'error',
+          reason: 'error',
+          error: {
+            role: 'assistant',
+            api: model.api,
+            provider: model.provider,
+            model: model.id,
+            content: [],
+            timestamp: Date.now(),
+            stopReason: 'error',
+            errorMessage: 'Missing local auth',
+            usage: {
+              input: 0,
+              output: 0,
+              cacheRead: 0,
+              cacheWrite: 0,
+              totalTokens: 0,
+              cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+            },
+          },
+        })
+      );
+      return stream;
+    }
     const stopReason = typeof step === 'string' ? 'stop' : 'toolUse';
     const message: AssistantMessage = {
       role: 'assistant',
@@ -58,6 +89,7 @@ export async function sdk(
         typeof step === 'string'
           ? [{ type: 'text', text: step }]
           : [
+              ...(step.preamble ? [{ type: 'text' as const, text: step.preamble }] : []),
               {
                 type: 'toolCall',
                 name: step.name,
@@ -74,6 +106,11 @@ export async function sdk(
         cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
       },
     };
+    const text = message.content[0];
+    if (text?.type === 'text') {
+      stream.push({ type: 'start', partial: message });
+      stream.push({ type: 'text_delta', contentIndex: 0, delta: text.text, partial: message });
+    }
     stream.push({ type: 'done', reason: stopReason, message });
     return stream;
   });
@@ -108,12 +145,18 @@ export async function sdk(
     resourceLoader: loader,
     sessionManager: manager,
     noTools: 'builtin',
-    customTools: engine.tools,
+    customTools: extraToolBytes
+      ? [
+          ...engine.tools,
+          { ...engine.tools[0], name: 'large_test_tool', description: 'X'.repeat(extraToolBytes) },
+        ]
+      : engine.tools,
     settingsManager: SettingsManager.inMemory({
       retry: { enabled: false },
       compaction: { enabled: false },
     }),
   });
+  engine.bind(session);
   cleanup.push(() => session.dispose());
   return { session, requests, manager, engine, root };
 }

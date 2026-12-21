@@ -1,47 +1,39 @@
 import type { AgentMessage } from '@earendil-works/pi-agent-core';
-import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
 
 export const RESTRICTED_REQUEST_NOTICE =
   'This is a restricted request: the context cannot fit a full normal request, so only compress_context and context_outline are available. Choose complete ranges that are settled and of low marginal value to the current task and compress them; the original goal and constraints are unchanged.';
 
 const RESTRICTED_TOOL_NAMES = ['compress_context', 'context_outline'] as const;
 const RESTRICTED_TOOL_SET = new Set<string>(RESTRICTED_TOOL_NAMES);
+export const maintenanceTool = (name: string) => RESTRICTED_TOOL_SET.has(name);
 
-type ToolControls = Pick<ExtensionAPI, 'getActiveTools' | 'setActiveTools'>;
-
+// Pi snapshots its executable tools *before* the context hook. Mutating the
+// active set there would leave the first recovered request unable to execute
+// normal calls. Restrict the wire declarations and execution hook instead.
 export class RestrictedGate {
-  private originalTools: string[] | null = null;
+  private active = false;
   private committedSinceRestriction = false;
 
   get restricted(): boolean {
-    return this.originalTools !== null;
+    return this.active;
   }
 
-  update(pi: ToolControls, allowed: boolean): void {
-    if (!allowed) {
-      if (this.originalTools !== null) return;
-      this.originalTools = [...pi.getActiveTools()];
-      this.committedSinceRestriction = false;
-      pi.setActiveTools([...RESTRICTED_TOOL_NAMES]);
-      return;
-    }
-    if (this.originalTools === null || !this.committedSinceRestriction) return;
-    this.reset(pi);
+  requiresMaintenance(allowed: boolean) {
+    return !allowed || (this.active && !this.committedSinceRestriction);
+  }
+
+  update(allowed: boolean): void {
+    if (this.requiresMaintenance(allowed)) this.active = true;
+    else this.reset();
   }
 
   committed(): void {
-    if (this.originalTools !== null) this.committedSinceRestriction = true;
+    if (this.active) this.committedSinceRestriction = true;
   }
 
-  reset(pi: ToolControls): void {
+  reset(): void {
     this.committedSinceRestriction = false;
-    if (this.originalTools === null) return;
-    const restore = [...this.originalTools];
-    // Pi retains the relative order of still-active tools. Remove the two temporary
-    // declarations first if they weren't the original prefix (prompt-cache stability).
-    if (pi.getActiveTools().some((name, index) => restore[index] !== name)) pi.setActiveTools([]);
-    pi.setActiveTools(restore);
-    this.originalTools = null;
+    this.active = false;
   }
 }
 

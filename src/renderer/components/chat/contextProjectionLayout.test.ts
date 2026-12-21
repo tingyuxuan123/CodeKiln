@@ -26,6 +26,7 @@ function piece(index: number, patch: Partial<ContextProjectionPiece> = {}): Cont
     rawClasses: [{ key: 'conversation', bytes: 3500 }],
     projectedClasses: [{ key: 'conversation', bytes: 3500 }],
     messageCount: 1,
+    pendingCalls: 0,
     ...patch,
   };
 }
@@ -61,6 +62,10 @@ describe('contextProjectionLayout', () => {
 
   it('formats labels, tokens, roving tabindex, and related block pieces', () => {
     expect(pieceLabel(piece(0))).toBe('m00001');
+    expect(pieceLabel(piece(0, { nativeSummary: 'branch' }))).toBe('Branch summary');
+    expect(
+      pieceLabel(piece(0, { nativeSummary: 'compaction' }), (key) => `translated ${key}`)
+    ).toBe('translated Compaction summary');
     expect(pieceLabel(piece(0, { endRef: 'm00008' }))).toBe('m00001–m00008');
     expect(formatTokenCount(531096)).toBe('531,096');
     expect(rovingTabIndex(5, 1, 3)).toBe(1);

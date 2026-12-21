@@ -29,7 +29,12 @@ export function formatTokenCount(n: number): string {
   return Math.max(0, Math.round(n)).toLocaleString('en-US');
 }
 
-export function pieceLabel(piece: Pick<ContextProjectionPiece, 'startRef' | 'endRef'>): string {
+export function pieceLabel(
+  piece: Pick<ContextProjectionPiece, 'startRef' | 'endRef' | 'nativeSummary'>,
+  t: (key: string) => string = (key) => key
+): string {
+  if (piece.nativeSummary)
+    return t(piece.nativeSummary === 'branch' ? 'Branch summary' : 'Compaction summary');
   return piece.startRef === piece.endRef ? piece.startRef : `${piece.startRef}–${piece.endRef}`;
 }
 

@@ -3934,6 +3934,7 @@ export class SessionSupervisor {
       runawayGuard: runaway,
     });
     managedRef.contextEngine = contextEngine;
+    contextEngine?.bind(session);
     managedRef.reviewSecrets = accumulateApprovalReviewSecrets(
       undefined,
       approvalModelSecrets(model)

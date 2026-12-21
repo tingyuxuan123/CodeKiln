@@ -624,6 +624,29 @@ describe('projectContextMessages', () => {
     expect(textOf(unrestricted.messages.at(-1))).not.toContain(RESTRICTED_REQUEST_NOTICE);
   });
 
+  it.each(['x', 'xx', 'xxx'])(
+    'keeps partition sums exact for thousands of short, individually rounded messages: %s',
+    (text) => {
+      const rows = Array.from({ length: 2000 }, (_, i) => ledger(user(text, nowMs + i), m(i + 1)));
+      const projected = projectContextMessages(
+        rows.map((row) => row.message),
+        snapshot(rows),
+        {
+          cwd: '/workspace',
+          config,
+          now: nowMs,
+          overhead: 300,
+          toolTokens: 100,
+          memory: { text: 'rule', notices: new Map(), warnings: [] },
+        }
+      );
+      expect(projected.partitions.find((p) => p.name === 'runtime')?.tokens).toBeGreaterThan(0);
+      expect(projected.partitions.reduce((sum, p) => sum + p.tokens, 0)).toBe(
+        projected.report.localEstimate
+      );
+    }
+  );
+
   it('includes overhead in report.localEstimate and renders budget warnings above thresholds', () => {
     const first = ledger(user('hello', nowMs), m(1));
     const snap = snapshot([first]);

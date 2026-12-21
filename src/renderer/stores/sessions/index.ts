@@ -9,6 +9,7 @@ import {
   resolveChatReasoning,
   scopedDefaultModels,
 } from '@shared/defaultModel';
+import { normalizeLocale, translate } from '@shared/i18n';
 import { isSameModelRef } from '@shared/modelFavorites';
 import { clampProjectThinkingLevel } from '@shared/modelThinking';
 import {
@@ -2005,6 +2006,45 @@ export const useSessionsStore = create<SessionsState>()(
             return;
           }
           if (event.type !== 'turn-completed') return;
+          // A reminder is presentation only: no extra turn, task mutation or transcript echo.
+          if (
+            !event.aborted &&
+            !event.requestBudgetStop &&
+            !currentConversation.parentId &&
+            viewedFromState(get()) === id &&
+            event.identity.generation === currentConversation.generation &&
+            event.seq > currentConversation.lastSeq &&
+            get().conversations[id]?.lastSeq === event.seq
+          ) {
+            const pending = currentConversation.occupancy?.autonomous?.working.todos.filter(
+              (todo) => todo.status === 'open' && todo.before_delivery
+            );
+            if (pending?.length) {
+              void import('@/components/ui/toast')
+                .then(({ addToast }) => {
+                  if (
+                    viewedFromState(get()) !== id ||
+                    get().conversations[id]?.generation !== event.identity.generation
+                  )
+                    return;
+                  addToast({
+                    type: 'warning',
+                    title: translate(
+                      normalizeLocale(useSettingsStore.getState().language),
+                      'Still pending before delivery ({{count}})',
+                      { count: pending.length }
+                    ),
+                    description: pending
+                      .slice(0, 3)
+                      .map((todo) =>
+                        todo.body.length > 100 ? `${todo.body.slice(0, 100)}…` : todo.body
+                      )
+                      .join(' · '),
+                  });
+                })
+                .catch(() => {});
+            }
+          }
           // 留下本轮摘要供侧栏红叹号的手动重试用；在发起滚动总结之前写，重试拿到的是最新一轮
           if (event.digest) {
             const digest = event.digest;

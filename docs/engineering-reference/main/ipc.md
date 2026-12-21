@@ -162,6 +162,8 @@ null 删除覆盖字段；留空不改变 pi 默认。设置页标明新启动�
 
 - 通道域：`contextEngine:*`（`CONTEXT_REPORT`、`CONTEXT_PROJECTION`）、`knowledge-memory:*`（`MEMORY_LIST`、`MEMORY_SHOW`、`MEMORY_SEARCH`、`MEMORY_WIKI_VERSIONS`、`MEMORY_WIKI_PAGE`、`MEMORY_REVOKE`、`MEMORY_DECIDE`、`MEMORY_CHANGED`）、`dreaming:*`（`DREAM_STATUS`、`DREAM_CONFIGURE`、`DREAM_BRANCHES`、`DREAM_RUN`、`DREAM_CHANGED`），定义在 `src/shared/types/ipc.ts` 与 `src/shared/contextMemoryIpc.ts`。
 - 全部处理器仅接受主界面与设置窗口（`isMainWebContents || isSettingsWebContents`），入参按 `unknown` 严格收窄，只传 `conversationId` / `projectId` / `scope` / `id` / `ref`，不接受磁盘路径。
+- `contextEngine.report` 供「上下文与待办」使用，只返回聚合报告、工作状态及压缩块索引，不传原始正文、工具参数或 schema；`projection` 才是按需打开双轨详情使用的消息投影。报告用 Pi `buildSessionProjection` 处理原生压缩和 `context_edit`，用账本恢复稳定引用及自主压缩块。趋势优先使用发送前的校准样本，无样本时按当前可见分支重估并标明 `reconstructed`，不能把实际用量冒充预测。
+- 侧栏把工具调用、结果与消息封装从会话占用中拆分，不能再加到总量上；若固定开销已耗尽上报总量但仍有历史，则显示本地分项估算和警告，不回写 worker。回归：`ContextSideView.test.tsx`、`ContextMapView.test.tsx`。
 - 返回 `{ ok: true, ... } | { ok: false, error }`；`knowledgeMemory.onChanged` 与 `dreaming.onChanged` 返回取消订阅函数。
 - 回归：`src/main/ipc/contextEngine.test.ts`、`src/main/ipc/memory.test.ts`、`src/main/ipc/dreaming.test.ts`。
 

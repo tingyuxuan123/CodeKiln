@@ -7,6 +7,7 @@ import {
   evaluateBudget,
   renderBudgetLine,
 } from '@shared/contextEngine';
+import type { PartitionName, RequestManifest } from '@shared/contextEngine/requestManifest';
 import type { LedgerMessage, SessionContextSnapshot } from './ledger';
 import type { MemoryProjection } from './memoryPrefix';
 import { RESTRICTED_REQUEST_NOTICE } from './restrictedGate';
@@ -18,6 +19,7 @@ export interface ProjectContextOptions {
   now?: number;
   /** System and tool tokens already known to the caller. */
   overhead?: number;
+  toolTokens?: number;
   restricted?: boolean;
   memoryErrors?: string[];
   thinkingEnabled?: boolean;
@@ -32,6 +34,7 @@ export interface ProjectContextResult {
   messages: AgentMessage[];
   report: BudgetReport;
   top: ProjectedTopBlock[];
+  partitions: RequestManifest['partitions'];
 }
 
 interface ProjectedEntry {
@@ -597,11 +600,38 @@ export function projectContextMessages(
   if (options.memory?.text) messages.unshift(runtimeMessage(options.memory.text, 0));
   if (options.memory?.pending && !restricted)
     messages.push(runtimeMessage(options.memory.pending, now));
-  const top = projected
-    .filter((entry) => entry.ref !== undefined)
-    .map((entry) => ({ ref: entry.ref as string, tokens: estimateLocalTokens(entry.message) }))
-    .sort((left, right) => right.tokens - left.tokens || left.ref.localeCompare(right.ref))
-    .slice(0, 5);
+  const weights = new Map<PartitionName, number>();
+  const add = (name: PartitionName, size: number) =>
+    weights.set(name, (weights.get(name) ?? 0) + size);
+  const definitionTokens = Math.min(overhead, options.toolTokens ?? 0);
+  add('tools', definitionTokens);
+  add('policy', overhead - definitionTokens);
+  const top: ProjectedTopBlock[] = [];
+  // Attribute the rounded *prefix difference*, not the sum of rounded
+  // records. Thousands of short records can otherwise eat the runtime slot.
+  let attributedBytes = 0;
+  const attribute = (key: PartitionName, message: AgentMessage) => {
+    const bytes = utf8Bytes(message);
+    const before = Math.ceil(attributedBytes / 3);
+    attributedBytes += bytes + 1; // one JSON separator per record before the runtime tail
+    add(key, Math.ceil(attributedBytes / 3) - before);
+    return Math.ceil(bytes / 3);
+  };
+  for (const entry of projected) {
+    const role = entry.message.role;
+    const key =
+      entry.summary || role === 'branchSummary' || role === 'compactionSummary'
+        ? 'history'
+        : role === 'toolResult'
+          ? 'results'
+          : role === 'custom'
+            ? 'runtime'
+            : 'conversation';
+    const size = attribute(key, entry.message);
+    if (entry.ref) top.push({ ref: entry.ref, tokens: size });
+  }
+  top.sort((a, b) => b.tokens - a.tokens || a.ref.localeCompare(b.ref));
+  top.splice(5);
 
   const body = runtimeBody(snapshot, options, now);
   const placeholderTail = runtimeBlock(body, 'placeholder', restricted);
@@ -613,5 +643,16 @@ export function projectContextMessages(
   if (utf8Bytes(finalMessages) > utf8Bytes(placeholderMessages)) {
     throw new Error('fixed budget slot overflow');
   }
-  return { messages: finalMessages, report, top };
+  // The bound counts array separators and the fixed-size runtime slot once.
+  // Only program-inserted memory (not user text imitating tags) is attributed here.
+  const inserted =
+    messages.length > projected.length ? new Set(projected.map((e) => e.message)) : undefined;
+  if (inserted) {
+    for (const message of messages) if (!inserted.has(message)) attribute('memory', message);
+  }
+  add('runtime', localBound - overhead - Math.ceil(attributedBytes / 3));
+  const partitions = [...weights]
+    .filter(([, value]) => value > 0)
+    .map(([name, tokens]) => ({ name, tokens }));
+  return { messages: finalMessages, report, top, partitions };
 }

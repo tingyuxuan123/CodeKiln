@@ -1,7 +1,10 @@
+import { type JsonObject, validateToolArguments } from '@earendil-works/pi-ai';
+import { SessionManager } from '@earendil-works/pi-coding-agent';
 import type { JsonSchema } from '@shared/capabilities/types';
-import type { BudgetReport } from '@shared/contextEngine';
+import { type BudgetReport, estimateLocalTokens } from '@shared/contextEngine';
 import { describe, expect, it, vi } from 'vitest';
 import { matchesJsonSchema } from '../../tooling/jsonSchemaMatch';
+import { ContextLedger } from '../contextEngine/ledger';
 import { createCompressContextTool } from './compressContext';
 import { createContextStatusTool } from './contextStatus';
 import { createWorkingStateUpdateTool } from './workingStateUpdate';
@@ -481,5 +484,305 @@ describe('context_status', () => {
     expect(parsed.uncompressed_ranges).toEqual([
       { start_ref: 'm00001', end_ref: 'm00005', message_count: 5 },
     ]);
+  });
+
+  const manifest = (revision: string, label: string) => ({
+    revision,
+    budget: { ...report, secret: 'hidden-budget' },
+    restricted: false,
+    partitions: [{ name: 'history' as const, tokens: 1000, secret: 'hidden-partition' }],
+    largest: [{ ref: `${label}-ref`, tokens: 900, secret: 'hidden-largest' }],
+    secret: 'hidden-manifest',
+  });
+  const manifests = () => ({
+    ...statusInput(),
+    lastSent: { ...manifest('older', 'sent'), actualInput: 1500, cachedRead: 300, cacheWrite: 0 },
+    nextPreview: manifest('rev-1', 'preview'),
+  });
+  const call = async (tool: ReturnType<typeof createContextStatusTool>, raw: unknown) => {
+    const prepared = tool.prepareArguments!(raw);
+    const args = validateToolArguments(tool, {
+      type: 'toolCall',
+      id: 'status',
+      name: tool.name,
+      arguments: prepared as JsonObject,
+    });
+    const result = await tool.execute('status', args, undefined, undefined, undefined as never);
+    const text = result.content[0]?.type === 'text' ? result.content[0].text : '';
+    const page = JSON.parse(text);
+    expect(result.details).toEqual(page);
+    expect(Buffer.byteLength(text)).toBeLessThanOrEqual(16 * 1024);
+    expect(estimateLocalTokens(page)).toBeLessThanOrEqual(4000);
+    return page;
+  };
+
+  it('在 pi schema 前归一化字符串化参数、占位值，保留明确的空 include', async () => {
+    const tool = createContextStatusTool({ snapshot: statusSnapshot, status: manifests });
+    const raw = { target: ' last_sent ', include: '[" partitions "]', cursor: '  ' };
+    const prepared = tool.prepareArguments!(JSON.stringify(raw));
+    expect(prepared).toEqual({ target: 'last_sent', include: ['partitions'] });
+    expect(tool.prepareArguments!(prepared)).toEqual(prepared);
+    expect(tool.prepareArguments!({ target: '', include: null, cursor: null })).toEqual({});
+    const page = await call(tool, raw);
+    expect(page.last_sent).toMatchObject({
+      revision: 'older',
+      actual_input: 1500,
+      cached_read: 300,
+      cache_write: 0,
+      partitions: [{ name: 'history', tokens: 1000 }],
+    });
+    expect(page.actual_minus_estimate).toBe(300);
+    expect(page.cache_read_ratio).toBe(0.2);
+    expect(page).not.toHaveProperty('next_preview');
+    expect(JSON.stringify(page)).not.toMatch(/preview-|hidden-|sent-ref/);
+    const empty = await call(tool, { include: [] });
+    expect(empty).toMatchObject({
+      compress_must_end_before: 'm00005',
+      latest_real_user_ref: 'm00004',
+      next_preview_status: 'ready',
+      items: [],
+      next_cursor: null,
+    });
+    expect(JSON.stringify(empty)).not.toMatch(/partitions|largest|active_ranges|hidden-/);
+  });
+
+  it('只返回所选预测的最大项，不拿旧报告或过期预览冒充下一次请求', async () => {
+    const tool = createContextStatusTool({ snapshot: statusSnapshot, status: manifests });
+    const args = { target: 'next_preview', include: ['largest'] };
+    const page = await call(tool, args);
+    expect(page).toMatchObject({
+      next_preview: { revision: 'rev-1', budget: report },
+      largest_total: 1,
+      items: [{ section: 'largest', value: { ref: 'preview-ref', tokens: 900 } }],
+    });
+    expect(JSON.stringify(page)).not.toMatch(/last_sent|sent-ref|hidden-|partitions/);
+    for (const status of [
+      statusInput,
+      () => ({ ...manifests(), nextPreview: manifest('old', 'stale') }),
+    ]) {
+      const unavailable = await call(
+        createContextStatusTool({ snapshot: statusSnapshot, status }),
+        args
+      );
+      expect(unavailable).toMatchObject({ next_preview_status: 'unavailable', items: [] });
+      expect(JSON.stringify(unavailable)).not.toMatch(/stale-|b00001|sent-ref/);
+    }
+  });
+
+  it('保护最新真实用户，按存储顺序只提醒尚未完成的交付前待办', async () => {
+    const tool = createContextStatusTool({
+      snapshot: () =>
+        snapshot({
+          messages: [
+            ...compressMessages(),
+            msg('m00006', 'user', { realUser: false, group: 'g3' }),
+          ],
+          currentGroup: 'g3',
+          working: {
+            revision: 2,
+            goal: '',
+            notes: '',
+            todos: ['open', 'done', 'dropped', 'open', 'open'].map((status, i) => ({
+              id: `t${i}`,
+              body: `body-${i}`,
+              status,
+              before_delivery: i !== 3,
+            })),
+          },
+        }),
+      status: statusInput,
+    });
+    const page = await call(tool, { include: ['protected', 'tasks'] });
+    expect(page).toMatchObject({
+      compress_must_end_before: 'm00005',
+      protected_records_total: 1,
+      before_delivery_intents_total: 2,
+      intent_reminders_total: 0,
+      items: [
+        { section: 'before_delivery_intents', value: { ref: 'todo/t0', body: 'body-0' } },
+        { section: 'before_delivery_intents', value: { ref: 'todo/t4', body: 'body-4' } },
+        {
+          section: 'protected_records',
+          value: { ref: 'm00004', protection_reasons: ['latest_real_user'] },
+        },
+      ],
+    });
+    expect(JSON.stringify(page)).not.toMatch(/body-[123]|active_ranges|partitions|largest/);
+    const ranges = await call(tool, { include: ['ranges'] });
+    expect(ranges.uncompressed_ranges_total).toBe(1);
+    expect(JSON.stringify(ranges)).not.toMatch(/body-|protected_records|before_delivery_intents/);
+  });
+
+  it('拒绝额外字段、错误类型和伪造游标，不把参数带入结果', async () => {
+    const tool = createContextStatusTool({ snapshot: statusSnapshot, status: manifests });
+    for (const raw of [
+      null,
+      [],
+      { target: 'all' },
+      { include: ['tasks', null] },
+      { include: ['other'] },
+      { include: {} },
+      { cursor: 1 },
+      { cursor: 'x'.repeat(5000) },
+      { cursor: ' '.repeat(5000) },
+      { include: new Array(1) },
+      { extra: true },
+      {
+        cursor: Buffer.from(JSON.stringify({ offset: -1, query: 'forged' })).toString('base64url'),
+      },
+    ]) {
+      await expect(
+        tool.execute('bad', raw as never, undefined, undefined, undefined as never)
+      ).rejects.toThrow(/InvalidArguments|CursorExpired/);
+    }
+  });
+
+  it('连续真实查询写入 call/result、校准和新预测后仍能读完同一快照，内容或查询变化则失效', async () => {
+    const manager = SessionManager.inMemory();
+    const ledger = new ContextLedger(manager);
+    manager.appendMessage({ role: 'user', timestamp: 1, content: 'first' });
+    const todos = Array.from({ length: 100 }, (_, i) => ({
+      id: `t${i}`,
+      body: `任务 ${i} ${'树'.repeat(85)}`,
+      status: 'open' as const,
+      before_delivery: true,
+    }));
+    ledger.save({ revision: 1, goal: '', notes: '', todos });
+    const ask = (id: string) =>
+      manager.appendMessage({
+        role: 'assistant',
+        timestamp: 2,
+        provider: 'test',
+        model: 'test',
+        api: 'openai-completions',
+        stopReason: 'toolUse',
+        content: [{ type: 'toolCall', name: 'context_status', arguments: {}, id }],
+        usage: {
+          input: 4,
+          output: 1,
+          totalTokens: 5,
+          cacheRead: 0,
+          cacheWrite: 0,
+          cost: { input: 0, output: 0, total: 0, cacheRead: 0, cacheWrite: 0 },
+        },
+      });
+    ask('q0');
+    const tool = createContextStatusTool({
+      snapshot: () => ledger.snapshot(),
+      status: () => {
+        const { revision, messages } = ledger.snapshot();
+        return { ...manifests(), nextPreview: manifest(revision, `view-${messages.length}`) };
+      },
+    });
+    const query = { target: 'both', include: ['tasks', 'ranges', 'largest'] };
+    const first = await call(tool, query);
+    expect(first.next_cursor).toEqual(expect.any(String));
+    expect(first.before_delivery_intents_total).toBe(todos.length);
+    expect(first.pending_tool_results).toBe(1);
+    for (const change of [
+      { include: ['tasks'] },
+      { target: 'next_preview' },
+      { cursor: `${first.next_cursor}x` },
+    ]) {
+      await expect(call(tool, { ...query, cursor: first.next_cursor, ...change })).rejects.toThrow(
+        /CursorExpired|InvalidArguments/
+      );
+    }
+    let page = first;
+    const refs: string[] = [];
+    const largest: string[] = [];
+    let i = 0;
+    for (;;) {
+      expect(page.snapshot_revision).toBe(first.snapshot_revision);
+      expect(page.compress_must_end_before).toBe('m00002');
+      expect(page.before_delivery_intents_total).toBe(todos.length);
+      expect(page.warnings).toEqual(first.warnings);
+      expect(page.items.length).toBeGreaterThan(0);
+      for (const item of page.items) {
+        if (item.section === 'before_delivery_intents') refs.push(item.value.ref);
+        if (item.section === 'largest') largest.push(`${item.target}:${item.value.ref}`);
+      }
+      if (!page.next_cursor) break;
+      expect(i).toBeLessThan(10);
+      manager.appendMessage({
+        role: 'toolResult',
+        timestamp: 3,
+        toolName: 'context_status',
+        toolCallId: `q${i}`,
+        content: [{ type: 'text', text: JSON.stringify(page) }],
+        isError: false,
+      });
+      ledger.record({ contextWindow: 99999 }, { local: 24, estimatedBeforeSend: 24, actual: 25 });
+      ask(`q${++i}`);
+      page = await call(tool, { ...query, cursor: page.next_cursor });
+    }
+    expect(refs).toEqual(todos.map(({ id }) => `todo/${id}`));
+    expect(largest).toEqual(['last_sent:sent-ref', 'next_preview:view-2-ref']);
+    const fresh = await call(tool, query);
+    ledger.save({ revision: 2, goal: 'changed', notes: '', todos });
+    await expect(call(tool, { ...query, cursor: fresh.next_cursor })).rejects.toThrow(
+      /CursorExpired/
+    );
+    const afterSave = await call(tool, query);
+    manager.appendMessage({ role: 'user', timestamp: 4, content: 'new user' });
+    await expect(call(tool, { ...query, cursor: afterSave.next_cursor })).rejects.toThrow(
+      /CursorExpired/
+    );
+  });
+
+  it('大报告只在 items 中分页，不在旧字段、嵌套 manifest 或 details 重复列表', async () => {
+    const blocks = Array.from({ length: 120 }, (_, i) => ({
+      id: `b${i}`,
+      start_ref: `m${i}`,
+      end_ref: `m${i}`,
+      topic: `range ${i}`,
+      summary: 'secret',
+    }));
+    let currentGroup = 'g119';
+    const options = {
+      snapshot: () =>
+        snapshot({
+          blocks,
+          allBlocks: blocks,
+          currentGroup,
+          messages: blocks.map((b, i) => msg(b.start_ref, 'assistant', { group: `g${i}` })),
+        }),
+      status: manifests,
+    };
+    const tool = createContextStatusTool(options);
+    const first = await call(tool, {});
+    expect(first.next_cursor).toEqual(expect.any(String));
+    expect(first.active_ranges_total).toBe(blocks.length);
+    expect(first).not.toHaveProperty('active_ranges');
+    expect(first).not.toHaveProperty('uncompressed_ranges');
+    expect(first).not.toHaveProperty('largest');
+    expect(first.next_preview.partitions).toEqual([{ name: 'history', tokens: 1000 }]);
+    expect(first.next_preview).not.toHaveProperty('largest');
+    expect(JSON.stringify(first)).not.toContain('secret');
+    const second = await call(tool, { cursor: first.next_cursor });
+    expect(second.active_ranges_total).toBe(first.active_ranges_total);
+    expect(second.items[0]).not.toEqual(first.items[0]);
+    await expect(
+      call(createContextStatusTool(options), { cursor: first.next_cursor })
+    ).rejects.toThrow(/CursorExpired/);
+    currentGroup = 'g118';
+    await expect(call(tool, { cursor: first.next_cursor })).rejects.toThrow(/CursorExpired/);
+  });
+
+  it('单条必需记录本身超限时明确失败而不是空页死循环或静默截断', async () => {
+    const tool = createContextStatusTool({
+      snapshot: () =>
+        snapshot({
+          working: {
+            revision: 1,
+            goal: '',
+            notes: '',
+            todos: [{ id: 'huge', status: 'open', before_delivery: true, body: '树'.repeat(6000) }],
+          },
+        }),
+      status: statusInput,
+    });
+    await expect(call(tool, { include: ['tasks'] })).rejects.toThrow(/BudgetExceeded/);
+    expect((await call(tool, { include: [] })).items).toEqual([]);
   });
 });

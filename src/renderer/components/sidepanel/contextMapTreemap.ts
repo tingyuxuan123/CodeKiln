@@ -1,3 +1,25 @@
+// Layout adapted from ruagent's treemap.ts, based on yetone/magpie's
+// internal/gui/assets/context.js (e5c2eb9415011e668b20baca25f364bc47402d6b).
+// Copyright (c) 2026 yetone
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in all
+// copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
+
 export type ContextMapKind =
   | 'policy'
   | 'tools'
@@ -7,17 +29,27 @@ export type ContextMapKind =
   | 'results'
   | 'runtime';
 
+export interface ContextMapItem {
+  label: string;
+  count: number;
+  tokens: number;
+}
+
 export interface ContextMapClass {
   key: ContextMapKind;
   label: string;
   tokens: number;
+  items?: ContextMapItem[];
 }
+
+type ItemRow = ContextMapItem & { key: string; kind: ContextMapKind };
 
 export interface ContextMapTile {
   key: string;
   kind: ContextMapKind | '';
   label: string;
   free?: boolean;
+  items: ItemRow[];
   tokens: number;
   x: number;
   y: number;
@@ -98,6 +130,48 @@ function squarify<T extends { v: number }>(
 
 const TILE_FLOOR = 700;
 const TILE_SIDE = 16;
+const MIN_ITEM_AREA = 1500;
+const MAX_ITEMS = 12;
+
+function floorAreas<T extends { v: number }>(values: T[], area: number): T[] {
+  const sum = values.reduce((s, value) => s + value.v, 0);
+  const floor = (sum * TILE_FLOOR) / Math.max(1, area);
+  return values.map((value) => ({ ...value, v: Math.max(value.v, floor) }));
+}
+
+function classTiles({ a: { c }, x, y, w, h }: Placed<{ c: ContextMapClass }>): ContextMapTile[] {
+  // A translated label isn't an identity, even within the same class.
+  const items = (c.items ?? [])
+    .map((item, index) => ({ ...item, key: `${c.key}:${index}`, kind: c.key }))
+    .filter((item) => item.tokens > 0)
+    .sort((a, b) => b.tokens - a.tokens);
+  const whole = { key: c.key, kind: c.key, label: c.label, tokens: c.tokens, items, x, y, w, h };
+  const area = w * h;
+  if (!items.length || area < MIN_ITEM_AREA * 2) return [whole];
+
+  const total = items.reduce((sum, item) => sum + item.tokens, 0);
+  const large = items
+    .slice(0, MAX_ITEMS)
+    .filter((item) => (item.tokens / total) * area >= MIN_ITEM_AREA);
+  if (!large.length) return [whole];
+  const groups = large.map((item) => [item]);
+  if (large.length < items.length) groups.push(items.slice(large.length));
+  const values = groups.map((group) => {
+    const tokens = group.reduce((sum, item) => sum + item.tokens, 0);
+    return { v: tokens, tokens: (tokens / total) * c.tokens, items: group };
+  });
+  const parts = squarify(floorAreas(values, area), x, y, w, h);
+  // Don't leave a sliver that can't be targeted. The list still exposes all rows.
+  if (parts.some((part) => Math.min(part.w, part.h) < 14)) return [whole];
+  return parts.map(({ a, ...rect }) => ({
+    ...rect,
+    key: a.items.length === 1 ? a.items[0].key : `${c.key}:other`,
+    kind: c.key,
+    label: c.label,
+    tokens: a.tokens,
+    items: a.items,
+  }));
+}
 
 /**
  * Squarified treemap layout ported from ruagent's `treemap.ts`.
@@ -110,21 +184,22 @@ export function tilesOf(
   W: number,
   H: number
 ): ContextMapTile[] {
-  const scale = Math.max(capacity, used, 1);
+  const scale = Math.max(capacity, used);
   const across = W >= H;
   const long = across ? W : H;
   const usedLen =
-    used < scale
-      ? Math.min(long, Math.max(long * (used / scale) ** 0.35, Math.min(long, 36)))
-      : long;
-  const tiles: ContextMapTile[] = [];
+    used === 0
+      ? 0
+      : used < scale
+        ? Math.min(long, Math.max(long * (used / scale) ** 0.35, Math.min(long, 36)))
+        : long;
   const parts = classes.filter((c) => c.tokens > 0).sort((a, b) => b.tokens - a.tokens);
   const ur: [number, number, number, number] = across ? [0, 0, usedLen, H] : [0, 0, W, usedLen];
 
-  const area = ur[2] * ur[3];
-  const sum = parts.reduce((s, c) => s + c.tokens, 0);
-  const lo = sum > 0 ? (sum * TILE_FLOOR) / Math.max(1, area) : 0;
-  const partVals = parts.map((c) => ({ v: Math.max(c.tokens, lo), c }));
+  const partVals = floorAreas(
+    parts.map((c) => ({ v: c.tokens, c })),
+    ur[2] * ur[3]
+  );
 
   let partRects = squarify(partVals, ...ur);
   for (let n = 0; n < 8; n += 1) {
@@ -134,18 +209,7 @@ export function tilesOf(
     partRects = squarify(partVals, ...ur);
   }
 
-  for (const r of partRects) {
-    tiles.push({
-      key: r.a.c.key,
-      kind: r.a.c.key,
-      label: r.a.c.label,
-      tokens: r.a.c.tokens,
-      x: r.x,
-      y: r.y,
-      w: r.w,
-      h: r.h,
-    });
-  }
+  const tiles = partRects.flatMap(classTiles);
 
   if (used < scale) {
     const [fx, fy, fw, fh] = across ? [usedLen, 0, W - usedLen, H] : [0, usedLen, W, H - usedLen];
@@ -154,6 +218,7 @@ export function tilesOf(
       kind: '',
       label: '',
       free: true,
+      items: [],
       tokens: scale - used,
       x: fx,
       y: fy,

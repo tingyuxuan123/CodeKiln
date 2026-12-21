@@ -17,6 +17,8 @@ import { chatSurfaceBusy, chatTimelineActivity, MESSAGE_CACHE_TTL_MS } from './m
 import { cachedPartializeSessions } from './persistSnapshot';
 
 let onCapabilityAsk: ((request: CapabilityAskRequest) => void) | undefined;
+const addToast = vi.hoisted(() => vi.fn());
+vi.mock('@/components/ui/toast', () => ({ addToast }));
 let onAgentEvent: ((event: RendererAgentEvent) => void) | undefined;
 let onDispatchEvent: ((event: DispatchMainEvent) => void) | undefined;
 let sourceProjection: SourceAuthorityProjection = { projects: [], conversations: [] };
@@ -2695,6 +2697,39 @@ describe('typed Agent child projection', () => {
       for (const id of ['parent', 'cold', 'child-1']) {
         onAgentEvent?.({ type: 'title-generated', conversationId: id, title: '__reset__' });
       }
+    });
+
+    it('仅在当前会话成功交付时提醒未完成的交付前待办，不因重复事件再次提示', async () => {
+      addToast.mockClear();
+      const todos = [
+        { id: 'a', body: 'Confirm changes', status: 'open', before_delivery: true },
+        { id: 'b', body: 'Done task', status: 'done', before_delivery: true },
+        { id: 'c', body: 'Ordinary task', status: 'open', before_delivery: false },
+      ];
+      const occupancy = { autonomous: { working: { todos } } };
+      seedStartedRoot('parent', { occupancy, lastSeq: 0 });
+      sessionsModule.useSessionsStore.setState({ activeId: 'parent' });
+      turnCompleted('parent');
+      turnCompleted('parent');
+      await vi.waitFor(() => expect(addToast).toHaveBeenCalledTimes(1), { timeout: 500 });
+      expect(addToast).toHaveBeenCalledWith(
+        expect.objectContaining({ type: 'warning', description: 'Confirm changes' })
+      );
+      onAgentEvent?.({
+        type: 'turn-completed',
+        identity: { sessionId: 'parent', generation: 'g1' },
+        seq: 3,
+        turnId: 'cancelled',
+        aborted: true,
+      });
+      onAgentEvent?.({
+        type: 'turn-completed',
+        identity: { sessionId: 'parent', generation: 'old' },
+        seq: 4,
+        turnId: 'stale',
+      });
+      await vi.dynamicImportSettled();
+      expect(addToast).toHaveBeenCalledTimes(1);
     });
 
     it('已 started 的 root 会话收到 turn-completed{digest} → summarizeTitle 以 rolling 输入调用', async () => {

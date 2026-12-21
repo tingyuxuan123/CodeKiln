@@ -22,6 +22,7 @@ import type {
 } from '@shared/compactionSettings';
 import type {
   ContextProjectionResult,
+  ContextReportResult,
   DreamBranchesResult,
   DreamChangedEvent,
   DreamConfigureRequest,
@@ -1830,7 +1831,7 @@ const electronAPI = {
       ipcRenderer.invoke(IPC_CHANNELS.DESIGN_WINDOW_PROMPT, input),
   },
   contextEngine: {
-    report: (conversationId: string): Promise<ContextProjectionResult> =>
+    report: (conversationId: string): Promise<ContextReportResult> =>
       ipcRenderer.invoke(IPC_CHANNELS.CONTEXT_REPORT, { conversationId }),
     projection: (conversationId: string): Promise<ContextProjectionResult> =>
       ipcRenderer.invoke(IPC_CHANNELS.CONTEXT_PROJECTION, { conversationId }),

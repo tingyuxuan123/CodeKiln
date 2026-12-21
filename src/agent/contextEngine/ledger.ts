@@ -18,6 +18,11 @@ import {
   validateAndPlanRanges,
   type WorkingState,
 } from '@shared/contextEngine';
+import {
+  isRequestRecord,
+  type RequestManifest,
+  type RequestRecord,
+} from '@shared/contextEngine/requestManifest';
 import { legacyMemoryReviewEntries } from '../legacyMemoryReviewHistory';
 
 export interface LedgerMessage extends RangeMessage {
@@ -29,6 +34,8 @@ export interface LedgerMessage extends RangeMessage {
   archived: boolean;
 }
 export interface SessionContextSnapshot {
+  lastSent?: RequestManifest;
+  nextPreview?: RequestManifest;
   messages: LedgerMessage[];
   blocks: CompressionBlock[];
   allBlocks: CompressionBlock[];
@@ -225,6 +232,16 @@ export class ContextLedger {
     let turn: string | undefined;
     const calls = new Map<string, string>();
     const branch = this.manager.getBranch();
+    // Do not replay every historical request measurement. Only the latest
+    // record on this branch is relevant; edits after it invalidate its preview.
+    const lastRecord = branch.findLast(
+      (e) => e.type === 'custom' && e.customType === 'enso.context-request'
+    );
+    if (lastRecord?.type === 'custom' && isRequestRecord(lastRecord.data)) {
+      s.lastSent = lastRecord.data.lastSent;
+      if (lastRecord === branch.at(-1) && lastRecord.data.nextPreview)
+        s.nextPreview = lastRecord.data.nextPreview;
+    }
     const anchoredHere = new Set<string>();
     for (const entry of branch) {
       const binding = readCustom(entry);
@@ -282,6 +299,7 @@ export class ContextLedger {
         }
       }
     }
+    if (s.nextPreview && s.nextPreview.revision !== s.revision) delete s.nextPreview;
     if (!this.readOnly) {
       // A branch taken before an old mapping entry needs its own copy of inherited
       // anchors: branch-only readers must not rely on a sibling's private records.
@@ -351,5 +369,9 @@ export class ContextLedger {
   }
   record(config: BudgetConfig, sample: BudgetSample) {
     appendBudgetSample(this.manager, this.snapshot().budget, config, sample);
+  }
+  recordRequest(record: RequestRecord) {
+    if (!isRequestRecord(record)) throw new Error('Invalid request measurement');
+    this.manager.appendCustomEntry('enso.context-request', record);
   }
 }

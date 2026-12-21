@@ -229,12 +229,45 @@ export function ContextProjectionTracks({
   const pieceTooltip = (piece: ContextProjectionPiece) => {
     const block = piece.blockId ? blockById.get(piece.blockId) : undefined;
     const head = piece.blockId
-      ? `${pieceLabel(piece)} ${block ? `${piece.blockId}「${block.topic}」` : piece.blockId}`
-      : pieceLabel(piece);
-    const body = piece.blockId
-      ? `${t('Raw history')} ~${formatTokenCount(piece.rawTokens)} → ${t('Projected history')} ~${formatTokenCount(piece.projectedTokens)} tokens`
-      : `~${formatTokenCount(piece.rawTokens)} tokens`;
-    return `${head}\n${body}`;
+      ? `${pieceLabel(piece, t)} ${block ? `${piece.blockId}「${block.topic}」` : piece.blockId}`
+      : pieceLabel(piece, t);
+    const body =
+      piece.blockId || piece.rawTokens !== piece.projectedTokens
+        ? `${t('Raw history')} ~${formatTokenCount(piece.rawTokens)} → ${t('Projected history')} ~${formatTokenCount(piece.projectedTokens)} tokens`
+        : `~${formatTokenCount(piece.rawTokens)} tokens`;
+    const lines = [head, body];
+    if (piece.protectedRef)
+      lines.push(`${t('Latest user message protected')} · ${piece.protectedRef}`);
+    if (piece.pendingCalls) lines.push(`${t('Pending tool calls')} · ${piece.pendingCalls}`);
+    return lines.join('\n');
+  };
+
+  const markers = (piece: ContextProjectionPiece, right: number, top: number, width: number) => {
+    if (width < 20) return null;
+    return (
+      <g pointerEvents="none">
+        {piece.protectedRef && (
+          <circle
+            data-projection-marker="protected"
+            cx={right - 8}
+            cy={top + 8}
+            r={2.5}
+            fill="var(--foreground)"
+          />
+        )}
+        {piece.pendingCalls > 0 && (
+          <circle
+            data-projection-marker="pending"
+            cx={right - (piece.protectedRef ? 16 : 8)}
+            cy={top + 8}
+            r={2.5}
+            fill="none"
+            stroke="var(--muted-foreground)"
+            strokeWidth={1.25}
+          />
+        )}
+      </g>
+    );
   };
 
   const mask = overflow
@@ -570,7 +603,7 @@ export function ContextProjectionTracks({
             const totalBytes = classes.reduce((sum, entry) => sum + entry.bytes, 0);
             const isSelected = index === selectedIndex;
             const isHot = hot?.has(index) === true;
-            const label = pieceLabel(piece);
+            const label = pieceLabel(piece, t);
             const shapes = [];
             if (piece.hasSummary) {
               const historyBytes = classes
@@ -679,6 +712,7 @@ export function ContextProjectionTracks({
               >
                 <title>{pieceTooltip(piece)}</title>
                 {shapes}
+                {markers(piece, ux + uw, UPPER_Y, uw)}
                 {isSelected &&
                   (piece.hasSummary
                     ? selectionRing(ux, UPPER_Y - SUMMARY_OUT, uw, TRACK_H + 2 * SUMMARY_OUT)
@@ -700,7 +734,7 @@ export function ContextProjectionTracks({
             const compressed = piece.blockId !== null;
             const isSelected = index === selectedIndex;
             const isHot = hot?.has(index) === true;
-            const label = pieceLabel(piece);
+            const label = pieceLabel(piece, t);
             return (
               <g
                 key={piece.index}
@@ -765,6 +799,7 @@ export function ContextProjectionTracks({
                     isHot
                   )
                 )}
+                {markers(piece, lx + lw, LOWER_Y, lw)}
                 {isSelected && selectionRing(lx, LOWER_Y, lw, TRACK_H)}
                 {focusedChip === index && focusRing(lx, LOWER_Y, lw, TRACK_H)}
               </g>
@@ -801,6 +836,18 @@ export function ContextProjectionTracks({
               {t('Collapsed original')}
             </span>
           )}
+          {pieces.some((piece) => piece.protectedRef) && (
+            <span className="inline-flex items-center gap-1.5">
+              <i className="size-1.5 rounded-full bg-foreground" />
+              {t('Latest user message protected')}
+            </span>
+          )}
+          {pieces.some((piece) => piece.pendingCalls > 0) && (
+            <span className="inline-flex items-center gap-1.5">
+              <i className="size-1.5 rounded-full border border-muted-foreground" />
+              {t('Pending tool calls')}
+            </span>
+          )}
         </div>
       )}
 
@@ -817,7 +864,7 @@ export function ContextProjectionTracks({
         {pieces.map((piece, index) => {
           const isSelected = index === selectedIndex;
           const compressed = piece.blockId !== null;
-          const dom = dominantKey(piece.rawClasses);
+          const dom = dominantKey(piece.nativeSummary ? piece.projectedClasses : piece.rawClasses);
           const dotStyle = compressed
             ? piece.projectedTokens > 0
               ? { background: 'var(--cp-map-history)' }
@@ -829,6 +876,7 @@ export function ContextProjectionTracks({
               type="button"
               data-projection-piece={piece.index}
               title={pieceTooltip(piece)}
+              aria-label={pieceTooltip(piece)}
               aria-pressed={isSelected}
               tabIndex={rovingIndex === index ? 0 : -1}
               className={cn(
@@ -870,7 +918,7 @@ export function ContextProjectionTracks({
               }}
             >
               <i className="inline-block size-2 shrink-0 rounded-full" style={dotStyle} />
-              {pieceLabel(piece)}
+              {pieceLabel(piece, t)}
             </button>
           );
         })}

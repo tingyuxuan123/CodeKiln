@@ -103,7 +103,11 @@ it('empty freeze is stable, unavailable scans never infer revocation and restric
   expect(bodies(requests[2]).join()).not.toContain('sensitive local path');
   await add('cannot deliver yet');
   await session.prompt('long '.repeat(50000));
-  expect(bodies(requests[3]).join()).not.toContain('cannot deliver yet');
+  expect(requests).toHaveLength(3);
+  expect(session.messages.at(-1)).toMatchObject({
+    stopReason: 'error',
+    errorMessage: expect.stringContaining('BudgetBlocked'),
+  });
   expect(
     manager.getBranch().filter((e) => e.type === 'custom' && e.customType === 'enso.memory-change')
   ).toHaveLength(1);

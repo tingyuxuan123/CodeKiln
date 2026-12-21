@@ -1,95 +1,41 @@
 import type { AgentMessage } from '@earendil-works/pi-agent-core';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { RESTRICTED_REQUEST_NOTICE, RestrictedGate, restrictSystemTools } from './restrictedGate';
 
-function fakePi(initial: string[]) {
-  let active = [...initial];
-  const setActiveTools = vi.fn((names: string[]) => {
-    active = [...names];
-  });
-  return {
-    pi: {
-      getActiveTools: () => active,
-      setActiveTools,
-    },
-    setActiveTools,
-    active: () => active,
-  };
-}
-
 describe('RestrictedGate', () => {
-  it('saves active tools, narrows to maintenance tools, and restores after a commit plus allowed budget', () => {
-    const { pi, setActiveTools, active } = fakePi(['read', 'bash', 'compress_context']);
+  it('restores only after both a commit and an allowed normal budget', () => {
     const gate = new RestrictedGate();
     expect(gate.restricted).toBe(false);
-
-    gate.update(pi, false);
+    gate.update(false);
+    gate.update(true);
     expect(gate.restricted).toBe(true);
-    expect(setActiveTools).toHaveBeenCalledTimes(1);
-    expect(active()).toEqual(['compress_context', 'context_outline']);
-
-    gate.update(pi, false);
-    expect(setActiveTools).toHaveBeenCalledTimes(1);
-
-    gate.update(pi, true);
-    expect(gate.restricted).toBe(true);
-    expect(setActiveTools).toHaveBeenCalledTimes(1);
-
     gate.committed();
-    gate.update(pi, true);
+    gate.update(true);
     expect(gate.restricted).toBe(false);
-    expect(setActiveTools).toHaveBeenLastCalledWith(['read', 'bash', 'compress_context']);
-    expect(active()).toEqual(['read', 'bash', 'compress_context']);
-
-    gate.update(pi, false);
+    gate.update(false);
+    gate.update(true);
     expect(gate.restricted).toBe(true);
-    expect(active()).toEqual(['compress_context', 'context_outline']);
   });
 
   it('stays restricted while the budget is still disallowed and restores later', () => {
-    const { pi, active } = fakePi(['read']);
     const gate = new RestrictedGate();
-    gate.update(pi, false);
+    gate.update(false);
     gate.committed();
-    gate.update(pi, false);
+    gate.update(false);
     expect(gate.restricted).toBe(true);
-    expect(active()).toEqual(['compress_context', 'context_outline']);
-    gate.update(pi, true);
+    gate.update(true);
     expect(gate.restricted).toBe(false);
-    expect(active()).toEqual(['read']);
   });
 
-  it('reset restores tools on abort and is idempotent when not restricted', () => {
-    const { pi, setActiveTools, active } = fakePi(['read', 'edit']);
+  it('settlement clears restricted state and commit evidence', () => {
     const gate = new RestrictedGate();
-    gate.reset(pi);
-    expect(setActiveTools).not.toHaveBeenCalled();
-
-    gate.update(pi, false);
-    gate.reset(pi);
-    expect(gate.restricted).toBe(false);
-    expect(active()).toEqual(['read', 'edit']);
-    setActiveTools.mockClear();
-    gate.reset(pi);
-    expect(setActiveTools).not.toHaveBeenCalled();
-  });
-
-  it('does not save a live reference to the original tool list', () => {
-    const original = ['read', 'bash'];
-    let active = original;
-    const setActiveTools = vi.fn((names: string[]) => {
-      active = names;
-    });
-    const pi = {
-      getActiveTools: () => active,
-      setActiveTools,
-    };
-    const gate = new RestrictedGate();
-    gate.update(pi, false);
-    original.push('later-mutation');
+    gate.update(false);
     gate.committed();
-    gate.update(pi, true);
-    expect(active).toEqual(['read', 'bash']);
+    gate.reset();
+    gate.reset();
+    expect(gate.restricted).toBe(false);
+    gate.update(false);
+    expect(gate.requiresMaintenance(true)).toBe(true);
   });
 });
 
