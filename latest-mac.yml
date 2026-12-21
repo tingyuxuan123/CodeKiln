@@ -1,29 +1,34 @@
-version: 0.3.41
+version: 0.3.44
 files:
-  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.41/CodeKiln-0.3.41-arm64-mac.zip
-    sha512: HL81lBikmnzNAsFV8J6MsAUuxGsl84gu5Qf8P7/89cEq9e6Om+MmgS1r8pHzK+CDntWRv45Kn1VGAn84Ls1ZsA==
-    size: 189042598
-  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.41/CodeKiln-0.3.41-arm64.dmg
-    sha512: qu9n8DRrnwHq0hTG7nn/gaSiZpfARb6o5exJI4weJBhY0/sB/yby+5t2LOzb/TCx3OD8eezIWtzl6DU+m95emA==
-    size: 183312511
-path: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.41/CodeKiln-0.3.41-arm64-mac.zip
-sha512: HL81lBikmnzNAsFV8J6MsAUuxGsl84gu5Qf8P7/89cEq9e6Om+MmgS1r8pHzK+CDntWRv45Kn1VGAn84Ls1ZsA==
-releaseDate: 2026-12-18T09:52:20.555Z
-releaseName: CodeKiln 0.3.41 — 个人测试
+  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.44/CodeKiln-0.3.44-arm64-mac.zip
+    sha512: Ex5rxYBjKlps9jxltf2AgX68XtXJu4/Yivxy5oWE1b33S+ehfyIuG5M+h4H2j6jyGk/gE9BsZa1kavzOZEu6Pw==
+    size: 189221983
+  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.44/CodeKiln-0.3.44-arm64.dmg
+    sha512: hKidU4Nvv6AKwAinvCyaZinkAAZgzeAJvDw4oPLpbAvFvyAdynWxdo0Wcqlzwj8phNQWQu3+RF+7b8R3L9Jaqg==
+    size: 183478953
+path: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.44/CodeKiln-0.3.44-arm64-mac.zip
+sha512: Ex5rxYBjKlps9jxltf2AgX68XtXJu4/Yivxy5oWE1b33S+ehfyIuG5M+h4H2j6jyGk/gE9BsZa1kavzOZEu6Pw==
+releaseDate: 2026-12-21T05:57:44.586Z
+releaseName: CodeKiln 0.3.44 — 个人测试
 releaseNotes: >
-  # CodeKiln 0.3.41
+  # CodeKiln 0.3.44
 
 
-  - 修复代码搜索指引推荐未启用工具的问题。未开启内置代码搜索且会话可直接调用 BCE 时，针对跨页面、接口和状态流转等问题，引导模型先单独使用
-  BCE，等结果返回后再核对本地代码。已知文件路径或精确符号仍可直接查找。
+  - 新增内置主题「极光磨砂」，支持明暗两套外观，可在设置 → 外观中与默认主题切换；启用插件主题时仍以插件主题为准。
 
-  - 会话中连续成功读取的图片会合并为可折叠的缩略图组，显示已查看的图片数量，追加图片时保留折叠状态。
+  - 上下文状态工具支持查看上次发送与下次预览的请求构成、受保护内容和最大占用项，并可通过游标分页继续查看。
 
-  - 在 macOS 分栏布局中打开右侧面板后，可以通过面板顶栏的空白区域拖动窗口。
+  - 右侧「上下文与待办」面板改为聚合报告：展示输入预测趋势、缓存读取与缓存创建、最大占用项、警告、意图提醒与交付前待办；完整 JSON 报告可按需展开。
+
+  - 上下文投影详情补齐压缩块来源：可跳转到提交工具调用与结果，查看同批压缩、被直接替代的历史块，并标注受保护消息、待回工具调用与 Pi 原生压缩/分支摘要。
+
+  - 上下文接近上限仅保留压缩工具时，不再改动会话可用工具集合；压缩请求本身超出预算时直接给出可读错误，提示手动压缩或缩短输入。
+
+  - 回合结束时若仍有未完成的交付前待办，会弹出提醒，不额外触发回合或修改会话内容。
 
 
   ---
 
 
-  个人测试通道 0.3.41：仅供信任 EnsoCode Local Signing 证书的 Mac arm64
+  个人测试通道 0.3.44：仅供信任 EnsoCode Local Signing 证书的 Mac arm64
   使用。不是正式发布（latest），未公证。安装与重启由用户操作。
