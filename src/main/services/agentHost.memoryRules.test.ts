@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { SessionIdentity } from '@shared/builtinAgents';
@@ -88,6 +88,7 @@ function setup() {
   const code = join(root, 'repo');
   mkdirSync(sessionRoot, { recursive: true });
   mkdirSync(code);
+  const canonicalCode = realpathSync(code);
   const projectId = '11111111-1111-4111-8111-111111111111';
   const parentId = '22222222-2222-4222-8222-222222222222';
   const registryFile = join(root, 'registry.json');
@@ -95,7 +96,9 @@ function setup() {
     registryFile,
     JSON.stringify({
       migrationVersion: 1,
-      projects: [{ projectId, kind: 'local', canonicalPath: code, version: 1, state: 'active' }],
+      projects: [
+        { projectId, kind: 'local', canonicalPath: canonicalCode, version: 1, state: 'active' },
+      ],
       conversations: [
         {
           conversationId: parentId,
@@ -111,7 +114,7 @@ function setup() {
   const registry = new SourceAuthorityRegistry({ registryFile, safeSessionRoot: sessionRoot });
   hoisted.userData = root;
   hoisted.registry = registry;
-  const projectKey = projectKeyForRoot(code);
+  const projectKey = projectKeyForRoot(canonicalCode);
   const memory = new MemoryService(root);
   const resolve = async (ref: string) => ({ isRealUserInput: true, text: ref });
   const rule = async (
