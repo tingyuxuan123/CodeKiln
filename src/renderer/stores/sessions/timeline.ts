@@ -17,6 +17,7 @@ import type {
   TurnPerf,
 } from '@shared/types/agent';
 import type { ProjectedApplyPatchOutcome, ProjectedFileChange } from '@shared/types/fileChanges';
+import { stripUserImageProcessingHints } from '@shared/userImageHints';
 import { readDesignCards } from '@/features/design/host/cards';
 import type { CardDescriptor } from '@/features/design/vetta/sdk/ui';
 import { unwrapMcpProxyCall } from '@/lib/mcpToolName';
@@ -1086,11 +1087,13 @@ function buildMessageTimeline(
     const absIndex = historyBaseIndex + messageIndex;
     // 本地气泡不是 worker 的新轮次，不能截断前一轮的计时、流式和工具状态。
     if (message.role === 'user' && message.optimistic) {
+      const images = message.content.filter((part) => part.type === 'image');
+      const rawText = partText(message);
       items.push({
         kind: 'user',
         key: `${absIndex}`,
-        text: partText(message),
-        images: message.content.filter((part) => part.type === 'image'),
+        text: images.length > 0 ? stripUserImageProcessingHints(rawText) : rawText,
+        images,
         timestamp: message.timestamp,
         canCollapse: false,
         deliveryState: message.deliveryRejected ? 'rejected' : 'pending',
@@ -1104,8 +1107,9 @@ function buildMessageTimeline(
       turnActiveMs = 0;
       turnSteps = 0;
       replyModelFailed = false;
-      const text = partText(message);
       const images = message.content.filter((part) => part.type === 'image');
+      const rawText = partText(message);
+      const text = images.length > 0 ? stripUserImageProcessingHints(rawText) : rawText;
       // 后台任务完成的合成注入：不按用户气泡渲染，转为系统通知行
       const noteMatch =
         /^<background-task-update>\n?([\s\S]*?)\n?<\/background-task-update>\s*$/.exec(text.trim());

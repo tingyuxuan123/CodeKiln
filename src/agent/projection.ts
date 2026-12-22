@@ -34,6 +34,7 @@ import {
   type ProjectedApplyPatchOutcome,
   type ProjectedFileChange,
 } from '@shared/types/fileChanges';
+import { stripUserImageProcessingHints } from '@shared/userImageHints';
 import type { SessionContextSnapshot } from './contextEngine/ledger';
 import { isLegacyMemoryReviewMessage } from './legacyMemoryReviewHistory';
 
@@ -625,19 +626,30 @@ function projectContent(content: unknown, user: boolean): ProjectedPart[] {
       },
     ];
   if (!Array.isArray(content)) return [];
-  return content.map((part) => projectPart(part, user));
+  const stripImageHints =
+    user &&
+    content.some(
+      (part) =>
+        isRecord(part) &&
+        part.type === 'image' &&
+        typeof part.data === 'string' &&
+        typeof part.mimeType === 'string'
+    );
+  return content.map((part) => projectPart(part, user, stripImageHints));
 }
 
-function projectPart(part: unknown, user: boolean): ProjectedPart {
+function projectPart(part: unknown, user: boolean, stripImageHints = false): ProjectedPart {
   if (!isRecord(part)) return { type: 'unknown' };
   switch (part.type) {
-    case 'text':
+    case 'text': {
+      const raw = typeof part.text === 'string' ? sanitizeProjectedText(part.text) : '';
       return {
         type: 'text',
         text: user
-          ? capUserText(typeof part.text === 'string' ? sanitizeProjectedText(part.text) : '')
-          : capText(typeof part.text === 'string' ? sanitizeProjectedText(part.text) : ''),
+          ? capUserText(stripImageHints ? stripUserImageProcessingHints(raw) : raw)
+          : capText(raw),
       };
+    }
     case 'thinking':
       return {
         type: 'thinking',

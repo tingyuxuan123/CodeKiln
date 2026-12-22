@@ -2861,9 +2861,8 @@ function ToolRow({ item }: { item: Extract<TimelineItem, { kind: 'tool' }> }) {
     notices.length > 0;
   // edit 的 diff 与 write 的内容只在本轮直播（running）且开启 expandLiveEdits 时默认展开；
   // 历史会话挂载时全部折叠——否则切会话时视口内成排 FileDiff 同步解析+高亮，
-  // 主线程阻塞几秒白屏
-  const autoExpand =
-    expandLiveEdits && (hasDiff || hasWrite || hasImage) && item.state === 'running';
+  // 主线程阻塞几秒白屏。read 图片完成后会切到 ReadImagesRow 缩略图组，运行中不再自动展开大图。
+  const autoExpand = expandLiveEdits && (hasDiff || hasWrite) && item.state === 'running';
   const [expanded, setExpanded] = useState(autoExpand);
   const subagentReceipt =
     expanded && item.name === 'subagent' && item.state !== 'error'
@@ -3098,12 +3097,19 @@ function ToolRow({ item }: { item: Extract<TimelineItem, { kind: 'tool' }> }) {
                   failure={observation ? undefined : item.shellFailure}
                 />
               ) : item.name === 'read' && hasImage && item.imagePath ? (
-                <ReadImagePreview
-                  key={item.imagePath}
-                  path={item.imagePath}
-                  toolCallId={item.imageToolCallId}
-                  fallback={<ReadFileView path={item.summary} contents={item.output ?? ''} />}
-                />
+                <div className="flex min-w-0 flex-wrap items-start p-2">
+                  <ReadImagePreview
+                    key={item.imagePath}
+                    path={item.imagePath}
+                    toolCallId={item.imageToolCallId}
+                    thumbnailLabel={item.summary}
+                    fallback={
+                      <div className="w-full min-w-0">
+                        <ReadFileView path={item.summary} contents={item.output ?? ''} />
+                      </div>
+                    }
+                  />
+                </div>
               ) : item.name === 'read' && item.state !== 'error' ? (
                 <ReadFileView path={item.summary} contents={item.output ?? ''} />
               ) : item.name === 'subagent' &&

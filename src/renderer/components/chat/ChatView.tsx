@@ -726,7 +726,7 @@ export function ChatView({
                         ]}
                       />
                       <div
-                        className="ml-auto min-w-0 max-w-full shrink-0 [&_[data-model-picker=trigger]]:max-w-full"
+                        className="ml-auto min-w-0 max-w-full shrink [&_[data-model-picker=trigger]]:max-w-full"
                         data-slot="composer-model"
                       >
                         <ModelPicker
@@ -762,7 +762,7 @@ export function ChatView({
                   )}
                   {chrome.displayedParentId && (
                     <>
-                      <span className="text-[calc(11rem/14)] text-muted-foreground">
+                      <span className="min-w-0 truncate text-[calc(11rem/14)] text-muted-foreground">
                         {chrome.agentType
                           ? agentTypeDisplayName(chrome.agentType, customAgentTypes)
                           : 'coworker'}
@@ -772,7 +772,7 @@ export function ChatView({
                       </span>
                       {chrome.coworkerModelControl === 'ready' && (
                         <div
-                          className="ml-auto min-w-0 max-w-full shrink-0 [&_[data-model-picker=trigger]]:max-w-full"
+                          className="ml-auto min-w-0 max-w-full shrink [&_[data-model-picker=trigger]]:max-w-full"
                           data-slot="composer-model"
                         >
                           <ModelPicker
@@ -795,7 +795,7 @@ export function ChatView({
                       {chrome.coworkerModelControl !== 'hidden' &&
                         chrome.coworkerModelControl !== 'ready' && (
                           <span
-                            className="ml-auto text-[calc(11rem/14)] text-muted-foreground"
+                            className="ml-auto min-w-0 truncate text-[calc(11rem/14)] text-muted-foreground"
                             role="status"
                           >
                             {chrome.coworkerModelControl === 'pending'

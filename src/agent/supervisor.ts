@@ -105,6 +105,7 @@ import { type EditMode, resolveEditMode } from '@shared/types/editMode';
 import type { ModelEntry } from '@shared/types/llm';
 import { providerIdOfAccountKey } from '@shared/types/oauthProviders';
 import type { PluginCommandSpawn, PluginHookSpawn } from '@shared/types/plugins';
+import { stripUserImageProcessingHints } from '@shared/userImageHints';
 import { VIRTUAL_PROVIDER_ID } from '@shared/virtualModels';
 import type { WebSearchChainEntry } from '@shared/webSearchChain';
 import type { WindowsLocalShell } from '@shared/windowsLocalShell';
@@ -2484,7 +2485,10 @@ export class SessionSupervisor {
           managed.status = 'idle';
           this.emitStatus(managed);
         }
-        const editorText = planFreeEditorText(result.editorText || fallbackEditorText);
+        const rawEditorText = result.editorText || fallbackEditorText;
+        const editorText = planFreeEditorText(
+          editorImages.length > 0 ? stripUserImageProcessingHints(rawEditorText) : rawEditorText
+        );
         this.options.emit({
           type: 'rewind-done',
           identity: managed.identity,

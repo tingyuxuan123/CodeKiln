@@ -61,20 +61,27 @@ describe('会话看图', () => {
     imageToolCallId: `read-${id}`,
   });
 
-  it('只在运行中遵循「自动展开文件改动」，成功后默认展开单图缩略图', () => {
-    settings.expandLiveEdits = true;
-    const live = renderToStaticMarkup(createElement(TimelineRow, { item: imageRead('running') }));
-    expect(live).toContain('data-slot="read-image"');
-    expect(live).not.toContain('Viewed');
+  it('运行中不自动展开大图（即使开启自动展开文件改动），成功后默认展开单图缩略图', () => {
+    try {
+      settings.expandLiveEdits = true;
+      const live = renderToStaticMarkup(createElement(TimelineRow, { item: imageRead('running') }));
+      expect(live).not.toContain('data-slot="read-image"');
+      expect(live).not.toContain('data-slot="tool-details"');
+      expect(live).toContain('aria-expanded="false"');
+      expect(live).not.toContain('Viewed');
 
-    settings.expandLiveEdits = false;
-    const held = renderToStaticMarkup(createElement(TimelineRow, { item: imageRead('running') }));
-    expect(held).not.toContain('data-slot="read-image"');
-    const finished = render(shot('single'));
-    expect(finished).toContain('Viewed 1 image');
-    expect(finished).toContain('aria-expanded="true"');
-    expect(finished).toContain('src="local-image://posix/tmp/single.png"');
-    expect(finished).not.toContain('data-slot="tool-details"');
+      settings.expandLiveEdits = false;
+      const held = renderToStaticMarkup(createElement(TimelineRow, { item: imageRead('running') }));
+      expect(held).not.toContain('data-slot="read-image"');
+      expect(held).toContain('aria-expanded="false"');
+      const finished = render(shot('single'));
+      expect(finished).toContain('Viewed 1 image');
+      expect(finished).toContain('aria-expanded="true"');
+      expect(finished).toContain('src="local-image://posix/tmp/single.png"');
+      expect(finished).not.toContain('data-slot="tool-details"');
+    } finally {
+      settings.expandLiveEdits = false;
+    }
   });
 
   it.each([false, true])(
@@ -139,7 +146,7 @@ describe('会话看图', () => {
     expect(rows.map(render).filter((html) => html.includes('Viewed 1 image'))).toHaveLength(5);
   });
 
-  it('运行中打开的原图在回执合组时不被打断，移除该调用时则关闭', async () => {
+  it('运行中手动展开显示缩略图，打开的原图在回执合组时不被打断，移除该调用时则关闭', async () => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     settings.expandLiveEdits = true;
     const container = document.createElement('div');
@@ -155,7 +162,14 @@ describe('会话看图', () => {
     const second = shot('two');
     try {
       await show([first, { ...second, state: 'running' }]);
+      expect(container.querySelector('img[src$="two.png"]')).toBeNull();
+      const toggle = container.querySelector<HTMLButtonElement>('button[aria-expanded="false"]')!;
+      await act(async () => toggle.click());
       const image = container.querySelector<HTMLImageElement>('img[src$="two.png"]')!;
+      expect(image).not.toBeNull();
+      expect(image.getAttribute('alt')).toBe('two.png');
+      expect(image.className).toContain('h-24');
+      expect(image.className).not.toContain('max-h-80');
       await act(async () => image.click());
       expect(preview()?.getAttribute('src')).toBe('local-image://posix/tmp/two.png');
       await show([first, second]);

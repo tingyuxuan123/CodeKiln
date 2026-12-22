@@ -1178,7 +1178,7 @@ export function ModelPicker({
             ) : hasSelection && showReasoningControls && displayedReasoningEnabled ? (
               // 档位是一枚小块而不是跟模型名并排的散字：名字可能很长，档位需要在被截断时仍然读得到
               <span
-                className="flex h-[calc(18rem/14)] shrink-0 items-center gap-[3px] rounded-[5px] bg-brand/[0.14] px-[calc(5rem/14)] text-brand"
+                className="flex h-[calc(18rem/14)] shrink-0 items-center gap-[3px] whitespace-nowrap rounded-[5px] bg-brand/[0.14] px-[calc(5rem/14)] text-brand"
                 data-trigger-thinking={displayedThinkingLevel}
               >
                 <Brain className="h-[calc(11rem/14)] w-[calc(11rem/14)] shrink-0" />

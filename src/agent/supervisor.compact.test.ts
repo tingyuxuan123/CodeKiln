@@ -887,6 +887,60 @@ describe('SessionSupervisor compact failure', () => {
     restore.mockRestore();
     await supervisor.shutdown();
   });
+
+  it('rewind 带图 user 消息时剥离 pi 图片缩放提示，不回填到输入框', async () => {
+    const events: AgentWorkerEvent[] = [];
+    const supervisor = new SessionSupervisor({
+      emit: (event) => events.push(event),
+      agentDir: '/tmp/agent',
+      sessionDir: mkdtempSync(path.join(tmpdir(), 'enso-rewind-image-hint-')),
+    });
+    const hint =
+      '[Image: original 2098x778, displayed at 2000x742. Multiply coordinates by 1.05 to map to original image.]';
+    const image = { type: 'image' as const, data: 'AAAA', mimeType: 'image/png' };
+
+    supervisor.handleCommand({
+      type: 'spawn-parent',
+      identity: parent,
+      cwd: '/workspace',
+      model,
+    });
+    await waitFor(events, 'parent-ready');
+    const parentSession = mocks.sessions[0] as ReturnType<typeof session>;
+    const message = {
+      role: 'user',
+      content: [{ type: 'text', text: `这个几个分别是怎么使用的\n\n${hint}` }, image],
+    };
+    parentSession.emit({ type: 'message_start', message });
+    (mocks.managers[0] as { getBranch: () => unknown[] }).getBranch().push({
+      type: 'message',
+      id: 'entry-img-user',
+      timestamp: 1,
+      message,
+    });
+    parentSession.navigateTree = vi.fn(async () => {
+      parentSession.messages = [];
+      return { cancelled: false, editorText: `这个几个分别是怎么使用的\n\n${hint}` };
+    });
+
+    events.length = 0;
+    supervisor.handleCommand({
+      type: 'rewind',
+      identity: parent,
+      userIndexFromEnd: 0,
+    });
+    await waitFor(events, 'rewind-done');
+
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        type: 'rewind-done',
+        editorText: '这个几个分别是怎么使用的',
+        editorImages: [{ data: 'AAAA', mimeType: 'image/png' }],
+      })
+    );
+
+    await supervisor.shutdown();
+  });
 });
 
 describe('SessionSupervisor failTurn compaction cleanup', () => {

@@ -2,6 +2,7 @@ import { MoreHorizontal } from 'lucide-react';
 import { type ReactNode, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Popover, PopoverPopup, PopoverTrigger } from '@/components/ui/popover';
 import { useI18n } from '@/i18n';
+import { cn } from '@/lib/utils';
 import { pickToolbarCollapse } from './toolbarCollapse';
 
 export interface CollapsingToolbarItem {
@@ -73,6 +74,7 @@ export function CollapsingToolbar({ items }: { items: CollapsingToolbarItem[] })
     const container = containerRef.current;
     if (container) {
       resize.observe(container);
+      record(container);
       for (const child of container.querySelectorAll('[data-toolbar-item]')) {
         resize.observe(child);
       }
@@ -95,7 +97,10 @@ export function CollapsingToolbar({ items }: { items: CollapsingToolbarItem[] })
   return (
     <div
       ref={containerRef}
-      className="flex min-w-0 flex-1 items-center gap-[4px]"
+      className={cn(
+        'flex flex-1 items-center gap-[4px]',
+        items.length > 0 ? 'min-w-[calc(28rem/14)]' : 'min-w-0'
+      )}
       data-slot="composer-toolbar-items"
     >
       {items.map((item) => {

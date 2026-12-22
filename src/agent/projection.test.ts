@@ -715,4 +715,63 @@ describe('projectMessage', () => {
       },
     ]);
   });
+
+  it('带图 user 消息投影剥离 pi 图片缩放/转换提示，不影响无图消息与工具结果', () => {
+    const resizeHint =
+      '[Image: original 2098x778, displayed at 2000x742. Multiply coordinates by 1.05 to map to original image.]';
+    const convertedHint = '[Image converted from image/webp to image/png.]';
+    const omittedHint = '[Image omitted: could not be resized below the inline image size limit.]';
+    const image = { type: 'image', data: 'AAAA', mimeType: 'image/png' };
+
+    const rawWithText = {
+      role: 'user',
+      content: [
+        { type: 'text', text: `这个几个分别是怎么使用的\n\n${convertedHint}\n${resizeHint}` },
+        image,
+      ],
+    };
+    expect(projectMessage(rawWithText)).toEqual({
+      role: 'user',
+      content: [{ type: 'text', text: '这个几个分别是怎么使用的' }, image],
+    });
+    // 不改写 worker 原始消息，模型上下文继续保留坐标换算提示
+    expect((rawWithText.content[0] as { text: string }).text).toContain(resizeHint);
+
+    const pureImage = projectMessage({
+      role: 'user',
+      content: [{ type: 'text', text: `\n\n${resizeHint}` }, image],
+    });
+    expect(pureImage).toEqual({
+      role: 'user',
+      content: [{ type: 'text', text: '' }, image],
+    });
+
+    const mixedWithOmitted = projectMessage({
+      role: 'user',
+      content: [{ type: 'text', text: `看图\n\n${resizeHint}\n${omittedHint}` }, image],
+    });
+    expect(mixedWithOmitted).toEqual({
+      role: 'user',
+      content: [{ type: 'text', text: `看图\n\n${omittedHint}` }, image],
+    });
+
+    const textOnly = projectMessage({
+      role: 'user',
+      content: `为什么出现\n\n${resizeHint}`,
+    });
+    expect(textOnly).toEqual({
+      role: 'user',
+      content: [{ type: 'text', text: `为什么出现\n\n${resizeHint}` }],
+    });
+
+    const readResult = projectMessage({
+      role: 'toolResult',
+      toolName: 'read',
+      content: [{ type: 'text', text: `Read image file [image/png]\n\n${resizeHint}` }, image],
+    });
+    expect(readResult?.content[0]).toEqual({
+      type: 'text',
+      text: `Read image file [image/png]\n\n${resizeHint}`,
+    });
+  });
 });

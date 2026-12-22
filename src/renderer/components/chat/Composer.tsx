@@ -1398,11 +1398,11 @@ export function Composer({
         {agentRecipient && <p className="sr-only">{t('Send only to the selected Agent')}</p>}
         <div
           data-composer-toolbar=""
-          className="flex items-end justify-between gap-[4px] px-[10px] pt-[5px] pb-[10px]"
+          className="flex items-center justify-between gap-[4px] px-[10px] pt-[5px] pb-[10px]"
         >
           <div
             data-composer-tools=""
-            className="flex min-w-0 flex-1 flex-wrap items-center gap-[4px]"
+            className="flex min-w-0 flex-1 flex-nowrap items-center gap-[4px]"
           >
             <input
               ref={imageInputRef}

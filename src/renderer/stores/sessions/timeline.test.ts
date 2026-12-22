@@ -4615,4 +4615,29 @@ describe('buildTimeline runDividers', () => {
       )
     ).toEqual(['run 1', 'user', 'text', 'run 2']);
   });
+
+  it('带图 user 消息过滤残留的 pi 缩放提示，纯图消息不冒出多余正文', () => {
+    const hint =
+      '[Image: original 2098x778, displayed at 2000x742. Multiply coordinates by 1.05 to map to original image.]';
+    const image = { type: 'image' as const, data: 'AAAA', mimeType: 'image/png' };
+    const rows = buildTimeline(
+      [
+        {
+          role: 'user',
+          content: [{ type: 'text', text: `这个几个分别是怎么使用的\n\n${hint}` }, image],
+        },
+        {
+          role: 'user',
+          content: [{ type: 'text', text: `\n\n${hint}` }, image],
+        },
+        user(`纯文本讨论\n\n${hint}`),
+      ],
+      false
+    );
+    expect(rows.map((row) => (row.kind === 'user' ? row.text : null))).toEqual([
+      '这个几个分别是怎么使用的',
+      '',
+      `纯文本讨论\n\n${hint}`,
+    ]);
+  });
 });

@@ -347,6 +347,39 @@ describe('extractRewindDraft', () => {
     expect(extractRewindDraft(messages, 1)).toEqual({ text: 'one' });
   });
 
+  it('抽出带图 user 草稿时剥离 pi 图片缩放提示，纯图消息不回填提示文本', () => {
+    const hint =
+      '[Image: original 2098x778, displayed at 2000x742. Multiply coordinates by 1.05 to map to original image.]';
+    const image = { type: 'image', data: 'AAAA', mimeType: 'image/png' };
+    expect(
+      extractRewindDraft(
+        [
+          {
+            role: 'user',
+            content: [{ type: 'text', text: `看看这张图\n\n${hint}` }, image],
+          },
+        ],
+        0
+      )
+    ).toEqual({
+      text: '看看这张图',
+      images: [{ data: 'AAAA', mimeType: 'image/png' }],
+    });
+    expect(
+      extractRewindDraft(
+        [
+          {
+            role: 'user',
+            content: [{ type: 'text', text: `\n\n${hint}` }, image],
+          },
+        ],
+        0
+      )
+    ).toEqual({
+      images: [{ data: 'AAAA', mimeType: 'image/png' }],
+    });
+  });
+
   it('对不上返回 null', () => {
     expect(extractRewindDraft([{ role: 'assistant', content: [] }], 0)).toBe(null);
   });

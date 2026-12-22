@@ -649,4 +649,13 @@ describe('Composer draft lifecycle', () => {
     await render('draft-b');
     expect(createComposerDrafts(() => localStorage).get('draft-a')).toBeUndefined();
   });
+
+  it('keeps the bottom toolbar single-row so narrow panes collapse controls instead of wrapping', async () => {
+    await render('toolbar-single-row');
+    const toolbar = container.querySelector<HTMLElement>('[data-composer-toolbar]');
+    const tools = container.querySelector<HTMLElement>('[data-composer-tools]');
+    expect(toolbar?.classList.contains('items-center')).toBe(true);
+    expect(tools?.classList.contains('flex-nowrap')).toBe(true);
+    expect(tools?.classList.contains('flex-wrap')).toBe(false);
+  });
 });
