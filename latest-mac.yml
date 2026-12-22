@@ -1,34 +1,22 @@
-version: 0.3.44
+version: 0.3.45
 files:
-  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.44/CodeKiln-0.3.44-arm64-mac.zip
-    sha512: Ex5rxYBjKlps9jxltf2AgX68XtXJu4/Yivxy5oWE1b33S+ehfyIuG5M+h4H2j6jyGk/gE9BsZa1kavzOZEu6Pw==
-    size: 189221983
-  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.44/CodeKiln-0.3.44-arm64.dmg
-    sha512: hKidU4Nvv6AKwAinvCyaZinkAAZgzeAJvDw4oPLpbAvFvyAdynWxdo0Wcqlzwj8phNQWQu3+RF+7b8R3L9Jaqg==
-    size: 183478953
-path: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.44/CodeKiln-0.3.44-arm64-mac.zip
-sha512: Ex5rxYBjKlps9jxltf2AgX68XtXJu4/Yivxy5oWE1b33S+ehfyIuG5M+h4H2j6jyGk/gE9BsZa1kavzOZEu6Pw==
-releaseDate: 2026-12-21T05:57:44.586Z
-releaseName: CodeKiln 0.3.44 — 个人测试
-releaseNotes: >
-  # CodeKiln 0.3.44
+  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.45/CodeKiln-0.3.45-arm64-mac.zip
+    sha512: NAQVAGw9ays5UC3z/GBC3vCZvZvDf4E3mWMqNwcEnMEFq/8fXKtYe+M7myhVwMmjzfWucLGVSDDhHM6JLHwDJQ==
+    size: 189224504
+  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.45/CodeKiln-0.3.45-arm64.dmg
+    sha512: TWUHfSP4U7+BJtVlru5VJUu1DrLyPgrNhCgcFaqDTiJHg70fMfYRiNJQ3GHnAJknlRIqCy9gn1gCVj8wMbf4LA==
+    size: 183487625
+path: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.45/CodeKiln-0.3.45-arm64-mac.zip
+sha512: NAQVAGw9ays5UC3z/GBC3vCZvZvDf4E3mWMqNwcEnMEFq/8fXKtYe+M7myhVwMmjzfWucLGVSDDhHM6JLHwDJQ==
+releaseDate: 2026-12-22T07:05:59.307Z
+releaseName: CodeKiln 0.3.45 — 个人测试
+releaseNotes: |
+  # CodeKiln 0.3.45
 
-
-  - 新增内置主题「极光磨砂」，支持明暗两套外观，可在设置 → 外观中与默认主题切换；启用插件主题时仍以插件主题为准。
-
-  - 上下文状态工具支持查看上次发送与下次预览的请求构成、受保护内容和最大占用项，并可通过游标分页继续查看。
-
-  - 右侧「上下文与待办」面板改为聚合报告：展示输入预测趋势、缓存读取与缓存创建、最大占用项、警告、意图提醒与交付前待办；完整 JSON 报告可按需展开。
-
-  - 上下文投影详情补齐压缩块来源：可跳转到提交工具调用与结果，查看同批压缩、被直接替代的历史块，并标注受保护消息、待回工具调用与 Pi 原生压缩/分支摘要。
-
-  - 上下文接近上限仅保留压缩工具时，不再改动会话可用工具集合；压缩请求本身超出预算时直接给出可读错误，提示手动压缩或缩短输入。
-
-  - 回合结束时若仍有未完成的交付前待办，会弹出提醒，不额外触发回合或修改会话内容。
-
+  - 带图用户消息不再显示模型内部使用的图片缩放、格式转换提示；消息展示、复制、时间线、回退草稿和标题提取均已清理，模型上下文与工具结果保持不变，图片未能发送时的告警仍会保留。
+  - 输入区工具栏改为单行布局，窄窗口下模型选择与状态文字会稳定截断，不再把工具栏挤成多行。
+  - 运行中读取图片不再自动展开大图，读取完成后以缩略图组展示，避免长会话中同步渲染大图造成卡顿。
 
   ---
 
-
-  个人测试通道 0.3.44：仅供信任 EnsoCode Local Signing 证书的 Mac arm64
-  使用。不是正式发布（latest），未公证。安装与重启由用户操作。
+  个人测试通道 0.3.45：仅供信任 EnsoCode Local Signing 证书的 Mac arm64 使用。不是正式发布（latest），未公证。安装与重启由用户操作。
