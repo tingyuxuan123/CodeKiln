@@ -1,0 +1,10 @@
+{
+  "name": "@enso/chrome-companion",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "description": "CodeKiln Chrome Side Panel Companion (Muse-style local Agent bridge)",
+  "scripts": {
+    "build": "node build.mjs"
+  }
+}

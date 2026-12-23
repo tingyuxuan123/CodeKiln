@@ -1,0 +1,32 @@
+{
+  "manifest_version": 3,
+  "name": "CodeKiln Companion",
+  "short_name": "CodeKiln",
+  "version": "0.2.0",
+  "minimum_chrome_version": "118",
+  "description": "在 Chrome 侧边栏直接与本机 CodeKiln Agent 对话，并在专属标签页组中协同操作网页。",
+  "permissions": ["sidePanel", "tabs", "tabGroups", "debugger", "storage", "scripting"],
+  "host_permissions": ["http://*/*", "https://*/*"],
+  "action": {
+    "default_title": "打开 CodeKiln 侧边栏助手",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "32": "icons/icon-32.png",
+      "48": "icons/icon-48.png",
+      "128": "icons/icon-128.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
+  "side_panel": {
+    "default_path": "sidepanel.html"
+  },
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  }
+}
