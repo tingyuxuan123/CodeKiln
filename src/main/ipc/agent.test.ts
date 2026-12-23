@@ -1303,11 +1303,16 @@ describe('agent IPC Main identity boundary', () => {
       const owner = await live();
       mocks.currentIdentity.mockReturnValue(owner);
       mocks.isReady.mockReturnValue(true);
+      const snapshot = { identity: owner, status: 'idle', messages: [] };
       mocks.reloadSession.mockClear().mockResolvedValue({
-        ok: true, snapshot: { identity: owner, status: 'idle', messages: [] }, seq: 4,
+        ok: true,
+        snapshot,
+        seq: 4,
       });
       const desktop = mocks.handlers.get(IPC_CHANNELS.AGENT_CONVERSATION_RELOAD)!;
-      expect(await desktop(event, { conversationId: owner.sessionId })).toMatchObject({ ok: false });
+      expect(await desktop(event, { conversationId: owner.sessionId })).toMatchObject({
+        ok: false,
+      });
       const remote = mocks.setPairAgentBridge.mock.calls.at(-1)![0];
       expect(await remote.snapshot(owner.sessionId)).toMatchObject({ ok: false });
       expect(mocks.reloadSession).not.toHaveBeenCalled();
@@ -1315,7 +1320,12 @@ describe('agent IPC Main identity boundary', () => {
       const sent = runtime.prompt(owner.sessionId, 'Chrome only');
       const [target, text, , deliveryId] = mocks.promptSession.mock.calls.at(-1)!;
       expect([target, text]).toEqual([owner, 'Chrome only']);
-      emit({ type: 'delivery-rejected', identity: { ...owner, generation: 'old' }, deliveryId, seq: 2 });
+      emit({
+        type: 'delivery-rejected',
+        identity: { ...owner, generation: 'old' },
+        deliveryId,
+        seq: 2,
+      });
       emit({ type: 'delivery-settled', identity: owner, deliveryId, seq: 2 });
       await expect(sent).resolves.toBeUndefined();
       expect(mocks.forwardPair).not.toHaveBeenCalled();
@@ -1401,7 +1411,9 @@ describe('agent IPC Main identity boundary', () => {
 
     it('allows retry after a failed transport without deleting files until a release ACK', async () => {
       const owner = await live();
-      mocks.releaseParentSession.mockImplementationOnce(() => { throw new Error('post failed'); });
+      mocks.releaseParentSession.mockImplementationOnce(() => {
+        throw new Error('post failed');
+      });
       await expect(runtime.closeSession(owner.sessionId)).rejects.toThrow();
       expect(scratch()).toEqual([owner.sessionId]);
       await runtime.closeSession(owner.sessionId);

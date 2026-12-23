@@ -1563,12 +1563,14 @@ function wirePairSessionHost(): void {
     return identity;
   };
   configurePairSessionHost({
-    isAlive: (sessionId) => !companionSessions.has(sessionId) && agentSessionIndex.isAlive(sessionId),
+    isAlive: (sessionId) =>
+      !companionSessions.has(sessionId) && agentSessionIndex.isAlive(sessionId),
     requestSnapshot: (sessionId) => {
       requestSnapshot(sessionId);
     },
     spawn: async (request) => {
-      if (companionSessions.has(request.sessionId)) return { ok: false, error: 'Conversation unavailable' };
+      if (companionSessions.has(request.sessionId))
+        return { ok: false, error: 'Conversation unavailable' };
       const identity = rootIdentity(request.sessionId) ?? {
         sessionId: request.sessionId,
         generation: randomUUID(),
@@ -3075,7 +3077,8 @@ export function registerAgentHandlers(): void {
       if (!isNonEmptyString(conversationId)) {
         return { ok: false, error: 'conversationId is required' };
       }
-      if (companionSessions.has(conversationId)) return { ok: false, error: 'Conversation unavailable' };
+      if (companionSessions.has(conversationId))
+        return { ok: false, error: 'Conversation unavailable' };
       return await reloadConversation(conversationId, {
         isLive: (id) => {
           const identity = agentSessionIndex.currentIdentity(id);
