@@ -673,6 +673,6 @@ Correct：`usageProjectLabel(basename, cwd, aliases)` 后再 `aggregateUsage`。
 
 ## 自主上下文引擎、永久记忆与后台做梦
 
-- **自主上下文引擎（`autonomous-range`）**：与 `standard | smart | codex-native | continuous-memory` 并存，不覆盖既有默认值；`ensoCompact` 仍作最终溢出兜底。纯校验/引用/工作状态/预算校准在 `src/shared/contextEngine/`，worker 账本与投影在 `src/agent/contextEngine/`；启用时隐藏旧 `todo` 工具，由 `working_state_update` 统一管理 `goal / notes / todos`。
+- **自主上下文引擎（`autonomous-range`）**：v26 起为应用默认策略。Renderer 水合时写入门尚未打开，Main 的 `persistedSettingsState` 也须对 v26 之前的 `standard` 执行同一迁移；v26 起显式 `standard` 仍有效，worker 协议缺省不变。`ensoCompact` 仍作最终溢出兜底。纯校验/引用/工作状态/预算校准在 `src/shared/contextEngine/`，worker 账本与投影在 `src/agent/contextEngine/`；启用时隐藏旧 `todo` 工具，由 `working_state_update` 统一管理 `goal / notes / todos`。
 - **本地事务记忆与授权桥**：权威存储在 Main（`src/main/services/memory/`），通过 RPC + `MemoryQueryBridge` 隔离项目作用域；远端投影对 `global:*` 规则与 wiki 明细做脱敏。
 - **后台做梦与不可变版本 Wiki**：调度与冻结输入在 `src/main/services/dreaming/`。做梦会话在 `agentHost.ts` 拦截，强制 `autonomous-range`、无 `bash`、无 `subagent`、`writeScope` 锁在 `runs/<keyPrefix>/<runId>/candidate/*.md`，用 `publish_wiki` 替代 `memory_write`；`wikiStore.wikiRunCommitted` 沿 `CURRENT -> base` 校验幂等提交。`dreamModel` 只在 `settings.json` 存 `{ providerId, modelId } | null` 元数据。

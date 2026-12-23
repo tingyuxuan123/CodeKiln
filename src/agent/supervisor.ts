@@ -40,7 +40,7 @@ import {
   WORKSPACE_WRITE_TOOL_ID,
 } from '@shared/childProfileTools';
 import { type CollaborationPolicy, DEFAULT_COLLABORATION } from '@shared/collaboration';
-import { type CompactStrategy, resolveCompactStrategy } from '@shared/compactStrategy';
+import { type CompactStrategy, parseCompactStrategy } from '@shared/compactStrategy';
 import type { DesignActivityCall } from '@shared/design/toolActivity';
 import { DEVICE_TOOLS_BUILTIN_ID } from '@shared/device-tools';
 import {
@@ -1895,7 +1895,9 @@ export class SessionSupervisor {
           command.windowsLocalShell,
           command.exploreFoldEnabled,
           command.hashlineEditEnabled,
-          resolveCompactStrategy(command.compactStrategy, command.smartCompactEnabled),
+          // Main 已解析应用默认值；旧协议未指定策略时仍走 spawn 的 standard 缺省。
+          parseCompactStrategy(command.compactStrategy) ??
+            (command.smartCompactEnabled === true ? 'smart' : undefined),
           command.smartCompactSummaryModel,
           command.smartCompactMode,
           command.editMode,

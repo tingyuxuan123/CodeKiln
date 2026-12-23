@@ -8,6 +8,7 @@ import {
   normalizeCollaboration,
   validCollaboration,
 } from '@shared/collaboration';
+import { DEFAULT_COMPACT_STRATEGY } from '@shared/compactStrategy';
 import {
   type DefaultModelRef,
   oauthCredentialBlock,
@@ -180,7 +181,7 @@ const initialState = {
   designEnabled: true,
   protectedActionsInCode: false,
   editMode: 'apply_patch' as import('@shared/types').EditMode,
-  compactStrategy: 'standard' as import('@shared/compactStrategy').CompactStrategy,
+  compactStrategy: DEFAULT_COMPACT_STRATEGY,
   microcompactEnabled: true,
   smartCompactEnabled: false,
   smartCompactModel: null as import('@shared/defaultModel').DefaultModelRef | null,

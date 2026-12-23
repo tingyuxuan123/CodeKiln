@@ -2,6 +2,24 @@ import { STATUS_LINE_PRESETS, STATUS_LINE_SEGMENT_IDS } from '@shared/statusLine
 import { describe, expect, it } from 'vitest';
 import { mergeSettingsState, migrateSettings, SETTINGS_VERSION } from './migrate';
 
+it('水合与 Main 一致地解析缺失或损坏的压缩策略，不覆盖 v26 显式选择', () => {
+  const current = {
+    editMode: 'apply_patch' as const,
+    accentColor: 'ocean' as const,
+    compactStrategy: 'autonomous-range',
+  };
+  const old = migrateSettings({ smartCompactEnabled: true }, 25);
+  expect(old).not.toHaveProperty('compactStrategy');
+  expect(mergeSettingsState(old, current).compactStrategy).toBe('smart');
+  expect(mergeSettingsState({ compactStrategy: 'bad' }, current).compactStrategy).toBe(
+    'autonomous-range'
+  );
+  expect(
+    mergeSettingsState({ compactStrategy: 'standard', smartCompactEnabled: true }, current)
+      .compactStrategy
+  ).toBe('standard');
+});
+
 it('restores a saved workspace layout and falls back to Classic for old or invalid settings', () => {
   const current = {
     editMode: 'apply_patch' as const,
@@ -564,13 +582,31 @@ describe('设置持久化迁移', () => {
     });
   });
 
+  it('v25 → v26 只迁移旧默认压缩策略，升级后允许切回标准', () => {
+    expect(SETTINGS_VERSION).toBeGreaterThanOrEqual(26);
+    const old = { compactStrategy: 'standard' };
+    const migrated = migrateSettings(old, 25);
+    expect(migrated).toEqual({ compactStrategy: 'autonomous-range' });
+    expect(migrateSettings(migrated, 25)).toEqual(migrated);
+    expect(migrateSettings(old, 26)).toEqual({ compactStrategy: 'standard' });
+    expect(migrateSettings({}, 25)).toEqual({});
+    for (const compactStrategy of [
+      'smart',
+      'codex-native',
+      'continuous-memory',
+      'autonomous-range',
+    ]) {
+      expect(migrateSettings({ compactStrategy }, 25)).toEqual({ compactStrategy });
+    }
+  });
+
   it('v8 → v9 旧 smartCompactEnabled=true 迁为 smart 策略，显式策略优先且幂等', () => {
     expect(migrateSettings({ smartCompactEnabled: true }, 8)).toMatchObject({
       compactStrategy: 'smart',
       smartCompactEnabled: true,
     });
     expect(migrateSettings({ smartCompactEnabled: false }, 8)).toMatchObject({
-      compactStrategy: 'standard',
+      compactStrategy: 'autonomous-range',
     });
     expect(migrateSettings({}, 8)).not.toHaveProperty('compactStrategy');
     const explicit = { compactStrategy: 'continuous-memory', smartCompactEnabled: true };

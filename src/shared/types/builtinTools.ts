@@ -1,4 +1,8 @@
 import { CODE_SEARCH_DEFAULT_OFF_SETTINGS_VERSION, parseCodeSearchAccountKey } from '../codeSearch';
+import {
+  AUTONOMOUS_RANGE_DEFAULT_SETTINGS_VERSION,
+  migrateCompactStrategyDefault,
+} from '../compactStrategy';
 import { parseWebSearchChain } from '../webSearchChain';
 
 /** 内置工具:设置页可开关;禁用后不下发给会话(模型看不到)。默认开关见 DEFAULT_DISABLED_BUILTIN_TOOLS。 */
@@ -153,6 +157,10 @@ export function persistedSettingsState(persisted: unknown): Record<string, unkno
   let base =
     current < COMPUTER_DEFAULT_OFF_SETTINGS_VERSION ? addComputerDefaultOff(record) : record;
   if (current < CODE_SEARCH_DEFAULT_OFF_SETTINGS_VERSION) base = addCodeSearchDefaultOff(base);
+  // Renderer 水合迁移时写入门尚未打开，首次 spawn 可能仍读到旧版本磁盘配置。
+  if (current < AUTONOMOUS_RANGE_DEFAULT_SETTINGS_VERSION) {
+    base = migrateCompactStrategyDefault(base);
+  }
   if (base.codeSearchAccountKey !== undefined) {
     base = { ...base, codeSearchAccountKey: parseCodeSearchAccountKey(base.codeSearchAccountKey) };
   }

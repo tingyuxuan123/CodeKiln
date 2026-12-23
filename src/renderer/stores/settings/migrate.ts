@@ -4,7 +4,11 @@ import {
   CODE_SEARCH_DEFAULT_OFF_SETTINGS_VERSION,
   parseCodeSearchAccountKey,
 } from '@shared/codeSearch';
-import { resolveCompactStrategy } from '@shared/compactStrategy';
+import {
+  AUTONOMOUS_RANGE_DEFAULT_SETTINGS_VERSION,
+  migrateCompactStrategyDefault,
+  resolveCompactStrategy,
+} from '@shared/compactStrategy';
 import { normalizeContextMenuOpen, normalizeFileOpenRules } from '@shared/fileOpening';
 import { parseImageGenerationSettings } from '@shared/imageGeneration';
 import { extractModelOverrides, referencedModelIds } from '@shared/modelDirectory';
@@ -39,7 +43,7 @@ export function normalizeBuiltinTheme(value: unknown): BuiltinTheme {
  */
 
 /** 当前持久化数据版本；改数据形状时 +1 并在 `migrateSettings` 里加一段 */
-export const SETTINGS_VERSION = 25;
+export const SETTINGS_VERSION = 26;
 
 export function mergeSettingsState<T extends { editMode: EditMode; accentColor: AccentColor }>(
   persisted: unknown,
@@ -84,6 +88,14 @@ export function mergeSettingsState<T extends { editMode: EditMode; accentColor: 
   return {
     ...current,
     ...rest,
+    ...('compactStrategy' in source || 'smartCompactEnabled' in source
+      ? {
+          compactStrategy: resolveCompactStrategy(
+            source.compactStrategy,
+            source.smartCompactEnabled
+          ),
+        }
+      : {}),
     ...('disabledSkillKeys' in source || 'disabledSkillKeys' in current
       ? { disabledSkillKeys: normalizeDisabledSkillKeys(source.disabledSkillKeys) }
       : {}),
@@ -151,6 +163,7 @@ export function mergeSettingsState<T extends { editMode: EditMode; accentColor: 
  * v22 → v23：移除内置 Wiki 设置（包括更早的项目记忆设置），保留本地模型空闲设置。不读写用户笔记文件。
  * v23 → v24: 移除语音输入设置。
  * v24 → v25：Kiln 替代多套浅色方案，旧终端同步模式改为跟随系统。
+ * v25 → v26：旧标准压缩默认值迁为自主区间压缩，保留其它策略。
  */
 export function migrateSettings(persisted: unknown, version: number): unknown {
   if (version >= SETTINGS_VERSION) return persisted;
@@ -298,6 +311,9 @@ export function migrateSettings(persisted: unknown, version: number): unknown {
     ) {
       state = { ...state, chatTypography: normalizeDesktopChatTypography(undefined) };
     }
+  }
+  if (version < AUTONOMOUS_RANGE_DEFAULT_SETTINGS_VERSION) {
+    state = migrateCompactStrategyDefault(state);
   }
   return state;
 }

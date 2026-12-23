@@ -137,6 +137,17 @@ describe('addComputerDefaultOff', () => {
   });
 });
 
+it('Main 直读尚未回写的 v25 设置时迁移旧默认策略，v26 起尊重显式标准策略', () => {
+  const state = { compactStrategy: 'standard', smartCompactEnabled: false };
+  expect(persistedSettingsState({ state, version: 25 })).toEqual({
+    ...state,
+    compactStrategy: 'autonomous-range',
+  });
+  expect(persistedSettingsState({ state, version: 26 })).toEqual(state);
+  expect(state.compactStrategy).toBe('standard');
+  expect(persistedSettingsState({ state: {}, version: 25 })).toEqual({});
+});
+
 describe('persistedSettingsState webSearchChain 收窄', () => {
   it.each([undefined, null, '17', Number.NaN, Number.POSITIVE_INFINITY, -1, 17.5])(
     '脏版本 %s 不绕过 code_search 默认关闭',
