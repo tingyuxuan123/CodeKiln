@@ -178,7 +178,7 @@ jobs:
   publish-personal:
     needs: build-personal-mac
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/personal-v')
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 45
     permissions:
       contents: write
