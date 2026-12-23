@@ -1,7 +1,14 @@
 import type { CompressionBlock, WorkingState } from '@shared/contextEngine';
 import type { RequestManifest } from '@shared/contextEngine/requestManifest';
 import type { DreamConfig, DreamState, DreamStrategy } from '@shared/memory/dreamPolicy';
-import type { Kind, PublishToml, Scope, StoredEntry, StoredPage } from '@shared/memory/types';
+import type {
+  Kind,
+  ManualMemoryInput,
+  PublishToml,
+  Scope,
+  StoredEntry,
+  StoredPage,
+} from '@shared/memory/types';
 
 export type ContextMapClassKey = 'memory' | 'history' | 'conversation' | 'results' | 'runtime';
 
@@ -142,6 +149,10 @@ export type ContextReportResult =
       blocks: Pick<CompressionBlock, 'id' | 'topic'>[];
     }
   | { ok: false; error: string };
+
+export interface MemoryCreateRequest extends ManualMemoryInput {
+  projectId?: string;
+}
 
 export interface MemoryListRequest {
   scope: Scope;

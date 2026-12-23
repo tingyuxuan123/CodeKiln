@@ -30,6 +30,7 @@ import type {
   DreamRunResult,
   DreamStatusResult,
   MemoryChangedEvent,
+  MemoryCreateRequest,
   MemoryDecideRequest,
   MemoryListRequest,
   MemoryListResult,
@@ -1837,6 +1838,8 @@ const electronAPI = {
       ipcRenderer.invoke(IPC_CHANNELS.CONTEXT_PROJECTION, { conversationId }),
   },
   knowledgeMemory: {
+    create: (request: MemoryCreateRequest): Promise<MemoryMutationResult> =>
+      ipcRenderer.invoke(IPC_CHANNELS.MEMORY_CREATE, request),
     list: (request: MemoryListRequest): Promise<MemoryListResult> =>
       ipcRenderer.invoke(IPC_CHANNELS.MEMORY_LIST, request),
     show: (ref: string): Promise<MemoryShowResult> =>

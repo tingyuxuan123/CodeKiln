@@ -153,7 +153,7 @@ function ruleFromStored(stored: StoredEntry): MemoryRuleBasis | null {
   if (entry.kind !== 'user_rule' && entry.kind !== 'lesson') return null;
   const info = memoryRefInfo(stored.ref);
   if (!info || info.kind !== entry.kind) return null;
-  const text = entry.kind === 'user_rule' ? (entry.quote ?? '') : entry.body;
+  const text = entry.kind === 'user_rule' && entry.quote?.length ? entry.quote : entry.body;
   const applies =
     entry.kind === 'lesson'
       ? (entry.applies ?? '')

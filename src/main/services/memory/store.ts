@@ -8,6 +8,7 @@ import { assertNoSecrets } from '@shared/memory/secretScan';
 import {
   type EntryDraft,
   type Kind,
+  type ManualMemoryInput,
   type MemoryEntry,
   MemoryError,
   type MemoryReceipt,
@@ -19,7 +20,11 @@ import {
   type StoredEntry,
   type StoredPage,
 } from '@shared/memory/types';
-import { parseMemoryWriteRequest, validateWrite } from '@shared/memory/validate';
+import {
+  parseManualMemoryEntry,
+  parseMemoryWriteRequest,
+  validateWrite,
+} from '@shared/memory/validate';
 import { withMemoryLock } from './lock';
 import { assertSafePath, ensureSafeDirectory, isProjectKey, scopeDirectory } from './paths';
 import { WikiStore } from './wikiStore';
@@ -390,6 +395,58 @@ function copyFieldsToLesson(proposal: MemoryEntry, id: string, proposalRef: stri
 }
 
 export class MemoryService extends WikiStore {
+  async createManual(input: ManualMemoryInput & { projectKey?: string }): Promise<MemoryReceipt> {
+    const { scope, projectKey } = input;
+    if (scope === 'global' && projectKey !== undefined)
+      throw new MemoryError('InvalidArguments', 'global writes take no projectKey');
+    const directory = scopedDirectory(this.userData, scope, projectKey);
+    const draft = parseManualMemoryEntry(input);
+    await ensureSafeDirectory(this.userData, directory);
+    return withMemoryLock(directory, () =>
+      this.createLocked(directory, scope, projectKey, draft, 'user')
+    );
+  }
+
+  /** Both callers validate their own draft and hold the scope lock before allocating an ID. */
+  private async createLocked(
+    directory: string,
+    scope: Scope,
+    projectKey: string | undefined,
+    draft: EntryDraft,
+    createdSession: string,
+    reason?: string,
+    assertCurrent?: () => void
+  ): Promise<MemoryReceipt> {
+    const info = kindInfoOf(draft.kind);
+    const id = await allocateId(this.userData, directory, info);
+    const now = new Date().toISOString();
+    const entry = entryFromDraft(draft, {
+      id,
+      scope,
+      status: 'active',
+      created_session: createdSession,
+      created_at: now,
+      updated_at: now,
+      reason,
+    });
+    const raw = encodeEntry(entry);
+    assertNoSecrets(raw);
+    await atomicWrite(
+      this.userData,
+      path.join(directory, info.dir, `${id}.md`),
+      raw,
+      assertCurrent
+    );
+    const ref = canonicalRef(scope, projectKey, id);
+    const content_hash = sha256(raw);
+    const receipt: MemoryReceipt = { state: 'created', id, ref, content_hash };
+    if (entry.kind === 'user_rule' && entry.audience !== undefined) {
+      receipt.registration = { audience: entry.audience, ref, content_hash };
+    }
+    if (entry.kind === 'proposal') receipt.proposal_created = true;
+    return receipt;
+  }
+
   async write(
     request: MemoryWriteRequest & { created_session: string },
     resolveSource: (ref: string) => Promise<QuoteSource | undefined>,
@@ -480,6 +537,17 @@ export class MemoryService extends WikiStore {
       }
 
       scanDraftFields(req.entry, req.reason);
+      if (req.op === 'create' && req.entry) {
+        return this.createLocked(
+          directory,
+          req.scope,
+          projectKey,
+          req.entry,
+          createdSession,
+          req.reason,
+          assertCurrent
+        );
+      }
       const now = new Date().toISOString();
       let entry: MemoryEntry;
       let id: string;
@@ -487,25 +555,7 @@ export class MemoryService extends WikiStore {
       let raw: string;
       let file: string;
 
-      if (req.op === 'create') {
-        const draft = req.entry as EntryDraft;
-        const info = kindInfoOf(draft.kind);
-        id = await allocateId(this.userData, directory, info);
-        entry = entryFromDraft(draft, {
-          id,
-          scope: req.scope,
-          status: 'active',
-          created_session: createdSession,
-          created_at: now,
-          updated_at: now,
-          reason: req.reason,
-        });
-        raw = encodeEntry(entry);
-        assertNoSecrets(raw);
-        file = path.join(directory, info.dir, `${id}.md`);
-        await atomicWrite(this.userData, file, raw, assertCurrent);
-        state = 'created';
-      } else if (req.op === 'update') {
+      if (req.op === 'update') {
         const current = existing as LoadedEntry;
         const draft = req.entry as EntryDraft;
         if (draft.kind !== current.entry.kind)
@@ -559,18 +609,7 @@ export class MemoryService extends WikiStore {
         state = 'invalidated';
       }
 
-      const contentHash = sha256(raw);
-      const ref = canonicalRef(req.scope, projectKey, id);
-      const receipt: MemoryReceipt = { state, id, ref, content_hash: contentHash };
-      if (state === 'created' && entry.kind === 'user_rule' && entry.audience !== undefined) {
-        receipt.registration = {
-          audience: entry.audience,
-          ref,
-          content_hash: contentHash,
-        };
-      }
-      if (state === 'created' && entry.kind === 'proposal') receipt.proposal_created = true;
-      return receipt;
+      return { state, id, ref: canonicalRef(req.scope, projectKey, id), content_hash: sha256(raw) };
     });
   }
 

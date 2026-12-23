@@ -20,7 +20,9 @@ import {
 } from '@shared/memory/types';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanupLinks, linkDirSync, linkFileSync } from '../../../../test/helpers/windowsLink';
+import { selectDreamNotes } from '../dreaming/prepareRun';
 import { MemoryService } from './store';
+import { computeWorkerRules } from './workerRules';
 
 vi.mock('node:fs', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs')>();
@@ -120,6 +122,113 @@ const proposalRequest = (
     evidence: ['m00001'],
   },
   ...overrides,
+});
+
+describe('MemoryService.createManual', () => {
+  const rule = {
+    scope: 'project',
+    projectKey: KEY,
+    kind: 'user_rule',
+    title: '  发布  ',
+    body: '  先检查日志\n再发布。  ',
+  } as const;
+
+  it('stores active rules without fabricated quotes, feeds both audiences and supports revoke', async () => {
+    const { service, projectRoot } = setup();
+    const project = await service.createManual({ ...rule, applies: '  上线  ' });
+    const global = await service.createManual({
+      ...rule,
+      scope: 'global',
+      projectKey: undefined,
+      audience: 'main',
+      applies: '   ',
+      body: '全局要求',
+    });
+    const raw = readFileSync(join(projectRoot, 'user-rules', 'u0001.md'), 'utf8');
+    expect(project).toMatchObject({
+      state: 'created',
+      id: 'u0001',
+      ref: `project:${KEY}:u0001`,
+      content_hash: sha(raw),
+    });
+    const entry = decodeEntry(raw);
+    expect(entry).toMatchObject({
+      kind: 'user_rule',
+      title: '发布',
+      body: '先检查日志\n再发布。',
+      status: 'active',
+      sources: [],
+      created_session: 'user',
+      audience: 'both',
+      applies: '上线',
+    });
+    expect(entry.created_at).toBe(entry.updated_at);
+    expect(entry).not.toHaveProperty('quote');
+    expect(entry).not.toHaveProperty('quote_ref');
+    expect(global.ref).toBe('global:u0001');
+    expect((await service.list('global'))[0]?.entry).not.toHaveProperty('applies');
+    const resident = await service.scanResident(KEY);
+    expect(resident.rules.map((item) => item.ref).sort()).toEqual([global.ref, project.ref]);
+    const worker = computeWorkerRules(resident).text;
+    expect(worker).toContain(entry.body);
+    expect(worker).not.toContain('全局要求');
+    await service.revoke('project', KEY, project.id);
+    expect((await service.scanResident(KEY)).rules.map((item) => item.ref)).toEqual([global.ref]);
+  });
+
+  it('shares ID allocation with model writes and offers manual project notes to dreaming', async () => {
+    const { service } = setup();
+    const manual = await service.createManual({ ...rule, kind: 'note', title: '🌲'.repeat(80) });
+    const model = await write(service, noteRequest());
+    expect([manual.id, model.id]).toEqual(['n0001', 'n0002']);
+    const notes = await service.list('project', KEY);
+    const selection = selectDreamNotes(notes, KEY);
+    expect(selection.consume[manual.id]).toBe(manual.content_hash);
+    const note = selection.byId.get(manual.id)?.entry;
+    expect(note).toMatchObject({ kind: 'note', created_session: 'user', sources: [] });
+    expect(note).not.toHaveProperty('audience');
+  });
+
+  it('rejects malformed manual inputs and secrets before writing any entry', async () => {
+    const { service } = setup();
+    await expect(
+      service.createManual({ ...rule, scope: 'global', projectKey: undefined, kind: 'note' })
+    ).rejects.toMatchObject({ code: 'ScopeDenied' });
+    for (const patch of [
+      { kind: 'lesson' },
+      { scope: 'other' },
+      { projectKey: '../bad' },
+      { projectKey: undefined },
+      { title: '   ' },
+      { title: '🌲'.repeat(41) },
+      { kind: 'note', title: '文'.repeat(81) },
+      { title: 'a\nb' },
+      { title: 'a\ud800' },
+      { body: '  ' },
+      { body: '\udfff' },
+      { body: 'x'.repeat(65537) },
+      { audience: 'other' },
+      { applies: 'x'.repeat(81) },
+      { applies: 'a\u0080b' },
+      { applies: 'a\udfff' },
+      { kind: 'note', applies: '' },
+      { kind: 'note', audience: 'both' },
+    ]) {
+      await expect(service.createManual({ ...rule, ...patch } as never)).rejects.toMatchObject({
+        code: 'InvalidArguments',
+      });
+    }
+    for (const field of ['title', 'body', 'applies']) {
+      await expect(
+        service.createManual({ ...rule, [field]: `sk-${'z'.repeat(18)}` })
+      ).rejects.toMatchObject({ code: 'SecretDetected' });
+    }
+    expect(await service.list('global')).toEqual([]);
+    expect(await service.list('project', KEY)).toEqual([]);
+    await expect(
+      write(service, ruleRequest({ entry: { ...ruleRequest().entry!, quote_ref: undefined } }))
+    ).rejects.toMatchObject({ code: 'InvalidArguments' });
+  });
 });
 
 describe('MemoryService.write/list/preciseRead', () => {

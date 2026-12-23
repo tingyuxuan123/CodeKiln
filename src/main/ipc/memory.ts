@@ -1,5 +1,6 @@
 import { parseObjectRef } from '@shared/contextEngine/refs';
 import type {
+  MemoryCreateRequest,
   MemoryListResult,
   MemoryMutationResult,
   MemoryShowResult,
@@ -45,6 +46,39 @@ function parseProjectId(value: unknown): string | undefined | null {
   return trimmed.length > 0 && trimmed.length <= 256 ? trimmed : null;
 }
 
+const CREATE_FIELDS = new Set([
+  'scope',
+  'projectId',
+  'kind',
+  'title',
+  'body',
+  'audience',
+  'applies',
+]);
+
+function parseCreate(input: unknown): MemoryCreateRequest | null {
+  if (!isRecord(input) || Object.keys(input).some((key) => !CREATE_FIELDS.has(key))) return null;
+  const { scope, kind, title, body, audience, applies } = input;
+  const projectId = parseProjectId(input.projectId);
+  if (
+    (scope !== 'global' && scope !== 'project') ||
+    (scope === 'project' ? !projectId : projectId !== undefined) ||
+    (kind !== 'user_rule' && kind !== 'note') ||
+    typeof title !== 'string' ||
+    !title.trim() ||
+    typeof body !== 'string' ||
+    !body.trim() ||
+    (audience !== undefined &&
+      audience !== 'main' &&
+      audience !== 'worker' &&
+      audience !== 'both') ||
+    (applies !== undefined && typeof applies !== 'string') ||
+    (kind === 'note' && (scope !== 'project' || audience !== undefined || applies !== undefined))
+  )
+    return null;
+  return { scope, projectId: projectId ?? undefined, kind, title, body, audience, applies };
+}
+
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -61,6 +95,24 @@ export function registerMemoryHandlers(): void {
   setMemoryChangedListener((projectKey) => {
     sendToAllWindows(IPC_CHANNELS.MEMORY_CHANGED, { projectKey });
   });
+
+  ipcMain.handle(
+    IPC_CHANNELS.MEMORY_CREATE,
+    async (event, input: unknown): Promise<MemoryMutationResult> => {
+      if (!authorized(event.sender.id)) return { ok: false, error: 'forbidden' };
+      const request = parseCreate(input);
+      if (!request) return { ok: false, error: 'invalid arguments' };
+      const { projectId, ...draft } = request;
+      try {
+        const { host, projectKey } = await resolveScope(draft.scope, projectId);
+        const receipt = await host.memory.createManual({ ...draft, projectKey });
+        sendToAllWindows(IPC_CHANNELS.MEMORY_CHANGED, { projectKey: projectKey ?? 'global' });
+        return { ok: true, ref: receipt.ref, state: receipt.state };
+      } catch (error) {
+        return { ok: false, error: errorMessage(error) };
+      }
+    }
+  );
 
   ipcMain.handle(
     IPC_CHANNELS.MEMORY_LIST,

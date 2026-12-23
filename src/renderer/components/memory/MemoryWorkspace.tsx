@@ -13,7 +13,15 @@ import {
   StickyNote,
   X,
 } from 'lucide-react';
-import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { Badge } from '@/components/ui/badge';
@@ -31,6 +39,7 @@ import { useI18n } from '@/i18n';
 import { cn } from '@/lib/utils';
 import { useSettingsStore } from '@/stores/settings';
 import { DreamingPanel } from './DreamingPanel';
+import { MemoryCreateDialog } from './MemoryCreateDialog';
 
 type MemoryTab = 'wiki' | 'user_rule' | 'lesson' | 'proposal' | 'note' | 'dreaming';
 
@@ -213,6 +222,7 @@ export function MemoryWorkspace({
   const [dreamRefreshNonce, setDreamRefreshNonce] = useState(0);
   const [mutatingId, setMutatingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const latestLoad = useRef(0);
 
   useEffect(() => {
     if (selectedProjectId && localProjects.some((p) => p.id === selectedProjectId)) return;
@@ -221,11 +231,31 @@ export function MemoryWorkspace({
 
   const effectiveProjectId = scope === 'project' ? (selectedProjectId ?? undefined) : undefined;
   const scopeReady = scope === 'global' || Boolean(effectiveProjectId);
+  const target = useMemo(
+    () => ({ scope, projectId: effectiveProjectId }),
+    [scope, effectiveProjectId]
+  );
+  const activeTarget = useRef<typeof target | null>(null);
+
+  // 条目 ID 只在各自的作用域内唯一。切换时先移除旧操作入口，再允许新作用域刷新。
+  useLayoutEffect(() => {
+    activeTarget.current = target;
+    setEntries([]);
+    setDigestedIds([]);
+    setMutatingId(null);
+    setError(null);
+    return () => {
+      activeTarget.current = null;
+      latestLoad.current += 1;
+    };
+  }, [target]);
 
   const loadData = useCallback(async () => {
+    if (activeTarget.current !== target) return;
+    // 创建后会清空筛选并重新拉取，旧搜索或变更通知的慢回包不能覆盖新列表。
+    const load = ++latestLoad.current;
+    if (!scopeReady || tab === 'dreaming') setLoading(false);
     if (!scopeReady) {
-      setEntries([]);
-      setDigestedIds([]);
       setVersions([]);
       setCurrentVersion(undefined);
       setSelectedPage(null);
@@ -237,10 +267,8 @@ export function MemoryWorkspace({
     setError(null);
     try {
       if (tab === 'wiki') {
-        const res = await window.electronAPI.knowledgeMemory.wikiVersions({
-          scope,
-          projectId: effectiveProjectId,
-        });
+        const res = await window.electronAPI.knowledgeMemory.wikiVersions(target);
+        if (load !== latestLoad.current) return;
         if (!res.ok) {
           setError(res.error);
           setVersions([]);
@@ -263,15 +291,9 @@ export function MemoryWorkspace({
       } else {
         const trimmed = query.trim();
         const res = trimmed
-          ? await window.electronAPI.knowledgeMemory.search({
-              scope,
-              projectId: effectiveProjectId,
-              query: trimmed,
-            })
-          : await window.electronAPI.knowledgeMemory.list({
-              scope,
-              projectId: effectiveProjectId,
-            });
+          ? await window.electronAPI.knowledgeMemory.search({ ...target, query: trimmed })
+          : await window.electronAPI.knowledgeMemory.list(target);
+        if (load !== latestLoad.current) return;
         if (!res.ok) {
           setError(res.error);
           setEntries([]);
@@ -282,11 +304,12 @@ export function MemoryWorkspace({
         }
       }
     } catch (err) {
+      if (load !== latestLoad.current) return;
       setError(err instanceof Error ? err.message : String(err));
     } finally {
-      setLoading(false);
+      if (load === latestLoad.current) setLoading(false);
     }
-  }, [scopeReady, tab, scope, effectiveProjectId, query, selectedVersion, selectedPageRef]);
+  }, [scopeReady, tab, target, query, selectedVersion, selectedPageRef]);
 
   useEffect(() => {
     void loadData();
@@ -337,12 +360,14 @@ export function MemoryWorkspace({
         projectId: effectiveProjectId,
         id,
       });
+      if (activeTarget.current !== target) return;
       if (!res.ok) setError(res.error);
       else await loadData();
     } catch (err) {
+      if (activeTarget.current !== target) return;
       setError(err instanceof Error ? err.message : String(err));
     } finally {
-      setMutatingId(null);
+      if (activeTarget.current === target) setMutatingId(null);
     }
   };
 
@@ -357,12 +382,14 @@ export function MemoryWorkspace({
         id,
         accept,
       });
+      if (activeTarget.current !== target) return;
       if (!res.ok) setError(res.error);
       else await loadData();
     } catch (err) {
+      if (activeTarget.current !== target) return;
       setError(err instanceof Error ? err.message : String(err));
     } finally {
-      setMutatingId(null);
+      if (activeTarget.current === target) setMutatingId(null);
     }
   };
 
@@ -465,6 +492,20 @@ export function MemoryWorkspace({
                   </TabsTab>
                 </TabsList>
               </Tabs>
+
+              <MemoryCreateDialog
+                key={`${scope}:${effectiveProjectId ?? ''}`}
+                disabled={!scopeReady}
+                scope={scope}
+                projectId={effectiveProjectId}
+                projectName={effectiveProjectId ? projectItems[effectiveProjectId] : undefined}
+                initialKind={scope === 'project' && tab === 'note' ? 'note' : 'user_rule'}
+                onCreated={(kind) => {
+                  setQuery('');
+                  setTab(kind);
+                  if (tab === kind && !query) void loadData();
+                }}
+              />
 
               <Button
                 variant="outline"

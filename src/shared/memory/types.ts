@@ -15,6 +15,14 @@ export interface EntryDraft {
   backends?: string[];
   evidence?: string[];
 }
+export interface ManualMemoryInput {
+  scope: Scope;
+  kind: 'user_rule' | 'note';
+  title: string;
+  body: string;
+  audience?: Audience;
+  applies?: string;
+}
 export interface MemoryEntry extends EntryDraft {
   id: string;
   scope: Scope;

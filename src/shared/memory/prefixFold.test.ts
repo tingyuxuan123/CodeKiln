@@ -116,6 +116,24 @@ function resident(overrides: Partial<MemoryResident> = {}): MemoryResident {
   return { rules: [], wikis: [], warnings: [], failedRuleRefs: [], ...overrides };
 }
 
+it('uses manual rule bodies in snapshots and notices, but prefers real quotes', () => {
+  const current = resident({
+    rules: [
+      stored('u0001', 'global', { audience: 'both', body: '手动录入' }),
+      stored('u0002', 'global', { audience: 'main', quote: '', body: '空引文' }),
+      stored('u0003', 'global', { audience: 'both', quote: '用户原话', body: '模型转述' }),
+    ],
+  });
+  const snapshot = renderMemorySnapshot(current);
+  for (const text of ['手动录入', '空引文', '用户原话']) expect(snapshot).toContain(text);
+  expect(snapshot).not.toContain('模型转述');
+  expect(computeMemoryChanges(residentBasis(resident()), current, [])).toMatchObject([
+    { action: 'added', ref: 'global:u0001', text: '手动录入' },
+    { action: 'added', ref: 'global:u0002', text: '空引文' },
+    { action: 'added', ref: 'global:u0003', text: '用户原话' },
+  ]);
+});
+
 function sampleResident() {
   return resident({
     rules: [

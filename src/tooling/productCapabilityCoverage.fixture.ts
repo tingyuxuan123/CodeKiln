@@ -944,6 +944,9 @@ export const IPC_PRODUCT_COVERAGE = {
   CONTEXT_PROJECTION: excluded(
     'Read-only autonomous context projection view for local desktop UI.'
   ),
+  MEMORY_CREATE: excluded(
+    'Local manual permanent memory creation restricted to main/settings windows.'
+  ),
   MEMORY_LIST: excluded('Local permanent memory listing for main/settings windows.'),
   MEMORY_SHOW: excluded('Local permanent memory item read for main/settings windows.'),
   MEMORY_SEARCH: excluded('Local permanent memory search for main/settings windows.'),

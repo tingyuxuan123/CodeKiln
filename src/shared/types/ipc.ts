@@ -458,6 +458,7 @@ export const IPC_CHANNELS = {
   CONTEXT_PROJECTION: 'context:projection',
 
   // Authoritative knowledge memory & immutable wiki
+  MEMORY_CREATE: 'knowledge-memory:create',
   MEMORY_LIST: 'knowledge-memory:list',
   MEMORY_SHOW: 'knowledge-memory:show',
   MEMORY_SEARCH: 'knowledge-memory:search',

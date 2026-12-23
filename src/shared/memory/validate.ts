@@ -4,6 +4,7 @@ import {
   type Audience,
   type EntryDraft,
   type Kind,
+  type ManualMemoryInput,
   MemoryError,
   type MemoryReceipt,
   type MemoryWriteRequest,
@@ -190,6 +191,30 @@ function validateNote(entry: EntryDraft, scope: Scope): void {
     }
   }
   validateTitle(entry);
+}
+
+/** Only for direct user input. Model writes must go through validateUserRule with real evidence. */
+export function parseManualMemoryEntry(input: ManualMemoryInput): EntryDraft {
+  const { kind, title, body, audience, applies } = input;
+  if (kind !== 'user_rule' && kind !== 'note') invalid('expected user_rule or note');
+  const entry = parseEntry({ kind, title, body, audience, applies });
+  for (const field of Object.values(entry)) {
+    if (typeof field !== 'string') continue;
+    assertNoSecrets(field);
+    if (/[\ud800-\udfff]/u.test(field)) invalid('Memory text must be well-formed Unicode');
+  }
+  entry.title = entry.title.trim();
+  entry.body = entry.body.trim();
+  if (!entry.body || entry.body.length > 65536) invalid('body must contain 1–65536 characters');
+  if (kind === 'note') {
+    validateNote(entry, input.scope);
+  } else {
+    entry.audience ??= 'both';
+    if (entry.applies?.trim()) entry.applies = entry.applies.trim();
+    else delete entry.applies;
+    validateTitle(entry);
+  }
+  return entry;
 }
 
 function validateUserRule(entry: EntryDraft, reason: string | undefined, op: string): void {

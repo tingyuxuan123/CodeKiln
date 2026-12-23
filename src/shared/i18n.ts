@@ -4122,6 +4122,19 @@ export const zhTranslations: Record<string, string> = {
   Dreaming: '做梦整理',
   'Select project': '选择项目',
   'Search memory…': '搜索记忆…',
+  'New memory': '新建记忆',
+  'Add a rule or note to {{project}}.': '为「{{project}}」添加规则或笔记。',
+  'Global rules apply across projects. Notes are only available in projects.':
+    '全局规则适用于所有项目。笔记只能在项目中创建。',
+  'User rule': '用户规则',
+  'Project note': '项目笔记',
+  'Main agent and subagents': '主代理和子代理',
+  'Main agent only': '仅主代理',
+  'Subagents only': '仅子代理',
+  'Title (required)': '标题（必填）',
+  'Content (required)': '内容（必填）',
+  'Applies to (optional)': '适用范围（可选）',
+  'Creating…': '正在创建…',
   'Dreaming runs per local project. Switch scope to Project to configure it.':
     '做梦整理按本地项目运行，请切换至“项目”作用域进行配置。',
   'No local projects available. Add a local project or switch to Global scope.':
