@@ -114,7 +114,8 @@ export function modelConfigIdentity(config: BudgetConfig): string {
     thinking: config.thinking ?? null,
   };
   const canonical = JSON.stringify(normalizeForIdentity(payload));
-  return `budget-config-v2:${cyrb53(canonical, 0)}.${cyrb53(canonical, 1)}`;
+  // v2 的 local 包含整条 SDK 消息。不能用旧分母校准只计回放内容的新估算。
+  return `budget-config-v3:${cyrb53(canonical, 0)}.${cyrb53(canonical, 1)}`;
 }
 
 export function estimateLocalTokens(value: unknown): number {

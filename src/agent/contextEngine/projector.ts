@@ -3,13 +3,13 @@ import {
   type BudgetConfig,
   type BudgetReport,
   type CompressionBlock,
-  estimateLocalTokens,
   evaluateBudget,
   renderBudgetLine,
 } from '@shared/contextEngine';
 import type { PartitionName, RequestManifest } from '@shared/contextEngine/requestManifest';
 import type { LedgerMessage, SessionContextSnapshot } from './ledger';
 import type { MemoryProjection } from './memoryPrefix';
+import { budgetMessageBytes } from './messageBudget';
 import { RESTRICTED_REQUEST_NOTICE } from './restrictedGate';
 
 export interface ProjectContextOptions {
@@ -45,7 +45,6 @@ interface ProjectedEntry {
 }
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
-const encoder = new TextEncoder();
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -480,10 +479,6 @@ function runtimeMessage(text: string, timestamp: number): AgentMessage {
   } as AgentMessage;
 }
 
-function utf8Bytes(value: unknown): number {
-  return encoder.encode(JSON.stringify(value)).length;
-}
-
 export function projectContextMessages(
   branch: readonly AgentMessage[],
   snapshot: SessionContextSnapshot,
@@ -611,7 +606,8 @@ export function projectContextMessages(
   // records. Thousands of short records can otherwise eat the runtime slot.
   let attributedBytes = 0;
   const attribute = (key: PartitionName, message: AgentMessage) => {
-    const bytes = utf8Bytes(message);
+    const bytes = budgetMessageBytes(message, options.config);
+    if (!bytes) return 0;
     const before = Math.ceil(attributedBytes / 3);
     attributedBytes += bytes + 1; // one JSON separator per record before the runtime tail
     add(key, Math.ceil(attributedBytes / 3) - before);
@@ -628,28 +624,29 @@ export function projectContextMessages(
             ? 'runtime'
             : 'conversation';
     const size = attribute(key, entry.message);
-    if (entry.ref) top.push({ ref: entry.ref, tokens: size });
+    if (entry.ref && size) top.push({ ref: entry.ref, tokens: size });
   }
   top.sort((a, b) => b.tokens - a.tokens || a.ref.localeCompare(b.ref));
   top.splice(5);
 
-  const body = runtimeBody(snapshot, options, now);
-  const placeholderTail = runtimeBlock(body, 'placeholder', restricted);
-  const placeholderMessages = [...messages, runtimeMessage(placeholderTail, now)];
-  const localBound = estimateLocalTokens(placeholderMessages) + overhead;
-  const report = evaluateBudget(snapshot.budget, options.config, localBound, restricted);
-  const realTail = runtimeBlock(body, report, restricted);
-  const finalMessages = [...messages, runtimeMessage(realTail, now)];
-  if (utf8Bytes(finalMessages) > utf8Bytes(placeholderMessages)) {
-    throw new Error('fixed budget slot overflow');
-  }
-  // The bound counts array separators and the fixed-size runtime slot once.
   // Only program-inserted memory (not user text imitating tags) is attributed here.
   const inserted =
     messages.length > projected.length ? new Set(projected.map((e) => e.message)) : undefined;
   if (inserted) {
     for (const message of messages) if (!inserted.has(message)) attribute('memory', message);
   }
+  // The prefix already includes one separator per record. Only the last
+  // message changes between passes; do not serialize the whole raw branch again.
+  const body = runtimeBody(snapshot, options, now);
+  const placeholder = runtimeMessage(runtimeBlock(body, 'placeholder', restricted), now);
+  const slotBytes = budgetMessageBytes(placeholder, options.config);
+  const localBound = Math.ceil((attributedBytes + slotBytes + 2) / 3) + overhead;
+  const report = evaluateBudget(snapshot.budget, options.config, localBound, restricted);
+  const tail = runtimeMessage(runtimeBlock(body, report, restricted), now);
+  if (budgetMessageBytes(tail, options.config) > slotBytes) {
+    throw new Error('fixed budget slot overflow');
+  }
+  const finalMessages = [...messages, tail];
   add('runtime', localBound - overhead - Math.ceil(attributedBytes / 3));
   const partitions = [...weights]
     .filter(([, value]) => value > 0)

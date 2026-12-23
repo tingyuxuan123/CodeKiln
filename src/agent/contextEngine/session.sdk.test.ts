@@ -49,6 +49,61 @@ it('Pi real session: advice → retry → single block → read archived origina
   expect(cold).toEqual(live);
 });
 
+it.each([0, 60000])(
+  'dispatches foreign history without charging replay metadata (extra tool bytes: %i)',
+  async (extra) => {
+    const noise = 'x'.repeat(120_000);
+    const { session, requests, engine } = await sdk(
+      ['answer'],
+      16000,
+      [
+        { role: 'user', content: 'earlier', timestamp: 1 },
+        {
+          role: 'assistant',
+          provider: 'old',
+          api: 'openai-responses',
+          model: 'old',
+          timestamp: 2,
+          stopReason: 'toolUse',
+          usage: {
+            input: 100,
+            output: 10,
+            cacheRead: 0,
+            cacheWrite: 0,
+            totalTokens: 110,
+            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+          },
+          content: [
+            { type: 'thinking', thinking: '', thinkingSignature: noise },
+            { type: 'toolCall', name: 'read', id: 'old', arguments: {} },
+          ],
+        },
+        {
+          role: 'toolResult',
+          toolCallId: 'old',
+          toolName: 'read',
+          isError: false,
+          timestamp: 3,
+          content: [{ type: 'text', text: 'done' }],
+          details: { fileChanges: noise },
+        },
+      ],
+      undefined,
+      extra
+    );
+    await session.prompt('continue');
+    expect(requests).toHaveLength(1);
+    const tools = getCurrentTools(requests[0].messages)
+      .map((t) => t.name)
+      .sort();
+    if (extra) expect(tools).toEqual(['compress_context', 'context_outline']);
+    else {
+      expect(tools).toContain('read_context');
+      expect(engine.ledger.snapshot().budget.samples.at(-1)?.actual).toBe(4500);
+    }
+  }
+);
+
 it('a maintenance request that still cannot fit is stopped before provider dispatch', async () => {
   const { session, requests, engine, manager } = await sdk(['must not run'], 6000);
   await session.prompt('oversize '.repeat(5000));

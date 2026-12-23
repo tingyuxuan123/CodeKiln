@@ -34,6 +34,22 @@ function utf8Bytes(text: string): number {
 }
 
 describe('modelConfigIdentity', () => {
+  it('不把按整条原始消息校准的 v2 比例套到去噪后的预算上', () => {
+    const legacy = {
+      modelConfigIdentity: modelConfigIdentity(testConfig).replace(
+        /^budget-config-v\d+:/,
+        'budget-config-v2:'
+      ),
+      samples: [{ local: 2_136_415, actual: 249_044, estimatedBeforeSend: 251_602 }],
+    };
+    expect(evaluateBudget(legacy, testConfig, 80_000)).toMatchObject({
+      calibrationStatus: 'pending',
+      estimate: 80_000,
+    });
+    const next = { local: 80_000, actual: 60_000, estimatedBeforeSend: 80_000 };
+    expect(recordBudgetSample(legacy, testConfig, next).samples).toEqual([next]);
+  });
+
   it('稳定标识完整模型配置，任一配置字段变化都会改变身份', () => {
     const base = { ...testConfig };
     const identity = modelConfigIdentity(base);

@@ -18,6 +18,7 @@ import {
   type MemoryRequestCandidate,
   memoryCandidate,
 } from './memoryPrefix';
+import { budgetBodyTokens } from './messageBudget';
 import { type ProjectContextResult, projectContextMessages } from './projector';
 import { CONTEXT_ENGINE_PROMPT } from './prompt';
 import { maintenanceTool, RestrictedGate, restrictSystemTools } from './restrictedGate';
@@ -282,12 +283,13 @@ export function contextEngineInlineExtension(options: Options) {
         if (gate.restricted) {
           const tools = getCurrentTools(context.messages);
           const { overhead } = costs(getCurrentSystemPrompt(context.messages), tools);
-          const body = estimateLocalTokens(context.messages.filter((m) => m.role !== 'system'));
+          const config = options.config();
+          const body = budgetBodyTokens(context.messages, config);
           if (
             !prepared?.budget.allowed ||
             !tools.some((t) => t.name === 'compress_context') ||
             tools.some((t) => !maintenanceTool(t.name)) ||
-            !evaluateBudget(snapshot().budget, options.config(), overhead + body, true).allowed
+            !evaluateBudget(snapshot().budget, config, overhead + body, true).allowed
           ) {
             candidate = undefined;
             return budgetBlocked(model);

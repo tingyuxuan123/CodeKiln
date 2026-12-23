@@ -140,6 +140,140 @@ function conversation(result: ReturnType<typeof projectContextMessages>): AgentM
 }
 
 describe('projectContextMessages', () => {
+  const responses = {
+    provider: 'proxy',
+    api: 'openai-responses',
+    model: 'new',
+    contextWindow: 32_000,
+  };
+  const project = (messages: AgentMessage[], target: BudgetConfig = responses) =>
+    projectContextMessages(messages, snapshot(messages.map((msg, i) => ledger(msg, m(i + 1)))), {
+      cwd: '/workspace',
+      config: target,
+      now: nowMs,
+    });
+
+  it.each([{ model: 'new' }, { provider: 'other' }, { api: 'openai-completions' }])(
+    'counts only replayable history after a switch: %j',
+    (change) => {
+      const noise = 'x'.repeat(120_000);
+      const target = { ...responses, model: 'claude-test', ...change };
+      const text = { type: 'text', text: 'reply' };
+      const call = { type: 'toolCall', id: 'c', name: 'read', arguments: { details: 'visible' } };
+      const result = toolResult('c', 'answer', 30);
+      const clean = project([assistant([text, call], 20, 'proxy', responses.api), result], target);
+      const reply = assistant(
+        [
+          { type: 'thinking', thinking: noise, thinkingSignature: noise },
+          { ...text, textSignature: noise },
+          { ...call, thoughtSignature: noise },
+        ],
+        20,
+        'proxy',
+        responses.api
+      );
+      if (reply.role !== 'assistant') throw new Error('expected assistant');
+      const noisy = {
+        ...reply,
+        diagnostics: [{ type: 'prefix_mismatch', timestamp: 20, details: { message: noise } }],
+        rawStopReason: noise,
+      };
+      const history = [noisy, { ...result, details: { fileChanges: noise } }];
+      const measured = project(history, target);
+      expect(measured.report.allowed).toBe(true);
+      expect(measured.report).toEqual(clean.report);
+      expect(measured.partitions).toEqual(clean.partitions);
+      expect(measured.top).toEqual(clean.top);
+      expect(conversation(measured)).toEqual(history);
+      expect(conversation(measured)[0]).toMatchObject({ rawStopReason: noise });
+      expect(conversation(measured)[1]).toMatchObject({ details: { fileChanges: noise } });
+    }
+  );
+
+  it('charges same-model Responses reasoning once, not the encoded size of replay signatures', () => {
+    const target = { ...responses, model: 'claude-test' };
+    const signature = JSON.stringify({ type: 'reasoning', encrypted_content: 'x'.repeat(120_000) });
+    const thinking = { type: 'thinking', thinking: '', thinkingSignature: signature };
+    const message = assistant(
+      [thinking, thinking, { type: 'text', text: 'ok' }],
+      20,
+      'proxy',
+      target.api
+    );
+    if (message.role !== 'assistant') throw new Error('expected assistant');
+    const measured = (reasoning: number) =>
+      project([{ ...message, usage: { ...message.usage, output: 4000, reasoning } }], target);
+    const small = measured(10);
+    const large = measured(3010);
+    expect(large.report.allowed).toBe(true);
+    expect(large.report.localEstimate - small.report.localEstimate).toBe(3000);
+    expect(large.top[0].tokens - small.top[0].tokens).toBe(3000);
+    expect(conversation(large)[0]).toMatchObject({ content: message.content });
+  });
+
+  it('uses total output as a floor when Responses defaults missing reasoning usage to zero', () => {
+    const target = { ...responses, model: 'claude-test' };
+    const message = assistant(
+      [{ type: 'thinking', thinking: '', thinkingSignature: '{"type":"reasoning"}' }],
+      20,
+      'proxy',
+      target.api
+    );
+    if (message.role !== 'assistant') throw new Error('expected assistant');
+    const measured = project(
+      [{ ...message, usage: { ...message.usage, output: 31_000, reasoning: 0 } }],
+      target
+    );
+    expect(measured.top[0].tokens).toBe(31_000);
+    expect(measured.report.allowed).toBe(false);
+  });
+
+  it.each(['thinking', 'text', 'toolCall'])(
+    'counts Gemini reasoning, not the opaque signature on a %s part',
+    (type) => {
+      const target = { ...responses, api: 'google-generative-ai', model: 'claude-test' };
+      const signature = 'A'.repeat(120_000);
+      const block =
+        type === 'thinking'
+          ? { type, thinking: 'summary', thinkingSignature: signature }
+          : type === 'text'
+            ? { type, text: 'answer', textSignature: signature }
+            : {
+                type,
+                id: 'c',
+                name: 'read',
+                arguments: { path: 'a' },
+                thoughtSignature: signature,
+              };
+      const message = assistant([block], 20, 'proxy', target.api);
+      if (message.role !== 'assistant') throw new Error('expected assistant');
+      const measured = project(
+        [{ ...message, usage: { ...message.usage, output: 3100, reasoning: 3000 } }],
+        target
+      );
+      expect(measured.report.allowed).toBe(true);
+      expect(measured.top[0].tokens).toBeGreaterThanOrEqual(3000);
+      expect(measured.top[0].tokens).toBeLessThan(3100);
+      expect(conversation(measured)[0]).toMatchObject({ content: [block] });
+    }
+  );
+
+  it('omits failed responses and local metadata but still blocks on large visible arguments and results', () => {
+    const huge = '字'.repeat(40_000);
+    const answer = assistant([{ type: 'text', text: huge }], 20, 'proxy', responses.api);
+    if (answer.role !== 'assistant') throw new Error('expected assistant');
+    const failed = project([
+      { ...answer, stopReason: 'error' },
+      { ...answer, stopReason: 'aborted' },
+    ]);
+    expect(failed.report).toEqual(project([]).report);
+    expect(failed.top).toEqual([]);
+    const call = { type: 'toolCall', id: 'c', name: 'read', arguments: { details: huge } };
+    expect(project([assistant([call], 20)]).report.allowed).toBe(false);
+    expect(project([toolResult('c', huge, 30)]).report.allowed).toBe(false);
+    expect(project([answer]).report.allowed).toBe(false);
+  });
+
   it('hides covered originals and inserts one user summary at the block start', () => {
     const first = ledger(user('first', 10), m(1));
     const reply = ledger(assistant([{ type: 'text', text: 'reply' }], 20), m(2));

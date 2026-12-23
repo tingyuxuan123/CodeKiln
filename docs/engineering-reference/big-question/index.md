@@ -33,6 +33,7 @@
 | [windows-test-fixtures.md](windows-test-fixtures.md) | Windows 全量测试因链接权限、路径、换行及占用文件失败；O_NOFOLLOW 缺失漏读链接 |
 | [optimistic-echo-blocks-snapshot.md](optimistic-echo-blocks-snapshot.md) | 冷会话回来先发一句后，聊天区只剩这一句、计时器在走、工具卡不出现；worker 其实在正常干活 |
 | [enso-compact-token-limit-fallback.md](enso-compact-token-limit-fallback.md) | Smart Compact 开着仍报 Auto-compaction failed: Summarization failed: Input token limit exceeded |
+| [autonomous-budget-model-switch.md](autonomous-budget-model-switch.md) | 换模型后上下文突跳 100%，普通与压缩请求均在本地 BudgetBlocked |
 | [responses-compaction-routing-key.md](responses-compaction-routing-key.md) | 普通对话可用，默认压缩却报 invalid codex request / invalid_responses_request |
 | [responses-sse-eof-terminal-event.md](responses-sse-eof-terminal-event.md) | 新开对话可用，旧会话反复报 OpenAI Responses stream ended before a terminal response event |
 | [vendor-context-padding.md](vendor-context-padding.md) | Kimi 工具续轮报 text content is empty，但持久化历史没有空文本 |

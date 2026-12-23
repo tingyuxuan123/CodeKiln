@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { AssistantMessage, ToolCall, TranscriptContext } from '@earendil-works/pi-ai';
+import type { AssistantMessage, Message, ToolCall, TranscriptContext } from '@earendil-works/pi-ai';
 import { getModel } from '@earendil-works/pi-ai/compat';
 import { createAssistantMessageEventStream } from '@earendil-works/pi-ai/utils/event-stream';
 import {
@@ -27,7 +27,7 @@ type Step =
 export async function sdk(
   steps: Step[],
   capacity = 100000,
-  initial?: string,
+  initial?: string | Message[],
   resident?: () => Promise<import('@shared/memory/types').MemoryResident>,
   extraToolBytes = 0
 ) {
@@ -36,7 +36,9 @@ export async function sdk(
     rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 30 })
   );
   const manager = SessionManager.create(root, root);
-  if (initial) manager.appendMessage({ role: 'user', content: initial, timestamp: 1 });
+  if (Array.isArray(initial)) {
+    for (const message of initial) manager.appendMessage(message);
+  } else if (initial) manager.appendMessage({ role: 'user', content: initial, timestamp: 1 });
   const model = getModel('openai', 'gpt-4o-mini')!;
   const runtime = await ModelRuntime.create({
     authPath: join(root, 'auth.json'),
