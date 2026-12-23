@@ -1,27 +1,32 @@
-version: 0.3.47
+version: 0.3.48
 files:
-  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.47/CodeKiln-0.3.47-arm64-mac.zip
-    sha512: sZCTZK4K03x0Cs169Yd8FOvVQI2/OhqjbpG7Z7L1Dp2bIV0jS2+ThzFZgruw6HG/FBPpToqHwpF0q4ZDsDgNvw==
-    size: 189223106
-  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.47/CodeKiln-0.3.47-arm64.dmg
-    sha512: qY/Ia5IokeiV/73FF6uLy0TtGOynUa+se3pOaKjvYoZbPizI354w2Z9l4kM+ZnytKywAoU+c657zgTlQC7OOtA==
-    size: 183491084
-path: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.47/CodeKiln-0.3.47-arm64-mac.zip
-sha512: sZCTZK4K03x0Cs169Yd8FOvVQI2/OhqjbpG7Z7L1Dp2bIV0jS2+ThzFZgruw6HG/FBPpToqHwpF0q4ZDsDgNvw==
-releaseDate: 2026-12-23T03:49:49.477Z
-releaseName: CodeKiln 0.3.47 — 个人测试
+  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.48/CodeKiln-0.3.48-arm64-mac.zip
+    sha512: C5QN5Re+A7nFvZSRxRslHyyqmTnhQD8zAepb4YYemDiqNtaEJHOpkSM55cNBuqdDTfPDM2A4OqQY6j0TXnmEcw==
+    size: 189260788
+  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.48/CodeKiln-0.3.48-arm64.dmg
+    sha512: nT45mgeDGsuIEiK+S1Tibs8zsOiREEzUz1iOxWPsaQs99WKyB98KzXflETCBFXLCScLL7aBnNZ6qea00NmZw+A==
+    size: 183527193
+path: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.48/CodeKiln-0.3.48-arm64-mac.zip
+sha512: C5QN5Re+A7nFvZSRxRslHyyqmTnhQD8zAepb4YYemDiqNtaEJHOpkSM55cNBuqdDTfPDM2A4OqQY6j0TXnmEcw==
+releaseDate: 2026-12-23T06:59:39.909Z
+releaseName: CodeKiln 0.3.48 — 个人测试
 releaseNotes: >
-  # CodeKiln 0.3.47
+  # CodeKiln 0.3.48
 
 
-  - 修复长会话切换模型后，上下文占用可能突增至 100%、消息被 `BudgetBlocked`
-  误拦截的问题。预算估算不再计入本地工具详情、诊断信息和新模型不会收到的推理内容。
+  - 新增 CodeKiln Chrome 侧边栏伴生插件及本地 Agent 桥接：可在 Chrome 侧边栏直接与 CodeKiln 本地 Agent
+  对话，并在专属标签页组中协同操作网页。伴侣会话独立于桌面会话，仅注册受支持的浏览器工具与 `ask_user`，固定使用监督审批模式，禁止调用 MCP
+  或派生子会话；桌面工具与历史记录相互隔离。桌面端「设备」设置可查看连接状态、配对令牌和扩展构建目录。
 
-  - 统一上下文预览、分区统计、最大消息排行和发送前检查的估算方式。保留原始会话和真实超限保护，旧版校准样本不再影响新估算。
+  - 伴侣截图按 CSS 视口尺寸与模型图片上限缩放，点击和拖拽使用视口 CSS 像素并提供坐标换算提示；坐标越界时不会移动鼠标、猜测比例或重试。
+
+  - 记忆支持手动新建用户规则和项目笔记，可指定适用范围（主代理和子代理 / 仅主代理 / 仅子代理）；同时引导模型按证据主动检索并写入永久记忆。
+
+  - 设置默认启用自主区间压缩，并自动迁移旧的标准压缩策略。
 
 
   ---
 
 
-  个人测试通道 0.3.47：仅供信任 EnsoCode Local Signing 证书的 Mac arm64
+  个人测试通道 0.3.48：仅供信任 EnsoCode Local Signing 证书的 Mac arm64
   使用。不是正式发布（latest），未公证。安装与重启由用户操作。
