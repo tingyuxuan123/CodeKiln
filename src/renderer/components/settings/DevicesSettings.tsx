@@ -1,6 +1,7 @@
+import type { ChromeCompanionStatus } from '@shared/chromeCompanion/protocol';
 import { formatRttMs } from '@shared/pair/rtt';
 import type { RemoteActionResult, RemoteDeviceStatus, RemoteStatus } from '@shared/types';
-import { Check, Copy, Loader2, Pencil, Smartphone, Trash2 } from 'lucide-react';
+import { Check, Copy, Globe, Loader2, Pencil, RefreshCw, Smartphone, Trash2 } from 'lucide-react';
 import QRCode from 'qrcode';
 import * as React from 'react';
 import { Button } from '@/components/ui/button';
@@ -361,7 +362,155 @@ export function DevicesSettings() {
           ))
         )}
       </SettingsSection>
+      <ChromeCompanionSection />
     </div>
+  );
+}
+
+function ChromeCompanionSection() {
+  const { t } = useI18n();
+  const [companion, setCompanion] = React.useState<ChromeCompanionStatus | null>(null);
+  const [copied, setCopied] = React.useState(false);
+  const [rotating, setRotating] = React.useState(false);
+  const copyTimer = React.useRef<number | undefined>(undefined);
+  const [error, setError] = React.useState('');
+
+  React.useEffect(() => {
+    let mounted = true;
+    const api = window.electronAPI.chromeCompanion;
+    if (!api) return undefined;
+    let received = false;
+    void api
+      .status()
+      .then((next) => {
+        if (mounted && !received) setCompanion(next);
+      })
+      .catch((e) => {
+        if (mounted) setError(String(e));
+      });
+    const stop = api.onStatusChanged((next) => {
+      received = true;
+      if (mounted) setCompanion(next);
+    });
+    return () => {
+      mounted = false;
+      window.clearTimeout(copyTimer.current);
+      stop();
+    };
+  }, []);
+
+  const copyToken = async () => {
+    if (!companion?.listening) return;
+    try {
+      if (!(await window.electronAPI.chromeCompanion.copyToken()).ok) throw new Error('copy');
+      setError('');
+      setCopied(true);
+      window.clearTimeout(copyTimer.current);
+      copyTimer.current = window.setTimeout(() => setCopied(false), 1800);
+    } catch {
+      setError(t('Could not copy pairing token'));
+    }
+  };
+
+  const regenerate = async () => {
+    setRotating(true);
+    setCopied(false);
+    setError('');
+    try {
+      const res = await window.electronAPI.chromeCompanion.regenerateToken();
+      if (!res.ok) {
+        setError(res.error ?? t('Action rejected'));
+      } else if (res.status) {
+        setCompanion(res.status);
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setRotating(false);
+    }
+  };
+
+  const maskedToken = companion?.listening ? '••••••••' : '—';
+
+  return (
+    <SettingsSection
+      title={t('Chrome Side Panel Companion')}
+      description={t(
+        'Chat with CodeKiln directly in the Chrome side panel and collaborate inside a dedicated tab group.'
+      )}
+      actions={
+        <span className="flex items-center gap-[6px] text-[calc(12rem/14)] text-muted-foreground tabular-nums">
+          <span
+            className={cn(
+              'size-[6px] rounded-full',
+              companion?.connected ? 'bg-success' : 'bg-muted-foreground/40'
+            )}
+          />
+          {companion?.connected
+            ? t('Connected · {{count}} tabs', { count: companion.activeTabs })
+            : companion?.listening
+              ? t('Waiting for extension')
+              : t('Offline')}
+        </span>
+      }
+      card
+    >
+      <SettingsRow
+        title={t('Local loopback bridge')}
+        description={t('Only accepts connections from Chrome extensions on 127.0.0.1.')}
+        control={
+          <span className="font-mono text-[calc(12rem/14)] text-muted-foreground tabular-nums">
+            {companion?.port ? `ws://127.0.0.1:${companion.port}` : t('Not listening')}
+          </span>
+        }
+      />
+      <SettingsRow
+        title={t('Pairing token')}
+        description={t('Paste this token into the Chrome extension to link it with CodeKiln.')}
+        control={
+          <div className="flex items-center gap-2">
+            <code className="rounded bg-muted px-2 py-1 font-mono text-[calc(12rem/14)] text-muted-foreground">
+              {maskedToken}
+            </code>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={!companion?.listening || rotating}
+              onClick={() => void copyToken()}
+            >
+              {copied ? (
+                <Check className="mr-1.5 h-3.5 w-3.5" />
+              ) : (
+                <Copy className="mr-1.5 h-3.5 w-3.5" />
+              )}
+              {copied ? t('Copied') : t('Copy token')}
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={rotating || !companion?.listening}
+              onClick={() => void regenerate()}
+            >
+              <RefreshCw className={cn('mr-1.5 h-3.5 w-3.5', rotating && 'animate-spin')} />
+              {t('Reset token')}
+            </Button>
+          </div>
+        }
+      />
+      <SettingsRow
+        title={t('Extension bundle')}
+        description={t(
+          'Run pnpm chrome:build and load packages/chrome-companion/dist as an unpacked extension in chrome://extensions.'
+        )}
+        control={
+          <span className="inline-flex items-center gap-1.5 text-[calc(12rem/14)] text-muted-foreground">
+            <Globe className="h-3.5 w-3.5" />
+            <code className="font-mono">packages/chrome-companion/dist</code>
+          </span>
+        }
+      />
+      {error && <p className="px-4 pb-3 text-[calc(12rem/14)] text-destructive">{error}</p>}
+    </SettingsSection>
   );
 }
 function DeviceRow({

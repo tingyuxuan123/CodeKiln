@@ -16,6 +16,7 @@ import type {
   StartOauthResult,
   StartOauthWizardRequest,
 } from '@shared/capabilities/types';
+import type { ChromeCompanionStatus } from '@shared/chromeCompanion/protocol';
 import type {
   CompactReserveTokensReadResult,
   CompactReserveTokensResult,
@@ -1226,6 +1227,21 @@ const electronAPI = {
       };
       ipcRenderer.on(IPC_CHANNELS.REMOTE_RENDERER_REQUEST, listener);
       return () => ipcRenderer.removeListener(IPC_CHANNELS.REMOTE_RENDERER_REQUEST, listener);
+    },
+  },
+
+  chromeCompanion: {
+    copyToken: (): Promise<{ ok: boolean }> =>
+      ipcRenderer.invoke(IPC_CHANNELS.CHROME_COMPANION_COPY_TOKEN),
+    status: (): Promise<ChromeCompanionStatus> =>
+      ipcRenderer.invoke(IPC_CHANNELS.CHROME_COMPANION_STATUS),
+    regenerateToken: (): Promise<{ ok: boolean; status?: ChromeCompanionStatus; error?: string }> =>
+      ipcRenderer.invoke(IPC_CHANNELS.CHROME_COMPANION_REGENERATE_TOKEN),
+    onStatusChanged: (callback: (status: ChromeCompanionStatus) => void): (() => void) => {
+      const listener = (_: unknown, status: ChromeCompanionStatus) => callback(status);
+      ipcRenderer.on(IPC_CHANNELS.CHROME_COMPANION_STATUS_CHANGED, listener);
+      return () =>
+        ipcRenderer.removeListener(IPC_CHANNELS.CHROME_COMPANION_STATUS_CHANGED, listener);
     },
   },
 

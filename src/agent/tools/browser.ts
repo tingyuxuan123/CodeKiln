@@ -10,6 +10,7 @@ import {
 import { BROWSER_DEVICE_PIXEL_BUDGET, BROWSER_DEVICE_PROFILES } from '@shared/browser/devices';
 import { assertAllowedUrl, isLoopbackHost } from '@shared/browser/urlPolicy';
 import type { ChildSessionIdentity } from '@shared/builtinAgents';
+import { parseCompanionViewport } from '@shared/chromeCompanion/viewport';
 import type { BrowserOp, SessionIdentity } from '@shared/types/agent';
 import { type ApprovalGate, throwUnlessAllowed } from '../approval';
 
@@ -164,6 +165,34 @@ const textResult = (value: unknown) => ({
   content: [{ type: 'text' as const, text: encodeToolText(value) }],
   details: undefined,
 });
+
+// Size the companion bitmap before the SDK adds its generic original-image scaling note.
+// CDP pointer input uses viewport CSS pixels, never the original Retina bitmap pixels.
+async function companionScreenshot(data: string, mimeType: string, metadata: Params) {
+  if (metadata.capture !== 'viewport') {
+    return {
+      data,
+      mimeType,
+      inputCoordinates:
+        'Not a viewport image. Use refs or take a viewport screenshot for CSS coordinates.',
+    };
+  }
+  const viewport = parseCompanionViewport(metadata.viewport);
+  if (!viewport) throw new Error('Missing Chrome CSS viewport.');
+  const { resizeImage } = await import('@earendil-works/pi-coding-agent');
+  const image = await resizeImage(Buffer.from(data, 'base64'), mimeType, {
+    maxWidth: Math.min(viewport.width, 2000),
+    maxHeight: Math.min(viewport.height, 2000),
+  });
+  if (!image)
+    throw new Error('Failed to prepare Chrome viewport screenshot. Use browser_snapshot.');
+  const { width, height } = image;
+  const inputCoordinates =
+    width === viewport.width && height === viewport.height
+      ? 'Click and drag in viewport CSS pixels (1:1).'
+      : `Viewport CSS pixels for click/drag: x = imageX * ${viewport.width}/${width}, y = imageY * ${viewport.height}/${height}.`;
+  return { data: image.data, mimeType: image.mimeType, width, height, inputCoordinates };
+}
 
 interface ArgumentSchema {
   type: 'object' | 'array' | 'string' | 'number' | 'boolean';
@@ -413,7 +442,10 @@ export function createBrowserTools(invoker: BrowserInvoker): ToolDefinition[] {
           value = { ...value, mimeType: jpeg ? 'image/jpeg' : 'image/png' };
         }
         if (isImage(value)) {
-          const { data, mimeType, ...metadata } = value;
+          const { data, mimeType, ...metadata } =
+            request.op === 'screenshot' && value.browserTarget === 'external'
+              ? { ...value, ...(await companionScreenshot(value.data, value.mimeType, value)) }
+              : value;
           return {
             content: [
               { type: 'image' as const, data, mimeType },

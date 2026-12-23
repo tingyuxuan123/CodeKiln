@@ -242,9 +242,16 @@ describe('回复正文的紧凑操作区', () => {
     expect(container.textContent).toBe('先读取组件规范，再继续修改。');
   });
 
-  it('保留复制操作；流式生成时不显示操作区', async () => {
+  it('只在轮末正文保留复制操作，中间过程段落不渲染操作行；流式生成时不显示操作区', async () => {
     vi.useFakeTimers();
     await render(reply());
+    expect(container.querySelector('[data-reply-body]')?.textContent).toBe(
+      '先读取组件规范，再继续修改。'
+    );
+    expect(container.querySelector('[data-reply-actions]')).toBeNull();
+    expect(container.querySelector('button')).toBeNull();
+
+    await render(reply({ turnEnd: true }));
     const body = container.querySelector('[data-reply-body]')!;
     const actions = body.querySelector('[data-reply-actions]')!;
     expect(body.className).not.toContain('pr-[');
@@ -255,7 +262,8 @@ describe('回复正文的紧凑操作区', () => {
     await act(async () => button?.click());
     expect(harness.copy).toHaveBeenCalledWith('先读取组件规范，再继续修改。');
     await act(async () => vi.runOnlyPendingTimers());
-    await render(reply({ streaming: true }));
+    await render(reply({ turnEnd: true, streaming: true }));
+    expect(container.querySelector('[data-reply-actions]')).toBeNull();
     expect(container.querySelector('button')).toBeNull();
   });
 

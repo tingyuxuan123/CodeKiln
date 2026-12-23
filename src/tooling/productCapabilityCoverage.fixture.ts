@@ -719,6 +719,12 @@ export const IPC_PRODUCT_COVERAGE = {
   REMOTE_STATUS_CHANGED: excluded('Remote device settings status notification.'),
   REMOTE_RENDERER_REQUEST: excluded('Typed remote request routed to the desktop store.'),
   REMOTE_RENDERER_ACK: excluded('Correlated desktop store admission acknowledgement.'),
+  CHROME_COMPANION_STATUS: excluded('Local Chrome side-panel companion pairing status.'),
+  CHROME_COMPANION_COPY_TOKEN: excluded('Top-frame only pairing clipboard action.'),
+  CHROME_COMPANION_REGENERATE_TOKEN: excluded('User-managed Chrome companion token rotation.'),
+  CHROME_COMPANION_STATUS_CHANGED: excluded(
+    'Local Chrome side-panel companion status notification.'
+  ),
   TERMINAL_CREATE: excluded('Side panel terminal pty transport; renderer UI only.'),
   TERMINAL_WRITE: excluded('Side panel terminal pty transport; renderer UI only.'),
   TERMINAL_RESIZE: excluded('Side panel terminal pty transport; renderer UI only.'),

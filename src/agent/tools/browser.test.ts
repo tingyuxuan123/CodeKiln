@@ -1,4 +1,5 @@
 import type { JsonSchema } from '@shared/capabilities/types';
+import sharp from 'sharp';
 import { describe, expect, it, vi } from 'vitest';
 import { matchesJsonSchema } from '../../tooling/jsonSchemaMatch';
 import { BrowserInvoker, createBrowserTools, withNavigateApproval } from './browser';
@@ -394,6 +395,59 @@ describe('分组浏览器能力', () => {
     expect(text).toContain('300');
     expect(text).not.toContain('AAAA');
   });
+
+  it('Chrome 伴侣高分屏视口图按 CSS 尺寸交付，裁剪、整页和内置截图保持原样', async () => {
+    const raw = await sharp({
+      create: { width: 2914, height: 1634, channels: 3, background: 'white' },
+    })
+      .jpeg()
+      .toBuffer();
+    const data = raw.toString('base64');
+    const invoke = new BrowserInvoker(identity, () => {});
+    const shot = createBrowserTools(invoke).find((tool) => tool.name === 'browser_screenshot')!;
+    const spy = vi.spyOn(invoke, 'invoke');
+    const capture = async (kind: string, target = 'external', width = 1457, height = 817) => {
+      spy.mockResolvedValueOnce({
+        data,
+        mimeType: 'image/jpeg',
+        browserTarget: target,
+        tabId: '42',
+        capture: kind,
+        viewport: { width, height },
+      });
+      const { content } = await shot.execute('c', {}, undefined, undefined, undefined as never);
+      const image = content.find((part) => part.type === 'image')!;
+      const meta = JSON.parse(content.find((part) => part.type === 'text')!.text);
+      return { image, meta };
+    };
+    const { image, meta } = await capture('viewport');
+    expect(await sharp(Buffer.from(image.data, 'base64')).metadata()).toMatchObject({
+      width: 1457,
+      height: 817,
+    });
+    expect(meta).toMatchObject({
+      tabId: '42',
+      browserTarget: 'external',
+      width: 1457,
+      height: 817,
+      viewport: { width: 1457, height: 817 },
+      inputCoordinates: expect.stringContaining('CSS'),
+    });
+    const wide = await capture('viewport', 'external', 2914, 1634);
+    expect(wide.meta).toMatchObject({
+      width: 2000,
+      height: 1121,
+      viewport: { width: 2914, height: 1634 },
+    });
+    expect(wide.meta.inputCoordinates).toContain('2914/2000');
+    for (const [kind, target] of [
+      ['clip', 'external'],
+      ['fullPage', 'external'],
+      ['viewport', 'builtin'],
+    ] as const) {
+      expect((await capture(kind, target)).image.data).toBe(data);
+    }
+  }, 15000);
 });
 
 describe('withNavigateApproval', () => {

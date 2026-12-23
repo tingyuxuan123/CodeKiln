@@ -1257,6 +1257,144 @@ describe('SessionSupervisor deterministic child lifecycle', () => {
     }
   });
 
+  it('Chrome companion registers only supported Chrome tools and ask, including after hot updates', async () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'enso-companion-tools-'));
+    const events: AgentWorkerEvent[] = [];
+    const supervisor = new SessionSupervisor({
+      emit: (event) => events.push(event),
+      agentDir: root,
+      sessionDir: path.join(root, 'sessions'),
+    });
+    try {
+      supervisor.handleCommand({
+        type: 'spawn-parent',
+        identity: parent,
+        cwd: root,
+        model,
+        toolProfile: 'chrome-companion',
+        approvalMode: 'supervised',
+        loadLocalSkills: false,
+      });
+      await waitFor(events, 'parent-ready');
+      const current = mocks.sessions[0] as ReturnType<typeof session>;
+      const options = mocks.createAgentSession.mock.calls[0][0];
+      const tools = options.customTools as ToolDefinition[];
+      const allowed = [
+        'ask_user',
+        'browser_navigate',
+        'browser_snapshot',
+        'browser_click',
+        'browser_type',
+        'browser_act',
+        'browser_tabs',
+        'browser_fill',
+        'browser_press_key',
+        'browser_scroll',
+        'browser_select_option',
+        'browser_mouse_click_xy',
+        'browser_drag',
+        'browser_highlight',
+        'browser_get_bounding_box',
+        'browser_screenshot',
+        'browser_navigation',
+        'browser_read',
+        'browser_interact',
+        'browser_wait',
+      ].sort();
+      expect(tools.map((tool) => tool.name).sort()).toEqual(allowed);
+      expect(options.noTools).toBe('builtin');
+      expect(String(mocks.loaderOptions[0]?.systemPrompt)).toContain('managed Chrome tab group');
+      expect(String(mocks.loaderOptions[0]?.systemPrompt)).toContain('newTab=true');
+      expect(mocks.loaderOptions[0]).toMatchObject({
+        noExtensions: true,
+        noContextFiles: true,
+        noSkills: true,
+        noPromptTemplates: true,
+        settingsManager: options.settingsManager,
+      });
+      expect(options.settingsManager).toBeDefined();
+      expect(tools.find((tool) => tool.name === 'browser_navigate')?.description).not.toContain(
+        'file://'
+      );
+      const drag = tools.find((tool) => tool.name === 'browser_drag')!;
+      expect(drag.description).toContain('viewport CSS');
+      expect(drag.description).toContain('browser_scroll');
+      supervisor.handleCommand({ type: 'set-builtin-tools', identity: parent, disabledTools: [] });
+      supervisor.handleCommand({ type: 'set-image-generation-config', generate: true, edit: true });
+      supervisor.handleCommand({
+        type: 'set-code-search-config',
+        config: { accountKey: 'devin', revision: 1 },
+      });
+      supervisor.handleCommand({ type: 'set-approval-mode', identity: parent, mode: 'full' });
+      await settle();
+      expect(current.getActiveToolNames().sort()).toEqual(allowed);
+      Object.assign(current.sessionManager as object, { getSessionId: () => 'companion' });
+      supervisor.handleCommand({
+        type: 'plugin-mcp-list',
+        identity: parent,
+        requestId: 'private-mcp',
+        servers: [],
+      });
+      await waitFor(events, 'plugin-mcp-result');
+      expect(events.find((event) => event.type === 'plugin-mcp-result')).toMatchObject({
+        ok: false,
+      });
+      supervisor.handleCommand({
+        type: 'spawn-child',
+        identity: { ...child, typeKey: 'builtin:worker', profileId: undefined },
+        cwd: root,
+        config: {
+          typeKey: 'builtin:worker',
+          displayName: 'Worker',
+          description: 'Worker',
+          spawnSpecId: 'companion-child',
+          systemPrompt: 'Worker',
+          model,
+          tools: 'all',
+          skillPaths: [],
+          skillBindingIds: [],
+          mcpServers: [],
+          mcpBindingIds: [],
+          systemPromptHash: 'profile',
+        },
+      });
+      await waitFor(events, 'child-rejected');
+      expect(mocks.createAgentSession).toHaveBeenCalledOnce();
+      const navigate = tools.find((tool) => tool.name === 'browser_navigate')!;
+      const pending = navigate.execute(
+        'nav',
+        { url: 'https://example.org/' },
+        undefined,
+        undefined,
+        {} as never
+      );
+      await waitFor(events, 'approval-request');
+      expect(events.some((e) => e.type === 'browser-invoke')).toBe(false);
+      const approval = events.find((e) => e.type === 'approval-request')!;
+      supervisor.handleCommand({
+        type: 'approval-respond',
+        identity: parent,
+        requestId: approval.request.requestId,
+        decision: 'deny',
+      });
+      await expect(pending).rejects.toThrow();
+      supervisor.handleCommand({ type: 'snapshot' });
+      expect(events.at(-1)).toMatchObject({ type: 'snapshot', sessions: [] });
+      supervisor.handleCommand({
+        type: 'reload-session',
+        sessionId: parent.sessionId,
+        requestId: 'reload',
+      });
+      expect(events.at(-1)).toMatchObject({
+        type: 'session-reloaded',
+        result: { ok: true, snapshot: { identity: parent } },
+      });
+    } finally {
+      await supervisor.shutdown();
+      await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 30 });
+    }
+  });
+
   it('hot loadout registers initially disabled tools; idle switches preserve MCP and spawn-only tools', async () => {
     const events: AgentWorkerEvent[] = [];
     const supervisor = new SessionSupervisor({

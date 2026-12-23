@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { parseBrowserActInterruption } from '@shared/browser/actionReceipt';
-import { withBuiltinBrowserTarget } from '@shared/browser/targetReceipt';
+import { withBuiltinBrowserTarget, withExternalBrowserTarget } from '@shared/browser/targetReceipt';
 import {
   type ChildSessionIdentity,
   DESIGNER_AGENT_TYPE_KEY,
@@ -28,6 +28,7 @@ import type {
   AgentWorkerEvent,
   ApprovalMode,
   AttachedImage,
+  BrowserOp,
   ChildHistoryResult,
   ConversationReloadResult,
   McpStatusPush,
@@ -38,6 +39,7 @@ import type {
 } from '@shared/types/agent';
 import {
   APPROVAL_MODES,
+  CHROME_COMPANION_BROWSER_TOOLS,
   isDeliveryId,
   isSessionModelReasoning,
   parseAgentCommand,
@@ -125,6 +127,14 @@ import { pickBrowserFileRoot, setBrowserFileRootResolver } from '../services/bro
 import { browserHost } from '../services/browserHost';
 import { chatModelsRoot } from '../services/chatModels';
 import { readChildHistory as readPersistedChildHistory } from '../services/childHistory';
+import {
+  clearChromeCompanionSession,
+  configureChromeCompanionAgent,
+  forwardChromeCompanionAgentEvent,
+  invokeChromeCompanionBrowser,
+  isChromeCompanionSession,
+} from '../services/chromeCompanion';
+import { collectCompanionModels } from '../services/chromeCompanion/models';
 import { computerHost } from '../services/computerHost';
 import { reloadConversation } from '../services/conversationReload';
 import { getDesignToolBroker } from '../services/design';
@@ -155,6 +165,7 @@ import {
   voiceCorrectionModelIdFromSettings,
 } from '../services/llama/chatModels';
 import { clearMcpStatuses, recordMcpStatus } from '../services/mcpStatusCache';
+import { getModelDirectorySnapshot } from '../services/modelDirectory';
 import { setNativePluginResources } from '../services/nativePluginResources';
 import { maybeNotify, setViewedSession } from '../services/notifications';
 import { readStoredOauthCredentialKeys } from '../services/oauthProviders';
@@ -319,6 +330,15 @@ function currentBrowserIdentity(
   identity: SessionIdentity | ChildSessionIdentity,
   allowPaused = false
 ): boolean {
+  const companion = companionSessions.get(identity.sessionId);
+  if (companion)
+    return (
+      companion.active &&
+      !companion.closing &&
+      sameBrowserIdentity(companion.identity, identity) &&
+      isChromeCompanionSession(identity.sessionId) &&
+      (allowPaused || !pausedBrowserGenerations.has(browserGenerationKey(identity)))
+    );
   const current = agentSessionIndex.currentIdentity(identity.sessionId);
   if (
     !current ||
@@ -617,7 +637,9 @@ const subagentProgressPush = new SubagentProgressPush((sessionId, runs) => {
 });
 
 function exactIdentity(sessionId: unknown): SessionIdentity | ChildSessionIdentity | undefined {
-  return isNonEmptyString(sessionId) ? agentSessionIndex.currentIdentity(sessionId) : undefined;
+  return isNonEmptyString(sessionId) && !companionSessions.has(sessionId)
+    ? agentSessionIndex.currentIdentity(sessionId)
+    : undefined;
 }
 
 const DETACHED_SESSION_ERROR = '会话已从后台释放（闲置回收或重启），请重新发送以恢复会话';
@@ -648,6 +670,7 @@ function authoritativeSpawnCwd(conversationId: string): string | null {
 }
 
 function persistedRootSpawn(request: AgentSpawnRequest, ownerWebContentsId: number): boolean {
+  if (companionSessions.has(request.sessionId)) return false;
   if (!isMainWebContents(ownerWebContentsId) || request.sessionId.includes('::cw-')) return false;
   const conversation = sourceAuthority?.conversation(request.sessionId);
   const project = conversation ? sourceAuthority?.project(conversation.projectId) : undefined;
@@ -977,8 +1000,13 @@ function cleanDiscardedRemoteSession(start: RemoteSessionStart): void {
   const { sessionId } = start.identity;
   if (remoteSessionStarts.get(sessionId) !== start) return;
   remoteSessionStarts.delete(sessionId);
-  forgetUnsentParentSpawn(start.identity);
   agentSessionIndex.forgetUnpublishedParent(start.identity);
+  cleanRemoteSessionFiles(start);
+}
+
+function cleanRemoteSessionFiles(start: RemoteSessionStart): void {
+  const { sessionId } = start.identity;
+  forgetUnsentParentSpawn(start.identity);
   forgetParentToolProfile(sessionId);
   removeConversationSessionFiles({
     sessionDir: path.join(app.getPath('userData'), 'agent', 'sessions'),
@@ -986,6 +1014,15 @@ function cleanDiscardedRemoteSession(start: RemoteSessionStart): void {
     ...(start.sessionFile ? { sessionFile: start.sessionFile } : {}),
     ...(start.scratchRoot ? { scratchRoot: start.scratchRoot } : {}),
   });
+}
+
+async function releaseRemoteParent(start: RemoteSessionStart, dispatched: boolean) {
+  if (!dispatched || start.workerExited) return { ok: true };
+  try {
+    return await releaseParentSession(start.identity);
+  } catch {
+    return { ok: false };
+  }
 }
 
 async function createRemoteSession(
@@ -1155,9 +1192,7 @@ async function createRemoteSession(
       });
     };
     const [released, projectionRemoved] = await Promise.all([
-      dispatched && !start.workerExited
-        ? releaseParentSession(identity).catch(() => ({ ok: false }))
-        : { ok: true },
+      releaseRemoteParent(start, dispatched),
       discardProjection().catch(() => false),
     ]);
     finishRemoteSessionStage(sessionId, false);
@@ -1246,11 +1281,266 @@ function wirePairAgentBridge(): void {
   });
 }
 
+/** Private, generation-bound roots never enter desktop authority, session index or plugin scopes. */
+interface CompanionSession extends RemoteSessionStart {
+  active: boolean;
+  dispatched: boolean;
+  closing?: boolean;
+  releasing?: Promise<void>;
+  retry?: ReturnType<typeof setTimeout>;
+}
+const companionSessions = new Map<string, CompanionSession>();
+const retiredCompanionGenerations = new Set<string>();
+const companionBrowserOps = new Set<BrowserOp>(
+  Object.values(CHROME_COMPANION_BROWSER_TOOLS).flat()
+);
+
+function cleanCompanionSession(session: CompanionSession): void {
+  const { identity } = session;
+  if (companionSessions.get(identity.sessionId) !== session) return;
+  companionSessions.delete(identity.sessionId);
+  clearTimeout(session.retry);
+  retiredCompanionGenerations.add(browserGenerationKey(identity));
+  cancelBrowserRequests(identity);
+  pausedBrowserGenerations.delete(browserGenerationKey(identity));
+  clearChromeCompanionSession(identity.sessionId);
+  cleanRemoteSessionFiles(session);
+}
+
+function releaseCompanionSession(session: CompanionSession): Promise<void> {
+  if (session.releasing) return session.releasing;
+  const { identity } = session;
+  if (companionSessions.get(identity.sessionId) !== session) return Promise.resolve();
+  session.closing = true;
+  clearTimeout(session.retry);
+  forgetUnsentParentSpawn(identity);
+  cancelBrowserRequests(identity);
+  session.releasing = releaseRemoteParent(session, session.dispatched).then((released) => {
+    if (companionSessions.get(identity.sessionId) !== session) return;
+    if (released.ok) return cleanCompanionSession(session);
+    session.releasing = undefined;
+    // A failed creation has no caller left to retry close. Keep ownership until ACK or worker exit.
+    if (session.discarded) {
+      session.retry = setTimeout(
+        () => void releaseCompanionSession(session).catch(() => {}),
+        8_000
+      );
+      session.retry.unref();
+    }
+    throw new RpcError('OUTCOME_UNKNOWN', 'Chrome companion session release was not confirmed');
+  });
+  return session.releasing;
+}
+
+function liveCompanionIdentity(sessionId: string): SessionIdentity | undefined {
+  const session = companionSessions.get(sessionId);
+  return session?.active && !session.closing && isChromeCompanionSession(sessionId)
+    ? session.identity
+    : undefined;
+}
+
+/** Only events consumed by the Chrome controller may leave this private root. */
+function observeCompanionEvent(session: CompanionSession, event: WorkerSignal): void {
+  if (event.type === 'parent-ready') {
+    session.sessionFile = event.sessionFile;
+    if (session.discarded) {
+      void releaseCompanionSession(session).catch(() => {});
+      return;
+    }
+  }
+  for (const observe of remoteWorkerReceipts) observe(event);
+  if (event.type === 'turn-completed' || event.type === 'turn-failed')
+    cancelBrowserRequests(session.identity);
+  switch (event.type) {
+    case 'parent-ended':
+      // The controller must see the terminal event while it still owns the browser lease.
+      try {
+        forwardChromeCompanionAgentEvent(event);
+      } finally {
+        cleanCompanionSession(session);
+      }
+      return;
+    case 'parent-rejected':
+    case 'parent-ready':
+    case 'model-changed':
+    case 'status':
+    case 'message-upsert':
+    case 'messages-truncated':
+    case 'turn-completed':
+    case 'turn-failed':
+    case 'approval-request':
+    case 'approval-resolved':
+    case 'ask-request':
+    case 'ask-resolved':
+      if (!session.discarded) forwardChromeCompanionAgentEvent(event);
+      if (event.type === 'parent-rejected' && session.active) {
+        session.discarded = true;
+        void releaseCompanionSession(session).catch(() => {});
+      }
+  }
+}
+
+/** Chrome 侧边栏伴生插件：使用独立 scratch 会话与专属 browser-invoke 路由，不影响桌面会话。 */
+function wireChromeCompanionAgent(): void {
+  const admitted = (result: { ok: boolean; error?: string }): void => {
+    if (!result.ok) throw new Error(result.error ?? 'Worker command was not admitted');
+  };
+  const identityOf = (sessionId: string): SessionIdentity => {
+    const identity = liveCompanionIdentity(sessionId);
+    if (!identity) throw new Error('Session is not live');
+    return identity;
+  };
+  configureChromeCompanionAgent({
+    listModels: async () => {
+      const credentialKeys = await readStoredOauthCredentialKeys().catch(() => new Set<string>());
+      return collectCompanionModels(
+        readSettingsState(),
+        getModelDirectorySnapshot(),
+        (providerId, modelId) =>
+          resolveModelSelection(providerId, modelId, credentialKeys, { allowVirtual: true }).ok
+      );
+    },
+    createScratchSession: async ({ sessionId, generation, providerId, modelId }) => {
+      const registry = sourceAuthority;
+      if (!registry) throw new Error('Source authority is not ready');
+      const identity: SessionIdentity = { sessionId, generation };
+      if (
+        !isChromeCompanionSession(sessionId) ||
+        companionSessions.has(sessionId) ||
+        retiredCompanionGenerations.has(browserGenerationKey(identity)) ||
+        registry.conversation(sessionId) ||
+        agentSessionIndex.currentIdentity(sessionId) ||
+        remoteSessionStarts.has(sessionId)
+      )
+        throw new Error('Session identity is unavailable');
+      const scratchDir = path.join(realpathSync(app.getPath('userData')), 'scratch');
+      const scratch = registry.ensureScratchProject(scratchDir);
+      if (!scratch) throw new Error('Scratch workspace is unavailable');
+      const cwd = resolveScratchWorkspace(scratch.canonicalPath, sessionId, { create: true });
+      if (!cwd) throw new Error('Failed to create isolated scratch directory');
+
+      const session: CompanionSession = {
+        identity,
+        active: false,
+        dispatched: false,
+        discarded: false,
+        scratchRoot: scratch.canonicalPath,
+      };
+      companionSessions.set(sessionId, session);
+      const ready = waitForRemoteReceipt<{ providerId: string; modelId: string }>(
+        25_000,
+        new RpcError('COMMAND_REJECTED', 'CodeKiln Agent worker 未在超时内就绪'),
+        (event) => {
+          if (event.type === 'worker-exited')
+            throw new RpcError('COMMAND_REJECTED', 'CodeKiln Agent worker 在启动过程中退出');
+          if (
+            event.type !== 'parent-ready' &&
+            event.type !== 'parent-rejected' &&
+            event.type !== 'parent-ended'
+          )
+            return undefined;
+          if (!sameBrowserIdentity(event.identity, identity)) return undefined;
+          if (event.type !== 'parent-ready')
+            throw new RpcError('COMMAND_REJECTED', event.reason || 'CodeKiln 无法启动该会话');
+          return event.model;
+        }
+      );
+
+      const guard = () => {
+        if (
+          companionSessions.get(sessionId) !== session ||
+          session.closing ||
+          !isChromeCompanionSession(sessionId) ||
+          sourceAuthority !== registry ||
+          registry.conversation(sessionId) ||
+          resolveScratchWorkspace(scratch.canonicalPath, sessionId) !== cwd
+        )
+          throw new Error('Companion session is no longer available');
+      };
+      try {
+        const dispatch = async () => {
+          const credentialKeys = await readStoredOauthCredentialKeys();
+          guard();
+          const result = spawnSession(
+            identity,
+            {
+              sessionId,
+              cwd,
+              providerId,
+              modelId,
+              loadLocalSkills: false,
+              approvalMode: 'supervised',
+            },
+            credentialKeys,
+            undefined,
+            undefined,
+            { toolProfile: 'chrome-companion' }
+          );
+          admitted(result);
+          session.dispatched = true;
+        };
+        const [resolvedModel] = await Promise.all([ready.promise, dispatch()]);
+        guard();
+        session.active = true;
+        return {
+          sessionId,
+          providerId: resolvedModel.providerId,
+          modelId: resolvedModel.modelId,
+        };
+      } catch (error) {
+        session.discarded = true;
+        await releaseCompanionSession(session);
+        throw error;
+      } finally {
+        ready.dispose();
+      }
+    },
+    prompt: (sessionId, text, images) => deliverRemotePrompt(identityOf(sessionId), text, images),
+    reload: async (sessionId) => {
+      const identity = liveCompanionIdentity(sessionId);
+      const unavailable = { ok: false as const, error: 'Companion session is not live' };
+      if (!identity) return unavailable;
+      const result = await reloadSession(sessionId);
+      if (
+        liveCompanionIdentity(sessionId) !== identity ||
+        (result.ok && !sameBrowserIdentity(result.snapshot.identity, identity))
+      )
+        return unavailable;
+      return result;
+    },
+    abort: async (sessionId) => {
+      admitted(abortSession(identityOf(sessionId)));
+    },
+    closeSession: async (sessionId) => {
+      const session = companionSessions.get(sessionId);
+      if (session) await releaseCompanionSession(session);
+    },
+    setModel: async (sessionId, providerId, modelId) => {
+      const identity = identityOf(sessionId);
+      const keys = await readStoredOauthCredentialKeys().catch(() => new Set<string>());
+      if (identityOf(sessionId) !== identity) throw new Error('Session generation changed');
+      admitted(setSessionModel(identity, providerId, modelId, keys));
+    },
+    respondApproval: async (sessionId, requestId, decision) => {
+      admitted(respondApproval(identityOf(sessionId), requestId, decision));
+    },
+    respondAsk: async (sessionId, requestId, answer) => {
+      admitted(respondAsk(identityOf(sessionId), requestId, answer));
+    },
+    cancelBrowserForSession: (sessionId) => {
+      const identity = companionSessions.get(sessionId)?.identity;
+      if (identity) cancelBrowserRequests(identity);
+    },
+  });
+}
+
 function isRemoteChild(id: string): boolean {
   const persisted = agentSessionIndex.persistedConversation(id);
   return isNonEmptyString(persisted?.parentId) || asRecord(persisted?.child) !== null;
 }
 function reloadRemoteConversation(sessionId: string): Promise<ConversationReloadResult> {
+  if (companionSessions.has(sessionId))
+    return Promise.resolve({ ok: false, error: 'Conversation unavailable' });
   return reloadConversation(sessionId, {
     isLive: (id) => {
       const identity = agentSessionIndex.currentIdentity(id);
@@ -1273,11 +1563,12 @@ function wirePairSessionHost(): void {
     return identity;
   };
   configurePairSessionHost({
-    isAlive: (sessionId) => agentSessionIndex.isAlive(sessionId),
+    isAlive: (sessionId) => !companionSessions.has(sessionId) && agentSessionIndex.isAlive(sessionId),
     requestSnapshot: (sessionId) => {
       requestSnapshot(sessionId);
     },
     spawn: async (request) => {
+      if (companionSessions.has(request.sessionId)) return { ok: false, error: 'Conversation unavailable' };
       const identity = rootIdentity(request.sessionId) ?? {
         sessionId: request.sessionId,
         generation: randomUUID(),
@@ -1724,6 +2015,7 @@ export function registerAgentHandlers(): void {
         cancelDesignRequests(entry.identity, 'Design tool is disabled');
   });
   wirePairAgentBridge();
+  wireChromeCompanionAgent();
   wirePairSessionHost();
   setSpeechCorrector(voiceCorrection);
   const agentDataDir = path.join(app.getPath('userData'), 'agent');
@@ -1952,7 +2244,40 @@ export function registerAgentHandlers(): void {
   setInterval(() => humanTimeouts.check(), 1000).unref();
   powerMonitor.on('resume', () => humanTimeouts.check());
 
-  setAgentEventListener((workerEvent) => {
+  setAgentEventListener((incoming) => {
+    if (
+      incoming.type === 'snapshot' &&
+      incoming.sessionId &&
+      companionSessions.has(incoming.sessionId)
+    )
+      return;
+    const workerEvent =
+      incoming.type === 'snapshot'
+        ? {
+            ...incoming,
+            sessions: incoming.sessions.filter(
+              ({ identity }) =>
+                !companionSessions.has(rootSessionId(identity)) &&
+                !retiredCompanionGenerations.has(browserGenerationKey(identity))
+            ),
+          }
+        : incoming;
+    const owner =
+      'identity' in workerEvent
+        ? workerEvent.identity
+        : workerEvent.type === 'capability-invoke'
+          ? workerEvent.child
+          : undefined;
+    if (owner && retiredCompanionGenerations.has(browserGenerationKey(owner))) return;
+    const companion = owner && companionSessions.get(rootSessionId(owner));
+    if (companion && owner) {
+      if (!sameBrowserIdentity(companion.identity, owner)) return;
+      if (workerEvent.type !== 'browser-invoke' && workerEvent.type !== 'browser-cancel') {
+        humanTimeouts.observe(workerEvent);
+        observeCompanionEvent(companion, workerEvent);
+        return;
+      }
+    }
     const remoteStart =
       workerEvent.type === 'parent-ready' ||
       workerEvent.type === 'parent-rejected' ||
@@ -1980,6 +2305,12 @@ export function registerAgentHandlers(): void {
       return;
     }
     if (workerEvent.type === 'worker-exited') {
+      forwardChromeCompanionAgentEvent(workerEvent);
+      for (const session of companionSessions.values()) {
+        session.workerExited = true;
+        cleanCompanionSession(session);
+      }
+      retiredCompanionGenerations.clear();
       for (const start of remoteSessionStarts.values()) {
         start.workerExited = true;
         if (start.discarded) cleanDiscardedRemoteSession(start);
@@ -2013,9 +2344,11 @@ export function registerAgentHandlers(): void {
       workerEvent.type === 'workspace-unlock-result'
     )
       return;
-    observePluginPlanEvent(pluginPlanStates, workerEvent);
-    dispatchService?.observe(workerEvent);
-    agentService?.observe(workerEvent);
+    if (!companion) {
+      observePluginPlanEvent(pluginPlanStates, workerEvent);
+      dispatchService?.observe(workerEvent);
+      agentService?.observe(workerEvent);
+    }
     humanTimeouts.observe(workerEvent);
     if (workerEvent.type === 'design-hook') {
       // Stop follows abort/release: the action admission pause must not suppress history hooks.
@@ -2260,7 +2593,7 @@ export function registerAgentHandlers(): void {
         reject('Browser session generation is stale or ended');
         return;
       }
-      if (!browserToolAllowed(identity)) {
+      if (!browserToolAllowed(identity) || (companion && !companionBrowserOps.has(op))) {
         reject('Browser tool is disabled or unavailable to this agent profile');
         return;
       }
@@ -2300,19 +2633,28 @@ export function registerAgentHandlers(): void {
         currentBrowserIdentity(identity) &&
         browserToolAllowed(identity);
       void (async () => {
+        const stampTarget = <T>(value: T): T =>
+          companion ? withExternalBrowserTarget(value) : withBuiltinBrowserTarget(value);
         try {
-          const result = await browserHost.invoke(identity.sessionId, op, params, {
-            signal: controller.signal,
-            turnSignal: browserTurnSignal(identity),
-            ...(workerEvent.toolCallId ? { toolCallId: workerEvent.toolCallId } : {}),
-            guard: () => {
-              if (!current()) throw new Error('Browser session is no longer current');
-            },
-          });
+          const result = companion
+            ? await invokeChromeCompanionBrowser(identity.sessionId, op, params, {
+                signal: controller.signal,
+                guard: () => {
+                  if (!current()) throw new Error('Browser session is no longer current');
+                },
+              })
+            : await browserHost.invoke(identity.sessionId, op, params, {
+                signal: controller.signal,
+                turnSignal: browserTurnSignal(identity),
+                ...(workerEvent.toolCallId ? { toolCallId: workerEvent.toolCallId } : {}),
+                guard: () => {
+                  if (!current()) throw new Error('Browser session is no longer current');
+                },
+              });
           if (current()) {
             sendBrowserResultToSession(identity, requestId, {
               ok: true,
-              result: withBuiltinBrowserTarget(result),
+              result: stampTarget(result),
             });
           } else if (
             pendingBrowser.get(requestId) === entry &&
@@ -2324,7 +2666,7 @@ export function registerAgentHandlers(): void {
               const { observation: _observation, ...progress } = receipt;
               sendBrowserResultToSession(identity, requestId, {
                 ok: true,
-                result: withBuiltinBrowserTarget(progress),
+                result: stampTarget(progress),
               });
             }
           }
@@ -2630,7 +2972,7 @@ export function registerAgentHandlers(): void {
     if (!isMainWebContents(event.sender.id))
       return { accepted: false, error: 'Only MainWindow can create conversations.' };
     const parsed = parseCreateConversationAuthorityRequest(request);
-    return parsed
+    return parsed && !(parsed.conversationId && companionSessions.has(parsed.conversationId))
       ? sourceAuthority!.createConversation(parsed)
       : { accepted: false, error: 'Invalid conversation request.' };
   });
@@ -2733,6 +3075,7 @@ export function registerAgentHandlers(): void {
       if (!isNonEmptyString(conversationId)) {
         return { ok: false, error: 'conversationId is required' };
       }
+      if (companionSessions.has(conversationId)) return { ok: false, error: 'Conversation unavailable' };
       return await reloadConversation(conversationId, {
         isLive: (id) => {
           const identity = agentSessionIndex.currentIdentity(id);

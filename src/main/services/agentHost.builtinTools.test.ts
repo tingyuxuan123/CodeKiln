@@ -2,7 +2,7 @@ import { EventEmitter } from 'node:events';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { AgentCommand } from '@shared/types/agent';
+import { type AgentCommand, parseAgentCommand } from '@shared/types/agent';
 import { beforeEach, expect, it, vi } from 'vitest';
 
 vi.mock('../../agent/index?modulePath', () => ({ default: '/tmp/agent.js' }));
@@ -49,6 +49,7 @@ import {
   forgetParentToolProfile,
   getSessionApprovalMode,
   isBrowserSessionToolEnabled,
+  isDesignSessionToolEnabled,
   pushBuiltinTools,
   pushCompactRoute,
   registerPluginSessionBridge,
@@ -219,6 +220,56 @@ const pluginRuntime = () => {
     },
   };
 };
+
+it('Chrome companion uses a closed worker profile, not the desktop preset or live settings', () => {
+  const runtime = pluginRuntime();
+  setNativePluginRuntimeSource({ get: () => runtime.api, setSessionBridge: () => {} });
+  settings.state.disabledBuiltinTools = [];
+  settings.state.loadHarnessAssets = true;
+  startAgentWorker();
+  const worker = workers.at(-1)!;
+  worker.emit('spawn');
+  try {
+    const result = spawnSession(
+      identity,
+      { ...request, approvalMode: 'full', loadLocalSkills: true },
+      new Set(),
+      undefined,
+      undefined,
+      { toolProfile: 'chrome-companion' }
+    );
+    expect(result.ok).toBe(true);
+    const spawn = worker.posted.findLast((c) => c.type === 'spawn-parent');
+    expect(spawn).toEqual({
+      type: 'spawn-parent',
+      identity,
+      cwd: request.cwd,
+      model: expect.objectContaining({ modelId: 'm' }),
+      toolProfile: 'chrome-companion',
+      approvalMode: 'supervised',
+      loadLocalSkills: false,
+    });
+    expect(parseAgentCommand(spawn)).toEqual(spawn);
+    for (const extra of [
+      { toolProfile: 'desktop' },
+      { approvalMode: 'full' },
+      { pluginTools: [runtime.descriptor] },
+      { resumeFile: '/tmp/desktop.jsonl' },
+    ]) {
+      expect(parseAgentCommand({ ...spawn, ...extra })).toBeNull();
+    }
+    expect(getSessionApprovalMode(identity)).toBe('supervised');
+    expect(setSessionApprovalMode(identity, 'full').ok).toBe(false);
+    expect(getSessionApprovalMode(identity)).toBe('supervised');
+    expect(isBrowserSessionToolEnabled(identity)).toBe(true);
+    expect(isDesignSessionToolEnabled(identity)).toBe(false);
+    settings.state.disabledBuiltinTools = ['web'];
+    pushBuiltinTools();
+    expect(worker.posted.filter((c) => c.type === 'set-builtin-tools')).toEqual([]);
+  } finally {
+    stopAgentWorker();
+  }
+});
 
 it('native runtime overlays spawn fields, scopes agent types and keeps preset tool disables during hot updates', () => {
   const runtime = pluginRuntime();

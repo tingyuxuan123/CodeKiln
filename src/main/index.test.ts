@@ -72,6 +72,10 @@ vi.mock('./services/remoteHost', () => ({
   stopRemoteHost: vi.fn(),
   refreshPowerKeepAlive: vi.fn(),
 }));
+vi.mock('./services/chromeCompanion', () => ({
+  startChromeCompanion: vi.fn(),
+  stopChromeCompanion: vi.fn(),
+}));
 vi.mock('./services/agentHost', () => ({
   startAgentWorker: mocks.startAgentWorker,
   startDreamRunner: vi.fn(async () => undefined),

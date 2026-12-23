@@ -1640,7 +1640,7 @@ function UserMeta({
   );
 }
 
-/** 回复操作在正文下方，宽表及代码可使用整行，悬停不改变布局。 */
+/** 回复操作仅在轮末正文下方展示；中间过程段落不渲染隐藏操作行，避免空出一行。 */
 function TextRow({
   item,
   searchQuery = '',
@@ -1668,7 +1668,7 @@ function TextRow({
           activeNth={activeNth}
           leaf={{ messageIndex: pluginProps.messageIndex, sessionId: pluginProps.sessionId }}
         />
-        {!item.streaming && (
+        {item.turnEnd && !item.streaming && (
           <div
             data-reply-actions=""
             className="mt-1 flex flex-wrap items-center justify-end gap-1 text-muted-foreground transition-opacity duration-(--duration-quick) ease-(--ease-out) motion-reduce:transition-none [@media(hover:hover)]:pointer-events-none [@media(hover:hover)]:opacity-0 group-hover/reply:pointer-events-auto group-hover/reply:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100"

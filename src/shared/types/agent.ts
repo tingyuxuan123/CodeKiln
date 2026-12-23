@@ -307,6 +307,29 @@ export const BROWSER_OPS = [
 ] as const;
 export type BrowserOp = (typeof BROWSER_OPS)[number];
 
+/** Closed at both ends: new desktop tools and operations never opt in implicitly. */
+export const CHROME_COMPANION_BROWSER_TOOLS = {
+  browser_act: ['act'],
+  browser_navigate: ['navigate'],
+  browser_snapshot: ['snapshot'],
+  browser_click: ['click'],
+  browser_type: ['type'],
+  browser_fill: ['fill'],
+  browser_press_key: ['press_key'],
+  browser_scroll: ['scroll'],
+  browser_select_option: ['select_option'],
+  browser_mouse_click_xy: ['click_xy'],
+  browser_drag: ['drag'],
+  browser_highlight: ['highlight'],
+  browser_get_bounding_box: ['bounding_box'],
+  browser_screenshot: ['screenshot'],
+  browser_tabs: ['tabs'],
+  browser_navigation: ['navigation'],
+  browser_read: ['read_text', 'read_elements'],
+  browser_interact: ['hover', 'set_checked', 'scroll_into_view'],
+  browser_wait: ['wait'],
+} satisfies Record<string, BrowserOp[]>;
+
 /** 桌面 computer 活在 Main，worker 只发 computer-invoke；guest JS 一次 run。 */
 export const COMPUTER_OPS = ['run'] as const;
 export type ComputerOp = (typeof COMPUTER_OPS)[number];
@@ -1238,6 +1261,8 @@ export type AgentCommand =
   | {
       type: 'spawn-parent';
       identity: SessionIdentity;
+      /** Main-only capability profile, never accepted on AgentSpawnRequest. */
+      toolProfile?: 'chrome-companion';
       cwd: string;
       model: SpawnModelConfig;
       resumeFile?: string;
@@ -3785,6 +3810,25 @@ export function parseAgentCommand(value: unknown): AgentCommand | null {
         ? (value as unknown as AgentCommand)
         : null;
     case 'spawn-parent': {
+      if (value.toolProfile !== undefined) {
+        return hasExactKeys(value, [
+          'type',
+          'identity',
+          'cwd',
+          'model',
+          'toolProfile',
+          'approvalMode',
+          'loadLocalSkills',
+        ]) &&
+          value.toolProfile === 'chrome-companion' &&
+          value.approvalMode === 'supervised' &&
+          value.loadLocalSkills === false &&
+          parseSessionIdentity(value.identity) &&
+          isNonEmptyString(value.cwd) &&
+          parseSessionModelConfig(value.model)
+          ? (value as unknown as AgentCommand)
+          : null;
+      }
       if (
         !hasOnlyKeys(value, [
           'type',

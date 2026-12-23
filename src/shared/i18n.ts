@@ -4298,6 +4298,24 @@ export const zhTranslations: Record<string, string> = {
   'Go to Dreaming': '前往做梦整理',
   'No matching wiki pages.': '没有匹配的知识库页面。',
   'Send a message to start tracking context.': '发送首条消息后即可查看上下文构成。',
+  'Chrome Side Panel Companion': 'Chrome 侧边栏伴生插件',
+  'Chat with CodeKiln directly in the Chrome side panel and collaborate inside a dedicated tab group.':
+    '在 Chrome 侧边栏直接与 CodeKiln 本地 Agent 对话，并在专属标签页组中协同操作网页。',
+  'Connected · {{count}} tabs': '已连接 · {{count}} 个标签页',
+  'Waiting for extension': '等待扩展连接',
+  'Local loopback bridge': '本机回环桥接服务',
+  'Only accepts connections from Chrome extensions on 127.0.0.1.':
+    '仅接受来自本机 127.0.0.1 上 Chrome 扩展的连接。',
+  'Not listening': '未监听',
+  'Pairing token': '配对令牌',
+  'Paste this token into the Chrome extension to link it with CodeKiln.':
+    '将该令牌粘贴到 Chrome 扩展设置中即可与 CodeKiln 完成配对。',
+  'Copy token': '复制令牌',
+  'Could not copy pairing token': '无法复制配对令牌',
+  'Reset token': '重置令牌',
+  'Extension bundle': '扩展构建目录',
+  'Run pnpm chrome:build and load packages/chrome-companion/dist as an unpacked extension in chrome://extensions.':
+    '运行 pnpm chrome:build 后，在 chrome://extensions 中加载 packages/chrome-companion/dist。',
 };
 
 export function normalizeLocale(input?: string): Locale {

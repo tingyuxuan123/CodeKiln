@@ -657,6 +657,7 @@ const parentSessionToolPolicies = new Map<
     browserEnabled: boolean;
     designEnabled: boolean;
     approvalMode: ApprovalMode;
+    companion?: boolean;
   }
 >();
 let designSettingsListener: (() => void) | undefined;
@@ -1067,6 +1068,14 @@ export function sendAgentCommand(command: AgentCommand): { ok: boolean; error?: 
 }
 
 function dispatchAgentCommand(command: AgentCommand): { ok: boolean; error?: string } {
+  if (
+    command.type === 'set-approval-mode' ||
+    command.type === 'set-builtin-tools' ||
+    command.type === 'spawn-parent'
+  ) {
+    const current = parentSessionToolPolicies.get(command.identity.sessionId);
+    if (current?.companion) return { ok: false, error: 'Chrome companion policy is fixed.' };
+  }
   if (workspaceCommandBlocked(command, (id) => workspaceBusy(id, command.type)))
     return { ok: false, error: 'Workspace operation in progress.' };
   if (command.type === 'abort' || command.type === 'release-parent') {
@@ -1086,7 +1095,8 @@ function dispatchAgentCommand(command: AgentCommand): { ok: boolean; error?: str
     parentSessionToolPolicies.set(command.identity.sessionId, {
       generation: command.identity.generation,
       browserEnabled: !command.disabledTools?.includes('browser'),
-      designEnabled: !command.disabledTools?.includes('design'),
+      designEnabled: !command.toolProfile && !command.disabledTools?.includes('design'),
+      companion: command.toolProfile === 'chrome-companion',
       // Match the worker spawn default and use the final mode after preset restrictions.
       approvalMode: command.approvalMode ?? 'full',
     });
@@ -1465,6 +1475,7 @@ export function spawnSession(
   /** 由 main 从会话权威派生，渲染层不可伪造 */
   projectId?: string,
   options?: {
+    toolProfile?: 'chrome-companion';
     rolePrompt?: string;
     extraDisabledTools?: readonly string[];
     omitDispatchTools?: boolean;
@@ -1480,6 +1491,19 @@ export function spawnSession(
     { allowVirtual: true }
   );
   if (!resolved.ok) return { ok: false, error: resolved.error };
+  // Do not resolve plugins, presets, MCP, project code or hot-load scopes for a Chrome root.
+  if (options?.toolProfile === 'chrome-companion') {
+    if (!worker && workerExited) startAgentWorker();
+    return sendAgentCommand({
+      type: 'spawn-parent',
+      identity,
+      cwd: request.cwd,
+      model: resolved.selection.config,
+      toolProfile: options.toolProfile,
+      approvalMode: 'supervised',
+      loadLocalSkills: false,
+    });
+  }
   const reviewer = resolveApprovalReviewer(authenticatedAccountKeys);
   if (!reviewer.ok) {
     if (request.approvalMode === 'assistant') return { ok: false, error: reviewer.error };

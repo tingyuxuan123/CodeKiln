@@ -6,6 +6,7 @@ import { registerBrowserHandlers } from './browser';
 import { registerBtwHandlers } from './btw';
 import { registerCapabilityHandlers } from './capabilities';
 import { registerChangesHandlers } from './changes';
+import { registerChromeCompanionHandlers } from './chromeCompanion';
 import { registerCompactionHandlers } from './compaction';
 import { registerComputerHandlers } from './computer';
 import { registerConfigSyncHandlers } from './configSync';
@@ -70,6 +71,7 @@ export function registerIpcHandlers(): void {
   registerChangesHandlers();
   registerMcpHandlers();
   registerRemoteHandlers();
+  registerChromeCompanionHandlers();
   registerWorktreeHandlers();
   registerTerminalHandlers();
   registerWorkspaceSearchHandlers();

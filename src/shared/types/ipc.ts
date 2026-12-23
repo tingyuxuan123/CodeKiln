@@ -491,6 +491,12 @@ export const IPC_CHANNELS = {
   REMOTE_RENDERER_REQUEST: 'remote:renderer-request',
   REMOTE_RENDERER_ACK: 'remote:renderer-ack',
 
+  // Local loopback Chrome Side Panel companion bridge.
+  CHROME_COMPANION_STATUS: 'chrome-companion:status',
+  CHROME_COMPANION_COPY_TOKEN: 'chrome-companion:copy-token',
+  CHROME_COMPANION_REGENERATE_TOKEN: 'chrome-companion:regenerate-token',
+  CHROME_COMPANION_STATUS_CHANGED: 'chrome-companion:status-changed',
+
   WORKSPACE_SEARCH_QUERY: 'workspace-search:query',
 
   BTW_PROMPT: 'btw:prompt',

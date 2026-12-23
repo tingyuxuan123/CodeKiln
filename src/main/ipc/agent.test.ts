@@ -14,11 +14,19 @@ import { IPC_CHANNELS } from '@shared/types';
 import type { PairCreatedSession } from '@shared/types/pair';
 import type { RemoteRendererAction } from '@shared/types/remote';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { CompanionAgentRuntime } from '../services/chromeCompanion/sessionController';
 
 const mocks = vi.hoisted(() => ({
   dispatchHost: { resolveSubagentModel: undefined as unknown },
   handlers: new Map<string, (...args: unknown[]) => unknown>(),
   spawnSession: vi.fn(),
+  configureCompanion: vi.fn<(runtime: CompanionAgentRuntime) => void>(),
+  companionEvent: vi.fn(),
+  companionBrowser: vi.fn(),
+  clearCompanion: vi.fn(),
+  companionOwns: vi.fn((_id: string) => false),
+  notify: vi.fn(),
+  forwardPair: vi.fn(),
   summarizeConversationTitle: vi.fn(() => ({ ok: true })),
   resolveModelSelection: vi.fn(),
   readSettings: vi.fn((): unknown => null),
@@ -275,14 +283,21 @@ vi.mock('../services/agentDispatchService', async () => {
     },
   };
 });
+vi.mock('../services/chromeCompanion', () => ({
+  configureChromeCompanionAgent: mocks.configureCompanion,
+  forwardChromeCompanionAgentEvent: mocks.companionEvent,
+  invokeChromeCompanionBrowser: mocks.companionBrowser,
+  isChromeCompanionSession: mocks.companionOwns,
+  clearChromeCompanionSession: mocks.clearCompanion,
+}));
 vi.mock('../services/notifications', () => ({
-  maybeNotify: vi.fn(),
+  maybeNotify: mocks.notify,
 }));
 vi.mock('../services/sessionMuteGate', () => ({
   setSessionMuteOverride: mocks.setSessionMuteOverride,
 }));
 vi.mock('../services/remoteHost', () => ({
-  forwardAgentEvent: vi.fn(),
+  forwardAgentEvent: mocks.forwardPair,
   refreshPowerKeepAlive: vi.fn(),
 }));
 vi.mock('../services/remoteHost/rpc', async (importOriginal) => {
@@ -1173,6 +1188,235 @@ describe('agent IPC Main identity boundary', () => {
       mocks.currentIdentity.mockReturnValue(child);
       await expect(headless().setModel('conv-1::cw-1', 'pv', 'm')).rejects.toThrow();
       expect(mocks.setSessionModel).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('Chrome companion isolated runtime', () => {
+    let root: string;
+    let runtime: CompanionAgentRuntime;
+    let identity: SessionIdentity;
+    const emit = (value: Record<string, unknown>) =>
+      mocks.setAgentEventListener.mock.calls.at(-1)![0](value);
+    const model = { providerId: 'pv', modelId: 'model' };
+    const create = () => runtime.createScratchSession({ ...identity, ...model });
+    const scratch = () => readdirSync(path.join(root, 'scratch'));
+    const started = async () => {
+      await vi.waitFor(() => expect(mocks.spawnSession).toHaveBeenCalledOnce());
+      return mocks.spawnSession.mock.calls[0][0] as SessionIdentity;
+    };
+    const ready = (owner: SessionIdentity) => {
+      const sessionFile = path.join(root, 'agent', 'sessions', `${owner.sessionId}.jsonl`);
+      writeFileSync(sessionFile, '{}\n');
+      emit({ type: 'parent-ready', identity: owner, seq: 1, sessionFile, model });
+    };
+    const live = async () => {
+      const creation = create();
+      const owner = await started();
+      ready(owner);
+      await creation;
+      return owner;
+    };
+
+    beforeEach(async () => {
+      root = realpathSync(mkdtempSync(path.join(tmpdir(), 'enso-companion-ipc-')));
+      mkdirSync(path.join(root, 'agent', 'sessions'), { recursive: true });
+      mocks.userData = root;
+      identity = { sessionId: crypto.randomUUID(), generation: crypto.randomUUID() };
+      mocks.companionOwns.mockImplementation((id) => id === identity.sessionId);
+      mocks.spawnSession.mockReturnValue({ ok: true });
+      mocks.releaseParentSession.mockReset().mockResolvedValue({ ok: true });
+      mocks.readSettingsState.mockReturnValue({ loadLocalSkills: true });
+      mocks.browserInvoke.mockClear();
+      mocks.companionBrowser.mockReset().mockResolvedValue({ text: 'Chrome' });
+      mocks.clearCompanion.mockClear();
+      mocks.companionEvent.mockClear();
+      mocks.broadcast.mockClear();
+      mocks.notify.mockClear();
+      mocks.forwardPair.mockClear();
+      const files = await vi.importActual<typeof import('../services/sessionFileCleanup')>(
+        '../services/sessionFileCleanup'
+      );
+      mocks.cleanupSessionFiles
+        .mockReset()
+        .mockImplementation(files.removeConversationSessionFiles);
+      registerAgentHandlers();
+      runtime = mocks.configureCompanion.mock.calls.at(-1)![0];
+    });
+    afterEach(() => {
+      emit({ type: 'worker-exited' });
+      vi.useRealTimers();
+      mocks.companionOwns.mockReset().mockReturnValue(false);
+      mocks.cleanupSessionFiles.mockReset();
+      mocks.readSettingsState.mockReset();
+      mocks.userData = '/tmp';
+      rmSync(root, { recursive: true, force: true });
+    });
+
+    it('uses the controller generation and a Main-only tool profile; no desktop authority or projection', async () => {
+      const owner = await live();
+      expect(owner).toEqual(identity);
+      const [, request, , , , options] = mocks.spawnSession.mock.calls[0];
+      expect(request).toMatchObject({
+        cwd: path.join(root, 'scratch', owner.sessionId),
+        loadLocalSkills: false,
+        approvalMode: 'supervised',
+      });
+      expect(options).toEqual({ toolProfile: 'chrome-companion' });
+      expect(getSourceAuthorityRegistry()!.conversation(owner.sessionId)).toBeUndefined();
+      expect(
+        await mocks.handlers.get(IPC_CHANNELS.AGENT_SPAWN)!(event, { ...request, ...options })
+      ).toMatchObject({ ok: false });
+      expect(mocks.spawnSession).toHaveBeenCalledOnce();
+      const message = { type: 'status', identity: owner, seq: 2, status: 'running' };
+      emit(message);
+      expect(mocks.companionEvent).toHaveBeenCalledWith(message);
+      expect(mocks.broadcast).not.toHaveBeenCalledWith(IPC_CHANNELS.AGENT_EVENT, expect.anything());
+      expect(mocks.notify).not.toHaveBeenCalled();
+      expect(mocks.forwardPair).not.toHaveBeenCalled();
+      const desktop = { identity: { sessionId: 'desktop', generation: 'g' }, messages: [] };
+      emit({ type: 'snapshot', sessions: [{ identity: owner, messages: ['private'] }, desktop] });
+      expect(mocks.broadcast).toHaveBeenLastCalledWith(IPC_CHANNELS.AGENT_EVENT, {
+        type: 'snapshot',
+        sessions: [desktop],
+      });
+      expect(mocks.forwardPair).toHaveBeenLastCalledWith({ type: 'snapshot', sessions: [desktop] });
+    });
+
+    it('reloads only the exact live worker generation, never a replacement or a desktop ID', async () => {
+      const owner = await live();
+      const snapshot = { identity: owner, status: 'idle', messages: [] };
+      mocks.reloadSession.mockClear().mockResolvedValueOnce({ ok: true, snapshot, seq: 12 });
+      await expect(runtime.reload!(owner.sessionId)).resolves.toEqual({
+        ok: true,
+        snapshot,
+        seq: 12,
+      });
+      const replacement = { ...snapshot, identity: { ...owner, generation: 'replacement' } };
+      mocks.reloadSession.mockResolvedValueOnce({ ok: true, snapshot: replacement, seq: 13 });
+      await expect(runtime.reload!(owner.sessionId)).resolves.toMatchObject({ ok: false });
+      await expect(runtime.reload!('desktop')).resolves.toMatchObject({ ok: false });
+      expect(mocks.reloadSession).toHaveBeenCalledTimes(2);
+      expect(mocks.spawnSession).toHaveBeenCalledOnce();
+    });
+
+    it('only accepts delivery receipts for this generation and excludes desktop/pair reloads', async () => {
+      const owner = await live();
+      mocks.currentIdentity.mockReturnValue(owner);
+      mocks.isReady.mockReturnValue(true);
+      mocks.reloadSession.mockClear().mockResolvedValue({
+        ok: true, snapshot: { identity: owner, status: 'idle', messages: [] }, seq: 4,
+      });
+      const desktop = mocks.handlers.get(IPC_CHANNELS.AGENT_CONVERSATION_RELOAD)!;
+      expect(await desktop(event, { conversationId: owner.sessionId })).toMatchObject({ ok: false });
+      const remote = mocks.setPairAgentBridge.mock.calls.at(-1)![0];
+      expect(await remote.snapshot(owner.sessionId)).toMatchObject({ ok: false });
+      expect(mocks.reloadSession).not.toHaveBeenCalled();
+      mocks.promptSession.mockReturnValueOnce({ ok: true });
+      const sent = runtime.prompt(owner.sessionId, 'Chrome only');
+      const [target, text, , deliveryId] = mocks.promptSession.mock.calls.at(-1)!;
+      expect([target, text]).toEqual([owner, 'Chrome only']);
+      emit({ type: 'delivery-rejected', identity: { ...owner, generation: 'old' }, deliveryId, seq: 2 });
+      emit({ type: 'delivery-settled', identity: owner, deliveryId, seq: 2 });
+      await expect(sent).resolves.toBeUndefined();
+      expect(mocks.forwardPair).not.toHaveBeenCalled();
+      expect(mocks.notify).not.toHaveBeenCalled();
+    });
+
+    it('does not reroute Chrome calls to builtin on ownership loss, stale generation or failed release', async () => {
+      const owner = await live();
+      // Simulate an independent desktop index retaining the old identity during close.
+      mocks.currentIdentity.mockReturnValue(owner);
+      const invoke = (op: string, target = owner) =>
+        emit({
+          type: 'browser-invoke',
+          identity: target,
+          seq: 3,
+          op,
+          requestId: crypto.randomUUID(),
+          params: {},
+        });
+      invoke('snapshot');
+      for (const op of ['cdp', 'history', 'downloads', 'device', 'lock']) invoke(op);
+      invoke('snapshot', { ...owner, generation: 'other' });
+      mocks.companionOwns.mockReturnValue(false);
+      invoke('snapshot');
+      mocks.releaseParentSession.mockResolvedValueOnce({ ok: false });
+      await expect(runtime.closeSession(owner.sessionId)).rejects.toThrow();
+      expect(scratch()).toEqual([owner.sessionId]);
+      expect(mocks.cleanupSessionFiles).not.toHaveBeenCalled();
+      invoke('snapshot');
+      expect(mocks.companionBrowser).toHaveBeenCalledOnce();
+      expect(mocks.browserInvoke).not.toHaveBeenCalled();
+      const end = { type: 'parent-ended', identity: owner, seq: 4, reason: 'released' };
+      emit(end);
+      expect(mocks.companionEvent).toHaveBeenLastCalledWith(end);
+      expect(mocks.companionEvent.mock.invocationCallOrder.at(-1)).toBeLessThan(
+        mocks.clearCompanion.mock.invocationCallOrder[0]
+      );
+      expect(scratch()).toEqual([]);
+      expect(readdirSync(path.join(root, 'agent', 'sessions'))).toEqual([]);
+      invoke('snapshot');
+      expect(mocks.browserInvoke).not.toHaveBeenCalled();
+    });
+
+    it('keeps the failed-start tombstone until the exact late worker is reaped', async () => {
+      vi.useFakeTimers();
+      mocks.releaseParentSession.mockResolvedValueOnce({ ok: false });
+      const result = expect(create()).rejects.toThrow();
+      const owner = await started();
+      await vi.advanceTimersByTimeAsync(25_000);
+      await result;
+      expect(mocks.releaseParentSession).toHaveBeenCalledExactlyOnceWith(owner);
+      expect(scratch()).toEqual([owner.sessionId]);
+      emit({
+        type: 'parent-ended',
+        identity: { ...owner, generation: 'old' },
+        seq: 1,
+        reason: 'old',
+      });
+      expect(scratch()).toEqual([owner.sessionId]);
+      ready(owner);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(mocks.releaseParentSession).toHaveBeenCalledTimes(2);
+      expect(mocks.companionEvent).not.toHaveBeenCalledWith(
+        expect.objectContaining({ type: 'parent-ready' })
+      );
+      expect(scratch()).toEqual([]);
+      expect(readdirSync(path.join(root, 'agent', 'sessions'))).toEqual([]);
+    });
+
+    it('does not dispatch after a credential timeout and rolls back an unsent spawn', async () => {
+      vi.useFakeTimers();
+      const keys = Promise.withResolvers<Set<string>>();
+      mocks.credentials.mockReturnValueOnce(keys.promise);
+      const result = expect(create()).rejects.toThrow();
+      await vi.advanceTimersByTimeAsync(25_000);
+      await result;
+      keys.resolve(new Set());
+      await vi.advanceTimersByTimeAsync(0);
+      expect(mocks.spawnSession).not.toHaveBeenCalled();
+      expect(mocks.releaseParentSession).not.toHaveBeenCalled();
+      expect(scratch()).toEqual([]);
+    });
+
+    it('allows retry after a failed transport without deleting files until a release ACK', async () => {
+      const owner = await live();
+      mocks.releaseParentSession.mockImplementationOnce(() => { throw new Error('post failed'); });
+      await expect(runtime.closeSession(owner.sessionId)).rejects.toThrow();
+      expect(scratch()).toEqual([owner.sessionId]);
+      await runtime.closeSession(owner.sessionId);
+      expect(mocks.releaseParentSession).toHaveBeenCalledTimes(2);
+      expect(scratch()).toEqual([]);
+      expect(mocks.cleanupSessionFiles).toHaveBeenCalledOnce();
+    });
+
+    it('forwards worker exit and reaps active workspaces without waiting for release', async () => {
+      await live();
+      emit({ type: 'worker-exited' });
+      expect(mocks.companionEvent).toHaveBeenLastCalledWith({ type: 'worker-exited' });
+      expect(mocks.releaseParentSession).not.toHaveBeenCalled();
+      expect(scratch()).toEqual([]);
+      expect(readdirSync(path.join(root, 'agent', 'sessions'))).toEqual([]);
     });
   });
 

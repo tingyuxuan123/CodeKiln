@@ -27,6 +27,7 @@ import {
   shouldQuitOnWindowAllClosed,
 } from './services/appServerMode';
 import { browserHost } from './services/browserHost';
+import { startChromeCompanion, stopChromeCompanion } from './services/chromeCompanion';
 import { computerHost } from './services/computerHost';
 import { deviceHost } from './services/deviceHost';
 import { watchDevLauncher } from './services/devLauncher';
@@ -162,6 +163,7 @@ if (!gotTheLock) {
       }
       // 手机第二屏：恢复已配对设备的中继连接
       void startRemoteHost();
+      void startChromeCompanion();
       void startDreamRunner();
       const platform = process.platform;
       if (
@@ -197,6 +199,7 @@ if (!gotTheLock) {
     disposeDeviceRequests();
     void deviceHost.stop();
     stopRemoteHost();
+    void stopChromeCompanion();
     browserQuitDrain ??= browserHost.dispose();
     computerHost.closeAll();
   });

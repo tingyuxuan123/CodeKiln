@@ -23,11 +23,20 @@
 
 ## 浏览器执行回执与外置浏览器退役
 
-- `browser_*` 只驱动 CodeKiln 的内置浏览器。Main 写入 `builtin` 执行回执；旧记录的 `external` 只读不重写，
+- 桌面会话的 `browser_*` 只驱动 CodeKiln 的内置浏览器。Main 写入 `builtin` 执行回执；旧记录的 `external` 只读不重写，
   时间线不为无回执的旧操作或审批猜测落点。系统默认浏览器打开普通链接不属于此工具链路。
 - 打包版启动时由 `retiredBrowserRegistration.ts` 尝试清理 CodeKiln 创建的旧 Native Messaging 注册和连接文件；
   开发版不清理。不卸载用户手动安装的扩展，不读写标签页、Cookie 或其他浏览器资料。
   回归：`retiredBrowserRegistration.test.ts` 使用临时目录和注册表桩验证归属和幂等性。
+
+### Chrome 伴侣：截图与指针坐标
+
+独立伴侣会话使用 `external` 回执。点击和拖拽使用视口 CSS 像素，不是原图像素。Main 从受管标签页的
+`Page.getLayoutMetrics` 读取 `cssLayoutViewport`，不信任网页可改写的窗口属性。普通截图前后尺寸
+不一致就拒绝提供映射；worker 将视口图缩至 CSS 尺寸及模型图片上限内，仍有缩放时按实际成图宽高
+分别提示换算。裁剪、元素和整页截图不能直接用作视口坐标。坐标输入前重新检查范围，越界不移动鼠标、
+不猜比例、不重试。滚动容器优先用 `browser_scroll` 加元素引用。
+回归：`chromeCompanion/browserHost.dom.test.ts`、`agent/tools/browser.test.ts`、`cdpEngine.test.ts`。
 
 ## 移动设备授权
 

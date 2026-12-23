@@ -15,6 +15,12 @@ export function withBuiltinBrowserTarget<T>(value: T): T {
   return { ...value, [BROWSER_TARGET_FIELD]: 'builtin' } as T;
 }
 
+/** 仅由 Chrome 伴生扩展会话执行时写入 external 回执，不影响桌面内置浏览器。 */
+export function withExternalBrowserTarget<T>(value: T): T {
+  if (!isRecord(value)) return value;
+  return { ...value, [BROWSER_TARGET_FIELD]: 'external' } as T;
+}
+
 /** 读回执里的目标；缺字段、非法值一律当作「没有回执」。 */
 export function browserTargetOf(value: unknown): BrowserTarget | undefined {
   if (!isRecord(value)) return undefined;
