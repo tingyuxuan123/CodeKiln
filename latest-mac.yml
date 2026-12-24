@@ -1,32 +1,26 @@
-version: 0.3.48
+version: 0.3.49
 files:
-  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.48/CodeKiln-0.3.48-arm64-mac.zip
-    sha512: C5QN5Re+A7nFvZSRxRslHyyqmTnhQD8zAepb4YYemDiqNtaEJHOpkSM55cNBuqdDTfPDM2A4OqQY6j0TXnmEcw==
-    size: 189260788
-  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.48/CodeKiln-0.3.48-arm64.dmg
-    sha512: nT45mgeDGsuIEiK+S1Tibs8zsOiREEzUz1iOxWPsaQs99WKyB98KzXflETCBFXLCScLL7aBnNZ6qea00NmZw+A==
-    size: 183527193
-path: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.48/CodeKiln-0.3.48-arm64-mac.zip
-sha512: C5QN5Re+A7nFvZSRxRslHyyqmTnhQD8zAepb4YYemDiqNtaEJHOpkSM55cNBuqdDTfPDM2A4OqQY6j0TXnmEcw==
-releaseDate: 2026-12-23T06:59:39.909Z
-releaseName: CodeKiln 0.3.48 — 个人测试
-releaseNotes: >
-  # CodeKiln 0.3.48
+  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.49/CodeKiln-0.3.49-arm64-mac.zip
+    sha512: /3v3xPS5kttIlQkDtoselWVUhtAtF7HFjN4Q2a66kfXdiGSj84uPECu+MD0IHIkzoWJOiEIlivXjaX5RhDyO8g==
+    size: 189379700
+  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.49/CodeKiln-0.3.49-arm64.dmg
+    sha512: ufqCODHeibS5fj/ZHRaZVj72Zpu1StvIZw2vsL412M+FhtoyPMf0weFSKnNAJE3TV4LrxwL3BGUujfy401skEg==
+    size: 183626050
+path: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.49/CodeKiln-0.3.49-arm64-mac.zip
+sha512: /3v3xPS5kttIlQkDtoselWVUhtAtF7HFjN4Q2a66kfXdiGSj84uPECu+MD0IHIkzoWJOiEIlivXjaX5RhDyO8g==
+releaseDate: 2026-12-24T03:46:33.896Z
+releaseName: CodeKiln 0.3.49 — 个人测试
+releaseNotes: |
+  # CodeKiln 0.3.49
 
-
-  - 新增 CodeKiln Chrome 侧边栏伴生插件及本地 Agent 桥接：可在 Chrome 侧边栏直接与 CodeKiln 本地 Agent
-  对话，并在专属标签页组中协同操作网页。伴侣会话独立于桌面会话，仅注册受支持的浏览器工具与 `ask_user`，固定使用监督审批模式，禁止调用 MCP
-  或派生子会话；桌面工具与历史记录相互隔离。桌面端「设备」设置可查看连接状态、配对令牌和扩展构建目录。
-
-  - 伴侣截图按 CSS 视口尺寸与模型图片上限缩放，点击和拖拽使用视口 CSS 像素并提供坐标换算提示；坐标越界时不会移动鼠标、猜测比例或重试。
-
-  - 记忆支持手动新建用户规则和项目笔记，可指定适用范围（主代理和子代理 / 仅主代理 / 仅子代理）；同时引导模型按证据主动检索并写入永久记忆。
-
-  - 设置默认启用自主区间压缩，并自动迁移旧的标准压缩策略。
-
+  - 支持按对话轮次预览文件差异：捕获本地与远程编辑、写入前后的文件快照，在截断前统计增删行数和首个变更行；会话时间线汇总本轮文件变更，可直接在侧边栏查看差异；按工具消息投影后的大小计算历史窗口，避免大文件快照挤占会话历史。
+  - 完善记忆写入工具 `memory_write` 的参数校验与说明：自动清理可选空白占位，禁止显式指定 `project_id`（统一绑定当前会话项目），明确创建与修改所需的字段。
+  - 优化用户消息图片展示：附图独立于文字气泡展示，单图保持比例，多图改为紧凑网格并带序号角标；设备预览未接管时不再显示提示。
+  - 修复自定义 Responses 接口普通函数工具漏发 `strict: false` 的问题，避免上游将可选参数误作必填处理。
+  - 修复内置上下文检索 `search_context` 的可选参数占位导致校验失败或记忆过滤静默返回空结果的问题。
+  - 修复 coworker 级联恢复丢失派发模型的问题，并兼容旧版 `agent-tool` 派发的 `agent_pick` 会话恢复。
+  - 修复自定义子代理从固定模型（fixed）切换到其他模式后仍沿用旧模型绑定的问题。
 
   ---
 
-
-  个人测试通道 0.3.48：仅供信任 EnsoCode Local Signing 证书的 Mac arm64
-  使用。不是正式发布（latest），未公证。安装与重启由用户操作。
+  个人测试通道 0.3.49：仅供信任 EnsoCode Local Signing 证书的 Mac arm64 使用。不是正式发布（latest），未公证。安装与重启由用户操作。
