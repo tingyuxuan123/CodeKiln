@@ -17,8 +17,39 @@ describe('resolveCustomModelCompat', () => {
     ).toEqual({ supportsDeveloperRole: false });
   });
 
-  it('openai-responses 中转不默认关 developer', () => {
-    expect(resolveCustomModelCompat('openai-responses', 'https://gw.example/v1')).toBeUndefined();
+  it.each(['https://gw.example/v1', 'https://api.openai.com/v1'])(
+    'openai-responses %s 默认支持 strict 字段，不套用 chat 兜底',
+    (url) => {
+      expect(resolveCustomModelCompat('openai-responses', url)).toEqual({
+        supportsStrictMode: true,
+      });
+    }
+  );
+
+  it('Responses 只采纳同协议的 strict 能力，尊重命中 host 的显式关闭', () => {
+    const api = 'openai-responses';
+    const url = 'https://gw.example/v1';
+    const relay = {
+      id: 'model',
+      api,
+      baseUrl: url,
+      compat: { ...glmCompat, supportsStrictMode: false },
+    };
+    const catalog = [
+      { ...relay, api: 'openai-completions', compat: { supportsStrictMode: true } },
+      { ...relay, baseUrl: 'https://other.example/v1', compat: { supportsStrictMode: true } },
+      relay,
+    ];
+    const selected = selectCatalogEntryForCompat(catalog, api, url, relay.id);
+    expect(resolveCustomModelCompat(api, url, selected)).toEqual({ supportsStrictMode: false });
+    expect(
+      selectCatalogEntryForCompat(catalog, api, 'https://new.example', relay.id)
+    ).toBeUndefined();
+    expect(
+      resolveCustomModelCompat(api, url, { api, compat: { supportsStrictMode: 'no' } })
+    ).toEqual({
+      supportsStrictMode: true,
+    });
   });
 
   it('官方 OpenAI host 不覆盖，交给 detectCompat', () => {
@@ -46,13 +77,17 @@ describe('resolveCustomModelCompat', () => {
   });
 
   it('带 catalog 的 anthropic / responses 仍不抄 openai compat', () => {
-    const catalog = { id: 'glm-5.3-flash', api: 'openai-completions', compat: glmCompat };
+    const catalog = {
+      id: 'glm-5.3-flash',
+      api: 'openai-completions',
+      compat: { ...glmCompat, supportsStrictMode: false },
+    };
     expect(
       resolveCustomModelCompat('anthropic-messages', 'https://relay.example/v1', catalog)
     ).toBeUndefined();
-    expect(
-      resolveCustomModelCompat('openai-responses', 'https://gw.example/v1', catalog)
-    ).toBeUndefined();
+    expect(resolveCustomModelCompat('openai-responses', 'https://gw.example/v1', catalog)).toEqual({
+      supportsStrictMode: true,
+    });
   });
 
   it('catalog 命中时白名单透传 glm compat', () => {

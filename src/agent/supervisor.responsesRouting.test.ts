@@ -262,6 +262,14 @@ describe('Responses 请求出口的摘要 routing key', () => {
           description: 'Echo fictional text.',
           parameters: Type.Object({ text: Type.String() }),
         },
+        {
+          name: 'search_fixture',
+          description: 'Search by keyword or pattern.',
+          parameters: Type.Object({
+            terms: Type.Optional(Type.Array(Type.String())),
+            regex: Type.Optional(Type.String()),
+          }),
+        },
       ],
     };
     const options: SimpleStreamOptions = {
@@ -287,7 +295,10 @@ describe('Responses 请求出口的摘要 routing key', () => {
         { role: 'developer', content: context.systemPrompt },
         { role: 'user', content: [{ type: 'input_text', text: USER_TEXT }] },
       ],
-      tools: [{ type: 'function', name: 'echo_fixture' }],
+      tools: [
+        { type: 'function', name: 'echo_fixture', strict: false },
+        { type: 'function', name: 'search_fixture', strict: false },
+      ],
     });
   });
 

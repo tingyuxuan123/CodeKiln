@@ -37,7 +37,7 @@ const MAX_TOKENS_FIELDS = ['max_completion_tokens', 'max_tokens'] as const;
 type ThinkingFormat = (typeof THINKING_FORMATS)[number];
 type MaxTokensField = (typeof MAX_TOKENS_FIELDS)[number];
 
-/** 自定义 openai-completions 通道上从 catalog 透传 / 中转兜底的 wire 字段。 */
+/** 自定义 OpenAI 兼容通道上从 catalog 透传 / 中转兜底的 wire 字段。 */
 export type CustomModelWireCompat = {
   [K in (typeof BOOLEAN_COMPAT_KEYS)[number]]?: boolean;
 } & {
@@ -57,25 +57,27 @@ export function resolveCustomModelCompat(
   baseUrl: string,
   catalog?: unknown
 ): CustomModelWireCompat | undefined {
-  if (api !== 'openai-completions') return undefined;
-  const fromCatalog = pickCatalogCompat(catalog);
+  if (api !== 'openai-completions' && api !== 'openai-responses') return undefined;
+  const fromCatalog = pickCatalogCompat(catalog, api);
+  // 这里启用的是字段支持：Pi 才会对普通函数显式发 strict:false，避免上游将可选键转为必填。
+  if (api === 'openai-responses') return { supportsStrictMode: true, ...fromCatalog };
   if (leavesDetectCompat(baseUrl)) return fromCatalog;
   return { supportsDeveloperRole: false, ...fromCatalog };
 }
 
-/** 同 id 可能来自多个 openai-completions provider；中转只在 compat 一致或 host 命中时抄。 */
+/** 同协议同 id 可能来自多个 provider；中转只在 compat 一致或 host 命中时抄。 */
 export function selectCatalogEntryForCompat(
   models: readonly unknown[],
   api: ModelApiKind,
   baseUrl: string,
   modelId: string
 ): unknown | undefined {
-  if (api !== 'openai-completions' || !modelId) return undefined;
+  if ((api !== 'openai-completions' && api !== 'openai-responses') || !modelId) return undefined;
   const candidates: Record<string, unknown>[] = [];
   for (const item of models) {
     if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
     const rec = item as Record<string, unknown>;
-    if (rec.id !== modelId || rec.api !== 'openai-completions') continue;
+    if (rec.id !== modelId || rec.api !== api) continue;
     candidates.push(rec);
   }
   if (candidates.length === 0) return undefined;
@@ -84,11 +86,11 @@ export function selectCatalogEntryForCompat(
     const hit = candidates.find((entry) => hostnameOf(catalogBaseUrl(entry)) === host);
     if (hit) return hit;
   }
-  const picked = candidates.map((entry) => pickCatalogCompat(entry));
+  const picked = candidates.map((entry) => pickCatalogCompat(entry, api));
   const fingerprints = picked.map((entry) => stableStringify(entry ?? null));
   if (fingerprints.every((item) => item === fingerprints[0])) return candidates[0];
   const consensus = intersectCompat(picked);
-  return consensus ? { api: 'openai-completions', compat: consensus } : undefined;
+  return consensus ? { api, compat: consensus } : undefined;
 }
 
 function catalogBaseUrl(entry: Record<string, unknown>): string {
@@ -132,13 +134,21 @@ function stableStringify(value: unknown): string {
     .join(',')}}`;
 }
 
-function pickCatalogCompat(catalog: unknown): CustomModelWireCompat | undefined {
+function pickCatalogCompat(
+  catalog: unknown,
+  api: 'openai-completions' | 'openai-responses'
+): CustomModelWireCompat | undefined {
   if (!catalog || typeof catalog !== 'object' || Array.isArray(catalog)) return undefined;
   const rec = catalog as Record<string, unknown>;
-  if (typeof rec.api === 'string' && rec.api !== 'openai-completions') return undefined;
+  if (typeof rec.api === 'string' && rec.api !== api) return undefined;
   const raw = rec.compat;
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
   const entry = raw as Record<string, unknown>;
+  if (api === 'openai-responses') {
+    return typeof entry.supportsStrictMode === 'boolean'
+      ? { supportsStrictMode: entry.supportsStrictMode }
+      : undefined;
+  }
   const out: CustomModelWireCompat = {};
   for (const key of BOOLEAN_COMPAT_KEYS) {
     if (typeof entry[key] === 'boolean') out[key] = entry[key];
