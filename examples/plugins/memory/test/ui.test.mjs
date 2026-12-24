@@ -6,10 +6,40 @@ import test from 'node:test';
 import { Window } from 'happy-dom';
 import { activate } from '../main.mjs';
 
-async function mount(t, { hidden = false, width = 360 } = {}) {
+async function mount(t, { hidden = false, width = 360, callDelayMs = 15 } = {}) {
   const dataDir = await mkdtemp(join(tmpdir(), 'memory-ui-'));
   const window = new Window({ settings: { enableJavaScriptEvaluation: true } });
+  const pendingTimers = new Set();
+  const viewSetTimeout = window.setTimeout.bind(window);
+  const viewClearTimeout = window.clearTimeout.bind(window);
+  window.setTimeout = (fn, ms, ...args) => {
+    let handle;
+    handle = viewSetTimeout(
+      (...cbArgs) => {
+        pendingTimers.delete(handle);
+        fn(...cbArgs);
+      },
+      ms,
+      ...args
+    );
+    pendingTimers.add(handle);
+    return handle;
+  };
+  window.clearTimeout = (handle) => {
+    pendingTimers.delete(handle);
+    return viewClearTimeout(handle);
+  };
+  let pendingCalls = 0;
+  const isIdle = () => pendingCalls === 0 && pendingTimers.size === 0;
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const drainInFlight = async (timeoutMs) => {
+    const deadline = Date.now() + timeoutMs;
+    while (pendingCalls > 0 && Date.now() < deadline) await sleep(20);
+  };
   t.after(async () => {
+    // 断言中途失败时，仍在飞行的宿主调用收尾可能再写 DOM；先等它们结束再关窗口，
+    // 避免 teardown 触发的 "Cannot set properties of null" 掩盖真正的断言失败。
+    await drainInFlight(8000);
     await window.happyDOM.close();
     await rm(dataDir, { recursive: true, force: true });
   });
@@ -61,17 +91,39 @@ async function mount(t, { hidden = false, width = 360 } = {}) {
     },
     call: async (name, args) => {
       calls.push({ name, args });
-      return methods.get(name)(args ?? {}, ctx);
+      pendingCalls += 1;
+      try {
+        if (callDelayMs) await new Promise((resolve) => setTimeout(resolve, callDelayMs));
+        return await methods.get(name)(args ?? {}, ctx);
+      } finally {
+        pendingCalls -= 1;
+      }
     },
   };
   const html = await readFile(new URL('../memory.html', import.meta.url), 'utf8');
   window.document.write(html.replace(/<script>[\s\S]*?<\/script>/, ''));
   window.document.body.getBoundingClientRect = () => ({ width: hidden ? 0 : width });
   window.eval(html.match(/<script>([\s\S]*?)<\/script>/)[1]);
-  // 渲染是异步的（status → read → context），固定 40ms 在负载高时会假失败。
-  const settle = () => new Promise((resolve) => setTimeout(resolve, 120));
-  /** 固定 120ms 在高负载下会假失败：条件断言改用有界轮询。 */
-  const until = async (predicate, timeoutMs = 3000) => {
+  /** 渲染链包含 status → projects → read → pack 多次串行 RPC 及防抖/缩略图定时器；
+   * 固定延时在负载高时必假失败，改为等待在途 RPC 与视图定时器真正静默。 */
+  const settle = async (timeoutMs = 8000) => {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      if (isIdle()) {
+        await sleep(30);
+        if (isIdle()) {
+          await new Promise((resolve) => setTimeout(resolve, 0));
+          if (isIdle()) return;
+        }
+      } else {
+        await sleep(15);
+      }
+    }
+    throw new Error(
+      `UI did not settle within ${timeoutMs}ms (calls=${pendingCalls}, timers=${pendingTimers.size})`
+    );
+  };
+  const until = async (predicate, timeoutMs = 8000) => {
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
       if (await predicate()) return true;
