@@ -799,7 +799,7 @@ describe('resolveModelSelection OAuth 目录物化', () => {
   });
 });
 
-describe('resolveAgentTypeSpawnConfig 类型级推理预设', () => {
+describe('resolveAgentTypeSpawnConfig 类型级选模和推理预设', () => {
   const TYPE_ID = '66666666-6666-4666-8666-666666666666';
   const setTypeSettings = (extra: Record<string, unknown>) => {
     settingsMock.value = {
@@ -814,9 +814,11 @@ describe('resolveAgentTypeSpawnConfig 类型级推理预设', () => {
               apiKey: 'key-p1',
               baseUrl: 'https://p1.test',
               enabled: true,
-              models: [{ id: 'strong' }],
+              models: [{ id: 'strong' }, { id: 'parent' }],
             },
           ],
+          subagentModelsEnabled: true,
+          subagentModels: [{ id: 'pick', providerId: 'p1', modelId: 'strong', description: '' }],
           agentTypes: [
             {
               id: TYPE_ID,
@@ -833,6 +835,49 @@ describe('resolveAgentTypeSpawnConfig 类型级推理预设', () => {
       },
     };
   };
+
+  it.each([
+    { modelMode: 'follow', expected: 'parent', allows: false },
+    { modelMode: 'agent_pick', expected: 'parent', allows: true },
+    { modelMode: 'fixed', expected: 'strong', allows: false },
+    { modelMode: undefined, expected: 'strong', allows: false },
+  ])(
+    '按 $modelMode 解析模型，只有固定模式或旧版完整绑定使用指定模型',
+    ({ modelMode, expected, allows }) => {
+      setTypeSettings({ modelMode });
+      const parent = resolveModelSelection('p1', 'parent', new Set());
+      if (!parent.ok) throw new Error(parent.error);
+      expect(
+        resolveAgentTypeSpawnConfig(`custom:${TYPE_ID}`, parent.selection, new Set())
+      ).toMatchObject({
+        ok: true,
+        expectedModel: { providerId: 'p1', modelId: expected },
+        config: { model: { settingsProviderId: 'p1', modelId: expected } },
+        allowsModelOverride: allows,
+      });
+    }
+  );
+
+  it.each(['follow', 'agent_pick', undefined])('模式 %s 忽略不完整的历史绑定', (modelMode) => {
+    setTypeSettings({ modelMode, providerId: 'removed', modelId: undefined });
+    const parent = resolveModelSelection('p1', 'parent', new Set());
+    if (!parent.ok) throw new Error(parent.error);
+    expect(
+      resolveAgentTypeSpawnConfig(`custom:${TYPE_ID}`, parent.selection, new Set())
+    ).toMatchObject({
+      ok: true,
+      expectedModel: parent.selection.ref,
+    });
+  });
+
+  it('显式 fixed 缺少绑定时拒绝启动，不回退父会话', () => {
+    setTypeSettings({ modelMode: 'fixed', providerId: undefined, modelId: undefined });
+    const parent = resolveModelSelection('p1', 'parent', new Set());
+    if (!parent.ok) throw new Error(parent.error);
+    expect(resolveAgentTypeSpawnConfig(`custom:${TYPE_ID}`, parent.selection, new Set()).ok).toBe(
+      false
+    );
+  });
 
   it('fixed 模型类型的 reasoning/thinkingLevel 透传进 resolved config', () => {
     setTypeSettings({ reasoning: 'on', thinkingLevel: 'xhigh' });

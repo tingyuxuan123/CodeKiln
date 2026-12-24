@@ -1378,8 +1378,16 @@ export function resolveAgentTypeSpawnConfig(
     return { ok: false, error: 'Agent type definition is invalid.' };
   }
 
+  // 只有未声明模式的旧配置才从完整绑定推断 fixed，忽略非固定模式残留的模型字段。
+  const modelMode =
+    definition.modelMode ??
+    (definition.providerId && definition.modelId
+      ? 'fixed'
+      : typeKey.startsWith('builtin:')
+        ? 'agent_pick'
+        : 'follow');
   let selectedModel = parentModel;
-  if (definition.providerId || definition.modelId) {
+  if (modelMode === 'fixed') {
     if (!definition.providerId || !definition.modelId) {
       return { ok: false, error: 'Agent type model binding is incomplete.' };
     }
@@ -1456,13 +1464,7 @@ export function resolveAgentTypeSpawnConfig(
     expectedModel: selectedModel.ref,
     expectedToolIds,
     allowsModelOverride:
-      (definition.modelMode ??
-        (definition.providerId && definition.modelId
-          ? 'fixed'
-          : typeKey.startsWith('builtin:')
-            ? 'agent_pick'
-            : 'follow')) === 'agent_pick' &&
-      configuredSubagentModels(authenticatedAccountKeys).length > 0,
+      modelMode === 'agent_pick' && configuredSubagentModels(authenticatedAccountKeys).length > 0,
   };
 }
 

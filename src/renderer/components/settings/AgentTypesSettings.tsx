@@ -404,7 +404,9 @@ export function AgentTypeEditDialog({
       modelMode,
       skillIds,
       mcpServerIds,
-      ...(modelMode === 'fixed' && providerId && modelId ? { providerId, modelId } : {}),
+      // updateAgentType 浅合并，切离 fixed 时必须显式清空旧绑定。
+      providerId: modelMode === 'fixed' ? providerId : undefined,
+      modelId: modelMode === 'fixed' ? modelId : undefined,
       // 非固定模型不存推理覆盖（跟随模型条目 / 会话）
       ...thinkingChoiceToFields(modelMode === 'fixed' ? thinking : ''),
     };
