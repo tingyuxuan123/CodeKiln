@@ -10,6 +10,10 @@ export function fileChangeKeys(timeline: TimelineItem[]): Set<string> {
       continue;
     }
     if (item.state !== 'ok') continue;
+    if ((item.name === 'edit' || item.name === 'write') && item.editDiff) {
+      keys.add(item.key);
+      continue;
+    }
     if (item.output === null && item.durationMs === null) continue;
     if (item.name !== 'edit' && item.name !== 'write') continue;
     if (item.name === 'edit' && !(item.edits && item.edits.length > 0)) continue;

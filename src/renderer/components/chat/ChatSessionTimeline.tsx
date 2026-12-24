@@ -154,8 +154,11 @@ export function ChatSessionTimeline({
   timelineRefForFiles.current = timeline;
   // biome-ignore lint/correctness/useExhaustiveDependencies: 仅在已完成写盘指纹或轮末集合变化时重算文件汇总
   const turnFiles = useMemo(
-    () => ({ conversationId, summaries: turnFileChanges(timelineRefForFiles.current, cwd) }),
-    [conversationId, cwd, editWriteSignature]
+    () => ({
+      conversationId,
+      summaries: turnFileChanges(timelineRefForFiles.current, cwd, historyBaseIndex),
+    }),
+    [conversationId, cwd, editWriteSignature, historyBaseIndex]
   );
 
   const timelineActivity = chatTimelineActivity({

@@ -351,6 +351,7 @@ describe('MemoryService.write/list/preciseRead', () => {
     expect(caught).toBeInstanceOf(MemoryError);
     const conflict = caught as MemoryError;
     expect(conflict.code).toBe('Conflict');
+    expect(conflict.message).toMatch(/snapshot_revision.*expected_hash/);
     expect(conflict.read_with).toContain(`project:${KEY}:n0001`);
     expect(conflict.read_with).toContain('read_context');
     const read = await service.preciseRead(`project:${KEY}:n0001`);

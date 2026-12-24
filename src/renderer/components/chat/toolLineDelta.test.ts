@@ -34,6 +34,23 @@ describe('lineDelta', () => {
 });
 
 describe('toolLineDelta', () => {
+  it('精确快照统计优先于相同前缀和编辑意图，不能重复计数', () => {
+    const preview = {
+      oldText: 'x\n…',
+      newText: 'x\n…',
+      truncated: true as const,
+      stats: { added: 3, removed: 1, firstChangedLine: 8010 },
+    };
+    expect(
+      toolLineDelta(tool({ edits: [{ oldText: 'x', newText: 'y' }], editDiff: preview }))
+    ).toEqual({ added: 3, removed: 1 });
+    expect(
+      toolLineDelta(
+        tool({ name: 'apply_patch', fileChanges: [{ path: 'x', type: 'update', ...preview }] })
+      )
+    ).toEqual({ added: 3, removed: 1 });
+  });
+
   it('edit 多块累加', () => {
     const item = tool({
       edits: [

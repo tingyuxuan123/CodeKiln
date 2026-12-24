@@ -8,6 +8,7 @@ import {
   disposeConversationResources,
   focusExistingBrowserTab,
   openSidePanelBrowserUrl,
+  openSidePanelTurnDiff,
 } from './sidePanelDock';
 import { resolveSidePanelDockConversationId } from './sidePanelDockId';
 
@@ -58,14 +59,47 @@ beforeEach(() => {
   harness.navigate.mockResolvedValue({ ok: true, result: {} });
 });
 
-it('回收会话时不会把移动设备标签当作终端销毁', () => {
+it('回收会话时不会把移动设备或本轮改动标签当作终端销毁', () => {
   const dispose = vi.fn();
   vi.stubGlobal('window', { electronAPI: { terminal: { dispose } } });
   const { api } = fakeDock();
-  Object.assign(api, { panels: [{ id: 'mobile-devices' }, { id: 'terminal-id' }] });
+  Object.assign(api, {
+    panels: [{ id: 'mobile-devices' }, { id: 'turn-diff' }, { id: 'terminal-id' }],
+  });
   bindSidePanelDock('parent', api);
   disposeConversationResources('parent');
   expect(dispose.mock.calls).toEqual([['terminal-id']]);
+});
+
+it('本轮改动保留来源会话，父 dock 冷挂载时只消费最后一次选择，重复打开复用标签', async () => {
+  const files = [{ path: 'x.ts', added: 1, removed: 0 }];
+  expect(openSidePanelTurnDiff).toBeTypeOf('function');
+  openSidePanelTurnDiff('btw', files);
+  openSidePanelTurnDiff('btw', files, 'x.ts');
+  expect(harness.ensureOpen).toHaveBeenCalledWith('parent');
+  const { api, addPanel } = fakeDock();
+  bindSidePanelDock('parent', api);
+  await Promise.resolve();
+  expect(addPanel).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      id: 'turn-diff',
+      component: 'turn-diff',
+      params: expect.objectContaining({
+        conversationId: 'btw',
+        files,
+        selectedPath: 'x.ts',
+      }),
+    })
+  );
+  const updateParameters = vi.fn();
+  const focus = vi.fn();
+  Object.assign(api, { getPanel: () => ({ focus, api: { updateParameters } }) });
+  openSidePanelTurnDiff('parent', files);
+  expect(updateParameters).toHaveBeenCalledWith(
+    expect.objectContaining({ conversationId: 'parent', selectedPath: null })
+  );
+  expect(focus).toHaveBeenCalledOnce();
+  expect(addPanel).toHaveBeenCalledOnce();
 });
 
 it('标题栏可以打开当前会话尚未挂载的设备工作区，多次点击也只打开一个', async () => {

@@ -55,6 +55,9 @@ importers:
       better-sqlite3:
         specifier: ^13.0.3
         version: 13.0.3
+      diff:
+        specifier: 9.0.0
+        version: 9.0.0
       electron-updater:
         specifier: ^6.8.9
         version: 6.8.9

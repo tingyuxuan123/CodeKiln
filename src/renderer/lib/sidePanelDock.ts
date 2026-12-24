@@ -2,6 +2,7 @@ import type { PluginAuthoringDraft } from '@shared/extensionPlugins/types';
 import { parseMarkdownHttpUrl } from '@shared/markdownLinks';
 import type { DockviewApi, DockviewPanelApi } from 'dockview-react';
 import { agentCardTitle } from '@/components/chat/taskDock';
+import type { TurnFileChange } from '@/components/chat/turnFileChanges';
 import { releaseTerminal } from '@/lib/terminalRegistry';
 import { useSessionsStore } from '@/stores/sessions';
 import { useSidePanelStore } from '@/stores/sidePanel';
@@ -10,6 +11,7 @@ import {
   isFileCitationPanel,
   isSubagentPanel,
   PLUGIN_AUTHORING_PANEL,
+  TURN_DIFF_PANEL,
 } from '@/stores/sidePanel/transientPanels';
 import { resolveSidePanelDockConversationId } from './sidePanelDockId';
 import { resolveSubagentTarget } from './subagentTargets';
@@ -34,6 +36,14 @@ export interface FileCitationPanelParams extends FileCitationPreview {
   citationId: string;
 }
 const pendingFileCitations = new Map<string, Map<string, FileCitationPreview>>();
+export interface TurnDiffPanelParams {
+  conversationId: string;
+  files: TurnFileChange[];
+  selectedPath: string | null;
+  requestId: number;
+}
+let nextTurnDiffRequest = 0;
+const pendingTurnDiffs = new Map<string, TurnDiffPanelParams>();
 const citationClosers = new WeakMap<DockviewPanelApi, () => void>();
 
 export function registerFileCitationCloser(panel: DockviewPanelApi, close: () => void): () => void {
@@ -127,6 +137,9 @@ export function bindSidePanelDock(conversationId: string, api: DockviewApi): voi
   // onReady restores the saved layout synchronously; reveal only after fromJSON completes.
   queueMicrotask(() => {
     if (docks.get(conversationId) !== api) return;
+    const turn = pendingTurnDiffs.get(conversationId);
+    pendingTurnDiffs.delete(conversationId);
+    if (turn) openSidePanelTurnDiff(turn.conversationId, turn.files, turn.selectedPath);
     const citations = pendingFileCitations.get(conversationId);
     pendingFileCitations.delete(conversationId);
     for (const [citationId, file] of citations ?? []) {
@@ -217,6 +230,7 @@ function isTerminalPanel(panel: { id: string }): boolean {
   return (
     !isSubagentPanel(panel.id) &&
     !isFileCitationPanel(panel.id) &&
+    panel.id !== TURN_DIFF_PANEL &&
     panel.id !== PLUGIN_AUTHORING_PANEL &&
     panel.id !== 'changes' &&
     !panel.id.startsWith('git:') &&
@@ -460,6 +474,34 @@ export function openSidePanelFile(
   const api = docks.get(dockId);
   if (api) revealFilesPanel(api, dockId, projectId);
   else pendingFilesReveal.add(dockId);
+}
+
+/** One transient review per dock. Keep the originating conversation for historical reads. */
+export function openSidePanelTurnDiff(
+  conversationId: string,
+  files: TurnFileChange[],
+  selectedPath: string | null = null
+): void {
+  const { conversations } = useSessionsStore.getState();
+  const dockId = resolveSidePanelDockConversationId(conversations, conversationId);
+  const owner = conversations[conversationId];
+  if (!owner || !conversations[dockId]?.projectId || (owner.child && dockId === conversationId))
+    return;
+  useSidePanelStore.getState().ensureOpen(dockId);
+  const params = { conversationId, files, selectedPath, requestId: ++nextTurnDiffRequest };
+  const dock = docks.get(dockId);
+  if (!dock) {
+    pendingTurnDiffs.set(dockId, params);
+    return;
+  }
+  pendingTurnDiffs.delete(dockId);
+  const existing = dock.getPanel(TURN_DIFF_PANEL);
+  if (existing) {
+    existing.api.updateParameters(params);
+    existing.focus();
+    return;
+  }
+  dock.addPanel({ id: TURN_DIFF_PANEL, component: TURN_DIFF_PANEL, title: 'Turn Diff', params });
 }
 
 /** Open only bytes returned from the clicked citation, independently of the Files workspace editor. */
@@ -807,6 +849,12 @@ export function disposeConversationResources(conversationId: string): void {
   // A btw parent may own observers inside another dock. Close only its transient views.
   for (const dock of docks.values()) {
     for (const panel of [...dock.panels]) {
+      if (
+        panel.id === TURN_DIFF_PANEL &&
+        panel.api.getParameters<TurnDiffPanelParams>()?.conversationId === conversationId
+      ) {
+        panel.api.close();
+      }
       if (!isSubagentPanel(panel.id)) continue;
       const params = panel.api.getParameters<SubagentReveal>();
       if (
@@ -822,6 +870,10 @@ export function disposeConversationResources(conversationId: string): void {
   pendingFilesReveal.delete(conversationId);
   pendingPanelOpens.delete(conversationId);
   pendingFileCitations.delete(conversationId);
+  for (const [dockId, pending] of pendingTurnDiffs) {
+    if (dockId === conversationId || pending.conversationId === conversationId)
+      pendingTurnDiffs.delete(dockId);
+  }
   pendingDesignReveal.delete(conversationId);
   pendingSubagentReveal.delete(conversationId);
   for (const pending of pendingSubagentReveal.values()) {
@@ -842,7 +894,8 @@ export function disposeConversationResources(conversationId: string): void {
     for (const panel of [...api.panels]) {
       if (isSubagentPanel(panel.id) || isFileCitationPanel(panel.id) || panel.id.startsWith('git:'))
         continue;
-      if (['changes', 'files', 'design', 'mobile-devices'].includes(panel.id)) continue;
+      if (['changes', 'files', 'design', 'mobile-devices', TURN_DIFF_PANEL].includes(panel.id))
+        continue;
       if (panel.id === 'browser' || panel.id.startsWith('browser:')) continue;
       releaseTerminal(panel.id);
       void window.electronAPI?.terminal?.dispose(panel.id);

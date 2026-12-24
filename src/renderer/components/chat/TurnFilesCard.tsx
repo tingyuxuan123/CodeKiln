@@ -1,10 +1,11 @@
-import { ChevronDown, Files } from 'lucide-react';
-import { createContext, useContext, useState } from 'react';
+import { ChevronDown, FileCode2, Files } from 'lucide-react';
+import { createContext, useContext, useMemo, useState } from 'react';
 import { FileTypeIcon } from '@/components/sidepanel/fileIcons';
 import { useI18n } from '@/i18n';
-import { openSidePanelFile } from '@/lib/sidePanelDock';
+import { openSidePanelFile, openSidePanelTurnDiff } from '@/lib/sidePanelDock';
 import { cn } from '@/lib/utils';
-import type { TurnFileSummary } from './turnFileChanges';
+import { summarizeTurnFiles, type TurnFileSummary } from './turnFileChanges';
+import { useTurnDiffFiles } from './useTurnDiffFiles';
 
 /** 默认展示的文件数；其余收进「还有 N 个文件」 */
 const PREVIEW_COUNT = 3;
@@ -34,13 +35,18 @@ function splitPath(path: string): { dir: string; name: string } {
 
 export function TurnFilesCard({
   conversationId,
-  summary,
+  summary: initial,
 }: {
   conversationId: string;
   summary: TurnFileSummary;
 }) {
   const { t } = useI18n();
   const [expanded, setExpanded] = useState(false);
+  const { files, loading } = useTurnDiffFiles(conversationId, initial.files, 'stats');
+  const summary = useMemo(
+    () => (files === initial.files ? initial : summarizeTurnFiles([...files])),
+    [files, initial]
+  );
   const total = summary.added + summary.removed;
   const hidden = Math.max(0, summary.files.length - PREVIEW_COUNT);
   const shown = expanded ? summary.files : summary.files.slice(0, PREVIEW_COUNT);
@@ -49,7 +55,13 @@ export function TurnFilesCard({
       data-turn-files=""
       className="my-[16px] overflow-hidden rounded-[9px] border border-line text-[calc(12rem/14)]"
     >
-      <header className="flex h-[calc(36rem/14)] items-center gap-[8px] bg-muted/60 px-[12px]">
+      <button
+        type="button"
+        data-turn-files-all=""
+        title={t('Turn Diff')}
+        onClick={() => openSidePanelTurnDiff(conversationId, summary.files)}
+        className="flex h-[calc(36rem/14)] w-full items-center gap-[8px] bg-muted/60 px-[12px] transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+      >
         <Files className="size-[calc(14rem/14)] shrink-0 text-muted-foreground" aria-hidden />
         <span className="font-medium text-foreground">
           {t('{{count}} files changed', { count: summary.files.length })}
@@ -74,18 +86,21 @@ export function TurnFilesCard({
             </span>
           )}
         </span>
-      </header>
+      </button>
       <ul className="space-y-px p-1">
         {shown.map((file) => {
           const { dir, name } = splitPath(file.path);
           return (
-            <li key={file.path}>
+            <li
+              key={file.path}
+              className="group/file flex items-center rounded-[5px] pr-1 hover:bg-accent focus-within:bg-accent"
+            >
               <button
                 type="button"
                 data-turn-file={file.path}
                 title={file.path}
-                onClick={() => openSidePanelFile(conversationId, file.path)}
-                className="flex h-[calc(32rem/14)] w-full min-w-0 items-center gap-[8px] rounded-[5px] px-[8px] text-left transition-colors hover:bg-accent"
+                onClick={() => openSidePanelTurnDiff(conversationId, summary.files, file.path)}
+                className="flex h-[calc(32rem/14)] min-w-0 flex-1 items-center gap-[8px] rounded-[5px] px-[8px] text-left focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
               >
                 <FileTypeIcon name={file.path} className="size-[calc(14rem/14)]" />
                 <span className="min-w-0 flex-1 truncate">
@@ -98,6 +113,20 @@ export function TurnFilesCard({
                     <span className="ml-1.5 text-destructive">-{file.removed}</span>
                   )}
                 </span>
+              </button>
+              <button
+                type="button"
+                data-turn-source={file.path}
+                title={t('Open in Files')}
+                aria-label={t('Open {{path}} in Files', { path: file.path })}
+                disabled={loading && (file.partialTurn || (file.refs?.length ?? 0) > 1)}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  openSidePanelFile(conversationId, file.path, file.firstChangedLine);
+                }}
+                className="flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground opacity-0 transition-opacity group-hover/file:opacity-100 group-focus-within/file:opacity-100 hover:bg-background hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:opacity-100"
+              >
+                <FileCode2 className="size-3.5" aria-hidden />
               </button>
             </li>
           );

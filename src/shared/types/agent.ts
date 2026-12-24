@@ -118,6 +118,7 @@ import {
   PROJECTED_FILE_CHANGE_LIMIT,
   PROJECTED_FILE_TEXT_LIMIT,
   type ProjectedApplyPatchOutcome,
+  type ProjectedEditDiff,
   type ProjectedFileChange,
 } from './fileChanges';
 import {
@@ -1816,8 +1817,8 @@ export interface ProjectedMessage {
   toolCompletedAt?: number;
   /** subagent 工具 toolResult 的执行元数据 */
   subagentMeta?: { modelId?: string; outputTokens?: number; steps?: number };
-  /** Hashline edit 成功结果：补丁前后全文（不含 patch） */
-  editDiff?: { oldText: string; newText: string };
+  /** edit/write 的实际写入快照；截断文本只能预览。 */
+  editDiff?: ProjectedEditDiff;
   /** apply_patch toolResult 中已确实落盘的物理文件操作 */
   fileChanges?: ProjectedFileChange[];
   /** Whitelisted managed review audit metadata, also restored from JSONL. */
@@ -2676,21 +2677,42 @@ const isMcpScopeChallenge = (value: unknown): value is McpScopeChallenge =>
 const isSequence = (value: unknown): value is number =>
   Number.isInteger(value) && (value as number) >= 0;
 
+const snapshotKeys = ['oldText', 'newText', 'truncated', 'stats'];
+
+function validProjectedSnapshot(item: Record<string, unknown>): boolean {
+  const { oldText, newText, truncated, stats } = item;
+  const limit = PROJECTED_FILE_TEXT_LIMIT + (truncated === true ? 2 : 0);
+  return (
+    typeof oldText === 'string' &&
+    oldText.length <= limit &&
+    typeof newText === 'string' &&
+    newText.length <= limit &&
+    (truncated === undefined ||
+      (truncated === true && (oldText.endsWith('\n…') || newText.endsWith('\n…')))) &&
+    (stats === undefined ||
+      (isRecord(stats) &&
+        hasOnlyKeys(stats, ['added', 'removed', 'firstChangedLine', 'largeRewrite']) &&
+        (stats.largeRewrite === undefined || stats.largeRewrite === true) &&
+        isSequence(stats.added) &&
+        Number.isSafeInteger(stats.added) &&
+        isSequence(stats.removed) &&
+        Number.isSafeInteger(stats.removed) &&
+        isSequence(stats.firstChangedLine) &&
+        Number.isSafeInteger(stats.firstChangedLine) &&
+        stats.firstChangedLine > 0))
+  );
+}
+
 function parseProjectedFileChanges(value: unknown): ProjectedFileChange[] | null {
   if (!Array.isArray(value) || value.length > PROJECTED_FILE_CHANGE_LIMIT) return null;
   for (const item of value) {
     if (
       !isRecord(item) ||
-      !hasOnlyKeys(item, ['path', 'oldText', 'newText', 'type', 'truncated']) ||
+      !hasOnlyKeys(item, ['path', 'type', ...snapshotKeys]) ||
       !isNonEmptyString(item.path) ||
       item.path.length > PROJECTED_APPLY_PATCH_PATH_TEXT_LIMIT ||
-      typeof item.oldText !== 'string' ||
-      typeof item.newText !== 'string' ||
-      (item.type !== 'add' && item.type !== 'update' && item.type !== 'delete') ||
-      (item.truncated !== undefined && item.truncated !== true) ||
-      item.oldText.length > PROJECTED_FILE_TEXT_LIMIT + (item.truncated === true ? 2 : 0) ||
-      item.newText.length > PROJECTED_FILE_TEXT_LIMIT + (item.truncated === true ? 2 : 0) ||
-      (item.truncated === true && !item.oldText.endsWith('\n…') && !item.newText.endsWith('\n…'))
+      !validProjectedSnapshot(item) ||
+      (item.type !== 'add' && item.type !== 'update' && item.type !== 'delete')
     ) {
       return null;
     }
@@ -2825,6 +2847,15 @@ function hasValidProjectedMetadata(value: Record<string, unknown>): boolean {
       !isRecord(value.shellFailure) ||
       !hasOnlyKeys(value.shellFailure, ['kind', 'exitCode']) ||
       !parseShellFailure(value.shellFailure))
+  )
+    return false;
+  if (
+    value.editDiff !== undefined &&
+    (value.role !== 'toolResult' ||
+      (value.toolName !== 'edit' && value.toolName !== 'write') ||
+      !isRecord(value.editDiff) ||
+      !hasOnlyKeys(value.editDiff, snapshotKeys) ||
+      !validProjectedSnapshot(value.editDiff))
   )
     return false;
   const fileChanges =

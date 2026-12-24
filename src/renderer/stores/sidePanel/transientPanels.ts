@@ -6,6 +6,7 @@ export function isSubagentPanel(id: string): boolean {
 }
 
 export const FILE_CITATION_PANEL = 'file-citation';
+export const TURN_DIFF_PANEL = 'turn-diff';
 export const PLUGIN_AUTHORING_PANEL = 'plugin-authoring';
 
 export function isFileCitationPanel(id: string): boolean {
@@ -16,6 +17,8 @@ function isTransientPanel(id: string, panel: SerializedDockview['panels'][string
   return (
     isSubagentPanel(id) ||
     isFileCitationPanel(id) ||
+    id === TURN_DIFF_PANEL ||
+    panel.contentComponent === TURN_DIFF_PANEL ||
     id.startsWith('git:') ||
     panel.contentComponent === 'git-view' ||
     id === PLUGIN_AUTHORING_PANEL ||

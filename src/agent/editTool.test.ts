@@ -168,9 +168,82 @@ describe('edit 工具完整契约', () => {
         await writeFile(path, 'a\tb\n');
         const prepared = prepare(args);
         expect(matchesJsonSchema(tool.parameters as unknown as JsonSchema, prepared)).toBe(true);
-        await execute('test', prepared);
+        expect(await execute('test', prepared)).toMatchObject({
+          details: { turnDiff: { oldText: 'a\tb\n', newText: 'c\td\n' } },
+        });
         expect(await readFile(path, 'utf8')).toBe('c\td\n');
       }
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+
+  it('批量替换 32 KiB 之后的文件尾，快照保留 BOM、原换行和 SDK diff', async () => {
+    const cwd = await mkdtemp(join(tmpdir(), 'enso-edit-'));
+    try {
+      const path = join(cwd, 'f.ts');
+      const prefix = `\uFEFF${'// unchanged\r\n'.repeat(3000)}`;
+      const oldText = `${prefix}first\r\nsecond\n`;
+      const newText = `${prefix}one\r\ntwo\n`;
+      await writeFile(path, oldText);
+      const edits = [
+        { oldText: 'first', newText: 'one' },
+        { oldText: 'second', newText: 'two' },
+      ];
+      const result = await toolFor(cwd).execute(
+        'tail',
+        { path, edits },
+        undefined,
+        undefined,
+        {} as never
+      );
+      expect(await readFile(path, 'utf8')).toBe(newText);
+      expect(result.details).toMatchObject({
+        diff: expect.stringContaining('two'),
+        patch: expect.stringContaining('one'),
+        firstChangedLine: 3001,
+        turnDiff: expect.any(Object),
+      });
+      expect(result.details).toHaveProperty('turnDiff', { oldText, newText });
+      expect(JSON.stringify(result.content)).not.toContain('unchanged');
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+
+  it('并发远端替换从各自的 SDK 读写取快照，不串用另一调用或本机同名文件', async () => {
+    const cwd = await mkdtemp(join(tmpdir(), 'enso-edit-'));
+    try {
+      const a = join(cwd, 'a');
+      const b = join(cwd, 'b');
+      await writeFile(a, 'local');
+      const files = new Map([
+        [a, 'first a'],
+        [b, 'second a'],
+      ]);
+      const done = Promise.withResolvers<void>();
+      const tool = createNormalizedEditTool(cwd, {
+        operations: {
+          access: async () => {},
+          readFile: async (path) => Buffer.from(files.get(path) ?? ''),
+          async writeFile(path, content) {
+            if (path === a) await done.promise;
+            files.set(path, content);
+            if (path === b) done.resolve();
+          },
+        },
+      });
+      const [first, second] = await Promise.all(
+        [a, b].map((path) =>
+          tool.execute(path, { path, ...block }, undefined, undefined, {} as never)
+        )
+      );
+      expect(first.details).toHaveProperty('turnDiff', { oldText: 'first a', newText: 'first b' });
+      expect(second.details).toHaveProperty('turnDiff', {
+        oldText: 'second a',
+        newText: 'second b',
+      });
+      expect(await readFile(a, 'utf8')).toBe('local');
     } finally {
       await rm(cwd, { recursive: true, force: true });
     }

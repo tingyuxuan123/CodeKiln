@@ -1,8 +1,19 @@
+import { constants } from 'node:fs';
+import { access, readFile, writeFile } from 'node:fs/promises';
 import {
   createEditToolDefinition,
+  type EditOperations,
+  type EditToolInput,
   type EditToolOptions,
   type ToolDefinition,
 } from '@earendil-works/pi-coding-agent';
+import { withTurnDiff } from './writeTool';
+
+const localEdit: EditOperations = {
+  access: (path) => access(path, constants.R_OK | constants.W_OK),
+  readFile,
+  writeFile,
+};
 
 export const EDIT_REPLACE_GUIDELINE =
   'For a single replacement, send path + oldText + newText and omit edits. ' +
@@ -169,6 +180,7 @@ export function normalizeEditArguments(input: unknown): unknown {
 /** 保留 stock 执行语义，公开它已支持的单次替换参数。 */
 export function createNormalizedEditTool(cwd: string, options?: EditToolOptions): ToolDefinition {
   const base = createEditToolDefinition(cwd, options) as unknown as ToolDefinition;
+  const operations = options?.operations ?? localEdit;
   const prepareBase = base.prepareArguments;
   return {
     ...base,
@@ -187,7 +199,30 @@ export function createNormalizedEditTool(cwd: string, options?: EditToolOptions)
       const prepared = prepareBase
         ? prepareBase(normalizeEditArguments(params))
         : normalizeEditArguments(params);
-      return base.execute(toolCallId, prepared as typeof params, signal, onUpdate, ctx);
+      // 每次调用单独捕获 SDK 队列内的原始字节和最终写入文本，不重放匹配或换行转换。
+      let before: Buffer | undefined;
+      let after: string | undefined;
+      const tool = createEditToolDefinition(cwd, {
+        operations: {
+          access: (path) => operations.access(path),
+          async readFile(path) {
+            before = await operations.readFile(path);
+            return before;
+          },
+          async writeFile(path, content) {
+            await operations.writeFile(path, content);
+            after = content;
+          },
+        },
+      });
+      const result = await tool.execute(
+        toolCallId,
+        prepared as EditToolInput,
+        signal,
+        onUpdate,
+        ctx
+      );
+      return withTurnDiff(result, before, after);
     },
   };
 }

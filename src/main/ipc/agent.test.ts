@@ -347,7 +347,10 @@ vi.mock('./settings', () => ({
   readPersistedConversation: () => null,
   patchConversationsState: mocks.patchConversationsState,
 }));
-vi.mock('../services/childHistory', () => ({ readChildHistory: mocks.readChildHistory }));
+vi.mock('../services/childHistory', async (original) => ({
+  ...(await original<typeof import('../services/childHistory')>()),
+  readChildHistory: mocks.readChildHistory,
+}));
 vi.mock('node:fs', async (importOriginal) => ({
   ...(await importOriginal<typeof import('node:fs')>()),
   existsSync: mocks.existsSync,
@@ -1749,6 +1752,123 @@ describe('agent IPC Main identity boundary', () => {
     expect(mocks.withdrawSteer).not.toHaveBeenCalled();
     expect(invoke('gen-1', 'd-1')).toEqual({ ok: true });
     expect(mocks.withdrawSteer).toHaveBeenCalledWith(identity, 'd-1');
+  });
+
+  describe('按轮次只读 Diff', () => {
+    const frame = {};
+    const workbench = { sender: { ...sender, mainFrame: frame }, senderFrame: frame };
+    const ref = { toolCallId: 'update', index: 0 };
+    const request = { conversationId: 'root', files: [[ref]] };
+    const read = (raw: unknown, from: unknown = workbench) => {
+      const handler = mocks.handlers.get(IPC_CHANNELS.AGENT_TURN_DIFF_READ);
+      expect(handler).toBeTypeOf('function');
+      return handler!(from, raw);
+    };
+
+    it('只接受主窗口顶层发来的有界标识符，非法请求不查询会话', async () => {
+      const authority = vi.spyOn(getSourceAuthorityRegistry()!, 'conversation');
+      for (const raw of [
+        null,
+        [],
+        { ...request, conversationId: '  ' },
+        { ...request, conversationId: 'x'.repeat(257) },
+        ...['../', '..', '../other.jsonl', '/etc/passwd', 'C:\\private.jsonl', '../root::cw-c'].map(
+          (conversationId) => ({ ...request, conversationId })
+        ),
+        { ...request, sessionFile: '/other.jsonl' },
+        ...[
+          [],
+          [[]],
+          [ref],
+          [[null]],
+          [[{ ...ref, path: '/private' }]],
+          [[ref, ref]],
+          [[ref], [ref]],
+          Array(257).fill([ref]),
+          [Array(1025).fill(ref)],
+          ...[-1, 0.5, Number.NaN, '0', 256].map((index) => [[{ ...ref, index }]]),
+          ...['', '   ', 'x'.repeat(1025), 1].map((toolCallId) => [[{ ...ref, toolCallId }]]),
+        ].map((files) => ({ ...request, files })),
+      ]) {
+        expect(await read(raw)).toEqual({ ok: false });
+      }
+      expect(await read(request, { ...workbench, senderFrame: {} })).toEqual({ ok: false });
+      expect(await read(request, event)).toEqual({ ok: false });
+      mocks.isMainWebContents.mockReturnValueOnce(false);
+      expect(await read(request)).toEqual({ ok: false });
+      expect(authority).not.toHaveBeenCalled();
+      expect(mocks.persistedConversation).not.toHaveBeenCalled();
+    });
+
+    it('只读 Main 登记的普通会话分支，不采信同名设置记录，读取期间撤销也不返回', async () => {
+      const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'enso-turn-diff-ipc-')));
+      const previous = mocks.userData;
+      mocks.userData = root;
+      try {
+        const sessions = path.join(root, 'agent', 'sessions');
+        mkdirSync(sessions, { recursive: true });
+        const sessionFile = path.join(sessions, 'pi.jsonl');
+        const timestamp = new Date(0).toISOString();
+        const messages = [
+          { role: 'user', content: 'hi' },
+          {
+            role: 'assistant',
+            content: [
+              { type: 'toolCall', name: 'write', id: 'update', arguments: { path: 'deleted.txt' } },
+            ],
+          },
+          {
+            role: 'toolResult',
+            toolName: 'write',
+            toolCallId: 'update',
+            isError: false,
+            content: [],
+            details: { turnDiff: { oldText: 'a', newText: 'b', secret: 'private' } },
+          },
+        ];
+        writeFileSync(
+          sessionFile,
+          [
+            { type: 'session', version: 3, cwd: root, id: 'pi-id', timestamp },
+            ...messages.map((message, i) => ({
+              type: 'message',
+              id: `${i}`,
+              parentId: i ? `${i - 1}` : null,
+              timestamp,
+              message,
+            })),
+          ]
+            .map((entry) => JSON.stringify(entry))
+            .join('\n')
+        );
+        const record = {
+          conversationId: 'root',
+          kind: 'root',
+          projectId: 'p',
+          lifecycle: 'ready',
+          version: 1,
+          sessionFile,
+        } as const;
+        const authority = vi
+          .spyOn(getSourceAuthorityRegistry()!, 'conversation')
+          .mockReturnValue(record);
+        mocks.persistedConversation.mockReturnValue({
+          sessionFile: path.join(sessions, 'wrong.jsonl'),
+        });
+        expect(await read(request)).toEqual({ ok: true, files: [{ oldText: 'a', newText: 'b' }] });
+        authority.mockReturnValue(undefined);
+        mocks.persistedConversation.mockReturnValue({ sessionFile });
+        expect(await read(request)).toEqual({ ok: false });
+        authority.mockReturnValueOnce({ ...record, superAssistant: true });
+        expect(await read(request)).toEqual({ ok: false });
+        authority.mockReturnValueOnce(record);
+        expect(await read(request)).toEqual({ ok: false });
+        expect(mocks.spawnSession).not.toHaveBeenCalled();
+      } finally {
+        mocks.userData = previous;
+        rmSync(root, { recursive: true, force: true });
+      }
+    });
   });
 
   describe('已结束 child 的只读历史读取', () => {

@@ -243,6 +243,31 @@ describe('parseMemoryWriteRequest', () => {
     );
   });
 
+  it('创建时先指出应省略的字段，不引导调用方编造 ID 或哈希', () => {
+    for (const fields of [{ id: 'new' }, { expected_hash: ' ' }, { id: 1, expected_hash: 2 }]) {
+      expectCode(
+        () => parseMemoryWriteRequest({ ...noteCreate, ...fields }),
+        'InvalidArguments',
+        /create.*omit id.*expected_hash/i
+      );
+    }
+    expect(
+      parseMemoryWriteRequest({ ...noteCreate, id: undefined, expected_hash: undefined })
+    ).toEqual(noteCreate);
+  });
+
+  it('修改时只接受真实短 ID，不接受完整引用或多余前导零', () => {
+    const update = { ...noteCreate, op: 'update', expected_hash: 'h', id: 'n0001' };
+    expect(parseMemoryWriteRequest(update)).toEqual(update);
+    for (const id of ['project:proj-1:n0001', 'n00001']) {
+      expectCode(
+        () => parseMemoryWriteRequest({ ...update, id }),
+        'InvalidArguments',
+        /memory ID.*n0001/i
+      );
+    }
+  });
+
   it('validates create/update/invalidate envelope and identifiers', () => {
     expectCode(
       () => parseMemoryWriteRequest({ ...noteCreate, id: 'n0001' }),
@@ -337,7 +362,7 @@ describe('parseMemoryWriteRequest', () => {
       expectCode(
         () => parseMemoryWriteRequest({ ...noteCreate, project_id }),
         'InvalidArguments',
-        /project_id/
+        /omit project_id/i
       );
     }
     const omitted = parseMemoryWriteRequest({ ...noteCreate, project_id: undefined });

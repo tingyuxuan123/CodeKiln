@@ -71,6 +71,45 @@ describe('projectParentHistoryPage', () => {
 });
 
 describe('projectParentHistoryTail', () => {
+  it('文件工具按实际投影字节计入尾窗，连续大文件写入不会把本轮调用和首改挤掉', () => {
+    const prefix = 'unchanged\n'.repeat(26_000);
+    const messages = [
+      { role: 'user', content: 'edit' },
+      ...['first', 'last'].flatMap((id) => [
+        {
+          role: 'assistant',
+          content: [
+            {
+              type: 'toolCall',
+              name: 'write',
+              id,
+              arguments: { path: 'large.ts', content: prefix + id },
+            },
+          ],
+        },
+        {
+          role: 'toolResult',
+          toolName: 'write',
+          toolCallId: id,
+          content: [],
+          details: {
+            turnDiff: {
+              oldText: prefix + (id === 'first' ? 'old' : 'first'),
+              newText: prefix + id,
+            },
+          },
+        },
+      ]),
+      { role: 'assistant', content: 'done' },
+    ];
+    const branch = messages.map((message) => ({ type: 'message', message }));
+    const tail = projectParentHistoryTail(branch as never);
+    expect(tail.baseIndex).toBe(0);
+    expect(tail.messages.map((msg) => msg.toolCallId).filter(Boolean)).toEqual(['first', 'last']);
+    expect(tail.messages[2].editDiff?.stats?.firstChangedLine).toBe(26001);
+    expect(Buffer.byteLength(JSON.stringify(tail.messages))).toBeLessThan(600_000);
+  });
+
   it('tail and page carry distinct persisted IDs even for identical user text', () => {
     const branch = makeBranch(3, () => 'continue').map((entry, i) => ({
       ...entry,

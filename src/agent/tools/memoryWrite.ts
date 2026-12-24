@@ -78,32 +78,59 @@ export function rewindIncludesMemoryWrite(branch: readonly unknown[], target: st
     })
   );
 }
-const optional = () => Type.Optional(Type.String({ minLength: 1 }));
-const strings = () => Type.Optional(Type.Array(Type.String({ minLength: 1 }), { maxItems: 128 }));
+const optional = (description: string) => Type.Optional(Type.String({ description }));
+const strings = (description: string) =>
+  Type.Optional(Type.Array(Type.String({ minLength: 1 }), { description, maxItems: 128 }));
 const schema = Type.Object(
   {
-    scope: Type.String({ enum: ['project', 'global'] }),
-    project_id: optional(),
-    op: Type.String({ enum: ['create', 'update', 'invalidate'] }),
-    id: optional(),
-    expected_hash: optional(),
-    reason: optional(),
+    scope: Type.String({
+      enum: ['project', 'global'],
+      description: 'project binds to the current session’s project. Notes require project scope.',
+    }),
+    op: Type.String({
+      enum: ['create', 'update', 'invalidate'],
+      description: 'Create a new entry, update its contents, or invalidate an existing entry.',
+    }),
+    id: optional(
+      'Omit on create. For update or invalidate, use the existing short ID (e.g. n0001 or q0001), not a full ref.'
+    ),
+    expected_hash: optional(
+      'Omit on create. For update or invalidate, read this entry with read_context and copy its snapshot_revision (the entry’s content_hash).'
+    ),
+    reason: optional('Why this write is needed. Required for user rules and proposals.'),
     entry: Type.Optional(
       Type.Object(
         {
-          kind: Type.String({ enum: ['note', 'user_rule', 'proposal'] }),
-          title: Type.String({ minLength: 1, maxLength: 80 }),
-          body: Type.String({ maxLength: 65536 }),
-          sources: strings(),
-          quote: optional(),
-          quote_ref: optional(),
-          why_long_term: optional(),
-          applies: optional(),
-          audience: Type.Optional(Type.String({ enum: ['main', 'worker', 'both'] })),
-          backends: strings(),
-          evidence: strings(),
+          kind: Type.String({
+            enum: ['note', 'user_rule', 'proposal'],
+            description: 'Project note, explicit user rule (create only), or lesson for review.',
+          }),
+          title: Type.String({
+            minLength: 1,
+            maxLength: 80,
+            description: 'Up to 80 characters for notes, 40 for rules or proposals.',
+          }),
+          body: Type.String({ maxLength: 65536, description: 'Full text of the memory.' }),
+          sources: strings('Source refs (e.g. m00001). Optional for notes, required otherwise.'),
+          quote: optional('User rule only: exact substring of the user’s message.'),
+          quote_ref: optional('User rule only: quoted user message ref (e.g. m00001).'),
+          why_long_term: optional('User rule only: why it should persist beyond this session.'),
+          applies: optional('Optional applicability of a rule or proposal, up to 80 characters.'),
+          audience: Type.Optional(
+            Type.String({
+              enum: ['main', 'worker', 'both'],
+              description: 'Who should follow this rule or proposal. Required for both kinds.',
+            })
+          ),
+          backends: strings(
+            'Applicable backends (e.g. pi). Required for proposals, optional for rules.'
+          ),
+          evidence: strings('Proposal only: required refs supporting the proposed lesson.'),
         },
-        { additionalProperties: false }
+        {
+          description: 'Full entry for create or update. Omit on invalidate.',
+          additionalProperties: false,
+        }
       )
     ),
   },
@@ -115,7 +142,7 @@ function clean(record: Record<string, unknown>, keys: string[]) {
     const value = result[key];
     if (
       value === null ||
-      value === '' ||
+      (typeof value === 'string' && value.trim() === '') ||
       value === undefined ||
       (Array.isArray(value) &&
         value.length === 0 &&
@@ -137,6 +164,8 @@ export function createMemoryWriteTool(
     if (!object(raw)) return raw;
     assertNoSecrets(JSON.stringify(raw));
     const args = clean(raw, ['project_id', 'id', 'expected_hash', 'entry', 'reason']);
+    if (args.project_id !== undefined)
+      throw new Error('Omit project_id. Project writes use the current session’s project.');
     if (object(args.entry)) {
       const draft = clean(args.entry, [
         'sources',
@@ -161,7 +190,7 @@ export function createMemoryWriteTool(
     executionMode: 'sequential',
     parameters: schema,
     description:
-      'Persist a project note (title/body/optional sources), an exact long-term user rule (quote, quote_ref, why_long_term, audience, sources and reason) or a proposed lesson (audience, backends, evidence, sources and reason) for human review. Only users can accept lessons or revoke rules. Supply the last content_hash as expected_hash on updates and invalidations. Never store credentials. Omit project_id for the current project.',
+      'Persist a project note, an explicit long-term user rule or a proposed lesson for human review. For create, omit id and expected_hash. Only users can accept lessons or revoke rules. Never store credentials.',
     promptSnippet:
       'Record durable notes, explicitly quoted user rules or proposals; never credentials.',
     prepareArguments: prepare as ToolDefinition['prepareArguments'],

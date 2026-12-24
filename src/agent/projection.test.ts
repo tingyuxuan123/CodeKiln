@@ -484,6 +484,49 @@ describe('projectMessage', () => {
     expect((projected as unknown as { editDiff?: unknown }).editDiff).toEqual({
       oldText: `${prefix}\n…`,
       newText: `${prefix}\n…`,
+      truncated: true,
+      stats: { added: 1, removed: 1, firstChangedLine: 1 },
+    });
+  });
+
+  it('先统计再截断：hashline、块编辑、覆盖写入和 patch 在相同的 32K 前缀后保留真实行号', () => {
+    const prefix = 'unchanged\n'.repeat(26_000);
+    const oldText = `${prefix}old\n`;
+    const newText = `${prefix}new\nmore\n`;
+    for (const [toolName, details] of [
+      ['edit', { oldText, diff: newText }],
+      ['edit', { diff: 'not a file', turnDiff: { oldText, newText } }],
+      ['write', { turnDiff: { oldText, newText } }],
+      [
+        'apply_patch',
+        {
+          kind: 'apply_patch',
+          status: 'partial',
+          fileChanges: [{ path: 'i18n.ts', oldText, newText, type: 'update' }],
+        },
+      ],
+    ] as const) {
+      const result = projectMessage({ role: 'toolResult', toolName, content: [], details });
+      const change = toolName === 'apply_patch' ? result?.fileChanges?.[0] : result?.editDiff;
+      expect(change).toMatchObject({
+        truncated: true,
+        stats: { added: 2, removed: 1, firstChangedLine: 26_001 },
+      });
+      expect(change?.oldText).toBe(change?.newText);
+      expect(change?.oldText).toHaveLength(PROJECTED_TEXT_LIMIT + 2);
+      expect(JSON.stringify(result)).not.toContain('more');
+    }
+  });
+
+  it('移动行也计为一次删除和新增，不按无序行集合相减', () => {
+    const result = projectMessage({
+      role: 'toolResult',
+      toolName: 'edit',
+      content: [],
+      details: { oldText: 'a\nb\nc\n', diff: 'a\nc\nb\n' },
+    });
+    expect(result?.editDiff).toMatchObject({
+      stats: { added: 1, removed: 1, firstChangedLine: 2 },
     });
   });
 
@@ -556,9 +599,27 @@ describe('projectMessage', () => {
       },
     });
     expect(projected?.fileChanges).toEqual([
-      { path: 'src/a.ts', oldText: 'before-a', newText: 'after-a', type: 'update' },
-      { path: 'old.ts', oldText: 'old', newText: '', type: 'delete' },
-      { path: 'new.ts', oldText: '', newText: 'new', type: 'add' },
+      {
+        path: 'src/a.ts',
+        oldText: 'before-a',
+        newText: 'after-a',
+        type: 'update',
+        stats: { added: 1, removed: 1, firstChangedLine: 1 },
+      },
+      {
+        path: 'old.ts',
+        oldText: 'old',
+        newText: '',
+        type: 'delete',
+        stats: { added: 0, removed: 1, firstChangedLine: 1 },
+      },
+      {
+        path: 'new.ts',
+        oldText: '',
+        newText: 'new',
+        type: 'add',
+        stats: { added: 1, removed: 0, firstChangedLine: 1 },
+      },
     ]);
     expect(JSON.stringify(projected)).not.toContain('drop-me');
     expect(projected?.isError).toBe(true);
@@ -712,6 +773,7 @@ describe('projectMessage', () => {
         newText: 'new',
         type: 'update',
         truncated: true,
+        stats: { added: 1, removed: 1, firstChangedLine: 1 },
       },
     ]);
   });

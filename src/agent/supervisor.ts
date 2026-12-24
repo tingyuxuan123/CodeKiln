@@ -14,7 +14,6 @@ import {
   createLsToolDefinition,
   createReadToolDefinition,
   createSyntheticSourceInfo,
-  createWriteToolDefinition,
   DefaultResourceLoader,
   type InlineExtension,
   ModelRuntime,
@@ -335,6 +334,7 @@ import { createVirtualChooser, resolveClassifierModel } from './virtualClassifie
 import { registerVirtualModel } from './virtualModels';
 import { WorkspaceSwitchGate, workspaceBranchContextExtension } from './workspaceSwitch';
 import { withWritePreflight, withWriteScope } from './writeScope';
+import { createSnapshotWriteTool } from './writeTool';
 
 /** 子会话产物：实际 session、模型与精确工具集合。 */
 interface ChildSessionResult {
@@ -3108,11 +3108,11 @@ export class SessionSupervisor {
         cwd,
         remoteOps ? { operations: remoteOps.edit } : undefined
       ) as unknown as Def;
-      const stockWrite = createWriteToolDefinition(
-        cwd,
-        remoteOps ? { operations: remoteOps.write } : undefined
-      ) as unknown as Def;
       const patchIo = sshExecutor ? createRemoteApplyPatchIo(cwd, sshExecutor) : undefined;
+      const stockWrite = createSnapshotWriteTool(
+        cwd,
+        remoteOps && patchIo ? { operations: remoteOps.write, inspect: patchIo.inspect } : undefined
+      ) as unknown as Def;
       const mutations =
         sessionEditMode === 'apply_patch'
           ? [

@@ -73,6 +73,7 @@ import {
   isFileCitationPanel,
   isSubagentPanel,
   PLUGIN_AUTHORING_PANEL,
+  TURN_DIFF_PANEL,
 } from '@/stores/sidePanel/transientPanels';
 import {
   CHAT_MIN_WIDTH,
@@ -92,6 +93,7 @@ import { pluginViewLabel } from './pluginViewLabel';
 import { SubagentSessionView } from './SubagentSessionView';
 import { shouldSkipSidePanelWidthAnim, sidePanelWidthTransition } from './sidePanelWidthAnim';
 import { TerminalView } from './TerminalView';
+import { TurnDiffPanel } from './TurnDiffView';
 import { idsToClose, type TabCloseKind } from './tabCloseActions';
 import 'dockview-react/dist/styles/dockview.css';
 import './sidepanel-dock.css';
@@ -503,7 +505,9 @@ function SidePanelTab(
           : 'text-muted-foreground hover:bg-secondary/50 hover:text-foreground'
       )}
     >
-      {props.api.id === 'changes' || props.api.id.startsWith('git:') ? (
+      {props.api.id === 'changes' ||
+      props.api.id === TURN_DIFF_PANEL ||
+      props.api.id.startsWith('git:') ? (
         <GitCompare className="h-3 w-3 shrink-0" />
       ) : props.api.id === 'files' ? (
         <FolderOpen className="h-3 w-3 shrink-0" />
@@ -548,7 +552,9 @@ function SidePanelTab(
           ? t('Design')
           : props.api.id === 'mobile-devices'
             ? t('Mobile devices')
-            : title}
+            : props.api.id === TURN_DIFF_PANEL
+              ? t('Turn Diff')
+              : title}
       </span>
       {props.api.id === 'design' && (
         <DesignPopOutButton
@@ -864,6 +870,7 @@ const DOCK_COMPONENTS = {
   'git-view': GitWorkbench,
   files: FilesPanel,
   [FILE_CITATION_PANEL]: FileCitationView,
+  [TURN_DIFF_PANEL]: TurnDiffPanel,
   [PLUGIN_AUTHORING_PANEL]: PluginAuthoringPanel,
   'mobile-devices': MobileDevicesPanel,
   browser: BrowserPanel,
@@ -955,6 +962,7 @@ function ConversationDock({
       if (
         isSubagentPanel(panel.id) ||
         isFileCitationPanel(panel.id) ||
+        panel.id === TURN_DIFF_PANEL ||
         panel.id === PLUGIN_AUTHORING_PANEL
       )
         return;

@@ -9,12 +9,17 @@ export const SNAPSHOT_BYTE_BUDGET = 600_000;
  */
 export function takeSnapshotTail(
   messages: unknown[],
-  endIndex: number
+  endIndex: number,
+  forBudget?: (message: unknown) => unknown
 ): { messages: unknown[]; baseIndex: number } {
   let bytes = 0;
   let start = endIndex;
   while (start > 0 && endIndex - start < SNAPSHOT_TAIL_MESSAGES) {
-    const size = Buffer.byteLength(JSON.stringify(messages[start - 1]), 'utf8');
+    const message = messages[start - 1];
+    const size = Buffer.byteLength(
+      JSON.stringify(forBudget ? forBudget(message) : message),
+      'utf8'
+    );
     if (bytes + size > SNAPSHOT_BYTE_BUDGET && start < endIndex) break;
     bytes += size;
     start--;

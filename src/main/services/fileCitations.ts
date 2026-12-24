@@ -1,6 +1,6 @@
 import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { constants, type Stats } from 'node:fs';
-import { access, type FileHandle, open, realpath, stat } from 'node:fs/promises';
+import { access, type FileHandle, lstat, open, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { fileOpenViewer } from '@shared/fileOpening';
 import { classifyFileReference, externalCitationPath } from '@shared/markdownLinks';
@@ -140,22 +140,47 @@ function within(root: string, file: string): boolean {
   );
 }
 
-/** Re-derive the path from real Markdown links in the current persisted conversation branch. */
-async function resolveCitation(sessionDir: string, sessionFile: string, citationId: string) {
+/** 只读当前 pi 分支，不经会迁移或修复文件的 SessionManager.open。 */
+export async function readBoundedPiBranch(
+  sessionDir: string,
+  sessionFile: string,
+  privateJournal?: { maxBytes: number; parentFile?: string }
+) {
   if (!path.isAbsolute(sessionFile) || path.extname(sessionFile) !== '.jsonl') return null;
   const root = await realpath(sessionDir);
   if (!within(sessionDir, sessionFile) && !within(root, sessionFile)) return null;
   const file = await realpath(sessionFile);
   if (!within(root, file) || path.extname(file) !== '.jsonl') return null;
-  const bytes = await readBounded(file, MAX_HISTORY_BYTES);
+  let info: Stats | undefined;
+  if (privateJournal) {
+    // 返回全文的入口还须确认是该会话独有的普通日志，并在打开时复核文件身份。
+    if (path.basename(file).startsWith('enso-')) return null;
+    info = await lstat(sessionFile);
+    if (!info.isFile() || info.size > privateJournal.maxBytes || info.nlink !== 1) return null;
+    if (privateJournal.parentFile && file === (await realpath(privateJournal.parentFile)))
+      return null;
+  }
+  const bytes = await readBounded(file, privateJournal?.maxBytes ?? MAX_HISTORY_BYTES, info);
   if (!bytes) return null;
-  const lines = bytes
-    .toString('utf8')
-    .split('\n')
-    .filter((line) => line.trim());
-  const records: unknown[] = lines.map((line) => JSON.parse(line));
-  const branch = parsePiHistoryBranch(records.shift(), records);
-  if (!branch) return null;
+  const records: unknown[] = [];
+  const text = privateJournal
+    ? new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+    : bytes.toString('utf8');
+  for (const [line] of text.matchAll(/[^\n]+/g)) {
+    if (line.trim()) records.push(JSON.parse(line));
+  }
+  const header = records.shift();
+  if (!header || typeof header !== 'object' || !('cwd' in header) || typeof header.cwd !== 'string')
+    return null;
+  const branch = parsePiHistoryBranch(header, records);
+  return branch && { branch, cwd: header.cwd };
+}
+
+/** Re-derive the path from real Markdown links in the current persisted conversation branch. */
+async function resolveCitation(sessionDir: string, sessionFile: string, citationId: string) {
+  const history = await readBoundedPiBranch(sessionDir, sessionFile);
+  if (!history) return null;
+  const { branch } = history;
   for (const entry of branch.reverse()) {
     if (
       entry.type !== 'message' ||

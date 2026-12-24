@@ -18,10 +18,35 @@ export interface AppliedFileChange {
   type: 'add' | 'update' | 'delete';
 }
 
-/** 渲染投影中的文件操作；truncated 表示文本仅供预览，禁止作为完整 snapshot 聚合。 */
-export interface ProjectedFileChange extends AppliedFileChange {
+export interface TurnDiffRef {
+  toolCallId: string;
+  /** apply_patch 物理操作序号；edit / write 固定为 0。 */
+  index: number;
+}
+
+export interface TurnDiffRequest {
+  conversationId: string;
+  files: TurnDiffRef[][];
+}
+
+export type TurnDiffSnapshot = Pick<AppliedFileChange, 'oldText' | 'newText'>;
+export type TurnDiffResult = { ok: true; files: (TurnDiffSnapshot | null)[] } | { ok: false };
+
+export interface FileChangeStats {
+  added: number;
+  removed: number;
+  firstChangedLine: number;
+  /** Edit graph exceeded the work budget; display the differing span as one replacement. */
+  largeRewrite?: true;
+}
+
+/** 统计来自原文；truncated 表示文本仅供预览，禁止作为完整 snapshot 聚合。 */
+export interface ProjectedEditDiff extends TurnDiffSnapshot {
+  stats?: FileChangeStats;
   truncated?: true;
 }
+
+export interface ProjectedFileChange extends AppliedFileChange, ProjectedEditDiff {}
 
 /** apply_patch 的受控终态投影；路径清单不依赖普通正文的截断上限。 */
 export interface ProjectedApplyPatchOutcome {

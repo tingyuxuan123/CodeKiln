@@ -23,6 +23,21 @@ const layout = (panels: Record<string, unknown>, leaves: string[][]) =>
   }) as SerializedDockview;
 
 describe('transient observer panels', () => {
+  it('never persists turn snapshots, by id or component, and restores the remaining active tab', () => {
+    const source = layout(
+      {
+        'turn-diff': { params: { path: 'secret.ts' } },
+        legacy: { contentComponent: 'turn-diff', params: { oldText: 'private' } },
+        files: { contentComponent: 'files' },
+      },
+      [['turn-diff', 'files'], ['legacy']]
+    );
+    const stripped = stripTransientSidePanelLayouts({ chat: source }).chat;
+    expect(Object.keys(stripped?.panels ?? {})).toEqual(['files']);
+    expect(JSON.stringify(stripped)).not.toMatch(/turn-diff|secret.ts|private/);
+    expect(stripped?.grid.root).toMatchObject({ data: [{ data: { activeView: 'files' } }] });
+  });
+
   it('keeps the Git sidebar but not file paths or revisions of transient Git tabs', () => {
     const source = layout(
       {

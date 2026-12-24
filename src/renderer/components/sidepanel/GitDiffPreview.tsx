@@ -40,16 +40,21 @@ export function GitDiffPreview({
   const memo = useRef<ChangeItemMemo>(new Map());
   useEffect(() => {
     let alive = true;
+    const finish = (success: boolean) => {
+      if (!alive) return;
+      alive = false;
+      clearTimeout(timeout);
+      if (success) setReady(true);
+      else setFailed(true);
+    };
+    const timeout = setTimeout(() => finish(false), 15_000);
     void ensureHighlighter().then(
-      () => {
-        if (alive) setReady(true);
-      },
-      () => {
-        if (alive) setFailed(true);
-      }
+      () => finish(true),
+      () => finish(false)
     );
     return () => {
       alive = false;
+      clearTimeout(timeout);
     };
   }, []);
   const items = useMemo(

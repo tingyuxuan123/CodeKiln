@@ -369,7 +369,7 @@ function readWithHint(ref: string): string {
 function conflictChanged(id: string, ref: string): MemoryError {
   return new MemoryError(
     'Conflict',
-    `nothing was written; ${id} changed on disk (entry_changed): read it with read_with to get the current content_hash, then retry memory_write with id "${id}" and expected_hash set to that value`,
+    `nothing was written; ${id} changed on disk (entry_changed). Use read_with to review the latest entry, then pass its snapshot_revision as expected_hash when retrying memory_write with id "${id}".`,
     readWithHint(ref)
   );
 }

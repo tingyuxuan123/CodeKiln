@@ -60,6 +60,7 @@
     "@vscode/ripgrep": "1.17.0",
     "agent-device": "0.21.36",
     "better-sqlite3": "^13.0.3",
+    "diff": "9.0.0",
     "electron-updater": "^6.8.9",
     "ignore": "7.0.5",
     "katex": "^0.16.47",

@@ -53,6 +53,7 @@ import {
 import { DESIGNER_AGENT_NAME } from '@shared/types/assets';
 import { effectiveSubagentAllowedModes } from '@shared/types/builtinTools';
 import { type DesignHookEvent, designToolTimeoutMs } from '@shared/types/design';
+import type { TurnDiffResult } from '@shared/types/fileChanges';
 import {
   parseAgentDispatchRequest,
   parseParentModelSelectionRequest,
@@ -209,6 +210,7 @@ import { buildCorrectionRequest } from '../services/speech/text';
 import { getSshConnectionStore } from '../services/sshConnectionStore';
 import { SubagentProgressPush } from '../services/subagentProgressPush';
 import { titleModelCandidates } from '../services/titleSummary';
+import { parseTurnDiffRequest, readTurnDiff } from '../services/turnDiff';
 import { ingestSessionJsonl } from '../services/usage/ledgerStore';
 import { sendToAllWindows } from '../windows/createAppWindow';
 import { isMainWebContents } from '../windows/MainWindow';
@@ -3049,6 +3051,20 @@ export function registerAgentHandlers(): void {
   );
 
   ipcMain.handle(IPC_CHANNELS.AGENT_TYPES_REGISTRY_LIST, () => agentTypeRegistrySnapshot());
+
+  ipcMain.handle(
+    IPC_CHANNELS.AGENT_TURN_DIFF_READ,
+    async (event, raw: unknown): Promise<TurnDiffResult> => {
+      const request = parseTurnDiffRequest(raw);
+      if (!request || !isDeviceSender(event) || companionSessions.has(request.conversationId))
+        return { ok: false };
+      return readTurnDiff(request, {
+        sessionDir: path.join(app.getPath('userData'), 'agent', 'sessions'),
+        conversation: (id) => sourceAuthority?.conversation(id),
+        persistedConversation: (id) => agentSessionIndex.persistedConversation(id),
+      });
+    }
+  );
 
   // 已结束 child 的只读历史：渲染层只能给 conversationId，路径一律由 Main 从自己读的
   // 持久化会话里推导。接受渲染层传路径等于开放任意文件读取。

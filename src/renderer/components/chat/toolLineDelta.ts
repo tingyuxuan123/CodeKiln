@@ -25,6 +25,10 @@ export function lineDelta(oldText: string, newText: string): { added: number; re
 
 /** 工具行摘要尾部的 +N/-N：edit 的块、write 的内容、apply_patch 的文件变更 */
 export function toolLineDelta(item: ToolItem): { added: number; removed: number } | null {
+  if (item.editDiff?.stats) {
+    const { added, removed } = item.editDiff.stats;
+    return { added, removed };
+  }
   let added = 0;
   let removed = 0;
   let any = false;
@@ -35,7 +39,7 @@ export function toolLineDelta(item: ToolItem): { added: number; removed: number 
     any = true;
   }
   for (const change of item.fileChanges ?? []) {
-    const delta = lineDelta(change.oldText, change.newText);
+    const delta = change.stats ?? lineDelta(change.oldText, change.newText);
     added += delta.added;
     removed += delta.removed;
     any = true;

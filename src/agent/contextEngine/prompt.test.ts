@@ -11,6 +11,8 @@ describe('permanent memory guidance', () => {
 
   it('conditions writes on tool availability and states the three distinct contracts', () => {
     expect(prompt).toContain('When memory_write is available');
+    expect(prompt).not.toContain('project_id');
+    expect(prompt).toMatch(/create[^\n]*omit id[^\n]*expected_hash/i);
     expect(prompt).toMatch(/user_rule[^\n]*body[^\n]*quote/);
     expect(prompt).toMatch(/note[^\n]*project[^\n]*working_state_update/);
     expect(prompt).toMatch(
@@ -18,6 +20,6 @@ describe('permanent memory guidance', () => {
     );
     expect(prompt).toMatch(/proposal[^\n]*audience[^\n]*backends[^\n]*evidence[^\n]*sources/);
     expect(prompt).toMatch(/Never store[^\n]*credentials/);
-    expect(prompt).toMatch(/read_context[^\n]*content_hash[^\n]*expected_hash/);
+    expect(prompt).toMatch(/read_context[^\n]*snapshot_revision[^\n]*expected_hash/);
   });
 });

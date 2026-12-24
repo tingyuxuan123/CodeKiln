@@ -1,9 +1,9 @@
 import path from 'node:path';
 import { type SessionEntry, sessionEntryToContextMessages } from '@earendil-works/pi-coding-agent';
-import { takeSnapshotTail } from '@shared/snapshotTail';
 import type { ProjectedMessage } from '@shared/types/agent';
 import { legacyMemoryReviewEntries } from '../../agent/legacyMemoryReviewHistory';
 import { projectMessage } from '../../agent/projection';
+import { projectHistoryWindow } from '../../agent/resumeSnapshots';
 import { withUserEntryIds } from '../../agent/transcript';
 
 export function resolveParentHistoryFile(
@@ -26,13 +26,7 @@ function projectWindow(
 } {
   const end = Math.max(0, Math.min(endIndex, raw.length));
   if (end === 0) return { messages: [], baseIndex: 0 };
-  const window = takeSnapshotTail(raw, end);
-  return {
-    messages: window.messages
-      .map(projectMessage)
-      .filter((message): message is ProjectedMessage => message !== null),
-    baseIndex: window.baseIndex,
-  };
+  return projectHistoryWindow(raw, end);
 }
 
 /** Filter retired internal closeouts before windowing to preserve visible page indices. */

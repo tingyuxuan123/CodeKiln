@@ -238,7 +238,11 @@ import type {
   DesignWindowResult,
   DesignWindowState,
 } from '@shared/types/design';
-import type { SessionChangeSnapshots } from '@shared/types/fileChanges';
+import type {
+  SessionChangeSnapshots,
+  TurnDiffRequest,
+  TurnDiffResult,
+} from '@shared/types/fileChanges';
 import type {
   GitActionRequest,
   GitAttribution,
@@ -894,6 +898,8 @@ const electronAPI = {
       beforeIndex?: number
     ): Promise<ParentHistoryTailResult> =>
       ipcRenderer.invoke(IPC_CHANNELS.AGENT_PARENT_HISTORY_TAIL, { conversationId, beforeIndex }),
+    readTurnDiff: (request: TurnDiffRequest): Promise<TurnDiffResult> =>
+      ipcRenderer.invoke(IPC_CHANNELS.AGENT_TURN_DIFF_READ, request),
     /** 标题总结：只传 id + 输入（首条即时 / 每轮滚动，+会话模型作回退链末级），凭证由 Main 自读；结果经 title-generated 事件回流 */
     summarizeTitle: (
       conversationId: string,

@@ -16,7 +16,11 @@ import type {
   TodoItem,
   TurnPerf,
 } from '@shared/types/agent';
-import type { ProjectedApplyPatchOutcome, ProjectedFileChange } from '@shared/types/fileChanges';
+import type {
+  ProjectedApplyPatchOutcome,
+  ProjectedEditDiff,
+  ProjectedFileChange,
+} from '@shared/types/fileChanges';
 import { stripUserImageProcessingHints } from '@shared/userImageHints';
 import { readDesignCards } from '@/features/design/host/cards';
 import type { CardDescriptor } from '@/features/design/vetta/sdk/ui';
@@ -105,6 +109,9 @@ export type TimelineItem =
       edits: EditBlock[] | null;
       /** write 工具写入的文件内容,展开即可查看;非 write 为 null */
       writeContent: string | null;
+      /** Actual file snapshots are independent of the inline tool's intent/preview blocks. */
+      editDiff?: ProjectedEditDiff;
+      fileToolCallId?: string;
       /** apply_patch 实际落盘的多文件操作；失败结果也可能非空 */
       fileChanges?: ProjectedFileChange[] | null;
       /** todo 工具的清单快照；非 todo 为 null */
@@ -1009,7 +1016,7 @@ function buildMessageTimeline(
       todos: TodoItem[] | null;
       durationMs: number | null;
       agentMeta: { modelId?: string; outputTokens?: number; steps?: number } | null;
-      editDiff: { oldText: string; newText: string } | null;
+      editDiff: ProjectedEditDiff | null;
       fileChanges: ProjectedFileChange[] | null;
       applyPatchOutcome: ProjectedApplyPatchOutcome | null;
       codemodeCalls: ProjectedCodemodeCall[] | null;
@@ -1493,6 +1500,8 @@ function buildMessageTimeline(
               : (extractEdits(part.name, part.arguments) ??
                 extractHashlineDiff(part.name, result?.editDiff)),
             writeContent: extractWriteContent(part.name, part.arguments),
+            ...(result?.editDiff && !result.isError ? { editDiff: result.editDiff } : {}),
+            ...(result?.editDiff || result?.fileChanges?.length ? { fileToolCallId: part.id } : {}),
             fileChanges: result?.fileChanges ?? null,
             todos: result?.todos ?? null,
             durationMs: result?.durationMs ?? null,

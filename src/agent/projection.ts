@@ -3,6 +3,7 @@ import type { BudgetReport } from '@shared/contextEngine';
 import { pluginArtifactsFromToolDetails } from '@shared/extensionPlugins/artifacts';
 import { PLUGIN_MESSAGE_TYPE, parsePluginMessageSource } from '@shared/extensionPlugins/protocol';
 import { parsePluginToolName } from '@shared/extensionPlugins/toolName';
+import { fileChangeStats } from '@shared/fileChangeStats';
 import {
   GLOBAL_REDACTED,
   isMemoryChanges,
@@ -32,6 +33,7 @@ import {
   PROJECTED_FILE_CHANGE_LIMIT,
   PROJECTED_FILE_TEXT_LIMIT,
   type ProjectedApplyPatchOutcome,
+  type ProjectedEditDiff,
   type ProjectedFileChange,
 } from '@shared/types/fileChanges';
 import { stripUserImageProcessingHints } from '@shared/userImageHints';
@@ -323,12 +325,31 @@ function projectToolCallArguments(name: string, value: unknown): unknown {
   return capJson(structuredCloneSafe(value));
 }
 
-/** Hashline edit toolResult.details 的前后全文（白名单校验，脏数据丢弃） */
-function projectEditDiff(value: unknown): { oldText: string; newText: string } | null {
-  if (!isRecord(value) || typeof value.oldText !== 'string' || typeof value.diff !== 'string') {
-    return null;
+function projectSnapshot(oldText: string, newText: string): ProjectedEditDiff {
+  const stats = fileChangeStats(oldText, newText);
+  const truncated = oldText.length > PROJECTED_TEXT_LIMIT || newText.length > PROJECTED_TEXT_LIMIT;
+  return {
+    stats,
+    oldText: capText(oldText),
+    newText: capText(newText),
+    ...(truncated ? { truncated: true } : {}),
+  };
+}
+
+function projectEditDiff(value: unknown, name: 'edit' | 'write'): ProjectedEditDiff | null {
+  if (!isRecord(value)) return null;
+  const snapshot = value.turnDiff;
+  if (
+    isRecord(snapshot) &&
+    typeof snapshot.oldText === 'string' &&
+    typeof snapshot.newText === 'string'
+  ) {
+    return projectSnapshot(snapshot.oldText, snapshot.newText);
   }
-  return { oldText: capText(value.oldText), newText: capText(value.diff) };
+  // 旧 hashline 的 diff 是新全文；SDK 块编辑的同名字段仅为局部展示文本。
+  return name === 'edit' && typeof value.oldText === 'string' && typeof value.diff === 'string'
+    ? projectSnapshot(value.oldText, value.diff)
+    : null;
 }
 
 /** apply_patch details 的实际落盘操作；截断文本明确标记，禁止下游当完整快照。 */
@@ -353,15 +374,11 @@ function projectFileChanges(value: unknown): ProjectedFileChange[] | null {
     ) {
       return [];
     }
-    const truncated =
-      item.oldText.length > PROJECTED_TEXT_LIMIT || item.newText.length > PROJECTED_TEXT_LIMIT;
     return [
       {
         path: item.path,
-        oldText: capText(item.oldText),
-        newText: capText(item.newText),
         type: item.type,
-        ...(truncated ? { truncated: true as const } : {}),
+        ...projectSnapshot(item.oldText, item.newText),
       },
     ];
   });
@@ -574,8 +591,8 @@ export function projectMessage(value: unknown): ProjectedMessage | null {
     const cards = projectDesignCards(value.details.cards);
     if (cards) projected.designCards = cards;
   }
-  if (value.role === 'toolResult' && value.toolName === 'edit') {
-    const editDiff = projectEditDiff(value.details);
+  if (value.role === 'toolResult' && (value.toolName === 'edit' || value.toolName === 'write')) {
+    const editDiff = projectEditDiff(value.details, value.toolName);
     if (editDiff) projected.editDiff = editDiff;
   }
   if (value.role === 'toolResult' && value.toolName === 'apply_patch') {

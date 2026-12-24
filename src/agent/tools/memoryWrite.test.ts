@@ -1,3 +1,4 @@
+import { type JsonObject, validateToolArguments } from '@earendil-works/pi-ai';
 import type { JsonSchema } from '@shared/capabilities/types';
 import { parseAgentCommand, parseAgentWorkerEvent } from '@shared/types/agent';
 import { expect, it, vi } from 'vitest';
@@ -21,6 +22,59 @@ const receipt = {
   ref: `project:${'a'.repeat(64)}:n0001`,
   content_hash: '4'.repeat(64),
 };
+it('模型只能选择作用域，字段说明区分创建与修改', () => {
+  const tool = mod.createMemoryWriteTool(identity.sessionId, vi.fn());
+  const schema = tool.parameters as unknown as JsonSchema;
+  const fields = schema.properties!;
+  expect(fields).not.toHaveProperty('project_id');
+  expect(matchesJsonSchema(schema, { ...request, project_id: 'another' })).toBe(false);
+  for (const object of [schema, fields.entry]) {
+    for (const [name, field] of Object.entries(object.properties!)) {
+      expect(field.description, name).toMatch(/\S/);
+      if (field.type === 'string' && !object.required?.includes(name))
+        expect(field.minLength, name).toBeUndefined();
+    }
+  }
+  for (const field of [fields.id, fields.expected_hash]) {
+    expect(field.description).toMatch(/omit.*create/i);
+    expect(field.description).toMatch(/update.*invalidate/i);
+  }
+  expect(fields.id.description).toContain('n0001');
+  expect(fields.expected_hash.description).toMatch(/read_context.*snapshot_revision/);
+});
+it('在 pi 校验前清除可选空白占位，不改变实际正文或来源', async () => {
+  const write = vi.fn().mockResolvedValue(receipt);
+  const tool = mod.createMemoryWriteTool(identity.sessionId, write);
+  const entry = { ...request.entry, body: '  Body\n' };
+  const prepared = tool.prepareArguments!({
+    ...request,
+    project_id: ' \t',
+    id: ' ',
+    expected_hash: '\n',
+    reason: '　',
+    entry: { ...entry, sources: ['m00001'], audience: ' ', quote: ' ', quote_ref: '\t' },
+  });
+  expect(prepared).toEqual({ ...request, entry });
+  const args = validateToolArguments(tool, {
+    type: 'toolCall',
+    id: 'call',
+    name: tool.name,
+    arguments: prepared as JsonObject,
+  });
+  await tool.execute('call', args, undefined, undefined, undefined as never);
+  expect(write).toHaveBeenCalledWith({ ...request, entry }, undefined);
+});
+it('不把显式项目或创建时自填的标识静默改写为当前项目的新记忆', async () => {
+  const write = vi.fn().mockResolvedValue(receipt);
+  const tool = mod.createMemoryWriteTool(identity.sessionId, write);
+  for (const project_id of ['/workspace', '.', 'another', 'b'.repeat(64)]) {
+    expect(() => tool.prepareArguments!({ ...request, project_id })).toThrow(/omit project_id/i);
+  }
+  await expect(
+    tool.execute('call', { ...request, id: 'new' }, undefined, undefined, undefined as never)
+  ).rejects.toThrow(/create.*omit id/i);
+  expect(write).not.toHaveBeenCalled();
+});
 it('never echoes a secret field and never marks an invalid Main receipt as a successful write', async () => {
   const tool = mod.createMemoryWriteTool(identity.sessionId, async () => ({ provider: 'private' }));
   const raw = { ...request, entry: { ...request.entry, [`sk-${'a'.repeat(32)}`]: 'value' } };

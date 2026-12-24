@@ -4,6 +4,23 @@ import { buildChangeItems, type ChangeItemMemo } from './changesItems';
 const file = (path: string, oldText: string, newText: string) => ({ path, oldText, newText });
 
 describe('buildChangeItems', () => {
+  it('large rewrites use a single bounded replacement with true line numbers and original contents', () => {
+    const file = {
+      path: 'x.ts',
+      oldText: 'head\nold\nshared\nold\ntail\n',
+      newText: 'head\nnew\nshared\nnew\ntail\n',
+      rewrite: { firstChangedLine: 2, removed: 3, added: 3 },
+    };
+    const [item] = buildChangeItems([file], new Set(), new Map());
+    expect(item.fileDiff.hunks[0]).toMatchObject({
+      additionStart: 2,
+      deletionStart: 2,
+      additionLines: 3,
+      deletionLines: 3,
+    });
+    expect(item.fileDiff.additionLines).toEqual(['head\n', 'new\n', 'shared\n', 'new\n', 'tail\n']);
+  });
+
   it('Git 预览忽略 CRLF 与 LF 差别，只统计实际修改的行', () => {
     const items = buildChangeItems(
       [file('a.txt', 'first\nold\nlast\n', 'first\r\nnew\r\nlast\r\n')],

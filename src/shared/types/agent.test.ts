@@ -3060,6 +3060,47 @@ describe('apply_patch fileChanges 事件收窄', () => {
     ).not.toBeNull();
   });
 
+  it('校验 editDiff 和 fileChanges 的白名单、截断标记及行统计', () => {
+    const stats = { added: 1, removed: 2, firstChangedLine: 401 };
+    const diff = { oldText: 'x\n…', newText: 'y\n…', truncated: true, stats };
+    const parseEdit = (editDiff: unknown) =>
+      parseAgentWorkerEvent({
+        ...event,
+        message: {
+          role: 'toolResult',
+          toolName: 'edit',
+          content: [],
+          editDiff,
+        },
+      });
+    const parseChange = (change: unknown) =>
+      parseAgentWorkerEvent({
+        ...event,
+        message: {
+          ...event.message,
+          fileChanges: [{ ...event.message.fileChanges[0], stats: change }],
+        },
+      });
+    expect(parseEdit(diff)).not.toBeNull();
+    expect(parseEdit({ ...diff, stats: { ...stats, largeRewrite: true } })).not.toBeNull();
+    expect(parseChange(stats)).not.toBeNull();
+    for (const bad of [
+      { ...stats, added: -1 },
+      { ...stats, removed: 0.1 },
+      { ...stats, firstChangedLine: 0 },
+      { ...stats, extra: 1 },
+      { ...stats, largeRewrite: 'yes' },
+      {},
+      null,
+    ]) {
+      expect(parseEdit({ ...diff, stats: bad })).toBeNull();
+      expect(parseChange(bad)).toBeNull();
+    }
+    expect(parseEdit({ ...diff, extra: 'secret' })).toBeNull();
+    expect(parseEdit({ ...diff, oldText: 'x'.repeat(32771) })).toBeNull();
+    expect(parseEdit({ ...diff, oldText: 'x', newText: 'y' })).toBeNull();
+  });
+
   it('snapshot 同样收窄嵌套消息的 fileChanges', () => {
     expect(
       parseSessionSnapshot({

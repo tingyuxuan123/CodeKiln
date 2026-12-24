@@ -143,6 +143,17 @@ it('Main binds the live generation, authoritative project and quote to a registe
       content_hash: note.content_hash,
       entry: { sources: [ref] },
     });
+    const current = await host.handle({
+      type: 'context-remote-query',
+      identity,
+      requestId,
+      tool: 'read_context',
+      args: { scope: 'memory', target: { kind: 'object', ref: note.ref } },
+    });
+    expect(current.result).toMatchObject({
+      ok: true,
+      value: { snapshot_revision: note.content_hash },
+    });
     let live = true;
     const expires = new api.MemoryHost(root, registry, () => live);
     const pending = expires.handle({

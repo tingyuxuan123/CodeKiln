@@ -32,6 +32,145 @@ const reply = (key: string, turnEnd = true): TimelineItem =>
   }) as TimelineItem;
 
 describe('turnFileChanges', () => {
+  it('归并实际落盘快照而不是 edits 块或中间版本；覆盖写入、部分成功、删除都保留真实行号', () => {
+    const items = [
+      user('0'),
+      tool('1-0', {
+        name: 'write',
+        summary: './src/a.ts',
+        writeContent: 'temp\n',
+        editDiff: { oldText: 'keep\nold\n', newText: 'temp\n' },
+      }),
+      tool('2-0', {
+        summary: 'src/./tmp/../a.ts',
+        edits: [{ oldText: 'temp', newText: 'middle' }],
+        editDiff: { oldText: 'temp\n', newText: 'middle\n' },
+      }),
+      tool('3-0', {
+        name: 'apply_patch',
+        state: 'error',
+        fileChanges: [
+          { path: '/repo/src/a.ts', type: 'update', oldText: 'middle\n', newText: 'keep\nfinal\n' },
+          { path: 'gone.ts', type: 'delete', oldText: 'gone\n', newText: '' },
+        ],
+      }),
+      reply('4-0'),
+    ];
+    expect(turnFileChanges(items, '/repo').get(4)).toMatchObject({
+      added: 1,
+      removed: 2,
+      files: [
+        {
+          path: 'src/a.ts',
+          added: 1,
+          removed: 1,
+          firstChangedLine: 2,
+          snapshot: { oldText: 'keep\nold\n', newText: 'keep\nfinal\n' },
+        },
+        {
+          path: 'gone.ts',
+          added: 0,
+          removed: 1,
+          firstChangedLine: 1,
+          snapshot: { oldText: 'gone\n', newText: '' },
+        },
+      ],
+    });
+  });
+
+  it('经过 timeline 保留 hashline、write 和 patch 的工具标识、真实行数，不把相同截断预览当作净快照', () => {
+    const preview = {
+      oldText: 'same\n…',
+      newText: 'same\n…',
+      truncated: true as const,
+      stats: { added: 2, removed: 1, firstChangedLine: 26001 },
+    };
+    const messages: ProjectedMessage[] = [
+      { role: 'user', content: [] },
+      {
+        role: 'assistant',
+        content: [
+          { type: 'toolCall', name: 'edit', id: 'a', arguments: { input: '[a.ts#ABCD]\nPUT' } },
+          { type: 'toolCall', name: 'write', id: 'b', arguments: { path: 'b.ts', content: '' } },
+          { type: 'toolCall', name: 'apply_patch', id: 'c', arguments: {} },
+        ],
+      },
+      {
+        role: 'toolResult',
+        toolCallId: 'a',
+        toolName: 'edit',
+        content: [{ type: 'text', text: 'ok' }],
+        editDiff: preview,
+      },
+      {
+        role: 'toolResult',
+        toolCallId: 'b',
+        toolName: 'write',
+        content: [{ type: 'text', text: 'ok' }],
+        editDiff: { oldText: 'old', newText: '' },
+      },
+      {
+        role: 'toolResult',
+        toolCallId: 'c',
+        toolName: 'apply_patch',
+        content: [],
+        fileChanges: [
+          { path: 'other', type: 'add', oldText: '', newText: 'x' },
+          { path: 'c.ts', type: 'update', ...preview },
+        ],
+      },
+      { role: 'assistant', stopReason: 'stop', content: [{ type: 'text', text: 'done' }] },
+    ];
+    const result = turnFileChanges(buildTimeline(messages, false)).get(5);
+    expect(result).toMatchObject({ added: 5, removed: 3 });
+    expect(result?.files[0]).toMatchObject({
+      path: 'a.ts',
+      ...preview.stats,
+      refs: [{ toolCallId: 'a', index: 0 }],
+    });
+    expect(result?.files[1]).toMatchObject({
+      path: 'c.ts',
+      ...preview.stats,
+      refs: [{ toolCallId: 'c', index: 1 }],
+    });
+    expect(result?.files[0]).not.toHaveProperty('snapshot');
+    expect(result?.files[2]).toMatchObject({ path: 'b.ts', removed: 1 });
+  });
+
+  it('本轮改回原文时不累计临时增删', () => {
+    const items = [
+      user('0'),
+      ...['a', 'b'].map((oldText, index) =>
+        tool(`${index + 1}-0`, {
+          name: 'apply_patch',
+          fileChanges: [{ path: 'x.ts', oldText, newText: index ? 'a' : 'b', type: 'update' }],
+        })
+      ),
+      reply('3-0'),
+    ];
+    expect(turnFileChanges(items).get(3)).toMatchObject({
+      added: 0,
+      removed: 0,
+      files: [{ snapshot: { oldText: 'a', newText: 'a' } }],
+    });
+  });
+
+  it('分页截到半轮时，即使只见一次小文件操作也要按工具标识补全净改动', () => {
+    const file = turnFileChanges(
+      [
+        tool('21-0', {
+          fileToolCallId: 'last',
+          editDiff: { oldText: 'intermediate', newText: 'final' },
+        }),
+        reply('23-0'),
+      ],
+      '/repo',
+      21
+    ).get(23)?.files[0];
+    expect(file).toMatchObject({ refs: [{ toolCallId: 'last', index: 0 }], partialTurn: true });
+    expect(file?.snapshot).toBeUndefined();
+  });
+
   it('多步执行期间不闪现卡片，整轮结束后才在最终回复汇总所有改动', () => {
     const messages: ProjectedMessage[] = [
       { role: 'user', content: [{ type: 'text', text: '修改并校验' }] },
@@ -113,7 +252,7 @@ describe('turnFileChanges', () => {
       }),
       reply('2-0'),
     ];
-    expect(turnFileChanges(items, '/repo').get(2)?.files).toEqual([
+    expect(turnFileChanges(items, '/repo').get(2)?.files).toMatchObject([
       { path: 'src/x.ts', added: 1, removed: 1 },
       { path: 'src/y.ts', added: 2, removed: 0 },
     ]);

@@ -1,6 +1,9 @@
-import { createElement } from 'react';
+// @vitest-environment happy-dom
+import { act, createElement } from 'react';
+import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
+import { openSidePanelFile, openSidePanelTurnDiff } from '@/lib/sidePanelDock';
 import { TurnFilesCard, TurnFilesContext, TurnFilesFooter } from './TurnFilesCard';
 import type { TurnFileSummary } from './turnFileChanges';
 
@@ -10,7 +13,10 @@ vi.mock('@/i18n', () => ({
       key.replace(/\{\{(\w+)\}\}/g, (_, name: string) => String(values?.[name] ?? '')),
   }),
 }));
-vi.mock('@/lib/sidePanelDock', () => ({ openSidePanelFile: vi.fn() }));
+vi.mock('@/lib/sidePanelDock', () => ({
+  openSidePanelFile: vi.fn(),
+  openSidePanelTurnDiff: vi.fn(),
+}));
 
 const summary = (count: number): TurnFileSummary => {
   const files = Array.from({ length: count }, (_, i) => ({
@@ -26,6 +32,58 @@ const summary = (count: number): TurnFileSummary => {
 };
 
 describe('TurnFilesCard', () => {
+  it('行查看单文件，卡头查看全部，源码按钮独立定位首改行而不打开 Diff', async () => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    const data = summary(4);
+    const host = document.createElement('div');
+    const root = createRoot(host);
+    const file = data.files[1];
+    file.firstChangedLine = 26001;
+    try {
+      await act(async () => root.render(<TurnFilesCard conversationId="c" summary={data} />));
+      host.querySelectorAll<HTMLButtonElement>('[data-turn-file]')[1].click();
+      expect(openSidePanelTurnDiff).toHaveBeenCalledWith('c', data.files, file.path);
+      expect(openSidePanelFile).not.toHaveBeenCalled();
+      host.querySelector<HTMLButtonElement>('[data-turn-files-all]')?.click();
+      expect(openSidePanelTurnDiff).toHaveBeenLastCalledWith('c', data.files);
+      host.querySelectorAll<HTMLButtonElement>('[data-turn-source]')[1]?.click();
+      expect(openSidePanelFile).toHaveBeenCalledExactlyOnceWith('c', file.path, 26001);
+      expect(openSidePanelTurnDiff).toHaveBeenCalledTimes(2);
+    } finally {
+      await act(async () => root.unmount());
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('同一大文件多次编辑，只按工具引用查询，卡片显示净统计和最终首改行', async () => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    const refs = [
+      { toolCallId: 'a', index: 0 },
+      { toolCallId: 'b', index: 1 },
+    ];
+    const files = [{ path: 'i18n.ts', added: 3, removed: 2, refs }];
+    const prefix = 'long line\n'.repeat(26000);
+    const readTurnDiff = vi.fn().mockResolvedValue({
+      ok: true,
+      files: [{ oldText: `${prefix}old`, newText: `${prefix}new` }],
+    });
+    vi.stubGlobal('electronAPI', { agent: { readTurnDiff } });
+    const host = document.createElement('div');
+    const root = createRoot(host);
+    try {
+      await act(async () =>
+        root.render(<TurnFilesCard conversationId="c" summary={{ files, added: 3, removed: 2 }} />)
+      );
+      expect(readTurnDiff).toHaveBeenCalledExactlyOnceWith({ conversationId: 'c', files: [refs] });
+      expect(host.querySelector('[data-turn-file]')?.textContent).toContain('+1-1');
+      host.querySelector<HTMLButtonElement>('[data-turn-source]')?.click();
+      expect(openSidePanelFile).toHaveBeenLastCalledWith('c', 'i18n.ts', 26001);
+    } finally {
+      await act(async () => root.unmount());
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('标题给出文件数与总增删；默认只列前 3 个，其余收进「还有 N 个文件」', () => {
     const html = renderToStaticMarkup(
       createElement(TurnFilesCard, { conversationId: 'c', summary: summary(7) })

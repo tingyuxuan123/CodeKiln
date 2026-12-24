@@ -531,6 +531,9 @@ export const IPC_PRODUCT_COVERAGE = {
   AGENT_PARENT_HISTORY_TAIL: excluded(
     'Read-only parent jsonl tail/page for cold-open UI; no spawn, no execution rights.'
   ),
+  AGENT_TURN_DIFF_READ: excluded(
+    'Read-only turn diff for the desktop timeline; no workspace access or execution rights.'
+  ),
   AGENT_SUMMARIZE_TITLE: excluded(
     'Fire-and-forget conversation title summarization; single LLM completion, no execution rights.'
   ),

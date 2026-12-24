@@ -94,9 +94,9 @@ function parseStringArray(value: unknown, field: string): string[] {
   });
 }
 
-function parseId(value: unknown, field: string): string {
-  if (typeof value !== 'string') invalid(`${field} must be a memory ID`);
-  if (!isMemoryId(value)) invalid(`${field} must be a memory ID`);
+function parseId(value: unknown): string {
+  if (typeof value !== 'string' || !isMemoryId(value))
+    invalid('id must be a short memory ID (e.g. n0001 or q0001), not a full ref');
   return value;
 }
 
@@ -114,7 +114,7 @@ function parseProjectId(value: unknown): string {
     /[\s/\\]/.test(value) ||
     hasControlChars(value)
   ) {
-    invalid('project_id must be a non-empty safe identifier');
+    invalid('Invalid project_id. Omit project_id to use the current project.');
   }
   return value;
 }
@@ -271,8 +271,6 @@ function validateContract(request: MemoryWriteRequest): void {
   const entry = request.entry;
   const { op, scope, id, expected_hash, reason } = request;
   if (op === 'create') {
-    if (id !== undefined) invalid('create does not accept id');
-    if (expected_hash !== undefined) invalid('create does not accept expected_hash');
     if (!entry) invalid('entry is required for create');
     denyArchivedOrLesson(entry.kind);
   } else if (op === 'update') {
@@ -326,14 +324,16 @@ export function parseMemoryWriteRequest(raw: unknown): MemoryWriteRequest {
     invalid('op is required and must be create, update or invalidate');
   }
   const op = raw.op as MemoryWriteRequest['op'];
+  if (op === 'create' && (has(raw, 'id') || has(raw, 'expected_hash'))) {
+    invalid('For create, omit id and expected_hash. They are only for update or invalidate.');
+  }
 
   const request: MemoryWriteRequest = { scope, op };
   if (has(raw, 'project_id')) {
-    const projectId = parseProjectId(raw.project_id);
-    if (scope === 'global') invalid('project_id must be omitted for global scope');
-    request.project_id = projectId;
+    if (scope === 'global') invalid('Omit project_id for global scope.');
+    request.project_id = parseProjectId(raw.project_id);
   }
-  if (has(raw, 'id')) request.id = parseId(raw.id, 'id');
+  if (has(raw, 'id')) request.id = parseId(raw.id);
   if (has(raw, 'expected_hash')) {
     if (typeof raw.expected_hash !== 'string' || raw.expected_hash.trim().length === 0) {
       invalid('expected_hash must be a non-empty string');
