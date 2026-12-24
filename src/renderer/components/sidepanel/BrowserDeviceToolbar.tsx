@@ -324,7 +324,7 @@ export function BrowserDeviceToolbar({
           <X className="size-3.5" />
         </Button>
       </div>
-      {(disabled || devtoolsOpen || error) && (
+      {(devtoolsOpen || error) && (
         <p
           role={error ? 'alert' : undefined}
           className={cn(
@@ -332,12 +332,7 @@ export function BrowserDeviceToolbar({
             error ? 'text-destructive' : 'text-warning'
           )}
         >
-          {error ??
-            t(
-              disabled
-                ? 'Take control before changing the device preview.'
-                : 'Close DevTools to change the device preview.'
-            )}
+          {error ?? t('Close DevTools to change the device preview.')}
         </p>
       )}
     </div>

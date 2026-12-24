@@ -1092,6 +1092,75 @@ export function ReplyHeader({ model, at }: { model?: string; at?: number }) {
   );
 }
 
+const USER_IMAGE_FRAME_CLASS =
+  'block overflow-hidden rounded-xl border border-border/75 bg-muted/35 transition-colors hover:border-muted-foreground/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
+
+/**
+ * 用户消息附图：独立放在文字气泡上方（图文分层）；
+ * - 单张图：中等尺寸按比例展示（不霸屏），不叠编号保持干净；
+ * - 多张图（≥ 2）：紧凑横向方形缩略图网格，避免纵向堆叠撑高消息流，
+ *   左上角叠轻量序号角标，方便与正文里的「图 1 / 图 2」对照。
+ */
+function UserMessageImages({
+  images,
+  fromMain,
+}: {
+  images: { data: string; mimeType: string }[];
+  fromMain: boolean;
+}) {
+  const { t } = useI18n();
+  if (images.length === 0) return null;
+  if (images.length === 1) {
+    const image = images[0];
+    return (
+      <div
+        data-user-images=""
+        data-user-images-layout="single"
+        className={cn('flex max-w-[min(86%,20rem)]', fromMain ? 'justify-start' : 'justify-end')}
+      >
+        <ZoomableImage
+          src={`data:${image.mimeType};base64,${image.data}`}
+          alt={t('Image preview')}
+          frameClassName={cn(USER_IMAGE_FRAME_CLASS, 'max-w-full')}
+          className="block h-auto max-h-40 w-auto max-w-full object-contain"
+        />
+      </div>
+    );
+  }
+  return (
+    <div
+      data-user-images=""
+      data-user-images-layout="grid"
+      className={cn(
+        'flex max-w-[86%] flex-wrap gap-1.5',
+        fromMain ? 'justify-start' : 'justify-end'
+      )}
+    >
+      {images.map((image, index) => (
+        <div
+          // biome-ignore lint/suspicious/noArrayIndexKey: 图片无稳定 id，消息整体快照替换
+          key={index}
+          className="relative shrink-0"
+        >
+          <ZoomableImage
+            src={`data:${image.mimeType};base64,${image.data}`}
+            alt={t('Image {{index}}', { index: index + 1 })}
+            frameClassName={cn(USER_IMAGE_FRAME_CLASS, 'size-24')}
+            className="block h-full w-full object-cover"
+          />
+          <span
+            aria-hidden="true"
+            data-user-image-index={index + 1}
+            className="pointer-events-none absolute top-1 left-1 inline-flex h-[calc(18rem/14)] min-w-[calc(18rem/14)] items-center justify-center rounded-md bg-black/60 px-1 text-[calc(10rem/14)] font-medium leading-none text-white/95 tabular-nums ring-1 ring-white/15 backdrop-blur-sm select-none"
+          >
+            {index + 1}
+          </span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export const TimelineRow = memo(function TimelineRow({
   item,
   onToggleGroup,
@@ -1109,14 +1178,7 @@ export const TimelineRow = memo(function TimelineRow({
           data-enso="message-user"
           className={cn('group/user flex flex-col gap-1.5', fromMain ? 'items-start' : 'items-end')}
         >
-          {item.images.map((image, index) => (
-            <ZoomableImage
-              // biome-ignore lint/suspicious/noArrayIndexKey: 图片无稳定 id，消息整体快照替换
-              key={index}
-              src={`data:${image.mimeType};base64,${image.data}`}
-              className="max-h-48 max-w-full rounded-lg border object-contain"
-            />
-          ))}
+          <UserMessageImages images={item.images} fromMain={fromMain} />
           {item.text && (
             <UserText text={item.text} searchQuery={searchQuery} activeNth={activeNth} />
           )}

@@ -179,7 +179,7 @@ describe('inline device toolbar', () => {
   it('locks editing while the agent holds the tab', async () => {
     await render(initial, true);
     expect(input('Viewport width').disabled).toBe(true);
-    expect(container.textContent).toContain('Take control before changing the device preview.');
+    expect(container.querySelector('p')).toBeNull();
   });
   it('locks metrics while DevTools holds CDP but still allows leaving the preview', async () => {
     await render(initial, false, true);

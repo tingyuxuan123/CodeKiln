@@ -917,6 +917,7 @@ export const zhTranslations: Record<string, string> = {
   'Choose an application before saving this rule.': '保存此规则前请选择应用。',
   'This extension already has an opening rule.': '此扩展名已有打开规则。',
   'Image preview': '图片预览',
+  'Image {{index}}': '图片 {{index}}',
   'This file format cannot be previewed inside CodeKiln.': '此文件格式无法在CodeKiln内预览。',
   'The image is too large to preview.': '图片过大，无法预览。',
   Updates: '更新',
@@ -1335,7 +1336,6 @@ export const zhTranslations: Record<string, string> = {
   'Close device preview': '关闭设备预览',
   'In control {{time}}': '已接管 {{time}}',
   'Let me take over': '我来接管',
-  'Take control before changing the device preview.': '请先接管，再更改设备预览。',
   'Close DevTools to change the device preview.': '请关闭开发者工具，再更改设备预览。',
   'Use dimensions from 50 to 8192, DPR from 0.5 to 4, and at most 20 million viewport pixels.':
     '宽高须为 50–8192，DPR 须为 0.5–4，视口像素总数不超过 2000 万。',
