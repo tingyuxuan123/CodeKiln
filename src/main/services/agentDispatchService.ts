@@ -360,6 +360,9 @@ export class AgentDispatchService {
       seq: 0,
       requestId: reserved.reservation.requestId,
       metadata: reserved.reservation.metadata,
+      ...(overrides?.model && allowsCoworkerModelChange(reserved.reservation.metadata)
+        ? { modelOverride: expectedModel }
+        : {}),
     });
     try {
       const cwd = await this.resolveSpawnCwd(source);
@@ -828,7 +831,7 @@ export class AgentDispatchService {
       const metadata = parseChildConversationMetadata(child.child);
       if (metadata) {
         // typed child：registry 重新解析，类型已删/禁用 → 不恢复不降级（只读回放兑底）；
-        // 先解析角色的正常配置，再只覆盖该会话手动选过的模型，不改角色资源或权限。
+        // 先解析角色的正常配置，再覆盖该会话显式选择的模型，不改角色资源或权限。
         const model = this.options.host.resolveModel(
           source.selectedModel.providerId,
           source.selectedModel.modelId,
@@ -842,9 +845,21 @@ export class AgentDispatchService {
           parent.sessionId
         );
         if (!resolved.ok || !resolved.config) continue;
-        const override = allowsCoworkerModelChange(metadata)
-          ? parseModelRef(child.coworkerModelOverride)
-          : null;
+        let override: ModelRef | null = null;
+        if (allowsCoworkerModelChange(metadata)) {
+          override = parseModelRef(child.coworkerModelOverride);
+          // 旧版 agent-tool 派发只记了实际模型。不能把 follow / fixed 的上次运行值固化。
+          if (
+            !override &&
+            resolved.allowsModelOverride &&
+            metadata.dispatchOrigin === 'agent-tool'
+          ) {
+            override = parseModelRef({
+              providerId: child.lastProviderId,
+              modelId: child.lastModelId,
+            });
+          }
+        }
         const chosen = override
           ? this.options.host.resolveModel(override.providerId, override.modelId, credentialKeys)
           : null;

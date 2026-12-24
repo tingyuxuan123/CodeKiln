@@ -383,6 +383,37 @@ const sender = {
 const event = { sender };
 
 describe('agent IPC Main identity boundary', () => {
+  it('转发 worker 的 child-reserved 时不采信仅 Main 可指定的 modelOverride', () => {
+    const emit = mocks.setAgentEventListener.mock.calls.at(-1)![0];
+    const parent = { sessionId: 'parent', generation: crypto.randomUUID() };
+    const instanceId = crypto.randomUUID();
+    const identity = {
+      sessionId: `parent::cw-${instanceId}`,
+      generation: crypto.randomUUID(),
+      parent,
+      instanceId,
+      instanceName: 'reviewer',
+      typeKey: 'builtin:reviewer',
+    };
+    const reservation = {
+      type: 'child-reserved',
+      identity,
+      seq: 0,
+      requestId: crypto.randomUUID(),
+      metadata: {
+        parentId: parent.sessionId,
+        childGeneration: identity.generation,
+        agentTypeKey: identity.typeKey,
+        agentInstanceId: instanceId,
+        agentInstanceName: identity.instanceName,
+        dispatchOrigin: 'agent-tool',
+        mode: 'coworker',
+      },
+    };
+    emit({ ...reservation, modelOverride: { providerId: 'other', modelId: 'other' } });
+    expect(mocks.broadcast).toHaveBeenLastCalledWith(IPC_CHANNELS.AGENT_EVENT, reservation);
+  });
+
   it('plugin bridge excludes SSH identities from inject, directory and status', async () => {
     const authority = getSourceAuthorityRegistry()!;
     const local = { sessionId: 'local', generation: '11111111-1111-4111-8111-111111111111' };

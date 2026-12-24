@@ -2954,6 +2954,12 @@ export function registerAgentHandlers(): void {
         .finally(() => pendingAgentControl.delete(requestId));
       return;
     }
+    if (workerEvent.type === 'child-reserved') {
+      // 只有 Main 的预约能附带 modelOverride；不透传 worker 的额外字段。
+      const { type, identity, seq, requestId, metadata } = workerEvent;
+      broadcastAgentEvent({ type, identity, seq, requestId, metadata });
+      return;
+    }
     if (workerEvent.type === 'child-ready' && agentService) {
       const metadata = agentSessionIndex.childMetadata(workerEvent.identity);
       const context = agentControlContext(workerEvent.identity.parent);

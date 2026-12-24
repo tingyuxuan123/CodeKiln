@@ -2336,6 +2336,54 @@ describe('typed Agent child projection', () => {
       ).toBe('task');
     });
 
+    it('预约选模随会话持久化，跨换代与 ready 保留，手动换模后由新选择覆盖', () => {
+      const reserved = reserve(1);
+      if (reserved.type !== 'child-reserved') throw new Error('expected reservation');
+      const child = reserved.identity;
+      const picked = { providerId: 'picked-provider', modelId: 'picked-model' };
+      const manual = { providerId: 'manual-provider', modelId: 'manual-model' };
+      const store = sessionsModule.useSessionsStore;
+      const saved = () => cachedPartializeSessions(store.getState()).conversations[child.sessionId];
+      onAgentEvent?.({
+        ...reserved,
+        metadata: { ...reserved.metadata, dispatchOrigin: 'agent-tool', mode: 'coworker' },
+        modelOverride: picked,
+      });
+      expect(store.getState().conversations[child.sessionId].coworkerModelOverride).toEqual(picked);
+      expect(saved().coworkerModelOverride).toEqual(picked);
+
+      const resumed = childIdentity(1, '33333333-3333-4333-8333-333333333333');
+      for (const [i, identity] of [child, resumed].entries()) {
+        onAgentEvent?.({
+          type: 'coworker-update',
+          identity: child.parent,
+          seq: 2 + i,
+          coworker: {
+            id: child.sessionId,
+            child: { ...reserved.metadata, childGeneration: identity.generation },
+            name: child.instanceName,
+            agentType: child.typeKey,
+            status: 'idle',
+            createdAt: 1,
+          },
+        });
+        onAgentEvent?.({
+          type: 'child-ready',
+          identity,
+          seq: 2,
+          sessionFile: '/tmp/child.jsonl',
+          model: { providerId: 'fallback-provider', modelId: 'fallback-model' },
+        });
+        expect(saved()).toMatchObject({
+          child: { childGeneration: identity.generation },
+          lastModelId: 'fallback-model',
+          coworkerModelOverride: picked,
+        });
+      }
+      onAgentEvent?.({ type: 'model-changed', identity: resumed, seq: 3, model: manual });
+      expect(saved().coworkerModelOverride).toEqual(manual);
+    });
+
     it('worker 回流的 metadata 来源恒为 typed-mention、不带 mode：落盘仍是 Main 预约的 agent-tool coworker，重启换代后也是', () => {
       const reserved = reserve(1);
       if (reserved.type !== 'child-reserved') throw new Error('expected reservation');

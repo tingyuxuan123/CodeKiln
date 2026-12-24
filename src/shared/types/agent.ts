@@ -1963,7 +1963,8 @@ export type ChildLifecycleEvent =
   | { type: 'child-ended'; identity: ChildSessionIdentity; seq: number; reason: string };
 
 export type RendererChildLifecycleEvent =
-  | Exclude<ChildLifecycleEvent, { type: 'child-ready' }>
+  | Exclude<ChildLifecycleEvent, { type: 'child-ready' | 'child-reserved' }>
+  | (Extract<ChildLifecycleEvent, { type: 'child-reserved' }> & { modelOverride?: ModelRef })
   | (Omit<Extract<ChildLifecycleEvent, { type: 'child-ready' }>, 'proof'> & { model?: ModelRef });
 
 /** Renderer 收到统一普通+child事件流；exact profile proof 只在 worker→Main 边界。 */

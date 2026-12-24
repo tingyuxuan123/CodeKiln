@@ -294,7 +294,7 @@ export interface Conversation extends SessionProjection {
   /** 上次使用的模型，resume 时沿用 */
   lastProviderId?: string;
   lastModelId?: string;
-  /** 仅协作者会话的手动、已确认选择；下次级联恢复时覆写角色默认模型。 */
+  /** 协作者派发时显式选择的模型，后续由已确认的手动换模覆盖。 */
   coworkerModelOverride?: ModelRef;
   modelSwitchPending?: boolean;
   /** 是否开启推理（per 会话记忆） */
@@ -1434,6 +1434,7 @@ export const useSessionsStore = create<SessionsState>()(
               coworkerName: event.metadata.agentInstanceName,
               agentType: event.metadata.agentTypeKey,
               child: event.metadata,
+              ...(event.modelOverride ? { coworkerModelOverride: event.modelOverride } : {}),
               title: event.metadata.agentInstanceName,
               started: false,
               spawning: true,

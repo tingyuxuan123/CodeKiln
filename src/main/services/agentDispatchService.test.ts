@@ -5,6 +5,7 @@ import type { CapabilityReceipt } from '@shared/capabilities/types';
 import type {
   AgentSessionCustomEntry,
   DispatchMainEvent,
+  RendererAgentEvent,
   ResolvedAgentTypeSpawnConfig,
 } from '@shared/types/agent';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -69,6 +70,8 @@ interface SetupOptions {
   persistedState?: (conversationId: string) => Record<string, unknown>;
   /** 覆盖 resolveAgentType（模拟类型已删） */
   resolveAgentTypeError?: string;
+  allowsModelOverride?: boolean;
+  unavailableProvider?: string;
   readCredentials?: () => Promise<ReadonlySet<string>>;
   /** 跳过写入 draft selection，模拟新对话尚未选过模型 */
   persistSelection?: boolean;
@@ -161,11 +164,13 @@ async function setup(
     lockedProfileId: 'enso-locked-v1',
   };
   const mainEvents: DispatchMainEvent[] = [];
+  const rendererEvents: RendererAgentEvent[] = [];
   const customEntries: AgentSessionCustomEntry[] = [];
   const spawnParentCalls: Array<{ sessionId: string; cwd: string }> = [];
   const spawnChildCalls: Array<{
     identity: ChildSessionIdentity;
     cwd: string;
+    providerId: string;
     modelId: string;
     resumeFile?: string;
   }> = [];
@@ -180,6 +185,16 @@ async function setup(
   const terminatedGenerations: ChildSessionIdentity[] = [];
   const promptedTasks: string[] = [];
   const dismissedChildren: ChildSessionIdentity[] = [];
+  const resolveModel = (providerId: string, modelId: string) => ({
+    ok: providerId !== options.unavailableProvider,
+    selection: {
+      ref: { providerId, modelId },
+      runtimeRef: { providerId: 'runtime', modelId },
+      config: { ...config.model, settingsProviderId: providerId, modelId },
+    },
+  });
+  const toolsFor = (typeKey: string) =>
+    typeKey === 'agent:enso' ? ['enso_capabilities', 'enso_app', 'ask_user'] : ['read'];
   let service!: AgentDispatchService;
   service = new AgentDispatchService({
     registerCapabilityInvocation: (context) => {
@@ -192,7 +207,7 @@ async function setup(
     sourceRegistry: bindings,
     sessionIndex: index,
     readStoredOauthCredentialKeys: options.readCredentials ?? (async () => new Set()),
-    emitRendererEvent: () => {},
+    emitRendererEvent: (event) => rendererEvents.push(event),
     emitDispatchEvent: (_owner, event) => mainEvents.push(event),
     host: {
       registrySnapshot: () => ({
@@ -209,24 +224,34 @@ async function setup(
             canDisable: false,
             canEdit: false,
           },
+          {
+            kind: 'agent-type',
+            id: 'builtin:reviewer',
+            typeKey: 'builtin:reviewer',
+            displayName: 'reviewer',
+            description: 'Reviewer',
+            source: 'builtin',
+            locked: false,
+            canDisable: true,
+            canEdit: false,
+          },
         ],
       }),
-      resolveModel: (providerId, modelId) => ({
-        ok: true,
-        selection: {
-          ref: { providerId, modelId },
-          runtimeRef: { providerId: 'runtime', modelId },
-          config: { ...config.model, modelId },
-        },
-      }),
-      resolveAgentType: () =>
+      resolveModel,
+      resolveSubagentModel: (name) =>
+        name === 'review-preset' ? resolveModel('picked-provider', 'picked-model') : { ok: false },
+      resolveAgentType: (typeKey) =>
         options.resolveAgentTypeError
           ? { ok: false, error: options.resolveAgentTypeError }
           : {
               ok: true,
-              config,
+              config:
+                typeKey === 'agent:enso'
+                  ? config
+                  : { ...config, typeKey, tools: 'readonly', lockedProfileId: undefined },
               expectedModel: { providerId: 'provider', modelId: 'model' },
-              expectedToolIds: ['enso_capabilities', 'enso_app', 'ask_user'],
+              expectedToolIds: toolsFor(typeKey),
+              allowsModelOverride: options.allowsModelOverride,
             },
       spawnParent: (identity, request) => {
         spawnParentCalls.push({ sessionId: identity.sessionId, cwd: request.cwd });
@@ -245,6 +270,7 @@ async function setup(
         spawnChildCalls.push({
           identity,
           cwd,
+          providerId: spawnConfig.model.settingsProviderId,
           modelId: spawnConfig.model.modelId,
           ...(resumeFile ? { resumeFile } : {}),
         });
@@ -264,9 +290,12 @@ async function setup(
             sessionFile: path.join(root, 'child.jsonl'),
             proof: {
               spawnSpecId: altered.spawnSpecId ?? config.spawnSpecId,
-              typeKey: config.typeKey,
-              model: { providerId: 'provider', modelId: 'model' },
-              toolIds: ['enso_capabilities', 'enso_app', 'ask_user'],
+              typeKey: spawnConfig.typeKey,
+              model: {
+                providerId: spawnConfig.model.settingsProviderId,
+                modelId: spawnConfig.model.modelId,
+              },
+              toolIds: toolsFor(spawnConfig.typeKey),
               loadedSkillBindingIds: config.skillBindingIds,
               loadedMcpBindingIds: config.mcpBindingIds,
               systemPromptHash: altered.systemPromptHash ?? config.systemPromptHash,
@@ -304,6 +333,7 @@ async function setup(
     conversationId: conversation.value.conversationId,
     selectionBindingId: selection.binding.selectionBindingId,
     mainEvents,
+    rendererEvents,
     customEntries,
     bindings,
     index,
@@ -703,6 +733,35 @@ describe('parent-ready 级联恢复 child（§7.3）', () => {
     return identity;
   }
 
+  it.each([
+    ['coworker', 'review-preset'],
+    ['task', 'review-preset'],
+    ['coworker', undefined],
+  ] as const)('agent-tool 只为显式选模的 coworker 下发模型引用（%s，%s）', async (mode, model) => {
+    const fixture = await setup(undefined, { allowsModelOverride: Boolean(model) });
+    await ready(fixture, '11111111-1111-4111-8111-111111111111');
+    const result = await fixture.service.hireCoworker(
+      fixture.conversationId,
+      'helper',
+      'reviewer',
+      undefined,
+      'agent-tool',
+      mode,
+      { model }
+    );
+    expect(result.ok).toBe(true);
+    const event = fixture.rendererEvents.find((entry) => entry.type === 'child-reserved');
+    expect(event?.metadata).toMatchObject({ dispatchOrigin: 'agent-tool', mode });
+    if (model && mode === 'coworker') {
+      expect(event?.modelOverride).toEqual({
+        providerId: 'picked-provider',
+        modelId: 'picked-model',
+      });
+    } else {
+      expect(event).not.toHaveProperty('modelOverride');
+    }
+  });
+
   it.each(['manual', 'agent-tool'] as const)(
     'worker 拒绝 child：%s 释放预约、保留调用方错误边界且可继续雇用',
     async (origin) => {
@@ -807,32 +866,62 @@ describe('parent-ready 级联恢复 child（§7.3）', () => {
     expect(fixture.resumeCoworkerCalls).toHaveLength(1);
   });
 
-  it.each([true, false])('恢复时只应用未锁定协作者的手动模型（locked=%s）', async (locked) => {
-    const fixture = await setup(undefined, {
-      persistedState: (id) => {
-        const state = persistedState(id);
-        const childId = `${id}::cw-${INSTANCE_ID}`;
-        const child = state.conversations[childId];
-        return {
-          conversations: {
-            ...state.conversations,
-            [childId]: {
-              ...child,
-              child: locked
-                ? child.child
-                : { ...child.child, agentTypeKey: 'builtin:scout', lockedProfileId: undefined },
-              coworkerModelOverride: { providerId: 'alt-provider', modelId: 'alt-model' },
+  const last = { providerId: 'last-provider', modelId: 'last-model' };
+  const explicit = { providerId: 'picked-provider', modelId: 'picked-model' };
+  const role = { providerId: 'provider', modelId: 'model' };
+  it.each([
+    { label: '旧 agent_pick 使用上次实际模型', expected: last },
+    { label: 'follow / fixed 不绑定上次模型', allows: false, expected: role },
+    { label: 'typed-mention 不绑定上次模型', origin: 'typed-mention', expected: role },
+    { label: '显式覆盖优先于上次模型', override: explicit, expected: explicit },
+    { label: '关闭选模开关不丢已派发模型', override: explicit, allows: false, expected: explicit },
+    {
+      label: '已失效的显式模型直接回退角色',
+      override: explicit,
+      unavailable: explicit.providerId,
+      expected: role,
+    },
+    { label: '已失效的旧模型回退角色', unavailable: last.providerId, expected: role },
+    { label: '锁定角色忽略上次模型', locked: true, expected: role },
+    { label: '锁定角色忽略显式覆盖', locked: true, override: explicit, expected: role },
+  ])(
+    '恢复 coworker：$label',
+    async ({ allows, origin, override, unavailable, locked, expected }) => {
+      const fixture = await setup(undefined, {
+        allowsModelOverride: allows ?? true,
+        unavailableProvider: unavailable,
+        persistedState: (id) => {
+          const state = persistedState(id);
+          const childId = `${id}::cw-${INSTANCE_ID}`;
+          const child = state.conversations[childId];
+          return {
+            conversations: {
+              ...state.conversations,
+              [childId]: {
+                ...child,
+                child: {
+                  ...child.child,
+                  ...(!locked
+                    ? { agentTypeKey: 'builtin:reviewer', lockedProfileId: undefined }
+                    : {}),
+                  dispatchOrigin: origin ?? 'agent-tool',
+                  mode: 'coworker',
+                },
+                lastProviderId: last.providerId,
+                lastModelId: last.modelId,
+                coworkerModelOverride: override,
+              },
             },
-          },
-        };
-      },
-    });
-    await ready(fixture, '11111111-1111-4111-8111-111111111111');
-    expect(fixture.spawnChildCalls[0]).toMatchObject({
-      modelId: locked ? 'model' : 'alt-model',
-      resumeFile: '/tmp/typed.jsonl',
-    });
-  });
+          };
+        },
+      });
+      await ready(fixture, '11111111-1111-4111-8111-111111111111');
+      expect(fixture.spawnChildCalls[0]).toMatchObject({
+        ...expected,
+        resumeFile: '/tmp/typed.jsonl',
+      });
+    }
+  );
 
   it('类型解析失败（已删/禁用）时该 child 跳过，不静默降级、不影响其他 child', async () => {
     const fixture = await setup(undefined, {
