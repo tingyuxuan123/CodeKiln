@@ -317,11 +317,17 @@ describe('searchContext', () => {
     expect(newest.items[0].identity.ref).toBe('m00009');
     expect(searchContext(snap, { regex: 'alpha|gamma' }).total).toBeGreaterThan(0);
     expect(searchContext(snap, { case_sensitive: true, terms: ['ALPHA'] }).total).toBe(0);
-    expect(() => searchContext(snap, {})).toThrow(/exactly one of terms or regex/i);
-    expect(() => searchContext(snap, { regex: 'alpha', terms: ['alpha'] })).toThrow(
-      /exactly one of terms or regex/i
-    );
-    expect(() => searchContext(snap, { terms: [] })).toThrow(/terms/i);
+    for (const args of [{}, { terms: [] }, { regex: ' ', terms: [' '] }]) {
+      expect(() => searchContext(snap, args)).toThrow(
+        'InvalidArguments: Provide either terms or regex, e.g. {"terms":["example"]}.'
+      );
+    }
+    for (const regex of ['alpha', 'none', '.*']) {
+      expect(() => searchContext(snap, { regex, terms: ['alpha'] })).toThrow(
+        'InvalidArguments: Both terms and regex were provided; provide only one. Omit regex to search by keywords, e.g. {"scope":"memory","terms":["example"]}.'
+      );
+    }
+    expect(searchContext(snap, { regex: ' ', terms: ['alpha'] }).total).toBeGreaterThan(0);
     expect(() => searchContext(snap, { regex: '('.padEnd(4097, 'a') })).toThrow(/4 KiB/i);
     expect(() => normalizeSearchArgs({ regex: '界'.repeat(1366) })).toThrow(/4 KiB/);
     expect(() => normalizeSearchArgs({ regex: 'a*a*a*a*b' })).toThrow(/regex/i);
@@ -661,6 +667,13 @@ describe('normalization and budget helpers', () => {
       terms: ['alpha', 'beta'],
     });
     expect(normalizeSearchArgs(search)).toEqual(search);
+
+    for (const regex of [' alpha ', 'none', '.*']) {
+      expect(normalizeSearchArgs({ regex, terms: [' ', ''] })).toEqual({ regex });
+    }
+    expect(() => normalizeSearchArgs({ regex: 'a', terms: Array(33).fill('') })).toThrow(/32/);
+    expect(() => normalizeSearchArgs({ regex: 'a', terms: [' '.repeat(513)] })).toThrow(/512/);
+    expect(() => normalizeSearchArgs({ terms: [`${' '.repeat(512)}x`] })).toThrow(/512/);
 
     const outline = normalizeOutlineArgs({
       group_by: '',

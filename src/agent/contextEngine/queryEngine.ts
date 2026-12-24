@@ -111,8 +111,7 @@ function stringArray(
     maxItems?: number;
     maxLength?: number;
     enums?: readonly string[];
-    allowEmpty?: boolean;
-    dropEmpty?: boolean;
+    dropAllBlank?: boolean;
   } = {}
 ): string[] | undefined {
   const value = obj[key];
@@ -120,23 +119,19 @@ function stringArray(
   if (!Array.isArray(value)) invalid(`${where}.${key} must be an array of strings`);
   const maxItems = options.maxItems ?? 32;
   if (value.length > maxItems) invalid(`${where}.${key} exceeds ${maxItems} items`);
-  if (value.length === 0) {
-    if (options.allowEmpty === false) invalid(`${where}.${key} must not be empty`);
-    if (options.dropEmpty) return undefined;
-    return [];
-  }
+  const maxLength = options.maxLength ?? 64;
   const out: string[] = [];
   for (const item of value) {
     if (typeof item !== 'string') invalid(`${where}.${key} must be an array of strings`);
+    if (item.length > maxLength) invalid(`${where}.${key} entries exceed ${maxLength} characters`);
     const trimmed = item.trim();
-    if (!trimmed.length || trimmed.length > (options.maxLength ?? 64)) {
-      invalid(`${where}.${key} entries must be non-empty and at most ${options.maxLength ?? 64}`);
-    }
     if (options.enums && !options.enums.includes(trimmed)) {
       invalid(`${where}.${key} must use ${options.enums.join(', ')}`);
     }
     out.push(trimmed);
   }
+  if (!out.length || (options.dropAllBlank && out.every((item) => !item))) return undefined;
+  if (out.includes('')) invalid(`${where}.${key} entries must be non-empty`);
   return out;
 }
 function readRange(
@@ -151,6 +146,9 @@ function readRange(
   expectKeys(value, ['start_ref', 'end_ref'], path);
   const start_ref = optString(value, 'start_ref', path, 64);
   const end_ref = optString(value, 'end_ref', path, 64);
+  if (!start_ref && !end_ref && value.start_ref !== undefined && value.end_ref !== undefined) {
+    return undefined;
+  }
   if (!start_ref || !end_ref) invalid(`${path} requires start_ref and end_ref`);
   if (!isMessageRef(start_ref) || !isMessageRef(end_ref)) {
     invalid(`${path} requires canonical message references`);
@@ -206,25 +204,28 @@ export function normalizeSearchArgs(value: unknown): SearchArgs {
   const project_id = optString(value, 'project_id', 'search', 128);
   if (project_id) out.project_id = project_id;
   const terms = stringArray(value, 'terms', 'search', {
-    allowEmpty: false,
+    dropAllBlank: true,
     maxItems: 32,
     maxLength: 512,
   });
   if (terms) out.terms = terms;
   const match = optEnum(value, 'match', 'search', ['all', 'any'] as const);
   if (match) out.match = match;
-  let regex: string | undefined;
   if (value.regex !== undefined && value.regex !== null) {
     if (typeof value.regex !== 'string') invalid('search.regex must be a string');
     if (Buffer.byteLength(value.regex, 'utf8') > 4096) invalid('search.regex exceeds 4 KiB');
-    if (value.regex.length) {
+    if (value.regex.trim().length) {
       assertSafeRegex(value.regex);
-      regex = value.regex;
+      out.regex = value.regex;
     }
   }
-  if (regex) out.regex = regex;
-  if ((out.terms === undefined) === (out.regex === undefined)) {
-    invalid('exactly one of terms or regex required');
+  if (out.terms && out.regex) {
+    invalid(
+      'Both terms and regex were provided; provide only one. Omit regex to search by keywords, e.g. {"scope":"memory","terms":["example"]}.'
+    );
+  }
+  if (!out.terms && !out.regex) {
+    invalid('Provide either terms or regex, e.g. {"terms":["example"]}.');
   }
   if (value.filters !== undefined && value.filters !== null) {
     if (!isPlain(value.filters)) invalid('search.filters must be an object');
@@ -247,20 +248,20 @@ export function normalizeSearchArgs(value: unknown): SearchArgs {
     const filters: NonNullable<SearchArgs['filters']> = {};
     const range = readRange(raw, 'range', 'search.filters');
     if (range) filters.range = range;
-    const record_types = stringArray(raw, 'record_types', 'search.filters', { dropEmpty: true });
+    const record_types = stringArray(raw, 'record_types', 'search.filters');
     if (record_types) filters.record_types = record_types;
-    const tool_names = stringArray(raw, 'tool_names', 'search.filters', { dropEmpty: true });
+    const tool_names = stringArray(raw, 'tool_names', 'search.filters');
     if (tool_names) filters.tool_names = tool_names;
-    const call_ids = stringArray(raw, 'call_ids', 'search.filters', { dropEmpty: true });
+    const call_ids = stringArray(raw, 'call_ids', 'search.filters');
     if (call_ids) filters.call_ids = call_ids;
-    const block_ids = stringArray(raw, 'block_ids', 'search.filters', { dropEmpty: true });
+    const block_ids = stringArray(raw, 'block_ids', 'search.filters');
     if (block_ids) filters.block_ids = block_ids;
     const visibility = stringArray(raw, 'visibility', 'search.filters', {
-      dropEmpty: true,
+      maxItems: 4,
       enums: VISIBILITIES,
     });
     if (visibility) filters.visibility = visibility as Visibility[];
-    const origins = stringArray(raw, 'origins', 'search.filters', { dropEmpty: true });
+    const origins = stringArray(raw, 'origins', 'search.filters');
     if (origins) filters.origins = origins;
     const time_from = optInt(raw, 'time_from', 'search.filters', 0);
     if (time_from !== undefined) filters.time_from = time_from;

@@ -38,8 +38,8 @@ const VISIBILITIES = ['visible', 'covered', 'archived', 'omitted'];
 
 const RANGE_SCHEMA = Type.Object(
   {
-    start_ref: Type.String({ minLength: 1, maxLength: 64 }),
-    end_ref: Type.String({ minLength: 1, maxLength: 64 }),
+    start_ref: Type.String({ maxLength: 64 }),
+    end_ref: Type.String({ maxLength: 64 }),
   },
   { additionalProperties: false }
 );
@@ -54,64 +54,42 @@ const SEARCH_SCHEMA = Type.Object(
     ),
     project_id: Type.Optional(Type.String({ maxLength: 128 })),
     terms: Type.Optional(
-      Type.Array(Type.String({ minLength: 1, maxLength: 512 }), {
-        minItems: 1,
+      Type.Array(Type.String({ maxLength: 512 }), {
         maxItems: 32,
-        description: 'Literal terms; exactly one of terms or regex is required.',
+        description:
+          'Literal keywords. Provide either terms or regex, never both. For keywords omit regex.',
       })
     ),
     match: Type.Optional(Type.String({ enum: ['all', 'any'] })),
     regex: Type.Optional(
       Type.String({
-        minLength: 1,
         maxLength: 4096,
         description:
-          'Single safe regex up to 4 KiB; backreferences, lookarounds and quantified groups with alternation/nesting are rejected.',
+          'Use instead of terms, never together. One safe regex up to 4 KiB; no backreferences, lookarounds or quantified groups with alternation/nesting.',
       })
     ),
     filters: Type.Optional(
       Type.Object(
         {
           range: Type.Optional(RANGE_SCHEMA),
-          record_types: Type.Optional(
-            Type.Array(Type.String({ minLength: 1, maxLength: 64 }), {
-              minItems: 1,
-              maxItems: 32,
-            })
-          ),
-          tool_names: Type.Optional(
-            Type.Array(Type.String({ minLength: 1, maxLength: 64 }), {
-              minItems: 1,
-              maxItems: 32,
-            })
-          ),
-          call_ids: Type.Optional(
-            Type.Array(Type.String({ minLength: 1, maxLength: 64 }), {
-              minItems: 1,
-              maxItems: 32,
-            })
-          ),
-          block_ids: Type.Optional(
-            Type.Array(Type.String({ minLength: 1, maxLength: 64 }), {
-              minItems: 1,
-              maxItems: 32,
-            })
-          ),
+          record_types: Type.Optional(Type.Array(Type.String({ maxLength: 64 }), { maxItems: 32 })),
+          tool_names: Type.Optional(Type.Array(Type.String({ maxLength: 64 }), { maxItems: 32 })),
+          call_ids: Type.Optional(Type.Array(Type.String({ maxLength: 64 }), { maxItems: 32 })),
+          block_ids: Type.Optional(Type.Array(Type.String({ maxLength: 64 }), { maxItems: 32 })),
           visibility: Type.Optional(
-            Type.Array(Type.String({ enum: VISIBILITIES }), { minItems: 1, maxItems: 4 })
+            Type.Array(Type.String({ enum: VISIBILITIES }), { maxItems: 4 })
           ),
-          origins: Type.Optional(
-            Type.Array(Type.String({ minLength: 1, maxLength: 64 }), {
-              minItems: 1,
-              maxItems: 32,
-            })
-          ),
+          origins: Type.Optional(Type.Array(Type.String({ maxLength: 64 }), { maxItems: 32 })),
           time_from: Type.Optional(
             Type.Integer({ minimum: 0, description: 'Epoch ms inclusive.' })
           ),
           time_to: Type.Optional(Type.Integer({ minimum: 0, description: 'Epoch ms inclusive.' })),
         },
-        { additionalProperties: false }
+        {
+          additionalProperties: false,
+          description:
+            'Omit filters unless narrowing results. For scope="memory" omit range, block_ids, tool_names, call_ids, time_from and time_to. Memory origins are project or global; visibility is visible.',
+        }
       )
     ),
     case_sensitive: Type.Optional(Type.Boolean()),
@@ -130,8 +108,8 @@ const OUTLINE_SCHEMA = Type.Object(
       Type.Object(
         {
           range: Type.Optional(RANGE_SCHEMA),
-          block_id: Type.Optional(Type.String({ minLength: 1, maxLength: 64 })),
-          user_turn_id: Type.Optional(Type.String({ minLength: 1, maxLength: 256 })),
+          block_id: Type.Optional(Type.String({ maxLength: 64 })),
+          user_turn_id: Type.Optional(Type.String({ maxLength: 256 })),
         },
         { additionalProperties: false }
       )
@@ -290,7 +268,7 @@ export function createContextQueryTools(options: ContextQueryOptions): ToolDefin
     name: 'search_context',
     label: 'Search context',
     description:
-      'Search session context with nonempty terms XOR regex (at most 4 KiB, safe regex only), all/any matching, record/tool/call/block/visibility/origin/time filters, relevance/oldest/newest sort and revision-bound cursors. Query-tool results are excluded.',
+      'Search context with either terms or a safe regex, never both. For memory use {"scope":"memory","terms":["example"]}. Omit unnecessary filters. Query-tool results are excluded.',
     promptSnippet:
       'search_context: search terms or safe regex with filters, sort and cursor; read exact matches with read_context',
     parameters: SEARCH_SCHEMA as unknown as ToolDefinition['parameters'],

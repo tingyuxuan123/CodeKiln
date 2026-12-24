@@ -350,6 +350,40 @@ describe('MemoryQueryBridge', () => {
     expect(outline).toMatchObject({ total: 219, next_cursor: expect.any(String) });
   });
 
+  it('rejects unsupported memory search filters with an explicit minimal example', async () => {
+    const { bridge } = setup();
+    for (const filters of [
+      { range: { start_ref: 'm00001', end_ref: 'm00002' } },
+      { block_ids: ['b00001'] },
+      { tool_names: ['read'] },
+      { call_ids: ['call-1'] },
+      { time_from: 0 },
+      { time_to: 0 },
+    ]) {
+      await expect(
+        bridge.query('search_context', { scope: 'memory', terms: ['alpha'], filters })
+      ).rejects.toMatchObject({
+        code: 'InvalidArguments',
+        message: expect.stringContaining('{"scope":"memory","terms":["example"]}'),
+      });
+    }
+    await expect(
+      bridge.query('search_context', {
+        scope: 'memory',
+        terms: ['alpha'],
+        filters: { origins: ['global'], record_types: ['note'], visibility: ['visible'] },
+      })
+    ).resolves.toMatchObject({ total: 1, items: [{ identity: { ref: 'global:n0001' } }] });
+    await expect(
+      bridge.query('search_context', {
+        scope: 'memory',
+        project_id: OTHER_PROJECT,
+        terms: ['alpha'],
+        filters: { time_from: 0 },
+      })
+    ).rejects.toMatchObject({ code: 'ScopeDenied' });
+  });
+
   it('reads registered same-project sessions read-only and isolates other projects', async () => {
     const { bridge, currentFile, siblingFile, sessionRoot } = setup();
     const beforeCurrent = readFileSync(currentFile, 'utf8');

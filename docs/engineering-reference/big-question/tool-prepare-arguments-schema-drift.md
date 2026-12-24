@@ -76,6 +76,30 @@ ref/target/role；无 target 时清掉只用于标签定位的 role/nth。不得
 DeepSeek `auto/deepseek-v4.1-flash`、OpenAI `auto/gpt-6.1-sol` 均实际使用全部 7 个记忆工具，
 工具结果无语义失败，正文与待办持久化已核验。
 
+## Responses 省略 strict 时，模型可能填满互斥字段
+
+内置 `search_context` 检索记忆时，模型反复同时传 `terms` 和 `regex`，还填满会话过滤器。
+即使消除二选一冲突，记忆没有会话范围、工具调用和时间戳，也可能被过滤成零条。排查时看
+原始 `toolCall.name` 和请求体，别把它和 `mcp__bce__search_context` 混为一谈。
+
+自定义 `openai-responses` 注册时未声明 `compat.supportsStrictMode`，Pi 因而省略函数的
+`strict`。按 [Responses 函数调用契约](https://developers.openai.com/api/docs/guides/function-calling#strict-mode)，
+省略并不等于 `false`：上游可能尝试严格化 schema。可选项再带 `minLength: 1` / `minItems: 1`，
+模型若被要求填齐，就连空串或空数组也无法使用。同一网关、模型、旧 schema 和提示下，
+省略时实测填满过滤器并同时传两种查询，显式 `false` 时仅传 `scope` 和 `terms`，两次均为 HTTP 200。
+
+- `customModelCompat.ts` 默认声明**支持该字段**，由 Pi 对普通函数发 `strict: false`，
+  不覆盖明确要求严格采样的工具，不照搬 Chat Completions 兜底或改写 Codex 请求。
+  `supervisor.responsesRouting.test.ts` 从真实注册路径检查序列化后的请求，不能只测 compat 对象。
+- `contextQuery.ts` 允许空占位；`queryEngine.ts` 在 schema 校验前丢掉纯空白正则、空或全空白
+  关键词数组、两端显式皆空的范围。`none`、`.*` 和非空正则的首尾空白仍有语义。混合脏数组、
+  单边范围、危险正则和真正的二选一冲突仍拒绝。用真实载荷同时测归一幂等、`matchesJsonSchema`
+  和 TypeBox `Value.Check`，后者也覆盖数组长度。`queryBridge.ts` 在项目授权后明确拒绝不适用于
+  `memory` 的六种过滤器，包括值为 `0` 的时间边界，不能把不支持的条件解释为没有记忆。
+- 隔离 Electron 会话中，`gonshi/gpt-6.3-astra` 和 `auto/deepseek-v4.1-flash` 的请求均带
+  `search_context.strict: false`。Main 权威历史确认两者均只调用一次，仅传 `scope`、`terms`，
+  `toolResult.isError: false` 且 `total: 1`，片段命中同一条预置项目笔记。不要只看模型最终答复。
+
 ## 相关代码
 
 - `src/shared/memory/toolParams.ts` — `normalizeMemoryCaptureParams` / `parseMemoryCaptureRequest`

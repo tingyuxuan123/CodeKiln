@@ -697,6 +697,18 @@ export class MemoryQueryBridge {
   }
 
   private async searchMemory(args: SearchArgs): Promise<unknown> {
+    const filters = args.filters;
+    if (filters) {
+      const unsupported = (
+        ['range', 'block_ids', 'tool_names', 'call_ids', 'time_from', 'time_to'] as const
+      ).filter((key) => filters[key] !== undefined);
+      if (unsupported.length) {
+        fail(
+          'InvalidArguments',
+          `Filters ${unsupported.join(', ')} do not apply to scope="memory". Omit them, e.g. {"scope":"memory","terms":["example"]}.`
+        );
+      }
+    }
     const records = (await this.memoryRecords()).filter((record) =>
       acceptsSimpleFilters(
         {

@@ -1,5 +1,6 @@
 import type { JsonSchema } from '@shared/capabilities/types';
 import { type BudgetConfig, estimateLocalTokens } from '@shared/contextEngine';
+import { Value } from 'typebox/value';
 import { describe, expect, it, vi } from 'vitest';
 import { matchesJsonSchema } from '../../tooling/jsonSchemaMatch';
 import type { SessionContextSnapshot } from '../contextEngine/ledger';
@@ -248,6 +249,26 @@ describe('context query tools schema and normalization', () => {
         },
       },
       {
+        name: 'search_context',
+        raw: {
+          scope: 'memory',
+          terms: [' alpha '],
+          regex: ' ',
+          filters: { range: { start_ref: '', end_ref: '' }, tool_names: [], block_ids: [] },
+        },
+        expected: { scope: 'memory', terms: ['alpha'] },
+      },
+      {
+        name: 'search_context',
+        raw: { regex: ' alpha ', terms: [], filters: { range: { start_ref: ' ', end_ref: null } } },
+        expected: { regex: ' alpha ' },
+      },
+      {
+        name: 'search_context',
+        raw: { regex: 'none', terms: ['', '  '] },
+        expected: { regex: 'none' },
+      },
+      {
         name: 'context_outline',
         raw: {
           cursor: null,
@@ -258,6 +279,13 @@ describe('context query tools schema and normalization', () => {
           selector: { block_id: '', range: null, user_turn_id: ' turn-1 ' },
         },
         expected: { selector: { user_turn_id: 'turn-1' } },
+      },
+      {
+        name: 'context_outline',
+        raw: {
+          selector: { block_id: ' ', user_turn_id: '', range: { start_ref: null, end_ref: '' } },
+        },
+        expected: {},
       },
       {
         name: 'read_context',
@@ -303,7 +331,50 @@ describe('context query tools schema and normalization', () => {
         matchesJsonSchema(current.parameters as unknown as JsonSchema, prepared),
         item.name
       ).toBe(true);
+      expect(Value.Check(current.parameters, prepared), item.name).toBe(true);
       expect(current.prepareArguments!(prepared), item.name).toEqual(prepared);
+    }
+  });
+
+  it('lets models omit optional choices with empty placeholders without losing schema limits', () => {
+    const { tool } = setup();
+    const search = tool('search_context').parameters;
+    const range = { start_ref: '', end_ref: '' };
+    const filters = {
+      range,
+      record_types: [],
+      tool_names: [],
+      call_ids: [],
+      block_ids: [],
+      origins: [],
+      visibility: [],
+    };
+    expect(Value.Check(search, { terms: [], regex: '', filters })).toBe(true);
+    expect(
+      Value.Check(search, {
+        terms: [''],
+        filters: {
+          record_types: [''],
+          tool_names: [''],
+          call_ids: [''],
+          block_ids: [''],
+          origins: [''],
+        },
+      })
+    ).toBe(true);
+    expect(
+      Value.Check(tool('context_outline').parameters, {
+        selector: { range, block_id: '', user_turn_id: '' },
+      })
+    ).toBe(true);
+    for (const bad of [
+      { terms: Array(33).fill('x') },
+      { terms: ['x'.repeat(513)] },
+      { regex: 'x'.repeat(4097) },
+      { filters: { visibility: Array(5).fill('visible') } },
+      { filters: { range: { ...range, extra: '' } } },
+    ]) {
+      expect(Value.Check(search, bad)).toBe(false);
     }
   });
 
@@ -313,7 +384,18 @@ describe('context query tools schema and normalization', () => {
     for (const bad of [
       { terms: ['x'], extra: true },
       { terms: 'x' },
-      { terms: ['x'], regex: 'x' },
+      { terms: ['x'], regex: 'none' },
+      { terms: ['x'], regex: '.*' },
+      { terms: ['x', ''] },
+      { terms: ['x', '  '] },
+      { terms: [' ', 1], regex: 'x' },
+      { terms: ['x'], regex: 1 },
+      { terms: ['x'], filters: { unknown: [] } },
+      { terms: ['x'], filters: { range: { start_ref: ' ', end_ref: 'm00003' } } },
+      { terms: ['x'], filters: { range: { start_ref: 'bad', end_ref: 'm00003' } } },
+      { terms: ['x'], filters: { range: { start_ref: '', end_ref: '', extra: true } } },
+      { terms: ['x'], filters: { range: { start_ref: '' } } },
+      { terms: ['x'], filters: { tool_names: ['read', ' '] } },
       { terms: [' '] },
       { terms: ['x'], limit: 0 },
       { terms: ['x'], sort: 'random' },
@@ -323,7 +405,7 @@ describe('context query tools schema and normalization', () => {
       { scope: 'other', terms: ['x'] },
     ]) {
       expect(() => search.prepareArguments!(bad as never), JSON.stringify(bad)).toThrow(
-        /InvalidArguments|expected/i
+        /InvalidArguments/
       );
       await expect(
         search.execute('call-1', bad as never, undefined, undefined, undefined as never)
