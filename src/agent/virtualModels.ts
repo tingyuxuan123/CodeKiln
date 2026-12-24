@@ -10,6 +10,7 @@ import {
 import type { ModelRoute, ModelRouteRequest, ModelRuntime } from '@earendil-works/pi-coding-agent';
 import type { SpawnModelConfig } from '@shared/types';
 import { VIRTUAL_PROVIDER_ID } from '@shared/virtualModels';
+import { ESTIMATED_IMAGE_TOKENS } from './imageContext';
 
 export interface VirtualMembers {
   primary: Model<Api>;
@@ -77,14 +78,11 @@ export function pendingInputHasImage(messages: readonly Message[]): boolean {
   return false;
 }
 
-/** 单张图片按固定 token 估（base64 字节数与实际计费无关） */
-const IMAGE_TOKENS = 1500;
-
 function partChars(part: unknown): number {
   if (typeof part === 'string') return part.length;
   if (!part || typeof part !== 'object') return 0;
   const record = part as Record<string, unknown>;
-  if (record.type === 'image') return IMAGE_TOKENS * 4;
+  if (record.type === 'image') return ESTIMATED_IMAGE_TOKENS * 4;
   if (typeof record.text === 'string') return record.text.length;
   if (typeof record.thinking === 'string') return record.thinking.length;
   return JSON.stringify(record.arguments ?? record.input ?? '').length;

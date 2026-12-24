@@ -281,6 +281,25 @@ export function contextEngineInlineExtension(options: Options) {
         }
         if (failed) return budgetBlocked(model, 'Context projection failed; request cancelled.');
         if (gate.restricted) {
+          const state = snapshot();
+          // The first real user is protected. Failed/aborted attempts remain
+          // in the ledger even after retry removes them from the projection;
+          // their budget is already zero, so summarizing them cannot help.
+          if (
+            state.messages[0]?.realUser &&
+            state.messages.every(
+              ({ message }, i) =>
+                i === 0 ||
+                (message.role === 'assistant' &&
+                  (message.stopReason === 'error' || message.stopReason === 'aborted'))
+            )
+          ) {
+            candidate = undefined;
+            return budgetBlocked(
+              model,
+              'BudgetBlocked: 当前输入和工具定义超出本地预算，没有可压缩的历史。请缩短输入、减少启用的工具或使用更大上下文的模型。'
+            );
+          }
           const tools = getCurrentTools(context.messages);
           const { overhead } = costs(getCurrentSystemPrompt(context.messages), tools);
           const config = options.config();
@@ -289,7 +308,7 @@ export function contextEngineInlineExtension(options: Options) {
             !prepared?.budget.allowed ||
             !tools.some((t) => t.name === 'compress_context') ||
             tools.some((t) => !maintenanceTool(t.name)) ||
-            !evaluateBudget(snapshot().budget, config, overhead + body, true).allowed
+            !evaluateBudget(state.budget, config, overhead + body, true).allowed
           ) {
             candidate = undefined;
             return budgetBlocked(model);

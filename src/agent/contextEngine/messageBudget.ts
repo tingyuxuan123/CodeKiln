@@ -2,6 +2,7 @@ import type { AgentMessage } from '@earendil-works/pi-agent-core';
 import type { AssistantMessage } from '@earendil-works/pi-ai';
 import { convertToLlm } from '@earendil-works/pi-coding-agent';
 import type { BudgetConfig } from '@shared/contextEngine';
+import { ESTIMATED_IMAGE_TOKENS } from '../imageContext';
 
 const jsonBytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
 
@@ -72,11 +73,21 @@ export function budgetMessageBytes(message: AgentMessage, config: BudgetConfig):
   const [llm] = convertToLlm([message]);
   if (!llm || llm.role === 'system') return 0;
   if (llm.role === 'assistant') return assistantBytes(llm, config);
+  // Only top-level image parts are vision input. Data URLs in text and nested
+  // tool arguments remain text. The independent HTTP guard counts the real bytes.
+  let visionBytes = 0;
+  const content = Array.isArray(llm.content)
+    ? llm.content.map((part) => {
+        if (part.type !== 'image') return part;
+        visionBytes += ESTIMATED_IMAGE_TOKENS * 3;
+        return { type: part.type, mimeType: part.mimeType };
+      })
+    : llm.content;
   if (llm.role === 'toolResult') {
-    const { role, toolCallId, toolName, content, isError } = llm;
-    return jsonBytes({ role, toolCallId, toolName, content, isError });
+    const { role, toolCallId, toolName, isError } = llm;
+    return jsonBytes({ role, toolCallId, toolName, content, isError }) + visionBytes;
   }
-  return jsonBytes({ role: llm.role, content: llm.content });
+  return jsonBytes({ role: llm.role, content }) + visionBytes;
 }
 
 /** Round the JSON array once, including brackets and separators. */

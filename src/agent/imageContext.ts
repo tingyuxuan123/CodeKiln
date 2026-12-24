@@ -15,6 +15,9 @@
  * - 无法判定当前轮（没有 user 消息）时 fail-open，不动。
  */
 
+/** Local vision estimate, not the encoded size of a provider request. */
+export const ESTIMATED_IMAGE_TOKENS = 1500;
+
 export interface ContextMessage {
   role: string;
   content?: unknown;

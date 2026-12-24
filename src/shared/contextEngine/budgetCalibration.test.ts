@@ -34,11 +34,11 @@ function utf8Bytes(text: string): number {
 }
 
 describe('modelConfigIdentity', () => {
-  it('不把按整条原始消息校准的 v2 比例套到去噪后的预算上', () => {
+  it.each([2, 3])('不复用旧分母（v%i 的 SDK 元数据或图片 base64）校准新预算', (version) => {
     const legacy = {
       modelConfigIdentity: modelConfigIdentity(testConfig).replace(
         /^budget-config-v\d+:/,
-        'budget-config-v2:'
+        `budget-config-v${version}:`
       ),
       samples: [{ local: 2_136_415, actual: 249_044, estimatedBeforeSend: 251_602 }],
     };

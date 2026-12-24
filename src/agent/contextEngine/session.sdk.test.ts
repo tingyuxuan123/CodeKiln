@@ -3,6 +3,7 @@ import { getCurrentSystemPrompt, getCurrentTools } from '@earendil-works/pi-ai';
 import { SessionManager } from '@earendil-works/pi-coding-agent';
 import { expect, it, vi } from 'vitest';
 import { buildContextReport } from '../../main/services/contextReport';
+import { continueSessionActivity, editLatestAssistantForRetry } from '../sessionAdapter';
 import { ContextLedger } from './ledger';
 import { cancelled, sdk } from './sessionFixture';
 
@@ -105,7 +106,7 @@ it.each([0, 60000])(
 );
 
 it('a maintenance request that still cannot fit is stopped before provider dispatch', async () => {
-  const { session, requests, engine, manager } = await sdk(['must not run'], 6000);
+  const { session, requests, engine, manager } = await sdk(['must not run'], 6000, 'prior turn');
   await session.prompt('oversize '.repeat(5000));
   expect(requests).toHaveLength(0);
   expect(session.messages.at(-1)).toMatchObject({
@@ -120,11 +121,62 @@ it('a maintenance request that still cannot fit is stopped before provider dispa
   expect(session.getActiveToolNames()).toContain('read_context');
 });
 
+it('does not dispatch maintenance on a first prompt with no history to compress', async () => {
+  // The limited request fits; the full tool declarations do not. Outlining
+  // this one protected message can only create maintenance history of its own.
+  const { session, requests, engine } = await sdk(
+    ['must not run'],
+    16000,
+    undefined,
+    undefined,
+    60000
+  );
+  await session.prompt('first request');
+  expect(requests).toHaveLength(0);
+  expect(session.messages.at(-1)).toMatchObject({
+    stopReason: 'error',
+    errorMessage: expect.stringContaining('没有可压缩的历史'),
+  });
+  expect(engine.ledger.snapshot().lastSent).toBeUndefined();
+  // Retry removes the failed response from the projection, not the journal.
+  expect(editLatestAssistantForRetry(session)).toBe(true);
+  await continueSessionActivity(session);
+  expect(requests).toHaveLength(0);
+  expect(session.messages.at(-1)).toMatchObject({
+    stopReason: 'error',
+    errorMessage: expect.stringContaining('没有可压缩的历史'),
+  });
+});
+
+it.each([0, 60000])('dispatches an attached image intact (extra tool bytes: %i)', async (extra) => {
+  const image = { type: 'image' as const, mimeType: 'image/png', data: 'A'.repeat(2_800_856) };
+  const { session, requests } = await sdk(
+    ['answer'],
+    20_000,
+    [{ role: 'user', timestamp: 1, content: [image] }],
+    undefined,
+    extra
+  );
+  await session.prompt('inspect the previous image');
+  expect(requests).toHaveLength(1);
+  expect(
+    requests[0].messages.some(
+      (m) =>
+        m.role === 'user' &&
+        Array.isArray(m.content) &&
+        m.content.some((p) => p.type === 'image' && p.data === image.data)
+    )
+  ).toBe(true);
+  const tools = getCurrentTools(requests[0].messages).map((t) => t.name);
+  if (extra) expect(tools.sort()).toEqual(['compress_context', 'context_outline']);
+  else expect(tools).toContain('read_context');
+});
+
 it('a restricted text-only response is never streamed, saved as an answer or counted as success', async () => {
   const { session, requests, engine, manager } = await sdk(
     ['private maintenance text'],
     16000,
-    undefined,
+    'earlier task',
     undefined,
     60000
   );
@@ -184,7 +236,7 @@ it('denies a non-maintenance tool even if the model invents a hidden call', asyn
   const { session, engine } = await sdk(
     [{ name: 'working_state_update', args: { goal: 'must not write' } }, 'stop'],
     16000,
-    undefined,
+    'earlier task',
     undefined,
     60000
   );

@@ -114,8 +114,9 @@ export function modelConfigIdentity(config: BudgetConfig): string {
     thinking: config.thinking ?? null,
   };
   const canonical = JSON.stringify(normalizeForIdentity(payload));
-  // v2 的 local 包含整条 SDK 消息。不能用旧分母校准只计回放内容的新估算。
-  return `budget-config-v3:${cyrb53(canonical, 0)}.${cyrb53(canonical, 1)}`;
+  // v2 counted SDK envelopes; v3 counted image base64 as text. Neither
+  // denominator is comparable with the current replay/vision estimate.
+  return `budget-config-v4:${cyrb53(canonical, 0)}.${cyrb53(canonical, 1)}`;
 }
 
 export function estimateLocalTokens(value: unknown): number {

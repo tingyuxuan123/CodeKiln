@@ -274,6 +274,34 @@ describe('projectContextMessages', () => {
     expect(project([answer]).report.allowed).toBe(false);
   });
 
+  it('budgets read images per image, not per base64 character, without changing the tool result', () => {
+    const data = 'A'.repeat(2_800_856);
+    const image = { type: 'image' as const, mimeType: 'image/png', data };
+    const makeResult = (
+      copies: number,
+      text = 'Read image file [image/png]'
+    ): Extract<AgentMessage, { role: 'toolResult' }> => ({
+      role: 'toolResult',
+      toolName: 'read',
+      toolCallId: 'icon',
+      isError: false,
+      timestamp: 30,
+      content: [{ type: 'text', text }, ...Array.from({ length: copies }, () => image)],
+    });
+    const result = makeResult(1);
+    const one = project([result]);
+    const two = project([makeResult(2)]);
+    expect(one.report.allowed).toBe(true);
+    expect(one.top[0].tokens).toBeGreaterThanOrEqual(1000);
+    expect(two.top[0].tokens).toBeGreaterThan(one.top[0].tokens + 999);
+    expect(one.partitions.map((p) => p.name)).toContain('results');
+    expect(one.partitions.reduce((sum, p) => sum + p.tokens, 0)).toBe(one.report.localEstimate);
+    expect(conversation(one)[0]).toBe(result);
+    expect(result.content).toContainEqual({ ...image, data });
+    // Data URLs pasted into text really are text, even next to an image block.
+    expect(project([makeResult(1, `data:image/png;base64,${data}`)]).report.allowed).toBe(false);
+  });
+
   it('hides covered originals and inserts one user summary at the block start', () => {
     const first = ledger(user('first', 10), m(1));
     const reply = ledger(assistant([{ type: 'text', text: 'reply' }], 20), m(2));
