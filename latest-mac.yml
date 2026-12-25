@@ -1,30 +1,32 @@
-version: 0.3.53
+version: 0.3.56
 files:
-  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.53/CodeKiln-0.3.53-arm64-mac.zip
-    sha512: qp9gULN/8Mo8vgzwfjA/YIqmtGCAtkhxgdNqACn3+0peHT8ciA5g9XLHgoTkfEhaQV7I89+Zn2slvDqFc2LmIA==
-    size: 189384331
-  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.53/CodeKiln-0.3.53-arm64.dmg
-    sha512: k8yUHrnZHIm9O5Y1Azdtcz03meti6AJQFagirVICE7wsB4l+IQsCol6yz0+r/iSAxFLKaUI516gTlE7oDgUH8A==
-    size: 183642766
-path: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.53/CodeKiln-0.3.53-arm64-mac.zip
-sha512: qp9gULN/8Mo8vgzwfjA/YIqmtGCAtkhxgdNqACn3+0peHT8ciA5g9XLHgoTkfEhaQV7I89+Zn2slvDqFc2LmIA==
-releaseDate: 2026-12-25T04:39:31.352Z
-releaseName: CodeKiln 0.3.53 — 个人测试
+  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/release-v0.3.56/CodeKiln-0.3.56-arm64-mac.zip
+    sha512: FOEJRtOTsxknZJvwUHLw86edjJv7sjG7Xxv02kj8EoP4JwCM9Mkm6D75+H76GH4dnS35XPrG8uFujASD+RagMw==
+    size: 185304536
+  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/release-v0.3.56/CodeKiln-0.3.56-arm64.dmg
+    sha512: f+RhiTY9VPHBM4UJA/CCVhVaWjNQ4gh9XKuEIF3BACPbhGox6a3CXAKjuNAjOma9TxTLD7v8CvjOAKF4QueeGg==
+    size: 179585527
+path: https://github.com/tingyuxuan123/CodeKiln/releases/download/release-v0.3.56/CodeKiln-0.3.56-arm64-mac.zip
+sha512: FOEJRtOTsxknZJvwUHLw86edjJv7sjG7Xxv02kj8EoP4JwCM9Mkm6D75+H76GH4dnS35XPrG8uFujASD+RagMw==
+releaseDate: 2026-12-25T09:08:11.403Z
+releaseName: CodeKiln 0.3.56 — 个人测试
 releaseNotes: >
-  # CodeKiln 0.3.53
+  # CodeKiln 0.3.56
 
 
-  - 子代理委派在聊天时间线中按批次展示进度与结果：分段进度环呈现各分支状态，运行中实时计时，全部完成后显示汇总结论。
+  - 移除 RTK 命令压缩集成及探索折叠逻辑，清理相关设置、配置同步与时间线统计；PowerShell 解析迁移到 Shell
+  模块，后台任务和完成通知仅展示原始命令，避免泄露 SSH 传输凭据。
 
-  - 移除 codemode 脚本编排，改用 `tool_search` 按需加载 MCP 工具；仅在配置了延迟加载的 MCP 服务时启用。
+  - 增强差异预览横向滚动条可见性：提高明暗主题下滑块对比度并增大轨道高度，同时修正虚拟化列表高度计算。
 
-  - 内置 `tester` 子代理可在父会话已启用浏览器时使用受控的浏览器测试工具，标签按子会话隔离并在结束或解雇时清理。
+  - 支持用单个 `release-v<version>` tag 合并发布 Windows x64 与个人 Mac arm64 安装包，个人 Mac
+  仍通过个人更新源自动更新。
 
-  - 修复设计目录监听测试在慢速 CI 环境下的时序竞态，避免发布检查偶发超时。
+  - 修复 Windows 合并发布的 Linux 构建任务安装依赖时未携带 GitHub 令牌，导致下载 ripgrep 被 API 限流的问题。
 
 
   ---
 
 
-  个人测试通道 0.3.53：仅供信任 EnsoCode Local Signing 证书的 Mac arm64
-  使用。不是正式发布（latest），未公证。安装与重启由用户操作。
+  Windows x64 与个人 Mac arm64 合并发布 0.3.56：Mac 包仅供信任 EnsoCode Local Signing 证书的 Mac
+  arm64 使用，未公证。安装与重启由用户操作。
