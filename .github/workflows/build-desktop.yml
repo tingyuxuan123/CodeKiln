@@ -18,10 +18,14 @@ jobs:
   windows:
     uses: ./.github/workflows/build-windows.yml
     secrets: inherit
+    permissions:
+      contents: write
 
   personal-mac:
     uses: ./.github/workflows/build-personal-mac.yml
     secrets: inherit
+    permissions:
+      contents: write
 
   publish-desktop:
     needs: [windows, personal-mac]

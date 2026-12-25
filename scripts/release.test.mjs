@@ -551,6 +551,8 @@ test('单 release-v tag 合并构建 Windows 与个人 Mac，验收后发布 Lat
   assert.equal(workflow.jobs['personal-mac'].uses, './.github/workflows/build-personal-mac.yml');
   assert.equal(workflow.jobs.windows.secrets, 'inherit');
   assert.equal(workflow.jobs['personal-mac'].secrets, 'inherit');
+  assert.deepEqual(workflow.jobs.windows.permissions, { contents: 'write' });
+  assert.deepEqual(workflow.jobs['personal-mac'].permissions, { contents: 'write' });
 
   const publish = workflow.jobs['publish-desktop'];
   assert.deepEqual(publish.needs, ['windows', 'personal-mac']);
