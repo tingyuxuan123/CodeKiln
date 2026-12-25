@@ -6,6 +6,46 @@ import { useCodeHighlightOptions } from '@/hooks/useColorScheme';
 import { useI18n } from '@/i18n';
 import { buildChangeItems, type ChangeItemMemo } from '@/lib/changesItems';
 
+const DIFF_SCROLLBAR_HEIGHT = 12;
+
+/**
+ * `@pierre/diffs` 默认把横向滚动条压成 6px（含 1px 透明边，实际滑块仅 4px）且平时透明、
+ * 悬停只取极低对比的 `--diffs-bg-context`。在 Shadow DOM 的 `@layer unsafe` 中加高轨道并
+ * 提高明暗/壁纸通用的对比度，同时把 `itemMetrics.paddingBottom` 与轨道高度对齐，避免虚拟化高度偏差。
+ */
+const DIFF_SCROLLBAR_CSS = `
+:host {
+  --diffs-scrollbar-gutter-override: ${DIFF_SCROLLBAR_HEIGHT}px;
+}
+
+[data-code]::-webkit-scrollbar-track {
+  background-color: color-mix(in srgb, var(--diffs-mixer) 8%, transparent);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--diffs-mixer) 10%, transparent);
+}
+
+[data-code]::-webkit-scrollbar-thumb {
+  min-width: 32px;
+  background-color: color-mix(in srgb, var(--diffs-mixer) 34%, transparent);
+  background-clip: content-box;
+  border: 2px solid transparent;
+  border-radius: 999px;
+}
+
+[data-diff]:hover [data-code]::-webkit-scrollbar-thumb {
+  background-color: color-mix(in srgb, var(--diffs-mixer) 44%, transparent);
+}
+
+[data-diff]:hover [data-code]::-webkit-scrollbar-thumb:hover,
+[data-code]::-webkit-scrollbar-thumb:hover {
+  background-color: color-mix(in srgb, var(--diffs-mixer) 58%, transparent);
+}
+
+[data-diff]:hover [data-code]::-webkit-scrollbar-thumb:active,
+[data-code]::-webkit-scrollbar-thumb:active {
+  background-color: color-mix(in srgb, var(--diffs-mixer) 72%, transparent);
+}
+`;
+
 const OPTIONS = {
   theme: CODE_THEME,
   diffStyle: 'split',
@@ -13,6 +53,8 @@ const OPTIONS = {
   preferredHighlighter: 'shiki-js',
   overflow: 'scroll',
   stickyHeaders: true,
+  unsafeCSS: DIFF_SCROLLBAR_CSS,
+  itemMetrics: { paddingBottom: DIFF_SCROLLBAR_HEIGHT },
 } as const;
 const STYLE = { height: '100%', overflow: 'auto' } as const;
 const EXPANDED = new Set<string>();
