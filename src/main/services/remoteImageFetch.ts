@@ -2,7 +2,9 @@ import { lookup as dnsLookup } from 'node:dns';
 import http, { type IncomingMessage } from 'node:http';
 import https from 'node:https';
 import { isIP } from 'node:net';
+import tls from 'node:tls';
 import { sniffImageMime } from '@shared/imageSniff';
+import { shouldBypassProxy } from '@shared/proxy';
 import { isAllowedRemoteImageUrl, isPrivateOrReservedIp } from '@shared/remoteImageGuard';
 
 /**
@@ -40,9 +42,11 @@ export interface RemoteImageFetchOptions {
   maxBytes?: number;
   timeoutMs?: number;
   maxRedirects?: number;
+  proxyUrl?: string | null;
+  noProxy?: string;
   isAllowedUrl?: (url: string) => boolean;
   isAllowedAddress?: (ip: string) => boolean;
-  /** 域名 \u2192 IP；默认走系统 DNS。测试用来模拟 DNS rebinding 而不依赖真实网络 */
+  /** 域名 → IP；默认走系统 DNS。测试用来模拟 DNS rebinding 而不依赖真实网络 */
   resolveHost?: (hostname: string) => Promise<string>;
 }
 
@@ -55,6 +59,32 @@ function defaultResolveHost(hostname: string): Promise<string> {
   });
 }
 
+function parseProxyUrl(raw: string | null | undefined): URL | null {
+  if (!raw?.trim()) return null;
+  try {
+    const parsed = new URL(raw.trim());
+    return (parsed.protocol === 'http:' || parsed.protocol === 'https:') && parsed.hostname
+      ? parsed
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function formatHostIp(address: string): string {
+  return address.includes(':') ? `[${address}]` : address;
+}
+
+function proxyAuthorization(proxy: URL): string | undefined {
+  if (!proxy.username && !proxy.password) return undefined;
+  try {
+    const credentials = `${decodeURIComponent(proxy.username)}:${decodeURIComponent(proxy.password)}`;
+    return `Basic ${Buffer.from(credentials).toString('base64')}`;
+  } catch {
+    return `Basic ${Buffer.from(`${proxy.username}:${proxy.password}`).toString('base64')}`;
+  }
+}
+
 export async function fetchRemoteImageDataUrl(
   url: string,
   options: RemoteImageFetchOptions = {}
@@ -63,11 +93,14 @@ export async function fetchRemoteImageDataUrl(
     maxBytes = REMOTE_IMAGE_MAX_BYTES,
     timeoutMs = DEFAULT_TIMEOUT_MS,
     maxRedirects = DEFAULT_MAX_REDIRECTS,
+    proxyUrl,
+    noProxy,
     isAllowedUrl = isAllowedRemoteImageUrl,
     isAllowedAddress = (ip: string) => !isPrivateOrReservedIp(ip),
     resolveHost = defaultResolveHost,
     signal,
   } = options;
+  const parsedProxy = parseProxyUrl(proxyUrl);
 
   let current = url;
   for (let redirects = 0; redirects <= maxRedirects; redirects++) {
@@ -88,7 +121,8 @@ export async function fetchRemoteImageDataUrl(
     }
     if (signal?.aborted) return { ok: false, error: 'aborted' };
     if (!isAllowedAddress(address)) return { ok: false, error: 'blocked-address' };
-    const result = await fetchOnce(parsed, address, { maxBytes, timeoutMs, signal });
+    const proxy = parsedProxy && !shouldBypassProxy(hostname, noProxy) ? parsedProxy : null;
+    const result = await fetchOnce(parsed, address, { maxBytes, timeoutMs, signal, proxy });
     if (result.kind === 'redirect') {
       current = new URL(result.location, parsed).toString();
       continue;
@@ -105,19 +139,28 @@ type FetchOnceResult =
   | { kind: 'redirect'; location: string }
   | { kind: 'error'; error: string };
 
-/** 直连已校验的 `address`（不再让 TCP 层按主机名二次解析），Host/SNI 仍用原始主机名 */
+/** 直连或经代理隧道连接已校验的 `address`（不再按主机名二次解析），Host/SNI 仍用原始主机名 */
 function fetchOnce(
   parsed: URL,
   address: string,
-  opts: { maxBytes: number; timeoutMs: number; signal?: AbortSignal }
+  opts: { maxBytes: number; timeoutMs: number; signal?: AbortSignal; proxy: URL | null }
 ): Promise<FetchOnceResult> {
   return new Promise((resolve) => {
     const isHttps = parsed.protocol === 'https:';
-    const client = isHttps ? https : http;
+    const targetPort = Number(parsed.port || (isHttps ? 443 : 80));
     let settled = false;
-    const onAbort = () => {
-      finish({ kind: 'error', error: 'aborted' });
-      req.destroy();
+    const cleanups: Array<() => void> = [];
+    const registerCleanup = (fn: () => void) => {
+      cleanups.push(fn);
+    };
+    const cleanupAll = () => {
+      while (cleanups.length > 0) {
+        try {
+          cleanups.pop()?.();
+        } catch {
+          /* Best-effort teardown. */
+        }
+      }
     };
     const finish = (result: FetchOnceResult) => {
       if (settled) return;
@@ -125,69 +168,164 @@ function fetchOnce(
       opts.signal?.removeEventListener('abort', onAbort);
       resolve(result);
     };
-    const req = client.get(
-      {
-        protocol: parsed.protocol,
-        hostname: address,
-        port: parsed.port || (isHttps ? 443 : 80),
-        path: `${parsed.pathname}${parsed.search}`,
-        headers: { Host: parsed.hostname },
-        ...(isHttps ? { servername: parsed.hostname } : {}),
-        timeout: opts.timeoutMs,
-      },
-      (res: IncomingMessage) => {
-        const status = res.statusCode ?? 0;
-        if (status >= 300 && status < 400 && res.headers.location) {
-          const location = res.headers.location;
-          res.resume();
-          finish({ kind: 'redirect', location });
-          return;
-        }
-        if (status !== 200) {
-          res.resume();
-          finish({ kind: 'error', error: 'unavailable' });
-          return;
-        }
-        const contentType = (res.headers['content-type'] ?? '').split(';')[0].trim().toLowerCase();
-        if (!ALLOWED_CONTENT_TYPES.has(contentType)) {
-          res.resume();
-          finish({ kind: 'error', error: 'unsupported' });
-          return;
-        }
-        const declaredLength = Number(res.headers['content-length'] ?? 0);
-        if (Number.isFinite(declaredLength) && declaredLength > opts.maxBytes) {
+    const onAbort = () => {
+      finish({ kind: 'error', error: 'aborted' });
+      cleanupAll();
+    };
+    const handleResponse = (res: IncomingMessage) => {
+      const status = res.statusCode ?? 0;
+      if (status >= 300 && status < 400 && res.headers.location) {
+        const location = res.headers.location;
+        res.resume();
+        finish({ kind: 'redirect', location });
+        return;
+      }
+      if (status !== 200) {
+        res.resume();
+        finish({ kind: 'error', error: 'unavailable' });
+        return;
+      }
+      const contentType = (res.headers['content-type'] ?? '').split(';')[0].trim().toLowerCase();
+      if (!ALLOWED_CONTENT_TYPES.has(contentType)) {
+        res.resume();
+        finish({ kind: 'error', error: 'unsupported' });
+        return;
+      }
+      const declaredLength = Number(res.headers['content-length'] ?? 0);
+      if (Number.isFinite(declaredLength) && declaredLength > opts.maxBytes) {
+        res.destroy();
+        finish({ kind: 'error', error: 'too-large' });
+        return;
+      }
+      const chunks: Buffer[] = [];
+      let total = 0;
+      res.on('data', (chunk: Buffer) => {
+        total += chunk.length;
+        if (total > opts.maxBytes) {
           res.destroy();
           finish({ kind: 'error', error: 'too-large' });
           return;
         }
-        const chunks: Buffer[] = [];
-        let total = 0;
-        res.on('data', (chunk: Buffer) => {
-          total += chunk.length;
-          if (total > opts.maxBytes) {
-            res.destroy();
-            finish({ kind: 'error', error: 'too-large' });
+        chunks.push(chunk);
+      });
+      res.on('end', () => {
+        const buf = Buffer.concat(chunks);
+        // 不信任服务器声明的 Content-Type：内容魔数必须与它匹配，防服务端把 SVG/HTML 假装成位图 MIME
+        if (sniffImageMime(buf) !== contentType) {
+          finish({ kind: 'error', error: 'unsupported' });
+          return;
+        }
+        finish({ kind: 'ok', dataUrl: `data:${contentType};base64,${buf.toString('base64')}` });
+      });
+      res.on('error', () => finish({ kind: 'error', error: 'unavailable' }));
+    };
+
+    const attachRequestGuards = (req: http.ClientRequest) => {
+      registerCleanup(() => req.destroy());
+      req.on('timeout', () => {
+        req.destroy();
+        finish({ kind: 'error', error: 'timeout' });
+      });
+      req.on('error', () => finish({ kind: 'error', error: 'unavailable' }));
+    };
+
+    if (!opts.proxy) {
+      const client = isHttps ? https : http;
+      const servername = parsed.hostname.replace(/^\[|\]$/g, '');
+      const req = client.get(
+        {
+          protocol: parsed.protocol,
+          hostname: address,
+          port: targetPort,
+          path: `${parsed.pathname}${parsed.search}`,
+          headers: { Host: parsed.host },
+          ...(isHttps && !isIP(servername) ? { servername } : {}),
+          timeout: opts.timeoutMs,
+        },
+        handleResponse
+      );
+      attachRequestGuards(req);
+    } else {
+      const proxy = opts.proxy;
+      const proxyIsHttps = proxy.protocol === 'https:';
+      const proxyClient = proxyIsHttps ? https : http;
+      const proxyHost = proxy.hostname.replace(/^\[|\]$/g, '');
+      const proxyPort = Number(proxy.port || (proxyIsHttps ? 443 : 80));
+      const auth = proxyAuthorization(proxy);
+      const ipHost = formatHostIp(address);
+
+      if (!isHttps) {
+        const targetPath = `http://${ipHost}${parsed.port ? `:${parsed.port}` : ''}${parsed.pathname}${parsed.search}`;
+        const req = proxyClient.request(
+          {
+            protocol: proxy.protocol,
+            hostname: proxyHost,
+            port: proxyPort,
+            method: 'GET',
+            path: targetPath,
+            headers: {
+              Host: parsed.host,
+              ...(auth ? { 'Proxy-Authorization': auth } : {}),
+            },
+            timeout: opts.timeoutMs,
+          },
+          handleResponse
+        );
+        attachRequestGuards(req);
+        req.end();
+      } else {
+        const authority = `${ipHost}:${targetPort}`;
+        const connectReq = proxyClient.request({
+          protocol: proxy.protocol,
+          hostname: proxyHost,
+          port: proxyPort,
+          method: 'CONNECT',
+          path: authority,
+          headers: {
+            Host: authority,
+            ...(auth ? { 'Proxy-Authorization': auth } : {}),
+          },
+          timeout: opts.timeoutMs,
+        });
+        attachRequestGuards(connectReq);
+        connectReq.on('connect', (proxyRes, socket, head) => {
+          connectReq.setTimeout(0);
+          registerCleanup(() => socket.destroy());
+          if (settled) {
+            socket.destroy();
             return;
           }
-          chunks.push(chunk);
-        });
-        res.on('end', () => {
-          const buf = Buffer.concat(chunks);
-          // 不信任服务器声明的 Content-Type：内容魔数必须与它匹配，防服务端把 SVG/HTML 假装成位图 MIME
-          if (sniffImageMime(buf) !== contentType) {
-            finish({ kind: 'error', error: 'unsupported' });
+          if (proxyRes.statusCode !== 200) {
+            socket.destroy();
+            finish({ kind: 'error', error: 'unavailable' });
             return;
           }
-          finish({ kind: 'ok', dataUrl: `data:${contentType};base64,${buf.toString('base64')}` });
+          if (head.length > 0) socket.unshift(head);
+          const servername = parsed.hostname.replace(/^\[|\]$/g, '');
+          const tlsSocket = tls.connect({
+            socket,
+            ...(isIP(servername) ? {} : { servername }),
+          });
+          registerCleanup(() => tlsSocket.destroy());
+          const innerReq = https.get(
+            {
+              protocol: 'https:',
+              hostname: parsed.hostname,
+              port: targetPort,
+              path: `${parsed.pathname}${parsed.search}`,
+              headers: { Host: parsed.host },
+              agent: false,
+              createConnection: () => tlsSocket,
+              timeout: opts.timeoutMs,
+            },
+            handleResponse
+          );
+          attachRequestGuards(innerReq);
         });
-        res.on('error', () => finish({ kind: 'error', error: 'unavailable' }));
+        connectReq.end();
       }
-    );
-    req.on('timeout', () => {
-      req.destroy();
-      finish({ kind: 'error', error: 'timeout' });
-    });
-    req.on('error', () => finish({ kind: 'error', error: 'unavailable' }));
+    }
+
     opts.signal?.addEventListener('abort', onAbort, { once: true });
     if (opts.signal?.aborted) onAbort();
   });

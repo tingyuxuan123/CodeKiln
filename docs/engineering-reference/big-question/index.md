@@ -62,6 +62,7 @@
 | [kimi-cu-mcp-placeholder-args.md](kimi-cu-mcp-placeholder-args.md) | Kimi CU 报 AX pagination requires mode=ax / window_id 0 not found / kimi is not defined；js 通道 runtime socket Connection refused |
 | [plugin-iframe-nav-guard-spin.md](plugin-iframe-nav-guard-spin.md) | 打开插件侧栏面板后整个应用无响应，CDP 也连不上；主进程 100% CPU，单测全绿 |
 | [case-insensitive-module-resolution.md](case-insensitive-module-resolution.md) | 导入的组件是 undefined、渲染报 Element type is invalid，typecheck 却全绿；仅大小写不同的同目录模块被 vite 解析到错误文件 |
+| [partial-snapshot-wipes-plan-policy.md](partial-snapshot-wipes-plan-policy.md) | 生图接口几十秒就完成且 PNG 已落盘，聊天仍卡满 5 分 05 秒报 Image generation timed out；切换会话触发局部快照误清了 Plan 状态 |
 
 ## 共同教训
 

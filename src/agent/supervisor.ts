@@ -1759,7 +1759,8 @@ export class SessionSupervisor {
     if (
       command.type === 'plugin-tool-result' ||
       command.type === 'plugin-tool-progress' ||
-      command.type === 'plugin-intercept-result'
+      command.type === 'plugin-intercept-result' ||
+      command.type === 'image-generation-result'
     ) {
       const managed = this.sessions.get(command.identity.sessionId);
       if (!managed || !isSameGeneration(managed.identity, command.identity)) return;
@@ -1767,6 +1768,7 @@ export class SessionSupervisor {
       else if (command.type === 'plugin-tool-progress')
         managed.pluginTools?.progress(command.requestId, command.text);
       else if (command.type === 'plugin-intercept-result') managed.pluginEvents?.resolve(command);
+      else managed.imageGeneration?.resolve(command);
       return;
     }
     const identity =
@@ -1774,7 +1776,6 @@ export class SessionSupervisor {
         ? command.child
         : command.type === 'browser-result' ||
             command.type === 'design-result' ||
-            command.type === 'image-generation-result' ||
             command.type === 'computer-result' ||
             command.type === 'device-tool-result'
           ? command.identity
@@ -4378,6 +4379,7 @@ export class SessionSupervisor {
               commands: managed.commands,
               ...(managed.childMetadata ? { child: managed.childMetadata } : {}),
               ...(managed.customEntries.length > 0 ? { customEntries: managed.customEntries } : {}),
+              ...(managed.plan ? { planState: managed.plan.state() } : {}),
             },
           ],
         });

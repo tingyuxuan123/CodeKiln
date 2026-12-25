@@ -4101,4 +4101,74 @@ describe('SessionSupervisor custom parent system prompt', () => {
     );
     await supervisor.shutdown();
   });
+
+  it('image-generation-result 不排在会话串行门后，即便门被占用也能立即结算生图工具', async () => {
+    const events: AgentWorkerEvent[] = [];
+    const root = mkdtempSync(path.join(tmpdir(), 'enso-image-gate-'));
+    const supervisor = new SessionSupervisor({
+      emit: (event) => events.push(event),
+      agentDir: root,
+      sessionDir: root,
+    });
+    try {
+      supervisor.handleCommand({ type: 'set-image-generation-config', generate: true, edit: true });
+      supervisor.handleCommand({
+        type: 'spawn-parent',
+        identity: parent,
+        cwd: root,
+        model,
+        approvalMode: 'full',
+      });
+      await waitFor(events, 'parent-ready');
+      const tools = mocks.createAgentSession.mock.calls.at(-1)![0].customTools as ToolDefinition[];
+      const current = mocks.sessions.at(-1)! as ReturnType<typeof session>;
+      const gen = tools.find((tool) => tool.name === 'generate_image')!;
+      let releaseSteer!: () => void;
+      current.steer.mockImplementation(
+        () =>
+          new Promise<'queued'>((resolve) => {
+            releaseSteer = () => resolve('queued');
+          })
+      );
+      const pendingImage = gen.execute(
+        'img-call',
+        { prompt: 'cat' },
+        undefined,
+        undefined,
+        undefined as never
+      );
+      await waitFor(events, 'image-generation-invoke');
+      const invoke = events.findLast(
+        (event) => event.type === 'image-generation-invoke'
+      ) as Extract<AgentWorkerEvent, { type: 'image-generation-invoke' }>;
+      // 占用会话串行门：steer 未返回前，门内后续命令会被阻塞。
+      supervisor.handleCommand({
+        type: 'steer',
+        identity: parent,
+        text: 'wait in gate',
+      });
+      await settleUntil(() => typeof releaseSteer === 'function');
+      const image = {
+        id: '12345678-1234-4123-8123-123456789abc',
+        path: '.codekiln/images/12345678-1234-4123-8123-123456789abc.png',
+        mimeType: 'image/png',
+      };
+      supervisor.handleCommand({
+        type: 'image-generation-result',
+        identity: parent,
+        requestId: invoke.requestId,
+        ok: true,
+        result: { ok: true, image },
+      });
+      const settled = await Promise.race([
+        pendingImage.then(() => 'resolved'),
+        new Promise<string>((resolve) => setTimeout(() => resolve('blocked'), 100)),
+      ]);
+      expect(settled).toBe('resolved');
+      releaseSteer();
+    } finally {
+      await supervisor.shutdown();
+      await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 30 });
+    }
+  });
 });

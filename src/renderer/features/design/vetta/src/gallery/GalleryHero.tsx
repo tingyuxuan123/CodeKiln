@@ -25,6 +25,7 @@ export interface GalleryHeroProps {
 	onKeywordChange: (keyword: string) => void;
 	onRefresh: () => void;
 	onImport: () => void;
+	onMoonvy?: () => void;
 	onCreate: () => void;
 	onBrowseStyles: () => void;
 }
@@ -39,6 +40,7 @@ export function GalleryHero({
 	onKeywordChange,
 	onRefresh,
 	onImport,
+	onMoonvy,
 	onCreate,
 	onBrowseStyles,
 }: GalleryHeroProps) {
@@ -115,6 +117,12 @@ export function GalleryHero({
 					>
 						{t("gallery.action.import")}
 					</button>
+					{onMoonvy && (
+						<button type="button" onClick={onMoonvy} disabled={busy}
+							className="vetd-hero-field flex h-9 items-center rounded-xl px-3.5 text-xs text-foreground transition-colors hover:bg-accent/60 disabled:opacity-40">
+							{t("gallery.moonvy.title")}
+						</button>
+					)}
 					<button
 						type="button"
 						onClick={onRefresh}

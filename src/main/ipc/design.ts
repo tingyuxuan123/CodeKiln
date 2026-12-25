@@ -1,7 +1,13 @@
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { toDesignSdkPath } from '@shared/design/paths';
-import type { DesignCanvasPresence, DesignResult, DesignRootRef } from '@shared/types/design';
+import type {
+  DesignCanvasPresence,
+  DesignMoonvyRequest,
+  DesignMoonvyResponse,
+  DesignResult,
+  DesignRootRef,
+} from '@shared/types/design';
 import { IPC_CHANNELS } from '@shared/types/ipc';
 import { app, BrowserWindow, ipcMain, shell } from 'electron';
 import { setDesignCanvasCwds } from '../services/agentHost';
@@ -17,6 +23,7 @@ import {
   parseCapture,
   parseEngine,
   parseFs,
+  parseMoonvy,
   parseNetwork,
   parseOpenFiles,
   parsePreview,
@@ -72,9 +79,14 @@ export function createDesignHandlers(deps: {
   /** 独立设计窗口绑定的根会话（Main 权威）；主窗口等其它 sender 返回 null。 */
   dedicatedSession(senderId: number): string | null;
   projects?: DesignProjectsService;
+  moonvy?(
+    request: Exclude<DesignMoonvyRequest, { op: 'cancel' }>,
+    signal: AbortSignal
+  ): Promise<DesignMoonvyResponse>;
   preview?: DesignPreviewService;
 }) {
   const attached = new Set<number>();
+  const imports = new Map<number, AbortController>();
   const canvases = new Map<number, DesignCanvasPresence & { cwd?: string }>();
   let lastCwds = '[]';
   const publish = () => {
@@ -89,6 +101,8 @@ export function createDesignHandlers(deps: {
     deps.canvasCwds(cwds);
   };
   const release = (owner: number) => {
+    imports.get(owner)?.abort();
+    imports.delete(owner);
     attached.delete(owner);
     canvases.delete(owner);
     publish();
@@ -175,6 +189,24 @@ export function createDesignHandlers(deps: {
       mainOnly(_event);
       const request = parseProjects(raw);
       return request && deps.projects ? deps.projects.request(request) : invalid();
+    }),
+    moonvy: guard(async (event, raw) => {
+      mainOnly(event);
+      const request = parseMoonvy(raw);
+      if (!request || !deps.moonvy) return invalid();
+      const owner = event.sender.id;
+      imports.get(owner)?.abort();
+      if (request.op === 'cancel') return { ok: true, cancelled: true };
+      const controller = new AbortController();
+      imports.set(owner, controller);
+      try {
+        const result = await deps.moonvy(request, controller.signal);
+        return controller.signal.aborted
+          ? { ok: false, code: 'ABORTED', error: 'Moonvy import cancelled' }
+          : result;
+      } finally {
+        if (imports.get(owner) === controller) imports.delete(owner);
+      }
     }),
     preview: guard(async (event, raw) => {
       const request = parsePreview(raw);
@@ -320,6 +352,8 @@ export function registerDesignHandlers(): void {
       scripts,
       watch,
       storage,
+      moonvy: async (request, signal) =>
+        (await import('../services/design/moonvyReader')).requestMoonvy(request, signal),
       projects: new DesignProjectsService(
         join(app.getPath('documents'), 'EnsoCode', 'Designs'),
         registry,
@@ -347,6 +381,7 @@ export function registerDesignHandlers(): void {
     [IPC_CHANNELS.DESIGN_SAVE_AS, 'saveAs'],
     [IPC_CHANNELS.DESIGN_OPEN_FILES, 'openFiles'],
     [IPC_CHANNELS.DESIGN_PROJECTS, 'projects'],
+    [IPC_CHANNELS.DESIGN_MOONVY, 'moonvy'],
     [IPC_CHANNELS.DESIGN_PREVIEW, 'preview'],
     [IPC_CHANNELS.DESIGN_WATCH, 'watch'],
     [IPC_CHANNELS.DESIGN_UNWATCH, 'unwatch'],

@@ -913,6 +913,7 @@ export const IPC_PRODUCT_COVERAGE = {
   DESIGN_SAVE_AS: excluded('Design export via a user-confirmed native save dialog.'),
   DESIGN_OPEN_FILES: excluded('Design share import through a user-confirmed native file picker.'),
   DESIGN_PROJECTS: excluded('Design gallery project creation and reversible visibility controls.'),
+  DESIGN_MOONVY: excluded('User-selected Moonvy artboards imported from the design gallery.'),
   DESIGN_PREVIEW: excluded('Isolated sandbox origin for read-only design share previews.'),
   DESIGN_WATCH: excluded('Design runtime directory watch.'),
   DESIGN_UNWATCH: excluded('Design runtime directory watch.'),

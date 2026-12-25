@@ -2,11 +2,12 @@ import { createServer, type Server } from 'node:http';
 import { afterEach, describe, expect, it } from 'vitest';
 import { fetchRemoteImageDataUrl } from './remoteImageFetch';
 
-let server: Server | null = null;
+const servers: Server[] = [];
 afterEach(async () => {
-  if (!server) return;
-  await new Promise((resolve) => server?.close(resolve));
-  server = null;
+  while (servers.length > 0) {
+    const current = servers.pop();
+    if (current) await new Promise((resolve) => current.close(resolve));
+  }
 });
 
 function listen(
@@ -14,20 +15,30 @@ function listen(
     req: import('node:http').IncomingMessage,
     res: import('node:http').ServerResponse
   ) => void
-): Promise<number> {
+): Promise<{ port: number; server: Server }> {
   return new Promise((resolve) => {
-    server = createServer(handler);
+    const server = createServer(handler);
+    servers.push(server);
     server.listen(0, '127.0.0.1', () => {
-      const address = server?.address();
-      resolve(typeof address === 'object' && address ? address.port : 0);
+      const address = server.address();
+      resolve({ port: typeof address === 'object' && address ? address.port : 0, server });
     });
   });
+}
+
+async function listenPort(
+  handler: (
+    req: import('node:http').IncomingMessage,
+    res: import('node:http').ServerResponse
+  ) => void
+): Promise<number> {
+  return (await listen(handler)).port;
 }
 
 describe('fetchRemoteImageDataUrl', () => {
   it('上游返回 IPv4-mapped IPv6 环回地址时不会连接', async () => {
     let hit = false;
-    const port = await listen((_req, res) => {
+    const port = await listenPort((_req, res) => {
       hit = true;
       res.writeHead(200, { 'Content-Type': 'image/png' });
       res.end(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 0, 0, 0]));
@@ -53,7 +64,7 @@ describe('fetchRemoteImageDataUrl', () => {
 
   it('下载途中取消会关闭请求，而不是等到超时', async () => {
     const controller = new AbortController();
-    const port = await listen((_req, res) => {
+    const port = await listenPort((_req, res) => {
       res.writeHead(200, { 'Content-Type': 'image/png' });
       res.write(Buffer.from([0x89, 0x50]));
       controller.abort();
@@ -86,7 +97,7 @@ describe('fetchRemoteImageDataUrl', () => {
   const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
   it('放行地址下载真实位图，返回正确 mime 的 data URL', async () => {
-    const port = await listen((_req, res) => {
+    const port = await listenPort((_req, res) => {
       res.writeHead(200, { 'Content-Type': 'image/png' });
       res.end(PNG_MAGIC);
     });
@@ -102,7 +113,7 @@ describe('fetchRemoteImageDataUrl', () => {
   });
 
   it('服务器声明 Content-Type 为位图但实际内容是 SVG/HTML 时拒绝（不信任服务器自报）', async () => {
-    const port = await listen((_req, res) => {
+    const port = await listenPort((_req, res) => {
       res.writeHead(200, { 'Content-Type': 'image/png' });
       res.end('<svg onload="alert(1)"></svg>');
     });
@@ -115,7 +126,7 @@ describe('fetchRemoteImageDataUrl', () => {
   });
 
   it('拒绝非位图 Content-Type（防止把任意响应当图片塞进 DOM）', async () => {
-    const port = await listen((_req, res) => {
+    const port = await listenPort((_req, res) => {
       res.writeHead(200, { 'Content-Type': 'text/html' });
       res.end('<html></html>');
     });
@@ -128,7 +139,7 @@ describe('fetchRemoteImageDataUrl', () => {
   });
 
   it('svg 徽章类内容（README badge 常见形态）声明与实际都是 image/svg+xml 时放行', async () => {
-    const port = await listen((_req, res) => {
+    const port = await listenPort((_req, res) => {
       res.writeHead(200, { 'Content-Type': 'image/svg+xml; charset=utf-8' });
       res.end('<svg xmlns="http://www.w3.org/2000/svg"><rect/></svg>');
     });
@@ -146,7 +157,7 @@ describe('fetchRemoteImageDataUrl', () => {
   });
 
   it('超过大小上限拒绝', async () => {
-    const port = await listen((_req, res) => {
+    const port = await listenPort((_req, res) => {
       res.writeHead(200, { 'Content-Type': 'image/png' });
       res.end(Buffer.alloc(20));
     });
@@ -160,7 +171,7 @@ describe('fetchRemoteImageDataUrl', () => {
   });
 
   it('重定向到内网地址时中止，不跟随', async () => {
-    const port = await listen((_req, res) => {
+    const port = await listenPort((_req, res) => {
       res.writeHead(302, { Location: 'http://127.0.0.1:1/internal.png' });
       res.end();
     });
@@ -170,5 +181,115 @@ describe('fetchRemoteImageDataUrl', () => {
       resolveHost: async () => '127.0.0.1',
     });
     expect(result).toEqual({ ok: false, error: 'blocked-address' });
+  });
+
+  it('配置 HTTP 代理时经代理转发到已校验 IP 并保留目标 Host', async () => {
+    const targetHosts: string[] = [];
+    const targetPort = await listenPort((req, res) => {
+      targetHosts.push(String(req.headers.host ?? ''));
+      res.writeHead(200, { 'Content-Type': 'image/png' });
+      res.end(PNG_MAGIC);
+    });
+    const proxyRequests: { url: string; host: string }[] = [];
+    const { port: proxyPort } = await listen((req, res) => {
+      proxyRequests.push({ url: req.url ?? '', host: String(req.headers.host ?? '') });
+      const upstream = new URL(req.url ?? '');
+      import('node:http').then(({ get }) => {
+        get(
+          {
+            hostname: upstream.hostname,
+            port: upstream.port,
+            path: `${upstream.pathname}${upstream.search}`,
+            headers: { Host: req.headers.host },
+          },
+          (upRes) => {
+            res.writeHead(upRes.statusCode ?? 502, upRes.headers);
+            upRes.pipe(res);
+          }
+        );
+      });
+    });
+
+    const result = await fetchRemoteImageDataUrl(`http://images.example.com:${targetPort}/a.png`, {
+      isAllowedUrl: () => true,
+      isAllowedAddress: () => true,
+      resolveHost: async () => '127.0.0.1',
+      proxyUrl: `http://127.0.0.1:${proxyPort}`,
+    });
+
+    expect(result).toEqual({
+      ok: true,
+      dataUrl: `data:image/png;base64,${PNG_MAGIC.toString('base64')}`,
+    });
+    expect(proxyRequests).toEqual([
+      { url: `http://127.0.0.1:${targetPort}/a.png`, host: `images.example.com:${targetPort}` },
+    ]);
+    expect(targetHosts).toEqual([`images.example.com:${targetPort}`]);
+  });
+
+  it('命中 noProxy 的主机绕过代理直连目标', async () => {
+    let proxyHit = false;
+    const targetPort = await listenPort((_req, res) => {
+      res.writeHead(200, { 'Content-Type': 'image/png' });
+      res.end(PNG_MAGIC);
+    });
+    const proxyPort = await listenPort((_req, res) => {
+      proxyHit = true;
+      res.writeHead(502);
+      res.end();
+    });
+
+    const result = await fetchRemoteImageDataUrl(`http://images.example.com:${targetPort}/a.png`, {
+      isAllowedUrl: () => true,
+      isAllowedAddress: () => true,
+      resolveHost: async () => '127.0.0.1',
+      proxyUrl: `http://127.0.0.1:${proxyPort}`,
+      noProxy: 'localhost, *.example.com',
+    });
+
+    expect(result).toEqual({
+      ok: true,
+      dataUrl: `data:image/png;base64,${PNG_MAGIC.toString('base64')}`,
+    });
+    expect(proxyHit).toBe(false);
+  });
+
+  it('走代理时 DNS rebinding 仍被拦截，不会连接代理', async () => {
+    let proxyHit = false;
+    const proxyPort = await listenPort((_req, res) => {
+      proxyHit = true;
+      res.writeHead(200, { 'Content-Type': 'image/png' });
+      res.end(PNG_MAGIC);
+    });
+    const result = await fetchRemoteImageDataUrl('https://images.example.com/a.png', {
+      isAllowedUrl: () => true,
+      resolveHost: async () => '127.0.0.1',
+      proxyUrl: `http://127.0.0.1:${proxyPort}`,
+    });
+    expect(result).toEqual({ ok: false, error: 'blocked-address' });
+    expect(proxyHit).toBe(false);
+  });
+
+  it('HTTPS 目标走代理时通过 CONNECT 已校验 IP 建立隧道', async () => {
+    const connectTargets: string[] = [];
+    const { port: proxyPort, server: proxyServer } = await listen((_req, res) => {
+      res.writeHead(405);
+      res.end();
+    });
+    proxyServer.on('connect', (req, socket) => {
+      connectTargets.push(req.url ?? '');
+      socket.write('HTTP/1.1 502 Bad Gateway\r\n\r\n');
+      socket.destroy();
+    });
+
+    const result = await fetchRemoteImageDataUrl('https://images.example.com:8443/a.png', {
+      isAllowedUrl: () => true,
+      isAllowedAddress: () => true,
+      resolveHost: async () => '198.51.100.7',
+      proxyUrl: `http://127.0.0.1:${proxyPort}`,
+    });
+
+    expect(result).toEqual({ ok: false, error: 'unavailable' });
+    expect(connectTargets).toEqual(['198.51.100.7:8443']);
   });
 });

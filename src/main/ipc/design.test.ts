@@ -30,6 +30,53 @@ vi.mock('../services/agentHost', () => ({ setDesignCanvasCwds: vi.fn() }));
 import { createDesignHandlers } from './design';
 
 const temps: string[] = [];
+it('取消月维导入只终止同窗口的请求', async () => {
+  const { event, deps } = await fixture();
+  const pending = Promise.withResolvers<{ ok: true; name: string; boards: [] }>();
+  let running: AbortSignal | undefined;
+  const moonvy = vi.fn((_request: unknown, signal: AbortSignal) => {
+    running = signal;
+    return pending.promise;
+  });
+  const { moonvy: request } = createDesignHandlers({ ...deps, moonvy });
+  const id = '12345678-0123-4567-abcd-012345678901';
+  const result = request(event, { op: 'scan', url: `https://moonvy.com/project/${id}/${id}` });
+  await request({ ...event, sender: { ...event.sender, id: 9 } }, { op: 'cancel' });
+  expect(running?.aborted).toBe(false);
+  await request(event, { op: 'cancel' });
+  expect(running?.aborted).toBe(true);
+  pending.resolve({ ok: true, name: 'ignored', boards: [] });
+  expect(await result).toMatchObject({ ok: false, code: 'ABORTED' });
+});
+it('月维只向主窗口开放，限定链接和所选画板，不接受资源地址或本地路径', async () => {
+  const { event, deps } = await fixture();
+  const moonvy = vi.fn(async () => ({ ok: true as const, boards: [], name: 'demo' }));
+  const { moonvy: request } = createDesignHandlers({ ...deps, moonvy });
+  const id = '12345678-0123-4567-abcd-012345678901';
+  const url = `https://moonvy.com/project/${id}/${id}`;
+  for (const raw of [
+    { op: 'scan', url: url.replace('moonvy.com', 'moonvy.com.invalid') },
+    { op: 'scan', url: url.replace('https:', 'http:') },
+    { op: 'scan', url: url.replace('moonvy', 'user@moonvy') },
+    { op: 'scan', url, path: '/tmp' },
+    { op: 'convert', url, ids: [] },
+    { op: 'convert', url, ids: [id, id] },
+    { op: 'convert', url, ids: ['/path'] },
+    { op: 'convert', url, ids: [id], src: 'https://example.org' },
+  ])
+    expect(await request(event, raw)).toMatchObject({ ok: false, code: 'INVALID_ARGUMENT' });
+  const dedicated = createDesignHandlers({ ...deps, moonvy, dedicatedSession: () => 's' });
+  expect(await dedicated.moonvy(event, { op: 'scan', url })).toMatchObject({
+    ok: false,
+    code: 'PERMISSION_DENIED',
+  });
+  expect(moonvy).not.toHaveBeenCalled();
+  expect(await request(event, { op: 'scan', url: `${url}/?view=1#test` })).toMatchObject({
+    ok: true,
+    name: 'demo',
+  });
+  expect(moonvy).toHaveBeenCalledWith({ op: 'scan', url }, expect.any(AbortSignal));
+});
 it.each([
   ['c:\\工作区\\app', 'C:/工作区/app'],
   ['c:\\', 'C:/'],

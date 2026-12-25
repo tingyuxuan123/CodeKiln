@@ -3,6 +3,7 @@ import type {
   DesignCaptureRequest,
   DesignEngineRequest,
   DesignFsRequest,
+  DesignMoonvyRequest,
   DesignNetworkRequest,
   DesignOpenFilesRequest,
   DesignPreviewRequest,
@@ -16,6 +17,7 @@ import type {
   DesignStorageRequest,
   DesignWatchRequest,
 } from '@shared/types/design';
+import { MOONVY_SELECTION_LIMIT } from '@shared/types/design';
 import { MAX_FILE_BYTES, record } from './errors';
 import { externalUrl } from './network';
 import { validDesignProjectName } from './projects';
@@ -32,6 +34,31 @@ const integer = (v: unknown, min: number, max: number): v is number =>
   typeof v === 'number' && Number.isInteger(v) && v >= min && v <= max;
 const keys = (v: Record<string, unknown>, allowed: string[]): boolean =>
   Object.keys(v).every((k) => allowed.includes(k));
+
+export const moonvyId = (id: unknown): id is string =>
+  typeof id === 'string' && /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(id);
+
+export function parseMoonvy(v: unknown): DesignMoonvyRequest | null {
+  if (!record(v)) return null;
+  if (v.op === 'cancel' && keys(v, ['op'])) return { op: 'cancel' };
+  if (!text(v.url, 2048)) return null;
+  const parts = /^https:\/\/moonvy\.com\/project\/([^/?#]+)\/([^/?#]+)\/?(?:[?#].*)?$/.exec(
+    v.url.trim()
+  );
+  if (!parts || !moonvyId(parts[1]) || !moonvyId(parts[2])) return null;
+  const url = `https://moonvy.com/project/${parts[1]}/${parts[2]}`;
+  if (v.op === 'scan' && keys(v, ['op', 'url'])) return { op: 'scan', url };
+  if (
+    v.op !== 'convert' ||
+    !keys(v, ['op', 'url', 'ids']) ||
+    !strings(v.ids, MOONVY_SELECTION_LIMIT) ||
+    !v.ids.length ||
+    !v.ids.every(moonvyId) ||
+    new Set(v.ids).size !== v.ids.length
+  )
+    return null;
+  return { op: 'convert', url, ids: [...v.ids] };
+}
 
 export function parseProjects(v: unknown): DesignProjectsRequest | null {
   if (!record(v)) return null;

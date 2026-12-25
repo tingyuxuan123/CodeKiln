@@ -89,6 +89,13 @@ Open Vetta 的业务代码保留在 `src/renderer/features/design/vetta/`，宿�
   并继续可打开；两处重名均会在新建时避开。分享包导入、导出路径不受此默认值影响。
 - 画廊只导航 root 会话；child 按父+tab 路由，不能直接设为根 activeId。
   离开画廊后的创建/导入回调不得抢回导航；已完成写入不伪称已取消。
+- 画廊「从月维导入」使用内置浏览器的登录状态，只支持 `https://moonvy.com/project/<项目 UUID>/<目录 UUID>`
+  的画板视图。Main 用临时无 preload 的沙箱页读取当前目录；月维有虚拟渲染，不能用可见缩略图数代替
+  完整画板集合。`moonvy.ts` 适配的是网页数据而非公开 API，页面更新时检查 `loveStage`、`fetchFull`
+  和 `files.genome`。只读选中的详情；原图、标注与切图限定月维文件域，拒绝重定向，不向素材请求转发登录凭据。
+  缺标注可保留原图，权限拒绝则中止。`moonvyLayers.ts` 将标注转为静态 JSX 和本地图片引用，不执行外来源码；
+  使用新建项目 ID 和独占写入，不向旧稿同步。回归：`moonvy.test.ts`、`moonvyLayers.test.ts`、
+  `moonvy-import.test.ts`、`MoonvyImportDialog.test.tsx`。
 
 ## 回归与重建
 

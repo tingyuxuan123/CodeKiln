@@ -41,6 +41,7 @@ export class ProxyConfig {
   private mode: ProxyMode = 'system';
   private customProxyUrl = '';
   private proxyUrl: string | null = null;
+  private noProxy = '';
   private resolutionPromise: Promise<boolean> = Promise.resolve(true);
   private readonly sessions = new Set<Session>();
   private readonly inheritedNoProxy = process.env.no_proxy || process.env.NO_PROXY || '';
@@ -61,6 +62,10 @@ export class ProxyConfig {
 
   getProxyUrl(): string | null {
     return this.proxyUrl;
+  }
+
+  getNoProxy(): string {
+    return this.noProxy;
   }
 
   getProxyMode(): ProxyMode {
@@ -142,6 +147,7 @@ export class ProxyConfig {
 
   private commitProxy(proxyUrl: string, noProxy: string): void {
     this.proxyUrl = proxyUrl;
+    this.noProxy = noProxy;
     const patch = proxyEnvPatch(proxyUrl, noProxy);
     applyEnv(patch);
     installFetchDispatcher(proxyUrl, noProxy);
@@ -150,6 +156,7 @@ export class ProxyConfig {
 
   private commitDirect(): void {
     this.proxyUrl = null;
+    this.noProxy = '';
     const patch = proxyEnvPatch(null, '');
     applyEnv(patch);
     installFetchDispatcher(null, '');

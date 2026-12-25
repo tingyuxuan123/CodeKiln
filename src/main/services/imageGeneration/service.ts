@@ -65,6 +65,10 @@ export interface ImageGenerationDeps {
   fetch?: typeof fetch;
   /** 默认实现是公网图片代理 `fetchRemoteImageDataUrl`；测试注入用。 */
   download?: (url: string, signal: AbortSignal) => Promise<RemoteImageFetchResult>;
+  /** 默认在 Electron 运行时等待 ProxyConfig 就绪；测试注入用。 */
+  prepare?: () => Promise<void>;
+  /** 默认在 Electron 运行时读取 ProxyConfig 当前代理配置；测试注入用。 */
+  proxy?: () => Promise<{ proxyUrl: string | null; noProxy: string }>;
   /** 仅测试用：固定产物 id，验证不覆盖已有文件。 */
   nextId?: () => string;
 }
@@ -174,6 +178,11 @@ async function run(
     : AbortSignal.timeout(IMAGE_REQUEST_TIMEOUT_MS);
   const fetchImpl = deps.fetch ?? fetch;
   throwIfAborted(signal);
+  const prepareImpl = deps.prepare ?? (!deps.fetch ? defaultPrepare : undefined);
+  if (prepareImpl) {
+    await withAbort(prepareImpl(), requestSignal);
+    throwIfAborted(signal);
+  }
 
   const response = await fetchImpl(endpoint, {
     method: 'POST',
@@ -495,7 +504,7 @@ async function readResultImage(
     );
   }
   if (typeof item.url === 'string' && item.url.length > 0) {
-    const downloadImpl = deps.download ?? defaultDownload;
+    const downloadImpl = deps.download ?? ((url, sig) => defaultDownload(url, sig, deps.proxy));
     const downloaded = await downloadImpl(item.url, requestSignal);
     if (!downloaded.ok) {
       throw new GenerationError(
@@ -545,12 +554,41 @@ function decodeImage(bytes: Buffer, unsupportedMessage: string): ImageBytes {
   return { bytes, mimeType };
 }
 
-function defaultDownload(url: string, signal: AbortSignal): Promise<RemoteImageFetchResult> {
+async function defaultPrepare(): Promise<void> {
+  if (!process.versions.electron) return;
+  try {
+    const { getProxyConfig } = await import('../proxyConfig');
+    await getProxyConfig().whenReady();
+  } catch {
+    /* Non-Electron or proxy unavailable: proceed directly. */
+  }
+}
+
+async function defaultProxy(): Promise<{ proxyUrl: string | null; noProxy: string }> {
+  if (!process.versions.electron) return { proxyUrl: null, noProxy: '' };
+  try {
+    const { getProxyConfig } = await import('../proxyConfig');
+    const config = getProxyConfig();
+    await config.whenReady();
+    return { proxyUrl: config.getProxyUrl(), noProxy: config.getNoProxy() };
+  } catch {
+    return { proxyUrl: null, noProxy: '' };
+  }
+}
+
+async function defaultDownload(
+  url: string,
+  signal: AbortSignal,
+  proxyResolver?: () => Promise<{ proxyUrl: string | null; noProxy: string }>
+): Promise<RemoteImageFetchResult> {
+  const { proxyUrl, noProxy } = await withAbort((proxyResolver ?? defaultProxy)(), signal);
   // 走现有公网图片代理：它自己带协议/字面量 IP/DNS rebinding/重定向/大小/魔数校验，
-  // 且不会把 API key 发给 CDN。这里只补 32MiB 上限、超时与取消。
+  // 且不会把 API key 发给 CDN。这里补 32MiB 上限、超时、取消与当前应用代理。
   const options: RemoteImageFetchOptions & { signal?: AbortSignal } = {
     maxBytes: MAX_IMAGE_BYTES,
     timeoutMs: IMAGE_REQUEST_TIMEOUT_MS,
+    proxyUrl,
+    noProxy,
     signal,
   };
   return withAbort(fetchRemoteImageDataUrl(url, options), signal);

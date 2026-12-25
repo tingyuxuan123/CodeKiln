@@ -5,7 +5,11 @@ type PluginPlanEvent =
   | { type: 'plan-state'; identity: SessionIdentity; state: PlanState | undefined }
   | { type: 'parent-ready' | 'parent-ended' | 'parent-rejected'; identity: SessionIdentity }
   | { type: 'worker-exited'; identity?: SessionIdentity }
-  | { type: 'snapshot'; sessions: readonly { identity: SessionIdentity; planState?: PlanState }[] };
+  | {
+      type: 'snapshot';
+      partial?: boolean;
+      sessions: readonly { identity: SessionIdentity; planState?: PlanState }[];
+    };
 
 /** Accepts unrelated worker events as well, so the actual event subscriber has one wiring point. */
 export function observePluginPlanEvent(
@@ -17,8 +21,15 @@ export function observePluginPlanEvent(
     states.set(event.identity, event.state);
   else if (event.type === 'parent-ready' && 'identity' in event) states.ready(event.identity);
   else if (event.type === 'snapshot' && 'sessions' in event) {
-    states.clear();
-    for (const session of event.sessions) states.set(session.identity, session.planState);
+    if ('partial' in event && event.partial) {
+      for (const session of event.sessions) {
+        if (session.planState !== undefined) states.set(session.identity, session.planState);
+        else states.ready(session.identity);
+      }
+    } else {
+      states.clear();
+      for (const session of event.sessions) states.set(session.identity, session.planState);
+    }
   } else if (
     event.type === 'parent-ended' ||
     event.type === 'parent-rejected' ||

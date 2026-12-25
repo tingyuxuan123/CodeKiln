@@ -76,4 +76,45 @@ describe('插件 generation plan 策略', () => {
     states.clear();
     expect(states.allows(identity)).toBe(false);
   });
+  it('局部 snapshot（partial: true）不会清空其他活跃会话，空局部快照也不清空', () => {
+    const states = new PluginPlanStates();
+    const other = { sessionId: 'other', generation: 'g2' };
+    observePluginPlanEvent(states, { type: 'parent-ready', identity });
+    observePluginPlanEvent(states, { type: 'parent-ready', identity: other });
+    observePluginPlanEvent(states, {
+      type: 'snapshot',
+      partial: true,
+      sessions: [{ identity: other }],
+    });
+    expect(states.allows(identity)).toBe(true);
+    expect(states.allows(other)).toBe(true);
+    observePluginPlanEvent(states, {
+      type: 'snapshot',
+      partial: true,
+      sessions: [],
+    });
+    expect(states.allows(identity)).toBe(true);
+    expect(states.allows(other)).toBe(true);
+  });
+  it('局部 snapshot 缺省 planState 不降级同代 planning 限制，显式 planState 正常更新', () => {
+    const states = new PluginPlanStates();
+    observePluginPlanEvent(states, {
+      type: 'plan-state',
+      identity,
+      state: { active: true, resolutions: {} },
+    });
+    expect(states.allows(identity)).toBe(false);
+    observePluginPlanEvent(states, {
+      type: 'snapshot',
+      partial: true,
+      sessions: [{ identity }],
+    });
+    expect(states.allows(identity)).toBe(false);
+    observePluginPlanEvent(states, {
+      type: 'snapshot',
+      partial: true,
+      sessions: [{ identity, planState: { active: false, resolutions: {} } }],
+    });
+    expect(states.allows(identity)).toBe(true);
+  });
 });

@@ -99,6 +99,39 @@ export interface DesignProjectEntry {
   projectId: string;
   path: string;
 }
+
+export const MOONVY_SELECTION_LIMIT = 50;
+export type DesignMoonvyRequest =
+  | { op: 'cancel' }
+  | { op: 'scan'; url: string }
+  | { op: 'convert'; url: string; ids: string[] };
+export interface MoonvyBoard {
+  id: string;
+  title: string;
+  width: number;
+  height: number;
+  x: number;
+  y: number;
+}
+export interface MoonvyConversion {
+  name: string;
+  frames: Array<
+    MoonvyBoard & {
+      source: string;
+      textCount: number;
+      sliceCount: number;
+      layerCount: number;
+    }
+  >;
+  assets: Array<{ name: string; data: string }>;
+}
+export type DesignMoonvyResponse =
+  | (DesignFailure & { boardId?: string })
+  | ({ ok: true } & (
+      | { cancelled: true }
+      | { name: string; boards: MoonvyBoard[] }
+      | MoonvyConversion
+    ));
 export type DesignProjectsRequest =
   | { op: 'list' }
   | { op: 'create'; name: string }

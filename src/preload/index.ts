@@ -205,6 +205,8 @@ import type {
   DesignFsRequest,
   DesignFsResponse,
   DesignHookEvent,
+  DesignMoonvyRequest,
+  DesignMoonvyResponse,
   DesignNetworkRequest,
   DesignNetworkResponse,
   DesignOpenFilesRequest,
@@ -1790,6 +1792,8 @@ const electronAPI = {
       ipcRenderer.invoke(IPC_CHANNELS.DESIGN_OPEN_FILES, request),
     projects: (request: DesignProjectsRequest): Promise<DesignProjectsResponse> =>
       ipcRenderer.invoke(IPC_CHANNELS.DESIGN_PROJECTS, request),
+    moonvy: (request: DesignMoonvyRequest): Promise<DesignMoonvyResponse> =>
+      ipcRenderer.invoke(IPC_CHANNELS.DESIGN_MOONVY, request),
     preview: (request: DesignPreviewRequest): Promise<DesignPreviewResponse> =>
       ipcRenderer.invoke(IPC_CHANNELS.DESIGN_PREVIEW, request),
     watch: (request: DesignWatchRequest): Promise<DesignWatchResponse> =>

@@ -78,6 +78,7 @@ export const IPC_CHANNELS = {
   DESIGN_SAVE_AS: 'design:save-as',
   DESIGN_OPEN_FILES: 'design:open-files',
   DESIGN_PROJECTS: 'design:projects',
+  DESIGN_MOONVY: 'design:moonvy',
   DESIGN_PREVIEW: 'design:preview',
   DESIGN_WATCH: 'design:watch',
   DESIGN_UNWATCH: 'design:unwatch',

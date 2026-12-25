@@ -80,3 +80,46 @@ export function proxyEnvPatch(proxyUrl: string | null, noProxy: string): ProxyEn
     NO_PROXY: noProxy,
   };
 }
+
+function stripHostBrackets(value: string): string {
+  return value.startsWith('[') && value.endsWith(']') ? value.slice(1, -1) : value;
+}
+
+function stripOptionalPort(pattern: string): string {
+  if (pattern.startsWith('[')) {
+    const end = pattern.indexOf(']');
+    return end > 0 ? pattern.slice(1, end) : pattern;
+  }
+  const colon = pattern.lastIndexOf(':');
+  if (colon <= 0 || pattern.indexOf(':') !== colon) return pattern;
+  return /^\d+$/.test(pattern.slice(colon + 1)) ? pattern.slice(0, colon) : pattern;
+}
+
+function matchesNoProxyPattern(host: string, rawPattern: string): boolean {
+  const pattern = stripOptionalPort(rawPattern.trim().toLowerCase());
+  if (!pattern) return false;
+  if (pattern === '*') return true;
+  if (host === pattern) return true;
+  if (pattern.startsWith('*.')) {
+    const suffix = pattern.slice(2);
+    return suffix.length > 0 && (host === suffix || host.endsWith(`.${suffix}`));
+  }
+  if (pattern.startsWith('.')) {
+    const suffix = pattern.slice(1);
+    return suffix.length > 0 && (host === suffix || host.endsWith(`.${suffix}`));
+  }
+  if (pattern.includes('*')) {
+    const escaped = pattern.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '[^.]*');
+    return new RegExp(`^${escaped}$`).test(host);
+  }
+  return false;
+}
+
+export function shouldBypassProxy(hostname: string, noProxy?: string): boolean {
+  const host = stripHostBrackets(hostname.trim().toLowerCase());
+  if (!host || !noProxy?.trim()) return false;
+  for (const entry of noProxy.split(',')) {
+    if (matchesNoProxyPattern(host, entry)) return true;
+  }
+  return false;
+}

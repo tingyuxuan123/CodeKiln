@@ -7,6 +7,7 @@ import {
   parseResolveProxy,
   proxyEnvPatch,
   proxyEnvPatchFromEnv,
+  shouldBypassProxy,
 } from './proxy';
 
 describe('proxyEnvPatchFromEnv', () => {
@@ -107,5 +108,24 @@ describe('proxyEnvPatch', () => {
     ]);
     expect(Object.keys(patch)).toEqual([...PROXY_ENV_KEYS]);
     expect(Object.values(patch).every((value) => value === null)).toBe(true);
+  });
+});
+
+describe('shouldBypassProxy', () => {
+  it('matches exact host, domain suffixes, wildcard IPv4 and star without false suffix hits', () => {
+    const noProxy = 'localhost, 127.0.0.1, ::1, 192.168.*.*, 10.*.*.*, *.local, .example.com';
+    expect(shouldBypassProxy('localhost', noProxy)).toBe(true);
+    expect(shouldBypassProxy('LOCALHOST', noProxy)).toBe(true);
+    expect(shouldBypassProxy('[::1]', noProxy)).toBe(true);
+    expect(shouldBypassProxy('192.168.1.25', noProxy)).toBe(true);
+    expect(shouldBypassProxy('10.0.0.1', noProxy)).toBe(true);
+    expect(shouldBypassProxy('foo.local', noProxy)).toBe(true);
+    expect(shouldBypassProxy('cdn.example.com', noProxy)).toBe(true);
+    expect(shouldBypassProxy('example.com', noProxy)).toBe(true);
+    expect(shouldBypassProxy('notexample.com', noProxy)).toBe(false);
+    expect(shouldBypassProxy('192.169.1.1', noProxy)).toBe(false);
+    expect(shouldBypassProxy('cdn.openai.com', noProxy)).toBe(false);
+    expect(shouldBypassProxy('cdn.openai.com', '*')).toBe(true);
+    expect(shouldBypassProxy('cdn.openai.com', '')).toBe(false);
   });
 });

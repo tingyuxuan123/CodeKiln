@@ -1,5 +1,10 @@
-import { describe, expect, it, vi } from 'vitest';
+import { IMAGE_REQUEST_TIMEOUT_MS } from '@shared/imageGeneration';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ImageGenerationBridge } from './imageGenerationBridge';
+
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 const identity = { sessionId: 'session', generation: 'g1' };
 const request = {
@@ -65,5 +70,52 @@ describe('Main 生图桥', () => {
     finish(failure);
     await pending;
     expect(deps.reply).not.toHaveBeenCalled();
+  });
+  it('生图期间权限失效时，完成后立即回包失败而不是静默挂死', async () => {
+    const { bridge, deps } = fixture();
+    let finish!: (value: Awaited<ReturnType<typeof deps.run>>) => void;
+    deps.run.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        })
+    );
+    const pending = bridge.invoke(request);
+    deps.allowed.mockReturnValue(false);
+    finish({
+      ok: true,
+      image: {
+        id: '12345678-1234-4123-8123-123456789abc',
+        path: '.codekiln/images/12345678-1234-4123-8123-123456789abc.png',
+        mimeType: 'image/png',
+      },
+    });
+    await pending;
+    expect(deps.reply).toHaveBeenCalledTimes(1);
+    expect(deps.reply).toHaveBeenCalledWith(
+      request,
+      expect.objectContaining({ ok: false, retryable: false })
+    );
+  });
+  it('Main 内部超时且 run 正常返回或抛错时，立即回包失败而不是等待 worker 兜底超时', async () => {
+    vi.useFakeTimers();
+    const { bridge, deps } = fixture();
+    let finish!: (value: typeof failure) => void;
+    deps.run.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        })
+    );
+    const pending = bridge.invoke(request);
+    await vi.advanceTimersByTimeAsync(IMAGE_REQUEST_TIMEOUT_MS);
+    deps.allowed.mockReturnValue(false);
+    finish(failure);
+    await pending;
+    expect(deps.reply).toHaveBeenCalledTimes(1);
+    expect(deps.reply).toHaveBeenCalledWith(
+      request,
+      expect.objectContaining({ ok: false, retryable: false })
+    );
   });
 });

@@ -1,5 +1,6 @@
 import { useTranslation } from "@vetta-org/plugin-sdk";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { MoonvyImportDialog } from "../../../mounts/MoonvyImportDialog";
 import { ConfirmDialog } from "../canvas/ConfirmDialog";
 import { SHARE_EXTENSION, SHARE_PREVIEW_EXTENSIONS } from "../export/share-format";
 import { parsePackagedVetd } from "../export/import-design";
@@ -46,6 +47,9 @@ export function GalleryView() {
 	const [keyword, setKeyword] = useState("");
 	const [menu, setMenu] = useState<CardMenuAnchor | null>(null);
 	const [creating, setCreating] = useState(false);
+	const [moonvy, setMoonvy] = useState(false);
+	const showMoonvy = () => { setBusy(true); setMoonvy(true); };
+	const closeMoonvy = () => { setMoonvy(false); setBusy(false); };
 	/** 首页（≤3 行资产 + 风格库）或全部设计列表页。 */
 	const [view, setView] = useState<"home" | "projects">("home");
 	/** 正在看详情的风格；详情里点「使用」才进入命名流程。 */
@@ -316,6 +320,7 @@ export function GalleryView() {
 					busy={busy}
 					onRefresh={() => void refresh({ forceCatalog: true })}
 					onImport={() => void onPickImport()}
+					onMoonvy={showMoonvy}
 					onCreate={() => setCreating(true)}
 				/>
 			),
@@ -337,6 +342,7 @@ export function GalleryView() {
 			onKeywordChange={setKeyword}
 			onRefresh={() => void refresh({ forceCatalog: true })}
 			onImport={() => void onPickImport()}
+			onMoonvy={showMoonvy}
 			onCreate={() => setCreating(true)}
 			onBrowseStyles={() => stylesRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })}
 		/>
@@ -500,6 +506,14 @@ export function GalleryView() {
 					onConfirm={() => void onArchive(archiveTarget)}
 					onCancel={() => setArchiveTarget(null)}
 				/>
+			) : null}
+
+			{moonvy ? (
+				<MoonvyImportDialog onClose={closeMoonvy} onCreated={async (created) => {
+					closeMoonvy();
+					try { await enterCreated(created); }
+					catch (error) { notify({ message: t("gallery.moonvy.openFailed"), error }); }
+				}} />
 			) : null}
 
 			{importTarget ? (

@@ -342,6 +342,39 @@ describe('generateImage · 结果解码', () => {
     expect(await outputFiles(cwd)).toHaveLength(1);
   });
 
+  it('发起上游请求前等待代理准备，取消时不再发请求', async () => {
+    const cwd = await makeDir();
+    const order: string[] = [];
+    const { impl, calls } = fakeFetch(() => {
+      order.push('fetch');
+      return jsonResponse({ data: [{ b64_json: PNG.toString('base64') }] });
+    });
+    const result = await generateImage({ prompt: 'x' }, cwd, CONFIG, undefined, {
+      fetch: impl,
+      prepare: async () => {
+        order.push('prepare');
+      },
+    });
+    expect(result.ok).toBe(true);
+    expect(order).toEqual(['prepare', 'fetch']);
+    expect(calls).toHaveLength(1);
+
+    const controller = new AbortController();
+    let releasePrepare!: () => void;
+    const pending = generateImage({ prompt: 'x' }, cwd, CONFIG, controller.signal, {
+      fetch: impl,
+      prepare: () =>
+        new Promise<void>((resolve) => {
+          releasePrepare = resolve;
+        }),
+    });
+    await vi.waitFor(() => expect(releasePrepare).toBeTypeOf('function'));
+    controller.abort();
+    releasePrepare();
+    await expect(pending).rejects.toThrow();
+    expect(calls).toHaveLength(1);
+  });
+
   it('下载被公网代理拦下（blocked-address）时失败且不落盘、不重试', async () => {
     const cwd = await makeDir();
     const { impl, calls } = fakeFetch(() =>

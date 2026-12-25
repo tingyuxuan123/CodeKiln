@@ -72,10 +72,11 @@ export interface GalleryToolbarRightProps {
 	busy: boolean;
 	onRefresh: () => void;
 	onImport: () => void;
+	onMoonvy: () => void;
 	onCreate: () => void;
 }
 
-export function GalleryToolbarRight({ loading, busy, onRefresh, onImport, onCreate }: GalleryToolbarRightProps) {
+export function GalleryToolbarRight({ loading, busy, onRefresh, onImport, onMoonvy, onCreate }: GalleryToolbarRightProps) {
 	const { t } = useTranslation();
 	return (
 		<div className="no-drag flex items-center gap-1.5">
@@ -105,6 +106,10 @@ export function GalleryToolbarRight({ loading, busy, onRefresh, onImport, onCrea
 				className="rounded-lg px-2.5 py-1.5 text-xs text-foreground transition-colors hover:bg-accent disabled:opacity-40"
 			>
 				{t("gallery.action.import")}
+			</button>
+			<button type="button" onClick={onMoonvy} disabled={busy}
+				className="rounded-lg px-2.5 py-1.5 text-xs text-foreground transition-colors hover:bg-accent disabled:opacity-40">
+				{t("gallery.moonvy.title")}
 			</button>
 			<button
 				type="button"

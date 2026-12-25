@@ -593,6 +593,20 @@ describe('agent IPC Main identity boundary', () => {
         sessionGeneration: identity.generation,
       })
     ).toEqual({ allowWrite: true, allowMcpCall: true });
+    // 切换到其他会话触发的局部快照不得清空当前会话的 plan 授权态
+    emit({
+      type: 'snapshot',
+      partial: true,
+      sessionId: 'other-session',
+      sessions: [{ identity: { sessionId: 'other-session', generation: 'g-other' } }],
+    });
+    expect(
+      await policy({
+        sessionId: identity.sessionId,
+        projectRoot: '/tmp',
+        sessionGeneration: identity.generation,
+      })
+    ).toEqual({ allowWrite: true, allowMcpCall: true });
     expect(await policy({ sessionId: identity.sessionId, projectRoot: '/tmp' })).toEqual({
       allowWrite: false,
       allowMcpCall: false,

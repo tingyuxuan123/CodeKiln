@@ -56,19 +56,21 @@ export class ImageGenerationBridge {
     timer.unref();
     try {
       const result = await this.deps.run(args, cwd, config, controller.signal);
-      if (
-        this.pending.get(request.requestId) === entry &&
-        !controller.signal.aborted &&
-        this.deps.allowed(request.identity)
-      )
+      if (this.pending.get(request.requestId) !== entry) return;
+      if (controller.signal.aborted) {
+        fail('Image generation cancelled or timed out. Do not retry automatically.');
+      } else if (!this.deps.allowed(request.identity)) {
+        fail('Image generation is unavailable for this session or while planning.');
+      } else {
         this.deps.reply(request, result);
+      }
     } catch {
-      if (this.pending.get(request.requestId) === entry && this.deps.allowed(request.identity))
-        fail(
-          controller.signal.aborted
-            ? 'Image generation cancelled or timed out. Do not retry automatically.'
-            : 'Image generation failed. Do not retry automatically.'
-        );
+      if (this.pending.get(request.requestId) !== entry) return;
+      fail(
+        controller.signal.aborted
+          ? 'Image generation cancelled or timed out. Do not retry automatically.'
+          : 'Image generation failed. Do not retry automatically.'
+      );
     } finally {
       if (this.pending.get(request.requestId) === entry) this.pending.delete(request.requestId);
       clearTimeout(timer);

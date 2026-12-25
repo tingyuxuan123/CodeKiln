@@ -70,6 +70,15 @@ function buttonWith(text: string): HTMLButtonElement | undefined {
 }
 
 describe("画廊 Hero", () => {
+	it("月维导入独立于分享包入口，忙碌时禁用", () => {
+		const onMoonvy = vi.fn();
+		const { onImport } = mount({ onMoonvy });
+		act(() => buttonWith("gallery.moonvy.title")?.click());
+		expect(onMoonvy).toHaveBeenCalledOnce();
+		expect(onImport).not.toHaveBeenCalled();
+		mount({ onMoonvy, busy: true });
+		expect(buttonWith("gallery.moonvy.title")?.disabled).toBe(true);
+	});
 	it("有内容时给出项目 / 设计 / 风格三项真实统计", () => {
 		mount();
 		const stats = host.querySelectorAll("li");
