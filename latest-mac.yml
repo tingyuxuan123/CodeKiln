@@ -1,27 +1,30 @@
-version: 0.3.51
+version: 0.3.53
 files:
-  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.51/CodeKiln-0.3.51-arm64-mac.zip
-    sha512: X5mKeYh82hAT2j0NOvy0k2PfVMI22E2ZnXLHbFoKiw5JAlmPvI4W9EVNwlRYWWGJ/QYvU4tCkWdFPIjHuAf2sQ==
-    size: 189380076
-  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.51/CodeKiln-0.3.51-arm64.dmg
-    sha512: DLXhj4dRvPLWDGeJLivJYGNIJG0gmjBxLjg/YuywhUSHlkAwK9ajTTvXQqzJFCH/jOCJUMrHb6Jz6GTm2G4/eA==
-    size: 183633501
-path: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.51/CodeKiln-0.3.51-arm64-mac.zip
-sha512: X5mKeYh82hAT2j0NOvy0k2PfVMI22E2ZnXLHbFoKiw5JAlmPvI4W9EVNwlRYWWGJ/QYvU4tCkWdFPIjHuAf2sQ==
-releaseDate: 2026-12-24T08:30:07.212Z
-releaseName: CodeKiln 0.3.51 — 个人测试
+  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.53/CodeKiln-0.3.53-arm64-mac.zip
+    sha512: qp9gULN/8Mo8vgzwfjA/YIqmtGCAtkhxgdNqACn3+0peHT8ciA5g9XLHgoTkfEhaQV7I89+Zn2slvDqFc2LmIA==
+    size: 189384331
+  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.53/CodeKiln-0.3.53-arm64.dmg
+    sha512: k8yUHrnZHIm9O5Y1Azdtcz03meti6AJQFagirVICE7wsB4l+IQsCol6yz0+r/iSAxFLKaUI516gTlE7oDgUH8A==
+    size: 183642766
+path: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.53/CodeKiln-0.3.53-arm64-mac.zip
+sha512: qp9gULN/8Mo8vgzwfjA/YIqmtGCAtkhxgdNqACn3+0peHT8ciA5g9XLHgoTkfEhaQV7I89+Zn2slvDqFc2LmIA==
+releaseDate: 2026-12-25T04:39:31.352Z
+releaseName: CodeKiln 0.3.53 — 个人测试
 releaseNotes: >
-  # CodeKiln 0.3.51
+  # CodeKiln 0.3.53
 
 
-  - 修复新会话上传截图、或助手读回刚生成的图片时，上下文占用突然跳高的问题。图片不再按 base64 文本估算；发送给模型的图片和请求体大小限制保持不变。
+  - 子代理委派在聊天时间线中按批次展示进度与结果：分段进度环呈现各分支状态，运行中实时计时，全部完成后显示汇总结论。
 
-  -
-  如果首条输入和启用的工具确实放不进上下文，且没有可压缩的历史，现在会直接提示如何处理，不再反复调用压缩工具。手动重试也不会把刚才的失败记录当成可压缩内容。
+  - 移除 codemode 脚本编排，改用 `tool_search` 按需加载 MCP 工具；仅在配置了延迟加载的 MCP 服务时启用。
+
+  - 内置 `tester` 子代理可在父会话已启用浏览器时使用受控的浏览器测试工具，标签按子会话隔离并在结束或解雇时清理。
+
+  - 修复设计目录监听测试在慢速 CI 环境下的时序竞态，避免发布检查偶发超时。
 
 
   ---
 
 
-  个人测试通道 0.3.51：仅供信任 EnsoCode Local Signing 证书的 Mac arm64
+  个人测试通道 0.3.53：仅供信任 EnsoCode Local Signing 证书的 Mac arm64
   使用。不是正式发布（latest），未公证。安装与重启由用户操作。
