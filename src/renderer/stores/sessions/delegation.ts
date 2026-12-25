@@ -7,6 +7,7 @@ type Run = {
   agentId: string;
   runId: string;
   status: AgentRunStatus;
+  startedAt?: number;
   durationMs?: number;
   text?: string;
   summary?: string;
@@ -65,6 +66,7 @@ function readRun(value: unknown): Run | undefined {
   )
     return;
   const run: Run = { agentId, runId, status };
+  if (typeof start === 'number') run.startedAt = start;
   if (typeof finishedAt === 'number' && typeof start === 'number') {
     if (finishedAt < start) return;
     run.durationMs = finishedAt - start;
@@ -108,6 +110,39 @@ export function delegationCall(
   const json = receipt?.value;
   if (json && (json.error != null || json.ok === false || json.isError === true)) return;
   if (operation === 'spawn' || operation === 'send') {
+    if (!json && output === null) {
+      if (operation === 'spawn') {
+        const parts = [label(args.name), label(args.description)].filter(
+          (part): part is string => !!part
+        );
+        const title = [...new Set(parts)].join(' · ') || undefined;
+        return {
+          turn,
+          output,
+          dispatch: {
+            agentId: '',
+            runId: '',
+            status: 'running',
+            operation: 'spawn',
+            title,
+            role: label(args.agent_type),
+            model: label(args.model),
+          },
+        };
+      }
+      if (!id(args.agentId)) return;
+      return {
+        turn,
+        output,
+        dispatch: {
+          agentId: args.agentId,
+          runId: '',
+          status: 'running',
+          operation: 'send',
+          title: agents.get(args.agentId),
+        },
+      };
+    }
     const run = readRun(json);
     if (!json || !run || (operation === 'send' && args.agentId !== run.agentId)) return;
     if (json.report !== undefined) {
@@ -188,32 +223,39 @@ function absorb(batch: Delegation, call: Extract<DelegationCall, { targets: stri
   return true;
 }
 
+const AGENT_NOTIFICATION = /^<agent-notification>([\s\S]*)<\/agent-notification>\s*$/;
+
 /** Only the display projection is folded. No mutation of the streaming cache or the source rows. */
 export function mergeDelegations(items: TimelineItem[], running: boolean): TimelineItem[] {
   if (!items.some((item) => item.kind === 'tool' && item.delegationCall)) return items;
   const result: TimelineItem[] = [];
-  const lastUser = items.findLastIndex((row) => row.kind === 'user' && !row.deliveryState);
+  const lastUser = items.findLastIndex(
+    (row) => row.kind === 'user' && !row.deliveryState && !AGENT_NOTIFICATION.test(row.text)
+  );
   const byRun = new Map<string, DelegationBranch>();
   let beforeText: Delegation[] = [];
   let batch: Delegation | undefined;
   let dispatching = false;
   for (const [index, item] of items.entries()) {
     if (item.kind === 'user' && !item.deliveryState) {
-      beforeText = [];
-      // A completion notice is not a wait/report: keep it visible, only borrow exact Run facts.
-      const body = /^<agent-notification>([\s\S]*)<\/agent-notification>\s*$/.exec(item.text)?.[1];
-      for (const notice of (body && parseAgentNotification(body)) || []) {
-        const branch = byRun.get(notice.runId);
-        if (
-          !branch ||
-          branch.agentId !== notice.agentId ||
-          (!active(branch.status) && branch.status !== notice.status)
-        )
-          continue;
-        branch.status = notice.status;
-        branch.text ??= notice.report;
-        branch.durationMs ??= notice.usage.durationMs;
-        branch.tools = notice.usage.toolUses;
+      const body = AGENT_NOTIFICATION.exec(item.text)?.[1];
+      if (!body) {
+        beforeText = [];
+      } else {
+        // A completion notice is not a human turn reset: keep it visible and borrow exact Run facts.
+        for (const notice of parseAgentNotification(body) || []) {
+          const branch = byRun.get(notice.runId);
+          if (
+            !branch ||
+            branch.agentId !== notice.agentId ||
+            (!active(branch.status) && branch.status !== notice.status)
+          )
+            continue;
+          branch.status = notice.status;
+          branch.text ??= notice.report;
+          branch.durationMs ??= notice.usage.durationMs;
+          branch.tools = notice.usage.toolUses;
+        }
       }
     }
     if (item.kind === 'text' && item.text.trim()) {
@@ -225,7 +267,9 @@ export function mergeDelegations(items: TimelineItem[], running: boolean): Timel
       if (batch?.rows[0].delegationCall?.turn !== call.turn) batch = undefined;
       if ('dispatch' in call) {
         const { dispatch } = call;
-        const existing = batch?.branches.find((b) => b.runId === dispatch.runId);
+        const existing = dispatch.runId
+          ? batch?.branches.find((b) => b.runId === dispatch.runId)
+          : undefined;
         if (!batch || !dispatching) {
           batch = {
             branches: [],
@@ -254,10 +298,15 @@ export function mergeDelegations(items: TimelineItem[], running: boolean): Timel
           }
           continue;
         }
-        const branch = { ...dispatch, key: item.key, task: item.sentMessage };
+        const branch: DelegationBranch = {
+          ...dispatch,
+          key: item.key,
+          task: item.sentMessage,
+          startedAt: dispatch.startedAt ?? item.startedAt ?? undefined,
+        };
         batch.branches.push(branch);
         batch.rows.push(item);
-        byRun.set(branch.runId, branch);
+        if (branch.runId) byRun.set(branch.runId, branch);
         continue;
       }
       if (batch && absorb(batch, call)) {

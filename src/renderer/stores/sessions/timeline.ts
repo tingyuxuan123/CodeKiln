@@ -1410,11 +1410,9 @@ function buildMessageTimeline(
           const delegation =
             part.name === 'subagent' &&
             !streamingArgs &&
-            !notices.length &&
             !result?.approvalReview &&
             !result?.pluginArtifacts?.length &&
-            ((state === 'ok' && result && output) ||
-              (state === 'running' && !output && subagent?.op === 'wait'))
+            ((state === 'ok' && result && output) || (state === 'running' && !output))
               ? delegationCall(part.arguments, receipt, output, turnStartIndex ?? 0, spawnedAgents)
               : undefined;
           let browser: BrowserToolView | undefined;

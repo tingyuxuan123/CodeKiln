@@ -27,6 +27,17 @@ describe('delegationConclusion', () => {
     );
   });
 
+  it('joins colon-terminated lead-in lines with the first concrete bullet', () => {
+    expect(
+      receipts.delegationConclusion({
+        text: '已完成 src/agent/ 清理与适配：\n- 删除 codemode.ts 并切换为 tool_search。\n- 补充回归测试。',
+      })
+    ).toBe('已完成 src/agent/ 清理与适配：删除 codemode.ts 并切换为 tool_search。');
+    expect(receipts.delegationConclusion({ text: '已完成 src/agent/ 清理与适配：' })).toBe(
+      '已完成 src/agent/ 清理与适配'
+    );
+  });
+
   it('ignores empty values, caps long lines without splitting Unicode', () => {
     expect(receipts.delegationConclusion).toBeTypeOf('function');
     expect(receipts.delegationConclusion({})).toBe('');
@@ -68,7 +79,34 @@ describe('delegationState', () => {
         animate: false,
       });
     }
-    expect(dock.delegationState(['running'], { ...live, live: false }).animate).toBe(false);
-    expect(dock.delegationState(['running'], { ...live, turnRunning: false }).animate).toBe(false);
+    // An actively running or attention branch stays animated even across async turn boundaries
+    // or after switching back to the conversation, whereas cold idle/failed/done batches stay still.
+    expect(dock.delegationState(['running'], { ...live, live: false })).toMatchObject({
+      phase: 'branches',
+      animate: true,
+    });
+    expect(
+      dock.delegationState(['completed', 'running'], { ...live, turnRunning: false, live: false })
+    ).toMatchObject({
+      phase: 'branches',
+      animate: true,
+    });
+    expect(dock.delegationState(['attention'], { ...live, live: false }).animate).toBe(true);
+    expect(dock.delegationState(['idle'], { ...live, live: false }).animate).toBe(false);
+    expect(dock.delegationState(['failed'], { ...live, live: false }).animate).toBe(false);
+  });
+});
+
+describe('shortDelegationModel', () => {
+  it('prefers configured virtual model names and strips route prefixes from raw ids', () => {
+    expect(dock.shortDelegationModel).toBeTypeOf('function');
+    expect(
+      dock.shortDelegationModel(
+        [{ id: 'm/auto/deepseek-v4.1-flash', name: 'DeepSeek Flash' } as never],
+        'm/auto/deepseek-v4.1-flash'
+      )
+    ).toBe('DeepSeek Flash');
+    expect(dock.shortDelegationModel([], 'm/auto/deepseek-v4.1-flash')).toBe('deepseek-v4.1-flash');
+    expect(dock.shortDelegationModel(undefined, 'claude-haiku-4.5')).toBe('claude-haiku-4.5');
   });
 });

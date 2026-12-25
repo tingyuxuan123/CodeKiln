@@ -10,7 +10,9 @@ const run = (runId: string): AgentRunProgress => ({
 });
 
 describe('useSubagentRunsStore', () => {
-  beforeEach(() => useSubagentRunsStore.setState({ byConversation: {} }));
+  beforeEach(() =>
+    useSubagentRunsStore.setState({ byConversation: {}, receivedAtByConversation: {} })
+  );
 
   it('replace 整体替换该会话快照，不与旧值合并', () => {
     const { replace } = useSubagentRunsStore.getState();
@@ -23,8 +25,11 @@ describe('useSubagentRunsStore', () => {
     const { replace } = useSubagentRunsStore.getState();
     replace('c1', [run('r1')]);
     replace('c2', [run('r2')]);
+    const receivedAt = useSubagentRunsStore.getState().receivedAtByConversation.c2;
+    expect(receivedAt).toBeTypeOf('number');
     replace('c1', []);
     expect(useSubagentRunsStore.getState().byConversation).toEqual({ c2: [run('r2')] });
+    expect(useSubagentRunsStore.getState().receivedAtByConversation).toEqual({ c2: receivedAt });
   });
 
   it('running 到空快照仍推进 revision，迟到初始查询不能复活旧进度', () => {

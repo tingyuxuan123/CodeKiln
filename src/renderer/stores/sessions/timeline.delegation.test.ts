@@ -257,6 +257,94 @@ describe('foldTimeline 子代理 delegation 投影', () => {
     expect(delOf(folded[1])?.rows).toEqual(rawTools);
     expect(delOf(folded[1])?.hasFollowingText).toBe(true);
   });
+  it('附带后台任务或系统提醒的 spawn 仍渲染为委派卡并保留 notices', () => {
+    const { folded } = fold([
+      user('复核'),
+      call(['s1', { ...spawn, name: 'removal-crosscheck', description: '只读复核' }]),
+      result(
+        's1',
+        `<background-task-update>\nCommand finished.\n</background-task-update>\n\n${spawnReceipt(A, 'r1')}`
+      ),
+    ]);
+    expect(folded.map((i) => i.kind)).toEqual(['user', 'tool']);
+    expect(delOf(folded[1])?.branches).toMatchObject([
+      { operation: 'spawn', agentId: A, runId: 'r1', status: 'running' },
+    ]);
+    const tool = folded[1];
+    expect(tool.kind === 'tool' ? tool.notices : undefined).toEqual([
+      { tag: 'background-task-update', text: 'Command finished.' },
+    ]);
+  });
+  it('兄弟节点的 agent-notification 不重置 turnRunning，且其后的正文可标记 hasFollowingText', () => {
+    const notice = user(
+      [
+        '<agent-notification>',
+        `Subagent "甲" (agentId ${A}, runId r1) succeeded after 3s.`,
+        '## Results',
+        '已完成 A。',
+        '<usage>subagent_tokens: 100\ntool_uses: 1\nduration_ms: 3000</usage>',
+        '</agent-notification>',
+      ].join('\n')
+    );
+    const { folded: whileThinking } = fold(
+      [
+        user('并行派活'),
+        call(['s1', spawn], ['s2', spawn]),
+        result('s1', spawnReceipt(A, 'r1')),
+        result('s2', spawnReceipt(B, 'r2')),
+        notice,
+      ],
+      true
+    );
+    expect(delOf(whileThinking[1])).toMatchObject({
+      turnRunning: true,
+      hasFollowingText: false,
+    });
+    const { folded: afterProse } = fold(
+      [
+        user('并行派活'),
+        call(['s1', spawn], ['s2', spawn]),
+        result('s1', spawnReceipt(A, 'r1')),
+        result('s2', spawnReceipt(B, 'r2')),
+        notice,
+        text('我来接着改。'),
+      ],
+      true
+    );
+    expect(delOf(afterProse[1])).toMatchObject({
+      turnRunning: true,
+      hasFollowingText: true,
+    });
+  });
+  it('执行中的阻塞 spawn(wait:true) 在回执到达前即展示为运行中的委派分支', () => {
+    const { folded } = fold(
+      [
+        user('复核'),
+        call([
+          's1',
+          {
+            operation: 'spawn',
+            name: 'removal-crosscheck',
+            description: '只读复核',
+            prompt: '检查边界',
+            wait: true,
+            model: 'm/auto/deepseek-v4.1-flash',
+          },
+        ]),
+      ],
+      true
+    );
+    expect(folded.map((i) => i.kind)).toEqual(['user', 'tool']);
+    expect(delOf(folded[1])?.branches).toMatchObject([
+      {
+        operation: 'spawn',
+        status: 'running',
+        title: 'removal-crosscheck · 只读复核',
+        task: '检查边界',
+        model: 'm/auto/deepseek-v4.1-flash',
+      },
+    ]);
+  });
   describe('保守回退', () => {
     const expectSpawnKept = (messages: ProjectedMessage[]) => {
       const { rawTools, folded } = fold(messages, false, { compact: true });

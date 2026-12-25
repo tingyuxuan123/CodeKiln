@@ -151,6 +151,7 @@ import { RtkToolStatsBar } from './RtkToolStatsBar';
 import { SlashChip, slashChipClass, splitSlashCommand } from './SlashChip';
 import { ScriptOrchestrationIcon, type StepIconComponent, ThinkingSparkIcon } from './StepIcons';
 import { type DelegationMemory, SubagentDelegation } from './SubagentDelegation';
+import { SubagentElapsed } from './SubagentElapsed';
 import { SubagentResult } from './SubagentResult';
 import { slashChain } from './slashChain';
 import { usePacedStreamingText } from './streamPacer';
@@ -259,9 +260,15 @@ function itemEqual(prev: TimelineRowProps, next: TimelineRowProps): boolean {
           left.turnRunning === right.turnRunning &&
           left.hasFollowingText === right.hasFollowingText &&
           left.rows.length === right.rows.length &&
+          left.branches.length === right.branches.length &&
           left.rows.every((row, i) => row === right.rows[i]) &&
           left.branches.every(
             (branch, i) =>
+              branch.agentId === right.branches[i]?.agentId &&
+              branch.runId === right.branches[i]?.runId &&
+              branch.title === right.branches[i]?.title &&
+              branch.model === right.branches[i]?.model &&
+              branch.summary === right.branches[i]?.summary &&
               branch.text === right.branches[i]?.text &&
               branch.status === right.branches[i]?.status &&
               branch.tools === right.branches[i]?.tools &&
@@ -1241,12 +1248,26 @@ export const TimelineRow = memo(function TimelineRow({
         />
       );
     case 'tool':
-      if (item.delegation)
+      if (item.delegation) {
+        // While spawn/send is blocking, only Main knows the Run. List progress once per batch,
+        // never assign it to an anonymous branch by title or position.
+        const pendingAgents = item.delegation.rows.flatMap(({ waiting, delegationCall: call }) =>
+          waiting === 'subagent' && call && 'dispatch' in call && !call.dispatch.runId
+            ? [call.dispatch.agentId]
+            : []
+        );
         return (
           <SubagentDelegation
             batch={item.delegation}
             live={!!delegationLive}
             memory={delegationMemory}
+            waitProgress={
+              pendingAgents.length > 0 && (
+                <SubagentWaitProgress
+                  agentIds={pendingAgents.includes('') ? undefined : pendingAgents}
+                />
+              )
+            }
           >
             {item.delegation.rows.map(
               (row) =>
@@ -1255,6 +1276,7 @@ export const TimelineRow = memo(function TimelineRow({
             )}
           </SubagentDelegation>
         );
+      }
       if (isCompletedImageRead(item)) return <ReadImagesRow images={item.imageReads ?? [item]} />;
       return item.browser ? (
         <BrowserActivityRow item={item} view={item.browser} />
@@ -3352,7 +3374,7 @@ function TodoRow({ todos }: { todos: TodoItem[] }) {
 /** 运行中的前台命令移交为后台任务，或结束阻塞等待（被等的继续跑）；worker 拒绝时稍后恢复可点 */
 function MoveToBackgroundButton({ callId, waiting }: { callId: string; waiting: boolean }) {
   const { t } = useI18n();
-  const sessionId = useSessionsStore((state) => displayedConversation(state)?.id ?? '');
+  const sessionId = useToolSessionId();
   const [pending, setPending] = useState(false);
   useEffect(() => {
     if (!pending) return;
@@ -3394,6 +3416,11 @@ function MoveToBackgroundButton({ callId, waiting }: { callId: string; waiting: 
 const WAIT_PROGRESS_POLL_MS = 5000;
 const NO_RUNS: AgentRunProgress[] = [];
 
+function useToolSessionId() {
+  const parentId = useContext(ChatSessionContext);
+  return useSessionsStore((state) => parentId ?? displayedConversation(state)?.id ?? '');
+}
+
 function runActivityLabel(run: AgentRunProgress, t: TFunction): string {
   if (run.status === 'queued') return t('Queued');
   const activity = run.activity;
@@ -3404,8 +3431,9 @@ function runActivityLabel(run: AgentRunProgress, t: TFunction): string {
 /** 子代理等待行展开：在等的子代理各自在干什么、跑了多久、最近说了什么（Main 推送 + 兜底轮询） */
 function SubagentWaitProgress({ agentIds }: { agentIds?: string[] }) {
   const { t } = useI18n();
-  const sessionId = useSessionsStore((state) => displayedConversation(state)?.id ?? '');
+  const sessionId = useToolSessionId();
   const runs = useSubagentRunsStore((state) => state.byConversation[sessionId] ?? NO_RUNS);
+  const receivedAt = useSubagentRunsStore((state) => state.receivedAtByConversation[sessionId]);
   const { openableAgentIds, openAgent } = useSubagentProcess(
     sessionId,
     runs.map((run) => run.agentId)
@@ -3440,8 +3468,8 @@ function SubagentWaitProgress({ agentIds }: { agentIds?: string[] }) {
       unsubscribe();
     };
   }, [sessionId]);
-  if (!loaded) return null;
-  // wait 只列它等的子代理；spawn / send 带 wait 时行上没有 agentId，列出全部在跑的
+  if (!loaded && !runs.length) return null;
+  // wait/send 有目标时只列相关代理；阻塞 spawn 尚无身份，展示会话下在跑的 Run。
   const visible = agentIds?.length ? runs.filter((run) => agentIds.includes(run.agentId)) : runs;
   return (
     <div className="border-b border-border/60 px-3 py-2 text-[calc(11rem/14)]">
@@ -3458,7 +3486,7 @@ function SubagentWaitProgress({ agentIds }: { agentIds?: string[] }) {
                 {runActivityLabel(run, t)}
               </span>
               <span className="shrink-0 font-mono text-[calc(11rem/14)] text-muted-foreground/70 tabular-nums">
-                {formatDuration(run.elapsedMs)}
+                <SubagentElapsed since={receivedAt} elapsedMs={run.elapsedMs} />
               </span>
               {openableAgentIds.has(run.agentId) && (
                 <button

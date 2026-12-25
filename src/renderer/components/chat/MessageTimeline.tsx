@@ -432,7 +432,7 @@ function MessageTimelineBody({
     const olderPrepended = prevOlderCursorRef.current !== olderCursor;
     prevOlderCursorRef.current = olderCursor;
     const keys = folded.map((item) => item.key);
-    if (!running || loading) liveDelegations.current.clear();
+    if (loading) liveDelegations.current.clear();
     if (seenRowKeysRef.current === null) {
       if (keys.length === 0) return new Set<string>();
       seenRowKeysRef.current = new Set<string>();

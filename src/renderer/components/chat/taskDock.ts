@@ -7,6 +7,7 @@ import type {
   SubagentInfo,
   TodoItem,
 } from '@shared/types/agent';
+import { modelDisplayName, type VirtualModelEntry } from '@shared/virtualModels';
 import type { SubagentDirectoryEntry } from '@/lib/subagentTargets';
 import { splitTrailingJson } from '@/stores/sessions/timeline';
 
@@ -54,9 +55,22 @@ export function delegationState(
 ) {
   const segments = states.map((state) => BRANCH_TONE[state]);
   const complete = segments.length > 0 && segments.every((tone) => tone === 'done');
-  const animate = context.live && context.turnRunning && !(complete && context.hasFollowingText);
-  const phase = !complete ? 'branches' : animate ? 'synthesizing' : 'settled';
+  const hasActiveBranch = segments.some((tone) => tone === 'active' || tone === 'attention');
+  const synthesizing = complete && context.live && context.turnRunning && !context.hasFollowingText;
+  const animate = hasActiveBranch || synthesizing;
+  const phase = !complete ? 'branches' : synthesizing ? 'synthesizing' : 'settled';
   return { segments, phase, animate } as const;
+}
+
+/** Prefer configured display name; otherwise strip routing prefixes like `m/auto/`. */
+export function shortDelegationModel(
+  virtualModels: readonly VirtualModelEntry[] | undefined,
+  modelId: string
+): string {
+  const resolved = modelDisplayName(virtualModels, modelId);
+  if (resolved !== modelId) return resolved;
+  const slash = modelId.lastIndexOf('/');
+  return slash >= 0 && slash < modelId.length - 1 ? modelId.slice(slash + 1) : modelId;
 }
 
 function sortRingSegments(segments: RingTone[]): RingTone[] {
@@ -260,7 +274,13 @@ export function agentDurationMs(
     if (entry.elapsedMs !== undefined) return entry.elapsedMs;
     return entry.createdAt && now >= entry.createdAt ? now - entry.createdAt : undefined;
   }
-  const { startedAt, finishedAt } = entry;
+  return settledAgentDurationMs(entry.startedAt, entry.finishedAt);
+}
+
+export function settledAgentDurationMs(
+  startedAt?: number,
+  finishedAt?: number
+): number | undefined {
   return startedAt !== undefined && finishedAt !== undefined && finishedAt >= startedAt
     ? finishedAt - startedAt
     : undefined;

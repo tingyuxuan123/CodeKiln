@@ -1,5 +1,4 @@
 import type { AgentRunProgress, SubagentRunSettlement } from '@shared/types/agent';
-import { modelDisplayName } from '@shared/virtualModels';
 import {
   ArrowUpRight,
   Bot,
@@ -11,7 +10,16 @@ import {
   ScanSearch,
   ShieldCheck,
 } from 'lucide-react';
-import { type ReactNode, useContext, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  type CSSProperties,
+  type ReactNode,
+  useContext,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useSubagentDirectory } from '@/hooks/useSubagentDirectory';
 import { useSubagentProcess } from '@/hooks/useSubagentProcess';
@@ -24,16 +32,18 @@ import { formatDuration } from '@/stores/sessions/stats';
 import { useSettingsStore } from '@/stores/settings';
 import { useSubagentRunsStore } from '@/stores/subagentRuns';
 import { AnimatedCollapse } from './AnimatedCollapse';
-import { CodeKilnWorkingIcon } from './CodeKilnWorkingIcon';
 import { ChatSessionContext, useChatHost } from './chatHost';
 import { SegmentedRing } from './SegmentedRing';
+import { SubagentElapsed } from './SubagentElapsed';
 import { AgentStatusLabel, AgentTabIcon, agentTabState, turnDetails } from './SubagentObservation';
 import { delegationConclusion } from './subagentReceipt';
+import { ToolNotices } from './ToolNotices';
 import {
   agentCardTitle,
-  agentDurationMs,
   delegationState,
   formatAgentActivity,
+  settledAgentDurationMs,
+  shortDelegationModel,
   shortenPaths,
 } from './taskDock';
 import { useReducedMotion } from './WorkingStatus';
@@ -55,7 +65,8 @@ type SeenRun = {
 };
 export type DelegationMemory = Map<string, SeenRun>;
 
-const runKey = (parent: string, agent: string, run: string) => JSON.stringify([parent, agent, run]);
+const runKey = (parent: string, agent: string, run: string, fallbackKey: string) =>
+  run ? JSON.stringify([parent, agent, run]) : JSON.stringify([parent, 'pending', fallbackKey]);
 
 /** A virtualized row can miss several consecutive settlements of the same coworker. */
 export function useDelegationMemory(parent: string, active: boolean) {
@@ -74,7 +85,7 @@ export function useDelegationMemory(parent: string, active: boolean) {
           child.child.dispatchOrigin !== 'agent-tool'
         )
           continue;
-        const key = runKey(parent, child.child.agentInstanceId, run.runId);
+        const key = runKey(parent, child.child.agentInstanceId, run.runId, '');
         const saved = memory.get(key) ?? {};
         if (saved.settlement === run) continue;
         saved.settlement = run;
@@ -100,15 +111,20 @@ function branchView(
   runs: AgentRunProgress[] | undefined,
   last: SubagentRunSettlement | undefined,
   turnRunning: boolean,
-  saved: SeenRun
+  saved: SeenRun,
+  receivedAt: number | undefined
 ) {
-  const current = runs?.find((r) => r.agentId === branch.agentId && r.runId === branch.runId);
-  const settled = last?.runId === branch.runId ? last : saved.settlement;
+  const current =
+    branch.runId && runs
+      ? runs.find((r) => r.agentId === branch.agentId && r.runId === branch.runId)
+      : undefined;
+  const settled = branch.runId && last?.runId === branch.runId ? last : saved.settlement;
   const terminal = ['succeeded', 'failed', 'cancelled', 'interrupted'].includes(branch.status);
   const status = terminal ? branch.status : (settled?.status ?? current?.status ?? branch.status);
   const ended = ['succeeded', 'failed', 'cancelled', 'interrupted'].includes(status);
   const foreground = current && !ended && current.status !== 'queued';
   const latest =
+    !!branch.runId &&
     last?.runId === branch.runId &&
     entry?.status !== 'running' &&
     !runs?.some(
@@ -118,6 +134,9 @@ function branchView(
   const unknown = !ended && !current && !turnRunning;
   const label = { status, pending, ended, closed: false };
   const state: ReturnType<typeof agentTabState> = unknown ? 'idle' : agentTabState(label);
+  const runningNow = !ended && (!!current || turnRunning);
+  // entry.startedAt belongs to the instance's last settlement, possibly a different Run.
+  const startedAt = settled?.startedAt ?? branch.startedAt;
   return {
     branch,
     entry,
@@ -129,18 +148,8 @@ function branchView(
     latest,
     unknown,
     error: settled?.error,
-    duration:
-      branch.durationMs ??
-      agentDurationMs(
-        {
-          createdAt: 0,
-          running: !!current && !ended,
-          elapsedMs: current?.elapsedMs,
-          startedAt: settled?.startedAt,
-          finishedAt: settled?.finishedAt,
-        },
-        Date.now()
-      ),
+    liveSince: runningNow ? (current ? receivedAt : startedAt) : undefined,
+    duration: branch.durationMs ?? settledAgentDurationMs(startedAt, settled?.finishedAt),
     childId: ((latest || foreground) && entry?.childConversationId) || undefined,
   } as const;
 }
@@ -168,6 +177,7 @@ function BranchCard({ view, open, animate }: { view: View; open?: () => void; an
   const tools = branch.tools ?? details?.tools ?? view.saved.tools;
   const title = agentCardTitle(branch.title || entry?.title || current?.title || t('Subagent'));
   const model = branch.model ?? (childId ? entry?.modelId : undefined) ?? view.saved.model;
+  const shortModel = model ? shortDelegationModel(virtualModels, model) : undefined;
   const Icon =
     roleIcons.get(branch.role ?? entry?.agentTypeKey?.replace(/^agent:/, '') ?? '') ?? Bot;
   const action = state === 'attention' || state === 'waiting';
@@ -193,17 +203,17 @@ function BranchCard({ view, open, animate }: { view: View; open?: () => void; an
                 thinking: t('Thinking…'),
                 writing: t('Writing reply…'),
               })
-            : preview || t('Running')
+            : preview || t('Thinking…')
           : action
             ? t('Waiting for you to handle it')
             : '';
   const line = shortenPaths(summary.replace(/\s+/g, ' ').trim());
-  const metrics = [
-    view.duration !== undefined && formatDuration(view.duration),
-    tools !== undefined && t('{{count}} tool calls', { count: tools }),
-  ]
-    .filter(Boolean)
-    .join(' · ');
+  const duration =
+    view.duration !== undefined ? (
+      formatDuration(view.duration)
+    ) : view.liveSince !== undefined ? (
+      <SubagentElapsed since={view.liveSince} elapsedMs={current?.elapsedMs} />
+    ) : null;
   return (
     <button
       type="button"
@@ -213,17 +223,19 @@ function BranchCard({ view, open, animate }: { view: View; open?: () => void; an
       disabled={!open}
       onClick={open}
     >
-      <span className="flex items-center gap-1.5">
-        <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+      <span className="flex min-w-0 items-center gap-1.5">
+        <span className="delegation-role-icon" aria-hidden="true">
+          <Icon className="size-3.5" />
+        </span>
         <span className="truncate text-[calc(13rem/14)] font-medium text-foreground" title={title}>
           {title}
         </span>
-        <span className="shrink-0">
-          {branch.operation === 'send' ? t('Follow-up') : t('New dispatch')}
-        </span>
-        {model && (
+        {branch.operation === 'send' && (
+          <span className="delegation-badge shrink-0">{t('Follow-up')}</span>
+        )}
+        {shortModel && (
           <span className="delegation-model truncate" title={model}>
-            {modelDisplayName(virtualModels, model)}
+            {shortModel}
           </span>
         )}
         <span className="delegation-status ml-auto flex min-w-0 shrink-0 items-center gap-1">
@@ -231,11 +243,14 @@ function BranchCard({ view, open, animate }: { view: View; open?: () => void; an
           <span className="truncate">{status}</span>
         </span>
       </span>
-      {branch.task && <span className="truncate">{shortenPaths(branch.task)}</span>}
+      {branch.task && (
+        <span className="truncate text-muted-foreground/90">{shortenPaths(branch.task)}</span>
+      )}
       {line && (
         <span
           className={cn(
-            'truncate text-foreground/90',
+            'truncate',
+            state === 'completed' ? 'text-foreground/90' : 'text-muted-foreground',
             animate && state === 'running' && 't-shimmer',
             (action || state === 'failed') && 'delegation-status'
           )}
@@ -245,11 +260,15 @@ function BranchCard({ view, open, animate }: { view: View; open?: () => void; an
         </span>
       )}
       <span className="flex items-center gap-2 tabular-nums">
-        <span className="truncate">{metrics}</span>
+        <span className="truncate">
+          {duration}
+          {duration && tools !== undefined && ' · '}
+          {tools !== undefined && t('{{count}} tool calls', { count: tools })}
+        </span>
         {open && (
           <span
             className={cn(
-              'ml-auto inline-flex shrink-0 items-center gap-0.5',
+              'delegation-open ml-auto inline-flex shrink-0 items-center gap-0.5',
               action && 'text-warning font-medium'
             )}
           >
@@ -278,16 +297,18 @@ function usePaths(count: number, expanded: boolean) {
       if (!box.width) return;
       const circle = ring.getBoundingClientRect();
       const narrow = box.width < 460;
-      const x = circle.left - box.left + circle.width * (narrow ? 0.5 : 0.92);
-      const y = circle.top - box.top + circle.height * (narrow ? 0.92 : 0.5);
+      // Start cleanly outside the ring stroke so paths never clip into the segmented arcs.
+      const x = narrow ? circle.left - box.left + circle.width / 2 : circle.right - box.left + 3;
+      const y = narrow ? circle.bottom - box.top + 3 : circle.top - box.top + circle.height / 2;
       setPaths(
         slots.map((slot) => {
           const rect = slot.getBoundingClientRect();
-          const end = rect.left - box.left;
+          const end = rect.left - box.left - 1;
           const mid = rect.top - box.top + rect.height / 2;
-          const dx = (end - x) * 0.53;
+          const dx = Math.max(10, (end - x) * 0.52);
+          const r = Math.min(10, Math.max(4, end - x), Math.max(4, Math.abs(mid - y)));
           return narrow
-            ? `M${x} ${y} V${mid - 10} Q${x} ${mid} ${x + 10} ${mid} H${end}`
+            ? `M${x} ${y} V${mid - r} Q${x} ${mid} ${x + r} ${mid} H${end}`
             : `M${x} ${y} C${x + dx} ${y} ${end - dx} ${mid} ${end} ${mid}`;
         })
       );
@@ -331,28 +352,115 @@ function useReturns(views: View[], enabled: boolean) {
   };
 }
 
+/** Clean concentric kiln center that sits calmly inside the segmented ring without clutter. */
+function RingCore({
+  state,
+  reduced,
+}: {
+  state: 'running' | 'synthesizing' | 'settled' | 'attention' | 'error' | 'idle';
+  reduced: boolean;
+}) {
+  // This component remounts with the disclosure. A check already present on mount is static.
+  const previous = useRef(state);
+  const check = useRef<SVGSVGElement>(null);
+  useLayoutEffect(() => {
+    check.current?.classList.toggle(
+      'delegation-check',
+      !reduced && ['running', 'attention', 'synthesizing'].includes(previous.current)
+    );
+    previous.current = state;
+  }, [state, reduced]);
+  if (state === 'settled') {
+    return <Check ref={check} className="absolute size-[42%] text-success" strokeWidth={2.4} />;
+  }
+  if (state === 'synthesizing') {
+    return (
+      <svg viewBox="0 0 48 48" className="delegation-core" aria-hidden="true">
+        <circle cx="24" cy="24" r="8" className="delegation-synth-halo" />
+        <circle cx="24" cy="24" r="3.6" className="delegation-synth-seed" />
+      </svg>
+    );
+  }
+  if (state === 'running') {
+    return (
+      <svg viewBox="0 0 48 48" className="delegation-core" aria-hidden="true">
+        <circle
+          cx="24"
+          cy="24"
+          r="11"
+          fill="none"
+          strokeWidth="1.5"
+          strokeLinecap="round"
+          strokeDasharray="17 54"
+          className="delegation-inner-orbit"
+        />
+        <circle cx="24" cy="24" r="3.2" className="delegation-inner-seed" />
+      </svg>
+    );
+  }
+  if (state === 'attention') {
+    return (
+      <svg viewBox="0 0 48 48" className="delegation-core" aria-hidden="true">
+        <circle
+          cx="24"
+          cy="24"
+          r="8"
+          fill="none"
+          strokeWidth="1.6"
+          className="delegation-warn-halo"
+        />
+        <circle cx="24" cy="24" r="3.5" className="delegation-warn-seed" />
+      </svg>
+    );
+  }
+  if (state === 'error') {
+    return (
+      <svg viewBox="0 0 48 48" className="delegation-core" aria-hidden="true">
+        <line
+          x1="24"
+          y1="17.5"
+          x2="24"
+          y2="25.5"
+          strokeWidth="2.4"
+          strokeLinecap="round"
+          className="stroke-destructive"
+        />
+        <circle cx="24" cy="30.2" r="1.6" className="fill-destructive" />
+      </svg>
+    );
+  }
+  return null;
+}
+
 export function SubagentDelegation({
   batch,
   live,
   memory,
+  waitProgress,
   children,
 }: {
   batch: Delegation;
   live: boolean;
   memory?: DelegationMemory;
+  waitProgress?: ReactNode;
   children?: ReactNode;
 }) {
   const { t } = useI18n();
+  const glowId = `delegation-glow-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`;
   const host = useChatHost();
   const parentId = useContext(ChatSessionContext) ?? host?.sessionId ?? '';
   const directory = useSubagentDirectory(parentId, false);
   const runs = useSubagentRunsStore((s) => s.byConversation[parentId]);
-  const { openableAgentIds, openAgent } = useSubagentProcess(
-    parentId,
-    batch.branches.map((b) => b.agentId)
+  const receivedAt = useSubagentRunsStore((s) => s.receivedAtByConversation[parentId]);
+  const agentIds = useMemo(
+    () => batch.branches.map((b) => b.agentId).filter(Boolean),
+    [batch.branches]
   );
+  const { openableAgentIds, openAgent } = useSubagentProcess(parentId, agentIds);
   const entries = batch.branches.map((b) =>
-    openableAgentIds.has(b.agentId) ? directory.find((e) => e.agentId === b.agentId) : undefined
+    b.agentId && openableAgentIds.has(b.agentId)
+      ? directory.find((e) => e.agentId === b.agentId)
+      : undefined
   );
   const last = useSessionsStore(
     useShallow((s) =>
@@ -361,9 +469,9 @@ export function SubagentDelegation({
   );
   const local = useRef<DelegationMemory>(new Map());
   const seen = memory ?? local.current;
-  const keys = batch.branches.map((b) => runKey(parentId, b.agentId, b.runId));
+  const keys = batch.branches.map((b) => runKey(parentId, b.agentId, b.runId, b.key));
   const views = batch.branches.map((b, i) =>
-    branchView(b, entries[i], runs, last[i], batch.turnRunning, seen.get(keys[i]) ?? {})
+    branchView(b, entries[i], runs, last[i], batch.turnRunning, seen.get(keys[i]) ?? {}, receivedAt)
   );
   useLayoutEffect(() => {
     for (const [i, view] of views.entries()) {
@@ -381,11 +489,13 @@ export function SubagentDelegation({
     { live, turnRunning: batch.turnRunning, hasFollowingText: batch.hasFollowingText }
   );
   const motion = animate && !reduced;
+  const enterMotion = live && !reduced;
   const { flights, arrive } = useReturns(views, motion && expanded && paths.length > 0);
   const returning = motion && flights.size > 0;
   const fused = !returning && phase !== 'branches';
   const done = segments.filter((tone) => tone === 'done').length;
   const pending = segments.filter((tone) => tone === 'attention').length;
+  const notices = useMemo(() => batch.rows.flatMap((row) => row.notices ?? []), [batch.rows]);
   const status =
     phase === 'synthesizing' && fused
       ? t('Summarizing results…')
@@ -398,6 +508,18 @@ export function SubagentDelegation({
             : done === views.length
               ? t('Completed')
               : '';
+  const coreState: Parameters<typeof RingCore>[0]['state'] =
+    fused && phase === 'settled'
+      ? 'settled'
+      : fused && phase === 'synthesizing'
+        ? 'synthesizing'
+        : segments.includes('active') || returning
+          ? 'running'
+          : pending > 0
+            ? 'attention'
+            : segments.includes('error')
+              ? 'error'
+              : 'idle';
   const [ripple, setRipple] = useState(0);
   return (
     <div
@@ -421,49 +543,129 @@ export function SubagentDelegation({
           <span className="tabular-nums">
             {done}/{views.length}
           </span>
-          <span className="truncate" aria-live={live ? 'polite' : 'off'}>
+          <span
+            className={cn('truncate', motion && phase === 'synthesizing' && fused && 't-shimmer')}
+            data-text={status}
+            aria-live={live ? 'polite' : 'off'}
+          >
             {status}
           </span>
-          <ChevronRight className={cn('size-3.5 shrink-0', expanded && 'rotate-90')} aria-hidden />
+          <ChevronRight
+            className={cn('size-3.5 shrink-0 transition-transform', expanded && 'rotate-90')}
+            aria-hidden
+          />
         </button>
         {!host && children}
+        {expanded && (
+          <button
+            type="button"
+            className="delegation-toggle delegation-info-toggle ml-auto"
+            aria-expanded={info}
+            onClick={() => setInfo(!info)}
+          >
+            {t('Run info')}{' '}
+            <ChevronRight
+              className={cn('size-3 transition-transform', info && 'rotate-90')}
+              aria-hidden
+            />
+          </button>
+        )}
       </div>
       <AnimatedCollapse open={expanded}>
         <div ref={stage} className="delegation-stage">
           <svg className="delegation-links" aria-hidden="true">
+            <defs>
+              <filter id={glowId} x="-120%" y="-120%" width="340%" height="340%">
+                <feGaussianBlur stdDeviation="1.8" result="blur" />
+                <feMerge>
+                  <feMergeNode in="blur" />
+                  <feMergeNode in="SourceGraphic" />
+                </feMerge>
+              </filter>
+            </defs>
             {views.map(({ branch }, i) => {
               const path = paths[i];
               if (!path) return null;
               const flight = motion && flights.has(branch.key);
+              const flowing = motion && !flight && segments[i] === 'active';
+              const phaseDelay = i * 420;
               return (
                 <g
                   key={branch.key}
-                  data-tone={segments[i]}
+                  data-tone={flight ? 'done' : segments[i]}
                   data-focus={focus < 0 ? undefined : focus === i}
                 >
                   <path d={path} fill="none" />
-                  {motion && (flight || segments[i] === 'active') && (
-                    <circle
-                      key={flight ? 'return' : 'flow'}
-                      r="2.3"
-                      className={flight ? 'delegation-return' : 'delegation-flow'}
-                      style={{ offsetPath: `path('${path}')` }}
-                      onAnimationEnd={
-                        flight
-                          ? () => {
-                              arrive(branch.key);
-                              setRipple((n) => n + 1);
-                            }
-                          : undefined
-                      }
-                    />
+                  {flowing && (
+                    <>
+                      <circle
+                        r="1.4"
+                        className="delegation-flow delegation-tail-2"
+                        style={
+                          {
+                            offsetPath: `path('${path}')`,
+                            animationDelay: `${phaseDelay + 110}ms`,
+                          } as CSSProperties
+                        }
+                      />
+                      <circle
+                        r="2.1"
+                        className="delegation-flow delegation-tail-1"
+                        style={
+                          {
+                            offsetPath: `path('${path}')`,
+                            animationDelay: `${phaseDelay + 55}ms`,
+                          } as CSSProperties
+                        }
+                      />
+                      <circle
+                        r="3"
+                        filter={`url(#${glowId})`}
+                        className="delegation-flow"
+                        style={
+                          {
+                            offsetPath: `path('${path}')`,
+                            animationDelay: `${phaseDelay}ms`,
+                          } as CSSProperties
+                        }
+                      />
+                    </>
+                  )}
+                  {flight && (
+                    <>
+                      <circle
+                        r="2.2"
+                        className="delegation-return delegation-tail-1"
+                        style={
+                          {
+                            offsetPath: `path('${path}')`,
+                            animationDelay: '45ms',
+                          } as CSSProperties
+                        }
+                      />
+                      <circle
+                        r="3.5"
+                        filter={`url(#${glowId})`}
+                        className="delegation-return"
+                        style={{ offsetPath: `path('${path}')` } as CSSProperties}
+                        onAnimationEnd={() => {
+                          arrive(branch.key);
+                          setRipple((n) => n + 1);
+                        }}
+                      />
+                    </>
                   )}
                 </g>
               );
             })}
           </svg>
           <div className="delegation-root">
-            <div className="delegation-ring" ref={anchor} aria-hidden="true">
+            <div
+              className="delegation-ring"
+              data-fused={fused || undefined}
+              ref={anchor}
+              aria-hidden="true"
+            >
               <SegmentedRing
                 className="size-full"
                 topology={{ focus, fused }}
@@ -471,16 +673,15 @@ export function SubagentDelegation({
                   returning && flights.has(views[i].branch.key) ? 'active' : tone
                 )}
               />
-              {fused && phase === 'settled' ? (
-                <Check className="absolute size-1/2 text-success" />
-              ) : (
-                (segments.includes('active') || returning || phase === 'synthesizing') && (
-                  <CodeKilnWorkingIcon />
-                )
-              )}
+              <RingCore state={coreState} reduced={reduced} />
               {motion && ripple > 0 && <span key={ripple} className="delegation-ripple" />}
             </div>
-            <span>{t('Main session')}</span>
+            <span
+              className={cn(motion && phase === 'synthesizing' && fused && 't-shimmer')}
+              data-text={phase === 'synthesizing' && fused ? t('Summarizing results…') : undefined}
+            >
+              {phase === 'synthesizing' && fused ? t('Summarizing results…') : t('Main session')}
+            </span>
           </div>
           <div className="delegation-list">
             {views.map((view, i) => (
@@ -496,7 +697,7 @@ export function SubagentDelegation({
               >
                 <div
                   ref={(node) => {
-                    if (node && motion && !seen.has(keys[i]))
+                    if (node && enterMotion && !seen.has(keys[i]))
                       node.classList.add('delegation-enter');
                   }}
                 >
@@ -510,16 +711,9 @@ export function SubagentDelegation({
             ))}
           </div>
         </div>
-        <button
-          type="button"
-          className="delegation-toggle ml-auto"
-          aria-expanded={info}
-          onClick={() => setInfo(!info)}
-        >
-          {t('Run info')} <ChevronRight className={cn('size-3', info && 'rotate-90')} aria-hidden />
-        </button>
         <AnimatedCollapse open={info}>
-          <div className="max-h-80 overflow-auto rounded-[8px] bg-muted/40 p-2 font-mono text-[calc(11rem/14)]">
+          <div className="mt-1.5 max-h-80 overflow-auto rounded-[8px] bg-muted/40 p-2 font-mono text-[calc(11rem/14)]">
+            {!host && waitProgress}
             {batch.rows.map((row) => (
               <pre key={row.key} className="mb-2 whitespace-pre-wrap">
                 {[row.sentMessage, row.delegationCall?.output].filter(Boolean).join('\n')}
@@ -527,6 +721,11 @@ export function SubagentDelegation({
             ))}
           </div>
         </AnimatedCollapse>
+        {notices.length > 0 && (
+          <div className="mt-1 rounded-[8px] border border-border/50 bg-muted/20">
+            <ToolNotices notices={notices} />
+          </div>
+        )}
       </AnimatedCollapse>
     </div>
   );

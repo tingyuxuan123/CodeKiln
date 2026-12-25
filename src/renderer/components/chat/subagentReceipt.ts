@@ -29,6 +29,12 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 const nonBlank = (value: unknown): string | null =>
   typeof value === 'string' && value.trim() ? value : null;
 
+function clipSentence(text: string): string {
+  const stop = /[。！？!?]|\.(?=\s|$)/.exec(text);
+  const chars = [...(stop ? text.slice(0, stop.index + 1) : text)];
+  return chars.length > 120 ? `${chars.slice(0, 119).join('')}…` : chars.join('');
+}
+
 /** A bounded preview only; the unmodified report remains available under Run info. */
 export function delegationConclusion({
   summary,
@@ -40,6 +46,7 @@ export function delegationConclusion({
   for (const source of [summary, text]) {
     if (!source) continue;
     let fence = '';
+    let leadIn = '';
     for (const raw of source.slice(0, 8192).split(/\r?\n/)) {
       const line = raw.trim();
       const marker = /^(?:`{3,}|~{3,})/.exec(line)?.[0];
@@ -61,10 +68,17 @@ export function delegationConclusion({
           ''
         );
       if (!plain) continue;
-      const stop = /[。！？!?]|\.(?=\s|$)/.exec(plain);
-      const chars = [...(stop ? plain.slice(0, stop.index + 1) : plain)];
-      return chars.length > 120 ? `${chars.slice(0, 119).join('')}…` : chars.join('');
+      if (!leadIn && /[:：]$/.test(plain)) {
+        leadIn = plain;
+        continue;
+      }
+      if (leadIn) {
+        const spacer = leadIn.endsWith(':') && !/^\s/.test(plain) ? ' ' : '';
+        return clipSentence(`${leadIn}${spacer}${plain}`);
+      }
+      return clipSentence(plain);
     }
+    if (leadIn) return clipSentence(leadIn.replace(/[:：]+$/, '').trim());
   }
   return '';
 }

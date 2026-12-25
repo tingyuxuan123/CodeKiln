@@ -61,6 +61,7 @@ export function SegmentedRing({
         {count === 1 && (
           <circle
             data-tone={segments[0]}
+            data-focus={topology && topology.focus >= 0 ? topology.focus === 0 : undefined}
             cx={CENTER}
             cy={CENTER}
             r={RADIUS}
@@ -79,26 +80,43 @@ export function SegmentedRing({
             const gap =
               topology?.fused || count > 10 ? 0 : count <= 6 ? 4.6 : count <= 8 ? 3.8 : 3.2;
             const dashLen = slot - gap;
-            return segments.map((tone, index) => (
-              <circle
-                // biome-ignore lint/suspicious/noArrayIndexKey: 环形等分槽位按固定角度索引定位
-                key={index}
-                data-tone={tone}
-                data-focus={topology && topology.focus >= 0 ? topology.focus === index : undefined}
-                cx={CENTER}
-                cy={CENTER}
-                r={RADIUS}
-                fill="none"
-                strokeWidth={STROKE_WIDTH}
-                strokeLinecap={count > 10 ? 'butt' : 'round'}
-                strokeDasharray={`${dashLen} ${CIRCUMFERENCE}`}
-                strokeDashoffset={-(index * slot + gap / 2)}
-                className={cn(
-                  TONE_CLASS[tone],
-                  pulseActive && tone === 'active' && 'animate-pulse motion-reduce:animate-none'
+            return (
+              <>
+                {topology && (
+                  <circle
+                    data-track=""
+                    cx={CENTER}
+                    cy={CENTER}
+                    r={RADIUS}
+                    fill="none"
+                    strokeWidth={1.35}
+                    className="stroke-muted-foreground/15"
+                  />
                 )}
-              />
-            ));
+                {segments.map((tone, index) => (
+                  <circle
+                    // biome-ignore lint/suspicious/noArrayIndexKey: 环形等分槽位按固定角度索引定位
+                    key={index}
+                    data-tone={tone}
+                    data-focus={
+                      topology && topology.focus >= 0 ? topology.focus === index : undefined
+                    }
+                    cx={CENTER}
+                    cy={CENTER}
+                    r={RADIUS}
+                    fill="none"
+                    strokeWidth={STROKE_WIDTH}
+                    strokeLinecap={count > 10 ? 'butt' : 'round'}
+                    strokeDasharray={`${dashLen} ${CIRCUMFERENCE}`}
+                    strokeDashoffset={-(index * slot + gap / 2)}
+                    className={cn(
+                      TONE_CLASS[tone],
+                      pulseActive && tone === 'active' && 'animate-pulse motion-reduce:animate-none'
+                    )}
+                  />
+                ))}
+              </>
+            );
           })()}
         {count > 10 &&
           !topology &&
