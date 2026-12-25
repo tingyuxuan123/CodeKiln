@@ -8,9 +8,22 @@ import { assertReleaseVersion, verifyReleaseDirectory } from './release.mjs';
 const releaseNotesDirectory = fileURLToPath(new URL('../release-notes/', import.meta.url));
 const MAX_RELEASE_NOTES_BYTES = 24 * 1024;
 
-/** One immutable, version-bound source for the GitHub release body and the personal feed. */
-export async function readPersonalReleaseNotes(version, notesDirectory = releaseNotesDirectory) {
+export function assertPersonalReleaseTag(version, releaseTag = `personal-v${version}`) {
   assertReleaseVersion(version);
+  if (releaseTag !== `personal-v${version}` && releaseTag !== `release-v${version}`) {
+    throw new Error('Personal feed release tag does not match package version');
+  }
+  return releaseTag;
+}
+
+/** One immutable, version-bound source for the GitHub release body and the personal feed. */
+export async function readPersonalReleaseNotes(
+  version,
+  notesDirectory = releaseNotesDirectory,
+  { releaseTag = `personal-v${version}` } = {}
+) {
+  assertReleaseVersion(version);
+  assertPersonalReleaseTag(version, releaseTag);
   const directory = path.resolve(notesDirectory);
   const filename = path.join(directory, `${version}.md`);
   if (!(await lstat(directory)).isDirectory() || !(await lstat(filename)).isFile()) {
@@ -48,7 +61,10 @@ export async function readPersonalReleaseNotes(version, notesDirectory = release
     if (!sourceHeading || !content.slice(sourceHeading.length).trim()) {
       throw new Error(`Personal release notes require '${heading}' and a non-empty body`);
     }
-    return `${heading}${content.slice(sourceHeading.length)}\n\n---\n\n个人测试通道 ${version}：仅供信任 EnsoCode Local Signing 证书的 Mac arm64 使用。不是正式发布（latest），未公证。安装与重启由用户操作。\n`;
+    const footer = releaseTag.startsWith('release-v')
+      ? `Windows x64 与个人 Mac arm64 合并发布 ${version}：Mac 包仅供信任 EnsoCode Local Signing 证书的 Mac arm64 使用，未公证。安装与重启由用户操作。`
+      : `个人测试通道 ${version}：仅供信任 EnsoCode Local Signing 证书的 Mac arm64 使用。不是正式发布（latest），未公证。安装与重启由用户操作。`;
+    return `${heading}${content.slice(sourceHeading.length)}\n\n---\n\n${footer}\n`;
   } finally {
     await file.close();
   }
@@ -68,14 +84,21 @@ export function assertPersonalFeedAdvance(current, next) {
 }
 
 /** Convert only verified local manifests; never weaken the official release URL validator. */
-export async function preparePersonalFeed(artifactDir, outputDir, version, notesDirectory) {
+export async function preparePersonalFeed(
+  artifactDir,
+  outputDir,
+  version,
+  notesDirectory,
+  releaseTag = `personal-v${version}`
+) {
   assertReleaseVersion(version);
+  assertPersonalReleaseTag(version, releaseTag);
   await verifyReleaseDirectory(artifactDir, version);
   const manifest = parse(await readFile(path.join(artifactDir, 'latest-mac.yml'), 'utf8'));
   if (!manifest.files.some((file) => file.url.endsWith('-arm64-mac.zip'))) {
     throw new Error('Personal feed requires an arm64 Mac ZIP');
   }
-  const base = `https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v${version}/`;
+  const base = `https://github.com/tingyuxuan123/CodeKiln/releases/download/${releaseTag}/`;
   const files = manifest.files.map((file) => ({ ...file, url: new URL(file.url, base).href }));
   const zip = files.find((file) => file.url.endsWith('-arm64-mac.zip'));
   const feed = {
@@ -85,7 +108,7 @@ export async function preparePersonalFeed(artifactDir, outputDir, version, notes
     sha512: zip.sha512,
     releaseDate: manifest.releaseDate,
     releaseName: `CodeKiln ${version} — 个人测试`,
-    releaseNotes: await readPersonalReleaseNotes(version, notesDirectory),
+    releaseNotes: await readPersonalReleaseNotes(version, notesDirectory, { releaseTag }),
   };
   await mkdir(outputDir, { recursive: true });
   await writeFile(path.join(outputDir, 'latest-mac.yml'), stringify(feed));
@@ -93,19 +116,32 @@ export async function preparePersonalFeed(artifactDir, outputDir, version, notes
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const [artifactDir, outputDir, ...extra] = process.argv.slice(2);
+  const argv = process.argv.slice(2);
+  let releaseTag;
+  const positional = [];
+  const usage =
+    'Usage: personal-release.mjs notes [--release-tag <tag>] | <verified-artifact-dir> <feed-output-dir> [--release-tag <tag>]';
   const { version } = JSON.parse(
     await readFile(new URL('../package.json', import.meta.url), 'utf8')
   );
   try {
-    if (artifactDir === 'notes' && !outputDir) {
-      process.stdout.write(await readPersonalReleaseNotes(version));
+    for (let i = 0; i < argv.length; i++) {
+      if (argv[i] === '--release-tag') {
+        if (releaseTag !== undefined || !argv[i + 1]) throw new Error(usage);
+        releaseTag = argv[++i];
+      } else if (argv[i].startsWith('--')) {
+        throw new Error(usage);
+      } else {
+        positional.push(argv[i]);
+      }
+    }
+    const [artifactDir, outputDir, ...extra] = positional;
+    if (artifactDir === 'notes' && !outputDir && extra.length === 0) {
+      process.stdout.write(await readPersonalReleaseNotes(version, undefined, { releaseTag }));
     } else if (artifactDir && outputDir && extra.length === 0) {
-      await preparePersonalFeed(artifactDir, outputDir, version);
+      await preparePersonalFeed(artifactDir, outputDir, version, undefined, releaseTag);
     } else {
-      throw new Error(
-        'Usage: personal-release.mjs notes | <verified-artifact-dir> <feed-output-dir>'
-      );
+      throw new Error(usage);
     }
   } catch (error) {
     console.error(error.message);

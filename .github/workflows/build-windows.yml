@@ -5,6 +5,7 @@ on:
   push:
     tags:
       - 'windows-v*'
+  workflow_call:
   workflow_dispatch:
 
 permissions:
@@ -32,7 +33,13 @@ jobs:
         run: |
           set -euo pipefail
           git merge-base --is-ancestor "$GITHUB_SHA" origin/main
-          node -e 'const v = require("./package.json").version; if (process.env.GITHUB_REF.startsWith("refs/tags/") && process.env.TAG !== `windows-v${v}`) process.exit(1)'
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            VERSION=$(node -p "require('./package.json').version")
+            case "$TAG" in
+              "windows-v$VERSION"|"release-v$VERSION") ;;
+              *) echo "Unexpected release tag: $TAG"; exit 1 ;;
+            esac
+          fi
           PUBLISHED=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" \
             --jq '.[] | select(.tag_name == env.TAG and .draft == false) | .tag_name')
           test -z "$PUBLISHED" || { echo 'Published versions are immutable; use a new version.'; exit 1; }

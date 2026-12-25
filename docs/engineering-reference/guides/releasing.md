@@ -37,12 +37,15 @@ CI 结束才判断成功；queued / in_progress / artifact 上传成功都不是
   之后才会走新清单自动更新。macOS `safeStorage` 的钥匙串条目按包名建立，改名后已存的 API key 需要重新输入；
   会话、设置、Bot 与记忆仍留在原数据目录，不执行搬迁。
 - 已在使用的第三方插件安装链接（`enso://install-plugin?…`）改名后失效，需改用新的 `codekiln://` 链接。
-- `package.json` 是版本权威；个人 tag 为 `personal-v<version>`，正式 tag 为 `v<version>`。
+- `package.json` 是版本权威；个人 tag 为 `personal-v<version>`，正式 tag 为 `v<version>`，
+  Windows 与个人 Mac 合并发布 tag 为 `release-v<version>`。
 - 版本必须大于已安装和已公开版本。不要移动已有 tag；失败需要改代码时用新版本。
 - 本仓库个人源：`tingyuxuan123/CodeKiln` 的 `personal-updates` 分支。
 - 个人包使用 `electron-builder.personal.yml` 的 generic 更新源：
   `https://raw.githubusercontent.com/tingyuxuan123/CodeKiln/personal-updates/`。
-- 正式包仍使用 GitHub latest；个人流程绝不改变正式 latest，不为个人 URL 放宽正式清单校验。
+- 正式包仍使用 GitHub latest；旧 `personal-v*` 个人流程绝不改变正式 latest。
+  `release-v*` 合并流程会同时作为 Windows 正式 Latest 与个人 Mac 更新源，但个人 Mac feed 仍使用
+  独立 generic 更新源与同一自签证书，不为个人 URL 放宽正式清单校验。
 - 旧正式包不会自动切到个人源；仅首次迁移需要用户手动安装一次同证书个人包。
 - 新个人发布必须在同一 tag 提交中提供 `release-notes/<version>.md`。首行严格为
   `# CodeKiln <version>`，其后填写实际变更，使用 UTF-8 Markdown，最多 24 KiB；不能是符号链接。
@@ -96,7 +99,8 @@ macOS `security` / trustd 的清理命令不得无界等待：`scripts/personal-
    验证签名及原生依赖，验证远端 DMG。失败则不公开、不推进清单。
 7. 用 `--draft=false --prerelease --latest=false` 公开个人 Release。
 8. 无凭据重新下载公开资产并核对；公开下载失败不推进清单，不把有权限的草稿下载当公开可用证据。
-9. `scripts/personal-release.mjs` 从已验收资产生成个人清单，URL 固定绑定对应 `personal-v<version>`。
+9. `scripts/personal-release.mjs` 从已验收资产生成个人清单，URL 固定绑定对应 `personal-v<version>`；
+   合并发布通过 `--release-tag release-v<version>` 绑定合并 Release。
 10. 比较当前清单与新版本，必须按数字严格前进。相同版本、降级、脏版本均拒绝；
     并发串行化到个人通道，普通 push 推进 `personal-updates`，禁止强推覆盖。
 11. 再读取公开 raw 清单，核对生成内容；任何阶段失败都必须报告实际进度。
@@ -149,6 +153,27 @@ Actions 首次启用不会补跑旧 tag 事件；确认没有重复任务后可�
 已公开 Release 禁止重建覆盖，不为了修旧版本清单移动 tag。
 
 ## 对外正式发布（仅明确授权时）
+
+### Windows + 个人 Mac 合并发布
+
+用户明确要 Windows 和个人 Mac 共用一次发布时，递增 `package.json` 版本并推
+`release-v<version>`，由 `.github/workflows/build-desktop.yml` 执行：
+
+- 复用 `build-windows.yml` 与 `build-personal-mac.yml` 的可调用 workflow，各自完成构建和包内验收；
+  两个旧 workflow 的 `windows-v*` / `personal-v*` 独立发布条件保持原样。
+- 合并 Windows x64 与个人 Mac arm64 资产，去除各自 `SHA256SUMS` 后重新校验并生成统一校验和。
+- 上传单个草稿 Release，远端复核哈希、Mac 签名、原生依赖冒烟和 DMG 完整性后，
+  公开为非 prerelease（先 `latest=false`）。
+- 匿名复核公开资产后，用 `--release-tag release-v<version>` 推进 `personal-updates`，
+  使已安装的同证书个人 Mac 能自动更新；随后把合并 Release 设为 **Latest**，供 Windows 自动更新。
+- 个人 Mac 仍只对信任同一自签证书的机器可用，未公证；其它 Mac 用户不在此流程保证范围内。
+
+```bash
+git push origin HEAD:main
+git tag -a "release-v$VERSION" -m "CodeKiln $VERSION Windows x64 + personal Mac arm64"
+git push origin "release-v$VERSION"
+gh run list --repo tingyuxuan123/CodeKiln --workflow build-desktop.yml --limit 5
+```
 
 ### 仅 Windows 构建
 

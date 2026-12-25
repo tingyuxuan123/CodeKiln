@@ -1,0 +1,203 @@
+name: Build Windows and Personal Mac
+
+# release-v* 不与 v*、windows-v*、personal-v* 重叠；一个 tag 只产出合并 Release。
+on:
+  push:
+    tags:
+      - 'release-v*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  windows:
+    uses: ./.github/workflows/build-windows.yml
+    secrets: inherit
+
+  personal-mac:
+    uses: ./.github/workflows/build-personal-mac.yml
+    secrets: inherit
+
+  publish-desktop:
+    needs: [windows, personal-mac]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/release-v')
+    runs-on: macos-26
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    concurrency:
+      group: desktop-latest
+      cancel-in-progress: false
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      RELEASE_TAG: ${{ github.ref_name }}
+      EXPECTED_SHA1: CB0DAF252F47DC25E63BCBE4F8D533A5B58844E7
+    steps:
+      - name: Checkout release source
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v5
+
+      - name: Install verification dependencies
+        # 只验证发布脚本；不在发布 job 重跑安装脚本或重建包。
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Download Windows installer
+        uses: actions/download-artifact@v7
+        with:
+          name: windows-installer
+          path: release-assets/windows
+
+      - name: Download personal Mac package
+        uses: actions/download-artifact@v7
+        with:
+          name: personal-mac-arm64-${{ github.run_number }}
+          path: release-assets/mac
+
+      - name: Merge and verify release assets
+        run: |
+          set -euo pipefail
+          mkdir -p merged-assets
+          cp release-assets/windows/* merged-assets/
+          cp release-assets/mac/* merged-assets/
+          rm -f merged-assets/SHA256SUMS
+          node scripts/release.mjs version
+          node scripts/release.mjs verify merged-assets
+
+      - name: Trust public verification certificate
+        run: |
+          set -euo pipefail
+          ACTUAL_SHA1=$(openssl x509 -in build/personal-signing.pem -noout -fingerprint -sha1 | cut -d= -f2 | tr -d ':')
+          [ "$ACTUAL_SHA1" = "$EXPECTED_SHA1" ]
+          sudo security add-trusted-cert -d -r trustRoot -p codeSign \
+            -k /Library/Keychains/System.keychain build/personal-signing.pem
+
+      - name: Require a newer release than current Latest
+        run: |
+          set -euo pipefail
+          # 新仓库还没有任何 Latest 时该接口返回 404，首个合并版本允许成为 Latest。
+          # 其它上游错误必须失败，不能当成「没有 Latest」放行。
+          if CURRENT=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name 2>&1); then
+            [[ "$CURRENT" =~ ^(windows-|release-)?v([0-9]+\.[0-9]+\.[0-9]+)$ ]]
+            CURRENT_VERSION=${BASH_REMATCH[2]}
+            NEXT_VERSION=${RELEASE_TAG#release-v}
+            if [[ "$CURRENT_VERSION" == "$NEXT_VERSION" ]] || \
+              [[ "$(printf '%s\n' "$CURRENT_VERSION" "$NEXT_VERSION" | sort -V | tail -n 1)" != "$NEXT_VERSION" ]]; then
+              echo "Refusing to replace Latest ($CURRENT) with an equal or older version ($RELEASE_TAG)."
+              exit 1
+            fi
+          elif [[ "$CURRENT" == *"HTTP 404"* ]]; then
+            echo "No Latest release yet; $RELEASE_TAG becomes the first Latest."
+          else
+            echo "$CURRENT" >&2
+            exit 1
+          fi
+
+      - name: Upload combined draft release
+        run: |
+          set -euo pipefail
+          PUBLISHED=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" \
+            --jq '.[] | select(.tag_name == env.RELEASE_TAG and .draft == false) | .tag_name')
+          test -z "$PUBLISHED" || { echo 'Published versions are immutable; use a new version.'; exit 1; }
+          node scripts/personal-release.mjs notes --release-tag "$RELEASE_TAG" > "$RUNNER_TEMP/release-notes.md"
+          if ! gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag \
+              --draft --prerelease --latest=false \
+              --title "CodeKiln ${RELEASE_TAG#release-v} — Windows x64 + 个人 Mac arm64" \
+              --notes-file "$RUNNER_TEMP/release-notes.md" \
+              merged-assets/*
+          else
+            gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
+              --notes-file "$RUNNER_TEMP/release-notes.md"
+            gh release upload "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
+              merged-assets/* --clobber
+          fi
+
+      - name: Verify remote draft assets
+        run: |
+          set -euo pipefail
+          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --dir remote-assets
+          (cd remote-assets && shasum -a 256 -c SHA256SUMS)
+          cmp merged-assets/SHA256SUMS remote-assets/SHA256SUMS
+          node scripts/release.mjs verify remote-assets
+          VERSION=$(node -p "require('./package.json').version")
+          ditto -x -k "remote-assets/CodeKiln-$VERSION-arm64-mac.zip" remote-app
+          APP=remote-app/CodeKiln.app
+          codesign --verify --deep --strict "$APP"
+          REQUIREMENT="identifier \"com.j3n5en.codekiln\" and certificate root = H\"$EXPECTED_SHA1\""
+          codesign --verify -R="$REQUIREMENT" "$APP"
+          ELECTRON_RUN_AS_NODE=1 "$APP/Contents/MacOS/CodeKiln" \
+            scripts/smoke-packaged-natives.cjs "$PWD/$APP/Contents/Resources"
+          ELECTRON_RUN_AS_NODE=1 "$APP/Contents/MacOS/CodeKiln" \
+            scripts/smoke-packaged-design.cjs "$PWD/$APP/Contents/Resources"
+          hdiutil verify "remote-assets/CodeKiln-$VERSION-arm64.dmg"
+          test "$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = true
+
+      - name: Publish combined release
+        run: |
+          gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
+            --draft=false --prerelease=false --latest=false
+
+      - name: Verify public assets
+        run: |
+          set -euo pipefail
+          mkdir public-assets
+          for FILE in merged-assets/*; do
+            NAME=$(basename "$FILE")
+            curl --fail --location --retry 2 --connect-timeout 15 --max-time 300 \
+              "https://github.com/$GITHUB_REPOSITORY/releases/download/$RELEASE_TAG/$NAME" \
+              -o "public-assets/$NAME"
+          done
+          (cd public-assets && shasum -a 256 -c SHA256SUMS)
+          cmp merged-assets/SHA256SUMS public-assets/SHA256SUMS
+          node scripts/release.mjs verify public-assets
+
+      - name: Checkout personal feed
+        uses: actions/checkout@v5
+        with:
+          ref: personal-updates
+          path: personal-feed
+
+      - name: Advance personal update feed
+        run: |
+          set -euo pipefail
+          git -C personal-feed pull --ff-only origin personal-updates
+          node scripts/personal-release.mjs public-assets next-feed --release-tag "$RELEASE_TAG"
+          node --input-type=module -e 'import fs from "node:fs"; import {parse} from "yaml"; import {assertPersonalFeedAdvance} from "./scripts/personal-release.mjs"; assertPersonalFeedAdvance(parse(fs.readFileSync("personal-feed/latest-mac.yml","utf8")).version, parse(fs.readFileSync("next-feed/latest-mac.yml","utf8")).version)'
+          cp next-feed/latest-mac.yml personal-feed/latest-mac.yml
+          git -C personal-feed config user.name 'github-actions[bot]'
+          git -C personal-feed config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git -C personal-feed add latest-mac.yml
+          git -C personal-feed commit -m "chore(personal-updates): $RELEASE_TAG"
+          git -C personal-feed push origin HEAD:personal-updates
+          curl --fail --location --retry 2 --connect-timeout 15 --max-time 60 \
+            "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/personal-updates/latest-mac.yml?run=$GITHUB_RUN_ID" -o public-feed.yml
+          cmp next-feed/latest-mac.yml public-feed.yml
+          echo "Published $RELEASE_TAG to personal-updates; installation remains user-controlled." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Promote combined release to Latest
+        run: |
+          set -euo pipefail
+          gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --latest=true
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = "$RELEASE_TAG"
+          test "$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease --jq '.isDraft == false and .isPrerelease == false')" = true
+          echo "Published combined release as Latest: $RELEASE_TAG. Manual Windows/Mac installation and upgrade acceptance is not performed by CI." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Clean public verification certificate
+        if: always()
+        timeout-minutes: 2
+        run: node scripts/personal-signing.mjs --public

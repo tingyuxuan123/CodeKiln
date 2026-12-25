@@ -30,6 +30,11 @@ export function assertReleaseRef(version, ref) {
       throw new Error('Windows tag does not match package version');
     return version;
   }
+  if (tag.startsWith('release-v')) {
+    if (tag !== `release-v${version}`)
+      throw new Error('Combined release tag does not match package version');
+    return version;
+  }
   return assertReleaseVersion(version, tag);
 }
 

@@ -35,16 +35,20 @@ test('个人 tag 校验不放宽正式版本校验，错误版本与相似前缀
   assert.equal(typeof release.assertReleaseRef, 'function');
   const { assertReleaseRef } = release;
   assert.equal(assertReleaseRef(version, `refs/tags/personal-v${version}`), version);
+  assert.equal(assertReleaseRef(version, `refs/tags/release-v${version}`), version);
   assert.equal(assertReleaseRef(version, `refs/tags/v${version}`), version);
   assert.equal(assertReleaseRef(version, 'refs/heads/main'), version);
   for (const ref of [
     'refs/tags/personal-v0.2.9',
     'refs/tags/personal-v0.2.10-evil',
+    'refs/tags/release-v0.2.9',
+    'refs/tags/release-v0.2.10-evil',
     'refs/tags/other',
   ]) {
     assert.throws(() => assertReleaseRef(version, ref));
   }
   assert.throws(() => assertReleaseVersion(version, `personal-v${version}`));
+  assert.throws(() => assertReleaseVersion(version, `release-v${version}`));
 });
 
 test('个人更新清单只能前进，按数字比较，不能降级或覆盖同版本', () => {
@@ -513,6 +517,105 @@ test('个人发布仅 tag 触发写权限，下载验收后公开并推进清单
   assert.doesNotMatch(steps[feed].run, /--force/);
 });
 
+test('Windows 与个人 Mac workflow 可被合并发布复用且旧 tag 发布条件保持隔离', async () => {
+  const windows = parse(
+    await readFile(new URL('../.github/workflows/build-windows.yml', import.meta.url), 'utf8')
+  );
+  assert.ok(Object.hasOwn(windows.on, 'workflow_call'));
+  const windowsValidate = windows.jobs['build-app'].steps.find(
+    (step) => step.name === 'Validate trusted release ref'
+  );
+  assert.match(windowsValidate.run, /release-v/);
+  assert.match(windows.jobs['publish-windows'].if, /windows-v/);
+
+  const mac = parse(
+    await readFile(new URL('../.github/workflows/build-personal-mac.yml', import.meta.url), 'utf8')
+  );
+  assert.ok(Object.hasOwn(mac.on, 'workflow_call'));
+  assert.match(mac.jobs['build-personal-mac'].if, /release-v/);
+  const macValidate = mac.jobs['build-personal-mac'].steps.find(
+    (step) => step.name === 'Validate trusted release ref'
+  );
+  assert.match(macValidate.run, /release-v/);
+  assert.match(mac.jobs['publish-personal'].if, /personal-v/);
+});
+
+test('单 release-v tag 合并构建 Windows 与个人 Mac，验收后发布 Latest 并推进个人 feed', async () => {
+  const file = new URL('../.github/workflows/build-desktop.yml', import.meta.url);
+  assert.ok(existsSync(file), '需要单 tag 合并发布 workflow');
+  const workflow = parse(await readFile(file, 'utf8'));
+  assert.deepEqual(workflow.on.push.tags, ['release-v*']);
+  assert.deepEqual(workflow.permissions, { contents: 'read' });
+  assert.equal(workflow.concurrency.group, 'desktop-${{ github.ref }}');
+  assert.equal(workflow.jobs.windows.uses, './.github/workflows/build-windows.yml');
+  assert.equal(workflow.jobs['personal-mac'].uses, './.github/workflows/build-personal-mac.yml');
+  assert.equal(workflow.jobs.windows.secrets, 'inherit');
+  assert.equal(workflow.jobs['personal-mac'].secrets, 'inherit');
+
+  const publish = workflow.jobs['publish-desktop'];
+  assert.deepEqual(publish.needs, ['windows', 'personal-mac']);
+  assert.match(publish.if, /refs\/tags\/release-v/);
+  assert.deepEqual(publish.permissions, { contents: 'write' });
+  assert.equal(publish['runs-on'], 'macos-26');
+  assert.equal(publish.concurrency.group, 'desktop-latest');
+  const steps = publish.steps;
+  assert.ok(
+    steps.some(
+      (step) =>
+        step.uses?.startsWith('actions/download-artifact@') &&
+        step.with?.name === 'windows-installer'
+    )
+  );
+  assert.ok(
+    steps.some(
+      (step) =>
+        step.uses?.startsWith('actions/download-artifact@') &&
+        step.with?.name === 'personal-mac-arm64-${{ github.run_number }}'
+    )
+  );
+  const merge = steps.find((step) => step.name === 'Merge and verify release assets');
+  assert.match(merge.run, /rm -f.*SHA256SUMS/);
+  assert.match(merge.run, /release\.mjs verify/);
+  const newer = steps.find((step) => step.name === 'Require a newer release than current Latest');
+  assert.match(newer.run, /release-/);
+  assert.match(newer.run, /sort -V/);
+  const draft = steps.find((step) => step.name === 'Upload combined draft release');
+  assert.match(draft.run, /--draft/);
+  assert.match(draft.run, /--prerelease/);
+  assert.match(draft.run, /--latest=false/);
+  assert.match(draft.run, /personal-release\.mjs notes --release-tag/);
+  const remote = steps.find((step) => step.name === 'Verify remote draft assets');
+  assert.match(remote.run, /gh release download/);
+  assert.match(remote.run, /shasum -a 256 -c SHA256SUMS/);
+  assert.match(remote.run, /release\.mjs verify remote-assets/);
+  assert.match(remote.run, /codesign --verify --deep --strict/);
+  assert.match(remote.run, /hdiutil verify/);
+  const open = steps.find((step) => step.name === 'Publish combined release');
+  assert.match(open.run, /--draft=false --prerelease=false --latest=false/);
+  const publicVerify = steps.find((step) => step.name === 'Verify public assets');
+  assert.match(publicVerify.run, /curl.*--fail.*--location/);
+  assert.match(publicVerify.run, /release\.mjs verify public-assets/);
+  const feed = steps.find((step) => step.name === 'Advance personal update feed');
+  assert.match(feed.run, /personal-release\.mjs public-assets next-feed --release-tag/);
+  assert.match(feed.run, /assertPersonalFeedAdvance/);
+  assert.match(feed.run, /HEAD:personal-updates/);
+  assert.doesNotMatch(feed.run, /--force/);
+  const latest = steps.find((step) => step.name === 'Promote combined release to Latest');
+  assert.match(latest.run, /--latest=true/);
+  assert.match(latest.run, /releases\/latest/);
+  const cleanup = steps.find((step) => step.name === 'Clean public verification certificate');
+  assert.equal(cleanup.if, 'always()');
+  assert.equal(cleanup['timeout-minutes'], 2);
+  assert.match(cleanup.run, /personal-signing\.mjs --public/);
+  const index = (name) => steps.findIndex((step) => step.name === name);
+  assert.ok(index('Merge and verify release assets') < index('Upload combined draft release'));
+  assert.ok(index('Upload combined draft release') < index('Verify remote draft assets'));
+  assert.ok(index('Verify remote draft assets') < index('Publish combined release'));
+  assert.ok(index('Publish combined release') < index('Verify public assets'));
+  assert.ok(index('Verify public assets') < index('Advance personal update feed'));
+  assert.ok(index('Advance personal update feed') < index('Promote combined release to Latest'));
+});
+
 test('个人安装包只使用独立 generic 更新源，正式 GitHub 更新源不变', async () => {
   const file = new URL('../electron-builder.personal.yml', import.meta.url);
   assert.ok(existsSync(file), '需要隔离个人更新源的构建配置');
@@ -627,6 +730,53 @@ test('个人清单只在安装包校验后生成，使用不可变个人 Release
   }
 });
 
+test('组合发布个人 feed 绑定 release-v URL，日志不再声明不是正式 latest', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'enso-combined-feed-'));
+  try {
+    const source = path.join(dir, 'package');
+    const output = path.join(dir, 'feed');
+    const notes = path.join(dir, 'release-notes');
+    await mkdir(source);
+    await mkdir(notes);
+    await writeFile(path.join(notes, `${version}.md`), `# CodeKiln ${version}\n\n- 修复真实问题\n`);
+    await writeFile(
+      path.join(source, 'latest-mac.yml'),
+      stringify({ ...arm, path: arm.files[0].url, sha512 })
+    );
+    await writeFile(path.join(source, arm.files[0].url), data);
+    const releaseTag = `release-v${version}`;
+    const defaultNotes = await personalRelease.readPersonalReleaseNotes(version, notes);
+    assert.match(defaultNotes, /不是正式发布（latest）/);
+    const combinedNotes = await personalRelease.readPersonalReleaseNotes(version, notes, {
+      releaseTag,
+    });
+    assert.match(combinedNotes, /Windows x64/);
+    assert.match(combinedNotes, /个人 Mac arm64/);
+    assert.match(combinedNotes, /信任 EnsoCode Local Signing 证书/);
+    assert.match(combinedNotes, /未公证/);
+    assert.match(combinedNotes, /安装与重启由用户操作/);
+    assert.doesNotMatch(combinedNotes, /不是正式发布（latest）/);
+    await personalRelease.preparePersonalFeed(source, output, version, notes, releaseTag);
+    const feed = parse(await readFile(path.join(output, 'latest-mac.yml'), 'utf8'));
+    const url = `https://github.com/tingyuxuan123/CodeKiln/releases/download/${releaseTag}/${arm.files[0].url}`;
+    assert.equal(feed.version, version);
+    assert.equal(feed.files[0].url, url);
+    assert.equal(feed.path, url);
+    assert.equal(feed.releaseNotes, combinedNotes);
+    await assert.rejects(
+      personalRelease.preparePersonalFeed(
+        source,
+        path.join(dir, 'bad-tag'),
+        version,
+        notes,
+        `release-v0.2.9`
+      )
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test('个人日志必须是版本匹配、有正文的有限大小 UTF-8 文件', async () => {
   const { readPersonalReleaseNotes } = personalRelease;
   const dir = await mkdtemp(path.join(tmpdir(), 'enso-personal-notes-'));
@@ -674,6 +824,40 @@ test('CLI 按仓库版本读取日志，输出与 feed 同源的正文和安全�
     assert.match(stdout, /Mac arm64/);
     assert.match(stdout, /未公证/);
     assert.match(stdout, /安装与重启由用户操作/);
+    const { stdout: combinedStdout } = await promisify(execFile)(process.execPath, [
+      path.join(scripts, 'personal-release.mjs'),
+      'notes',
+      '--release-tag',
+      `release-v${version}`,
+    ]);
+    assert.equal(
+      combinedStdout,
+      await personalRelease.readPersonalReleaseNotes(version, notes, {
+        releaseTag: `release-v${version}`,
+      })
+    );
+    assert.match(combinedStdout, /Windows x64/);
+    assert.doesNotMatch(combinedStdout, /不是正式发布（latest）/);
+    const artifact = path.join(dir, 'artifact');
+    await mkdir(artifact);
+    await writeFile(
+      path.join(artifact, 'latest-mac.yml'),
+      stringify({ ...arm, path: arm.files[0].url, sha512 })
+    );
+    await writeFile(path.join(artifact, arm.files[0].url), data);
+    const feedDir = path.join(dir, 'feed-cli');
+    await promisify(execFile)(process.execPath, [
+      path.join(scripts, 'personal-release.mjs'),
+      artifact,
+      feedDir,
+      '--release-tag',
+      `release-v${version}`,
+    ]);
+    const cliFeed = parse(await readFile(path.join(feedDir, 'latest-mac.yml'), 'utf8'));
+    assert.equal(
+      cliFeed.files[0].url,
+      `https://github.com/tingyuxuan123/CodeKiln/releases/download/release-v${version}/${arm.files[0].url}`
+    );
     await writeFile(path.join(dir, 'package.json'), JSON.stringify({ version: '0.2.11' }));
     await assert.rejects(
       promisify(execFile)(process.execPath, [path.join(scripts, 'personal-release.mjs'), 'notes'])
