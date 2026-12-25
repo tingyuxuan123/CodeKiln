@@ -3347,6 +3347,8 @@ export const zhTranslations: Record<string, string> = {
   'Max tokens': '最大输出',
   // Model picker · 上下文窗口与思考档支持性
   'Context window': '上下文窗口',
+  'Input capacity {{capacity}} of {{window}} window ({{reserved}} reserved for output)':
+    '有效输入容量 {{capacity}} / 总窗口 {{window}}（预留输出 {{reserved}}）',
   Estimate: '估算',
   'Enabled instructions': '已启用指令',
   'Enabled skills': '已启用 Skill',

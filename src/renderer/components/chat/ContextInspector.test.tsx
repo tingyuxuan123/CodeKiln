@@ -91,4 +91,29 @@ describe('ContextInspector microcompaction 统计', () => {
     expect(html).not.toMatch(/sav(e|ed|ing)/i);
     expect(html).not.toMatch(/cost/i);
   });
+
+  it('自主引擎启用时分母与进度条对齐有效输入容量，并说明总窗口与输出预留差额', () => {
+    const html = renderToStaticMarkup(
+      createElement(ContextInspector, {
+        occupancy: occupancy({
+          used: 194_000,
+          contextWindow: 512_000,
+          percent: 45,
+          buckets: { ...buckets, system: 44_000, conversation: 150_000 },
+          autonomous: {
+            blocks: [],
+            working: { goal: '', revision: 0, notes: '', todos: [] },
+            zone: 'normal',
+            capacity: 479_232,
+            calibrated: true,
+            restricted: false,
+            remaining: 250_000,
+          },
+        }),
+      })
+    );
+    expect(html).toContain('194K / 479K');
+    expect(html).toContain('45%');
+    expect(html).toContain('Input capacity 479K of 512K window (32.8K reserved for output)');
+  });
 });

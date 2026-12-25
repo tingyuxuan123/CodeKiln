@@ -2192,6 +2192,8 @@ export class SessionSupervisor {
           seq: ++managed.seq,
           model: settingsModelRef(command.model),
         });
+        // 切模型后窗口与有效输入容量立即变化，同步刷新 session-meta 供底栏和面板即时更新。
+        this.emitSessionMeta(managed);
         // SDK 在 prompt 的输入/鉴权预检中仍可能报告 idle；已投递的轮次也不能打断。
         if (busy()) return;
         try {

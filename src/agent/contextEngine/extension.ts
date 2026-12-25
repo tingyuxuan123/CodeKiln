@@ -4,7 +4,13 @@ import type {
   InlineExtension,
   SessionManager,
 } from '@earendil-works/pi-coding-agent';
-import { type BudgetConfig, estimateLocalTokens, evaluateBudget } from '@shared/contextEngine';
+import {
+  type BudgetConfig,
+  type BudgetReport,
+  estimateLocalTokens,
+  evaluateBudget,
+  modelConfigIdentity,
+} from '@shared/contextEngine';
 import type { RequestManifest } from '@shared/contextEngine/requestManifest';
 import type { MemoryResident } from '@shared/memory/types';
 import { createCompressContextTool } from '../tools/compressContext';
@@ -12,7 +18,11 @@ import { createContextQueryTools } from '../tools/contextQuery';
 import { createContextStatusTool } from '../tools/contextStatus';
 import { createWorkingStateUpdateTool } from '../tools/workingStateUpdate';
 import { ContextLedger } from './ledger';
-import { budgetBlocked, maintenanceResponse } from './maintenanceStream';
+import {
+  budgetBlocked,
+  formatBudgetBlockedMessage,
+  maintenanceResponse,
+} from './maintenanceStream';
 import {
   type MemoryProjection,
   type MemoryRequestCandidate,
@@ -58,6 +68,8 @@ export function contextEngineInlineExtension(options: Options) {
   const gate = new RestrictedGate();
   const snapshot = () => ledger.snapshot();
   let measured: Pick<ReturnType<typeof projectContextMessages>, 'report' | 'top'> | undefined;
+  let measuredConfigId: string | undefined;
+  let normalBudget: BudgetReport | undefined;
   let sampleConfig: BudgetConfig | undefined;
   let cacheReadRatio: number | undefined;
   let full = { overhead: 0, toolTokens: 0 };
@@ -87,14 +99,16 @@ export function contextEngineInlineExtension(options: Options) {
     const restricted = gate.requiresMaintenance(normal.report.allowed);
     return manifest(current.revision, restricted ? build(true) : normal, restricted);
   };
+  const hasStaleConfig = () =>
+    measuredConfigId !== undefined && modelConfigIdentity(options.config()) !== measuredConfigId;
   const status = () => {
     if (!measured) throw new Error('No context projection for this session yet');
     const current = snapshot();
-    const nextPreview = current.nextPreview ?? preview();
+    const nextPreview = hasStaleConfig() ? preview() : (current.nextPreview ?? preview());
     return {
       report: nextPreview?.budget ?? measured.report,
       top: nextPreview?.largest ?? measured.top,
-      restricted: gate.restricted,
+      restricted: nextPreview?.restricted ?? gate.restricted,
       cacheReadRatio,
       lastSent: dispatched ?? current.lastSent,
       nextPreview,
@@ -160,11 +174,13 @@ export function contextEngineInlineExtension(options: Options) {
               memoryErrors: memory?.warnings,
             });
           const normal = project(false);
+          normalBudget = normal.report;
           gate.update(normal.report.allowed);
           const selected = gate.restricted ? project(true) : normal;
           const { messages, report, top } = selected;
           prepared = manifest(state.revision, selected, gate.restricted);
           measured = { report, top };
+          measuredConfigId = modelConfigIdentity(config);
           candidate = memory;
           nextMemory = memory;
           // Restricted declarations are smaller than the baseline cost used to decide
@@ -250,6 +266,7 @@ export function contextEngineInlineExtension(options: Options) {
         }
         sampleConfig = undefined;
         const nextPreview = preview();
+        if (nextPreview) measuredConfigId = modelConfigIdentity(options.config());
         ledger.recordRequest({
           version: 1,
           lastSent: dispatched,
@@ -261,6 +278,7 @@ export function contextEngineInlineExtension(options: Options) {
         candidate = undefined;
         dispatched = undefined;
         prepared = undefined;
+        normalBudget = undefined;
         nextMemory = undefined;
         gate.reset();
         sampleConfig = undefined;
@@ -282,6 +300,7 @@ export function contextEngineInlineExtension(options: Options) {
         if (failed) return budgetBlocked(model, 'Context projection failed; request cancelled.');
         if (gate.restricted) {
           const state = snapshot();
+          const config = options.config();
           // The first real user is protected. Failed/aborted attempts remain
           // in the ledger even after retry removes them from the projection;
           // their budget is already zero, so summarizing them cannot help.
@@ -297,21 +316,29 @@ export function contextEngineInlineExtension(options: Options) {
             candidate = undefined;
             return budgetBlocked(
               model,
-              'BudgetBlocked: 当前输入和工具定义超出本地预算，没有可压缩的历史。请缩短输入、减少启用的工具或使用更大上下文的模型。'
+              formatBudgetBlockedMessage('no-history', config, normalBudget ?? prepared?.budget)
             );
           }
           const tools = getCurrentTools(context.messages);
           const { overhead } = costs(getCurrentSystemPrompt(context.messages), tools);
-          const config = options.config();
           const body = budgetBodyTokens(context.messages, config);
+          const finalReport = evaluateBudget(state.budget, config, overhead + body, true);
           if (
             !prepared?.budget.allowed ||
             !tools.some((t) => t.name === 'compress_context') ||
             tools.some((t) => !maintenanceTool(t.name)) ||
-            !evaluateBudget(state.budget, config, overhead + body, true).allowed
+            !finalReport.allowed
           ) {
             candidate = undefined;
-            return budgetBlocked(model);
+            const blockingReport = !finalReport.allowed
+              ? finalReport
+              : !prepared?.budget.allowed
+                ? prepared?.budget
+                : undefined;
+            return budgetBlocked(
+              model,
+              formatBudgetBlockedMessage('maintenance-overflow', config, blockingReport)
+            );
           }
         }
         const response = await stream.call(session.agent, model, context, optionsForRequest);
@@ -325,6 +352,16 @@ export function contextEngineInlineExtension(options: Options) {
     occupancy: () => {
       if (!measured || failed) return undefined;
       const state = snapshot();
+      if (hasStaleConfig()) {
+        const fresh = preview();
+        if (fresh) {
+          return {
+            report: fresh.budget,
+            restricted: fresh.restricted,
+            snapshot: state,
+          };
+        }
+      }
       const current = state.nextPreview ?? prepared;
       return {
         report: current?.budget ?? measured.report,

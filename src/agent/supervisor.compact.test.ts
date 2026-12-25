@@ -283,6 +283,13 @@ describe('SessionSupervisor compact failure', () => {
     it('切到更大的窗口后仍能留足预留，不触发压缩', async () => {
       await switchModel({ ...next, contextWindow: 200_000 });
       expect(compactStates()).toEqual([]);
+      expect(events).toContainEqual(
+        expect.objectContaining({
+          type: 'session-meta',
+          identity: parent,
+          contextWindow: 200_000,
+        })
+      );
     });
 
     it('用量回报窗口尚未更新时仍按新选模型的窗口判断', async () => {

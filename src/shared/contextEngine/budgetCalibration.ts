@@ -11,6 +11,16 @@ export const COMPRESSION_PERCENT = 90;
 export const ESTIMATE_ERROR_PERCENT = 20;
 export const MIN_MARGIN = 1024;
 export const MAINTENANCE_RESERVE = 4000;
+/**
+ * 正常轮次在预算门禁中为单次输出预留的上限（与 pi-ai clampMaxTokensToContext 的
+ * MIN_OUTPUT_WITH_RATIO_MARGIN 对齐）。模型目录里的 maxTokens（如 384K）表示单次
+ * 输出天花板，发包时 pi-ai 会动态收缩到剩余窗口，不能全额抵扣输入容量。
+ */
+export const MAX_OUTPUT_RESERVE = 32_768;
+/** 受限压缩轮次只需调用压缩/目录工具，使用更小的输出预留上限，避免压缩请求自己被卡死。 */
+export const MAINTENANCE_OUTPUT_RESERVE = 8_192;
+/** 任意模型输出预留不超过总上下文窗口的 25%，防止小窗口或倒挂配置把输入挤死。 */
+export const MAX_OUTPUT_RESERVE_PERCENT = 25;
 export const BUDGET_SAMPLE_LIMIT = 20;
 
 export interface BudgetConfig {
@@ -125,29 +135,42 @@ export function estimateLocalTokens(value: unknown): number {
   return Math.ceil(bytes / 3);
 }
 
-function capacityOf(config: BudgetConfig): number {
+/**
+ * 预算门禁实际扣除的输出预留：取模型 maxOutputTokens、模式上限与窗口 25% 三者最小值。
+ * 这样既保留思考与回答余量，又不会让 384K 等高输出天花板或倒挂配置把输入容量挤空。
+ */
+export function effectiveOutputReserve(config: BudgetConfig, recovery = false): number {
   const contextWindow = config.contextWindow;
   const maxOutputTokens = effectiveMaxOutputTokens(config);
-  const maxInputTokens = config.maxInputTokens ?? contextWindow;
   if (
     !Number.isSafeInteger(contextWindow) ||
+    !(contextWindow > 0) ||
     !Number.isSafeInteger(maxOutputTokens) ||
-    maxOutputTokens < 0 ||
-    !Number.isSafeInteger(maxInputTokens)
+    maxOutputTokens < 0
   ) {
-    throw new Error('InvalidArguments: expected non-negative safe integer token limits');
+    throw new Error(
+      'InvalidArguments: expected positive contextWindow and non-negative output limit'
+    );
   }
-  const available = contextWindow - maxOutputTokens;
+  const cap = recovery ? MAINTENANCE_OUTPUT_RESERVE : MAX_OUTPUT_RESERVE;
+  const shareCap = Math.floor((contextWindow * MAX_OUTPUT_RESERVE_PERCENT) / 100);
+  return Math.min(maxOutputTokens, cap, shareCap);
+}
+
+function capacityOf(config: BudgetConfig, recovery = false): number {
+  const contextWindow = config.contextWindow;
+  const maxInputTokens = config.maxInputTokens ?? contextWindow;
+  const outputReserve = effectiveOutputReserve(config, recovery);
+  if (!Number.isSafeInteger(maxInputTokens) || !(maxInputTokens > 0)) {
+    throw new Error('InvalidArguments: maxInputTokens must be positive');
+  }
+  const available = contextWindow - outputReserve;
   if (!(available > 0)) {
     throw new Error(
       'InvalidArguments: context window must leave positive input capacity after output reservation'
     );
   }
-  const capacity = Math.min(available, maxInputTokens);
-  if (!(capacity > 0)) {
-    throw new Error('InvalidArguments: maxInputTokens must be positive');
-  }
-  return capacity;
+  return Math.min(available, maxInputTokens);
 }
 
 function isValidSample(sample: BudgetSample): boolean {
@@ -264,7 +287,7 @@ export function evaluateBudget(
   if (!Number.isSafeInteger(localTokens) || localTokens < 0) {
     throw new Error('InvalidArguments: localTokens must be a non-negative safe integer');
   }
-  const capacity = capacityOf(config);
+  const capacity = capacityOf(config, recovery);
   const { ratio, calibratedEnabled } = estimateRatioFor(state, config);
   let estimate: number;
   if (ratio.kind === 'sample') {
@@ -311,7 +334,7 @@ export function availableLocalResultTokens(
   if (!Number.isSafeInteger(baseLocalTokens) || baseLocalTokens < 0) {
     throw new Error('InvalidArguments: baseLocalTokens must be a non-negative safe integer');
   }
-  const capacity = capacityOf(config);
+  const capacity = capacityOf(config, false);
   const tailored = largestEstimate(capacity - MAINTENANCE_RESERVE, measuredTokens(state, config));
   if (tailored === null) {
     throw new Error('BudgetExceeded: estimation margin exhausts input capacity');

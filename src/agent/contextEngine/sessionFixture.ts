@@ -29,7 +29,11 @@ export async function sdk(
   capacity = 100000,
   initial?: string | Message[],
   resident?: () => Promise<import('@shared/memory/types').MemoryResident>,
-  extraToolBytes = 0
+  extraToolBytes = 0,
+  budgetOverrides?: {
+    maxTokens?: number;
+    configRef?: { contextWindow: number; maxTokens?: number; model?: string };
+  }
 ) {
   const root = mkdtempSync(join(tmpdir(), 'enso-context-sdk-'));
   cleanup.push(() =>
@@ -121,9 +125,14 @@ export async function sdk(
     cwd: root,
     manager,
     config: () => ({
-      contextWindow: capacity,
+      contextWindow: budgetOverrides?.configRef?.contextWindow ?? capacity,
+      ...(budgetOverrides?.configRef?.maxTokens !== undefined
+        ? { maxTokens: budgetOverrides.configRef.maxTokens }
+        : budgetOverrides?.maxTokens !== undefined
+          ? { maxTokens: budgetOverrides.maxTokens }
+          : {}),
       provider: model.provider,
-      model: model.id,
+      model: budgetOverrides?.configRef?.model ?? model.id,
       api: model.api,
     }),
   });

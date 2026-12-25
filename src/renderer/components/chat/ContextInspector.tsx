@@ -6,6 +6,7 @@ import { cn } from '@/lib/utils';
 import { useSessionsStore } from '@/stores/sessions';
 import { formatTokens } from '@/stores/sessions/stats';
 import { ContextProjectionModal } from './ContextProjectionModal';
+import { effectiveContextLimit } from './usageSegments';
 
 const BUCKET_LABELS: Record<Exclude<ContextOccupancyBucketId, 'projectMemory'>, string> = {
   system: 'System prompt',
@@ -73,12 +74,23 @@ export function ContextInspector({
     );
   }
 
-  const windowSize = occupancy.contextWindow;
-  const percent = occupancy.percent;
+  const effectiveLimit = effectiveContextLimit(occupancy);
+  const windowSize = effectiveLimit > 0 ? effectiveLimit : undefined;
+  const totalWindow =
+    occupancy.contextWindow && occupancy.contextWindow > 0 ? occupancy.contextWindow : undefined;
+  const outputReserve =
+    occupancy.autonomous && windowSize && totalWindow && windowSize < totalWindow
+      ? totalWindow - windowSize
+      : 0;
+  const percent =
+    occupancy.percent ??
+    (windowSize ? Math.min(100, Math.round((occupancy.used / windowSize) * 100)) : undefined);
   const percentTone =
-    percent !== undefined && percent >= 90
+    occupancy.autonomous?.restricted ||
+    occupancy.autonomous?.zone === 'high' ||
+    (percent !== undefined && percent >= 90)
       ? 'text-destructive'
-      : percent !== undefined && percent >= 70
+      : occupancy.autonomous?.zone === 'warning' || (percent !== undefined && percent >= 70)
         ? 'text-warning'
         : 'text-foreground';
 
@@ -123,6 +135,19 @@ export function ContextInspector({
             );
           })}
         </div>
+      )}
+
+      {outputReserve > 0 && windowSize && totalWindow && (
+        <p className="text-[calc(11rem/14)] text-muted-foreground tabular-nums">
+          {t(
+            'Input capacity {{capacity}} of {{window}} window ({{reserved}} reserved for output)',
+            {
+              capacity: formatTokens(windowSize),
+              window: `${estimatedWindow ? '~' : ''}${formatTokens(totalWindow)}`,
+              reserved: formatTokens(outputReserve),
+            }
+          )}
+        </p>
       )}
 
       {hasTelemetry && (

@@ -10,6 +10,7 @@ import { useI18n } from '@/i18n';
 import { cn } from '@/lib/utils';
 import { ContextProjectionTracks } from './ContextProjectionTracks';
 import { formatTokenCount, pieceLabel } from './contextProjectionLayout';
+import { effectiveContextLimit } from './usageSegments';
 
 interface ContextProjectionModalProps {
   open: boolean;
@@ -304,9 +305,10 @@ export function ContextProjectionModal({
     'Two tracks show conversation history only; the full request also includes system rules, tool definitions, memory, and runtime wrappers.'
   );
 
+  const requestLimit = effectiveContextLimit(occupancy);
   const requestPill =
-    occupancy?.contextWindow && occupancy.contextWindow > 0
-      ? `${t('Request')} ${formatTokenCount(occupancy.used)} / ${formatTokenCount(occupancy.contextWindow)}`
+    occupancy && requestLimit > 0
+      ? `${t('Request')} ${formatTokenCount(occupancy.used)} / ${formatTokenCount(requestLimit)}`
       : projection
         ? projection.calibration.calibrated
           ? `${t('Calibrated')} · ${t('Samples')} ${projection.calibration.sampleCount}`

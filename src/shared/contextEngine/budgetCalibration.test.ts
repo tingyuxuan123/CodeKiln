@@ -5,8 +5,11 @@ import {
   type BudgetReport,
   type BudgetState,
   checkedBudgetLine,
+  effectiveOutputReserve,
   estimateLocalTokens,
   evaluateBudget,
+  MAINTENANCE_OUTPUT_RESERVE,
+  MAX_OUTPUT_RESERVE,
   modelConfigIdentity,
   recordBudgetSample,
   renderBudgetLine,
@@ -196,24 +199,60 @@ describe('recordBudgetSample', () => {
 });
 
 describe('evaluateBudget', () => {
-  it('capacity 取 contextWindow - maxOutputTokens 与 maxInputTokens 的较小值', () => {
+  it('输出预留封顶且受窗口比例限制，不把高 maxTokens 天花板全额抵扣输入容量', () => {
     const narrow = evaluateBudget(stateFor(testConfig), testConfig, 10, false);
     expect(narrow.capacity).toBe(100_000);
+
+    // 高 maxTokens（如 DeepSeek 384K / 512K 窗口）正常轮封顶 32K，压缩恢复轮封顶 8K
+    const deepseek512k: BudgetConfig = {
+      ...testConfig,
+      contextWindow: 512_000,
+      maxInputTokens: undefined,
+      maxOutputTokens: undefined,
+      maxTokens: 384_000,
+    };
+    expect(effectiveOutputReserve(deepseek512k, false)).toBe(MAX_OUTPUT_RESERVE);
+    expect(effectiveOutputReserve(deepseek512k, true)).toBe(MAINTENANCE_OUTPUT_RESERVE);
+    expect(evaluateBudget(stateFor(deepseek512k), deepseek512k, 10, false).capacity).toBe(
+      512_000 - MAX_OUTPUT_RESERVE
+    );
+    expect(evaluateBudget(stateFor(deepseek512k), deepseek512k, 10, true).capacity).toBe(
+      512_000 - MAINTENANCE_OUTPUT_RESERVE
+    );
+
+    // maxInputTokens 仍作为硬上限生效
     const wideConfig: BudgetConfig = {
       ...testConfig,
       contextWindow: 262_144,
       maxInputTokens: 200_000,
       maxOutputTokens: 128_000,
     };
-    const wide = evaluateBudget(stateFor(wideConfig), wideConfig, 10, false);
-    expect(wide.capacity).toBe(134_144);
+    expect(evaluateBudget(stateFor(wideConfig), wideConfig, 10, false).capacity).toBe(200_000);
+
+    // 倒挂配置（maxTokens >= contextWindow）按窗口 25% 封顶输出预留，不抛错打死会话
+    const inverted: BudgetConfig = {
+      ...testConfig,
+      contextWindow: 128_000,
+      maxInputTokens: undefined,
+      maxOutputTokens: undefined,
+      maxTokens: 384_000,
+    };
+    expect(effectiveOutputReserve(inverted, false)).toBe(32_000);
+    expect(evaluateBudget(stateFor(inverted), inverted, 10, false).capacity).toBe(96_000);
+    expect(evaluateBudget(stateFor(inverted), inverted, 10, true).capacity).toBe(
+      128_000 - MAINTENANCE_OUTPUT_RESERVE
+    );
   });
 
-  it('非法配置（容量非正或窗口不大于输出预留）显式抛错', () => {
-    const invalid: BudgetConfig = { ...testConfig, contextWindow: 10_000, maxOutputTokens: 10_000 };
-    expect(() => evaluateBudget(stateFor(invalid), invalid, 10, false)).toThrow();
-    const zeroInput: BudgetConfig = { ...testConfig, maxInputTokens: 0 };
-    expect(() => evaluateBudget(stateFor(zeroInput), zeroInput, 10, false)).toThrow();
+  it('非法配置（非正窗口、负输出上限或非正输入上限）显式抛错', () => {
+    for (const invalid of [
+      { ...testConfig, contextWindow: 0 },
+      { ...testConfig, contextWindow: -100 },
+      { ...testConfig, maxOutputTokens: -1 },
+      { ...testConfig, maxInputTokens: 0 },
+    ]) {
+      expect(() => evaluateBudget(stateFor(invalid), invalid, 10, false)).toThrow();
+    }
   });
 
   it('最新有效样本比例优先于协议默认比例，且不封顶大于 1 的比例', () => {

@@ -13,7 +13,11 @@ import { useSettingsStore } from '@/stores/settings';
 import { ContextInspector } from './ContextInspector';
 import { ContextMeter } from './ContextMeter';
 import { hostLabel, trayPlace } from './statusTray';
-import { buildUsageSegmentValues, resolveContextUsage, toSessionUsageStats } from './usageSegments';
+import {
+  buildUsageSegmentValues,
+  resolveContextSegmentUsage,
+  toSessionUsageStats,
+} from './usageSegments';
 import { WorkspaceDirectoryMenu } from './WorkspaceDirectoryMenu';
 
 const itemClass =
@@ -64,7 +68,7 @@ export function StatsLine({ conversationId }: { conversationId: string }) {
     t,
     toSessionUsageStats(
       totals,
-      resolveContextUsage(conversation.occupancy, conversation.contextWindow)
+      resolveContextSegmentUsage(conversation.occupancy, conversation.contextWindow)
     )
   );
   const tokenLabel = tokens && `${t('Session total')} · ${tokens.full}`;

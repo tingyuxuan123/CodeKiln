@@ -157,6 +157,32 @@ describe('输入框下方的会话用量摘要', () => {
     harness.segments = [];
     expect(render().querySelector('[aria-label="Status line settings"]')).toBeNull();
   });
+
+  it('自主引擎启用时底栏圆环按有效输入容量和预算占用显示并标红，不按总窗口低估', () => {
+    harness.conversation = {
+      ...fixture(),
+      contextWindow: 512_000,
+      occupancy: {
+        used: 194_000,
+        contextWindow: 512_000,
+        percent: 100,
+        autonomous: {
+          blocks: [],
+          working: { goal: '', revision: 0, notes: '', todos: [] },
+          zone: 'high',
+          capacity: 128_000,
+          calibrated: false,
+          restricted: true,
+          remaining: -70_000,
+        },
+      },
+    };
+    const document = render();
+    const trigger = document.querySelector('[data-status-line-segment="context"] button');
+    expect(trigger?.textContent).toContain('100%');
+    expect(trigger?.getAttribute('aria-label')).toContain('128K · 100%');
+    expect(trigger?.className).toContain('text-destructive');
+  });
 });
 
 describe('托盘左侧的位置', () => {

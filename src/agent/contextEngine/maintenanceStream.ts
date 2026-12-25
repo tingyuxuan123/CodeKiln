@@ -1,6 +1,47 @@
 import type { StreamFn } from '@earendil-works/pi-agent-core';
 import type { AssistantMessage } from '@earendil-works/pi-ai';
 import { createAssistantMessageEventStream } from '@earendil-works/pi-ai/utils/event-stream';
+import {
+  type BudgetConfig,
+  type BudgetReport,
+  effectiveOutputReserve,
+} from '@shared/contextEngine';
+
+function formatTokenSummary(tokens: number): string {
+  if (!Number.isFinite(tokens) || tokens <= 0) return '0';
+  if (tokens >= 1_000_000) {
+    const value = tokens / 1_000_000;
+    return `${value >= 10 || tokens % 1_000_000 === 0 ? Math.round(value) : value.toFixed(1)}M`;
+  }
+  if (tokens >= 1_000) {
+    const value = tokens / 1_000;
+    return `${value >= 100 || tokens % 1_000 === 0 ? Math.round(value) : value.toFixed(1)}K`;
+  }
+  return String(Math.round(tokens));
+}
+
+export function formatBudgetBlockedMessage(
+  kind: 'maintenance-overflow' | 'no-history',
+  config?: BudgetConfig,
+  report?: BudgetReport
+): string {
+  const details = (() => {
+    if (!config || !report) return '';
+    let reserveText = '';
+    try {
+      const reserve = effectiveOutputReserve(config, kind === 'maintenance-overflow');
+      reserveText = `，输出预留 ${formatTokenSummary(reserve)}`;
+    } catch {
+      reserveText = '';
+    }
+    const required = report.estimate + report.safetyMargin + report.toolReserve;
+    return `（预估输入 ${formatTokenSummary(report.estimate)}，含余量与预留共 ${formatTokenSummary(required)} / 有效输入容量 ${formatTokenSummary(report.capacity)}；窗口 ${formatTokenSummary(config.contextWindow)}${reserveText}）`;
+  })();
+  if (kind === 'no-history') {
+    return `BudgetBlocked: 当前输入和工具定义超出本地预算${details}，没有可压缩的历史。请缩短输入、减少启用的工具或使用更大上下文的模型。`;
+  }
+  return `BudgetBlocked: 压缩请求也超出上下文预算${details}。请使用 /compact 手动压缩、缩短输入或切换更大上下文的模型。`;
+}
 
 function result(message: AssistantMessage) {
   const stream = createAssistantMessageEventStream();
@@ -26,7 +67,7 @@ function result(message: AssistantMessage) {
  * extension errors) or a user abort (which would settle as cancelled). */
 export function budgetBlocked(
   model: Parameters<StreamFn>[0],
-  errorMessage = 'BudgetBlocked: 压缩请求也超出上下文预算，请手动压缩或缩短输入。'
+  errorMessage = formatBudgetBlockedMessage('maintenance-overflow')
 ) {
   return result({
     role: 'assistant',

@@ -114,11 +114,40 @@ it('a maintenance request that still cannot fit is stopped before provider dispa
     stopReason: 'error',
     errorMessage: expect.stringContaining('BudgetBlocked'),
   });
+  const blockedMessage = (session.messages.at(-1) as { errorMessage?: string }).errorMessage ?? '';
+  expect(blockedMessage).toContain('/compact');
+  expect(blockedMessage).toMatch(/有效输入容量/);
+  expect(blockedMessage).toMatch(/窗口/);
   expect(engine.ledger.snapshot().budget.samples).toEqual([]);
   expect(
     manager.getBranch().some((e) => e.type === 'custom' && e.customType === 'enso.context-request')
   ).toBe(false);
   expect(session.getActiveToolNames()).toContain('read_context');
+});
+
+it('high model maxTokens does not starve a large context window into BudgetBlocked', async () => {
+  // 模拟 512K 窗口 + 384K maxTokens，约 160K 历史上下文应正常通过而非在 128K 处被拦截
+  const largeHistory = 'alpha beta gamma '.repeat(26_000);
+  const { session, requests } = await sdk(['ok'], 512_000, largeHistory, undefined, 0, {
+    maxTokens: 384_000,
+  });
+  await session.prompt('continue');
+  expect(requests).toHaveLength(1);
+  expect(getCurrentTools(requests[0].messages).some((tool) => tool.name === 'read_context')).toBe(
+    true
+  );
+});
+
+it('occupancy recomputes against the latest model config instead of returning stale nextPreview', async () => {
+  const configRef = { contextWindow: 512_000, maxTokens: 32_000, model: 'model-a' };
+  const { session, engine } = await sdk(['done'], 512_000, undefined, undefined, 0, { configRef });
+  await session.prompt('hello');
+  expect(engine.occupancy()?.report.capacity).toBe(512_000 - 32_000);
+
+  configRef.contextWindow = 1_000_000;
+  configRef.maxTokens = 384_000;
+  configRef.model = 'model-b';
+  expect(engine.occupancy()?.report.capacity).toBe(1_000_000 - 32_768);
 });
 
 it('does not dispatch maintenance on a first prompt with no history to compress', async () => {

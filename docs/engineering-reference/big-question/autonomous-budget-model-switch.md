@@ -20,13 +20,15 @@
 - v4 将用户或工具结果中 `type: image` 的块按视觉输入估算（每张暂估 1,500 token），不序列化其 `data` 做文本计量。文本中的 data URL 仍是文本，HTTP 整包仍按实际字节检查。不要删图或降低传给模型的画质来修估算。
 - v3 的校准分母包含图片编码，不能直接复用。很长的旧会话在新样本建立前仍可能因**其余正文**的保守估算被拦；已落盘的成图可直接沿用，无须重新生成。
 - 新会话的首条截图也会触发旧算法的误判：一张 JPEG 所在的用户消息被估为 82,170 token，将首轮降级为仅可压缩；实际受限请求输入只有 10,652 token。由于最新用户消息不能压，后续 11 次目录/压缩调用只在整理自身回执。正常请求本就放得下时使用完整工具；若首条输入和工具确实放不下，且除不计费的失败尝试外没有历史，则本地直接说明原因，不发维护请求。重试不把日志中被保留的失败回复算作可节省空间的历史。
+- 模型目录的 `maxTokens`（如 384K）表示单次输出天花板，底层 `pi-ai` 发包时会按 `clampMaxTokensToContext` 动态收缩 `max_tokens`。预算门禁通过 `effectiveOutputReserve` 将输出预留封顶为 `min(maxTokens, 32K, contextWindow * 25%)`（受限压缩轮 `recovery = true` 封顶 8K），防止高输出上限或倒挂配置把输入容量挤空或卡死压缩请求；`BudgetBlocked` 报错直接输出估算值、有效容量、窗口与输出预留并提示 `/compact`。
+- 自主引擎下，底栏圆环、`ContextInspector`、`ContextProjectionModal`、侧边栏与配对目录统一以 `autonomous.capacity` 为有效分母并沿用预算引擎百分比/警戒态；切模型后 `setModel` 立即刷新 `session-meta`，`contextEngine.occupancy()` 在模型配置变化时按当前配置重算预览，不复用旧模型缓存。
 
 ## 回归防线
 
 - 只读复算用 `buildSessionProjection` 的有效分支，不累加整个 JSONL。对比最近的 `enso.budget-calibration`、`enso.context-request` 和切换后第一轮的发送证据。
-- `projector.test.ts` 对照带噪声与无噪声历史，覆盖同代理切模型、签名、分区、最大块与真实超限；`session.sdk.test.ts` 同时验证正常和受限发送；`budgetCalibration.test.ts` 防止旧分母复用。
+- `projector.test.ts` 对照带噪声与无噪声历史，覆盖同代理切模型、签名、分区、最大块与真实超限；`session.sdk.test.ts` 同时验证正常、受限发送、高 `maxTokens` 不误拦、切模型刷新 `occupancy` 与 `BudgetBlocked` 诊断文案；`budgetCalibration.test.ts` 防止旧分母复用并覆盖输出预留封顶与倒挂配置；`usageSegments.test.ts` / `StatsLine.test.tsx` / `ContextInspector.test.tsx` / `supervisor.compact.test.ts` 锁定 UI 与切模同口径。
 - 升级 Pi 时复核 `convertToLlm`、`transformMessages`、Responses 和 Gemini 的签名回放与 usage 字段。
 
 ## 相关代码
 
-`src/agent/contextEngine/{messageBudget,projector,extension}.ts`、`src/shared/contextEngine/budgetCalibration.ts`。
+`src/agent/contextEngine/{messageBudget,projector,extension,maintenanceStream}.ts`、`src/shared/contextEngine/budgetCalibration.ts`、`src/agent/supervisor.ts`、`src/renderer/components/chat/{usageSegments,StatsLine,ContextInspector,ContextProjectionModal}.tsx`。

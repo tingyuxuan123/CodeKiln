@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { buildUsageSegmentValues, resolveContextUsage, toSessionUsageStats } from './usageSegments';
+import {
+  buildUsageSegmentValues,
+  effectiveContextLimit,
+  resolveContextSegmentUsage,
+  resolveContextUsage,
+  toSessionUsageStats,
+} from './usageSegments';
 
 const t = (key: string, params?: Record<string, string | number>) =>
   key.replace(/\{\{(\w+)\}\}/g, (_, name: string) => String(params?.[name] ?? ''));
@@ -16,6 +22,66 @@ describe('resolveContextUsage', () => {
     });
     expect(resolveContextUsage({ used: 10 }, 128_000)).toEqual({ used: 10, window: 128_000 });
     expect(resolveContextUsage({ used: 0, contextWindow: 0 }, 0)).toEqual({ used: 0 });
+  });
+
+  it('自主引擎启用时以有效输入容量 autonomous.capacity 为分母，与预算门禁保持同口径', () => {
+    const occupancy = {
+      used: 194_000,
+      contextWindow: 512_000,
+      percent: 100,
+      autonomous: {
+        blocks: [],
+        working: { goal: '', revision: 0, notes: '', todos: [] },
+        zone: 'high' as const,
+        capacity: 128_000,
+        calibrated: false,
+        restricted: true,
+        remaining: -70_000,
+      },
+    };
+    expect(effectiveContextLimit(occupancy, 512_000)).toBe(128_000);
+    // pairCatalog 消费的 resolveContextUsage 只含 used/window，不附带额外字段
+    expect(resolveContextUsage(occupancy, 512_000)).toEqual({
+      used: 194_000,
+      window: 128_000,
+    });
+    const values = buildUsageSegmentValues(
+      t,
+      toSessionUsageStats(undefined, resolveContextSegmentUsage(occupancy, 512_000))
+    );
+    expect(values.context).toEqual({
+      compact: '100%',
+      full: '128K · 100%',
+      percent: 100,
+      critical: true,
+    });
+  });
+
+  it('自主引擎受限或高占用区时沿用预算引擎百分比并标红，不因未含误差余量而漏警', () => {
+    const occupancy = {
+      used: 100_000,
+      contextWindow: 512_000,
+      percent: 94,
+      autonomous: {
+        blocks: [],
+        working: { goal: '', revision: 0, notes: '', todos: [] },
+        zone: 'high' as const,
+        capacity: 128_000,
+        calibrated: false,
+        restricted: true,
+        remaining: -1_000,
+      },
+    };
+    const values = buildUsageSegmentValues(
+      t,
+      toSessionUsageStats(undefined, resolveContextSegmentUsage(occupancy, 512_000))
+    );
+    expect(values.context).toEqual({
+      compact: '94%',
+      full: '128K · 94%',
+      percent: 94,
+      critical: true,
+    });
   });
 });
 
