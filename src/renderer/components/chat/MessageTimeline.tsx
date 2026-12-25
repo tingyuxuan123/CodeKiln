@@ -32,6 +32,7 @@ import { ChatSearchHighlightContext } from './highlightQuery';
 import { NavRail } from './NavRail';
 import { collectLiveEnteredKeys, processRowGap, shouldShowProcessRail } from './processTrail';
 import type { RunUsage } from './runUsage';
+import type { DelegationMemory } from './SubagentDelegation';
 import {
   findSuppressedEnterKeys,
   isUserScrollUp,
@@ -184,6 +185,7 @@ export interface MessageTimelineHandle {
 
 interface MessageTimelineProps {
   ref?: Ref<MessageTimelineHandle>;
+  delegationMemory?: DelegationMemory;
   items: TimelineItem[];
   busy: boolean;
   /** busy 来自加载（冷会话恢复 / 读历史 / 等快照），脚点显示「加载中」而非「生成中」 */
@@ -259,6 +261,7 @@ export function MessageTimeline(props: MessageTimelineProps) {
  */
 function MessageTimelineBody({
   ref,
+  delegationMemory,
   items,
   busy,
   loading = false,
@@ -405,6 +408,10 @@ function MessageTimelineBody({
   /** 已见过的行 key：只给运行中实时追加的新步骤播入场动效，历史回放与上翻不播 */
   const seenRowKeysRef = useRef<Set<string> | null>(null);
   const liveEnterRef = useRef<Map<string, number>>(new Map());
+  // A dispatch receipt can arrive well after the 500ms entrance window. Keep its origin
+  // for this run only, never promoting an already mounted / backfilled tool to live.
+  const liveDelegations = useRef(new Set<string>());
+  const localMemory = useRef<DelegationMemory>(new Map());
   const prevOlderCursorRef = useRef(olderCursor);
   const rowOrigin = nextTimelineRowOrigin(
     rowAnchor.current,
@@ -416,6 +423,7 @@ function MessageTimelineBody({
     renderedStartRef.current = null;
     seenRowKeysRef.current = null;
     liveEnterRef.current.clear();
+    liveDelegations.current.clear();
   }
   const currentEpoch = rowEpoch.current;
   const firstItemIndex = rowOrigin.firstItemIndex;
@@ -424,6 +432,7 @@ function MessageTimelineBody({
     const olderPrepended = prevOlderCursorRef.current !== olderCursor;
     prevOlderCursorRef.current = olderCursor;
     const keys = folded.map((item) => item.key);
+    if (!running || loading) liveDelegations.current.clear();
     if (seenRowKeysRef.current === null) {
       if (keys.length === 0) return new Set<string>();
       seenRowKeysRef.current = new Set<string>();
@@ -437,6 +446,16 @@ function MessageTimelineBody({
       );
     }
     const suppressed = findSuppressedEnterKeys(folded, seenRowKeysRef.current);
+    if (running && !loading && !olderPrepended) {
+      for (const item of folded) {
+        if (
+          item.kind === 'tool' &&
+          item.name === 'subagent' &&
+          !seenRowKeysRef.current.has(item.key)
+        )
+          liveDelegations.current.add(item.key);
+      }
+    }
     return collectLiveEnteredKeys(
       seenRowKeysRef.current,
       keys,
@@ -929,7 +948,7 @@ function MessageTimelineBody({
           CHAT_COL,
           rowGap(item, index),
           revealing && 't-fold-reveal',
-          liveEntering && 't-process-enter',
+          liveEntering && !(item.kind === 'tool' && item.delegation) && 't-process-enter',
           '[overflow-wrap:anywhere]'
         )}
       >
@@ -956,6 +975,8 @@ function MessageTimelineBody({
             >
               <TimelineRow
                 item={item}
+                delegationLive={liveDelegations.current.has(item.key)}
+                delegationMemory={delegationMemory ?? localMemory.current}
                 onToggleGroup={toggleGroup}
                 onToggleTurn={setTurnCollapsed}
               />

@@ -16,10 +16,9 @@ import {
   shortenPaths,
 } from './taskDock';
 
-export function agentTabState(
-  entry: SubagentDirectoryEntry | undefined,
-  fallback: CoworkerTabTone = 'idle'
-) {
+type StatusEntry = Pick<SubagentDirectoryEntry, 'status' | 'pending' | 'closed' | 'ended'>;
+
+export function agentTabState(entry: StatusEntry | undefined, fallback: CoworkerTabTone = 'idle') {
   if (!entry) return fallback;
   if (entry.pending === 'approval') return 'attention';
   if (entry.pending === 'answer' || entry.status === 'awaiting_input') return 'waiting';
@@ -40,7 +39,7 @@ export function AgentTabIcon({ state }: { state: TabState }) {
   return <ConversationStatusIndicator tone={state} size="sm" />;
 }
 
-export function AgentStatusLabel({ entry }: { entry: SubagentDirectoryEntry }) {
+export function AgentStatusLabel({ entry }: { entry: StatusEntry }) {
   const { t } = useI18n();
   if (entry.pending === 'approval') return t('Pending approval');
   if (entry.pending === 'answer') return t('Waiting for your answer');
@@ -63,7 +62,7 @@ export function AgentStatusLabel({ entry }: { entry: SubagentDirectoryEntry }) {
 }
 
 // Only look at this turn. Never present a previous run, a tool result or the role prompt as an answer.
-function turnDetails(messages: ProjectedMessage[], start?: number) {
+export function turnDetails(messages: ProjectedMessage[], start?: number) {
   const steps: ProjectedMessage[] = [];
   let tools = 0;
   let text = '';

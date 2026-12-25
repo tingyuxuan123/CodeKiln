@@ -1,4 +1,5 @@
 import { isModelStrength } from '@shared/collaboration';
+import type { CoworkerTabTone } from '@shared/conversationDotTone';
 import type {
   AgentRunActivity,
   BackgroundTaskInfo,
@@ -25,15 +26,38 @@ export const defaultDockFilter = (running: number): DockFilter =>
   running > 0 ? 'running' : 'recent';
 
 /** 分段进度环的语义色阶 */
-export type RingTone = 'done' | 'active' | 'error' | 'standby' | 'pending';
+export type RingTone = 'done' | 'active' | 'attention' | 'error' | 'standby' | 'pending';
 
 const RING_TONE_ORDER: Record<RingTone, number> = {
   done: 0,
   standby: 1,
   active: 2,
+  attention: 2,
   error: 3,
   pending: 4,
 };
+
+const BRANCH_TONE: Record<CoworkerTabTone | 'completed' | 'stopped', RingTone> = {
+  running: 'active',
+  attention: 'attention',
+  waiting: 'attention',
+  failed: 'error',
+  completed: 'done',
+  stopped: 'pending',
+  idle: 'pending',
+};
+
+/** Unlike the task dock, the angle of each segment belongs to a specific dispatch. */
+export function delegationState(
+  states: readonly (keyof typeof BRANCH_TONE)[],
+  context: { live: boolean; turnRunning: boolean; hasFollowingText: boolean }
+) {
+  const segments = states.map((state) => BRANCH_TONE[state]);
+  const complete = segments.length > 0 && segments.every((tone) => tone === 'done');
+  const animate = context.live && context.turnRunning && !(complete && context.hasFollowingText);
+  const phase = !complete ? 'branches' : animate ? 'synthesizing' : 'settled';
+  return { segments, phase, animate } as const;
+}
 
 function sortRingSegments(segments: RingTone[]): RingTone[] {
   return segments.sort((a, b) => RING_TONE_ORDER[a] - RING_TONE_ORDER[b]);
@@ -116,8 +140,9 @@ export function bashRingSegments(tasks: readonly BackgroundTaskInfo[]): RingTone
 }
 
 /** 活跃 Run：与侧边栏 Agents 目录同口径，待命协作者与已结束实例不算运行 */
-export const isDockAgentRunning = (entry: SubagentDirectoryEntry): boolean =>
-  !entry.closed && !entry.ended && entry.status !== 'waiting';
+export const isDockAgentRunning = (
+  entry: Pick<SubagentDirectoryEntry, 'closed' | 'ended' | 'status'>
+): boolean => !entry.closed && !entry.ended && entry.status !== 'waiting';
 
 export function bashDockSummary(tasks: readonly BackgroundTaskInfo[]): DockSummary | null {
   if (tasks.length === 0) return null;

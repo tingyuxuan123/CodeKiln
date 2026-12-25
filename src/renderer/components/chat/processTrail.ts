@@ -33,7 +33,7 @@ function isRailStepItem(item: TimelineItem): boolean {
   if (!isProcessTimelineItem(item) || isNestedTimelineItem(item)) return false;
   if (item.kind === 'tool-group') return !item.browser;
   if (item.kind === 'tool') {
-    if (item.todos || item.name.startsWith('goal_')) return false;
+    if (item.delegation || item.todos || item.name.startsWith('goal_')) return false;
     if (item.plan && item.state !== 'error') return false;
     if (item.designCards?.length || item.imagePath) return false;
   }

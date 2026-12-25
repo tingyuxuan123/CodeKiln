@@ -9,6 +9,7 @@ const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
 const TONE_CLASS: Record<RingTone, string> = {
   done: 'stroke-success',
   active: 'stroke-warning',
+  attention: 'stroke-warning',
   error: 'stroke-destructive',
   standby: 'stroke-info',
   pending: 'stroke-muted-foreground/25',
@@ -25,10 +26,13 @@ export function SegmentedRing({
   segments,
   pulseActive = false,
   className,
+  topology,
 }: {
   segments: readonly RingTone[];
   pulseActive?: boolean;
   className?: string;
+  /** In a delegation the angle is an identity, so even continuous arcs stay in dispatch order. */
+  topology?: { focus: number; fused: boolean };
 }) {
   const count = segments.length;
 
@@ -43,7 +47,7 @@ export function SegmentedRing({
         className
       )}
     >
-      <g transform={`rotate(-90 ${CENTER} ${CENTER})`}>
+      <g transform={`rotate(${topology && count === 2 ? 180 : -90} ${CENTER} ${CENTER})`}>
         {count === 0 && (
           <circle
             cx={CENTER}
@@ -56,6 +60,7 @@ export function SegmentedRing({
         )}
         {count === 1 && (
           <circle
+            data-tone={segments[0]}
             cx={CENTER}
             cy={CENTER}
             r={RADIUS}
@@ -68,21 +73,24 @@ export function SegmentedRing({
           />
         )}
         {count >= 2 &&
-          count <= 10 &&
+          (count <= 10 || topology) &&
           (() => {
             const slot = CIRCUMFERENCE / count;
-            const gap = count <= 6 ? 4.6 : count <= 8 ? 3.8 : 3.2;
-            const dashLen = Math.max(0.8, slot - gap);
+            const gap =
+              topology?.fused || count > 10 ? 0 : count <= 6 ? 4.6 : count <= 8 ? 3.8 : 3.2;
+            const dashLen = slot - gap;
             return segments.map((tone, index) => (
               <circle
                 // biome-ignore lint/suspicious/noArrayIndexKey: 环形等分槽位按固定角度索引定位
-                key={`${index}-${tone}`}
+                key={index}
+                data-tone={tone}
+                data-focus={topology && topology.focus >= 0 ? topology.focus === index : undefined}
                 cx={CENTER}
                 cy={CENTER}
                 r={RADIUS}
                 fill="none"
                 strokeWidth={STROKE_WIDTH}
-                strokeLinecap="round"
+                strokeLinecap={count > 10 ? 'butt' : 'round'}
                 strokeDasharray={`${dashLen} ${CIRCUMFERENCE}`}
                 strokeDashoffset={-(index * slot + gap / 2)}
                 className={cn(
@@ -93,6 +101,7 @@ export function SegmentedRing({
             ));
           })()}
         {count > 10 &&
+          !topology &&
           (() => {
             const groups = CONTINUOUS_ORDER.map((tone) => ({
               tone,

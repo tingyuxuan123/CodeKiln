@@ -32,6 +32,12 @@ import {
   browserResultTab,
   recordBrowserRefs,
 } from './browserPresentation';
+import {
+  type Delegation,
+  type DelegationCall,
+  delegationCall,
+  mergeDelegations,
+} from './delegation';
 import { isMissingFileRead } from './missingFileRead';
 import type { TimelineMessage } from './reducer';
 import { buildTurnWaterfall, type TurnWaterfall } from './turnWaterfall';
@@ -155,6 +161,9 @@ export type TimelineItem =
       subagentTitles?: Record<string, string>;
       /** 正文目标由这些 Agent id 再和 Main child metadata 关联，不拼会话 id。 */
       subagentAgentIds?: string[];
+      /** Validated dispatch/target facts; a batch is only attached by foldTimeline. */
+      delegationCall?: DelegationCall;
+      delegation?: Delegation;
       /** 由展开的工具组平铺而来：渲染为组内紧凑行 */
       nested?: boolean;
     }
@@ -669,12 +678,12 @@ function recordSubagent(
   agents: Map<string, string>,
   runs: Map<string, string>,
   args: unknown,
-  output: string | undefined
+  receipt: Record<string, unknown> | undefined
 ): void {
   if (!args || typeof args !== 'object') return;
   const { operation, name, description } = args as Record<string, unknown>;
   if (!RECEIPT_OPS.has(operation)) return;
-  const { agentId, runId } = splitTrailingJson(output)?.value ?? {};
+  const { agentId, runId } = receipt ?? {};
   if (typeof agentId !== 'string') return;
   if (typeof runId === 'string') runs.set(runId, agentId);
   if (operation !== 'spawn') return;
@@ -684,7 +693,7 @@ function recordSubagent(
 
 function subagentLinkIds(
   args: unknown,
-  output: string | undefined,
+  receipt: Record<string, unknown> | undefined,
   runs: ReadonlyMap<string, string>
 ): string[] {
   if (!args || typeof args !== 'object' || Array.isArray(args)) return [];
@@ -699,7 +708,6 @@ function subagentLinkIds(
     for (const runId of record.runIds) {
       if (typeof runId === 'string') add(runs.get(runId));
     }
-  const receipt = splitTrailingJson(output)?.value;
   const addRecord = (value: unknown) => {
     if (value && typeof value === 'object' && !Array.isArray(value))
       add((value as Record<string, unknown>).agentId);
@@ -1339,8 +1347,9 @@ function buildMessageTimeline(
                 ? codemodeView(output, result.isError, result.codemodeCalls)
                 : null;
           const call = unwrapMcpProxyCall(part.name, part.arguments);
+          const receipt = part.name === 'subagent' && result ? splitTrailingJson(output) : null;
           if (part.name === 'subagent') {
-            recordSubagent(spawnedAgents, subagentRuns, part.arguments, result?.output);
+            recordSubagent(spawnedAgents, subagentRuns, part.arguments, receipt?.value);
           }
           const subagent =
             part.name === 'subagent'
@@ -1348,7 +1357,7 @@ function buildMessageTimeline(
               : null;
           const linkedAgentIds =
             part.name === 'subagent'
-              ? subagentLinkIds(part.arguments, result?.output, subagentRuns)
+              ? subagentLinkIds(part.arguments, receipt?.value, subagentRuns)
               : [];
           const sent = extractSentMessage(part.name, part.arguments, spawnedAgents);
           const sentMessage = sent?.text ?? extractSpawnTask(part.name, part.arguments);
@@ -1398,6 +1407,16 @@ function buildMessageTimeline(
               : running
                 ? 'ok'
                 : 'error';
+          const delegation =
+            part.name === 'subagent' &&
+            !streamingArgs &&
+            !notices.length &&
+            !result?.approvalReview &&
+            !result?.pluginArtifacts?.length &&
+            ((state === 'ok' && result && output) ||
+              (state === 'running' && !output && subagent?.op === 'wait'))
+              ? delegationCall(part.arguments, receipt, output, turnStartIndex ?? 0, spawnedAgents)
+              : undefined;
           let browser: BrowserToolView | undefined;
           if (call.name.startsWith('browser_')) {
             const args =
@@ -1524,6 +1543,7 @@ function buildMessageTimeline(
             ...(subagent?.op ? { subagentOp: subagent.op } : {}),
             ...(subagent?.titles ? { subagentTitles: subagent.titles } : {}),
             ...(linkedAgentIds.length > 0 ? { subagentAgentIds: linkedAgentIds } : {}),
+            ...(delegation ? { delegationCall: delegation } : {}),
             ...(result || !toolStartedAt ? {} : { startedAt: toolStartedAt[part.id] ?? null }),
           });
           return;
@@ -1953,7 +1973,8 @@ function isActiveStep(item: TimelineItem): boolean {
  */
 export function isCoreToolRow(item: Extract<TimelineItem, { kind: 'tool' }>): boolean {
   return Boolean(
-    item.edits ||
+    item.delegation ||
+      item.edits ||
       item.writeContent ||
       item.fileChanges?.length ||
       item.designCards?.length ||
@@ -2480,6 +2501,7 @@ export function foldTimeline(
     }
     sourceItems = nextItems;
   }
+  sourceItems = mergeDelegations(sourceItems, running);
   sourceItems = pairExploreFolds(sourceItems, expandedKeys, compact);
   sourceItems = foldBrowserSegments(sourceItems, expandedKeys);
   const lastUserIndex = sourceItems.findLastIndex(
@@ -2561,7 +2583,7 @@ function foldSegments(
   let i = 0;
   while (i < normalized.length) {
     const item = normalized[i];
-    if (item.kind !== 'tool') {
+    if (item.kind !== 'tool' || item.delegation) {
       result.push(...withExploreChildren(item));
       i += 1;
       continue;
@@ -2574,7 +2596,7 @@ function foldSegments(
         end += 1;
         continue;
       }
-      if (row.kind !== 'tool') break;
+      if (row.kind !== 'tool' || row.delegation) break;
       end += 1;
       lastToolEnd = end;
     }
@@ -2676,7 +2698,13 @@ function foldTurnRows(
   let count = 0;
   let thinking = 0;
   const flat = mergeAdjacentThinking(
-    history.flatMap((row) => (row.kind === 'tool-group' ? row.children : [row]))
+    history.flatMap((row) =>
+      row.kind === 'tool-group'
+        ? row.children
+        : row.kind === 'tool' && row.delegation
+          ? row.delegation.rows
+          : [row]
+    )
   );
   addGroupStats(flat, stats, compact);
   for (const row of flat) {

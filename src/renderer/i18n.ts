@@ -5,8 +5,18 @@ import { useSettingsStore } from '@/stores/settings';
 export type TFunction = (key: string, params?: Record<string, string | number>) => string;
 type RichParams = Record<string, React.ReactNode>;
 
+// Timeline-only strings. Keep these out of the Main/worker translation surface.
+const timelineZh = new Map([
+  ['New dispatch', '新派发'],
+  ['Follow-up', '追问'],
+  ['Review now', '前往处理'],
+  ['Summarizing results…', '汇总结果中…'],
+]);
+const timelineKey = (locale: Locale, key: string) =>
+  locale === 'zh' ? (timelineZh.get(key) ?? key) : key;
+
 function translateNodes(locale: Locale, key: string, params?: RichParams): React.ReactNode {
-  const template = getTranslation(locale, key);
+  const template = getTranslation(locale, timelineKey(locale, key));
   if (!params) return template;
 
   const parts: React.ReactNode[] = [];
@@ -44,7 +54,8 @@ export function useI18n() {
   const locale = normalizeLocale(language);
 
   const t = React.useCallback(
-    (key: string, params?: Record<string, string | number>) => translate(locale, key, params),
+    (key: string, params?: Record<string, string | number>) =>
+      translate(locale, timelineKey(locale, key), params),
     [locale]
   );
 

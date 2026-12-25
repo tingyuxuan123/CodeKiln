@@ -29,6 +29,46 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 const nonBlank = (value: unknown): string | null =>
   typeof value === 'string' && value.trim() ? value : null;
 
+/** A bounded preview only; the unmodified report remains available under Run info. */
+export function delegationConclusion({
+  summary,
+  text,
+}: {
+  summary?: string;
+  text?: string;
+}): string {
+  for (const source of [summary, text]) {
+    if (!source) continue;
+    let fence = '';
+    for (const raw of source.slice(0, 8192).split(/\r?\n/)) {
+      const line = raw.trim();
+      const marker = /^(?:`{3,}|~{3,})/.exec(line)?.[0];
+      if (marker) {
+        if (!fence) fence = marker;
+        else if (marker.startsWith(fence)) fence = '';
+        continue;
+      }
+      if (fence || !line || /^#{1,6}\s/.test(line)) continue;
+      const plain = line
+        .replace(/^(?:[-*+>] |\d+[.)]\s+)/, '')
+        .replace(/\[([^\]\n]+)\]\([^)]*\)/g, '$1')
+        .replace(/\*\*|__|`/g, '')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .replace(/^(?:好的|好|没问题|当然可以|sure|certainly|okay|ok)\s*[,，。.!！:：\s]+/i, '')
+        .replace(
+          /^(?:(?:我)?已(?:经)?完成(?:了)?(?:检查|任务|审查|验证|分析|工作)?|i(?: have|'ve) completed (?:the )?(?:review|task|check)|done)\s*(?:[。.!！:：,，…]+|$)\s*/i,
+          ''
+        );
+      if (!plain) continue;
+      const stop = /[。！？!?]|\.(?=\s|$)/.exec(plain);
+      const chars = [...(stop ? plain.slice(0, stop.index + 1) : plain)];
+      return chars.length > 120 ? `${chars.slice(0, 119).join('')}…` : chars.join('');
+    }
+  }
+  return '';
+}
+
 function toRunLine(value: unknown): SubagentRunLine | null {
   if (!isRecord(value)) return null;
   const { agentId, runId, status, createdAt, startedAt, finishedAt } = value;

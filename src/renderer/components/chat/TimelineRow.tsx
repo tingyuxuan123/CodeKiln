@@ -150,6 +150,7 @@ import { ReadFileView } from './ReadFileView';
 import { RtkToolStatsBar } from './RtkToolStatsBar';
 import { SlashChip, slashChipClass, splitSlashCommand } from './SlashChip';
 import { ScriptOrchestrationIcon, type StepIconComponent, ThinkingSparkIcon } from './StepIcons';
+import { type DelegationMemory, SubagentDelegation } from './SubagentDelegation';
 import { SubagentResult } from './SubagentResult';
 import { slashChain } from './slashChain';
 import { usePacedStreamingText } from './streamPacer';
@@ -176,6 +177,8 @@ const perfEqual = (a?: TurnPerf, b?: TurnPerf): boolean =>
 
 interface TimelineRowProps {
   item: TimelineItem;
+  delegationLive?: boolean;
+  delegationMemory?: DelegationMemory;
   /** tool-group 组头点击展开/收拢 */
   onToggleGroup?: (key: string) => void;
   /** 轮次（Turn）折叠/展开：行自身知道目标状态，父级不必回查 */
@@ -211,6 +214,7 @@ function sameImageReads(a: ImageRead[], b: ImageRead[]): boolean {
 function itemEqual(prev: TimelineRowProps, next: TimelineRowProps): boolean {
   const a = prev.item;
   const b = next.item;
+  if (prev.delegationLive !== next.delegationLive) return false;
   if (a === b) return true;
   if (a.kind !== b.kind || a.key !== b.key) return false;
   switch (a.kind) {
@@ -246,6 +250,25 @@ function itemEqual(prev: TimelineRowProps, next: TimelineRowProps): boolean {
         (a.kind !== 'thinking' || (b.kind === 'thinking' && a.durationMs === b.durationMs))
       );
     case 'tool':
+      if (a.delegation || (b.kind === 'tool' && b.delegation)) {
+        const left = a.delegation;
+        const right = b.kind === 'tool' && b.delegation;
+        return (
+          !!left &&
+          !!right &&
+          left.turnRunning === right.turnRunning &&
+          left.hasFollowingText === right.hasFollowingText &&
+          left.rows.length === right.rows.length &&
+          left.rows.every((row, i) => row === right.rows[i]) &&
+          left.branches.every(
+            (branch, i) =>
+              branch.text === right.branches[i]?.text &&
+              branch.status === right.branches[i]?.status &&
+              branch.tools === right.branches[i]?.tools &&
+              branch.durationMs === right.branches[i]?.durationMs
+          )
+        );
+      }
       if (isCompletedImageRead(a) && isCompletedImageRead(b)) {
         return sameImageReads(a.imageReads ?? [a], b.imageReads ?? [b]);
       }
@@ -1163,6 +1186,8 @@ function UserMessageImages({
 
 export const TimelineRow = memo(function TimelineRow({
   item,
+  delegationLive,
+  delegationMemory,
   onToggleGroup,
   onToggleTurn,
 }: TimelineRowProps) {
@@ -1216,6 +1241,20 @@ export const TimelineRow = memo(function TimelineRow({
         />
       );
     case 'tool':
+      if (item.delegation)
+        return (
+          <SubagentDelegation
+            batch={item.delegation}
+            live={!!delegationLive}
+            memory={delegationMemory}
+          >
+            {item.delegation.rows.map(
+              (row) =>
+                row.waiting &&
+                row.callId && <MoveToBackgroundButton key={row.key} callId={row.callId} waiting />
+            )}
+          </SubagentDelegation>
+        );
       if (isCompletedImageRead(item)) return <ReadImagesRow images={item.imageReads ?? [item]} />;
       return item.browser ? (
         <BrowserActivityRow item={item} view={item.browser} />

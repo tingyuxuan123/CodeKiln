@@ -20,6 +20,7 @@ import { timelineSearchHits } from './chatSearch';
 import { MarkdownLinkContext } from './Markdown';
 import { MessageTimeline, type MessageTimelineHandle } from './MessageTimeline';
 import { runUsage } from './runUsage';
+import { useDelegationMemory } from './SubagentDelegation';
 import { TurnFilesContext } from './TurnFilesCard';
 import { turnFileChanges } from './turnFileChanges';
 
@@ -131,6 +132,10 @@ export function ChatSessionTimeline({
     toolStartedAt,
   ]);
   useOpenChangesOnEdit(timeline, conversationId);
+  const delegationMemory = useDelegationMemory(
+    conversationId,
+    running && timeline.some((item) => item.kind === 'tool' && !!item.delegationCall)
+  );
   const canvasContributions = useDesignRegistry((state) =>
     state.canvasSessionId === conversationId ? state.contributions : null
   );
@@ -273,6 +278,7 @@ export function ChatSessionTimeline({
           )}
           <MessageTimeline
             key={conversationId}
+            delegationMemory={delegationMemory}
             ref={timelineRef}
             items={timelineWithCards}
             busy={timelineActivity !== null}
