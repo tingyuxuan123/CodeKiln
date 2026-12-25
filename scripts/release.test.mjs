@@ -90,6 +90,10 @@ test('Windows 专用 tag 严格匹配版本，不触发 Mac 或多平台发布',
   assert.equal(build.needs, 'build-app');
   const steps = build.steps;
   const appSteps = workflow.jobs['build-app'].steps;
+  assert.equal(
+    appSteps.find((step) => step.name === 'Install dependencies').env?.GITHUB_TOKEN,
+    `\${{ secrets.GITHUB_TOKEN }}`
+  );
   const gate = appSteps.findIndex((step) => step.run === 'pnpm release:check');
   const pack = steps.findIndex((step) => step.name === 'Build Windows');
   const designPaths = steps.findIndex((step) => step.name === 'Verify Windows design paths');
