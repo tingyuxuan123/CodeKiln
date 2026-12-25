@@ -8,6 +8,7 @@ import {
   DESIGNER_AGENT_TYPE_KEY,
   isSameChildSessionIdentity,
   type SessionIdentity,
+  TESTER_AGENT_TYPE_KEY,
 } from '@shared/builtinAgents';
 import { conversationCwd } from '@shared/conversationCwd';
 import { DEVICE_TOOL_NAMES } from '@shared/device-agent';
@@ -50,7 +51,7 @@ import {
   STALE_SESSION_ERROR,
   THINKING_LEVELS,
 } from '@shared/types/agent';
-import { DESIGNER_AGENT_NAME } from '@shared/types/assets';
+import { DESIGNER_AGENT_NAME, TESTER_AGENT_NAME } from '@shared/types/assets';
 import { effectiveSubagentAllowedModes } from '@shared/types/builtinTools';
 import { type DesignHookEvent, designToolTimeoutMs } from '@shared/types/design';
 import type { TurnDiffResult } from '@shared/types/fileChanges';
@@ -535,13 +536,29 @@ function emitDesignHook(
 }
 
 function browserToolAllowed(identity: SessionIdentity | ChildSessionIdentity): boolean {
+  const rootId = rootSessionId(identity);
   if ('parent' in identity) {
     if (
-      !agentSessionIndex.childProof(identity)?.toolIds.some((tool) => tool.startsWith('browser_'))
+      identity.typeKey !== TESTER_AGENT_TYPE_KEY ||
+      !agentSessionIndex
+        .childProof(identity)
+        ?.toolIds.some((tool) => tool.startsWith('browser_')) ||
+      !isBrowserSessionToolEnabled(identity.parent)
+    )
+      return false;
+  } else if (rootId !== identity.sessionId) {
+    // Legacy coworker recovery has a plain identity; require the live parent's indexed coworker.
+    const parent = agentSessionIndex.currentIdentity(rootId);
+    if (
+      !parent ||
+      'parent' in parent ||
+      !currentBrowserIdentity(parent) ||
+      !isBrowserSessionToolEnabled(parent) ||
+      agentSessionIndex.coworkerOf(parent, identity.sessionId)?.agentType !== TESTER_AGENT_NAME
     )
       return false;
   } else if (!isBrowserSessionToolEnabled(identity)) return false;
-  const conversation = sourceAuthority?.conversation(rootSessionId(identity));
+  const conversation = sourceAuthority?.conversation(rootId);
   const project = conversation ? sourceAuthority?.project(conversation.projectId) : undefined;
   const projectId = project?.state === 'active' ? project.projectId : undefined;
   const state = readSettingsState() ?? {};
@@ -2492,6 +2509,9 @@ export function registerAgentHandlers(): void {
     }
     if (workerEvent.type === 'turn-completed' || workerEvent.type === 'turn-failed') {
       cancelDeviceRequests(workerEvent.identity.sessionId, workerEvent.identity.generation);
+    }
+    if (workerEvent.type === 'child-ended') {
+      void browserHost.closeForSession(workerEvent.identity.sessionId, { force: true });
     }
     if (workerEvent.type === 'parent-ended') {
       forgetParentToolProfile(workerEvent.identity.sessionId);

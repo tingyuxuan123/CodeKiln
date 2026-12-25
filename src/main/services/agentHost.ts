@@ -18,6 +18,7 @@ import {
   effectiveDisabledBuiltinAgentTypes,
   isReservedAgentTypeName,
   type SessionIdentity,
+  TESTER_AGENT_TYPE_KEY,
 } from '@shared/builtinAgents';
 import type { CapabilityExecutionEnvelope } from '@shared/capabilities/types';
 import {
@@ -89,6 +90,7 @@ import {
   type Preset,
   type SkillEntry,
 } from '@shared/types/assets';
+import { BROWSER_TOOL_NAMES } from '@shared/types/browser';
 import { persistedSettingsState } from '@shared/types/builtinTools';
 import { DESIGN_TOOL_NAMES, type DesignToolResult } from '@shared/types/design';
 import {
@@ -1412,6 +1414,11 @@ export function resolveAgentTypeSpawnConfig(
     typeKey === DESIGNER_AGENT_TYPE_KEY &&
     context?.remote !== true &&
     (parentPolicy?.designEnabled ?? !disabledTools.includes('design'));
+  const testerWithBrowser =
+    typeKey === TESTER_AGENT_TYPE_KEY &&
+    definition.tools === 'all' &&
+    parentPolicy?.companion !== true &&
+    (parentPolicy?.browserEnabled ?? !disabledTools.includes('browser'));
   const skillPaths = designerWithTools
     ? [...new Set([...resources.skillPaths, getDesignPaths().skillsDir])]
     : resources.skillPaths;
@@ -1429,9 +1436,11 @@ export function resolveAgentTypeSpawnConfig(
     ...liveProfile,
     ...(context?.parentSessionId ? { parentSessionId: context.parentSessionId } : {}),
   });
-  const expectedToolIds = designerWithTools
-    ? [...profileToolIds, ...DESIGN_TOOL_NAMES]
-    : profileToolIds;
+  const expectedToolIds = [
+    ...profileToolIds,
+    ...(designerWithTools ? DESIGN_TOOL_NAMES : []),
+    ...(testerWithBrowser ? BROWSER_TOOL_NAMES : []),
+  ];
   return {
     ok: true,
     config: {

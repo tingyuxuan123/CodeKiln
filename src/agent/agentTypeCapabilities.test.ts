@@ -38,4 +38,24 @@ describe('子代理能力说明复用权威工具档', () => {
     expect(text).not.toContain('do-not-expose');
     expect(text).not.toContain('sensitive');
   });
+  it('仅在开启内置浏览器时为内置 tester 展示浏览器测试工具，其余类型或关闭时不展示', () => {
+    const enabled = agentTypeCapabilitySummary(
+      { name: 'tester', tools: 'all', allowModelOverride: true, writeScope: ['**/*.test.ts'] },
+      { testerBrowser: true }
+    );
+    expect(enabled).toContain('browser_navigate');
+    expect(enabled).toContain('browser_act');
+
+    const disabled = agentTypeCapabilitySummary(
+      { name: 'tester', tools: 'all', allowModelOverride: true, writeScope: ['**/*.test.ts'] },
+      { testerBrowser: false }
+    );
+    expect(disabled).not.toContain('browser_navigate');
+
+    const worker = agentTypeCapabilitySummary(
+      { name: 'worker', tools: 'all', allowModelOverride: true },
+      { testerBrowser: true }
+    );
+    expect(worker).not.toContain('browser_navigate');
+  });
 });

@@ -1,8 +1,15 @@
 import { type ChildProfileToolOptions, childProfileToolIds } from '@shared/childProfileTools';
 import type { AgentTypeSpawnConfig } from '@shared/types/agent';
+import { TESTER_AGENT_NAME } from '@shared/types/assets';
+import { BROWSER_TOOL_NAMES } from '@shared/types/browser';
 
 type CapabilityType = Pick<AgentTypeSpawnConfig, 'name' | 'allowModelOverride'> &
   Partial<Pick<AgentTypeSpawnConfig, 'description' | 'tools' | 'writeScope' | 'mcpServers'>>;
+
+export interface AgentTypeCapabilityOptions extends ChildProfileToolOptions {
+  /** 父会话开启内置 browser 时，为内置 tester 展示内置浏览器测试工具。 */
+  testerBrowser?: boolean;
+}
 
 export const DELEGATION_CAPABILITY_GUIDANCE =
   'Match the task to the listed agent capabilities before spawning. Read-only agents have no shell: do not ask them to run git log/show/diff, tests or commands; inspect those yourself and include bounded evidence, or select an appropriately authorized type. ' +
@@ -11,11 +18,14 @@ export const DELEGATION_CAPABILITY_GUIDANCE =
 /** 仅格式化已下发的工具档、模型策略及范围，绝不序列化模型凭证或 MCP env。 */
 export function agentTypeCapabilitySummary(
   type: CapabilityType,
-  profile?: ChildProfileToolOptions
+  profile?: AgentTypeCapabilityOptions
 ): string {
   const parts = [type.name + (type.description ? ` (${type.description})` : '')];
   if (type.tools) {
     parts.push(`built-in tools: ${childProfileToolIds(type.tools, profile).join(', ')}`);
+    if (type.name === TESTER_AGENT_NAME && type.tools === 'all' && profile?.testerBrowser) {
+      parts.push(`built-in browser tools: ${BROWSER_TOOL_NAMES.join(', ')}`);
+    }
     if (type.tools === 'readonly' || profile?.workspaceWrite === false) {
       parts.push('no shell or file-edit tools');
     }

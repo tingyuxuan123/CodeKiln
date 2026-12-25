@@ -41,6 +41,7 @@ vi.mock('electron', () => ({
   },
 }));
 
+import { BROWSER_TOOL_NAMES } from '@shared/types/browser';
 import { DESIGN_TOOL_NAMES } from '@shared/types/design';
 import {
   agentTypeRegistrySnapshot,
@@ -652,6 +653,43 @@ it('designer availability, bundled skill and exact proof follow the effective pa
   ).toBe(false);
   expect(agentTypeRegistrySnapshot().revision).not.toBe(beforeSwitch);
   expect(resolveDesigner().ok).toBe(false);
+  stopAgentWorker();
+});
+
+it('tester exact proof follows the effective parent browser loadout and never leaks to worker', () => {
+  startAgentWorker();
+  workers.at(-1)!.emit('spawn');
+  settings.state.disabledBuiltinTools = [];
+  spawnSession(identity, request, new Set());
+  const selected = resolveModelSelection('p', 'm', new Set());
+  if (!selected.ok) throw new Error(selected.error);
+  const resolveTester = (remote = false) =>
+    resolveAgentTypeSpawnConfig('builtin:tester', selected.selection, new Set(), {
+      parentSessionId: identity.sessionId,
+      remote,
+    });
+  const enabled = resolveTester();
+  expect(enabled.ok).toBe(true);
+  if (!enabled.ok) throw new Error(enabled.error);
+  expect(enabled.expectedToolIds).toEqual(expect.arrayContaining([...BROWSER_TOOL_NAMES]));
+  expect(enabled.config.allowedToolIds).toEqual(enabled.expectedToolIds);
+
+  const worker = resolveAgentTypeSpawnConfig('builtin:worker', selected.selection, new Set(), {
+    parentSessionId: identity.sessionId,
+  });
+  expect(worker.ok && worker.expectedToolIds.some((id) => id.startsWith('browser_'))).toBe(false);
+
+  const remote = resolveTester(true);
+  expect(remote.ok).toBe(true);
+  if (!remote.ok) throw new Error(remote.error);
+  expect(remote.expectedToolIds).toEqual(expect.arrayContaining([...BROWSER_TOOL_NAMES]));
+
+  settings.state.disabledBuiltinTools = ['browser'];
+  pushBuiltinTools();
+  const disabled = resolveTester();
+  expect(disabled.ok && disabled.expectedToolIds.some((id) => id.startsWith('browser_'))).toBe(
+    false
+  );
   stopAgentWorker();
 });
 

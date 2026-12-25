@@ -32,12 +32,9 @@ import {
   ENSO_LOCKED_PROFILE,
   isSameChildSessionIdentity,
   type SessionIdentity,
+  TESTER_AGENT_TYPE_KEY,
 } from '@shared/builtinAgents';
-import {
-  type ChildProfileToolOptions,
-  childProfileShell,
-  WORKSPACE_WRITE_TOOL_ID,
-} from '@shared/childProfileTools';
+import { childProfileShell, WORKSPACE_WRITE_TOOL_ID } from '@shared/childProfileTools';
 import { type CollaborationPolicy, DEFAULT_COLLABORATION } from '@shared/collaboration';
 import { type CompactStrategy, parseCompactStrategy } from '@shared/compactStrategy';
 import type { DesignActivityCall } from '@shared/design/toolActivity';
@@ -102,7 +99,12 @@ import {
   parseAgentSessionCustomEntry,
   STALE_SESSION_ERROR,
 } from '@shared/types/agent';
-import { DESIGNER_AGENT_NAME, DESIGNER_SYSTEM_PROMPT } from '@shared/types/assets';
+import {
+  DESIGNER_AGENT_NAME,
+  DESIGNER_SYSTEM_PROMPT,
+  TESTER_AGENT_NAME,
+  TESTER_SYSTEM_PROMPT,
+} from '@shared/types/assets';
 import { type DesignToolName, isDesignToolName } from '@shared/types/design';
 import { type EditMode, resolveEditMode } from '@shared/types/editMode';
 import type { ModelEntry } from '@shared/types/llm';
@@ -115,6 +117,7 @@ import type { WindowsLocalShell } from '@shared/windowsLocalShell';
 import { DeviceToolInvoker } from '../agent-host/devices/invoker';
 import { createDeviceTools } from '../agent-host/devices/pi';
 import { AgentControlInvoker } from './agentControl';
+import type { AgentTypeCapabilityOptions } from './agentTypeCapabilities';
 import {
   createApplyPatchTool,
   createRemoteApplyPatchIo,
@@ -346,6 +349,7 @@ interface ChildSessionResult {
   toolIds: string[];
   proofToolIds: string[];
   ensoApp?: EnsoAppInvoker;
+  browser?: BrowserInvoker;
   design?: DesignInvoker;
   safeJournal?: EnsoSafeJournal;
   runawayGuard?: RunawayGuard;
@@ -1426,6 +1430,7 @@ export class SessionSupervisor {
       child.asks.cancelAll();
       cancelContinuousMemory(child.session.sessionManager);
       child.ensoApp?.cancelAll('Parent released');
+      child.browser?.cancelAll('Parent released');
       child.design?.cancelAll('Parent released');
       this.closePluginSession(child, 'parent_ended');
       try {
@@ -2291,7 +2296,15 @@ export class SessionSupervisor {
         return;
       }
       case 'browser-result': {
-        const managed = this.must(command.identity);
+        const managed = this.sessions.get(command.identity.sessionId);
+        if (
+          !managed ||
+          !isSameGeneration(managed.identity, command.identity) ||
+          (managed.childIdentity
+            ? !isSameChildSessionIdentity(managed.childIdentity, command.identity)
+            : 'parent' in command.identity)
+        )
+          return;
         if (!managed.browser?.resolve(command)) {
           console.warn(`[browser] dropped result for unknown request ${command.requestId}`);
         }
@@ -2699,7 +2712,7 @@ export class SessionSupervisor {
   }
 
   private createBrowserInvoker(
-    identity: SessionIdentity,
+    identity: SessionIdentity | ChildSessionIdentity,
     current: () => ManagedSession | undefined
   ): BrowserInvoker {
     return new BrowserInvoker(
@@ -3230,6 +3243,20 @@ export class SessionSupervisor {
             managedRef?.builtinDisabledTools ??
             disabledTools
           ).includes('design');
+        // Legacy resume has no typeKey; do not grant the builtin browser tools to an ordinary override.
+        const isTester = resolved
+          ? typedIdentity?.typeKey === TESTER_AGENT_TYPE_KEY && resolved.tools === 'all'
+          : agentType?.name === TESTER_AGENT_NAME &&
+            agentType.tools === 'all' &&
+            agentType.systemPrompt === TESTER_SYSTEM_PROMPT;
+        const browserEnabled = () =>
+          isTester &&
+          // Main has applied this policy, even when the parent's SDK is still busy.
+          !(
+            managedRef?.pendingBuiltinTools ??
+            managedRef?.builtinDisabledTools ??
+            disabledTools
+          ).includes('browser');
         let childSession: AgentSession | undefined;
         let childCursor: CursorSessionBridge | undefined;
         let indexedDesignTools: ReturnType<typeof indexCursorTools> | undefined;
@@ -3336,6 +3363,9 @@ export class SessionSupervisor {
         };
         const childDesign = designEnabled()
           ? this.createDesignInvoker(childIdentity, currentChild)
+          : undefined;
+        const childBrowser = browserEnabled()
+          ? this.createBrowserInvoker(childIdentity, currentChild)
           : undefined;
         const selectedMcp = resolved?.mcpServers ?? agentType?.mcpServers ?? [];
         // 冷连接最长 3s：与模型解析、资源加载并行，不串在首字节前的关键路径最前面
@@ -3524,6 +3554,22 @@ export class SessionSupervisor {
                     )
                   )
                 : []),
+              ...(childBrowser
+                ? planGated(
+                    createBrowserTools(childBrowser).map((tool) => {
+                      const approved = withNavigateApproval(childGate, tool);
+                      return {
+                        ...approved,
+                        execute: (...args: Parameters<Def['execute']>) => {
+                          if (!browserEnabled()) {
+                            throw new Error('Built-in tool browser is disabled or unavailable.');
+                          }
+                          return approved.execute(...args);
+                        },
+                      };
+                    })
+                  )
+                : []),
             ];
         const childRunaway = new RunawayGuard();
         const childReminders = new SystemReminderRegistry();
@@ -3648,6 +3694,7 @@ export class SessionSupervisor {
             ...childExtraTools,
           ],
           ...(ensoApp ? { ensoApp } : {}),
+          ...(childBrowser ? { browser: childBrowser } : {}),
           ...(childDesign ? { design: childDesign } : {}),
           ...(isLockedEnso ? {} : { runawayGuard: childRunaway }),
           requestBudget,
@@ -3685,7 +3732,7 @@ export class SessionSupervisor {
         }),
       -1
     );
-    const childToolProfile: ChildProfileToolOptions = {
+    const childToolProfile: AgentTypeCapabilityOptions = {
       editMode: resolveEditMode(requestedEditMode, hashlineEditEnabled),
       shell: childProfileShell({
         platform: process.platform,
@@ -3694,6 +3741,7 @@ export class SessionSupervisor {
       }),
       exploreFold: exploreFoldEnabled,
       workspaceWrite: toolEnabled(WORKSPACE_WRITE_TOOL_ID),
+      testerBrowser: !disabledTools.includes('browser'),
     };
     const unifiedSubagentTool = createUnifiedSubagentTool({
       agentTypes,
@@ -4544,6 +4592,7 @@ export class SessionSupervisor {
       ...(result.runawayGuard ? { runawayGuard: result.runawayGuard } : {}),
       ...(result.requestBudget ? { requestBudget: result.requestBudget } : {}),
     });
+    managedRef.browser = result.browser;
     managedRef.design = result.design;
     managedRef.pluginTools = result.pluginTools;
     managedRef.pluginEvents = result.pluginEvents;
@@ -4633,6 +4682,7 @@ export class SessionSupervisor {
       modelId,
       toolIds,
       proofToolIds,
+      browser,
       design,
       runawayGuard,
       requestBudget,
@@ -4683,6 +4733,7 @@ export class SessionSupervisor {
       ...(runawayGuard ? { runawayGuard } : {}),
       ...(requestBudget ? { requestBudget } : {}),
     });
+    managed.browser = browser;
     managed.design = design;
     managed.pluginTools = pluginTools;
     managed.pluginEvents = pluginEvents;
@@ -4867,6 +4918,7 @@ export class SessionSupervisor {
       managed.asks.cancelAll();
       cancelContinuousMemory(managed.session.sessionManager);
       managed.ensoApp?.cancelAll('Child dismissed');
+      managed.browser?.cancelAll('Child dismissed');
       managed.design?.cancelAll('Child dismissed');
       this.closePluginSession(managed, 'dismissed');
       try {

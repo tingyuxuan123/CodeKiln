@@ -14,6 +14,7 @@ import { DEFAULT_PERSONA_PROMPT } from '@shared/systemPrompt';
 import type { AgentCommand, AgentWorkerEvent } from '@shared/types/agent';
 import { parseAgentWorkerEvent } from '@shared/types/agent';
 import { BUILTIN_AGENT_TYPES } from '@shared/types/assets';
+import { BROWSER_TOOL_NAMES } from '@shared/types/browser';
 import { DESIGN_TOOL_NAMES } from '@shared/types/design';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -1004,6 +1005,187 @@ describe('SessionSupervisor deterministic child lifecycle', () => {
       } finally {
         await supervisor.shutdown();
         executor?.mockRestore();
+        await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 30 });
+      }
+    }
+  );
+
+  it.each(['tester', 'legacy-tester', 'worker', 'disabled-tester', 'hot-disabled-tester'] as const)(
+    '仅在父会话启用 browser 时为内置 tester 挂 browser_* 并校验精确身份与热关取消（%s）',
+    async (variant) => {
+      const root = mkdtempSync(path.join(tmpdir(), 'enso-tester-browser-'));
+      const events: AgentWorkerEvent[] = [];
+      const supervisor = new SessionSupervisor({
+        emit: (event) => events.push(event),
+        agentDir: root,
+        sessionDir: root,
+      });
+      const name = variant === 'worker' ? 'worker' : 'tester';
+      const legacy = variant === 'legacy-tester';
+      const tester = BUILTIN_AGENT_TYPES.find((entry) => entry.name === 'tester');
+      const identity = {
+        sessionId: 'parent::cw-tester',
+        generation: child.generation,
+        parent,
+        instanceId: child.instanceId,
+        instanceName: 'Tester',
+        typeKey: `builtin:${name}` as const,
+      };
+      try {
+        supervisor.handleCommand({
+          type: 'spawn-parent',
+          identity: parent,
+          cwd: root,
+          model,
+          approvalMode: 'auto-edits',
+          disabledTools: variant === 'disabled-tester' ? ['browser'] : [],
+          agentTypes: tester ? [tester] : [],
+        });
+        await waitFor(events, 'parent-ready');
+        if (variant === 'hot-disabled-tester') {
+          (mocks.sessions[0] as ReturnType<typeof session>).isIdle = false;
+          supervisor.handleCommand({
+            type: 'set-builtin-tools',
+            identity: parent,
+            disabledTools: ['browser'],
+          });
+        }
+        if (legacy) {
+          supervisor.handleCommand({
+            type: 'resume-coworker',
+            parent,
+            name: identity.instanceName,
+            coworkerId: identity.sessionId,
+            agentType: name,
+            resumeFile: path.join(root, 'legacy.jsonl'),
+          });
+          await waitFor(events, 'coworker-update');
+        } else {
+          supervisor.handleCommand({
+            type: 'spawn-child',
+            identity,
+            cwd: root,
+            config: {
+              typeKey: identity.typeKey,
+              displayName: name,
+              description: '',
+              spawnSpecId: 'spawn-tester',
+              systemPrompt: tester?.systemPrompt ?? '',
+              model,
+              tools: 'all',
+              skillPaths: [],
+              skillBindingIds: [],
+              mcpServers: [],
+              mcpBindingIds: [],
+              systemPromptHash: 'hash',
+            },
+          });
+          await waitFor(events, 'child-ready');
+        }
+        const ready = events.find((event) => event.type === 'child-ready');
+        const coworker = events.find((event) => event.type === 'coworker-update');
+        const actor =
+          legacy && coworker?.type === 'coworker-update' ? coworker.coworkerIdentity : identity;
+        if (!actor) throw new Error('missing legacy coworker identity');
+        const tools = mocks.createAgentSession.mock.calls[1][0].customTools as ToolDefinition[];
+        const isBrowser = (id: string) => id.startsWith('browser_');
+        const enabled = variant === 'tester' || legacy;
+        expect(tools.map((tool) => tool.name).filter(isBrowser)).toEqual(
+          enabled ? [...BROWSER_TOOL_NAMES] : []
+        );
+        if (ready?.type === 'child-ready')
+          expect(ready.proof.toolIds.filter(isBrowser)).toEqual(
+            enabled ? [...BROWSER_TOOL_NAMES] : []
+          );
+        if (!enabled) return;
+
+        const run = (toolName: string, args: Record<string, unknown>) =>
+          tools
+            .find((tool) => tool.name === toolName)!
+            .execute(toolName, args, undefined, undefined, {} as never);
+
+        // localhost 导航免审，直接发 browser-invoke，且忽略错误身份的 browser-result
+        const navPending = run('browser_navigate', { url: 'http://localhost:5173' });
+        await waitFor(events, 'browser-invoke');
+        const navReq = events.findLast((event) => event.type === 'browser-invoke');
+        if (navReq?.type !== 'browser-invoke') throw new Error('missing browser invoke');
+        expect(navReq.identity).toEqual(actor);
+        expect(events.some((event) => event.type === 'approval-request')).toBe(false);
+        supervisor.handleCommand({
+          type: 'browser-result',
+          identity: legacy
+            ? parent
+            : { sessionId: identity.sessionId, generation: identity.generation },
+          requestId: navReq.requestId,
+          ok: true,
+          result: { url: 'wrong-identity' },
+        });
+        await settle();
+        supervisor.handleCommand({
+          type: 'browser-result',
+          identity: actor,
+          requestId: navReq.requestId,
+          ok: true,
+          result: { url: 'http://localhost:5173' },
+        });
+        await expect(navPending).resolves.toMatchObject({
+          content: [
+            { type: 'text', text: expect.stringContaining('{"url":"http://localhost:5173"}') },
+          ],
+        });
+
+        // 外网导航走 child 审批门
+        const extPending = run('browser_navigate', { url: 'https://example.com' });
+        await settleUntil(() =>
+          events.some(
+            (event) =>
+              event.type === 'approval-request' && event.request.tool === 'browser_navigate'
+          )
+        );
+        const approval = events.findLast((event) => event.type === 'approval-request');
+        if (approval?.type !== 'approval-request') throw new Error('missing browser approval');
+        expect(approval.identity).toEqual(actor);
+        supervisor.handleCommand({
+          type: 'approval-respond',
+          identity: actor,
+          requestId: approval.request.requestId,
+          decision: 'allow',
+        });
+        await settleUntil(
+          () => events.filter((event) => event.type === 'browser-invoke').length === 2
+        );
+        const aborted = expect(extPending).rejects.toThrow(/aborted/);
+        supervisor.handleCommand({ type: 'abort', identity: actor });
+        await aborted;
+        expect(events).toContainEqual(
+          expect.objectContaining({ type: 'browser-cancel', identity: actor })
+        );
+
+        // 释放 / 解雇时取消挂起的浏览器调用
+        const ending = run('browser_snapshot', {});
+        const released = expect(ending).rejects.toThrow(/released|dismissed/i);
+        await settleUntil(
+          () => events.filter((event) => event.type === 'browser-invoke').length === 3
+        );
+        if (legacy) {
+          supervisor.handleCommand({
+            type: 'dismiss-coworker',
+            parent,
+            coworkerId: identity.sessionId,
+          });
+        } else {
+          // 先验证父会话热关 browser 后 worker 直接拒绝新调用
+          supervisor.handleCommand({
+            type: 'set-builtin-tools',
+            identity: parent,
+            disabledTools: ['browser'],
+          });
+          await expect(run('browser_snapshot', {})).rejects.toThrow(/disabled or unavailable/);
+          supervisor.handleCommand({ type: 'release-parent', identity: parent });
+        }
+        await released;
+      } finally {
+        await supervisor.shutdown();
         await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 30 });
       }
     }

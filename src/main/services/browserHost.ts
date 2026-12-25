@@ -3479,16 +3479,22 @@ export class BrowserHost {
     if (oldest) void this.destroyTab(oldest);
   }
 
-  /** 回合结束：未锁、用户没在看的 tab 关掉（页面不留后台） */
+  /** 回合结束：未锁、用户没在看的 tab 关掉（页面不留后台）；force 时连同子会话 tab 全部强关 */
   async closeForSession(sessionId: string, opts: { force?: boolean } = {}): Promise<void> {
+    if (opts.force) {
+      const owned = [...this.tabs.values()].filter(
+        (tab) => tab.ownerSessionId === sessionId || tab.ownerSessionId.startsWith(`${sessionId}::`)
+      );
+      for (const tab of owned) await this.destroyTab(tab);
+      return;
+    }
     const tab = this.tabFor(sessionId);
     if (!tab) return;
     if (
-      !opts.force &&
-      (tab.locked ||
-        this.shown?.sessionId === sessionId ||
-        this.pendingReveal.has(sessionId) ||
-        (tab && this.userTabs.has(tab.id)))
+      tab.locked ||
+      this.shown?.sessionId === sessionId ||
+      this.pendingReveal.has(sessionId) ||
+      this.userTabs.has(tab.id)
     ) {
       return;
     }

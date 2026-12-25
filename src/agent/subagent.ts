@@ -1,5 +1,4 @@
 import type { AgentSession, ToolDefinition } from '@earendil-works/pi-coding-agent';
-import type { ChildProfileToolOptions } from '@shared/childProfileTools';
 import {
   type CollaborationPolicy,
   isModelStrength,
@@ -18,6 +17,7 @@ import {
   parseAgentControlToolRequest,
 } from '@shared/types/agent';
 import {
+  type AgentTypeCapabilityOptions,
   agentTypeCapabilitySummary,
   DELEGATION_CAPABILITY_GUIDANCE,
 } from './agentTypeCapabilities';
@@ -30,7 +30,7 @@ export interface UnifiedSubagentDeps {
   models: SubagentModelOption[];
   collaboration?: Partial<CollaborationPolicy>;
   /** 与本会话 child 工具装配同源，不扩大任何权限。 */
-  childToolProfile?: ChildProfileToolOptions;
+  childToolProfile?: AgentTypeCapabilityOptions;
   invoke(
     request: AgentControlToolRequest,
     signal?: AbortSignal,

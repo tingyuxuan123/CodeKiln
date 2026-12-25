@@ -17,6 +17,8 @@ vi.mock('electron', () => ({
       setPermissionRequestHandler() {},
       setPermissionCheckHandler() {},
       webRequest: { onBeforeRequest() {} },
+      cookies: { flushStore: async () => {} },
+      flushStorageData() {},
     }),
   },
   WebContentsView: class {
@@ -26,6 +28,7 @@ vi.mock('electron', () => ({
       const contents = {
         id: mock.contents.length + 1,
         url: '',
+        destroyed: false,
         scripts: [] as string[],
         on: (name: string, fn: (...args: any[]) => void) => {
           listeners[name] = [...(listeners[name] ?? []), fn];
@@ -40,7 +43,11 @@ vi.mock('electron', () => ({
         getURL: () => contents.url,
         getTitle: () => '',
         isLoading: () => false,
-        isDestroyed: () => false,
+        isDestroyed: () => contents.destroyed,
+        isDevToolsOpened: () => false,
+        close: () => {
+          contents.destroyed = true;
+        },
         navigationHistory: {
           clear() {},
           canGoBack: () => false,
@@ -146,4 +153,19 @@ it('release 解锁会话下所有 tab，加锁仍只作用于当前 tab', async 
   await host.setLocked('conv', false);
   expect(host.state('tab-a').locked).toBe(false);
   expect(host.state('tab-b').locked).toBe(false);
+});
+
+it('closeForSession(force: true) 关闭该会话及子会话的全部 tab，不影响其他会话', async () => {
+  const host = new BrowserHost();
+  const parentTab = await openTab(host, 'tab-parent', 'conv');
+  const childTab1 = await openTab(host, 'tab-child-1', 'conv::cw-tester');
+  const childTab2 = await openTab(host, 'tab-child-2', 'conv::cw-tester');
+  const otherTab = await openTab(host, 'tab-other', 'other');
+  await host.setLocked('conv::cw-tester', true);
+
+  await host.closeForSession('conv', { force: true });
+  expect(parentTab.isDestroyed()).toBe(true);
+  expect(childTab1.isDestroyed()).toBe(true);
+  expect(childTab2.isDestroyed()).toBe(true);
+  expect(otherTab.isDestroyed()).toBe(false);
 });

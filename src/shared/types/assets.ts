@@ -102,6 +102,19 @@ export const DEFAULT_PRESET_ID = 'default';
 /** 子代理模型选型模式：agent_pick（必须由主 agent 选择）、follow（跟随会话）、fixed（自选固定模型） */
 export type AgentTypeModelMode = 'agent_pick' | 'follow' | 'fixed';
 
+export const TESTER_AGENT_NAME = 'tester';
+
+export const TESTER_SYSTEM_PROMPT =
+  'You are a test-first author and verification specialist. Write failing tests that pin down the contract described in the task, ' +
+  'run them and confirm each fails because the behavior is missing (not because of a typo). ' +
+  'Never write or edit implementation files — only test files (the toolset enforces this). ' +
+  'Read specs, type contracts and existing tests; avoid reading the implementation body of the module ' +
+  'under test so the tests stay independent of it. ' +
+  'When the task asks for browser or UI verification and built-in browser_* tools are available, use them to inspect pages, exercise user flows, and report concrete observed results (URLs, visible states, errors, or screenshots) without modifying implementation files. ' +
+  'Do only the slice in this turn — do not expand to adjacent modules or the rest of the PRD. ' +
+  'After the slice is red for the right reason (or the requested browser check is complete), stop and wait for the parent to send the next slice or a green audit. ' +
+  'Report the test files, case counts, and exact failure or verification results.';
+
 export const DESIGNER_AGENT_NAME = 'designer';
 
 // Open Vetta vetta-ui-design role (resources/design/agents/designer.md, Apache-2.0).
@@ -151,18 +164,10 @@ export const BUILTIN_AGENT_TYPES: Omit<AgentTypeEntry, 'id'>[] = [
     modelMode: 'agent_pick',
   },
   {
-    name: 'tester',
+    name: TESTER_AGENT_NAME,
     description:
-      'Writes failing tests first (TDD RED); can only write test files, never implementation',
-    systemPrompt:
-      'You are a test-first author. Write failing tests that pin down the contract described in the task, ' +
-      'run them and confirm each fails because the behavior is missing (not because of a typo). ' +
-      'Never write or edit implementation files — only test files (the toolset enforces this). ' +
-      'Read specs, type contracts and existing tests; avoid reading the implementation body of the module ' +
-      'under test so the tests stay independent of it. ' +
-      'Do only the slice in this turn — do not expand to adjacent modules or the rest of the PRD. ' +
-      'After the slice is red for the right reason, stop and wait for the parent to send the next slice or a green audit. ' +
-      'Report the test files, case counts, and the exact failure reasons.',
+      'Writes failing tests first (TDD RED) and runs browser/UI verification when built-in browser tools are enabled; can only write test files, never implementation',
+    systemPrompt: TESTER_SYSTEM_PROMPT,
     tools: 'all',
     writeScope: ['**/*.test.ts', '**/*.test.tsx', '**/*.spec.ts', '**/*.spec.tsx', 'test/**'],
     modelMode: 'agent_pick',

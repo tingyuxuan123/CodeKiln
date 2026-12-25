@@ -1,3 +1,33 @@
+/** 桌面内置浏览器工具名闭集；Main 精确证明与 worker 装配共用。 */
+export const BROWSER_TOOL_NAMES = [
+  'browser_navigate',
+  'browser_snapshot',
+  'browser_click',
+  'browser_type',
+  'browser_act',
+  'browser_tabs',
+  'browser_lock',
+  'browser_fill',
+  'browser_press_key',
+  'browser_scroll',
+  'browser_select_option',
+  'browser_mouse_click_xy',
+  'browser_drag',
+  'browser_highlight',
+  'browser_get_bounding_box',
+  'browser_screenshot',
+  'browser_cdp',
+  'browser_navigation',
+  'browser_read',
+  'browser_interact',
+  'browser_wait',
+  'browser_device',
+  'browser_history',
+  'browser_downloads',
+] as const;
+
+export type BrowserToolName = (typeof BROWSER_TOOL_NAMES)[number];
+
 /** 仅作用单个 tab 的设备预览；enabled=false 表示恢复桌面。 */
 export interface BrowserDevice {
   enabled: boolean;

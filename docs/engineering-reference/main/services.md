@@ -144,6 +144,10 @@ worker 侧的 `SessionSupervisor` 在 `src/agent/`（与 main/renderer/shared �
 - `builtin:designer` 在本地且父会话启用 `design` 时登记 `vetd_*`：child-ready 证明列出全部
   已登记定义，可见集合另由 cwd 的 `DesignPresence` 决定。规划和审批在 worker，Main 用根会话的
   权威 cwd 与画布路由，结果回原 child generation；历史 hook 仅由父会话触发。
+- `builtin:tester` 在父会话启用 `browser`（非 Chrome 伴侣）时登记 `BROWSER_TOOL_NAMES`：
+  child-ready 证明精确覆盖全套 `browser_*` 工具，不外溢到其他类型或自定义同名覆盖；
+  Main 与 worker 双侧在父会话热关 `browser` 时立即拦截，标签按子会话 ID 隔离并在
+  `child-ended` / `parent-ended` 时强制清理。
 
 ## 项目知识扩展与已停用的内置记忆
 

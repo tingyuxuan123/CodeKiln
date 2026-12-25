@@ -1,5 +1,11 @@
-import { type AgentTypeEntry, BUILTIN_AGENT_TYPES, DESIGNER_AGENT_NAME } from './types/assets';
+import {
+  type AgentTypeEntry,
+  BUILTIN_AGENT_TYPES,
+  DESIGNER_AGENT_NAME,
+  TESTER_AGENT_NAME,
+} from './types/assets';
 
+export const TESTER_AGENT_TYPE_KEY = `builtin:${TESTER_AGENT_NAME}` as const;
 export const DESIGNER_AGENT_TYPE_KEY = `builtin:${DESIGNER_AGENT_NAME}` as const;
 export const ENSO_AGENT_TYPE_KEY = 'agent:enso' as const;
 /** Display brand only; persisted type/profile/tool identifiers remain unchanged. */

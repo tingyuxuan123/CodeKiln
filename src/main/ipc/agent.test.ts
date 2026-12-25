@@ -80,6 +80,7 @@ const mocks = vi.hoisted(() => ({
   designHook: vi.fn(),
   designSettingsListener: undefined as undefined | (() => void),
   browserInvoke: vi.fn(),
+  browserCloseForSession: vi.fn(async () => {}),
   browserSessionEnabled: vi.fn(() => true),
   sessionApprovalMode: vi.fn<() => 'full' | 'supervised' | undefined>(() => undefined),
   setSessionApprovalMode: vi.fn(() => ({ ok: true })),
@@ -251,7 +252,7 @@ vi.mock('../services/browserHost', () => ({
   browserHost: {
     invoke: mocks.browserInvoke,
     tabUrl: mocks.browserTabUrl,
-    closeForSession: vi.fn(async () => {}),
+    closeForSession: mocks.browserCloseForSession,
   },
 }));
 vi.mock('../services/computerHost', () => ({
@@ -2521,6 +2522,99 @@ describe('agent IPC 标题总结：回退链全部可解析候选一次性下发
         params: { method: 'Runtime.evaluate', params: { expression: '1' } },
       });
       expect(mocks.browserInvoke).not.toHaveBeenCalled();
+    });
+    it('builtin:tester 持有效 proof 且父会话开启 browser 时可使用内置浏览器；父热关或非 tester 拒绝，退出强关 tab', async () => {
+      const tester = {
+        sessionId: `${parent.sessionId}::cw-tester`,
+        generation: '22222222-2222-4222-8222-222222222222',
+        parent,
+        instanceId: '33333333-3333-4333-8333-333333333333',
+        instanceName: 'Tester',
+        typeKey: 'builtin:tester',
+      };
+      const worker = {
+        ...tester,
+        sessionId: `${parent.sessionId}::cw-worker`,
+        instanceName: 'Worker',
+        typeKey: 'builtin:worker',
+      };
+      mocks.currentIdentity.mockImplementation((id) =>
+        id === parent.sessionId
+          ? parent
+          : id === tester.sessionId
+            ? tester
+            : id === worker.sessionId
+              ? worker
+              : undefined
+      );
+      mocks.childProof.mockReturnValue({ toolIds: ['read', 'browser_navigate', 'browser_act'] });
+      mocks.browserInvoke.mockResolvedValueOnce({ url: 'http://localhost:3000' });
+      invoke('tester-nav', {
+        identity: tester,
+        op: 'navigate',
+        params: { url: 'http://localhost:3000' },
+      });
+      await Promise.resolve();
+      expect(mocks.browserInvoke).toHaveBeenCalledWith(
+        tester.sessionId,
+        'navigate',
+        { url: 'http://localhost:3000' },
+        expect.any(Object)
+      );
+      expect(mocks.sendBrowserResult).toHaveBeenLastCalledWith(
+        tester,
+        'tester-nav',
+        expect.objectContaining({
+          ok: true,
+          result: expect.objectContaining({ url: 'http://localhost:3000' }),
+        })
+      );
+
+      // 非 tester 即使伪造含 browser_ 的 proof 也拒绝
+      invoke('worker-forged', { identity: worker, op: 'snapshot', params: {} });
+      expect(mocks.browserInvoke).toHaveBeenCalledTimes(1);
+      expect(mocks.sendBrowserResult).toHaveBeenLastCalledWith(
+        worker,
+        'worker-forged',
+        expect.objectContaining({ ok: false })
+      );
+
+      // 父会话热关闭 browser 后立即拦截 tester
+      mocks.browserSessionEnabled.mockReturnValue(false);
+      invoke('tester-hot-disabled', { identity: tester, op: 'snapshot', params: {} });
+      expect(mocks.browserInvoke).toHaveBeenCalledTimes(1);
+      expect(mocks.sendBrowserResult).toHaveBeenLastCalledWith(
+        tester,
+        'tester-hot-disabled',
+        expect.objectContaining({ ok: false })
+      );
+      mocks.browserSessionEnabled.mockReturnValue(true);
+
+      // legacy tester coworker 须在 live parent 索引中登记为 tester
+      const legacy = {
+        sessionId: `${parent.sessionId}::cw-legacy-tester`,
+        generation: '44444444-4444-4444-8444-444444444444',
+      };
+      mocks.currentIdentity.mockImplementation((id) =>
+        id === parent.sessionId ? parent : id === legacy.sessionId ? legacy : undefined
+      );
+      mocks.coworkerOf.mockReturnValue({ id: legacy.sessionId, agentType: 'worker' });
+      invoke('legacy-worker', { identity: legacy, op: 'snapshot', params: {} });
+      expect(mocks.browserInvoke).toHaveBeenCalledTimes(1);
+      mocks.coworkerOf.mockImplementation((owner, id) =>
+        owner === parent && id === legacy.sessionId ? { id, agentType: 'tester' } : undefined
+      );
+      mocks.browserInvoke.mockResolvedValueOnce({ text: 'ok' });
+      invoke('legacy-tester', { identity: legacy, op: 'snapshot', params: {} });
+      await Promise.resolve();
+      expect(mocks.browserInvoke).toHaveBeenCalledTimes(2);
+      mocks.coworkerOf.mockReset();
+
+      // child-ended 强关子会话持有的 tab
+      mocks.browserCloseForSession.mockClear();
+      emit({ type: 'child-ended', identity: tester });
+      expect(mocks.browserCloseForSession).toHaveBeenCalledWith(tester.sessionId, { force: true });
+      mocks.childProof.mockReset();
     });
     it('模型不能使用 downloads reveal，即便跳过 worker schema', () => {
       invoke('reveal', { op: 'downloads', params: { action: 'reveal', id: 'file' } });

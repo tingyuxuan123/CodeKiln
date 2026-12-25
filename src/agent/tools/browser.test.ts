@@ -1,4 +1,5 @@
 import type { JsonSchema } from '@shared/capabilities/types';
+import { BROWSER_TOOL_NAMES } from '@shared/types/browser';
 import sharp from 'sharp';
 import { describe, expect, it, vi } from 'vitest';
 import { matchesJsonSchema } from '../../tooling/jsonSchemaMatch';
@@ -635,5 +636,10 @@ describe('browser 工具参数在 schema 校验前归一化', () => {
     expect(deviceProps.width).toMatchObject({ minimum: 50, maximum: 8192 });
     expect(deviceProps.profileId.enum).toContain('iphone-12-pro');
     expect(deviceProps.profileId.enum).toContain('responsive');
+  });
+
+  it('BROWSER_TOOL_NAMES 与 createBrowserTools 产出的桌面工具名逐一对齐', () => {
+    const { tools } = setup();
+    expect(tools.map((tool) => tool.name)).toEqual([...BROWSER_TOOL_NAMES]);
   });
 });
