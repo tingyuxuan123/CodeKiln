@@ -24,16 +24,26 @@ it('递归 watch 去抖推送 watchId，非 owner 不能 unwatch，owner 释放�
     const result = await watch.start(1, { root, rel: 'a.vetd' });
     if (!result.ok) throw new Error('No watch');
     watch.stop(2, result.watchId);
-    await writeFile(path.join(dir, 'a.vetd/frames/a.tsx'), 'a');
-    await writeFile(path.join(dir, 'a.vetd/frames/a.tsx'), 'b');
+    const file = path.join(dir, 'a.vetd/frames/a.tsx');
+    // macOS 上递归 fs.watch 订阅是异步生效的，先探测到就绪再验证去抖。
+    const readyDeadline = Date.now() + 10_000;
+    while (send.mock.calls.length === 0 && Date.now() < readyDeadline) {
+      await writeFile(file, 'probe');
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    }
+    expect(send).toHaveBeenCalledWith(1, 'design:watch-event', { watchId: result.watchId });
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    send.mockClear();
+    await writeFile(file, 'a');
+    await writeFile(file, 'b');
     await vi.waitFor(
       () => expect(send).toHaveBeenCalledWith(1, 'design:watch-event', { watchId: result.watchId }),
-      { timeout: 2000 }
+      { timeout: 10_000 }
     );
     expect(send).toHaveBeenCalledOnce();
     watch.releaseOwner(1);
     send.mockClear();
-    await writeFile(path.join(dir, 'a.vetd/frames/a.tsx'), 'c');
+    await writeFile(file, 'c');
     await new Promise((resolve) => setTimeout(resolve, 250));
     expect(send).not.toHaveBeenCalled();
   } finally {
