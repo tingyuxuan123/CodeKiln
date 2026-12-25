@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { assignMcpToolNames, mcpNamespaceName, partitionMcpNamespaces } from './mcpNames';
 
 describe('mcpNamespaceName', () => {
-  it('非 [A-Za-z0-9_] 字符统一成 _，作为 codemode 标识符可直接调用', () => {
+  it('非 [A-Za-z0-9_] 字符统一成 _，作为可直调 MCP 工具名', () => {
     expect(mcpNamespaceName('my-docs')).toBe('mcp__my_docs');
     expect(mcpNamespaceName('my docs.v2')).toBe('mcp__my_docs_v2');
     expect(mcpNamespaceName('-x-')).toBe('mcp__x');

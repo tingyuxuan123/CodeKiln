@@ -1427,7 +1427,7 @@ describe('SessionSupervisor deterministic child lifecycle', () => {
       ])
     );
     expect(current.getActiveToolNames()).not.toContain('browser_navigate');
-    current.setActiveToolsByName([...current.getActiveToolNames(), 'mcp__kept', 'codemode']);
+    current.setActiveToolsByName([...current.getActiveToolNames(), 'mcp__kept', 'tool_search']);
     supervisor.handleCommand({ type: 'set-builtin-tools', identity: parent, disabledTools: [] });
     expect(current.getActiveToolNames()).toEqual(
       expect.arrayContaining([
@@ -1437,7 +1437,7 @@ describe('SessionSupervisor deterministic child lifecycle', () => {
         'subagent',
         'code_search',
         'mcp__kept',
-        'codemode',
+        'tool_search',
       ])
     );
     supervisor.handleCommand({ type: 'set-plan-mode', identity: parent, active: true });
@@ -1456,7 +1456,7 @@ describe('SessionSupervisor deterministic child lifecycle', () => {
     await settleUntil(() => current.prompt.mock.calls.length > 1);
     expect(current.prompt.mock.calls.at(-1)?.[0]).toContain(PLAN_MODE_OFF_NOTE);
     const browser = definitions.find((tool) => tool.name === 'browser_navigate')!;
-    // A cached reference (e.g. codemode) must not bypass disabling.
+    // A cached reference must not bypass disabling.
     await expect(
       browser.execute('nested', { url: 'https://example.test' }, undefined, undefined, {} as never)
     ).rejects.toThrow(/disabled/i);
@@ -1599,7 +1599,7 @@ describe('SessionSupervisor deterministic child lifecycle', () => {
       identity: parent,
       cwd: '/workspace',
       model,
-      disabledTools: ['subagent', 'workspace_write', 'isolated_sandbox'],
+      disabledTools: ['subagent', 'workspace_write'],
     });
     await waitFor(events, 'parent-ready');
     supervisor.handleCommand({ type: 'set-builtin-tools', identity: parent, disabledTools: [] });
@@ -1633,7 +1633,7 @@ describe('SessionSupervisor deterministic child lifecycle', () => {
     );
     expect(events.find((event) => event.type === 'child-ready')).toMatchObject({
       proof: {
-        toolIds: childProfileToolIds('all', { workspaceWrite: false, isolatedSandbox: false }),
+        toolIds: childProfileToolIds('all', { workspaceWrite: false }),
       },
     });
     supervisor.handleCommand({
@@ -1842,7 +1842,7 @@ describe('SessionSupervisor deterministic child lifecycle', () => {
     }
   );
 
-  it('按需 MCP 不在 spawn 与预热时连接，首次 codemode 调用才注册为 deferred 并按真实工具名审批', async () => {
+  it('按需 MCP 不在 spawn 与预热时连接，首次 tool_search 调用才注册为 deferred 并按真实工具名审批', async () => {
     const events: AgentWorkerEvent[] = [];
     const direct = { id: 'd', name: 'direct', transport: 'stdio' as const, command: 'd' };
     const deferred = {
@@ -1888,7 +1888,7 @@ describe('SessionSupervisor deterministic child lifecycle', () => {
 
     const factories = (mocks.loaderOptions.at(-1) as { extensionFactories: unknown[] })
       .extensionFactories as Array<{ name?: string; factory?: (pi: unknown) => void }>;
-    expect(factories[0]?.name).toBe('enso-codemode');
+    expect(factories[0]?.name).toBe('enso-mcp-tools');
     const handlers = new Map<string, Array<(event: unknown) => unknown>>();
     const registered: ToolDefinition[] = [];
     factories[0]?.factory?.({
@@ -1898,16 +1898,20 @@ describe('SessionSupervisor deterministic child lifecycle', () => {
       appendEntry: () => {},
       getAllTools: () => [],
       getPendingNamespaces: () => [],
-      getActiveTools: () => ['codemode', 'read'],
+      getActiveTools: () => ['tool_search', 'read'],
       getSettings: () => ({}),
     });
+    expect(registered.map((tool) => tool.name)).toEqual(['tool_search']);
+    expect(registered[0]).toMatchObject({ name: 'tool_search', defaultActive: true });
     const sections: Record<string, string> = {};
     for (const handler of handlers.get('before_agent_start') ?? []) {
       await handler({ messageType: 'user', systemPromptOptions: { sections } });
     }
     expect(sections.mcp_servers).toContain('- mcp__notes: read');
+    expect(sections.mcp_servers).toContain('tool_search');
+    expect(sections).not.toHaveProperty('codemode_forbidden_tools');
     for (const handler of handlers.get('tool_call') ?? []) {
-      await handler({ toolName: 'codemode', toolCallId: 'c1', input: { code: 'return 1;' } });
+      await handler({ toolName: 'tool_search', toolCallId: 'c1', input: { query: 'notes' } });
     }
     expect(mocks.mcpResolve).toHaveBeenCalledWith(deferred);
     const registeredRead = registered.find((tool) => tool.name === 'mcp__notes__read');
@@ -1981,7 +1985,7 @@ describe('SessionSupervisor deterministic child lifecycle', () => {
     ).extensionFactories;
     const registered: ToolDefinition[] = [];
     factories
-      .find((factory) => factory.name === 'enso-codemode')
+      .find((factory) => factory.name === 'enso-mcp-tools')
       ?.factory?.({
         on: () => {},
         registerTool: (tool: ToolDefinition) => registered.push(tool),
@@ -1989,6 +1993,7 @@ describe('SessionSupervisor deterministic child lifecycle', () => {
         getAllTools: () => registered.map((tool) => ({ name: tool.name })),
         getSettings: () => ({}),
       });
+    expect(registered).toEqual([]);
     supervisor.handleCommand({ type: 'warm-mcp', servers: [notion, other] });
     await settleUntil(() => registered.some((tool) => tool.name === search.name));
     expect(registered.filter((tool) => tool.name === search.name)).toEqual([
@@ -2054,7 +2059,7 @@ describe('SessionSupervisor deterministic child lifecycle', () => {
         factory?: (pi: unknown) => void;
       }>;
       factories
-        .find((factory) => factory.name === 'enso-codemode')
+        .find((factory) => factory.name === 'enso-mcp-tools')
         ?.factory?.({
           on: () => {},
           registerTool: (tool: ToolDefinition) => registered.push(tool),
@@ -2062,6 +2067,7 @@ describe('SessionSupervisor deterministic child lifecycle', () => {
           getAllTools: () => registered.map((tool) => ({ name: tool.name })),
           getSettings: () => ({}),
         });
+      expect(registered).toEqual([]);
       const piSession = mocks.sessions.at(-1) as ReturnType<typeof session>;
       // pi 在 agent_settled 回调前已经空闲；supervisor 的 running 投影尚未收口。
       Object.defineProperty(piSession, 'isIdle', { get: () => !piSession.isStreaming });
@@ -2549,31 +2555,27 @@ describe('SessionSupervisor deterministic child lifecycle', () => {
   it.each(
     [
       {
-        label: 'apply_patch + 探后折叠 + 关沙箱',
+        label: 'apply_patch + 探后折叠',
         editMode: 'apply_patch' as const,
         exploreFold: true,
-        isolatedSandbox: false,
         tools: 'all' as const,
       },
       {
-        label: 'replace + 默认沙箱',
+        label: 'replace + 默认编辑档',
         editMode: 'replace' as const,
         exploreFold: false,
-        isolatedSandbox: true,
         tools: 'all' as const,
       },
       {
         label: 'readonly',
         editMode: 'apply_patch' as const,
         exploreFold: false,
-        isolatedSandbox: false,
         tools: 'readonly' as const,
       },
       {
         label: '父会话 readonly + all child',
         editMode: 'replace' as const,
         exploreFold: false,
-        isolatedSandbox: false,
         workspaceWrite: false,
         tools: 'all' as const,
       },
@@ -2593,7 +2595,6 @@ describe('SessionSupervisor deterministic child lifecycle', () => {
       editMode: spec.editMode,
       ...(spec.exploreFold ? { exploreFoldEnabled: true } : {}),
       disabledTools: [
-        ...(spec.isolatedSandbox ? [] : ['isolated_sandbox']),
         ...('workspaceWrite' in spec && spec.workspaceWrite === false ? ['workspace_write'] : []),
       ],
     });
@@ -2655,19 +2656,15 @@ describe('SessionSupervisor deterministic child lifecycle', () => {
     const options = mocks.createAgentSession.mock.calls.at(-1)?.[0] as {
       customTools: ToolDefinition[];
     };
-    expect(
-      [
-        ...options.customTools.map((tool) => tool.name),
-        ...(spec.isolatedSandbox ? ['codemode'] : []),
-      ].sort()
-    ).toEqual([...ready.proof.toolIds, ...mcpTools.map((tool) => tool.name)].sort());
+    expect([...options.customTools.map((tool) => tool.name)].sort()).toEqual(
+      [...ready.proof.toolIds, ...mcpTools.map((tool) => tool.name)].sort()
+    );
     expect([...ready.proof.toolIds].sort()).toEqual(
       [
         ...childProfileToolIds(spec.tools, {
           editMode: spec.editMode,
           shell: childProfileShell({ platform: process.platform }),
           exploreFold: spec.exploreFold,
-          isolatedSandbox: spec.isolatedSandbox,
           workspaceWrite: !('workspaceWrite' in spec && spec.workspaceWrite === false),
         }),
       ].sort()

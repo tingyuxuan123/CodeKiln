@@ -48,6 +48,12 @@ describe('product capability coverage', () => {
     ).toEqual([]);
   });
 
+  it('已移除脚本工具编排能力与内置工具覆盖', () => {
+    expect(Object.keys(PRODUCT_SURFACE_INVENTORY)).not.toContain('coding-tools.isolated-sandbox');
+    expect(Object.keys(CAPABILITY_CATALOG)).not.toContain('coding-tools.isolated-sandbox');
+    expect(Object.keys(BUILTIN_TOOL_COVERAGE)).not.toContain('isolated_sandbox');
+  });
+
   it('spec id/domain/schema 与库存一致', () => {
     for (const [id, spec] of Object.entries(CAPABILITY_CATALOG)) {
       expect(spec.id).toBe(id);

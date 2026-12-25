@@ -50,7 +50,7 @@ export const PLUGIN_AGENT_RUN_ID = /^[A-Za-z0-9_-]{1,64}$/;
 
 /** 插件代理的进度与终态：worker → Main → 插件进程原样转发 */
 export type PluginAgentRunEvent =
-  /** parentId：codemode 等工具内部发起的嵌套调用 */
+  /** parentId：工具内部发起的嵌套调用 */
   | { type: 'tool-start'; id: string; name: string; args: string; parentId?: string }
   /** output：结果文本，截到 4K 字符 */
   | { type: 'tool-end'; id: string; isError: boolean; output?: string }

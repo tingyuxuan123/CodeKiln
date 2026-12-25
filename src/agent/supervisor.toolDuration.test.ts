@@ -318,7 +318,7 @@ describe('SessionSupervisor tool duration', () => {
     await supervisor.shutdown();
   });
 
-  it('codemode 文件调用发路径级活动，但不进入聊天正文或普通工具输出', async () => {
+  it('嵌套工具文件调用发路径级活动，但不进入聊天正文或普通工具输出', async () => {
     const events: AgentWorkerEvent[] = [];
     const supervisor = new SessionSupervisor({
       emit: (event) => events.push(event),

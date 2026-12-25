@@ -11,8 +11,6 @@ export interface ChildProfileToolOptions {
   /** 缺省 bash。调用方应按平台 / 远程 / Windows shell 偏好传入 */
   shell?: ChildProfileShell;
   exploreFold?: boolean;
-  /** 缺省开启，与「disabledBuiltinTools 不含 isolated_sandbox」一致 */
-  isolatedSandbox?: boolean;
   workspaceWrite?: boolean;
 }
 
@@ -34,7 +32,6 @@ export function childProfileToolIds(
   }
   ids.push('message_main_agent', 'message_coworker');
   if (options.exploreFold) ids.push('explore_mark', 'explore_fold');
-  if (options.isolatedSandbox !== false) ids.push('codemode');
   return ids;
 }
 

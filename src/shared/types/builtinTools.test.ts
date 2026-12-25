@@ -17,8 +17,15 @@ describe('builtinTools defaults', () => {
     expect(effectiveDisabledBuiltinTools(undefined)).toContain('code_search');
   });
 
-  it('已下线的 legacy 工具 id（memory / workflow）会在规范化时过滤掉', () => {
-    expect(effectiveDisabledBuiltinTools(['browser', 'memory', 'workflow'])).toEqual(['browser']);
+  it('不再注册脚本工具编排内置工具', () => {
+    expect(BUILTIN_TOOLS.map((tool) => tool.id)).not.toContain('isolated_sandbox');
+    expect(BUILTIN_TOOLS.map((tool) => tool.name)).not.toContain('Script orchestration');
+  });
+
+  it('已下线的 legacy 工具 id（memory / workflow / isolated_sandbox）会在规范化时过滤掉', () => {
+    expect(
+      effectiveDisabledBuiltinTools(['browser', 'memory', 'workflow', 'isolated_sandbox'])
+    ).toEqual(['browser']);
   });
 });
 
@@ -53,10 +60,16 @@ describe('effectiveDisabledBuiltinTools', () => {
   });
 
   it('只保留字符串 id，列表原样透传', () => {
-    expect(effectiveDisabledBuiltinTools(['browser', 1, 'isolated_sandbox'])).toEqual([
-      'browser',
-      'isolated_sandbox',
-    ]);
+    expect(effectiveDisabledBuiltinTools(['browser', 1, 'web'])).toEqual(['browser', 'web']);
+  });
+
+  it('旧全局与项目禁用列表里的 isolated_sandbox 读入归一移除', () => {
+    expect(effectiveDisabledBuiltinTools(['browser', 'isolated_sandbox'])).toEqual(['browser']);
+    expect(
+      resolveDisabledBuiltinTools(['browser', 'isolated_sandbox'], {
+        disabledBuiltinTools: ['web', 'isolated_sandbox'],
+      })
+    ).toEqual(['web']);
   });
 });
 

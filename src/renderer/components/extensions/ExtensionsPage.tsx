@@ -1206,7 +1206,7 @@ export function ExtensionsPage({
                   </div>
                   <p className="text-muted-foreground text-xs">
                     {t(
-                      'On demand: tool descriptions are not preloaded into context; the model connects through the mcp tool when needed. Suits servers with many or rarely used tools. Takes effect in new conversations.'
+                      'On demand: tool descriptions are not preloaded into context; the model uses tool_search to connect when needed. Suits servers with many or rarely used tools. Takes effect in new conversations.'
                     )}
                   </p>
                   <p className="text-muted-foreground text-xs">

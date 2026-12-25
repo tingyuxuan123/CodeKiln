@@ -9,7 +9,7 @@ import { decorateSessionTools } from './toolDecorators';
 import { ToolOutputBudget } from './toolOutputBudget';
 
 describe('decorateSessionTools', () => {
-  it('codemode 嵌套调用（<parent>/<n>）拿原始结果，不吞 system reminder', async () => {
+  it('嵌套工具调用（<parent>/<n>）拿原始结果，不吞 system reminder', async () => {
     const reminders = new SystemReminderRegistry();
     let pending = ['remember this'];
     reminders.register('test', () => pending.splice(0));
@@ -36,7 +36,7 @@ describe('decorateSessionTools', () => {
     pending = [];
   });
 
-  it('codemode 禁用的工具标为 model-only：模型可直接调用，但不进脚本可调用集', () => {
+  it('编排/交互/收费工具标为 model-only，普通工具保持可嵌套', () => {
     const make = (name: string) =>
       ({
         name,
@@ -45,12 +45,16 @@ describe('decorateSessionTools', () => {
         parameters: { type: 'object', properties: {} },
         execute: async () => ({ content: [], details: undefined }),
       }) as unknown as ToolDefinition;
-    const [todo, read] = decorateSessionTools([make('todo'), make('read_file')], {
-      reminders: new SystemReminderRegistry(),
-      runaway: new RunawayGuard(),
-      budget: new ToolOutputBudget({ rootDir: mkdtempSync(path.join(tmpdir(), 'enso-deco-')) }),
-    });
+    const [todo, generate, read] = decorateSessionTools(
+      [make('todo'), make('generate_image'), make('read_file')],
+      {
+        reminders: new SystemReminderRegistry(),
+        runaway: new RunawayGuard(),
+        budget: new ToolOutputBudget({ rootDir: mkdtempSync(path.join(tmpdir(), 'enso-deco-')) }),
+      }
+    );
     expect(todo.exposure).toBe('model-only');
+    expect(generate.exposure).toBe('model-only');
     expect(read.exposure).toBeUndefined();
   });
 });

@@ -133,7 +133,7 @@ export function createImageGenerationTools(
     prepareArguments: normalizeImageGenerationArgs as ToolDefinition['prepareArguments'],
     executionMode: 'sequential',
     promptGuidelines: [
-      'Call image tools directly, never from a codemode script. Do not retry paid requests unless the user asks.',
+      'Call image tools directly, not via a subagent. Do not retry paid requests unless the user asks.',
     ],
     annotations: {
       readOnlyHint: false,

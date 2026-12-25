@@ -353,9 +353,11 @@ function normalizePersistedSettings(state: Record<string, unknown>): Record<stri
     delete migrated[key];
   const stripTool = (entry: Record<string, unknown>): Record<string, unknown> => {
     const disabled = entry.disabledBuiltinTools;
-    return Array.isArray(disabled) && disabled.includes('memory')
-      ? { ...entry, disabledBuiltinTools: disabled.filter((id) => id !== 'memory') }
-      : entry;
+    if (!Array.isArray(disabled)) return entry;
+    const filtered = disabled.filter((id) => id !== 'memory' && id !== 'isolated_sandbox');
+    return filtered.length === disabled.length
+      ? entry
+      : { ...entry, disabledBuiltinTools: filtered };
   };
   if (Array.isArray(migrated.projects)) {
     migrated.projects = migrated.projects.map((project) =>

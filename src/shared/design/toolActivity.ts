@@ -33,7 +33,7 @@ export function isDesignActivityCalls(value: unknown): value is DesignActivityCa
   );
 }
 
-/** Shared by streamed top-level arguments and actual codemode execution events. */
+/** Shared by streamed top-level arguments and actual tool execution events. */
 export function designActivityCalls(id: string, name: string, args: unknown): DesignActivityCall[] {
   if (!record(args)) return [];
   if (name === 'apply_patch') {

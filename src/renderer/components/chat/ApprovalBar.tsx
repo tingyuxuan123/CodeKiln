@@ -1,5 +1,4 @@
 import type { ApprovalReviewFallback } from '@shared/approvalReviewRecord';
-import { isNestedToolCallId } from '@shared/toolCallId';
 import type { ApprovalDecision, ApprovalKind, ApprovalRequestInfo } from '@shared/types/agent';
 import {
   Check,
@@ -121,11 +120,7 @@ export function ApprovalBar({
           }
         >
           <Icon className="h-3.5 w-3.5 shrink-0" />
-          <span className="truncate font-mono">
-            {active.toolCallId && isNestedToolCallId(active.toolCallId)
-              ? `${t('Script orchestration')} › ${toolLabel(active.tool, t)}`
-              : toolLabel(active.tool, t)}
-          </span>
+          <span className="truncate font-mono">{toolLabel(active.tool, t)}</span>
         </span>
         {active.protected && (
           <span className="shrink-0 rounded bg-destructive/15 px-1.5 text-[calc(11rem/14)] text-destructive">

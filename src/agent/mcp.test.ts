@@ -762,7 +762,7 @@ describe('McpManager call retry', () => {
     expect(clientState.callTool).toHaveBeenCalledTimes(1);
   });
 
-  it('maps MCP results for codemode: namespace, annotations, structuredContent, isError', async () => {
+  it('maps MCP results: namespace, annotations, structuredContent, isError', async () => {
     clientState.listTools = vi.fn(async () => ({
       tools: [
         {

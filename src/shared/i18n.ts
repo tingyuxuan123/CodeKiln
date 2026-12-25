@@ -738,8 +738,8 @@ export const zhTranslations: Record<string, string> = {
   // 输入框下方的位置托盘（远端主机 / 项目）
   'Open sessions apply tool changes when the current turn finishes. Running tools and agents are not stopped.':
     '已打开会话会在当前回合结束后应用工具开关，不会停止正在运行的工具或代理。',
-  'Script orchestration, workspace write access and goal tools keep their spawn-time configuration.':
-    '脚本工具编排、工作区写入权限和目标工具仍沿用会话启动时的配置。',
+  'Workspace write access and goal tools keep their spawn-time configuration.':
+    '工作区写入权限和目标工具仍沿用会话启动时的配置。',
   'Computer is ready. Open sessions can use it after the current turn finishes.':
     '桌面工具已就绪，已打开会话可在当前回合结束后使用。',
   'The agent can screenshot windows and control the mouse and keyboard. Grant Screen Recording and Accessibility to CodeKiln, then restart.':
@@ -1728,8 +1728,8 @@ export const zhTranslations: Record<string, string> = {
   'Always loaded': '常驻',
   'On demand': '按需',
   'Load mode': '加载方式',
-  'On demand: tool descriptions are not preloaded into context; the model connects through the mcp tool when needed. Suits servers with many or rarely used tools. Takes effect in new conversations.':
-    '按需：不预先把工具说明放进上下文，模型用到时经 mcp 工具连接；适合工具多、不常用的 server。新会话生效。',
+  'On demand: tool descriptions are not preloaded into context; the model uses tool_search to connect when needed. Suits servers with many or rarely used tools. Takes effect in new conversations.':
+    '按需：不预先把工具说明放进上下文，模型用到时通过 tool_search 按需连接；适合工具多、不常用的 server。新会话生效。',
   '{{count}} tools': '{{count}} 个工具',
   Fetching: '拉取中...',
   Testing: '测试中...',
@@ -2024,8 +2024,6 @@ export const zhTranslations: Record<string, string> = {
   'Use the unrestricted coworker tool.': '使用不受限的 Coworker 工具。',
   'Run a background shell task.': '运行后台 shell 任务。',
   "Browse pages in CodeKiln's built-in browser.": '在 CodeKiln 内嵌浏览器里浏览页面。',
-  'Run JavaScript that calls coding-session tools, including edits.':
-    '运行会调用编码会话工具（含编辑）的 JavaScript。',
   Save: '保存',
   // Skills & MCP
   Skills: '技能',
@@ -2668,8 +2666,6 @@ export const zhTranslations: Record<string, string> = {
   'Delete permanently': '永久删除',
   'Plan mode: research read-only, submit a plan for approval, then carry it out after approval':
     'Plan 模式：只读调研并提交计划，审批通过后再执行',
-  'Use JavaScript to batch session tool calls and filter results before adding them to the conversation. Changes made through tools take real effect.':
-    '用 JavaScript 批量调用会话工具，筛选结果后再带回对话，减少上下文占用。通过工具执行的修改会真实生效。',
   Workflow: '工作流',
   'Run a JavaScript workflow that fans work out across subagents.':
     '运行一段扇出子代理的 JavaScript 工作流。',
@@ -2807,8 +2803,6 @@ export const zhTranslations: Record<string, string> = {
   'Input/AX: granted': '键鼠/AX:已授权',
   'Input/AX: denied': '键鼠/AX:未授权',
   'This platform cannot operate the desktop yet.': '当前系统还不能操作桌面。',
-  'QuickJS sandbox: write JavaScript that calls session tools (including edits) in one cell':
-    'QuickJS 沙箱:用 JavaScript 在一个 cell 里调用会话工具(含编辑)',
   '(log unavailable)': '(日志不可用)',
   'Loading…': '加载中…',
   '(no log available)': '(暂无日志)',

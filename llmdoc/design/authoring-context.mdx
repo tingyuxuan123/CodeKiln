@@ -39,7 +39,7 @@ relations:
 画布渲染与离屏捕获负责把稿子画出来，不决定生成审美。画面能渲染但风格不对，先查模型在写首帧前实际收到了什么。
 
 - **Worker 拥有默认设计提示。** `src/agent/designGate.ts` 只在本地会话启用设计、且发现已有设计或挂载画布时注入短规则。`src/agent/designRouting.ts` 区分生产代码与 `.vetd` 草稿：显式选技能或要求画布稿时，原代码只作参考。显式 `/skill:vetta-ui-design` 经 SDK 展开正文，其中要求画布失败也不回退改源码。内置 `designer` 的角色提示不绑定模型。
-- **生成图片不是设计稿。** `src/agent/imageGenerationRouting.ts` 只为本次真正暴露的图片工具写规则：用户要画海报、插画、壁纸时直接 `generate_image`（如 4K 海报按 3840x2160 直出），不因出现「海报」就加载 UI 设计技能，也不拿 `.vetd`、SVG 或 canvas 代码顶替；可编辑版式、幻灯片、UI 稿才走 `vetd_*`。补素材的判据在 `resources/design/skills/vetta-ui-design/references/asset-fill.md`：原创图直接调工具、放进包内 `assets/` 保持可替换，整帧不许生成成一张图，纯评审请求不取图。图片工具直接调用，不经 codemode 或子代理，也不自动重试。
+- **生成图片不是设计稿。** `src/agent/imageGenerationRouting.ts` 只为本次真正暴露的图片工具写规则：用户要画海报、插画、壁纸时直接 `generate_image`（如 4K 海报按 3840x2160 直出），不因出现「海报」就加载 UI 设计技能，也不拿 `.vetd`、SVG 或 canvas 代码顶替；可编辑版式、幻灯片、UI 稿才走 `vetd_*`。补素材的判据在 `resources/design/skills/vetta-ui-design/references/asset-fill.md`：原创图直接调工具、放进包内 `assets/` 保持可替换，整帧不许生成成一张图，纯评审请求不取图。图片工具直接调用，不经子代理，也不自动重试。
 - **开稿替换欢迎空态，不接管草稿。** 启用设计的本地空白父会话显式选 `/skill:vetta-ui-design` 后，`ChatView` 通过可选 portal 将宿主开稿区挂到空闲且无错误的时间线空态。移除技能或 `@agent` 定向发送时不挂开稿内容，空插槽不改变普通欢迎页布局。`Composer` 继续持有命令与风格 ID；浏览和悬停、焦点预览都不算选中，显式选中只改草稿，不写工作区。通用 `new-session-context` 没有宿主消费端，`designPromptProviders` 注册也不参与 Worker 提示组装。
 
   样稿预览用目录内联 demo（已有缓存即可展示），不依赖远端封面；没有 demo 才回落到封面或配色。开稿页每页 6 张卡，卡片进视口才挂 iframe，只有 active 那份滚动播放；未挂载时露色板兜底，不露空白。沙箱禁止脚本和联网并沿用 CSP。开稿布局样式由宿主编译，复用的图库组件仍保留 `DesignRoot` 样式作用域。

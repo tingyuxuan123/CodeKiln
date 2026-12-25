@@ -8,7 +8,6 @@ import {
   webSearchCandidateProviders,
 } from '@shared/webSearchChain';
 import {
-  Box,
   ChevronDown,
   ChevronRight,
   ClipboardList,
@@ -53,14 +52,7 @@ import {
 } from './OccupancyMark';
 import { SettingsPageHeader, SettingsSection } from './SettingsLayout';
 
-const CORE_TOOL_IDS = new Set([
-  'subagent',
-  'todo',
-  'plan',
-  'ask_user',
-  'background_tasks',
-  'isolated_sandbox',
-]);
+const CORE_TOOL_IDS = new Set(['subagent', 'todo', 'plan', 'ask_user', 'background_tasks']);
 const CAPABILITY_TOOL_IDS = new Set(['web', 'code_search', 'browser', 'image_generation']);
 const DEVICE_TOOL_IDS = new Set(['computer', 'mobile_devices']);
 /** 重型子表单工具默认折叠，点击「配置」再展开，避免页面冗长；深链命中时自动展开。 */
@@ -80,7 +72,6 @@ const TOOL_ICON: Record<string, LucideIcon> = {
   web: Search,
   code_search: Search,
   background_tasks: SquareTerminal,
-  isolated_sandbox: Box,
   mobile_devices: Smartphone,
 };
 
@@ -341,7 +332,6 @@ export function BuiltinToolsSettings({
         icon={TOOL_ICON[tool.id] ?? Wrench}
         title={t(tool.name)}
         description={t(tool.description)}
-        newSession={tool.id === 'isolated_sandbox'}
         control={
           <div className="flex shrink-0 items-center gap-2">
             {isCollapsible && (
@@ -471,9 +461,7 @@ export function BuiltinToolsSettings({
               )}
             </p>
             <p className="text-[calc(12rem/14)]">
-              {t(
-                'Script orchestration, workspace write access and goal tools keep their spawn-time configuration.'
-              )}
+              {t('Workspace write access and goal tools keep their spawn-time configuration.')}
             </p>
           </div>
         }

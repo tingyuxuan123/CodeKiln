@@ -282,7 +282,7 @@ export interface SessionProjection {
   retry?: { attempt: number; maxAttempts: number; delayMs: number; error: string; at: number };
   /** 运行中工具的输出快照（toolCallId → 全量文本）；轮次收口即清空，不持久化 */
   toolOutputs: Record<string, string>;
-  /** Codemode file feedback, scoped to this generation/turn; never persisted. */
+  /** Design tool activity, scoped to this generation/turn; never persisted. */
   designToolActivity?: Record<string, DesignActivityCall>;
   /** 工具真正开始执行的 wall clock；轮次收口即清空，不持久化 */
   toolStartedAt?: Record<string, number>;

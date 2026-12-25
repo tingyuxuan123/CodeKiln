@@ -160,7 +160,6 @@ import {
   resolveChildReasoning,
 } from './childReasoning';
 import { createClaudeHooksExtension } from './claudeHooks';
-import { CodemodeHost, isDeferredMcp } from './codemode';
 import { WindsurfCompletion } from './codeSearch/completion';
 import { runCodeSearch } from './codeSearch/searchLoop';
 import { CodeSearchHost } from './codeSearchHost';
@@ -217,6 +216,7 @@ import { type ContextMessage, sanitizeContextMessages } from './imageContext';
 import { legacyMemoryReviewContext } from './legacyMemoryReviewHistory';
 import { McpManager } from './mcp';
 import { partitionMcpNamespaces } from './mcpNames';
+import { isDeferredMcp, McpToolHost } from './mcpToolHost';
 import { createMessageCoworkerTool, PeerInbox } from './messageCoworker';
 import { createMessageMainTool } from './messageMain';
 import { type MicrocompactOptions, microcompactExtension } from './microcompact';
@@ -678,8 +678,8 @@ export async function createSessionResourceLoader(options: {
   pluginEvents?: PluginEventInvoker;
   exploreFold?: ReturnType<typeof createExploreFoldState>;
   microcompact?: MicrocompactOptions;
-  /** codemode / tool_search 与按需 MCP；排在最前，mcp_servers 段先于 persona 强制提示词写入 */
-  codemode?: InlineExtension;
+  /** 按需 MCP 工具宿主（tool_search 与 mcp_servers 段）；排在最前，先于 persona 强制提示词写入 */
+  mcpToolHost?: InlineExtension;
   /** 仅父会话：互斥压缩策略。 */
   compactStrategy?: CompactStrategy;
   contextEngine?: InlineExtension;
@@ -742,7 +742,7 @@ export async function createSessionResourceLoader(options: {
       : {}),
     // noExtensions 只挡磁盘上的项目/全局扩展；inline factory 不受影响，图片修剪对所有会话生效
     extensionFactories: [
-      ...(options.codemode ? [options.codemode] : []),
+      ...(options.mcpToolHost ? [options.mcpToolHost] : []),
       ...(options.pluginEvents ? [createPluginEventsExtension(options.pluginEvents)] : []),
       ...(options.designGate ? [options.designGate] : []),
       promptCatalogExtension,
@@ -2843,10 +2843,7 @@ export class SessionSupervisor {
     }
     const deferredMcp = sessionMcp.filter(isDeferredMcp);
     const directMcp = sessionMcp.filter((server) => !isDeferredMcp(server));
-    const codemodeHost = new CodemodeHost({
-      codemode: toolEnabled('isolated_sandbox'),
-      deferredServers: deferredMcp,
-    });
+    const mcpToolHost = new McpToolHost({ deferredServers: deferredMcp });
     let visibleDesignNames = designToolNames(!disabledTools.includes('design') && !remote, false);
     let refreshDesignTools = () => {};
     let managedRef: ManagedSession | undefined;
@@ -2946,7 +2943,7 @@ export class SessionSupervisor {
       pluginEvents: pluginEventInvoker,
       pluginHooks: { hooks: pluginHooks, role: { kind: 'parent' }, resumed: Boolean(resumeFile) },
       exploreFold,
-      codemode: codemodeHost.extension,
+      mcpToolHost: mcpToolHost.extension,
       persona: systemPrompt,
       ...(effectiveSystemPromptAppend ? { systemPromptAppend: effectiveSystemPromptAppend } : {}),
       progressPreamble: !dream,
@@ -3166,7 +3163,7 @@ export class SessionSupervisor {
     };
     const wrapMcpTools = (toolGate: ApprovalGate): Def[] =>
       mcpTools.map((tool) => withApproval(toolGate, 'mcp', tool));
-    /** 按需 MCP：首次 codemode / tool_search 调用时连接，工具经同一套审批与装饰后动态注册 */
+    /** 按需 MCP：首次 tool_search 调用时连接，工具经同一套审批与装饰后动态注册 */
     const deferredMcpLoader =
       (toolGate: ApprovalGate, finish: (tools: Def[]) => Def[]) =>
       async (server: McpServerSpawnConfig): Promise<Def[] | null> => {
@@ -3181,7 +3178,7 @@ export class SessionSupervisor {
         : readOnlyTools(gate)),
       ...wrapMcpTools(gate),
     ];
-    // 父工具与 designer child 的 vetd 工具共用父 Plan 门，codemode 嵌套调用同样受限。
+    // 父工具与 designer child 的 vetd 工具共用父 Plan 门，嵌套调用同样受限。
     const planRef: { current?: PlanController } = {};
     const planHost = {
       state: () => planRef.current?.state() ?? EMPTY_PLAN_STATE,
@@ -3367,8 +3364,7 @@ export class SessionSupervisor {
         const childExploreFold =
           !ephemeral && !isLockedEnso && exploreFoldEnabled ? createExploreFoldState() : undefined;
         const typed = Boolean(resolved || agentType);
-        const childCodemode = new CodemodeHost({
-          codemode: !isLockedEnso && toolEnabled('isolated_sandbox'),
+        const childMcpHost = new McpToolHost({
           deferredServers: isLockedEnso || typed ? [] : deferredMcp,
         });
         const selectedSkillPaths =
@@ -3454,7 +3450,7 @@ export class SessionSupervisor {
                   },
               pluginEvents: childEvents,
               ...(childExploreFold ? { exploreFold: childExploreFold } : {}),
-              codemode: childCodemode.extension,
+              mcpToolHost: childMcpHost.extension,
               ...(childSystemPromptAppend ? { systemPromptAppend: childSystemPromptAppend } : {}),
               childContract: true,
             });
@@ -3559,7 +3555,7 @@ export class SessionSupervisor {
             budget: childBudget,
           });
         const subTools = isLockedEnso ? rawSubTools : decorateChild(rawSubTools);
-        childCodemode.bindDeferredTools(deferredMcpLoader(childGate, decorateChild));
+        childMcpHost.bindDeferredTools(deferredMcpLoader(childGate, decorateChild));
         const safeJournal =
           isLockedEnso && typedIdentity
             ? new EnsoSafeJournal(this.options.sessionDir, typedIdentity, cwd, childResume)
@@ -3605,7 +3601,7 @@ export class SessionSupervisor {
             // Losing the delivery record only causes a later resume to resend current rules.
           }
         }
-        const childExtraTools = childCodemode.activeToolNames();
+        const childExtraTools = childMcpHost.activeToolNames();
         childCursor = isCursorModel(subModel)
           ? attachCursorBridgeToSession(session, subTools, cwd)
           : undefined;
@@ -3625,7 +3621,7 @@ export class SessionSupervisor {
             new Set(childServers.map((server) => this.mcpServerKey(server))),
             (tools) => {
               this.installAdoptedMcpTools(
-                childCodemode,
+                childMcpHost,
                 childIdentity.sessionId,
                 decorateChild(tools.map((tool) => withApproval(childGate, 'mcp', tool))),
                 childCursor
@@ -3661,7 +3657,7 @@ export class SessionSupervisor {
       },
     };
     // 子代理：同 worker 子会话，复用 runtime/model/审批门/MCP 连接；不含 subagent/coworker（防递归）。
-    // 隔离沙箱 / 探后折叠跟父会话同一开关，catalog 用子自己的工具集。
+    // 探后折叠跟父会话同一开关，catalog 用子自己的工具集。
     const agentControl = new AgentControlInvoker(
       identity,
       (event) => this.options.emit(event),
@@ -3697,7 +3693,6 @@ export class SessionSupervisor {
         preference: windowsLocalShell,
       }),
       exploreFold: exploreFoldEnabled,
-      isolatedSandbox: toolEnabled('isolated_sandbox'),
       workspaceWrite: toolEnabled(WORKSPACE_WRITE_TOOL_ID),
     };
     const unifiedSubagentTool = createUnifiedSubagentTool({
@@ -3724,7 +3719,7 @@ export class SessionSupervisor {
       return tools.map((tool) => ({
         ...tool,
         execute: async (...args: Parameters<Def['execute']>) => {
-          // Also protects cached references, Cursor and codemode nested calls.
+          // Also protects cached references, Cursor and nested tool calls.
           if (!enabledBuiltins.has(id) || (id === 'code_search' && !this.codeSearch.accountKey)) {
             throw new Error(`Built-in tool ${id} is disabled or unavailable.`);
           }
@@ -4006,7 +4001,7 @@ export class SessionSupervisor {
       ],
       { reminders, runaway, budget }
     );
-    codemodeHost.bindDeferredTools(
+    mcpToolHost.bindDeferredTools(
       deferredMcpLoader(gate, (tools) =>
         decorateSessionTools(planGated(tools), { reminders, runaway, budget })
       )
@@ -4023,7 +4018,7 @@ export class SessionSupervisor {
       ...(customTools.length > 0 ? { customTools } : {}),
       sessionManager: manager,
     });
-    const codemodeTools = codemodeHost.activeToolNames();
+    const mcpHostTools = mcpToolHost.activeToolNames();
     const cursorBridge = isCursorModel(piModel)
       ? attachCursorBridgeToSession(session, customTools, cwd)
       : undefined;
@@ -4037,7 +4032,7 @@ export class SessionSupervisor {
       resumeFile,
       asks: askManager,
       factory,
-      toolIds: [...customTools.map((tool) => tool.name), ...codemodeTools],
+      toolIds: [...customTools.map((tool) => tool.name), ...mcpHostTools],
       checkpoints,
       runawayGuard: runaway,
     });
@@ -4055,7 +4050,7 @@ export class SessionSupervisor {
           if (!mcpTools.some((existing) => existing.name === tool.name)) mcpTools.push(tool);
         }
         this.installAdoptedMcpTools(
-          codemodeHost,
+          mcpToolHost,
           sessionId,
           decorateSessionTools(planGated(tools.map((tool) => withApproval(gate, 'mcp', tool))), {
             reminders,
@@ -4107,7 +4102,7 @@ export class SessionSupervisor {
         if (next.length !== active.length || next.some((name, index) => name !== active[index])) {
           session.setActiveToolsByName(next);
         }
-        managed.toolIds = [...session.getActiveToolNames(), ...codemodeTools];
+        managed.toolIds = [...new Set([...session.getActiveToolNames(), ...mcpHostTools])];
         if (cursorBridge) {
           const indexed = indexCursorTools(customTools);
           for (const [id, names] of builtinGroups) {
@@ -5143,7 +5138,7 @@ export class SessionSupervisor {
   }
 
   private installAdoptedMcpTools(
-    host: CodemodeHost,
+    host: McpToolHost,
     sessionId: string,
     tools: readonly ToolDefinition[],
     cursor?: CursorSessionBridge

@@ -571,7 +571,7 @@ it('pushes effective hot changes per parent generation, updates browser admissio
   ).toBe(true);
   expect(isBrowserSessionToolEnabled(identity)).toBe(false);
   const proof = expectedAgentTypeToolIds('all', { parentSessionId: identity.sessionId });
-  settings.state.disabledBuiltinTools = ['isolated_sandbox'];
+  settings.state.disabledBuiltinTools = ['workspace_write'];
   spawnSession(identity, request, new Set(), undefined, 'project');
   expect(expectedAgentTypeToolIds('all', { parentSessionId: identity.sessionId })).toEqual(proof);
   pushBuiltinTools();

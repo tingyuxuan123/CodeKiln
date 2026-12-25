@@ -130,7 +130,7 @@ export type TimelineItem =
       agentMeta: { modelId?: string; outputTokens?: number; steps?: number } | null;
       /** exec / 隔离沙箱的 JS 源码；其它工具缺省 */
       source?: string | null;
-      /** 嵌套审批未决数（codemode 脚本内 write 等） */
+      /** 嵌套审批未决数（工具嵌套调用内的 write 等） */
       nestedPending?: number;
       /** exec / codemode 沙箱卡片：结果、嵌套调用摘要；其它工具缺省 */
       sandbox?: SandboxView | null;

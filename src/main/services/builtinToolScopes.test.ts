@@ -17,9 +17,26 @@ describe('builtin tool scopes', () => {
     ]);
   });
 
+  it('旧全局与项目禁用列表里的 isolated_sandbox 在读取时归一移除', () => {
+    expect(
+      sessionDisabledTools({ disabledBuiltinTools: ['isolated_sandbox'] }, undefined, [], true)
+    ).toEqual([]);
+    expect(
+      sessionDisabledTools(
+        {
+          disabledBuiltinTools: [],
+          projects: [{ id: 'p', disabledBuiltinTools: ['isolated_sandbox', 'web'] }],
+        },
+        'p',
+        [],
+        true
+      )
+    ).toEqual(['web']);
+  });
+
   it('dedupes semantic sets per session, pins spawn-only settings, and forgets/reset scopes', () => {
     const scopes = new BuiltinToolScopes();
-    scopes.remember(identity('a'), 'p', [], ['todo', 'isolated_sandbox']);
+    scopes.remember(identity('a'), 'p', [], ['todo', 'workspace_write']);
     scopes.remember(identity('b'), undefined, ['plan'], ['plan', 'todo']);
     const next = {
       disabledBuiltinTools: [],
@@ -31,9 +48,9 @@ describe('builtin tool scopes', () => {
     expect(scopes.changes(next, true)).toEqual([]);
     scopes.forget('b');
     expect(scopes.changes({ disabledBuiltinTools: ['web', 'web'] }, true)).toEqual([
-      { identity: identity('a'), disabledTools: ['isolated_sandbox', 'web'] },
+      { identity: identity('a'), disabledTools: ['web', 'workspace_write'] },
     ]);
-    expect(scopes.changes({ disabledBuiltinTools: ['web', 'isolated_sandbox'] }, true)).toEqual([]);
+    expect(scopes.changes({ disabledBuiltinTools: ['web', 'workspace_write'] }, true)).toEqual([]);
     scopes.clear();
     expect(scopes.changes({ disabledBuiltinTools: [] }, true)).toEqual([]);
   });

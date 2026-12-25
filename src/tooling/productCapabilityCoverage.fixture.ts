@@ -380,7 +380,6 @@ export const BUILTIN_TOOL_COVERAGE: Readonly<Record<string, CoverageDisposition>
   code_search: excluded(
     'Opt-in local code search sends selected code to Devin; enabled only by the user in desktop settings.'
   ),
-  isolated_sandbox: surfaces('coding-tools.isolated-sandbox'),
   computer: surfaces('coding-tools.computer'),
   mobile_devices: surfaces('coding-tools.mobile-devices'),
   plan: surfaces('coding-tools.plan'),

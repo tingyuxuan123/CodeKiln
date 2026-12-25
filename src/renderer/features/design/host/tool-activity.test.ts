@@ -172,7 +172,7 @@ describe('createDesignToolActivity', () => {
     ]);
   });
 
-  it('codemode 的运行时活动与结束信号只转发一次，不依赖 assistant 正文', () => {
+  it('嵌套工具调用的运行时活动与结束信号只转发一次，不依赖 assistant 正文', () => {
     const tracker = createDesignToolActivity();
     tracker.sync('s1', [], true);
     const nested = { id: 'code/1', toolName: 'read' as const, path: 'd.vetd/frames/a.tsx' };

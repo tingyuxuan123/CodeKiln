@@ -8,7 +8,7 @@ describe('childProfileToolIds', () => {
     );
   });
 
-  it('apply_patch 的 all 只有 apply_patch，默认带沙箱 exec', () => {
+  it('apply_patch 的 all 只有 apply_patch，不再带 codemode', () => {
     expect(childProfileToolIds('all')).toEqual([
       'read',
       'grep',
@@ -18,17 +18,16 @@ describe('childProfileToolIds', () => {
       'apply_patch',
       'message_main_agent',
       'message_coworker',
-      'codemode',
     ]);
+    expect(childProfileToolIds('all')).not.toContain('codemode');
     expect(childProfileToolIds('all')).not.toContain('edit');
     expect(childProfileToolIds('all')).not.toContain('write');
   });
 
-  it('replace 用 edit/write，关沙箱并打开探后折叠时名单跟着变', () => {
+  it('replace 用 edit/write，打开探后折叠时名单跟着变', () => {
     expect(
       childProfileToolIds('all', {
         editMode: 'replace',
-        isolatedSandbox: false,
         exploreFold: true,
         shell: 'powershell',
       })
@@ -48,7 +47,7 @@ describe('childProfileToolIds', () => {
   });
 
   it('readonly 不带 shell 和写工具', () => {
-    expect(childProfileToolIds('readonly', { isolatedSandbox: false })).toEqual([
+    expect(childProfileToolIds('readonly')).toEqual([
       'read',
       'grep',
       'find',

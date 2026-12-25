@@ -145,7 +145,6 @@ Every tool below can be switched on or off in **Settings → Built-in tools**. A
 | **Code search** | Search workspace code through a cloud-assisted index. Off by default; sends the query and selected code. |
 | **Image generation** | Generate and edit images through an OpenAI-compatible image service you configure separately. |
 | **Background tasks** | Run long commands in the background and get notified on completion. |
-| **Script orchestration** | Batch tool calls in JavaScript and filter results before they enter the conversation. |
 | **Computer** | Drive the host desktop: list windows, screenshot, read accessibility trees, send input. Off by default. |
 | **Mobile devices** | Use the emulators, simulators, and phones attached to this host. |
 

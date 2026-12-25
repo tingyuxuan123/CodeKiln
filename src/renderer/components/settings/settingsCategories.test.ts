@@ -18,7 +18,7 @@ const known = cats.map((category) => category.id);
 
 describe('visibleCategories', () => {
   it('never hides pages that do not depend on a tool', () => {
-    const ids = visibleCategories(cats, ['browser', 'isolated_sandbox']).map((c) => c.id);
+    const ids = visibleCategories(cats, ['browser', 'web']).map((c) => c.id);
     expect(ids).toEqual(['general', 'tools', 'usage']);
   });
 });

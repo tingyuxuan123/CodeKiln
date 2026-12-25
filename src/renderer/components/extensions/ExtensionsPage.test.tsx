@@ -1017,6 +1017,8 @@ it('MCP 详情可直接切换加载方式', async () => {
     (entry) => entry.textContent?.trim() === 'On demand'
   );
   expect(tab).toBeDefined();
+  expect(document.body.textContent).toContain('uses tool_search');
+  expect(document.body.textContent).not.toContain('through the mcp tool');
   await act(async () => tab?.click());
   expect(fixture.updateMcp).toHaveBeenCalledWith('mcp', { loadMode: 'deferred' });
 });

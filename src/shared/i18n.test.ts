@@ -373,6 +373,31 @@ describe('模块级常量的 i18n key（#5）', () => {
     }
   });
 
+  it('移除脚本工具编排设置文案与内置说明翻译，保留历史工具标签', () => {
+    for (const key of [
+      'Script orchestration, workspace write access and goal tools keep their spawn-time configuration.',
+      'Use JavaScript to batch session tool calls and filter results before adding them to the conversation. Changes made through tools take real effect.',
+      'Run JavaScript that calls coding-session tools, including edits.',
+      'QuickJS sandbox: write JavaScript that calls session tools (including edits) in one cell',
+    ])
+      expect(Object.keys(zhTranslations), key).not.toContain(key);
+    expect(
+      zhTranslations['Workspace write access and goal tools keep their spawn-time configuration.']
+    ).toBe('工作区写入权限和目标工具仍沿用会话启动时的配置。');
+    expect(zhTranslations['Script orchestration']).toBe('脚本工具编排');
+  });
+
+  it('按需 MCP 说明改为使用 tool_search，不再提 mcp 代理', () => {
+    const oldKey =
+      'On demand: tool descriptions are not preloaded into context; the model connects through the mcp tool when needed. Suits servers with many or rarely used tools. Takes effect in new conversations.';
+    const newKey =
+      'On demand: tool descriptions are not preloaded into context; the model uses tool_search to connect when needed. Suits servers with many or rarely used tools. Takes effect in new conversations.';
+    expect(Object.keys(zhTranslations)).not.toContain(oldKey);
+    expect(zhTranslations[newKey]).toBe(
+      '按需：不预先把工具说明放进上下文，模型用到时通过 tool_search 按需连接；适合工具多、不常用的 server。新会话生效。'
+    );
+  });
+
   it('GitHub alert 标题与 task-note 占位文案两边 locale 都能解析', () => {
     for (const key of [...alertLabels, ...taskNoteKeys]) {
       expect(translate('en', key)).toBe(key);

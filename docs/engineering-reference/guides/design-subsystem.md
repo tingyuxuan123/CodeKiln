@@ -56,8 +56,8 @@ Open Vetta 的业务代码保留在 `src/renderer/features/design/vetta/`，宿�
   忙碌时不排队；切走后不继续派活。回归：`frame-assets.test.ts`、
   `frame-context-menu.test.tsx`、`host/owned-context.test.ts`。
 - 帧上的「浏览中 / 修改中 / 创作中」由真实文件工具活动驱动，不以会话 running
-  猜测。顶层调用从流式正文投影提取；codemode 嵌套调用不上聊天时间线，worker 另发
-  路径级 `design-tool-activity`，经同一 generation/seq 守卫进入瞬态投影，再由主窗口
+  猜测。顶层调用从流式正文投影提取；worker 另发路径级 `design-tool-activity`，
+  经同一 generation/seq 守卫进入瞬态投影，再由主窗口
   和独立窗口 relay 复用同一个活动适配器。通知不携带文件正文，不持久化，轮次终态清理；
   读写路径与流式补丁头提取在 `src/shared/design/toolActivity.ts`，执行期补丁复用工具自身
   parser，不能把 hunk 上下文中的示例当路径。worker 实时快照携带在途活动；窗口异步

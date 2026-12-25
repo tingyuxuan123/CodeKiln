@@ -7,7 +7,6 @@ import { DeviceToolInvoker } from '../agent-host/devices/invoker';
 import { createDeviceTools } from '../agent-host/devices/pi';
 import { AskManager, createAskTool } from './ask';
 import { createTaskTools } from './backgroundTasks';
-import { codemodeToolSnapshot } from './codemode';
 import { createSubmitPlanTool } from './planMode';
 import { createUnifiedSubagentTool } from './subagent';
 import { createTodoTool } from './todo';
@@ -82,7 +81,6 @@ export function snapshotBuiltinOccupancyTools(input?: {
       stop: () => false,
       knownIds: () => [],
     } as never).map(fields),
-    isolated_sandbox: [fields(codemodeToolSnapshot())],
     computer: [fields(createComputerTool(new ComputerInvoker(noopIdentity, () => {})))],
     [DEVICE_TOOLS_BUILTIN_ID]: createDeviceTools((toolName, args, signal) =>
       new DeviceToolInvoker(() => {}).invoke(toolName, args, signal)

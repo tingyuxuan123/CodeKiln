@@ -39,4 +39,9 @@ describe('图片与设计画布的模型路由提示', () => {
     expect(text).toContain('Use edit_image');
     expect(text).not.toContain('Use generate_image');
   });
+  it('提示不再提及已移除的 codemode', () => {
+    for (const tools of [['generate_image'], ['edit_image'], ['generate_image', 'vetd_create']]) {
+      expect(imageGenerationRouting(new Set(tools))).not.toContain('codemode');
+    }
+  });
 });

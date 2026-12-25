@@ -213,7 +213,6 @@ const DREAM_DISABLED_TOOLS = [
   'code_search',
   'image_generation',
   'background_tasks',
-  'isolated_sandbox',
   'computer',
   'mobile_devices',
 ] as const;
@@ -1424,7 +1423,6 @@ export function resolveAgentTypeSpawnConfig(
       preference: state?.windowsLocalShell,
     }),
     exploreFold: state?.exploreFoldEnabled === true,
-    isolatedSandbox: !disabledTools.includes('isolated_sandbox'),
     workspaceWrite: !disabledTools.includes(WORKSPACE_WRITE_TOOL_ID),
   };
   const profileToolIds = expectedAgentTypeToolIds(definition.tools, {
@@ -1689,7 +1687,6 @@ export function spawnSession(
         preference: windowsLocalShell,
       }),
       exploreFold: exploreFoldEnabled,
-      isolatedSandbox: !presetApplied.disabledTools.includes('isolated_sandbox'),
       workspaceWrite: !presetApplied.disabledTools.includes(WORKSPACE_WRITE_TOOL_ID),
     });
   }

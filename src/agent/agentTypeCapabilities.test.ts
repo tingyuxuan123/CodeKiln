@@ -5,7 +5,7 @@ describe('子代理能力说明复用权威工具档', () => {
   it('父会话禁写时 all 类型也明确没有 shell 和编辑工具', () => {
     const text = agentTypeCapabilitySummary(
       { name: 'worker', tools: 'all', allowModelOverride: true, writeScope: ['**/*.test.ts'] },
-      { workspaceWrite: false, isolatedSandbox: false }
+      { workspaceWrite: false }
     );
     expect(text).toContain('no shell or file-edit tools');
     expect(text).not.toContain('bash');

@@ -14,7 +14,10 @@ import { type AgentSession, ModelRuntime } from '@earendil-works/pi-coding-agent
 import type { AgentWorkerEvent } from '@shared/types/agent';
 import { afterEach, expect, it, vi } from 'vitest';
 
-const capture = vi.hoisted(() => ({ sessions: [] as AgentSession[] }));
+const capture = vi.hoisted(() => ({
+  sessions: [] as AgentSession[],
+  deferredTools: [] as unknown[],
+}));
 vi.mock('@earendil-works/pi-coding-agent', async (importOriginal) => {
   const original = await importOriginal<typeof import('@earendil-works/pi-coding-agent')>();
   return {
@@ -41,6 +44,7 @@ vi.mock('./mcp', () => ({
         execute: async () => ({ content: [{ type: 'text', text: 'ok' }] }),
       },
     ];
+    resolve = async () => ({ ok: true, tools: capture.deferredTools });
     closeAll = async () => {};
   },
 }));
@@ -51,6 +55,7 @@ const cleanups: Array<() => void | Promise<void>> = [];
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0)) await cleanup();
   capture.sessions.length = 0;
+  capture.deferredTools.length = 0;
   vi.restoreAllMocks();
 });
 
@@ -175,9 +180,121 @@ it('real SDK preserves the whole running tool round, then changes the next reque
   const tools = getCurrentTools(requests[2]!.messages).map((tool) => tool.name);
   expect(tools.filter((name) => name.startsWith('memory_'))).toEqual([]);
   expect(tools).not.toContain('browser_snapshot');
-  expect(tools).toEqual(
-    expect.arrayContaining(['mcp__fixture__read', 'code_search', 'codemode', 'subagent'])
-  );
+  expect(tools).toEqual(expect.arrayContaining(['mcp__fixture__read', 'code_search', 'subagent']));
+  expect(tools).not.toContain('codemode');
+  expect(tools).not.toContain('tool_search');
   expect(getCurrentSystemPrompt(requests[2]!.messages)).toContain(fullDescription);
   expect(events.some((event) => event.type === 'browser-cancel')).toBe(false);
+});
+
+it('real SDK activates tool_search for deferred MCP, loads tools on search, then declares them directly', async () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'enso-deferred-mcp-sdk-'));
+  const runtime = await ModelRuntime.create({
+    credentials: new InMemoryCredentialStore(),
+    modelsStore: new InMemoryModelsStore(),
+    modelsPath: null,
+    refreshOnCreate: false,
+    allowModelNetwork: false,
+  });
+  vi.spyOn(ModelRuntime, 'create').mockResolvedValue(runtime);
+  vi.spyOn(runtime, 'refresh').mockResolvedValue({ aborted: false, errors: new Map() });
+  vi.spyOn(runtime, 'hasConfiguredAuth').mockReturnValue(true);
+  const readTool = {
+    name: 'mcp__notes__read',
+    label: 'notes: read',
+    description: 'Read a note',
+    parameters: { type: 'object', properties: {} },
+    execute: async () => ({ content: [{ type: 'text', text: 'note' }] }),
+  };
+  capture.deferredTools = [readTool];
+  const requests: TranscriptContext[] = [];
+  vi.spyOn(runtime, 'streamSimple').mockImplementation((model, context) => {
+    requests.push(structuredClone(context as TranscriptContext));
+    const stream = createAssistantMessageEventStream();
+    const first = requests.length === 1;
+    const message: AssistantMessage = {
+      role: 'assistant',
+      api: model.api,
+      provider: model.provider,
+      model: model.id,
+      content: first
+        ? [
+            {
+              type: 'toolCall',
+              id: 'search-call',
+              name: 'tool_search',
+              arguments: { query: 'read note' },
+            },
+          ]
+        : [{ type: 'text', text: 'done' }],
+      stopReason: first ? 'toolUse' : 'stop',
+      timestamp: Date.now(),
+      usage: {
+        input: 0,
+        output: 0,
+        cacheRead: 0,
+        cacheWrite: 0,
+        totalTokens: 0,
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+      },
+    };
+    stream.push({ type: 'done', reason: first ? 'toolUse' : 'stop', message });
+    return stream;
+  });
+  const events: AgentWorkerEvent[] = [];
+  const supervisor = new SessionSupervisor({
+    emit: (event) => events.push(event),
+    agentDir: path.join(root, 'agent'),
+    sessionDir: path.join(root, 'sessions'),
+  });
+  cleanups.push(async () => {
+    await supervisor.shutdown();
+    for (const session of capture.sessions) session.dispose();
+    rmSync(root, { recursive: true, force: true });
+  });
+  const identity = {
+    sessionId: 'sdk-deferred',
+    generation: '22222222-2222-4222-8222-222222222222',
+  };
+  supervisor.handleCommand({
+    type: 'spawn-parent',
+    identity,
+    cwd: root,
+    model: {
+      api: 'openai-completions',
+      baseUrl: 'https://fixture.invalid',
+      apiKey: 'fake',
+      modelId: 'fixture',
+      settingsProviderId: 'fixture',
+    },
+    mcpServers: [
+      {
+        id: 'notes',
+        name: 'notes',
+        transport: 'stdio',
+        command: 'never-started',
+        loadMode: 'deferred',
+        toolNames: ['read'],
+      },
+    ],
+    disabledTools: ['computer'],
+  });
+  await vi.waitFor(() => expect(events.some((event) => event.type === 'parent-ready')).toBe(true));
+  const session = capture.sessions[0]!;
+  expect(session.getActiveToolNames()).toContain('tool_search');
+  expect(session.getActiveToolNames()).not.toContain('codemode');
+  await session.prompt('Find and read the note.');
+  expect(requests.length).toBeGreaterThanOrEqual(2);
+  const firstTools = getCurrentTools(requests[0]!.messages).map((item) => item.name);
+  expect(firstTools).toContain('tool_search');
+  expect(firstTools).not.toContain('codemode');
+  expect(firstTools).not.toContain('mcp__notes__read');
+  const secondTools = getCurrentTools(requests[1]!.messages).map((item) => item.name);
+  expect(secondTools).toContain('mcp__notes__read');
+  expect(secondTools).not.toContain('codemode');
+  const firstPrompt = getCurrentSystemPrompt(requests[0]!.messages);
+  expect(firstPrompt).toContain('<mcp_servers>');
+  expect(firstPrompt).toContain('tool_search');
+  expect(firstPrompt).not.toContain('codemode_forbidden_tools');
+  expect(firstPrompt).not.toContain('Call their tools from `codemode`');
 });

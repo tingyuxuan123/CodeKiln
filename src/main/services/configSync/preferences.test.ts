@@ -26,7 +26,7 @@ const bundle = (state: Partial<ConfigSyncBundle['state']>): ConfigSyncBundle => 
 });
 
 describe('config sync portable preference contract', () => {
-  it('accepts old bundles without importing retired memory preferences', () => {
+  it('accepts old bundles without importing retired memory or script orchestration settings', () => {
     const state = {
       ...baseState(),
       language: 'en',
@@ -34,7 +34,7 @@ describe('config sync portable preference contract', () => {
       memoryChatModel: 'local:gemma-4-e2b',
       memoryLanguage: 'zh',
       memoryDistillEnabled: true,
-      disabledBuiltinTools: ['memory', 'browser'],
+      disabledBuiltinTools: ['memory', 'isolated_sandbox', 'browser'],
     };
     const validated = validateBundle({ ...bundle({}), state });
     expect(validated.state).toHaveProperty('language', 'en');

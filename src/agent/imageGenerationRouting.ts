@@ -17,7 +17,7 @@ export function imageGenerationRouting(active: ReadonlySet<string>): string | un
     );
   if (rules.length === 0) return undefined;
   rules.push(
-    'Call image tools directly, not via codemode or a subagent. Respect approval and planning restrictions. Each image call may be billed: never auto-retry, silently change providers, or claim success without a successful tool result.'
+    'Call image tools directly, not via a subagent. Respect approval and planning restrictions. Each image call may be billed: never auto-retry, silently change providers, or claim success without a successful tool result.'
   );
   return rules.join('\n\n');
 }

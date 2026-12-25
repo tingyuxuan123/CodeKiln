@@ -132,7 +132,7 @@ Code、图片工作台与设计画廊由左侧图标轨切换，点击 Code 回�
 - `main/services/imageGenerationConfig.ts`：调用时从 Main 权威设置取服务和凭证；
   `agentHost` 只向 worker 推两个可用性布尔值；Renderer 可读地址、模型和输出设置，不可读 Key。
 - `agent/tools/imageGeneration.ts`：`generate_image` / `edit_image` 完整 schema，归一化在
-  schema 前；沿用 command 审批和 Plan 写门；只允许直接调用，不能绕进 codemode。
+  schema 前；沿用 command 审批和 Plan 写门；只允许直接调用。
 - `main/services/imageGenerationBridge.ts`：generation/权限/工作根由 Main 复核，requestId
   去重，取消/结束/worker 退出中止请求，迟到结果不投递。
 - `main/services/imageGeneration/service.ts`：JSON generations / multipart edits；每次一图，

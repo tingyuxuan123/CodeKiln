@@ -1163,13 +1163,6 @@ export const CAPABILITY_CATALOG = {
     reason: 'CodeKiln never receives the coding-session web tools.',
     suggestedAction: 'Ask the coding agent to search or fetch the page.',
   }),
-  'coding-tools.isolated-sandbox': unavailable('coding-tools.isolated-sandbox', {
-    description: 'Run JavaScript that calls coding-session tools, including edits.',
-    risk: 'dangerous',
-    targetContext: 'origin-project',
-    reason: 'CodeKiln never receives the coding-session isolated sandbox.',
-    suggestedAction: 'Ask the coding agent to use the isolated sandbox.',
-  }),
   'coding-tools.computer': unavailable('coding-tools.computer', {
     description: 'Operate the host desktop with screenshots, accessibility, and input.',
     risk: 'dangerous',

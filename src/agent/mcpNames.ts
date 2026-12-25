@@ -10,7 +10,7 @@ const serverSlug = (serverName: string): string =>
   serverName.replace(/[^A-Za-z0-9_]+/g, '_').replace(/^_+|_+$/g, '') ||
   `server_${shortHash(serverName)}`;
 
-/** `mcp__<server>`：只含 [A-Za-z0-9_]，即 codemode 脚本里的标识符（同 pi 0.99.2 / Codex） */
+/** `mcp__<server>`：只含 [A-Za-z0-9_]，可直接作为工具标识符（同 pi 0.99.2 / Codex） */
 export const mcpNamespaceName = (serverName: string): string => `mcp__${serverSlug(serverName)}`;
 
 const isBidiControl = (code: number): boolean =>

@@ -67,12 +67,6 @@ export const BUILTIN_TOOLS: BuiltinToolInfo[] = [
       'Background shell task: run long commands in the background and notify on completion',
   },
   {
-    id: 'isolated_sandbox',
-    name: 'Script orchestration',
-    description:
-      'Use JavaScript to batch session tool calls and filter results before adding them to the conversation. Changes made through tools take real effect.',
-  },
-  {
     id: 'computer',
     name: 'Computer',
     description:
@@ -93,7 +87,7 @@ export const BUILTIN_TOOLS: BuiltinToolInfo[] = [
  */
 export const DEFAULT_DISABLED_BUILTIN_TOOLS = ['computer', 'code_search'] as const;
 
-/** Only these groups may change in open parent sessions; sandbox/write/goal stay spawn-bound. */
+/** Only these groups may change in open parent sessions; write/goal stay spawn-bound. */
 export const HOT_BUILTIN_TOOL_IDS = [
   'subagent',
   'todo',
@@ -196,7 +190,11 @@ export function effectiveSubagentAllowedModes(
 export function effectiveDisabledBuiltinTools(disabled: unknown): string[] {
   return Array.isArray(disabled)
     ? disabled.filter(
-        (id): id is string => typeof id === 'string' && id !== 'memory' && id !== 'workflow'
+        (id): id is string =>
+          typeof id === 'string' &&
+          id !== 'memory' &&
+          id !== 'workflow' &&
+          id !== 'isolated_sandbox'
       )
     : [...DEFAULT_DISABLED_BUILTIN_TOOLS];
 }

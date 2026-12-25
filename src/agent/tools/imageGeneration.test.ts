@@ -12,6 +12,13 @@ const execute = (tool: ToolDefinition, args: unknown) =>
   tool.execute('call', args as never, undefined, undefined, {} as never);
 
 describe('生图工具', () => {
+  it('提示要求直接调用且不再提及 codemode', () => {
+    for (const tool of createImageGenerationTools({ invoke: vi.fn() })) {
+      const guidelines = tool.promptGuidelines?.join('\n') ?? '';
+      expect(guidelines).toContain('directly');
+      expect(guidelines).not.toContain('codemode');
+    }
+  });
   it('schema 校验前清理空来源及尺寸，结果只返回图片引用而非字节', async () => {
     const invoke = vi.fn(async () => ({ ok: true as const, image }));
     const tool = createImageGenerationTools({ invoke })[0];

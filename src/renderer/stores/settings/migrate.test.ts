@@ -788,6 +788,21 @@ describe('设置持久化迁移', () => {
     expect(migrateSettings(expected, 20)).toEqual(expected);
   });
 
+  it('水合与迁移移除旧全局与项目禁用列表里的 isolated_sandbox，不改其它项和输入', () => {
+    const legacy = {
+      disabledBuiltinTools: ['isolated_sandbox', 'browser'],
+      projects: [{ id: 'p1', disabledBuiltinTools: ['isolated_sandbox', 'browser'] }, { id: 'p2' }],
+    };
+    const expected = {
+      disabledBuiltinTools: ['browser'],
+      projects: [{ id: 'p1', disabledBuiltinTools: ['browser'] }, { id: 'p2' }],
+    };
+    const current = { editMode: 'apply_patch' as const, accentColor: 'ocean' as const };
+    expect(migrateSettings(legacy, 20)).toEqual(expected);
+    expect(mergeSettingsState(legacy, current)).toEqual({ ...current, ...expected });
+    expect(legacy.disabledBuiltinTools).toEqual(['isolated_sandbox', 'browser']);
+  });
+
   it('v22 → v23 清除旧 Wiki 设置但保留本地模型和连续记忆压缩设置', () => {
     const kept = {
       memoryModelIdleMinutes: 0,

@@ -205,7 +205,7 @@ const restricting = (state: PlanState) => {
 };
 
 /**
- * Plan 工具门：包在父会话工具定义最外层（exec 沙盒内层调用同样经过），工具目录保持不变。
+ * Plan 工具门：包在父会话工具定义最外层（嵌套调用同样经过），工具目录保持不变。
  * 写工具硬拒；subagent 只能派生只读类型；bash / MCP 仍按当前审批档走内层 withApproval。
  */
 export function withPlanGate(
@@ -221,7 +221,7 @@ export function withPlanGate(
       const record = (params ?? {}) as Record<string, unknown>;
       const name = definition.name;
       // Native plugin descriptors do not prove read-only behavior. Default-deny while planning,
-      // including codemode calls which share this wrapper; installation is not plan approval.
+      // including nested calls which share this wrapper; installation is not plan approval.
       if (name.startsWith('plugin_'))
         throw denied('native plugin tools are disabled while planning');
       if (DENIED_TOOLS.has(name) || name === 'generate_image' || name === 'edit_image')

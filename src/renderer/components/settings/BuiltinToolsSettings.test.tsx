@@ -69,29 +69,31 @@ beforeEach(() => {
   controls.toggleBuiltinTool.mockClear();
 });
 
-it('explains idle-boundary hot toggles and labels only spawn-bound tools', () => {
+it('explains idle-boundary hot toggles and spawn-time wording', () => {
   const html = renderToStaticMarkup(<BuiltinToolsSettings />);
   expect(html).toContain(
     'Open sessions apply tool changes when the current turn finishes. Running tools and agents are not stopped.'
   );
   expect(html).not.toContain('Turning a tool on applies to new sessions');
   expect(html).toContain(
-    'Script orchestration, workspace write access and goal tools keep their spawn-time configuration.'
+    'Workspace write access and goal tools keep their spawn-time configuration.'
   );
-  expect(html).toMatch(/Script orchestration<span data-spawn-only/);
-  expect(html).not.toContain('Isolated sandbox');
   expect(html).not.toMatch(/Code search<span data-spawn-only/);
   expect(html).not.toMatch(/Browser<span data-spawn-only/);
 });
 
-it('script orchestration keeps the persisted tool id when toggled', () => {
+it('no longer lists script orchestration as a built-in tool', () => {
+  const html = renderToStaticMarkup(<BuiltinToolsSettings />);
+  expect(html).not.toContain('Script orchestration');
+  expect(controls.switches.map((s) => s['aria-label'])).not.toContain('Script orchestration');
+});
+
+it('remaining built-in tools keep their persisted tool ids when toggled', () => {
   renderToStaticMarkup(<BuiltinToolsSettings />);
-  const script = controls.switches.find(
-    (control) => control['aria-label'] === 'Script orchestration'
-  );
-  expect(script?.checked).toBe(true);
-  script?.onCheckedChange?.(false);
-  expect(controls.toggleBuiltinTool).toHaveBeenCalledWith('isolated_sandbox', false);
+  const web = controls.switches.find((control) => control['aria-label'] === 'Web search');
+  expect(web?.checked).toBe(true);
+  web?.onCheckedChange?.(false);
+  expect(controls.toggleBuiltinTool).toHaveBeenCalledWith('web', false);
 });
 
 it('no longer lists the built-in long-term memory tool', () => {

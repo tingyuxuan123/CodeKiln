@@ -8,7 +8,6 @@ import {
   type SimpleStreamOptions,
 } from '@earendil-works/pi-ai';
 import type { AgentSession } from '@earendil-works/pi-coding-agent';
-import { CODEMODE_FORBIDDEN_TOOLS, CODEMODE_TOOL_NAME, prepareCodemodeInput } from './codemode';
 
 export interface PluginForkBase {
   model: Model<Api>;
@@ -21,19 +20,9 @@ export interface PluginForkBase {
 const READ_TOOLS = new Set(['read', 'grep', 'find', 'ls']);
 
 /** Declared write tools preserve the cached prefix, but are never executable. */
-export function forkRunnable(
-  child: Pick<AgentSession, 'agent' | 'getCallableToolNames'>
-): Set<string> {
+export function forkRunnable(child: Pick<AgentSession, 'agent'>): Set<string> {
   const names = new Set(child.agent.state.tools.map((tool) => tool.name));
-  const allowed = new Set([...READ_TOOLS].filter((name) => names.has(name)));
-  if (
-    names.has(CODEMODE_TOOL_NAME) &&
-    child
-      .getCallableToolNames()
-      .every((name) => READ_TOOLS.has(name) || CODEMODE_FORBIDDEN_TOOLS.has(name))
-  )
-    allowed.add(CODEMODE_TOOL_NAME);
-  return allowed;
+  return new Set([...READ_TOOLS].filter((name) => names.has(name)));
 }
 
 export function forkPluginAgent(
@@ -73,17 +62,12 @@ export function forkPluginAgent(
     streamFn: (_model, context, options) =>
       base.stream(base.model, context, { ...base.options, signal: options?.signal }),
     ...(base.options?.sessionId ? { sessionId: base.options.sessionId } : {}),
-    beforeToolCall: async ({ toolCall, assistantMessage, args }) => {
+    beforeToolCall: async ({ toolCall }) => {
       if (!runnable.has(toolCall.name))
         return {
           block: true,
           reason: `只读分叉里不能用 ${toolCall.name}，只能用 ${[...runnable.keys()].join(' / ')}`,
         };
-      if (toolCall.name !== CODEMODE_TOOL_NAME) return undefined;
-      const blocked = prepareCodemodeInput(args as Record<string, unknown>);
-      if (blocked) return blocked;
-      // Nested codemode tools must find their originating call in the child session.
-      child.agent.state.messages = [...child.agent.state.messages, assistantMessage];
       return undefined;
     },
   });

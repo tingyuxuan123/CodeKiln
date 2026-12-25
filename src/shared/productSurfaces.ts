@@ -467,11 +467,6 @@ export const PRODUCT_SURFACE_INVENTORY = {
     kind: 'action',
     label: 'Search and fetch the web',
   },
-  'coding-tools.isolated-sandbox': {
-    domain: 'coding-tools',
-    kind: 'action',
-    label: 'Run isolated sandbox',
-  },
   'coding-tools.computer': {
     domain: 'coding-tools',
     kind: 'action',

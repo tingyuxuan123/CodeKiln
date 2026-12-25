@@ -1054,7 +1054,9 @@ export function validateBundle(value: unknown): ConfigSyncBundle {
   )
     throw new Error('Invalid state.backgroundSizeMode');
   if (Array.isArray(state.disabledBuiltinTools)) {
-    state.disabledBuiltinTools = state.disabledBuiltinTools.filter((id) => id !== 'memory');
+    state.disabledBuiltinTools = state.disabledBuiltinTools.filter(
+      (id) => id !== 'memory' && id !== 'isolated_sandbox'
+    );
   }
   if (state.disabledBuiltinTools !== undefined)
     uniqueStringArray(

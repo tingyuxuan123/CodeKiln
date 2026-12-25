@@ -333,9 +333,7 @@ describe('agentHost session MCP config', () => {
 
 describe('agentHost agent type tool filtering', () => {
   it('all 按编辑模式只期望一套写工具，readonly 不开放写工具', () => {
-    expect(
-      expectedAgentTypeToolIds('all', { editMode: 'apply_patch', isolatedSandbox: false })
-    ).toEqual([
+    expect(expectedAgentTypeToolIds('all', { editMode: 'apply_patch' })).toEqual([
       'read',
       'grep',
       'find',
@@ -345,9 +343,7 @@ describe('agentHost agent type tool filtering', () => {
       'message_main_agent',
       'message_coworker',
     ]);
-    expect(
-      expectedAgentTypeToolIds('all', { editMode: 'replace', isolatedSandbox: false })
-    ).toEqual([
+    expect(expectedAgentTypeToolIds('all', { editMode: 'replace' })).toEqual([
       'read',
       'grep',
       'find',
@@ -358,15 +354,12 @@ describe('agentHost agent type tool filtering', () => {
       'message_main_agent',
       'message_coworker',
     ]);
-    expect(expectedAgentTypeToolIds('readonly', { isolatedSandbox: false })).not.toContain(
-      'apply_patch'
-    );
+    expect(expectedAgentTypeToolIds('readonly')).not.toContain('apply_patch');
   });
 
   it('proof 使用父会话 spawn 时的工具档，而不是后来的全局设置', () => {
     rememberParentToolProfile('parent-snapshot', {
       editMode: 'replace',
-      isolatedSandbox: false,
       exploreFold: false,
     });
     expect(expectedAgentTypeToolIds('all', { parentSessionId: 'parent-snapshot' })).toEqual([

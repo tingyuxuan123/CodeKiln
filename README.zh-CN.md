@@ -145,7 +145,6 @@
 | **Code search** | 通过云端索引检索工作区代码。默认关闭，会发送查询与选中的代码。 |
 | **Image generation** | 通过你单独配置的 OpenAI 兼容图片服务生成和编辑图片。 |
 | **Background tasks** | 在后台运行耗时命令，完成时通知。 |
-| **Script orchestration** | 用 JavaScript 批量调用工具并过滤结果，再放进对话。 |
 | **Computer** | 操控本机桌面：列出窗口、截图、读取无障碍树、发送输入。默认关闭。 |
 | **Mobile devices** | 操作连接在本机上的模拟器、仿真器和真机。 |
 

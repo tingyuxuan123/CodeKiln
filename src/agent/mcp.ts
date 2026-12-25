@@ -192,7 +192,7 @@ export const oauthFingerprint = (access: McpOAuthAccess | undefined): string =>
 
 type McpJson = NonNullable<Awaited<ReturnType<ToolDefinition['execute']>>['structuredContent']>;
 
-/** codemode 脚本拿到的 CallToolResult 形状（与 pi 内置 MCP 一致） */
+/** MCP 工具拿到的 CallToolResult 形状（与 pi 内置 MCP 一致） */
 const mcpResultSchema = (structuredContent: unknown) => ({
   type: 'object',
   properties: {

@@ -46,7 +46,7 @@ it('does not hydrate obsolete Wiki preferences, but keeps the local model idle p
       state: {
         ...obsolete,
         memoryModelIdleMinutes: 30,
-        disabledBuiltinTools: ['memory', 'browser'],
+        disabledBuiltinTools: ['memory', 'isolated_sandbox', 'browser'],
       },
       version: SETTINGS_VERSION,
     },
@@ -56,4 +56,12 @@ it('does not hydrate obsolete Wiki preferences, but keeps the local model idle p
   for (const key of Object.keys(obsolete)) expect(store.getState()).not.toHaveProperty(key);
   expect(store.getState().disabledBuiltinTools).toEqual(['browser']);
   expect(store.getState().memoryModelIdleMinutes).toBe(30);
+  store.getState().setTheme('dark');
+  expect(writeKey).toHaveBeenLastCalledWith(
+    'enso-settings',
+    expect.objectContaining({
+      state: expect.objectContaining({ disabledBuiltinTools: ['browser'] }),
+    })
+  );
+  expect(JSON.stringify(writeKey.mock.calls.at(-1)?.[1])).not.toContain('isolated_sandbox');
 });

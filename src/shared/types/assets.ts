@@ -68,7 +68,7 @@ export interface McpServerEntry {
   connectTimeoutSec?: number;
   /** 单次 callTool 超时（秒）；缺省 120 */
   callTimeoutSec?: number;
-  /** deferred：不注入工具 schema，经 `mcp` 代理工具按需连接；缺省 direct */
+  /** deferred：不注入工具 schema，经 `tool_search` 按需连接；缺省 direct */
   loadMode?: McpLoadMode;
   source: string;
   enabled: boolean;

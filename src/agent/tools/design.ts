@@ -175,7 +175,7 @@ export function createDesignTools(
           ? `${description}\nThis creates an editable TSX design document, not a generated picture. A request to draw/generate a poster image (海报), illustration or wallpaper belongs to generate_image when available; the word poster alone is not a reason to create a canvas.`
           : description,
       parameters: parameters as unknown as ToolDefinition['parameters'],
-      // SDK calls this before schema validation, including nested codemode calls.
+      // SDK calls this before schema validation, including nested tool calls.
       prepareArguments: prepare as ToolDefinition['prepareArguments'],
       executionMode: 'sequential',
       async execute(_id, raw, signal) {
