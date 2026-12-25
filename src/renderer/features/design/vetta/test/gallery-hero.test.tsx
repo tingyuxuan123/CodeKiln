@@ -79,6 +79,15 @@ describe("画廊 Hero", () => {
 		mount({ onMoonvy, busy: true });
 		expect(buttonWith("gallery.moonvy.title")?.disabled).toBe(true);
 	});
+	it("PS 导入独立于分享包与月维入口，忙碌时禁用", () => {
+		const onPsImport = vi.fn();
+		const { onImport } = mount({ onPsImport });
+		act(() => buttonWith("gallery.ps.title")?.click());
+		expect(onPsImport).toHaveBeenCalledOnce();
+		expect(onImport).not.toHaveBeenCalled();
+		mount({ onPsImport, busy: true });
+		expect(buttonWith("gallery.ps.title")?.disabled).toBe(true);
+	});
 	it("有内容时给出项目 / 设计 / 风格三项真实统计", () => {
 		mount();
 		const stats = host.querySelectorAll("li");

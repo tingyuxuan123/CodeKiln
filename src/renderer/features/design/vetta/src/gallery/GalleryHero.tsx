@@ -26,6 +26,7 @@ export interface GalleryHeroProps {
 	onRefresh: () => void;
 	onImport: () => void;
 	onMoonvy?: () => void;
+	onPsImport?: () => void;
 	onCreate: () => void;
 	onBrowseStyles: () => void;
 }
@@ -41,6 +42,7 @@ export function GalleryHero({
 	onRefresh,
 	onImport,
 	onMoonvy,
+	onPsImport,
 	onCreate,
 	onBrowseStyles,
 }: GalleryHeroProps) {
@@ -121,6 +123,12 @@ export function GalleryHero({
 						<button type="button" onClick={onMoonvy} disabled={busy}
 							className="vetd-hero-field flex h-9 items-center rounded-xl px-3.5 text-xs text-foreground transition-colors hover:bg-accent/60 disabled:opacity-40">
 							{t("gallery.moonvy.title")}
+						</button>
+					)}
+					{onPsImport && (
+						<button type="button" onClick={onPsImport} disabled={busy}
+							className="vetd-hero-field flex h-9 items-center rounded-xl px-3.5 text-xs text-foreground transition-colors hover:bg-accent/60 disabled:opacity-40">
+							{t("gallery.ps.title")}
 						</button>
 					)}
 					<button

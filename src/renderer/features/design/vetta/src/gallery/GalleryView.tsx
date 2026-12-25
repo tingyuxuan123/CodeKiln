@@ -1,6 +1,9 @@
+import { isPsHandoffFileName, PS_HANDOFF_MAX_BYTES } from "@shared/design/psHandoff";
+import type { PsHandoffPackageSummary } from "@shared/types/design";
 import { useTranslation } from "@vetta-org/plugin-sdk";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { MoonvyImportDialog } from "../../../mounts/MoonvyImportDialog";
+import { PsImportDialog } from "../../../mounts/PsImportDialog";
 import { ConfirmDialog } from "../canvas/ConfirmDialog";
 import { SHARE_EXTENSION, SHARE_PREVIEW_EXTENSIONS } from "../export/share-format";
 import { parsePackagedVetd } from "../export/import-design";
@@ -48,8 +51,20 @@ export function GalleryView() {
 	const [menu, setMenu] = useState<CardMenuAnchor | null>(null);
 	const [creating, setCreating] = useState(false);
 	const [moonvy, setMoonvy] = useState(false);
+	const [psImport, setPsImport] = useState<{ open: boolean; pkg: PsHandoffPackageSummary | null }>({
+		open: false,
+		pkg: null,
+	});
 	const showMoonvy = () => { setBusy(true); setMoonvy(true); };
 	const closeMoonvy = () => { setMoonvy(false); setBusy(false); };
+	const showPsImport = (pkg: PsHandoffPackageSummary | null = null) => {
+		setBusy(true);
+		setPsImport({ open: true, pkg });
+	};
+	const closePsImport = () => {
+		setPsImport({ open: false, pkg: null });
+		setBusy(false);
+	};
 	/** 首页（≤3 行资产 + 风格库）或全部设计列表页。 */
 	const [view, setView] = useState<"home" | "projects">("home");
 	/** 正在看详情的风格；详情里点「使用」才进入命名流程。 */
@@ -212,7 +227,33 @@ export function GalleryView() {
 			event.preventDefault();
 			setDragging(false);
 			if (busy) return;
-			const file = [...event.dataTransfer.files].find((candidate) => isSharePackageName(candidate.name));
+			const dropped = [...event.dataTransfer.files];
+			const psFile = dropped.find((candidate) => isPsHandoffFileName(candidate.name));
+			if (psFile) {
+				try {
+					if (psFile.size > PS_HANDOFF_MAX_BYTES) throw new Error("Photoshop package exceeds 96 MiB");
+					const bytes = new Uint8Array(await psFile.arrayBuffer());
+					const chunks: string[] = [];
+					for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+						chunks.push(String.fromCharCode(...bytes.subarray(offset, offset + 0x8000)));
+					}
+					const loaded = await window.electronAPI.design.ps({
+						op: "loadBuffer",
+						fileName: psFile.name,
+						data: btoa(chunks.join("")),
+					});
+					if (!mountedRef.current) return;
+					if (!loaded.ok || !("package" in loaded)) {
+						notify({ message: t("gallery.ps.invalid") });
+						return;
+					}
+					showPsImport(loaded.package);
+				} catch (error) {
+					notify({ message: t("gallery.ps.invalid"), error });
+				}
+				return;
+			}
+			const file = dropped.find((candidate) => isSharePackageName(candidate.name));
 			if (!file) {
 				notify({ message: t("gallery.import.wrongType", { ext: SHARE_EXTENSION }) });
 				return;
@@ -321,6 +362,7 @@ export function GalleryView() {
 					onRefresh={() => void refresh({ forceCatalog: true })}
 					onImport={() => void onPickImport()}
 					onMoonvy={showMoonvy}
+					onPsImport={() => showPsImport()}
 					onCreate={() => setCreating(true)}
 				/>
 			),
@@ -343,6 +385,7 @@ export function GalleryView() {
 			onRefresh={() => void refresh({ forceCatalog: true })}
 			onImport={() => void onPickImport()}
 			onMoonvy={showMoonvy}
+			onPsImport={() => showPsImport()}
 			onCreate={() => setCreating(true)}
 			onBrowseStyles={() => stylesRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })}
 		/>
@@ -514,6 +557,23 @@ export function GalleryView() {
 					try { await enterCreated(created); }
 					catch (error) { notify({ message: t("gallery.moonvy.openFailed"), error }); }
 				}} />
+			) : null}
+
+			{psImport.open ? (
+				<PsImportDialog
+					initialPackage={psImport.pkg}
+					onClose={closePsImport}
+					onCommitted={async (committed) => {
+						closePsImport();
+						await refresh();
+						if (!mountedRef.current) return;
+						await getPluginCtx().official.navigation.open({
+							target: "new-session",
+							cwd: committed.cwd,
+							draft: committed.draft,
+						});
+					}}
+				/>
 			) : null}
 
 			{importTarget ? (

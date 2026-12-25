@@ -96,6 +96,13 @@ Open Vetta 的业务代码保留在 `src/renderer/features/design/vetta/`，宿�
   缺标注可保留原图，权限拒绝则中止。`moonvyLayers.ts` 将标注转为静态 JSX 和本地图片引用，不执行外来源码；
   使用新建项目 ID 和独占写入，不向旧稿同步。回归：`moonvy.test.ts`、`moonvyLayers.test.ts`、
   `moonvy-import.test.ts`、`MoonvyImportDialog.test.tsx`。
+- 画廊「从 PS 导入」支持 Photoshop 2022+ UXP 插件（`packages/ps-uxp-plugin/`）推送或本地拖入 `.psvet`
+  移交包。`src/shared/design/psHandoff.ts` 复用 `decodeDesignArchive` 与魔数校验，仅放行 `manifest.json`、
+  `boards/*/spec.json` 与 PNG/JPEG/WebP 位图，拒绝可执行源码与 SVG。`psReceiver.ts` 按需启动本地受控接收服务
+  （默认 `127.0.0.1`，可选局域网 + 短期配对码 `Authorization: Bearer` 恒时校验，拒绝浏览器 `http/https` Origin），
+  校验后仅暂存内存并通知主窗口；用户显式勾选画板确认后才由 Main 建项目并独占写入 `design-resources/ps-handoff/`，
+  进入预置 `@skill:vetta-ui-design` 的重构会话。回归：`psHandoff.test.ts`、`psReceiver.test.ts`、
+  `PsImportDialog.test.tsx`、`packages/ps-uxp-plugin/src/core/classifier.test.ts`。
 
 ## 回归与重建
 

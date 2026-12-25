@@ -132,6 +132,79 @@ export type DesignMoonvyResponse =
       | { name: string; boards: MoonvyBoard[] }
       | MoonvyConversion
     ));
+
+export type PsHandoffScale = 1 | 2 | 3;
+
+export interface PsHandoffBoardInfo {
+  id: string;
+  title: string;
+  width: number;
+  height: number;
+  x: number;
+  y: number;
+  textCount: number;
+  boxCount: number;
+  assetCount: number;
+}
+
+export interface PsHandoffPackageSummary {
+  packageId: string;
+  name: string;
+  exportedAt: string;
+  scale: PsHandoffScale;
+  source: 'push' | 'file';
+  boards: PsHandoffBoardInfo[];
+  assetCount: number;
+}
+
+export interface PsReceiverStatus {
+  running: boolean;
+  port: number | null;
+  token: string | null;
+  allowLan: boolean;
+  urls: string[];
+}
+
+export type DesignPsRequest =
+  | { op: 'status' }
+  | { op: 'start'; allowLan?: boolean }
+  | { op: 'stop' }
+  | { op: 'rotateToken' }
+  | { op: 'pickFile' }
+  | { op: 'loadBuffer'; fileName: string; data: string }
+  | { op: 'preview'; packageId: string; boardId: string }
+  | {
+      op: 'commit';
+      packageId: string;
+      projectName: string;
+      boardIds: string[];
+      scale?: PsHandoffScale;
+      locale?: string;
+    }
+  | { op: 'discard'; packageId: string };
+
+export type DesignPsResponse =
+  | DesignFailure
+  | ({ ok: true } & (
+      | { status: PsReceiverStatus }
+      | { cancelled: true }
+      | { package: PsHandoffPackageSummary }
+      | { dataUrl: string }
+      | {
+          projectId: string;
+          cwd: string;
+          resourcesDir: string;
+          draft: string;
+          boardCount: number;
+          assetCount: number;
+        }
+      | { discarded: true }
+    ));
+
+export interface DesignPsIncomingEvent {
+  package: PsHandoffPackageSummary;
+}
+
 export type DesignProjectsRequest =
   | { op: 'list' }
   | { op: 'create'; name: string }

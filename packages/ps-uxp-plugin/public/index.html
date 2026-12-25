@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <title>CodeKiln Vetta 导出</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app">
+    <header class="header">
+      <div class="header-text">
+        <div class="title">CodeKiln Vetta 导出</div>
+        <div id="doc-name" class="subtitle">未检测到打开的 PSD 文档</div>
+      </div>
+      <sp-action-button id="btn-refresh" quiet size="s">刷新画板</sp-action-button>
+    </header>
+
+    <section class="card">
+      <div class="section-row">
+        <span class="section-label">画板列表</span>
+        <div class="inline-actions">
+          <span id="board-count" class="muted">0 张</span>
+          <sp-action-button id="btn-toggle-all" quiet size="s">全选</sp-action-button>
+        </div>
+      </div>
+      <div id="board-list" class="board-list">
+        <div class="empty">请先在 Photoshop 中打开设计稿，然后点击「刷新画板」。</div>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="section-row">
+        <span class="section-label">设计稿倍率（用于 Vetta / 小程序换算）</span>
+      </div>
+      <div class="scale-row">
+        <label class="scale-option"><input type="radio" name="scale" value="1" /> @1x</label>
+        <label class="scale-option"><input type="radio" name="scale" value="2" checked /> @2x (750→375)</label>
+        <label class="scale-option"><input type="radio" name="scale" value="3" /> @3x</label>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="section-row">
+        <span class="section-label">直连 CodeKiln（本机或局域网）</span>
+        <span id="conn-badge" class="badge">未连接</span>
+      </div>
+      <div class="field">
+        <label class="field-label" for="input-conn">连接信息（直接粘贴 CodeKiln 复制的地址#配对码）</label>
+        <input id="input-conn" type="text" placeholder="http://127.0.0.1:49200#ck-xxxxxx" />
+      </div>
+      <div class="field-row">
+        <div class="field grow">
+          <label class="field-label" for="input-token">配对码</label>
+          <input id="input-token" type="text" placeholder="ck-xxxxxx" />
+        </div>
+        <sp-action-button id="btn-test" size="s">测试连接</sp-action-button>
+      </div>
+    </section>
+
+    <section class="progress-wrap">
+      <div id="status-text" class="status-text">就绪</div>
+      <div class="progress-track">
+        <div id="progress-bar" class="progress-bar"></div>
+      </div>
+    </section>
+
+    <footer class="footer">
+      <sp-button id="btn-push" variant="cta">发送到 CodeKiln</sp-button>
+      <sp-button id="btn-save" variant="secondary">导出 .psvet 文件</sp-button>
+    </footer>
+  </div>
+  <script src="main.js"></script>
+</body>
+</html>

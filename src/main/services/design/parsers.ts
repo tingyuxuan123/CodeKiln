@@ -1,3 +1,4 @@
+import { PS_HANDOFF_MAX_BOARDS, PS_HANDOFF_MAX_BYTES } from '@shared/design/psHandoff';
 import type {
   DesignCanvasPresence,
   DesignCaptureRequest,
@@ -8,6 +9,7 @@ import type {
   DesignOpenFilesRequest,
   DesignPreviewRequest,
   DesignProjectsRequest,
+  DesignPsRequest,
   DesignRootRef,
   DesignRuntimeRegistration,
   DesignSaveAsRequest,
@@ -58,6 +60,67 @@ export function parseMoonvy(v: unknown): DesignMoonvyRequest | null {
   )
     return null;
   return { op: 'convert', url, ids: [...v.ids] };
+}
+
+const psBoardId = (id: unknown): id is string =>
+  typeof id === 'string' && /^[a-z0-9][a-z0-9_-]{0,63}$/i.test(id);
+
+export function parsePs(v: unknown): DesignPsRequest | null {
+  if (!record(v)) return null;
+  if (
+    (v.op === 'status' || v.op === 'stop' || v.op === 'rotateToken' || v.op === 'pickFile') &&
+    keys(v, ['op'])
+  ) {
+    return { op: v.op };
+  }
+  if (
+    v.op === 'start' &&
+    keys(v, ['op', 'allowLan']) &&
+    (v.allowLan === undefined || typeof v.allowLan === 'boolean')
+  ) {
+    return { op: 'start', ...(typeof v.allowLan === 'boolean' ? { allowLan: v.allowLan } : {}) };
+  }
+  if (
+    v.op === 'loadBuffer' &&
+    keys(v, ['op', 'fileName', 'data']) &&
+    token(v.fileName) &&
+    text(v.data, Math.ceil(PS_HANDOFF_MAX_BYTES * 1.4))
+  ) {
+    return { op: 'loadBuffer', fileName: v.fileName, data: v.data };
+  }
+  if (
+    v.op === 'preview' &&
+    keys(v, ['op', 'packageId', 'boardId']) &&
+    token(v.packageId) &&
+    psBoardId(v.boardId)
+  ) {
+    return { op: 'preview', packageId: v.packageId, boardId: v.boardId };
+  }
+  if (v.op === 'discard' && keys(v, ['op', 'packageId']) && token(v.packageId)) {
+    return { op: 'discard', packageId: v.packageId };
+  }
+  if (
+    v.op === 'commit' &&
+    keys(v, ['op', 'packageId', 'projectName', 'boardIds', 'scale', 'locale']) &&
+    token(v.packageId) &&
+    validDesignProjectName(v.projectName) &&
+    strings(v.boardIds, PS_HANDOFF_MAX_BOARDS) &&
+    v.boardIds.length > 0 &&
+    v.boardIds.every(psBoardId) &&
+    new Set(v.boardIds).size === v.boardIds.length &&
+    (v.scale === undefined || v.scale === 1 || v.scale === 2 || v.scale === 3) &&
+    (v.locale === undefined || text(v.locale, 32))
+  ) {
+    return {
+      op: 'commit',
+      packageId: v.packageId,
+      projectName: v.projectName,
+      boardIds: [...v.boardIds],
+      ...(v.scale === 1 || v.scale === 2 || v.scale === 3 ? { scale: v.scale } : {}),
+      ...(typeof v.locale === 'string' ? { locale: v.locale } : {}),
+    };
+  }
+  return null;
 }
 
 export function parseProjects(v: unknown): DesignProjectsRequest | null {

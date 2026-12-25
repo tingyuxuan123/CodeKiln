@@ -77,6 +77,36 @@ it('月维只向主窗口开放，限定链接和所选画板，不接受资源�
   });
   expect(moonvy).toHaveBeenCalledWith({ op: 'scan', url }, expect.any(AbortSignal));
 });
+it('PS 导入只向主窗口开放，严格校验操作参数，不放行任意路径或非法画板 ID', async () => {
+  const { event, deps } = await fixture();
+  const ps = {
+    request: vi.fn(async () => ({
+      ok: true as const,
+      status: { running: false, port: null, token: null, allowLan: false, urls: [] },
+    })),
+    releaseOwner: vi.fn(),
+  };
+  const { ps: request } = createDesignHandlers({ ...deps, ps: ps as never });
+  for (const raw of [
+    { op: 'start', port: 8080 },
+    { op: 'commit', packageId: 'p1', projectName: '../evil', boardIds: ['board-01'] },
+    { op: 'commit', packageId: 'p1', projectName: 'ok', boardIds: [] },
+    { op: 'commit', packageId: 'p1', projectName: 'ok', boardIds: ['board-01', 'board-01'] },
+    { op: 'commit', packageId: 'p1', projectName: 'ok', boardIds: ['../bad'] },
+    { op: 'commit', packageId: 'p1', projectName: 'ok', boardIds: ['board-01'], scale: 4 },
+    { op: 'preview', packageId: 'p1', boardId: '../etc/passwd' },
+  ]) {
+    expect(await request(event, raw)).toMatchObject({ ok: false, code: 'INVALID_ARGUMENT' });
+  }
+  const dedicated = createDesignHandlers({ ...deps, ps: ps as never, dedicatedSession: () => 's' });
+  expect(await dedicated.ps(event, { op: 'status' })).toMatchObject({
+    ok: false,
+    code: 'PERMISSION_DENIED',
+  });
+  expect(ps.request).not.toHaveBeenCalled();
+  expect(await request(event, { op: 'status' })).toMatchObject({ ok: true });
+  expect(ps.request).toHaveBeenCalledWith(7, { op: 'status' }, null);
+});
 it.each([
   ['c:\\工作区\\app', 'C:/工作区/app'],
   ['c:\\', 'C:/'],

@@ -215,6 +215,9 @@ import type {
   DesignPreviewResponse,
   DesignProjectsRequest,
   DesignProjectsResponse,
+  DesignPsIncomingEvent,
+  DesignPsRequest,
+  DesignPsResponse,
   DesignResult,
   DesignRootInfo,
   DesignRootRef,
@@ -1794,6 +1797,10 @@ const electronAPI = {
       ipcRenderer.invoke(IPC_CHANNELS.DESIGN_PROJECTS, request),
     moonvy: (request: DesignMoonvyRequest): Promise<DesignMoonvyResponse> =>
       ipcRenderer.invoke(IPC_CHANNELS.DESIGN_MOONVY, request),
+    ps: (request: DesignPsRequest): Promise<DesignPsResponse> =>
+      ipcRenderer.invoke(IPC_CHANNELS.DESIGN_PS, request),
+    onPsIncoming: (callback: (event: DesignPsIncomingEvent) => void): (() => void) =>
+      subscribeDesign(IPC_CHANNELS.DESIGN_PS_INCOMING, callback),
     preview: (request: DesignPreviewRequest): Promise<DesignPreviewResponse> =>
       ipcRenderer.invoke(IPC_CHANNELS.DESIGN_PREVIEW, request),
     watch: (request: DesignWatchRequest): Promise<DesignWatchResponse> =>

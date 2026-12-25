@@ -914,6 +914,10 @@ export const IPC_PRODUCT_COVERAGE = {
   DESIGN_OPEN_FILES: excluded('Design share import through a user-confirmed native file picker.'),
   DESIGN_PROJECTS: excluded('Design gallery project creation and reversible visibility controls.'),
   DESIGN_MOONVY: excluded('User-selected Moonvy artboards imported from the design gallery.'),
+  DESIGN_PS: excluded('User-confirmed Photoshop UXP handoff import and local receiver controls.'),
+  DESIGN_PS_INCOMING: excluded(
+    'Push notification when Photoshop UXP plugin sends a validated handoff package.'
+  ),
   DESIGN_PREVIEW: excluded('Isolated sandbox origin for read-only design share previews.'),
   DESIGN_WATCH: excluded('Design runtime directory watch.'),
   DESIGN_UNWATCH: excluded('Design runtime directory watch.'),

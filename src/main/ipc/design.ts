@@ -28,6 +28,7 @@ import {
   parseOpenFiles,
   parsePreview,
   parseProjects,
+  parsePs,
   parseRegistration,
   parseRoot,
   parseSaveAs,
@@ -39,6 +40,7 @@ import {
 } from '../services/design/parsers';
 import { DesignPreviewService } from '../services/design/preview';
 import { DesignProjectsService } from '../services/design/projects';
+import { DesignPsReceiverService } from '../services/design/psReceiver';
 import { resolveDesignRoot } from '../services/design/roots';
 import { DesignScriptService } from '../services/design/scripts';
 import { checkedPath } from '../services/design/security';
@@ -79,6 +81,7 @@ export function createDesignHandlers(deps: {
   /** 独立设计窗口绑定的根会话（Main 权威）；主窗口等其它 sender 返回 null。 */
   dedicatedSession(senderId: number): string | null;
   projects?: DesignProjectsService;
+  ps?: DesignPsReceiverService;
   moonvy?(
     request: Exclude<DesignMoonvyRequest, { op: 'cancel' }>,
     signal: AbortSignal
@@ -112,6 +115,7 @@ export function createDesignHandlers(deps: {
     deps.capture.releaseOwner(owner);
     deps.scripts.releaseOwner(owner);
     deps.preview?.releaseOwner(owner);
+    deps.ps?.releaseOwner(owner);
   };
   const guard =
     (handler: Handler): Handler =>
@@ -207,6 +211,13 @@ export function createDesignHandlers(deps: {
       } finally {
         if (imports.get(owner) === controller) imports.delete(owner);
       }
+    }),
+    ps: guard(async (event, raw) => {
+      mainOnly(event);
+      const request = parsePs(raw);
+      return request && deps.ps
+        ? deps.ps.request(event.sender.id, request, deps.owner(event.sender.id))
+        : invalid();
     }),
     preview: guard(async (event, raw) => {
       const request = parsePreview(raw);
@@ -344,6 +355,12 @@ export function registerDesignHandlers(): void {
     const watch = new DesignWatchService(send);
     const storage = new DesignStorage(getDesignPaths().storageDir);
     const preview = new DesignPreviewService();
+    const projects = new DesignProjectsService(
+      join(app.getPath('documents'), 'EnsoCode', 'Designs'),
+      registry,
+      storage
+    );
+    const ps = new DesignPsReceiverService(send, projects);
     handlers = createDesignHandlers({
       trusted,
       owner,
@@ -354,11 +371,8 @@ export function registerDesignHandlers(): void {
       storage,
       moonvy: async (request, signal) =>
         (await import('../services/design/moonvyReader')).requestMoonvy(request, signal),
-      projects: new DesignProjectsService(
-        join(app.getPath('documents'), 'EnsoCode', 'Designs'),
-        registry,
-        storage
-      ),
+      projects,
+      ps,
       preview,
       projectRoot: async (sessionId) => (await import('./agent')).designSessionRoot(sessionId),
       canvasCwds: setDesignCanvasCwds,
@@ -371,6 +385,7 @@ export function registerDesignHandlers(): void {
       scripts.dispose();
       watch.dispose();
       void preview.dispose();
+      void ps.dispose();
     };
     return handlers;
   };
@@ -382,6 +397,7 @@ export function registerDesignHandlers(): void {
     [IPC_CHANNELS.DESIGN_OPEN_FILES, 'openFiles'],
     [IPC_CHANNELS.DESIGN_PROJECTS, 'projects'],
     [IPC_CHANNELS.DESIGN_MOONVY, 'moonvy'],
+    [IPC_CHANNELS.DESIGN_PS, 'ps'],
     [IPC_CHANNELS.DESIGN_PREVIEW, 'preview'],
     [IPC_CHANNELS.DESIGN_WATCH, 'watch'],
     [IPC_CHANNELS.DESIGN_UNWATCH, 'unwatch'],
