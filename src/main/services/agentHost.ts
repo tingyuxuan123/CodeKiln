@@ -159,7 +159,6 @@ import {
   withPluginAgentTypes,
 } from './pluginRuntime';
 import { killAndWaitExit } from './processExit';
-import { bundledRtkPath } from './rtkBinary';
 import { pickSubagentModelPresets, pickSubagentModelRefs } from './subagentModels';
 import { readStoredSystemPrompt } from './systemPromptStore';
 import { titleModelCandidates } from './titleSummary';
@@ -725,13 +724,6 @@ export function startAgentWorker(): void {
       ...process.env,
       ENSO_AGENT_DATA_DIR: agentDataDir(),
       PI_CODING_AGENT_DIR: path.join(app.getPath('userData'), 'agent', 'pi-agent'),
-      ENSO_RTK_PATH: bundledRtkPath({
-        packaged: app.isPackaged,
-        resourcesPath: process.resourcesPath,
-        appPath: app.getAppPath(),
-        platform: process.platform,
-        arch: process.arch,
-      }),
     },
   });
   worker = child;
@@ -1429,7 +1421,6 @@ export function resolveAgentTypeSpawnConfig(
       remote: context?.remote === true,
       preference: state?.windowsLocalShell,
     }),
-    exploreFold: state?.exploreFoldEnabled === true,
     workspaceWrite: !disabledTools.includes(WORKSPACE_WRITE_TOOL_ID),
   };
   const profileToolIds = expectedAgentTypeToolIds(definition.tools, {
@@ -1588,7 +1579,6 @@ export function spawnSession(
   const loadHarnessAssets = state?.loadHarnessAssets === true;
   const trustedProjectCode = projectTrustedCode(state?.projects, projectId);
   const windowsLocalShell = parseWindowsLocalShell(state?.windowsLocalShell);
-  const exploreFoldEnabled = state?.exploreFoldEnabled === true;
   const editMode = resolveEditMode(state?.editMode, state?.hashlineEditEnabled);
   const compactStrategy = resolveCompactStrategy(
     state?.compactStrategy,
@@ -1645,9 +1635,7 @@ export function spawnSession(
     ...(loadHarnessAssets ? { loadHarnessAssets: true } : {}),
     ...(trustedProjectCode.length > 0 ? { trustedProjectCode } : {}),
     ...(windowsLocalShell !== 'auto' ? { windowsLocalShell } : {}),
-    rtkEnabled: state?.rtkEnabled !== false,
     microcompactEnabled: state?.microcompactEnabled !== false,
-    ...(exploreFoldEnabled ? { exploreFoldEnabled: true } : {}),
     editMode,
     ...(compactStrategy !== 'standard' ? { compactStrategy } : {}),
     ...(smartCompactEnabled ? { smartCompactEnabled: true } : {}),
@@ -1695,7 +1683,6 @@ export function spawnSession(
         remote: remote !== undefined,
         preference: windowsLocalShell,
       }),
-      exploreFold: exploreFoldEnabled,
       workspaceWrite: !presetApplied.disabledTools.includes(WORKSPACE_WRITE_TOOL_ID),
     });
   }

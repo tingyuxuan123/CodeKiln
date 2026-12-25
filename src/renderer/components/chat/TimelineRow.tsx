@@ -22,7 +22,6 @@ import {
   CircleCheck,
   ClipboardCheck,
   ClipboardList,
-  Compass,
   FilePlus,
   FileText,
   FolderOpen,
@@ -93,7 +92,6 @@ import { isMissingFileRead } from '@/stores/sessions/missingFileRead';
 import { canRequestSteerWithdrawal, canWithdrawMessage } from '@/stores/sessions/reducer';
 import { formatDuration, formatTokens } from '@/stores/sessions/stats';
 import {
-  exploreStepsKey,
   type ImageRead,
   isCompletedImageRead,
   isReadOnlyTool,
@@ -147,7 +145,6 @@ import { LocalFileTrigger, Markdown } from './Markdown';
 import { mentionChipClass } from './MentionChip';
 import { fileMentionBasename, splitInlineMentions, splitMentionRefs } from './mentionComposer';
 import { ReadFileView } from './ReadFileView';
-import { RtkToolStatsBar } from './RtkToolStatsBar';
 import { SlashChip, slashChipClass, splitSlashCommand } from './SlashChip';
 import { ScriptOrchestrationIcon, type StepIconComponent, ThinkingSparkIcon } from './StepIcons';
 import { type DelegationMemory, SubagentDelegation } from './SubagentDelegation';
@@ -200,7 +197,6 @@ function sameImageReads(a: ImageRead[], b: ImageRead[]): boolean {
           image.output === next.output &&
           image.approvalReview === next.approvalReview &&
           image.pluginArtifacts === next.pluginArtifacts &&
-          image.rtk === next.rtk &&
           image.notices === next.notices)
       );
     })
@@ -303,7 +299,6 @@ function itemEqual(prev: TimelineRowProps, next: TimelineRowProps): boolean {
         a.source === b.source &&
         a.nestedPending === b.nestedPending &&
         (a.sandbox === b.sandbox || JSON.stringify(a.sandbox) === JSON.stringify(b.sandbox)) &&
-        a.rtk === b.rtk &&
         a.shellFailure?.kind === b.shellFailure?.kind &&
         a.shellFailure?.exitCode === b.shellFailure?.exitCode &&
         a.backgroundTaskId === b.backgroundTaskId &&
@@ -344,10 +339,7 @@ function itemEqual(prev: TimelineRowProps, next: TimelineRowProps): boolean {
         a.worklog?.failed === b.worklog?.failed &&
         a.worklog?.checkFailures === b.worklog?.checkFailures &&
         a.worklog?.rechecked === b.worklog?.rechecked &&
-        (!!a.worklog || !!a.browser || sameGroupOutcomes(a.children, b.children)) &&
-        a.explore?.goal === b.explore?.goal &&
-        a.explore?.report === b.explore?.report &&
-        a.explore?.steps === b.explore?.steps
+        (!!a.worklog || !!a.browser || sameGroupOutcomes(a.children, b.children))
       );
     case 'error':
       return b.kind === 'error' && a.text === b.text;
@@ -2389,107 +2381,49 @@ function ToolGroupRow({
     checkFailures,
     rechecked,
   } = summarizeToolOutcomes(item.children);
-  const explore = item.explore;
   const running = item.exploring;
-  const unifiedCompact = compact && !explore && !item.terminal;
+  const unifiedCompact = compact && !item.terminal;
   // 精简过程组统一使用 Layers 图标，与单条终端/搜索行形成清晰视觉区分
-  const groupIcon = explore ? Compass : item.terminal ? Terminal : unifiedCompact ? Layers : Search;
-  const kind = explore
-    ? toolLabel('explore_fold', t)
-    : item.terminal
-      ? t(running ? 'Executing' : 'Terminal')
-      : unifiedCompact
-        ? undefined
-        : t('{{count}} tool calls', { count: item.count });
-  const detail = explore
-    ? [explore.goal, t('{{count}} tool calls', { count: item.count })].filter(Boolean)
-    : item.terminal
-      ? [t('{{count}} command(s)', { count: item.count })]
-      : parts;
+  const groupIcon = item.terminal ? Terminal : unifiedCompact ? Layers : Search;
+  const kind = item.terminal
+    ? t(running ? 'Executing' : 'Terminal')
+    : unifiedCompact
+      ? undefined
+      : t('{{count}} tool calls', { count: item.count });
+  const detail = item.terminal ? [t('{{count}} command(s)', { count: item.count })] : parts;
   const summaryNode = unifiedCompact ? (
     <StepTallyInline stats={item.stats} t={t} />
   ) : detail.length > 0 ? (
     <span className="min-w-0 truncate">{detail.join(' · ')}</span>
   ) : undefined;
-  const head = (
-    <div data-explore-head={explore ? '' : undefined}>
-      <ToolSummaryRow
-        icon={groupIcon}
-        kind={kind}
-        separator={!unifiedCompact}
-        summary={summaryNode}
-        animate={false}
-        status={
-          failedCount > 0 || notFoundCount > 0 || checkFailures > 0 || rechecked ? (
-            <span className="inline-flex shrink-0 items-center gap-1.5">
-              <CheckStatus count={checkFailures} rechecked={failedCount === 0 && rechecked} />
-              {failedCount > 0 && (
-                <span className="shrink-0 whitespace-nowrap rounded-full bg-destructive/10 px-1.5 py-px text-[calc(11rem/14)] font-medium text-destructive tabular-nums">
-                  {t('{{count}} failed', { count: failedCount })}
-                </span>
-              )}
-              {notFoundCount > 0 && (
-                <span className="shrink-0 whitespace-nowrap rounded-full bg-secondary/80 px-1.5 py-px text-[calc(11rem/14)] text-muted-foreground tabular-nums">
-                  {t('{{count}} not found', { count: notFoundCount })}
-                </span>
-              )}
-            </span>
-          ) : undefined
-        }
-        running={running}
-        expanded={item.expanded}
-        title={explore?.goal}
-        onToggle={() => {
-          if (explore?.steps) onToggle?.(exploreStepsKey(item.key));
-          onToggle?.(item.key);
-        }}
-      />
-    </div>
-  );
-  if (!explore) return head;
-  // 探索组首层展开只给目标与结果，过程另开一层才平铺原始行
   return (
-    <>
-      {head}
-      <AnimatedCollapse open={item.expanded}>
-        <div
-          data-slot="tool-details"
-          className="relative z-[1] mt-1.5 mb-2 overflow-hidden rounded-[calc(11rem/14)] border border-border/75 bg-card/95 text-sm shadow-[0_1px_2px_rgb(0_0_0/0.04)] dark:shadow-[0_1px_3px_rgb(0_0_0/0.35)]"
-        >
-          {explore.goal && (
-            <div className="border-b border-border/55 bg-secondary/25 px-3.5 py-2.5">
-              <div className="mb-1 text-[calc(11rem/14)] font-medium text-muted-foreground">
-                {t('Goal')}
-              </div>
-              <p className="whitespace-pre-wrap text-[calc(13rem/14)] leading-relaxed">
-                {explore.goal}
-              </p>
-            </div>
-          )}
-          {explore.report && (
-            <div className="border-b border-border/55 px-3.5 py-2.5">
-              <div className="mb-1 text-[calc(11rem/14)] font-medium text-muted-foreground">
-                {t('Result')}
-              </div>
-              <Markdown text={explore.report} />
-            </div>
-          )}
-          <button
-            type="button"
-            onClick={() => onToggle?.(exploreStepsKey(item.key))}
-            className="flex w-full items-center gap-1.5 bg-secondary/30 px-3.5 py-2 text-left text-[calc(11.5rem/14)] text-muted-foreground transition-colors hover:bg-secondary/65 hover:text-foreground"
-          >
-            <ChevronRight
-              className={cn('h-3 w-3 shrink-0 transition-transform', explore.steps && 'rotate-90')}
-            />
-            <span className="font-medium">
-              {explore.steps ? t('Hide process') : t('Show process')}
-            </span>
-            <span className="opacity-75">· {t('{{count}} tool calls', { count: item.count })}</span>
-          </button>
-        </div>
-      </AnimatedCollapse>
-    </>
+    <ToolSummaryRow
+      icon={groupIcon}
+      kind={kind}
+      separator={!unifiedCompact}
+      summary={summaryNode}
+      animate={false}
+      status={
+        failedCount > 0 || notFoundCount > 0 || checkFailures > 0 || rechecked ? (
+          <span className="inline-flex shrink-0 items-center gap-1.5">
+            <CheckStatus count={checkFailures} rechecked={failedCount === 0 && rechecked} />
+            {failedCount > 0 && (
+              <span className="shrink-0 whitespace-nowrap rounded-full bg-destructive/10 px-1.5 py-px text-[calc(11rem/14)] font-medium text-destructive tabular-nums">
+                {t('{{count}} failed', { count: failedCount })}
+              </span>
+            )}
+            {notFoundCount > 0 && (
+              <span className="shrink-0 whitespace-nowrap rounded-full bg-secondary/80 px-1.5 py-px text-[calc(11rem/14)] text-muted-foreground tabular-nums">
+                {t('{{count}} not found', { count: notFoundCount })}
+              </span>
+            )}
+          </span>
+        ) : undefined
+      }
+      running={running}
+      expanded={item.expanded}
+      onToggle={() => onToggle?.(item.key)}
+    />
   );
 }
 
@@ -2769,7 +2703,6 @@ function ReadImagesRow({ images }: { images: ImageRead[] }) {
               {!!image.pluginArtifacts?.length && (
                 <PluginArtifactsCard artifacts={image.pluginArtifacts} />
               )}
-              {image.rtk && <RtkToolStatsBar value={image.rtk} />}
               {image.notices && <ToolNotices notices={image.notices} />}
             </Fragment>
           ))}
@@ -3275,7 +3208,6 @@ function ToolRow({ item }: { item: Extract<TimelineItem, { kind: 'tool' }> }) {
                 output={item.output ?? null}
                 state={item.state}
               />
-              <RtkToolStatsBar value={item.rtk} />
             </ToolContentScroller>
           )}
           <ToolNotices notices={notices} />

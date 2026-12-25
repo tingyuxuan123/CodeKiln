@@ -145,6 +145,27 @@ describe('settings广播策略', () => {
     });
   });
 
+  it.each([IPC_CHANNELS.SETTINGS_WRITE, IPC_CHANNELS.SETTINGS_WRITE_KEY])(
+    '%s 保存其他偏好时丢弃已移除的上下文开关',
+    async (channel) => {
+      const settings = await import('./settings');
+      settings.registerSettingsHandlers();
+      const event = { sender: mocks.windows[0].webContents };
+      const store = {
+        state: { exploreFoldEnabled: true, rtkEnabled: false, microcompactEnabled: false },
+      };
+      const args =
+        channel === IPC_CHANNELS.SETTINGS_WRITE
+          ? [{ 'enso-settings': store }]
+          : ['enso-settings', store];
+      expect(await mocks.handlers.get(channel)?.(event, ...args)).toBe(true);
+      expect(settings.flushSettings()).toBe(true);
+      const disk = JSON.parse(readFileSync(path.join(userData, 'settings.json'), 'utf8'));
+      expect(disk['enso-settings'].state).toEqual({ microcompactEnabled: false });
+      expect(settings.readSettings()?.['enso-settings']).toEqual(disk['enso-settings']);
+    }
+  );
+
   it('does not accept retired Bot settings as writable fields', async () => {
     const settings = await import('./settings');
     expect(settings.SETTINGS_STATE_FIELDS).not.toContain('botModeEnabled');
@@ -155,18 +176,20 @@ describe('settings广播策略', () => {
   it('设置白名单同时保留 canonical editMode 与只读迁移用旧字段', async () => {
     const { CONFIG_SYNC_COMMIT_FIELDS, SETTINGS_STATE_FIELDS } = await import('./settings');
     expect(SETTINGS_STATE_FIELDS).toContain('editMode');
-    expect(SETTINGS_STATE_FIELDS).toContain('rtkEnabled');
     expect(SETTINGS_STATE_FIELDS).toContain('hashlineEditEnabled');
     expect(CONFIG_SYNC_COMMIT_FIELDS).toContain('editMode');
     expect(CONFIG_SYNC_COMMIT_FIELDS).not.toContain('hashlineEditEnabled');
   });
 
-  it('不再接受已移除的 LCU 设置', async () => {
-    const settings = await import('./settings');
-    expect(settings.SETTINGS_STATE_FIELDS).not.toContain('lcuEnabled');
-    expect(settings.CONFIG_SYNC_COMMIT_FIELDS).not.toContain('lcuEnabled');
-    expect(settings.patchSettingsState('lcuEnabled', true)).toMatchObject({ ok: false });
-  });
+  it.each(['lcuEnabled', 'exploreFoldEnabled', 'rtkEnabled'])(
+    '不再接受已移除的设置 %s',
+    async (key) => {
+      const settings = await import('./settings');
+      expect(settings.SETTINGS_STATE_FIELDS).not.toContain(key);
+      expect(settings.CONFIG_SYNC_COMMIT_FIELDS).not.toContain(key);
+      expect(settings.patchSettingsState(key, true)).toMatchObject({ ok: false });
+    }
+  );
 
   it('Microcompaction 开关可持久化，只接受布尔值，且不在配置同步提交白名单', async () => {
     const settings = await import('./settings');

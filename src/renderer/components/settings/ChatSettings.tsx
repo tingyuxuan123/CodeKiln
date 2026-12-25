@@ -15,9 +15,7 @@ import {
   AUTO_DELETE_ARCHIVED_DAYS,
 } from '@/stores/settings/autoArchiveIdleDays';
 import { CompactReserveTokensSection } from './CompactReserveTokensSection';
-import { NewSessionBadge } from './NewSessionBadge';
 import {
-  SETTINGS_CARD_CLASS,
   SETTINGS_PANEL_CARD_CLASS,
   SettingsPageHeader,
   SettingsRow,
@@ -178,56 +176,12 @@ function TimelineDisplaySection() {
 
 function ContextCompactionSection() {
   const { t } = useI18n();
-  const exploreFoldEnabled = useSettingsStore((s) => s.exploreFoldEnabled);
-  const setExploreFoldEnabled = useSettingsStore((s) => s.setExploreFoldEnabled);
-  const rtkEnabled = useSettingsStore((s) => s.rtkEnabled);
-  const setRtkEnabled = useSettingsStore((s) => s.setRtkEnabled);
 
   return (
     <SettingsSection title={t('Context & compaction')}>
       <div className={`${SETTINGS_PANEL_CARD_CLASS} space-y-[16px] p-[16px]`}>
         <SmartCompactPicker />
         <CompactReserveTokensSection />
-      </div>
-      <div className={SETTINGS_CARD_CLASS}>
-        <SettingsRow
-          rowId="tools.exploreFold"
-          title={
-            <>
-              {t('Explore fold')}
-              <NewSessionBadge />
-            </>
-          }
-          description={t(
-            'Let the agent mark exploratory reads and keep only a short report in later model context. Timeline stays intact.'
-          )}
-          control={
-            <Switch
-              aria-label={t('Explore fold')}
-              checked={exploreFoldEnabled}
-              onCheckedChange={(value) => setExploreFoldEnabled(value === true)}
-            />
-          }
-        />
-        <SettingsRow
-          rowId="tools.rtkEnabled"
-          title={
-            <>
-              {t('RTK command compression')}
-              <NewSessionBadge />
-            </>
-          }
-          description={t(
-            'Compress supported command output before it enters the model context. Takes effect on new conversations.'
-          )}
-          control={
-            <Switch
-              aria-label={t('RTK command compression')}
-              checked={rtkEnabled}
-              onCheckedChange={(value) => setRtkEnabled(value === true)}
-            />
-          }
-        />
       </div>
     </SettingsSection>
   );

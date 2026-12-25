@@ -360,7 +360,6 @@ describe('agentHost agent type tool filtering', () => {
   it('proof 使用父会话 spawn 时的工具档，而不是后来的全局设置', () => {
     rememberParentToolProfile('parent-snapshot', {
       editMode: 'replace',
-      exploreFold: false,
     });
     expect(expectedAgentTypeToolIds('all', { parentSessionId: 'parent-snapshot' })).toEqual([
       'read',

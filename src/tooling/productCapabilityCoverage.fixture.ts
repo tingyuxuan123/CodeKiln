@@ -45,10 +45,6 @@ export const SETTINGS_DATA_COVERAGE = {
   ),
   loadHarnessAssets: surfaces('general.load-harness-assets'),
   windowsLocalShell: surfaces('general.windows-local-shell'),
-  exploreFoldEnabled: excluded(
-    'Explore-fold is a desktop session preference, not an Enso capability.'
-  ),
-  rtkEnabled: excluded('RTK command compression is a desktop session preference.'),
   microcompactEnabled: excluded(
     'Microcompaction context clearing is a device-local desktop session preference.'
   ),
@@ -194,10 +190,6 @@ export const SETTINGS_ACTION_COVERAGE = {
   setLoadLocalSkills: surfaces('general.load-local-skills'),
   setLoadHarnessAssets: surfaces('general.load-harness-assets'),
   setWindowsLocalShell: surfaces('general.windows-local-shell'),
-  setExploreFoldEnabled: excluded(
-    'Explore-fold is a desktop session preference, not an Enso capability.'
-  ),
-  setRtkEnabled: excluded('RTK command compression is a desktop session preference.'),
   setDesignEnabled: excluded('UI design canvas is a device-local desktop session preference.'),
   setProtectedActionsInCode: excluded(
     'Protected-action confirmation floor for Code sessions; desktop safety preference.'

@@ -30,7 +30,10 @@ beforeAll(async () => {
   writeFileSync(
     file,
     JSON.stringify({
-      'enso-settings': { version: 7, state: { theme: 'dark', providers: [] } },
+      'enso-settings': {
+        version: 7,
+        state: { theme: 'dark', providers: [], exploreFoldEnabled: true, rtkEnabled: false },
+      },
       'enso-conversations': { state: { conversations: { keep: true } } },
     })
   );
@@ -54,6 +57,13 @@ describe('config sync settings transaction', () => {
       statSync(result.backupPath as string).mode & (process.platform === 'win32' ? 0o600 : 0o777)
     ).toBe(0o600);
     const persisted = JSON.parse(readFileSync(path.join(userData, 'settings.json'), 'utf8'));
+    const backup = JSON.parse(readFileSync(result.backupPath as string, 'utf8'));
+    expect(backup['enso-settings'].state).toMatchObject({
+      exploreFoldEnabled: true,
+      rtkEnabled: false,
+    });
+    expect(persisted['enso-settings'].state).not.toHaveProperty('exploreFoldEnabled');
+    expect(persisted['enso-settings'].state).not.toHaveProperty('rtkEnabled');
     expect(persisted['enso-settings'].state).toMatchObject({
       theme: 'dark',
       providers: [{ id: 'imported' }],

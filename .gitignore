@@ -52,10 +52,8 @@ temp/
 __pycache__/
 *.py[cod]
 
-# 下载并校验的 RTK 官方二进制（manifest / 许可文件保留）
-resources/rtk/*/rtk
-resources/rtk/*/rtk.exe
-resources/rtk/*/rtk.tmp-*
+# 忽略旧工作区残留的命令压缩二进制
+resources/rtk/
 
 # 随包设计引擎由 prepare-design-engine.mjs / CI 预装，不提交安装产物。
 resources/design/engine/node_modules/

@@ -2,7 +2,6 @@ import { type BashOperations, createLocalBashOperations } from '@earendil-works/
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { posixShell } from '../../test/helpers/shell';
 import {
-  attachForegroundFailureDetails,
   bindForegroundCommand,
   type DetachableProcess,
   ForegroundCommand,
@@ -41,7 +40,6 @@ describe('前台让位与绝对截止独立', () => {
           receivedDeadline = deadlineAt;
           return 'task-test';
         },
-        attachFinalize: () => {},
       }
     );
     const controller = new AbortController();
@@ -90,30 +88,6 @@ describe('前台让位与绝对截止独立', () => {
     expect(state.deadline()).toBeUndefined();
   });
 
-  it('受控失败hook只接收安全RTK白名单，不接收任意error details', async () => {
-    const state = controlled(50);
-    attachForegroundFailureDetails(state.controller.signal, {
-      secret: 'ignored',
-      rtk: {
-        status: 'compressed',
-        originalCommand: 'git status',
-        inputTokens: 10,
-        outputTokens: 5,
-        privateDbPath: '/secret',
-      },
-    });
-    expect(state.command.failureDetails).toEqual({
-      rtk: {
-        status: 'compressed',
-        originalCommand: 'git status',
-        inputTokens: 10,
-        outputTokens: 5,
-      },
-    });
-    state.complete({ exitCode: 0 });
-    await state.outcome;
-  });
-
   it('自动移交失败但有 deadline：继续前台至原截止而非提早杀', async () => {
     const state = controlled(300, true);
     await vi.advanceTimersByTimeAsync(100);
@@ -151,7 +125,6 @@ function setup(timeoutAction: 'background' | 'kill' = 'background', adoptError?:
       deadlines.push(deadlineAt);
       return `task-${adopted.length}`;
     },
-    attachFinalize: () => {},
   });
   const controller = new AbortController();
   bindForegroundCommand(controller.signal, command);

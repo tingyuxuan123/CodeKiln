@@ -141,11 +141,6 @@ export interface SettingsState {
   /** 隔离会话 worktree 的根目录（绝对路径）；'' = userData/worktrees。设备本地，不参与 config-sync */
   worktreeRoot: string;
 
-  /** 探后折叠：模型可 explore_mark / explore_fold；缺省关 */
-  exploreFoldEnabled: boolean;
-
-  /** RTK 命令压缩；缺省开，新建或冷恢复会话生效。 */
-  rtkEnabled: boolean;
   /** UI 设计画布；缺省开。技能加载在新建/冷恢复时应用，工具可见性按轮更新。 */
   designEnabled: boolean;
 
@@ -364,8 +359,6 @@ export interface SettingsState {
   setDiscoveredSkillEnabled: (key: string, enabled: boolean) => void;
   setLoadHarnessAssets: (value: boolean) => void;
   setWindowsLocalShell: (value: WindowsLocalShell) => void;
-  setExploreFoldEnabled: (value: boolean) => void;
-  setRtkEnabled: (value: boolean) => void;
   setDesignEnabled: (value: boolean) => void;
   setProtectedActionsInCode: (value: boolean) => void;
   setMemoryModelIdleMinutes: (value: number) => void;

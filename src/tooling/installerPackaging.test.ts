@@ -112,7 +112,12 @@ describe('installer packaging', () => {
 
   it('drops the unused pi TUI clipboard native and strips foreign sqlite prebuilds after pack', () => {
     expect(yml).toContain('!node_modules/@mariozechner/clipboard');
-    expect(yml).toContain('src/tooling/stripPackagedNatives.mjs');
+    expect(yml).toMatch(/^afterPack: \.\/scripts\/after-pack\.mjs$/m);
+    const hook = readFileSync(path.resolve(__dirname, '../../scripts/after-pack.mjs'), 'utf8');
+    expect(hook).toContain(
+      "import stripPackagedNatives from '../src/tooling/stripPackagedNatives.mjs'"
+    );
+    expect(hook).toContain('await stripPackagedNatives(context)');
   });
 
   it('mac dir/local builds keep hardened runtime entitlements for native modules', () => {

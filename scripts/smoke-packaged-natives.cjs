@@ -79,10 +79,6 @@ const checks = {
     execFileSync(unpacked(appRequire('@vscode/ripgrep').rgPath), ['--version'])
       .toString()
       .split('\n')[0],
-  rtk: () =>
-    execFileSync(path.join(resources, 'rtk', isWindows ? 'rtk.exe' : 'rtk'), ['--version'])
-      .toString()
-      .trim(),
 };
 
 (async () => {

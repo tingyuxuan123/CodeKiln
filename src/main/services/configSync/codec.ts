@@ -8,7 +8,10 @@ import { parseAccentColor } from '@shared/accentColor';
 import { isReservedAgentTypeName } from '@shared/builtinAgents';
 import { parseChatTypography } from '@shared/chatTypography';
 import { validStrengths } from '@shared/collaboration';
-import { parseCompactStrategy } from '@shared/compactStrategy';
+import {
+  copyWithoutRetiredCompactionSettings,
+  parseCompactStrategy,
+} from '@shared/compactStrategy';
 import { isPluginPresetId } from '@shared/extensionPlugins/preset';
 import { parseOauthAccountPool } from '@shared/oauthAccountPool';
 import { parseSmartCompactMode } from '@shared/smartCompactMode';
@@ -94,8 +97,6 @@ const STATE_KEYS = [
   'statusLineSegments',
   'loadLocalSkills',
   'loadHarnessAssets',
-  'exploreFoldEnabled',
-  'rtkEnabled',
   'bashInterceptEnabled',
   'editMode',
   'hashlineEditEnabled',
@@ -924,7 +925,7 @@ export function validateBundle(value: unknown): ConfigSyncBundle {
     throw new Error('Invalid bundle timestamp');
   }
   if (typeof bundle.secretsIncluded !== 'boolean') throw new Error('Invalid secretsIncluded');
-  const state = { ...assertRecord(bundle.state, 'state') };
+  const state = copyWithoutRetiredCompactionSettings(assertRecord(bundle.state, 'state'));
   // These fields were valid in older v1 exports; accept the bundle without importing them.
   for (const key of [
     'memoryDistillModel',
@@ -1017,8 +1018,6 @@ export function validateBundle(value: unknown): ConfigSyncBundle {
   for (const key of [
     'loadLocalSkills',
     'loadHarnessAssets',
-    'exploreFoldEnabled',
-    'rtkEnabled',
     'bashInterceptEnabled',
     'hashlineEditEnabled',
     'openChangesOnFileEdit',

@@ -13,6 +13,7 @@ import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { parseChatTypography } from '@shared/chatTypography';
 import { parseCodeSearchAccountKey } from '@shared/codeSearch';
+import { copyWithoutRetiredCompactionSettings } from '@shared/compactStrategy';
 import {
   type ContextMenuOpen,
   type FileOpenRule,
@@ -73,8 +74,6 @@ export const SETTINGS_STATE_FIELDS = [
   'disabledSkillKeys',
   'loadHarnessAssets',
   'windowsLocalShell',
-  'exploreFoldEnabled',
-  'rtkEnabled',
   'designEnabled',
   'editMode',
   'hashlineEditEnabled',
@@ -383,7 +382,7 @@ function scheduleWrite(
     const store = objectRecord(data['enso-settings']);
     const state = objectRecord(store?.state);
     if (state) {
-      let normalized = state;
+      let normalized = copyWithoutRetiredCompactionSettings(state);
       if ('chatTypography' in state) {
         const typography = parseChatTypography(state.chatTypography);
         if (!typography) return false;
@@ -559,10 +558,7 @@ export function commitSettingsTransaction(
     latest['enso-settings'] && typeof latest['enso-settings'] === 'object'
       ? (latest['enso-settings'] as Record<string, unknown>)
       : {};
-  const currentState =
-    persisted.state && typeof persisted.state === 'object'
-      ? { ...(persisted.state as Record<string, unknown>) }
-      : {};
+  const currentState = copyWithoutRetiredCompactionSettings(settingsStateOf(latest));
   const previousReviewer = approvalReviewerConsentConfiguration(currentState);
   for (const field of CONFIG_SYNC_COMMIT_FIELDS) {
     if (field in statePatch) currentState[field] = statePatch[field];

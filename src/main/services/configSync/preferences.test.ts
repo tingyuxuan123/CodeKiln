@@ -26,6 +26,17 @@ const bundle = (state: Partial<ConfigSyncBundle['state']>): ConfigSyncBundle => 
 });
 
 describe('config sync portable preference contract', () => {
+  it('旧配置包仍可导入其他偏好，但不恢复探后折叠和 RTK', () => {
+    const state = { ...baseState(), exploreFoldEnabled: true, rtkEnabled: true, language: 'zh' };
+    const validated = validateBundle({ ...bundle({}), state });
+    expect(validated.state.language).toBe('zh');
+    for (const key of ['exploreFoldEnabled', 'rtkEnabled']) {
+      expect(validated.state).not.toHaveProperty(key);
+      expect(SYNC_FIELDS).not.toContain(key);
+      expect(CONFIG_SYNC_COMMIT_FIELDS).not.toContain(key);
+    }
+  });
+
   it('accepts old bundles without importing retired memory or script orchestration settings', () => {
     const state = {
       ...baseState(),
@@ -206,8 +217,6 @@ describe('config sync portable preference contract', () => {
       'statusLineSegments',
       'loadLocalSkills',
       'loadHarnessAssets',
-      'exploreFoldEnabled',
-      'rtkEnabled',
       'editMode',
       'smartCompactEnabled',
       'smartCompactModel',
@@ -285,8 +294,6 @@ describe('config sync portable preference contract', () => {
       statusLineSegments: ['model', 'context'],
       loadLocalSkills: false,
       loadHarnessAssets: true,
-      exploreFoldEnabled: true,
-      rtkEnabled: false,
       editMode: 'apply_patch',
       openChangesOnFileEdit: true,
       compactReadOnlyTools: false,

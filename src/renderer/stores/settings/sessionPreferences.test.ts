@@ -29,15 +29,19 @@ vi.stubGlobal('window', {
 
 let settings: typeof SettingsModule;
 
-describe('RTK setting', () => {
+describe('session preferences', () => {
   beforeAll(async () => {
     settings = await import('./index');
   });
 
-  it('默认开启，并可显式关闭', () => {
-    expect(settings.useSettingsStore.getState().rtkEnabled).toBe(true);
-    settings.useSettingsStore.getState().setRtkEnabled(false);
-    expect(settings.useSettingsStore.getState().rtkEnabled).toBe(false);
+  it('旧配置不会将已移除的上下文开关合并回设置', () => {
+    const state = mergeSettingsState(
+      { exploreFoldEnabled: true, rtkEnabled: true, microcompactEnabled: false },
+      settings.useSettingsStore.getState()
+    );
+    expect(state.microcompactEnabled).toBe(false);
+    expect(state).not.toHaveProperty('exploreFoldEnabled');
+    expect(state).not.toHaveProperty('rtkEnabled');
   });
   it('design defaults on and bad persisted values normalize to default', () => {
     const state = settings.useSettingsStore.getState();

@@ -1,4 +1,6 @@
-import { createElement } from 'react';
+// @vitest-environment happy-dom
+import { act, createElement } from 'react';
+import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import type { TimelineItem } from '@/stores/sessions/timeline';
@@ -15,7 +17,7 @@ vi.mock('./Markdown', () => ({ Markdown: () => null }));
 vi.mock('./EditDiff', () => ({ EditDiff: () => null }));
 vi.mock('./ReadFileView', () => ({ ReadFileView: () => null }));
 
-describe('RTK tool output footer', () => {
+describe('命令工具行', () => {
   it('收起的命令显示简短失败状态而非已转后台', () => {
     const item: Extract<TimelineItem, { kind: 'tool' }> = {
       kind: 'tool',
@@ -38,11 +40,11 @@ describe('RTK tool output footer', () => {
     expect(html).not.toContain('Moved to background');
   });
 
-  it.each([false, true])('compactReadOnlyTools=%s 时 bash 仍保留完整外壳和原工具头', (compact) => {
+  it.each([false, true])('精简模式 %s：命令行保留原工具头和输出，不显示旧统计', async (compact) => {
     settings.compactReadOnlyTools = compact;
     const item: Extract<TimelineItem, { kind: 'tool' }> = {
       kind: 'tool',
-      key: 'tool-rtk',
+      key: 'command',
       name: 'bash',
       summary: 'git log -n 30',
       output: 'abc1234 Fix command output',
@@ -53,27 +55,30 @@ describe('RTK tool output footer', () => {
       agentMeta: null,
       startedAt: null,
       durationMs: 100,
-      rtk: {
-        status: 'compressed',
-        originalCommand: 'git log -n 30',
-        rewrittenCommand: 'rtk git log -n 30',
-        inputTokens: 1682,
-        outputTokens: 847,
-      },
     };
     const html = renderToStaticMarkup(createElement(TimelineRow, { item }));
 
     expect(html).toContain('Terminal');
     expect(html).toContain('git log -n 30');
     expect(html).toContain('data-tool-style="full"');
-    expect(html).not.toContain('data-rtk-status');
     expect(html).not.toContain('abc1234 Fix command output');
-    expect(html).toBe(
-      renderToStaticMarkup(createElement(TimelineRow, { item: { ...item, rtk: undefined } }))
-    );
     const readHtml = renderToStaticMarkup(
-      createElement(TimelineRow, { item: { ...item, name: 'read', rtk: undefined } })
+      createElement(TimelineRow, { item: { ...item, name: 'read' } })
     );
     expect(readHtml).toContain(`data-tool-style="${compact ? 'compact' : 'full'}"`);
+
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    const container = document.createElement('div');
+    const root = createRoot(container);
+    const legacy = { ...item, rtk: { status: 'compressed', originalCommand: item.summary } };
+    try {
+      await act(async () => root.render(<TimelineRow item={legacy} />));
+      await act(async () => container.querySelector('button')!.click());
+      expect(container.textContent).toContain(item.output);
+      expect(container.textContent).not.toContain('RTK');
+    } finally {
+      await act(async () => root.unmount());
+      vi.unstubAllGlobals();
+    }
   });
 });

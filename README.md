@@ -244,7 +244,7 @@ pnpm build
 pnpm typecheck && pnpm lint && pnpm test
 ```
 
-`pnpm dev` also prepares the bundled helpers (RTK, design engine, device helpers); `pnpm build` does the same after Vite finishes. Android work lives in [`android/`](android/README.md) and additionally runs `./gradlew check` there.
+`pnpm dev` also prepares the design engine, device helpers and Slipwing. `pnpm build` prepares device helpers after Vite finishes. Android work lives in [`android/`](android/README.md) and additionally runs `./gradlew check` there.
 
 Repository layout:
 

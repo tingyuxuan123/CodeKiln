@@ -381,7 +381,7 @@ function MessageTimelineBody({
   // 折叠动效：从交互前或上一次 commit 后缓存的行位置读取跨度，不在 render 期触发布局回流
   const foldMotionRef = useRef({
     state: EMPTY_FOLD_MOTION,
-    collapse: new Map<string, { at: number; height: number; pair: boolean }>(),
+    collapse: new Map<string, { at: number; height: number }>(),
     reveal: new Map<string, number>(),
   });
   const foldChildren = useMemo(() => {
@@ -936,7 +936,7 @@ function MessageTimelineBody({
         key={item.key}
         data-nav-key={item.key}
         data-reply-head={replyHead ? '' : undefined}
-        data-fold-collapse={folding ? (folding.pair ? 'pair' : 'toggle') : undefined}
+        data-fold-collapse={folding ? 'toggle' : undefined}
         style={
           folding
             ? ({ '--fold-from': `${folding.height}px` } as CSSProperties)

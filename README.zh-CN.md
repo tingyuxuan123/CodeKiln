@@ -244,7 +244,7 @@ pnpm build
 pnpm typecheck && pnpm lint && pnpm test
 ```
 
-`pnpm dev` 会顺带准备内置 helper（RTK、设计引擎、设备 helper）；`pnpm build` 在 Vite 输出完成后做同样的事。Android 相关改动在 [`android/`](android/README.md) 中进行，并在该目录另外运行 `./gradlew check`。
+`pnpm dev` 会准备设计引擎、设备 helper 和 Slipwing；`pnpm build` 在 Vite 输出完成后准备设备 helper。Android 相关改动在 [`android/`](android/README.md) 中进行，并在该目录另外运行 `./gradlew check`。
 
 仓库结构：
 

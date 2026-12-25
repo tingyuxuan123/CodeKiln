@@ -29,10 +29,9 @@ describe('子代理能力说明复用权威工具档', () => {
           },
         ],
       },
-      { shell: 'powershell', editMode: 'replace', exploreFold: true }
+      { shell: 'powershell', editMode: 'replace' }
     );
     expect(text).toContain('powershell, edit, write');
-    expect(text).toContain('explore_mark, explore_fold');
     expect(text).toContain('**/*.test.ts');
     expect(text).not.toContain('bash');
     expect(text).not.toContain('do-not-expose');

@@ -1,14 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { exploreStepsKey, foldTimeline, type TimelineItem } from '@/stores/sessions/timeline';
+import { foldTimeline, type TimelineItem } from '@/stores/sessions/timeline';
 import { diffFoldMotion, EMPTY_FOLD_MOTION } from './foldMotion';
 
-const tool = (key: string, name: string, state: 'ok' | 'running' = 'ok'): TimelineItem => ({
+const tool = (key: string, name: string): TimelineItem => ({
   kind: 'tool',
   key,
   name,
   summary: key,
   output: null,
-  state,
+  state: 'ok',
   edits: null,
   writeContent: null,
   todos: null,
@@ -16,15 +16,6 @@ const tool = (key: string, name: string, state: 'ok' | 'running' = 'ok'): Timeli
   agentMeta: null,
 });
 const user: TimelineItem = { kind: 'user', key: 'u', text: 'q', images: [] };
-const live = [
-  user,
-  tool('m', 'explore_mark'),
-  tool('r', 'read'),
-  tool('f', 'explore_fold', 'running'),
-];
-const paired = [user, tool('m', 'explore_mark'), tool('r', 'read'), tool('f', 'explore_fold')];
-const KEY = 'explore-m';
-const STEPS = new Set([KEY, exploreStepsKey(KEY)]);
 
 function measurer(height = 90) {
   const spans: string[] = [];
@@ -36,51 +27,14 @@ function measurer(height = 90) {
 }
 
 describe('diffFoldMotion', () => {
-  it('刚配对：上一帧平铺的 mark 到 fold 收拢，从 mark 顶量到 fold 底', () => {
-    const { spans, measure } = measurer();
-    const first = diffFoldMotion(EMPTY_FOLD_MOTION, foldTimeline(live, true, new Set()), measure);
-    expect(first.collapses).toEqual([]);
-    const second = diffFoldMotion(first.next, foldTimeline(paired, true, new Set()), measure);
-    expect(second.collapses).toEqual([{ key: KEY, height: 90, pair: true }]);
-    expect(spans).toEqual(['m->f']);
-  });
-
-  it('展开过程时子行带组内序号；再收起从组头量到最后一行；只展开目标与结果不播', () => {
-    const { spans, measure } = measurer();
-    const first = diffFoldMotion(
-      EMPTY_FOLD_MOTION,
-      foldTimeline(paired, false, new Set()),
-      measure
-    );
-    expect(first.collapses).toEqual([]);
-    const summary = diffFoldMotion(
-      first.next,
-      foldTimeline(paired, false, new Set([KEY])),
-      measure
-    );
-    expect(summary.expands).toEqual([]);
-    expect(summary.children.size).toBe(0);
-    const opened = diffFoldMotion(summary.next, foldTimeline(paired, false, STEPS), measure);
-    expect(opened.expands).toEqual([KEY]);
-    expect(opened.children.get('r')).toEqual({ group: KEY, index: 1 });
-    const closed = diffFoldMotion(
-      opened.next,
-      foldTimeline(paired, false, new Set([KEY])),
-      measure
-    );
-    expect(closed.collapses).toEqual([{ key: KEY, height: 90, pair: false }]);
-    expect(spans).toEqual([`${KEY}->f`]);
-  });
-
   it('首帧已是组、测不到折前高度时不播', () => {
     const { measure } = measurer(0);
-    const first = diffFoldMotion(EMPTY_FOLD_MOTION, foldTimeline(live, true, new Set()), measure);
-    expect(
-      diffFoldMotion(first.next, foldTimeline(paired, true, new Set()), measure).collapses
-    ).toEqual([]);
-    expect(
-      diffFoldMotion(EMPTY_FOLD_MOTION, foldTimeline(paired, true, STEPS), measure).expands
-    ).toEqual([]);
+    const items = [user, tool('a', 'bash'), tool('b', 'read')];
+    const opened = foldTimeline(items, false, new Set(['group-a']), { compact: true });
+    const first = diffFoldMotion(EMPTY_FOLD_MOTION, opened, measure);
+    expect(first.expands).toEqual([]);
+    const closed = foldTimeline(items, false, new Set(), { compact: true });
+    expect(diffFoldMotion(first.next, closed, measure).collapses).toEqual([]);
   });
 
   it('回合结束工作日志自动收起时记录平滑收拢高度（且封顶避免超长拖曳）', () => {
@@ -103,7 +57,7 @@ describe('diffFoldMotion', () => {
       collapseCompletedActivity: true,
     });
     const second = diffFoldMotion(first.next, doneFolded, measure);
-    expect(second.collapses).toEqual([{ key: 'worklog-u', height: 360, pair: false }]);
+    expect(second.collapses).toEqual([{ key: 'worklog-u', height: 360 }]);
     expect(spans).toEqual(['group-t-1->group-t-1']);
   });
 
@@ -125,12 +79,12 @@ describe('diffFoldMotion', () => {
       { compact: true }
     );
     const second = diffFoldMotion(first.next, grouped, measure);
-    expect(second.collapses).toEqual([{ key: 'group-t-1', height: 84, pair: false }]);
+    expect(second.collapses).toEqual([{ key: 'group-t-1', height: 84 }]);
     expect(spans).toEqual(['t-1->t-2']);
   });
 
   it('普通工具组展开时子行错峰揭示、再次收起时平滑收拢', () => {
-    const { measure } = measurer(120);
+    const { measure, spans } = measurer(120);
     const items: TimelineItem[] = [user, tool('t-1', 'bash'), tool('t-2', 'bash')];
     const closed = foldTimeline(items, false, new Set(), { compact: true });
     const first = diffFoldMotion(EMPTY_FOLD_MOTION, closed, measure);
@@ -141,6 +95,7 @@ describe('diffFoldMotion', () => {
     expect(second.children.get('t-2')).toEqual({ group: 'group-t-1', index: 1 });
     const reclosed = foldTimeline(items, false, new Set(), { compact: true });
     const third = diffFoldMotion(second.next, reclosed, measure);
-    expect(third.collapses).toEqual([{ key: 'group-t-1', height: 120, pair: false }]);
+    expect(third.collapses).toEqual([{ key: 'group-t-1', height: 120 }]);
+    expect(spans).toEqual(['group-t-1->t-2']);
   });
 });

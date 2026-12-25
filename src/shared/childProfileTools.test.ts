@@ -24,11 +24,10 @@ describe('childProfileToolIds', () => {
     expect(childProfileToolIds('all')).not.toContain('write');
   });
 
-  it('replace 用 edit/write，打开探后折叠时名单跟着变', () => {
+  it('replace 用 edit/write，使用指定的命令壳', () => {
     expect(
       childProfileToolIds('all', {
         editMode: 'replace',
-        exploreFold: true,
         shell: 'powershell',
       })
     ).toEqual([
@@ -41,8 +40,6 @@ describe('childProfileToolIds', () => {
       'write',
       'message_main_agent',
       'message_coworker',
-      'explore_mark',
-      'explore_fold',
     ]);
   });
 

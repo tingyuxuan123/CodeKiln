@@ -1374,9 +1374,6 @@ export const zhTranslations: Record<string, string> = {
   'Cancel download': '取消下载',
   'Remove download record': '删除下载记录',
   'Download progress': '下载进度',
-  'RTK command compression': 'RTK 命令压缩',
-  'Compress supported command output before it enters the model context. Takes effect on new conversations.':
-    '在受支持的命令输出进入模型上下文前进行压缩。新会话生效。',
   'Protected action confirmation': '受保护操作确认',
   'Even in full-access mode, ask before external sends, deletions, payments, deployments and secret-file access. Takes effect on new conversations.':
     '即使在完全放行模式下，对外发送、删除、付款、部署和访问密钥文件前也要求确认。新会话生效。',
@@ -1387,16 +1384,7 @@ export const zhTranslations: Record<string, string> = {
   'Protected: deploy / production': '受保护：部署 / 生产',
   'Protected: secrets': '受保护：密钥',
   'Secrets redacted': '已脱敏密钥',
-  Compressed: '已压缩',
-  Unchanged: '未改变',
-  'Background task started': '后台任务已启动',
-  Bypassed: '已绕过',
   Unavailable: '不可用',
-  'This is the startup receipt; see the task_output result for final statistics.':
-    '此处为启动回执，最终统计见 task_output 的结果。',
-  '~{{count}} tokens saved': '约节省 {{count}} tokens',
-  'Input estimate': '输入估算',
-  'Output estimate': '输出估算',
   '{{count}} tokens': '{{count}} tokens',
   Reason: '原因',
   'Cookies and site storage of the built-in browser, separate from the app itself.':
@@ -3219,11 +3207,7 @@ export const zhTranslations: Record<string, string> = {
   None: '不注入',
   'Let the agent auto-discover skills under .agents/skills and .pi/skills':
     '让 agent 自动发现 .agents/skills、.pi/skills 下的 skill',
-  'Explore fold': '探后折叠',
-  'Explore mark': '开始探索',
   Goal: '目标',
-  'Show process': '展开过程',
-  'Hide process': '收起过程',
   Subagent: '子代理',
   'Read report': '查看报告',
   Wait: '等待',
@@ -3323,8 +3307,6 @@ export const zhTranslations: Record<string, string> = {
   'Browser bounding box': '浏览器 · 元素位置',
   'Browser screenshot': '浏览器 · 截图',
   'Browser CDP': '浏览器 · CDP',
-  'Let the agent mark exploratory reads and keep only a short report in later model context. Timeline stays intact.':
-    '让模型在探仓库前打点，探完只把报告留在后续模型上下文里；时间线仍完整。',
   'File edit mode': '文件编辑模式',
   'Choose how files are modified. Apply patch is the default. New and cold-restored sessions use this mode; already warm sessions keep their current mode.':
     '选择文件修改方式。默认为应用补丁。新建和冷恢复的会话使用此模式；已在内存中的会话保持原模式。',

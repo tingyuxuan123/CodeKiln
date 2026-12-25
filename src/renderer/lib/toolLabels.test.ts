@@ -6,7 +6,8 @@ const zh = (key: string) => getTranslation('zh', key);
 
 describe('toolLabel', () => {
   it('已命名工具显示本地化名，未命名工具回退原始 id', () => {
-    expect(toolLabel('explore_mark', zh)).toBe('开始探索');
+    expect(toolLabel('explore_mark', zh)).toBe('explore_mark');
+    expect(toolLabel('explore_fold', zh)).toBe('explore_fold');
     expect(toolLabel('browser_navigate', zh)).toBe('浏览器 · 打开');
     expect(toolLabel('bash', zh)).toBe('bash');
   });

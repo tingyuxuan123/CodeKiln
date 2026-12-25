@@ -4,7 +4,6 @@ import { applyAgentEvent, emptyProjection, type TimelineMessage } from './reduce
 import {
   buildTimeline,
   completedEditWriteFingerprint,
-  exploreStepsKey,
   foldTimeline,
   historyPageChrome,
   parseSandboxOutput,
@@ -940,14 +939,13 @@ describe('buildTimeline', () => {
     expect(failed[1]).not.toHaveProperty('imagePath');
   });
 
-  it('把 toolResult 的 RTK 元数据完整带到对应工具行', () => {
-    const rtk = {
-      status: 'compressed' as const,
-      originalCommand: 'git status --short',
-      rewrittenCommand: 'rtk git status --short',
-      inputTokens: 800,
-      outputTokens: 200,
-      reason: 'supported command',
+  it('旧命令回执保留原命令和输出，不再投影压缩统计', () => {
+    const result = {
+      role: 'toolResult' as const,
+      toolCallId: 't1',
+      toolName: 'bash',
+      content: [{ type: 'text' as const, text: 'clean' }],
+      rtk: { status: 'compressed' as const, originalCommand: 'git status --short' },
     };
     const timeline = buildTimeline(
       [
@@ -959,22 +957,22 @@ describe('buildTimeline', () => {
               type: 'toolCall',
               id: 't1',
               name: 'bash',
-              arguments: { command: rtk.originalCommand },
+              arguments: { command: 'git status --short' },
             },
           ],
         },
-        {
-          role: 'toolResult',
-          toolCallId: 't1',
-          toolName: 'bash',
-          content: [{ type: 'text', text: 'clean' }],
-          rtk,
-        },
+        result,
       ],
       false
     );
 
-    expect(timeline[1]).toMatchObject({ kind: 'tool', rtk });
+    expect(timeline[1]).toMatchObject({
+      kind: 'tool',
+      name: 'bash',
+      summary: 'git status --short',
+      output: 'clean',
+    });
+    expect(timeline[1]).not.toHaveProperty('rtk');
   });
 
   it('运行中的命令行带调用 id 供转后台；转后台的结果带任务 id', () => {
@@ -2328,7 +2326,7 @@ describe('foldTimeline', () => {
     expect(collapsed).toHaveLength(1);
   });
 
-  it('带结构化结果的行也不压成紧凑行（沙箱 / 子代理；rtk 例外）', () => {
+  it('带结构化结果的行也不压成紧凑行（沙箱 / 子代理）', () => {
     const withExtra = (key: string, name: string, extra: Record<string, unknown>): TimelineItem =>
       ({ ...toolItem(key, name), ...extra }) as unknown as TimelineItem;
     const sandbox = withExtra('s1', 'exec', { sandbox: { state: 'ok', calls: [] } });
@@ -2336,11 +2334,7 @@ describe('foldTimeline', () => {
       agentMeta: { modelId: 'm', outputTokens: 12 },
       subagentOp: 'spawn',
     });
-    // rtk 几乎挂在每条 bash 上，排除它紧凑行就形同虚设；统计条在展开时补在输出下方
-    const rtk = withExtra('s3', 'bash', {
-      rtk: { status: 'compressed', tokensBefore: 100, tokensAfter: 10 },
-    });
-    const items = [sandbox, subagent, rtk, toolItem('t4')];
+    const items = [sandbox, subagent, toolItem('s3', 'bash'), toolItem('t4')];
     const collapsed = foldTimeline(items, false, new Set());
     const groupKey = collapsed[0].key;
     const expanded = foldTimeline(items, false, new Set([groupKey]));
@@ -2739,7 +2733,7 @@ describe('工具路径摘要相对化', () => {
     expect(tool({ file_path: `${cwd}/a.ts` }, cwd)).toMatchObject({ summary: 'a.ts' });
   });
 
-  it('explore_mark 的 goal 作摘要', () => {
+  it('工具参数的 goal 可作摘要', () => {
     expect(tool({ goal: 'find auth' })).toMatchObject({ summary: 'find auth' });
   });
 
@@ -3988,102 +3982,55 @@ describe('foldTimeline 回合工作日志（collapseCompletedActivity）', () =>
     expect(kinds(foldTimeline(items, false, new Set()))).toEqual(['user', 'edit', 'bash']);
   });
 });
-describe('foldTimeline 探索配对折叠（explore_mark → explore_fold）', () => {
-  type Group = Extract<TimelineItem, { kind: 'tool-group' }>;
-  const keys = (items: TimelineItem[]) => items.map((item) => item.key);
-  const mark = (key: string): TimelineItem =>
-    ({ ...toolItem(key, 'explore_mark'), summary: 'find auth' }) as TimelineItem;
-  const fold = (key: string, state = 'ok'): TimelineItem =>
-    ({
-      ...toolItem(key, 'explore_fold'),
-      state,
-      output: 'Explore folded. Subsequent turns see only this report.\n\nauth in src/auth.ts',
-    }) as TimelineItem;
 
-  it('成对后 mark 到 fold（含中间正文、思考）收成一个探索组；展开先只给目标与结果，再展开过程才平铺原始行', () => {
+describe('历史工具调用', () => {
+  it('不跨正文合并旧工具，保留每次调用和原始回执', () => {
+    const report = 'Explore folded.\n\nauth in src/auth.ts';
+    const items = buildTimeline(
+      [
+        user('检查登录'),
+        {
+          role: 'assistant',
+          content: [
+            { type: 'toolCall', id: 'm', name: 'explore_mark', arguments: { goal: 'find auth' } },
+          ],
+        },
+        { role: 'toolResult', toolCallId: 'm', content: [{ type: 'text', text: 'marked' }] },
+        {
+          role: 'assistant',
+          content: [
+            { type: 'text', text: '查到入口' },
+            { type: 'toolCall', id: 'f', name: 'explore_fold', arguments: {} },
+          ],
+        },
+        { role: 'toolResult', toolCallId: 'f', content: [{ type: 'text', text: report }] },
+      ],
+      false
+    );
+    expect(foldTimeline(items, false, new Set())).toMatchObject([
+      { kind: 'user' },
+      { kind: 'tool', name: 'explore_mark', summary: 'find auth', output: 'marked' },
+      { kind: 'text', text: '查到入口' },
+      { kind: 'tool', name: 'explore_fold', output: report },
+    ]);
+  });
+
+  it('旧工具和失败回执照常计入工作日志与普通工具组', () => {
+    const failed = toolItem('f', 'explore_fold');
+    if (failed.kind === 'tool') failed.state = 'error';
     const items = [
       userItem('u'),
-      mark('m'),
+      toolItem('m', 'explore_mark'),
       toolItem('r', 'read'),
-      textItem('mid'),
-      thinkingItem('th'),
-      toolItem('b', 'bash'),
-      fold('f'),
+      failed,
       textItem('answer'),
     ];
-    const folded = foldTimeline(items, true, new Set());
-    expect(folded.map((item) => item.kind)).toEqual(['user', 'tool-group', 'text']);
-    const group = folded[1] as Group;
-    expect(group.explore).toEqual({
-      goal: 'find auth',
-      report: 'auth in src/auth.ts',
-      steps: false,
+    const rows = foldTimeline(items, false, new Set(['worklog-u', 'group-m']), {
+      collapseCompletedActivity: true,
     });
-    expect(group.count).toBe(2);
-    expect(keys(group.children)).toEqual(['m', 'r', 'mid', 'th', 'b', 'f']);
-    const opened = foldTimeline(items, true, new Set([group.key]));
-    expect(keys(opened)).toEqual(['u', group.key, 'answer']);
-    expect((opened[1] as Group).explore?.steps).toBe(false);
-    const steps = exploreStepsKey(group.key);
-    expect(keys(foldTimeline(items, true, new Set([steps])))).toEqual(['u', group.key, 'answer']);
-    const detailed = foldTimeline(items, true, new Set([group.key, steps]));
-    expect((detailed[1] as Group).explore?.steps).toBe(true);
-    expect(keys(detailed)).toEqual(['u', group.key, 'm', 'r', 'mid', 'th', 'b', 'f', 'answer']);
-  });
-
-  it('fold 未完成、失败或被用户消息隔开时不配对；失败后重试成功仍配对', () => {
-    const live = [userItem('u'), mark('m'), toolItem('r', 'read'), fold('f', 'running')];
-    expect(keys(foldTimeline(live, true, new Set()))).toEqual(['u', 'm', 'r', 'f']);
-    const failed = [mark('m'), fold('bad', 'error'), textItem('x')];
-    expect(keys(foldTimeline(failed, false, new Set()))).toEqual(['m', 'bad', 'x']);
-    const split = [mark('m'), userItem('u'), fold('f')];
-    expect(keys(foldTimeline(split, false, new Set()))).toEqual(['m', 'u', 'f']);
-    const retried = foldTimeline([mark('m'), fold('bad', 'error'), fold('f')], false, new Set());
-    expect(retried).toHaveLength(1);
-    expect((retried[0] as Group).explore).toBeDefined();
-    expect(keys((retried[0] as Group).children)).toEqual(['m', 'bad', 'f']);
-  });
-
-  it('回答完成后探索组并入过程组，逐层展开', () => {
-    const on = { collapseCompletedActivity: true };
-    const items = [
-      userItem('u'),
-      toolItem('a', 'bash'),
-      mark('m'),
-      toolItem('r', 'read'),
-      fold('f'),
-      textItem('answer'),
-    ];
-    const folded = foldTimeline(items, false, new Set(), on);
-    expect(folded.map((item) => item.kind)).toEqual(['user', 'tool-group', 'text']);
-    const activity = folded[1] as Group;
-    expect(activity.worklog).toBeDefined();
-    expect(activity.count).toBe(2);
-    const exploreKey = activity.children[1].key;
-    expect(keys(foldTimeline(items, false, new Set([activity.key]), on))).toEqual([
-      'u',
-      activity.key,
-      'a',
-      exploreKey,
-      'answer',
-    ]);
-    expect(keys(foldTimeline(items, false, new Set([activity.key, exploreKey]), on))).toEqual([
-      'u',
-      activity.key,
-      'a',
-      exploreKey,
-      'answer',
-    ]);
-    expect(
-      keys(
-        foldTimeline(
-          items,
-          false,
-          new Set([activity.key, exploreKey, exploreStepsKey(exploreKey)]),
-          on
-        )
-      )
-    ).toEqual(['u', activity.key, 'a', exploreKey, 'm', 'r', 'f', 'answer']);
+    expect(rows[1]).toMatchObject({ count: 3, stats: { others: 2 }, worklog: { failed: 1 } });
+    expect(rows[2]).toMatchObject({ kind: 'tool-group', count: 3, stats: { others: 2 } });
+    expect(rows.slice(3).map((row) => row.key)).toEqual(['m', 'r', 'f', 'answer']);
   });
 });
 

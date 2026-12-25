@@ -10,9 +10,8 @@ import {
 } from '@earendil-works/pi-coding-agent';
 import type { BackgroundTaskInfo } from '@shared/types/agent';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { bashPath, posixShell } from '../../test/helpers/shell';
+import { posixShell } from '../../test/helpers/shell';
 import {
-  attachBackgroundCommandHooks,
   BackgroundTaskManager,
   createTaskTools,
   DEFAULT_FOREGROUND_BASH_TIMEOUT_SEC,
@@ -22,7 +21,6 @@ import {
   withBackground,
   withForegroundBashTimeout,
 } from './backgroundTasks';
-import { ForegroundDetachedError } from './foregroundCommand';
 import { createSessionCommandTool } from './sessionShell';
 
 vi.mock('node:child_process', async (importOriginal) => {
@@ -209,7 +207,7 @@ describe('Shell 调度贯穿 SDK 包装', () => {
       if (reason !== 'timeout') state.manager.backgroundForeground('s1', 'call', reason);
       const result = await state.pending;
       const taskId = state.manager.knownIds()[0];
-      expect(result.details).toMatchObject({ backgroundTaskId: taskId });
+      expect(result.details).toEqual({ backgroundTaskId: taskId });
       expect(JSON.stringify(result.content)).toContain('Full log:');
       expect(JSON.stringify(result.content)).toContain('Next:');
       expect(result.isError).not.toBe(true);
@@ -265,7 +263,19 @@ describe('Shell 调度贯穿 SDK 包装', () => {
     await state.pending;
   });
 
-  it('deadline 先于 yield 不尝试 adopt；正常退出但外层 finalize 在途不受 deadline 影响', async () => {
+  it('deadline 先于 yield 时只执行一次并保留已输出的内容', async () => {
+    const state = scheduled(2);
+    await vi.advanceTimersByTimeAsync(2_000);
+    const result = await state.pending;
+    expect(result.isError).toBe(true);
+    expect(result.details).toEqual({ shellFailure: { kind: 'deadline' } });
+    expect(JSON.stringify(result.content)).toContain('captured output');
+    expect(state.exec).toHaveBeenCalledOnce();
+    expect(state.abort).toHaveBeenCalledOnce();
+    expect(state.manager.knownIds()).toEqual([]);
+  });
+
+  it('deadline 先于 yield 时正常退出，不再移交或终止进程', async () => {
     const state = scheduled(2);
     await vi.advanceTimersByTimeAsync(0);
     state.complete();
@@ -358,10 +368,7 @@ describe('withBackground promptSnippet 跟随工具名', () => {
             text: `example: timeout:30\n${exitCode === 0 ? 'command not found (example)' : 'failure output'}\n\nCommand exited with code ${exitCode}`,
           },
         ],
-        details: {
-          rtk: { status: 'compressed', originalCommand: 'original command' },
-          custom: 'retained',
-        },
+        details: { custom: 'retained' },
       }));
       const tool = withBackground(
         {
@@ -380,10 +387,7 @@ describe('withBackground promptSnippet 跟随工具名', () => {
         undefined,
         undefined as never
       );
-      expect(result.details).toMatchObject({
-        custom: 'retained',
-        rtk: { originalCommand: 'original command' },
-      });
+      expect(result.details).toMatchObject({ custom: 'retained' });
       if (exitCode === 0) expect(result.details).not.toHaveProperty('shellFailure');
       else
         expect(result.details).toMatchObject({
@@ -463,27 +467,16 @@ describe('resolveBackgroundLaunch', () => {
 });
 
 describe('withBackground 命令变换(远程会话用)', () => {
-  it('内部包装命令不泄露到 TaskInfo 与完成通知', async () => {
+  it('远程后台只在执行时使用 SSH 包装命令，任务快照与完成通知仅展示原命令', async () => {
     const originalCommand = 'echo visible-command';
-    const wrappedCommand = 'RTK_DB_PATH=/private/history.db echo visible-command';
-    const base = attachBackgroundCommandHooks(
-      {
-        name: 'bash',
-        label: 'bash',
-        description: '',
-        parameters: { type: 'object', properties: {} },
-        execute: async () => ({ content: [], details: undefined }),
-      } as unknown as ToolDefinition,
-      { prepare: async () => ({ command: wrappedCommand }) }
-    );
     const { manager, ended, notified, started } = makeManager();
-    const wrapped = withBackground(base, manager, 's1', tmpdir(), (command, cwd) => ({
-      command,
+    const wrapped = withBackground(posixCommandTool(), manager, 's1', tmpdir(), (command, cwd) => ({
+      command: `ENSO_SSH_ASKPASS_PASSWORD=fixture-secret ${command}`,
       cwd,
       ...bashLaunch(),
     }));
 
-    await wrapped.execute(
+    const receipt = await wrapped.execute(
       't1',
       { command: originalCommand, background: true },
       undefined,
@@ -492,40 +485,23 @@ describe('withBackground 命令变换(远程会话用)', () => {
     );
     await until(() => ended.length === 1);
 
+    expect(receipt.details).toEqual({ backgroundTaskId: ended[0] });
     expect(started[0].command).toBe(originalCommand);
-    expect(started[0].command).not.toContain('RTK_DB_PATH');
-    expect(await manager.read(ended[0])).toMatchObject({ status: 'done', exitCode: 0 });
+    expect(manager.snapshot('s1')[0].command).toBe(originalCommand);
+    expect(await manager.read(ended[0])).toMatchObject({
+      status: 'done',
+      exitCode: 0,
+      output: expect.stringContaining('visible-command'),
+    });
     expect(notified[0]).toContain(`Command: ${originalCommand}`);
-    expect(notified[0]).not.toContain('RTK_DB_PATH');
+    expect(notified[0]).not.toContain('fixture-secret');
   });
 
-  it('prepare 后已取消则不启动后台，且 cleanup 异常不覆盖 AbortError', async () => {
+  it('已取消时不启动后台，保留 AbortError', async () => {
     const controller = new AbortController();
-    const base = {
-      name: 'bash',
-      label: 'bash',
-      description: '',
-      parameters: { type: 'object', properties: {} },
-      execute: async () => ({ content: [], details: undefined }),
-    } as unknown as ToolDefinition;
-    const prepared = attachBackgroundCommandHooks(base, {
-      async prepare() {
-        controller.abort();
-        return {
-          command: 'echo should-not-run',
-          finalize: async () => {
-            throw new Error('cleanup failed');
-          },
-        };
-      },
-    });
+    controller.abort();
     const { manager } = makeManager();
-    let started = false;
-    manager.start = (() => {
-      started = true;
-      return 'task-1';
-    }) as typeof manager.start;
-    const wrapped = withBackground(prepared, manager, 's1', '/tmp');
+    const wrapped = withBackground(posixCommandTool(), manager, 's1', tmpdir());
 
     await expect(
       wrapped.execute(
@@ -536,7 +512,7 @@ describe('withBackground 命令变换(远程会话用)', () => {
         undefined as never
       )
     ).rejects.toMatchObject({ name: 'AbortError' });
-    expect(started).toBe(false);
+    expect(manager.knownIds()).toEqual([]);
   });
 
   it('传入 transform 时,background 命令经变换后交给 manager', async () => {
@@ -947,7 +923,7 @@ describe('BackgroundTaskManager', () => {
   });
 
   it.each(['deadline', 'user', 'model'] as const)(
-    'adopt %s 后即使没有 done / finalize 也有界收口；迟到错误及输出不能改写',
+    'adopt %s 后即使没有 done 也有界收口；迟到错误及输出不能改写',
     async (cause) => {
       vi.useFakeTimers();
       const { manager, ended, notified } = makeManager();
@@ -971,8 +947,6 @@ describe('BackgroundTaskManager', () => {
           deadlineAt: cause === 'deadline' ? Date.now() + 100 : undefined,
         }
       );
-      const finalize = vi.fn(() => new Promise<unknown>(() => {}));
-      manager.attachFinalize(taskId, { initial: true }, finalize);
       if (cause === 'deadline') await vi.advanceTimersByTimeAsync(100);
       else expect(manager.stop(taskId, cause === 'user')).toBe(true);
       await vi.advanceTimersByTimeAsync(9_999);
@@ -980,7 +954,6 @@ describe('BackgroundTaskManager', () => {
       await vi.advanceTimersByTimeAsync(1);
       expect(ended).toEqual([taskId]);
       expect(manager.hasRunningInWorkspace(['s1'])).toBe(false);
-      expect(finalize).toHaveBeenCalledOnce();
       expect(notified).toHaveLength(cause === 'model' ? 0 : 1);
       if (cause === 'user') expect(notified[0]).not.toContain('stopped by the user');
       const result = await manager.read(taskId);
@@ -1159,71 +1132,37 @@ describe('BackgroundTaskManager', () => {
     expect(notified[0]).not.toContain('stopped by the user');
   });
 
-  it('退出时先撤截止，finalize 在途不能 stop 或被 deadline 误杀', async () => {
+  it('移交的进程退出时立即收口，不再接受 stop 或被 deadline 误杀', async () => {
+    vi.useFakeTimers();
     const { manager, ended } = makeManager();
-    let complete!: (code: number) => void;
-    let finalize!: () => void;
     const kill = vi.fn();
     const taskId = manager.adopt(
       's1',
-      {
-        output: () => '',
-        pipe: () => {},
-        kill,
-        done: new Promise<number>((resolve) => {
-          complete = resolve;
-        }),
-      },
+      { output: () => '', pipe: () => {}, kill, done: Promise.resolve(0) },
       { command: 'test', startedAt: Date.now(), deadlineAt: Date.now() + 50 }
     );
-    manager.attachFinalize(
-      taskId,
-      { rtk: 'pending' },
-      () =>
-        new Promise<void>((resolve) => {
-          finalize = resolve;
-        })
-    );
-    complete(0);
-    await until(() => !!finalize);
-    expect(manager.stop(taskId, true)).toBe(false);
-    await new Promise((resolve) => setTimeout(resolve, 80));
-    expect(kill).not.toHaveBeenCalled();
-    finalize();
-    await until(() => ended.includes(taskId));
+    await vi.advanceTimersByTimeAsync(0);
     expect(ended).toEqual([taskId]);
+    expect(manager.stop(taskId, true)).toBe(false);
+    await vi.advanceTimersByTimeAsync(50);
+    expect(kill).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
   });
-  it('进程退出后等待 finalize，再由 task_output 返回最终 details', async () => {
-    const { manager, ended } = makeManager();
-    let finishFinalize: ((details: unknown) => void) | undefined;
-    const finalized = new Promise<unknown>((resolve) => {
-      finishFinalize = resolve;
-    });
-    const taskId = manager.start('s1', 'printf finalized; sleep 0.2', tmpdir(), {
-      ...bashLaunch(),
-      details: { rtk: { status: 'pending', originalCommand: 'echo finalized' } },
-      finalize: () => finalized,
-    });
-    await until(() => manager.snapshot('s1')[0]?.tail.includes('finalized') ?? false);
-    expect(ended).toHaveLength(0);
-    expect((await manager.read(taskId))?.details).toEqual({
-      rtk: { status: 'pending', originalCommand: 'echo finalized' },
-    });
 
-    finishFinalize?.({ rtk: { status: 'compressed', originalCommand: 'echo finalized' } });
-    await until(() => ended.includes(taskId));
-
+  it('后台命令失败时 task_output 返回输出、退出码与失败分类', async () => {
+    const { manager } = makeManager();
+    const taskId = manager.start('s1', 'printf failure; exit 7', tmpdir(), bashLaunch());
     const tool = createTaskTools(manager).find((item) => item.name === 'task_output');
     const result = await tool?.execute(
       'read-1',
-      { taskId },
+      { taskId, timeout_ms: 5000 },
       undefined,
       undefined,
       undefined as never
     );
-    expect(result?.details).toEqual({
-      rtk: { status: 'compressed', originalCommand: 'echo finalized' },
-    });
+    expect(result?.isError).toBe(true);
+    expect(result?.details).toEqual({ shellFailure: { kind: 'exit_nonzero', exitCode: 7 } });
+    expect(JSON.stringify(result?.content)).toContain('failure');
   });
 
   it('workspace busy scope includes descendant tasks even without a live session', async () => {
@@ -1541,53 +1480,5 @@ describe('前台命令转后台', () => {
     await tool.execute('t1', { command: 'echo quick' }, undefined, undefined, undefined as never);
     expect(manager.backgroundForeground('s1', 't1', 'user')).toBeNull();
     expect(started).toHaveLength(0);
-  });
-
-  it('包装层推迟的 finalize 在后台任务结束时执行并更新 details', async () => {
-    const { manager, ended } = makeManager();
-    const base = posixCommandTool();
-    let finalized = 0;
-    const deferring: ToolDefinition = {
-      ...base,
-      async execute(...args) {
-        try {
-          return await base.execute(...args);
-        } catch (error) {
-          if (error instanceof ForegroundDetachedError) {
-            error.defer({ stage: 'pending' }, async () => {
-              finalized += 1;
-              return { stage: 'final' };
-            });
-          }
-          throw error;
-        }
-      },
-    };
-    const gateDir = mkdtempSync(path.join(tmpdir(), 'enso-bg-finalize-'));
-    const gate = path.join(gateDir, 'release');
-    const shellGate = `'${bashPath(gate).replaceAll("'", "'\\''")}'`;
-    try {
-      const { pending, updates } = run(
-        withBackground(deferring, manager, 's1', process.cwd()),
-        't1',
-        `echo go; while [ ! -f ${shellGate} ]; do sleep 0.05; done`
-      );
-      await until(() => updates.join('').includes('go'));
-      const taskId = manager.backgroundForeground('s1', 't1', 'user');
-      expect(taskId).toMatch(/^task-/);
-      const result = await pending;
-      expect(result.details).toEqual({ stage: 'pending', backgroundTaskId: taskId });
-      expect(finalized).toBe(0);
-      writeFileSync(gate, 'release');
-      await until(() => ended.includes(taskId!));
-      expect(finalized).toBe(1);
-      expect(await manager.read(taskId!)).toMatchObject({
-        status: 'done',
-        details: { stage: 'final' },
-      });
-    } finally {
-      manager.stopAll();
-      rmSync(gateDir, { recursive: true, force: true });
-    }
   });
 });

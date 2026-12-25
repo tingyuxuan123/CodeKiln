@@ -1,5 +1,4 @@
 import type { BashOperations } from '@earendil-works/pi-coding-agent';
-import { parseRtkToolStats, type RtkToolStats } from '@shared/rtk';
 
 export type DetachReason = 'user' | 'timeout' | 'steer';
 
@@ -14,28 +13,18 @@ export interface DetachableProcess {
 export interface ForegroundOwner {
   /** 接管进程并返回后台任务 id；拒绝（如配额满）时抛错，命令留在前台 */
   adopt(proc: DetachableProcess, reason: DetachReason, deadlineAt?: number): string;
-  attachFinalize(taskId: string, details: unknown, finalize?: () => Promise<unknown>): void;
   onYieldFailed?(deadlineAt: number, output: string): void;
 }
 
 /** 前台命令已移交后台：沿工具包装链上抛，由 withBackground 转成正常工具结果 */
 export class ForegroundDetachedError extends Error {
-  details: unknown;
-
   constructor(
     readonly taskId: string,
     readonly reason: DetachReason,
-    readonly output: string,
-    private readonly owner: ForegroundOwner
+    readonly output: string
   ) {
     super(`Command moved to background task ${taskId}`);
     this.name = 'ForegroundDetachedError';
-  }
-
-  /** 命令包装层（rtk）把收尾推迟到后台任务结束 */
-  defer(details: unknown, finalize?: () => Promise<unknown>): void {
-    this.details = details;
-    this.owner.attachFinalize(this.taskId, details, finalize);
   }
 }
 
@@ -55,7 +44,6 @@ interface Running {
 export class ForegroundCommand {
   private running: Running | undefined;
   private cause: 'deadline' | 'aborted' | 'yield_failed' | undefined;
-  failureDetails?: { rtk: RtkToolStats };
 
   get terminationCause() {
     return this.cause;
@@ -80,7 +68,7 @@ export class ForegroundCommand {
     } catch {
       return null;
     }
-    entry.release(new ForegroundDetachedError(taskId, reason, entry.proc.output(), this.owner));
+    entry.release(new ForegroundDetachedError(taskId, reason, entry.proc.output()));
     return taskId;
   }
 
@@ -190,17 +178,6 @@ const bound = new WeakMap<AbortSignal, ForegroundCommand>();
 /** pi 把工具 execute 的 signal 原样交给 operations.exec，以此把调用关联到 exec */
 export function bindForegroundCommand(signal: AbortSignal, command: ForegroundCommand): void {
   bound.set(signal, command);
-}
-
-/** Preserve wrapper statistics when the SDK rethrows a timeout after formatting its output. */
-export function attachForegroundFailureDetails(
-  signal: AbortSignal | undefined,
-  details: unknown
-): void {
-  const foreground = signal && bound.get(signal);
-  if (!foreground || !details || typeof details !== 'object' || !('rtk' in details)) return;
-  const rtk = parseRtkToolStats(details.rtk);
-  if (rtk) foreground.failureDetails = { rtk };
 }
 
 /** 包装任意 bash/powershell operations（本地或远程），使登记过的前台调用可移交后台 */

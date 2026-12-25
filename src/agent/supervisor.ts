@@ -206,11 +206,6 @@ import { createNormalizedEditTool } from './editTool';
 import type { EnsoCompactOptions } from './ensoCompact/types';
 import { ENSO_SYSTEM_PROMPT } from './ensoPrompt';
 import { EnsoSafeJournal } from './ensoSafeJournal';
-import {
-  createExploreFoldState,
-  createExploreFoldTools,
-  exploreFoldExtension,
-} from './exploreFold';
 import { bindExtensionUI } from './extensionUI';
 import { OperationGate } from './gate';
 import { createGoalTools } from './goal';
@@ -263,7 +258,6 @@ import { withRequestBodyBudget } from './requestBodyBudget';
 import { runWithRequestBodyObserver } from './requestBodyTelemetry';
 import { budgetWrapUpPrompt, RequestBudget } from './requestBudget';
 import { projectMessages, projectResumeTail } from './resumeSnapshots';
-import { withRtkOptimization } from './rtk';
 import { RunawayGuard } from './runawayGuard';
 import {
   buildSessionDisplayMessages,
@@ -680,7 +674,6 @@ export async function createSessionResourceLoader(options: {
     resumed?: boolean;
   };
   pluginEvents?: PluginEventInvoker;
-  exploreFold?: ReturnType<typeof createExploreFoldState>;
   microcompact?: MicrocompactOptions;
   /** 按需 MCP 工具宿主（tool_search 与 mcp_servers 段）；排在最前，先于 persona 强制提示词写入 */
   mcpToolHost?: InlineExtension;
@@ -768,7 +761,6 @@ export async function createSessionResourceLoader(options: {
           }));
         },
       } satisfies InlineExtension,
-      ...(options.exploreFold && !readOnly ? [exploreFoldExtension(options.exploreFold)] : []),
       ...piDocsAvailabilityExtensions(),
       ...(options.remoteSsh
         ? [
@@ -1910,7 +1902,6 @@ export class SessionSupervisor {
           command.remote,
           command.loadHarnessAssets,
           command.windowsLocalShell,
-          command.exploreFoldEnabled,
           command.hashlineEditEnabled,
           // Main 已解析应用默认值；旧协议未指定策略时仍走 spawn 的 standard 缺省。
           parseCompactStrategy(command.compactStrategy) ??
@@ -1920,7 +1911,6 @@ export class SessionSupervisor {
           command.editMode,
           command.rolePrompt,
           command.systemPrompt,
-          command.rtkEnabled,
           command.planMode,
           command.trustedProjectCode,
           command.pluginCommands,
@@ -2764,7 +2754,6 @@ export class SessionSupervisor {
     remote?: AgentRemoteConfig,
     loadHarnessAssets = false,
     windowsLocalShell?: WindowsLocalShell,
-    exploreFoldEnabled = false,
     hashlineEditEnabled = false,
     compactStrategy: CompactStrategy = 'standard',
     smartCompactSummaryModel?: SpawnModelConfig,
@@ -2772,7 +2761,6 @@ export class SessionSupervisor {
     requestedEditMode?: EditMode,
     rolePrompt?: string,
     systemPrompt?: string,
-    rtkEnabled = true,
     planMode?: boolean,
     trustedProjectCode: readonly string[] = [],
     pluginCommands: readonly PluginCommandSpawn[] = [],
@@ -2840,7 +2828,6 @@ export class SessionSupervisor {
           )
           .catch(() => [] as Array<{ path: string; content: string }>)
       : undefined;
-    const exploreFold = exploreFoldEnabled ? createExploreFoldState() : undefined;
     if (smartCompactSummaryModel) {
       await resolveBaseModelOrRefresh(runtime, smartCompactSummaryModel);
     }
@@ -2955,7 +2942,6 @@ export class SessionSupervisor {
       pluginCommands,
       pluginEvents: pluginEventInvoker,
       pluginHooks: { hooks: pluginHooks, role: { kind: 'parent' }, resumed: Boolean(resumeFile) },
-      exploreFold,
       mcpToolHost: mcpToolHost.extension,
       persona: systemPrompt,
       ...(effectiveSystemPromptAppend ? { systemPromptAppend: effectiveSystemPromptAppend } : {}),
@@ -3146,21 +3132,12 @@ export class SessionSupervisor {
                 'command',
                 guarded(
                   withBackground(
-                    withRtkOptimization(
-                      createSessionCommandTool({
-                        cwd,
-                        remote: Boolean(remoteOps),
-                        preference: windowsLocalShell,
-                        operations: remoteOps?.bash,
-                      }) as unknown as Def,
-                      {
-                        binaryPath: process.env.ENSO_RTK_PATH,
-                        dataDir: path.join(this.options.agentDir, 'rtk'),
-                        cwd,
-                        remote: Boolean(remoteOps),
-                        enabled: rtkEnabled,
-                      }
-                    ),
+                    createSessionCommandTool({
+                      cwd,
+                      remote: Boolean(remoteOps),
+                      preference: windowsLocalShell,
+                      operations: remoteOps?.bash,
+                    }) as unknown as Def,
                     this.bgTasks,
                     sessionId,
                     cwd,
@@ -3391,8 +3368,6 @@ export class SessionSupervisor {
         if (isLockedEnso && (!typedIdentity || !askManager)) {
           throw new Error('Locked Enso child requires exact identity and ask manager.');
         }
-        const childExploreFold =
-          !ephemeral && !isLockedEnso && exploreFoldEnabled ? createExploreFoldState() : undefined;
         const typed = Boolean(resolved || agentType);
         const childMcpHost = new McpToolHost({
           deferredServers: isLockedEnso || typed ? [] : deferredMcp,
@@ -3479,7 +3454,6 @@ export class SessionSupervisor {
                     resumed: Boolean(childResume),
                   },
               pluginEvents: childEvents,
-              ...(childExploreFold ? { exploreFold: childExploreFold } : {}),
               mcpToolHost: childMcpHost.extension,
               ...(childSystemPromptAppend ? { systemPromptAppend: childSystemPromptAppend } : {}),
               childContract: true,
@@ -3539,7 +3513,6 @@ export class SessionSupervisor {
               ...(typed ? typeMcpTools : wrapMcpTools(childGate)),
               ...childPluginTools,
               ...(extraTools as Def[]),
-              ...(childExploreFold ? createExploreFoldTools(childExploreFold) : []),
               ...(childDesign
                 ? planGated(
                     approvedDesignTools(
@@ -3704,7 +3677,6 @@ export class SessionSupervisor {
       },
     };
     // 子代理：同 worker 子会话，复用 runtime/model/审批门/MCP 连接；不含 subagent/coworker（防递归）。
-    // 探后折叠跟父会话同一开关，catalog 用子自己的工具集。
     const agentControl = new AgentControlInvoker(
       identity,
       (event) => this.options.emit(event),
@@ -3739,7 +3711,6 @@ export class SessionSupervisor {
         remote: Boolean(remote),
         preference: windowsLocalShell,
       }),
-      exploreFold: exploreFoldEnabled,
       workspaceWrite: toolEnabled(WORKSPACE_WRITE_TOOL_ID),
       testerBrowser: !disabledTools.includes('browser'),
     };
@@ -3984,7 +3955,6 @@ export class SessionSupervisor {
         : []),
       ...builtin('ask_user', [createAskTool(askManager)]),
       ...(dream ? [] : builtin('subagent', [unifiedSubagentTool])),
-      ...(exploreFold ? createExploreFoldTools(exploreFold) : []),
       ...builtin('background_tasks', createTaskTools(this.bgTasks, sessionId)),
       ...(toolEnabled('goal')
         ? createGoalTools((kind, note) => {

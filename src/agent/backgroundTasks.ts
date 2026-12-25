@@ -5,7 +5,7 @@ import { stripVTControlCharacters } from 'node:util';
 import { getPowerShellConfig, type ToolDefinition } from '@earendil-works/pi-coding-agent';
 import { SHELL_FAILURE_DISPLAY } from '@shared/shellFailure';
 import { shellObservation } from '@shared/shellOutcome';
-import { type BackgroundTaskInfo, parseShellFailure } from '@shared/types/agent';
+import type { BackgroundTaskInfo, ShellFailure } from '@shared/types/agent';
 import {
   bindForegroundCommand,
   type DetachableProcess,
@@ -47,40 +47,11 @@ interface Task {
   consumed: boolean;
   killedByUser: boolean;
   waiters: Array<() => void>;
-  details?: unknown;
-  finalize?: () => Promise<unknown>;
-  settling: boolean;
+  details?: { shellFailure: ShellFailure };
   terminationCause?: 'deadline' | 'user' | 'model';
   terminationUnconfirmed?: boolean;
   deadlineTimer?: ReturnType<typeof setTimeout>;
   killTimer?: ReturnType<typeof setTimeout>;
-}
-
-export interface PreparedBackgroundCommand {
-  command: string;
-  details?: unknown;
-  finalize?: () => Promise<unknown>;
-}
-
-export interface BackgroundCommandHooks {
-  prepare(
-    toolCallId: string,
-    command: string,
-    signal?: AbortSignal
-  ): Promise<PreparedBackgroundCommand>;
-}
-
-export const BACKGROUND_COMMAND_HOOKS = Symbol('enso.background-command-hooks');
-
-type BackgroundAwareToolDefinition = ToolDefinition & {
-  [BACKGROUND_COMMAND_HOOKS]?: BackgroundCommandHooks;
-};
-
-export function attachBackgroundCommandHooks(
-  definition: ToolDefinition,
-  hooks: BackgroundCommandHooks
-): ToolDefinition {
-  return Object.assign(definition, { [BACKGROUND_COMMAND_HOOKS]: hooks });
 }
 
 function abortedError(): Error {
@@ -165,8 +136,6 @@ export class BackgroundTaskManager {
       file?: string;
       argsPrefix?: string[];
       displayCommand?: string;
-      details?: unknown;
-      finalize?: () => Promise<unknown>;
       env?: NodeJS.ProcessEnv;
       timeoutSec?: number;
     }
@@ -182,8 +151,6 @@ export class BackgroundTaskManager {
     const child = spawnBackground(command, cwd, spawnOpts);
     const stopper = createProcessTreeKiller(child);
     const task = this.register(sessionId, taskId, spawnOpts?.displayCommand ?? command, {
-      details: spawnOpts?.details,
-      finalize: spawnOpts?.finalize,
       deadlineAt:
         spawnOpts?.timeoutSec === undefined ? undefined : Date.now() + spawnOpts.timeoutSec * 1000,
       kill: stopper.kill,
@@ -200,7 +167,7 @@ export class BackgroundTaskManager {
     child.on('error', (error) => {
       this.append(task, Buffer.from(`\n[process error] ${error.message}`));
     });
-    // close 在 stdio 全部排空后触发；统计必须看到完整执行并晚于输出收集。
+    // close 在 stdio 全部排空后触发，完成通知才能包含最后的输出。
     child.once('close', (code, signal) => {
       const result = stopper.windowsResult;
       if (result) void result.then((ok) => this.exited(task, code, signal, ok));
@@ -238,17 +205,6 @@ export class BackgroundTaskManager {
     );
     this.announce(task);
     return taskId;
-  }
-
-  /** 前台收尾（如 rtk 统计）推迟到后台任务结束；任务已结束则立即执行 */
-  attachFinalize(taskId: string, details: unknown, finalize?: () => Promise<unknown>): void {
-    const task = this.tasks.get(taskId);
-    if (task && task.info.status === 'running' && !task.settling) {
-      task.details = details;
-      task.finalize = finalize;
-      return;
-    }
-    void finalize?.().catch(() => {});
   }
 
   trackForeground(sessionId: string, toolCallId: string, command: DetachableCall): () => void {
@@ -308,8 +264,6 @@ export class BackgroundTaskManager {
     opts: {
       kill: Task['kill'];
       abandon: Task['abandon'];
-      details?: unknown;
-      finalize?: () => Promise<unknown>;
       startedAt?: number;
       deadlineAt?: number;
     }
@@ -338,9 +292,6 @@ export class BackgroundTaskManager {
       consumed: false,
       killedByUser: false,
       waiters: [],
-      details: opts.details,
-      finalize: opts.finalize,
-      settling: false,
       info: {
         taskId,
         command,
@@ -361,7 +312,7 @@ export class BackgroundTaskManager {
   }
 
   private append(task: Task, chunk: Buffer): void {
-    if (chunk.length === 0 || task.info.status !== 'running' || task.settling) return;
+    if (chunk.length === 0 || task.info.status !== 'running') return;
     const next = task.output + chunk.toString();
     task.droppedChars += Math.max(0, next.length - MAX_BUFFER);
     task.output = next.slice(-MAX_BUFFER);
@@ -375,13 +326,13 @@ export class BackgroundTaskManager {
     signal: NodeJS.Signals | null,
     windowsTreeStopped?: boolean
   ): void {
-    if (task.info.status !== 'running' || task.settling) return;
+    if (task.info.status !== 'running') return;
     if (signal) task.output += `\n[terminated by ${signal}]`;
     if (windowsTreeStopped === false) {
       task.terminationUnconfirmed = true;
       this.append(task, Buffer.from('\n[Windows process-tree termination was not confirmed.]'));
     }
-    void this.settle(
+    this.finish(
       task,
       code === 0 && !task.terminationUnconfirmed ? 'done' : 'failed',
       code ?? undefined
@@ -410,11 +361,30 @@ export class BackgroundTaskManager {
     this.events.onLevel?.(sessionId, this.snapshot(sessionId));
   }
 
-  private finish(task: Task, status: 'done' | 'failed', exitCode?: number): void {
+  private finish(task: Task, status: 'done' | 'failed', exitCode?: number, abandon = false): void {
+    clearTimeout(task.deadlineTimer);
+    clearTimeout(task.killTimer);
+    if (task.terminationCause === 'deadline') {
+      status = 'failed';
+      task.output += '\n[timeout deadline reached]';
+    }
+    if (
+      status === 'failed' &&
+      (task.terminationCause === undefined || task.terminationCause === 'deadline')
+    ) {
+      task.details = {
+        shellFailure: classifyShellFailure(task.output, exitCode, task.terminationCause),
+      };
+    }
     task.info.status = status;
     task.info.exitCode = exitCode;
     task.info.tail = task.output.slice(-TAIL_LIMIT);
     task.dirty = false;
+    try {
+      if (abandon) task.abandon();
+    } catch {
+      // Closing local resources is best effort, not evidence of OS termination.
+    }
     task.logStream?.end();
     if (this.timer && ![...this.tasks.values()].some((entry) => entry.info.status === 'running')) {
       clearInterval(this.timer);
@@ -431,46 +401,6 @@ export class BackgroundTaskManager {
     if (!task.consumed) {
       this.events.onCompletionNotify(task.sessionId, this.completionText(task));
     }
-  }
-
-  private async settle(
-    task: Task,
-    status: 'done' | 'failed',
-    exitCode?: number,
-    abandon = false
-  ): Promise<void> {
-    task.settling = true;
-    // Once settling starts, neither timer nor stop may signal the process again.
-    clearTimeout(task.deadlineTimer);
-    clearTimeout(task.killTimer);
-    const finalize = task.finalize;
-    try {
-      if (abandon) task.abandon();
-    } catch {
-      // Closing local resources is best effort, not evidence of OS termination.
-    }
-    try {
-      if (abandon) void finalize?.().catch(() => {});
-      else if (finalize) task.details = (await finalize()) ?? task.details;
-    } catch {
-      // 统计失败不能改变原命令的状态或输出。
-    }
-    if (task.terminationCause === 'deadline') {
-      status = 'failed';
-      task.output += '\n[timeout deadline reached]';
-    }
-    if (
-      status === 'failed' &&
-      (task.terminationCause === undefined || task.terminationCause === 'deadline')
-    )
-      task.details = shellDetails(task.details, {
-        shellFailure: classifyShellFailure(
-          task.output,
-          exitCode,
-          task.terminationCause === 'deadline' ? 'deadline' : undefined
-        ),
-      });
-    this.finish(task, status, exitCode);
   }
 
   private completionText(task: Task): string {
@@ -547,7 +477,7 @@ export class BackgroundTaskManager {
     output: string;
     exitCode?: number;
     logPath: string;
-    details?: unknown;
+    details?: Task['details'];
   } | null> {
     const task = this.tasks.get(taskId);
     if (!task) return null;
@@ -587,7 +517,7 @@ export class BackgroundTaskManager {
   }
 
   private terminate(task: Task, cause: 'deadline' | 'user' | 'model'): boolean {
-    if (task.info.status !== 'running' || task.settling || task.terminationCause) return false;
+    if (task.info.status !== 'running' || task.terminationCause) return false;
     task.terminationCause = cause;
     task.killedByUser = cause === 'user';
     if (cause === 'model') task.consumed = true;
@@ -600,15 +530,15 @@ export class BackgroundTaskManager {
       }
     };
     task.killTimer = setTimeout(() => {
-      if (task.info.status !== 'running' || task.settling) return;
+      if (task.info.status !== 'running') return;
       task.killTimer = setTimeout(() => {
-        if (task.info.status !== 'running' || task.settling) return;
+        if (task.info.status !== 'running') return;
         task.terminationUnconfirmed = true;
         this.append(
           task,
           Buffer.from('\n[Process termination was not confirmed before the stop deadline.]')
         );
-        void this.settle(task, 'failed', undefined, true);
+        this.finish(task, 'failed', undefined, true);
       }, KILL_GRACE_MS).unref();
       signal('SIGKILL');
     }, KILL_GRACE_MS).unref();
@@ -724,13 +654,9 @@ function detachedResult(error: ForegroundDetachedError, logPath: string, server:
     (server && error.reason === 'timeout'
       ? '\nFor servers and watchers, use background: true next time.'
       : '');
-  const details =
-    error.details && typeof error.details === 'object' && !Array.isArray(error.details)
-      ? error.details
-      : {};
   return {
     content: [{ type: 'text' as const, text }],
-    details: { ...details, backgroundTaskId: taskId },
+    details: { backgroundTaskId: taskId },
   };
 }
 
@@ -793,36 +719,21 @@ export function withBackground(
       if (record.timeout !== undefined && !hasExplicitTimeout(record))
         throw new Error('Invalid timeout: must be finite positive seconds within the timer limit');
       if (record.background && typeof record.command === 'string') {
-        const hooks = (definition as BackgroundAwareToolDefinition)[BACKGROUND_COMMAND_HOOKS];
-        const prepared = hooks
-          ? await hooks.prepare(toolCallId, record.command, signal)
-          : { command: record.command };
-        let taskId: string;
-        try {
-          if (signal?.aborted) throw abortedError();
-          const launch = resolveBackgroundLaunch(definition.name, prepared.command, cwd, transform);
-          taskId = manager.start(sessionId, launch.command, launch.cwd, {
-            file: launch.file,
-            argsPrefix: launch.argsPrefix,
-            displayCommand: hooks ? record.command : undefined,
-            details: prepared.details,
-            finalize: prepared.finalize,
-            timeoutSec: shellTimeoutSec(record.timeout),
-            // SSH 包装命令沿用原环境；本地前后台使用同一组非交互设置。
-            env: transform
-              ? undefined
-              : hardenedEnv(process.env, {
-                  shell: definition.name === 'powershell' ? 'powershell' : 'bash',
-                }),
-          });
-        } catch (error) {
-          try {
-            await prepared.finalize?.();
-          } catch {
-            // cleanup/finalize 失败不能覆盖原始取消或启动错误。
-          }
-          throw error;
-        }
+        if (signal?.aborted) throw abortedError();
+        const launch = resolveBackgroundLaunch(definition.name, record.command, cwd, transform);
+        const taskId = manager.start(sessionId, launch.command, launch.cwd, {
+          file: launch.file,
+          argsPrefix: launch.argsPrefix,
+          // SSH 包装命令可能含认证信息，任务快照和通知只展示原命令。
+          displayCommand: record.command,
+          timeoutSec: shellTimeoutSec(record.timeout),
+          // SSH 包装命令沿用原环境；本地前后台使用同一组非交互设置。
+          env: transform
+            ? undefined
+            : hardenedEnv(process.env, {
+                shell: definition.name === 'powershell' ? 'powershell' : 'bash',
+              }),
+        });
         return {
           content: [
             {
@@ -832,7 +743,7 @@ export function withBackground(
                 `Full log: ${manager.logPath(taskId) ?? '(unavailable)'}\nNext: Continue with other work. task_output("${taskId}") shows a snapshot, task_stop("${taskId}") stops it.`,
             },
           ],
-          details: shellDetails(prepared.details, { backgroundTaskId: taskId }),
+          details: { backgroundTaskId: taskId },
         };
       }
       if (typeof record.command === 'string' && TRAILING_AMP.test(record.command.trim())) {
@@ -869,8 +780,6 @@ export function withBackground(
         {
           adopt: (proc, _reason, absoluteDeadline) =>
             manager.adopt(sessionId, proc, { command, startedAt, deadlineAt: absoluteDeadline }),
-          attachFinalize: (taskId, details, finalize) =>
-            manager.attachFinalize(taskId, details, finalize),
           onYieldFailed: (absoluteDeadline) =>
             onUpdate?.({
               content: visibleContent,
@@ -921,7 +830,7 @@ export function withBackground(
             manager.logPath(error.taskId) ?? '(unavailable)',
             yieldMs === 10_000
           );
-        // Typed cause survives SDK timeout text rewriting and RTK finalize/rethrow.
+        // Typed cause survives SDK timeout text rewriting.
         if (
           foreground.terminationCause === 'deadline' ||
           foreground.terminationCause === 'yield_failed'
@@ -943,7 +852,7 @@ export function withBackground(
                 text: `${output ? `${output}\n` : ''}${error instanceof Error ? error.message : String(error)}\nNext: ${SHELL_FAILURE_DISPLAY[failure.kind].next}`,
               },
             ],
-            details: shellDetails(foreground.failureDetails, { shellFailure: failure }),
+            details: { shellFailure: failure },
           };
         }
         throw error;
@@ -1003,10 +912,7 @@ export function createTaskTools(
             `unknown task: ${taskId}. Known task ids: [${manager.knownIds().join(', ')}]`
           );
         }
-        const failure =
-          result.details && typeof result.details === 'object' && 'shellFailure' in result.details
-            ? parseShellFailure(result.details.shellFailure)
-            : undefined;
+        const failure = result.details?.shellFailure;
         const suffix =
           failure?.kind === 'deadline'
             ? ` (deadline reached${result.exitCode === undefined ? '' : `, exit ${result.exitCode}`})`

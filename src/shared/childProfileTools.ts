@@ -10,7 +10,6 @@ export interface ChildProfileToolOptions {
   editMode?: 'replace' | 'apply_patch';
   /** 缺省 bash。调用方应按平台 / 远程 / Windows shell 偏好传入 */
   shell?: ChildProfileShell;
-  exploreFold?: boolean;
   workspaceWrite?: boolean;
 }
 
@@ -31,7 +30,6 @@ export function childProfileToolIds(
     else ids.push('edit', 'write');
   }
   ids.push('message_main_agent', 'message_coworker');
-  if (options.exploreFold) ids.push('explore_mark', 'explore_fold');
   return ids;
 }
 

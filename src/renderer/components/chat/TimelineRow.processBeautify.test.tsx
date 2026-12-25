@@ -285,23 +285,8 @@ describe('conversation process beautification', () => {
     expect(bashHtml).toContain('lucide-terminal');
     expect(bashHtml).not.toContain('lucide-square-terminal');
 
-    const exploreHtml = renderToStaticMarkup(
-      createElement(TimelineRow, {
-        item: {
-          kind: 'tool-group',
-          key: 'exp-icon',
-          expanded: false,
-          count: 3,
-          stats: { commands: 0, reads: 2, searches: 1, others: 0 },
-          exploring: false,
-          children: [],
-          explore: { goal: 'check', report: 'done', steps: false },
-        },
-      })
-    );
-    expect(exploreHtml).toContain('lucide-compass');
-    expect(exploreHtml).not.toContain('lucide-fold-vertical');
-
+    expect(renderTool('explore_mark')).toContain('explore_mark');
+    expect(renderTool('explore_fold')).toContain('explore_fold');
     expect(renderTool('memory_search')).toContain('memory_search');
     expect(renderTool('memory_search')).not.toContain('lucide-bookmark');
     expect(renderTool('memory_upsert')).not.toContain('lucide-bookmark');

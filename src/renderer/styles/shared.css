@@ -540,16 +540,13 @@
   }
 }
 
-/* ── 探后折叠组：收拢从折前跨度缩回（配对时组头落位），展开子行错峰揭示 ── */
+/* ── 工作日志和工具组：从折前跨度缩回，展开子行错峰揭示 ── */
 @keyframes t-fold-collapse {
   from { min-height: var(--fold-from); }
   to   { min-height: 0; }
 }
 [data-fold-collapse] {
   animation: t-fold-collapse 260ms var(--ease-smooth-out, cubic-bezier(0.22, 1, 0.36, 1));
-}
-[data-fold-collapse='pair'] [data-explore-head] {
-  animation: t-acc-reveal var(--acc-expand) var(--acc-ease);
 }
 .t-fold-reveal {
   animation: t-acc-reveal var(--acc-expand) var(--acc-ease) backwards;
@@ -558,7 +555,6 @@
 
 @media (prefers-reduced-motion: reduce) {
   [data-fold-collapse],
-  [data-fold-collapse] [data-explore-head],
   .t-fold-reveal,
   .codekiln-collapse {
     animation: none !important;

@@ -1344,24 +1344,15 @@ describe('parent/child commands', () => {
     expect(parseAgentCommand({ ...base, windowsLocalShell: true })).toBeNull();
   });
 
-  it('spawn-parent 只接受布尔 RTK 开关，兼容未配置旧会话', () => {
+  it('spawn-parent 不再接受已移除的开关', () => {
     const base = { type: 'spawn-parent', identity: parent, cwd: '/repo', model };
     expect(parseAgentCommand(base)).toEqual(base);
-    for (const rtkEnabled of [true, false]) {
-      expect(parseAgentCommand({ ...base, rtkEnabled })).toEqual({ ...base, rtkEnabled });
-    }
-    for (const rtkEnabled of [0, 'false', null, {}]) {
-      expect(parseAgentCommand({ ...base, rtkEnabled })).toBeNull();
+    for (const key of ['lcuEnabled', 'rtkEnabled', 'exploreFoldEnabled']) {
+      expect(parseAgentCommand({ ...base, [key]: true })).toBeNull();
     }
   });
 
-  it('spawn-parent 不再接受已移除的 LCU 开关', () => {
-    const base = { type: 'spawn-parent', identity: parent, cwd: '/repo', model };
-    expect(parseAgentCommand(base)).toEqual(base);
-    expect(parseAgentCommand({ ...base, lcuEnabled: true })).toBeNull();
-  });
-
-  it('命令结果统计在 worker 边界校验，非法计数拒绝', () => {
+  it('命令结果允许合法后台任务 id，不再接受 RTK 元数据', () => {
     const event = {
       type: 'message-upsert',
       identity: parent,
@@ -1371,19 +1362,13 @@ describe('parent/child commands', () => {
         role: 'toolResult',
         toolName: 'bash',
         content: [],
-        rtk: {
-          status: 'compressed',
-          originalCommand: 'git status',
-          inputTokens: 100,
-          outputTokens: 10,
-        },
       },
     };
     expect(parseAgentWorkerEvent(event)).toEqual(event);
     expect(
       parseAgentWorkerEvent({
         ...event,
-        message: { ...event.message, rtk: { ...event.message.rtk, inputTokens: -10 } },
+        message: { ...event.message, rtk: { status: 'compressed', originalCommand: 'git status' } },
       })
     ).toBeNull();
     const moved = { ...event, message: { ...event.message, backgroundTaskId: 'task-1-abc' } };

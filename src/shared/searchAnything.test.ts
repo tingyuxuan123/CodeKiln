@@ -216,7 +216,6 @@ describe('buildSettingsCatalog', () => {
     'agents.root',
     'agents.maxActiveCoworkers',
     'tools.root',
-    'tools.rtkEnabled',
     'tools.editMode',
     'skills.root',
     'mcp.root',
@@ -234,8 +233,11 @@ describe('buildSettingsCatalog', () => {
     }
   });
 
-  it('设置搜索不再索引 LCU 开关', () => {
-    expect(buildSettingsCatalog().map((entry) => entry.id)).not.toContain('tools.lcuEnabled');
+  it('设置搜索不再索引已移除的开关', () => {
+    const ids = buildSettingsCatalog().map((entry) => entry.id);
+    for (const id of ['tools.lcuEnabled', 'tools.exploreFold', 'tools.rtkEnabled']) {
+      expect(ids).not.toContain(id);
+    }
   });
 
   it('已退役的会话预设页不再出现在设置搜索里', () => {
@@ -278,7 +280,6 @@ describe('buildSettingsCatalog', () => {
       'general.compactReserveTokens',
       'general.generationStallTimeout',
       'general.autoRetryLimit',
-      'tools.rtkEnabled',
     ]) {
       expect(byId.get(id)?.category, id).toBe('chat');
     }

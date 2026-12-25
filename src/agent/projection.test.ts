@@ -179,26 +179,24 @@ describe('projectMessage', () => {
       })
     ).not.toHaveProperty('approvalReview');
   });
-  it('命令统计从 details 白名单投影，历史恢复可见且内部状态不泄露', () => {
+  it('恢复旧命令结果时保留正文，不投影已退役的 RTK 元数据', () => {
+    const content = [{ type: 'text', text: 'working tree clean' }];
     const rtk = {
       status: 'compressed',
       originalCommand: 'git status',
       inputTokens: 100,
       outputTokens: 20,
     };
-    for (const toolName of ['bash', 'powershell', 'task_output']) {
+    for (const toolName of ['bash', 'powershell', 'task_output', 'read']) {
       expect(
         projectMessage({
           role: 'toolResult',
           toolName,
-          content: [],
+          content,
           details: { rtk: { ...rtk, dbPath: '/secret' }, env: 'secret' },
         })
-      ).toEqual({ role: 'toolResult', toolName, content: [], rtk });
+      ).toEqual({ role: 'toolResult', toolName, content });
     }
-    expect(
-      projectMessage({ role: 'toolResult', toolName: 'read', content: [], details: { rtk } })
-    ).not.toHaveProperty('rtk');
   });
 
   it('失败展示只给失败命令，白名单不泄露重试或授权信息', () => {

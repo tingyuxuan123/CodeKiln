@@ -76,6 +76,26 @@ import {
 const identity = { sessionId: 'hot-parent', generation: '11111111-1111-4111-8111-111111111111' };
 const request = { sessionId: identity.sessionId, cwd: '/tmp', providerId: 'p', modelId: 'm' };
 
+it('旧偏好不再向 worker 下发探后折叠和 RTK，也不改变子代理工具档', () => {
+  settings.state.exploreFoldEnabled = true;
+  settings.state.rtkEnabled = true;
+  startAgentWorker();
+  const worker = workers.at(-1)!;
+  worker.emit('spawn');
+  try {
+    expect(spawnSession(identity, request, new Set()).ok).toBe(true);
+    const spawn = worker.posted.findLast((command) => command.type === 'spawn-parent');
+    expect(spawn).toBeDefined();
+    expect(spawn).not.toHaveProperty('exploreFoldEnabled');
+    expect(spawn).not.toHaveProperty('rtkEnabled');
+    const tools = expectedAgentTypeToolIds('all', { parentSessionId: identity.sessionId });
+    expect(tools).not.toContain('explore_mark');
+    expect(tools).not.toContain('explore_fold');
+  } finally {
+    stopAgentWorker();
+  }
+});
+
 it('微压缩默认启用，明确关闭在 spawn 与既有压缩路由中均保留', () => {
   startAgentWorker();
   const worker = workers.at(-1)!;

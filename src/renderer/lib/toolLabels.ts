@@ -7,8 +7,6 @@ export const TOOL_LABEL_KEYS: Partial<Record<string, string>> = {
   codemode: 'Script orchestration',
   tool_search: 'Tool search',
   apply_patch: 'Apply patch',
-  explore_mark: 'Explore mark',
-  explore_fold: 'Explore fold',
   subagent: 'Subagent',
   ask_user: 'Ask user',
   task_output: 'Task output',

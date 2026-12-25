@@ -227,20 +227,6 @@ const STATIC_CATALOG: SettingsSearchEntry[] = [
       'Context window compaction threshold; larger values compact earlier; new sessions only.',
   },
   {
-    id: 'tools.exploreFold',
-    category: 'chat',
-    title: 'Explore fold',
-    description:
-      'Let the agent mark exploratory reads and keep only a short report in later model context. Timeline stays intact.',
-  },
-  {
-    id: 'tools.rtkEnabled',
-    category: 'chat',
-    title: 'RTK command compression',
-    description:
-      'Compress supported command output before it enters the model context. Takes effect on new conversations.',
-  },
-  {
     id: 'general.generationStallTimeout',
     category: 'chat',
     title: 'Stop if no output',

@@ -2737,27 +2737,23 @@ describe('SessionSupervisor deterministic child lifecycle', () => {
   it.each(
     [
       {
-        label: 'apply_patch + 探后折叠',
+        label: 'apply_patch',
         editMode: 'apply_patch' as const,
-        exploreFold: true,
         tools: 'all' as const,
       },
       {
         label: 'replace + 默认编辑档',
         editMode: 'replace' as const,
-        exploreFold: false,
         tools: 'all' as const,
       },
       {
         label: 'readonly',
         editMode: 'apply_patch' as const,
-        exploreFold: false,
         tools: 'readonly' as const,
       },
       {
         label: '父会话 readonly + all child',
         editMode: 'replace' as const,
-        exploreFold: false,
         workspaceWrite: false,
         tools: 'all' as const,
       },
@@ -2775,7 +2771,6 @@ describe('SessionSupervisor deterministic child lifecycle', () => {
       cwd: '/workspace',
       model,
       editMode: spec.editMode,
-      ...(spec.exploreFold ? { exploreFoldEnabled: true } : {}),
       disabledTools: [
         ...('workspaceWrite' in spec && spec.workspaceWrite === false ? ['workspace_write'] : []),
       ],
@@ -2846,7 +2841,6 @@ describe('SessionSupervisor deterministic child lifecycle', () => {
         ...childProfileToolIds(spec.tools, {
           editMode: spec.editMode,
           shell: childProfileShell({ platform: process.platform }),
-          exploreFold: spec.exploreFold,
           workspaceWrite: !('workspaceWrite' in spec && spec.workspaceWrite === false),
         }),
       ].sort()

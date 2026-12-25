@@ -15,8 +15,6 @@ const MODEL_ONLY_TOOLS: ReadonlySet<string> = new Set([
   'coworker',
   'message_coworker',
   'message_main_agent',
-  'explore_mark',
-  'explore_fold',
   'goal_complete',
   'goal_blocked',
   'goal_wait',

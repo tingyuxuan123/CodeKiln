@@ -156,7 +156,7 @@ linux:
     - AppImage
     - deb
 npmRebuild: false
-# 聚合 hook 仍会先调用 src/tooling/stripPackagedNatives.mjs，再放入目标架构 RTK。
+# 聚合 hook 先裁剪跨平台原生依赖，再处理设计引擎与 Slipwing 资源。
 afterPack: ./scripts/after-pack.mjs
 publish:
   provider: github

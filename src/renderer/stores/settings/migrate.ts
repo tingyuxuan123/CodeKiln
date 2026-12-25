@@ -6,6 +6,7 @@ import {
 } from '@shared/codeSearch';
 import {
   AUTONOMOUS_RANGE_DEFAULT_SETTINGS_VERSION,
+  copyWithoutRetiredCompactionSettings,
   migrateCompactStrategyDefault,
   resolveCompactStrategy,
 } from '@shared/compactStrategy';
@@ -333,7 +334,7 @@ const LEGACY_MEMORY_SETTINGS = [
 ] as const;
 
 function normalizePersistedSettings(state: Record<string, unknown>): Record<string, unknown> {
-  const migrated = { ...state };
+  const migrated = copyWithoutRetiredCompactionSettings(state);
   delete migrated.lightPalette;
   if (migrated.theme === 'sync-terminal') migrated.theme = 'system';
   if (migrated.theme !== 'light' && migrated.theme !== 'dark' && migrated.theme !== 'system') {

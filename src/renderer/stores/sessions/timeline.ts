@@ -4,7 +4,6 @@ import type { PluginArtifactInfo } from '@shared/extensionPlugins/protocol';
 import { generatedImageFromOutput, isImageToolName } from '@shared/imageGeneration';
 import { IMAGE_EXTENSIONS, mediaExtension } from '@shared/localImage';
 import { firstProgram, isReadOnlyCommand, isSingleShellPipeline } from '@shared/readOnlyCommand';
-import type { RtkToolStats } from '@shared/rtk';
 import { checkReport, shellObservation } from '@shared/shellOutcome';
 import { nestedToolCallParent } from '@shared/toolCallId';
 import type {
@@ -134,8 +133,6 @@ export type TimelineItem =
       nestedPending?: number;
       /** exec / codemode 沙箱卡片：结果、嵌套调用摘要；其它工具缺省 */
       sandbox?: SandboxView | null;
-      /** RTK 对本次工具调用的真实处理结果；无元数据时缺省 */
-      rtk?: RtkToolStats;
       approvalReview?: ApprovalReviewRecord;
       /** 运行中的 bash/powershell 调用 id（转后台用），或阻塞等待的调用 id（不等了）；其它缺省 */
       callId?: string;
@@ -176,7 +173,7 @@ export type TimelineItem =
       stats: ToolGroupStats;
       /** compact 模式下组外仍有 running 的只读行：组头显示 Exploring */
       exploring: boolean;
-      /** 连续命令组（对齐 ZCode「终端 · N 个命令」）；探索组缺省 */
+      /** 连续命令组（对齐 ZCode「终端 · N 个命令」） */
       terminal?: boolean;
       browser?: {
         count: number;
@@ -213,8 +210,6 @@ export type TimelineItem =
         checkFailures?: number;
         rechecked?: boolean;
       };
-      /** 成对的 explore_mark → explore_fold 探索组：组头展开只给目标与结果，steps 时才平铺过程；其它组缺省 */
-      explore?: { goal: string; report: string; steps: boolean };
       /** 组内原始行（tool + 夹在其间的 thinking），展开时平铺为顶层行 */
       children: TimelineItem[];
     }
@@ -475,7 +470,7 @@ export function historyPageChrome(
 }
 
 /**
- * 非虚拟化时间线（PWA）：探索组收拢后内容往往撑不满一屏，
+ * 非虚拟化时间线（PWA）：工具组收拢后内容往往撑不满一屏，
  * 用户滚不到顶。撑不满时只展示可点的加载入口，避免一进会话就拉一整页历史。
  */
 export function shouldPrefetchOlderHistory(
@@ -1028,7 +1023,6 @@ function buildMessageTimeline(
       fileChanges: ProjectedFileChange[] | null;
       applyPatchOutcome: ProjectedApplyPatchOutcome | null;
       codemodeCalls: ProjectedCodemodeCall[] | null;
-      rtk?: RtkToolStats;
       approvalReview?: ApprovalReviewRecord;
       backgroundTaskId?: string;
       shellFailure?: ShellFailure;
@@ -1055,7 +1049,6 @@ function buildMessageTimeline(
         fileChanges: message.fileChanges ?? null,
         applyPatchOutcome: message.applyPatchOutcome ?? null,
         codemodeCalls: message.codemodeCalls ?? null,
-        rtk: message.rtk,
         approvalReview: message.approvalReview,
         backgroundTaskId: message.backgroundTaskId,
         pluginArtifacts: message.pluginArtifacts,
@@ -1523,7 +1516,6 @@ function buildMessageTimeline(
             todos: result?.todos ?? null,
             durationMs: result?.durationMs ?? null,
             agentMeta: result?.agentMeta ?? null,
-            ...(result?.rtk ? { rtk: result.rtk } : {}),
             ...(result?.approvalReview ? { approvalReview: result.approvalReview } : {}),
             ...(liveCommand || waiting || (browser && state === 'running')
               ? { callId: part.id }
@@ -1922,7 +1914,7 @@ function addGroupStats(
   compact: boolean
 ): void {
   for (const row of rows) {
-    if (row.kind === 'tool' && !EXPLORE_TOOLS.has(row.name)) {
+    if (row.kind === 'tool') {
       classifyTool(row.name, row.summary, stats, compact, row.command);
     } else if (
       row.kind === 'thinking' &&
@@ -1987,8 +1979,6 @@ export function isCoreToolRow(item: Extract<TimelineItem, { kind: 'tool' }>): bo
 /**
  * 能用组内紧凑行渲染：只有摘要 + 纯文本输出，没有需要专属 UI 的结构化结果。
  * 宁保守勿激进——漏判只会让某行保持完整样式，误判会丢内容。
- * `rtk` 不算：它几乎挂在每条 bash 上（RTK 默认开启），排除它紧凑行就形同虚设；
- * 统计条在展开输出时补在下方。
  */
 export function canRenderNestedRow(item: Extract<TimelineItem, { kind: 'tool' }>): boolean {
   return (
@@ -2071,8 +2061,6 @@ function mergeAdjacentThinking(items: readonly TimelineItem[]): TimelineItem[] {
   return result;
 }
 
-const EXPLORE_TOOLS = new Set(['explore_mark', 'explore_fold']);
-
 export function toolObservation(row: Extract<TimelineItem, { kind: 'tool' }>) {
   if (row.state !== 'error' || !row.shellFailure || row.backgroundTaskId) return;
   if (row.name === 'bash')
@@ -2093,7 +2081,7 @@ export function summarizeToolOutcomes(rows: readonly TimelineItem[]) {
   const pending = new Map<string, { count: number; index: number }>();
   const reportedTasks = new Set<string>();
   for (const row of rows) {
-    if (row.kind !== 'tool' || EXPLORE_TOOLS.has(row.name)) continue;
+    if (row.kind !== 'tool') continue;
     const command = row.command ?? row.summary;
     if (row.state === 'error') {
       if (row.browser?.attention || row.browser?.retried) continue;
@@ -2137,61 +2125,9 @@ export function summarizeToolOutcomes(rows: readonly TimelineItem[]) {
   return { failed, notFound, checkFailures, rechecked };
 }
 
-const EXPLORE_FOLD_HEAD = /^Explore folded\.[^\n]*\n*/;
-
-/** 探索组「过程」展开态的 key：须与组头同时展开才平铺原始行 */
-export const exploreStepsKey = (key: string): string => `${key}:steps`;
-
-/** 成功的 explore_mark 到 explore_fold（含两端与其间正文/思考）收成探索组；其它行断开配对 */
-function pairExploreFolds(
-  items: TimelineItem[],
-  expandedKeys: ReadonlySet<string>,
-  compact: boolean
-): TimelineItem[] {
-  const result: TimelineItem[] = [];
-  let start = -1;
-  for (const item of items) {
-    if (item.kind !== 'tool' && item.kind !== 'thinking' && item.kind !== 'text') start = -1;
-    else if (item.kind === 'tool' && item.state === 'ok') {
-      if (item.name === 'explore_fold' && start >= 0) {
-        const children = [...result.splice(start), item];
-        const mark = children[0] as Extract<TimelineItem, { kind: 'tool' }>;
-        const stats: ToolGroupStats = { commands: 0, reads: 0, searches: 0, others: 0 };
-        let count = 0;
-        for (const row of children) {
-          if (row.kind !== 'tool' || EXPLORE_TOOLS.has(row.name)) continue;
-          classifyTool(row.name, row.summary, stats, compact, row.command);
-          count += 1;
-        }
-        const key = `explore-${mark.key}`;
-        const expanded = expandedKeys.has(key);
-        result.push({
-          kind: 'tool-group',
-          key,
-          expanded,
-          count,
-          stats,
-          exploring: false,
-          explore: {
-            goal: mark.summary,
-            report: (item.output ?? '').replace(EXPLORE_FOLD_HEAD, '').trim(),
-            steps: expanded && expandedKeys.has(exploreStepsKey(key)),
-          },
-          children,
-        });
-        start = -1;
-        continue;
-      }
-      if (item.name === 'explore_mark' && start < 0) start = result.length;
-    }
-    result.push(item);
-  }
-  return result;
-}
-
 /**
  * 展开的工具组把子行平铺到顶层：打上 nested，渲染成组内紧凑行。
- * 带结构化结果的行（diff / 写入 / 图片 / 沙箱 / RTK / 子代理等）保持完整行，
+ * 带结构化结果的行（diff / 写入 / 图片 / 沙箱 / 子代理等）保持完整行，
  * 紧凑行渲染不了它们的内容。
  */
 function nestedChildren(items: TimelineItem[], sharedTab?: string): TimelineItem[] {
@@ -2311,16 +2247,10 @@ function browserDetails(rows: TimelineItem[]): TimelineItem[] {
   return result;
 }
 
-/** 探索组展开过程时其原始行紧随组头 */
-function withExploreChildren(item: TimelineItem): TimelineItem[] {
-  return item.kind === 'tool-group' && (item.explore?.steps || (item.browser && item.expanded))
-    ? [
-        item,
-        ...nestedChildren(
-          item.browser ? browserDetails(item.children) : mergeAdjacentImageReads(item.children),
-          item.browser?.tabId
-        ),
-      ]
+/** 展开的浏览器组在组头后平铺操作详情。 */
+function withBrowserChildren(item: TimelineItem): TimelineItem[] {
+  return item.kind === 'tool-group' && item.browser && item.expanded
+    ? [item, ...nestedChildren(browserDetails(item.children), item.browser.tabId)]
     : [item];
 }
 
@@ -2444,7 +2374,6 @@ function foldBrowserSegments(
  * - compact（对齐 Cursor 的 Explored）：段只收只读工具（read/grep/find/ls/glob），
  *   bash 等其它工具打断段并平铺；live 也折，running 只读行进组，组头标 exploring。
  * - collapseCompletedActivity（对齐 ZCode）：每轮最终答案之前的过程收进一个工作日志组头，见 foldTurnRows。
- * - 成功配对的 explore_mark → explore_fold 先收成探索组。
  * - expandedKeys 含组 key 时组头后平铺 children（参与虚拟化）。
  * 纯函数。
  */
@@ -2500,7 +2429,6 @@ export function foldTimeline(
     sourceItems = nextItems;
   }
   sourceItems = mergeDelegations(sourceItems, running);
-  sourceItems = pairExploreFolds(sourceItems, expandedKeys, compact);
   sourceItems = foldBrowserSegments(sourceItems, expandedKeys);
   const lastUserIndex = sourceItems.findLastIndex(
     (item) => item.kind === 'user' && !item.deliveryState
@@ -2542,7 +2470,7 @@ function foldSegments(
     while (i < normalized.length) {
       const item = normalized[i];
       if (!isQuickStepRow(item)) {
-        result.push(...withExploreChildren(item));
+        result.push(...withBrowserChildren(item));
         i += 1;
         continue;
       }
@@ -2582,7 +2510,7 @@ function foldSegments(
   while (i < normalized.length) {
     const item = normalized[i];
     if (item.kind !== 'tool' || item.delegation) {
-      result.push(...withExploreChildren(item));
+      result.push(...withBrowserChildren(item));
       i += 1;
       continue;
     }
@@ -2707,8 +2635,7 @@ function foldTurnRows(
   addGroupStats(flat, stats, compact);
   for (const row of flat) {
     if (row.kind === 'thinking') thinking += 1;
-    if (row.kind !== 'tool' || EXPLORE_TOOLS.has(row.name)) continue;
-    count += 1;
+    if (row.kind === 'tool') count += 1;
   }
   const { failed, checkFailures, rechecked } = summarizeToolOutcomes(flat);
 
@@ -2740,7 +2667,7 @@ function foldTurnRows(
   };
   const body = expanded
     ? children
-    : history.filter(isWorklogPinnedRow).flatMap(withExploreChildren);
+    : history.filter(isWorklogPinnedRow).flatMap(withBrowserChildren);
   return [head, ...body, ...(answer ? [answer] : []), ...tail];
 }
 

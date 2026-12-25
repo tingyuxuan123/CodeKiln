@@ -176,8 +176,6 @@ const initialState = {
   disabledSkillKeys: [] as string[],
   loadHarnessAssets: false,
   windowsLocalShell: 'auto' as const,
-  exploreFoldEnabled: false,
-  rtkEnabled: true,
   designEnabled: true,
   protectedActionsInCode: false,
   editMode: 'apply_patch' as import('@shared/types').EditMode,
@@ -354,8 +352,6 @@ export const useSettingsStore = create<SettingsState>()(
       setLoadHarnessAssets: (loadHarnessAssets) => set({ loadHarnessAssets }),
       setWindowsLocalShell: (windowsLocalShell) =>
         set({ windowsLocalShell: parseWindowsLocalShell(windowsLocalShell) }),
-      setExploreFoldEnabled: (exploreFoldEnabled) => set({ exploreFoldEnabled }),
-      setRtkEnabled: (rtkEnabled) => set({ rtkEnabled }),
       setDesignEnabled: (designEnabled) => set({ designEnabled }),
       setProtectedActionsInCode: (protectedActionsInCode) => set({ protectedActionsInCode }),
       setMemoryModelIdleMinutes: (value) =>

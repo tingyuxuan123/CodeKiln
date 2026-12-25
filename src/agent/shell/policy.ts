@@ -1,4 +1,4 @@
-import { splitPowerShellCommand } from '../rtk/powershell';
+import { splitPowerShellCommand } from './powershell';
 
 export const DEFAULT_FOREGROUND_YIELD_MS = 45_000;
 export const MAX_SHELL_TIMEOUT_SEC = 2_147_483_647 / 1000;
@@ -158,7 +158,7 @@ function commandClass(input: string[]): 'server' | 'build' | 'default' {
   return 'default';
 }
 
-/** Classifies the original command, before RTK/SSH rewriting; never authorizes execution. */
+/** Classifies the original command before SSH wrapping; never authorizes execution. */
 export function foregroundYieldMs(command: unknown, shell = 'bash'): number {
   if (typeof command !== 'string') return DEFAULT_FOREGROUND_YIELD_MS;
   let source = command;

@@ -103,12 +103,6 @@ const MAPPED_I18N_KEYS = [
   'Reveal in Finder',
   'Open Containing Folder',
   'Reveal in File Explorer',
-  // RtkToolStatsBar.STATUS_LABELS
-  'Compressed',
-  'Unchanged',
-  'Background task started',
-  'Bypassed',
-  'Unavailable',
   // SubagentResult.STATUS
   'Queued',
   'running',

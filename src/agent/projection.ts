@@ -10,7 +10,6 @@ import {
   redactMemoryChanges,
   UNRECOGNIZED_NOTICE,
 } from '@shared/memory/prefixFold';
-import { parseRtkToolStats } from '@shared/rtk';
 import {
   formatSkillChain,
   parseSkillInvocation,
@@ -553,15 +552,12 @@ export function projectMessage(value: unknown): ProjectedMessage | null {
   if (typeof value.duration === 'number') projected.duration = value.duration;
   if (
     value.role === 'toolResult' &&
+    value.isError === true &&
     ['bash', 'powershell', 'task_output'].includes(String(value.toolName)) &&
     isRecord(value.details)
   ) {
-    const rtk = parseRtkToolStats(value.details.rtk);
-    if (rtk) projected.rtk = rtk;
-    if (value.isError === true) {
-      const failure = parseShellFailure(value.details.shellFailure);
-      if (failure) projected.shellFailure = failure;
-    }
+    const failure = parseShellFailure(value.details.shellFailure);
+    if (failure) projected.shellFailure = failure;
   }
   if (
     value.role === 'toolResult' &&

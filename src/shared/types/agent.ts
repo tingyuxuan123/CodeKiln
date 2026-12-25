@@ -100,7 +100,6 @@ import {
 } from '../planMode';
 import { PRODUCT_SURFACE_INVENTORY, type ProductSurfaceId } from '../productSurfaces';
 import { parseRequestBodyUsage, type RequestBodyUsage } from '../requestBodyUsage';
-import { parseRtkToolStats, type RtkToolStats } from '../rtk';
 import { parseSmartCompactMode, type SmartCompactMode } from '../smartCompactMode';
 import { parseSshTimeoutSeconds } from '../sshTimeout';
 import {
@@ -1274,8 +1273,6 @@ export type AgentCommand =
       loadHarnessAssets?: boolean;
       /** 用户已信任的项目代码来源（.pi/extensions、项目包等）；有未在此列的来源时整个项目的代码都不加载 */
       trustedProjectCode?: string[];
-      /** 探后折叠工具 + context 折叠 */
-      exploreFoldEnabled?: boolean;
       /** 保守微压缩；缺省开，只清旧的可重取文本读取/搜索结果。 */
       microcompactEnabled?: boolean;
       /** 文件编辑工具模式；缺省 apply_patch */
@@ -1313,8 +1310,6 @@ export type AgentCommand =
       disabledTools?: string[];
       /** Windows 本地命令壳偏好；缺省 auto。远程会话忽略。 */
       windowsLocalShell?: WindowsLocalShell;
-      /** 内置 RTK；未设置时默认启用。 */
-      rtkEnabled?: boolean;
       /** ssh 项目：工具执行切到远端。Main 从项目权威派生，不信任 renderer。 */
       remote?: AgentRemoteConfig;
       /** 旁路会话：首条 prompt 前缀注入，消费一次 */
@@ -1787,7 +1782,6 @@ export interface ProjectedMessage {
   pluginSource?: PluginMessageSource;
   /** Persisted user entry identity, absent on unconfirmed messages. */
   entryId?: string;
-  rtk?: RtkToolStats;
   /** 前台命令被移交为后台任务时的任务 id */
   backgroundTaskId?: string;
   shellFailure?: ShellFailure;
@@ -2831,7 +2825,7 @@ function hasValidProjectedMetadata(value: Record<string, unknown>): boolean {
     return false;
   if (value.approvalReview !== undefined && !parseApprovalReviewRecord(value.approvalReview))
     return false;
-  if (value.rtk !== undefined && !parseRtkToolStats(value.rtk)) return false;
+  if (value.rtk !== undefined) return false;
   if (value.codemodeCalls !== undefined && !isProjectedCodemodeCalls(value.codemodeCalls)) {
     return false;
   }
@@ -3873,7 +3867,6 @@ export function parseAgentCommand(value: unknown): AgentCommand | null {
           'loadLocalSkills',
           'loadHarnessAssets',
           'trustedProjectCode',
-          'exploreFoldEnabled',
           'microcompactEnabled',
           'editMode',
           'hashlineEditEnabled',
@@ -3899,7 +3892,6 @@ export function parseAgentCommand(value: unknown): AgentCommand | null {
           'collaboration',
           'disabledTools',
           'windowsLocalShell',
-          'rtkEnabled',
           'remote',
           'rolePrompt',
           'systemPrompt',
@@ -3933,13 +3925,11 @@ export function parseAgentCommand(value: unknown): AgentCommand | null {
         (value.pluginHooks !== undefined && parsePluginHooks(value.pluginHooks) === null) ||
         (value.pluginTools !== undefined && !isPluginToolList(value.pluginTools)) ||
         (value.pluginEvents !== undefined && !isPluginEventPlan(value.pluginEvents)) ||
-        (value.rtkEnabled !== undefined && typeof value.rtkEnabled !== 'boolean') ||
         (value.planMode !== undefined && typeof value.planMode !== 'boolean') ||
         (value.windowsLocalShell !== undefined &&
           !(WINDOWS_LOCAL_SHELLS as readonly string[]).includes(
             value.windowsLocalShell as string
           )) ||
-        (value.exploreFoldEnabled !== undefined && typeof value.exploreFoldEnabled !== 'boolean') ||
         (value.microcompactEnabled !== undefined &&
           typeof value.microcompactEnabled !== 'boolean') ||
         (value.editMode !== undefined && !isEditMode(value.editMode)) ||
