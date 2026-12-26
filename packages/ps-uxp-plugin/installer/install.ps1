@@ -1,9 +1,9 @@
-﻿$ErrorActionPreference = 'Stop'
+$ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 
 $PluginId = 'com.ensocode.codekiln.ps.vetta'
 $PluginName = 'CodeKiln Vetta 导出'
-$PluginVersion = '0.1.3'
+$PluginVersion = '0.1.4'
 $HostMinVersion = '23.3.0'
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $CcxPath = Join-Path $ScriptDir 'codekiln-ps-vetta.ccx'

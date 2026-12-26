@@ -1,5 +1,5 @@
 import type { DesignPsIncomingEvent, PsHandoffPackageSummary } from '@shared/types/design';
-import { act } from 'react';
+import { act, StrictMode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { PsImportDialog } from './PsImportDialog';
@@ -157,4 +157,65 @@ it('勾选允许局域网设备推送后会重启监听并展示局域网地址�
   await act(async () => root.unmount());
   root = createRoot(host);
   expect(psApi).toHaveBeenCalledWith({ op: 'stop' });
+});
+
+it('StrictMode 下旧 start 晚于新 start 返回时，仍显示最新有效端口而非已关闭的旧端口', async () => {
+  let startCount = 0;
+  let resolveFirst!: (value: unknown) => void;
+  let resolveSecond!: (value: unknown) => void;
+  psApi.mockImplementation((req: { op: string }) => {
+    if (req.op === 'start') {
+      startCount += 1;
+      if (startCount === 1) {
+        return new Promise((resolve) => {
+          resolveFirst = resolve;
+        });
+      }
+      return new Promise((resolve) => {
+        resolveSecond = resolve;
+      });
+    }
+    return Promise.resolve({ ok: true });
+  });
+
+  await act(async () => {
+    root.render(
+      <StrictMode>
+        <PsImportDialog onClose={vi.fn()} onCommitted={vi.fn(async () => {})} />
+      </StrictMode>
+    );
+  });
+
+  expect(startCount).toBe(2);
+
+  // Second (live) start resolves first with port 50002
+  await act(async () => {
+    resolveSecond({
+      ok: true,
+      status: {
+        running: true,
+        port: 50002,
+        token: 'ck-live',
+        allowLan: false,
+        urls: ['http://127.0.0.1:50002'],
+      },
+    });
+  });
+
+  // Stale first start resolves later with dead port 50001 — must be ignored!
+  await act(async () => {
+    resolveFirst({
+      ok: true,
+      status: {
+        running: true,
+        port: 50001,
+        token: 'ck-live',
+        allowLan: false,
+        urls: ['http://127.0.0.1:50001'],
+      },
+    });
+  });
+
+  expect(document.body.textContent).toContain('http://127.0.0.1:50002#ck-live');
+  expect(document.body.textContent).not.toContain('50001');
 });

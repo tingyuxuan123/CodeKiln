@@ -91,19 +91,21 @@ export function PsImportDialog({ initialPackage = null, onClose, onCommitted }: 
   }, []);
 
   useEffect(() => {
+    let cancelled = false;
     live.current = true;
     const unsubscribe = window.electronAPI.design.onPsIncoming((event) => {
-      if (!live.current) return;
+      if (cancelled || !live.current) return;
       applyPackage(event.package);
     });
     void (async () => {
       const started = await window.electronAPI.design
         .ps({ op: 'start', allowLan: false })
         .catch(() => null);
-      if (!live.current) return;
+      if (cancelled || !live.current) return;
       if (started?.ok && 'status' in started) setReceiver(started.status);
     })();
     return () => {
+      cancelled = true;
       live.current = false;
       unsubscribe();
       void window.electronAPI.design.ps({ op: 'stop' }).catch(() => {});

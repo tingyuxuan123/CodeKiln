@@ -1,4 +1,5 @@
 import { parseConnectionString } from './core/classifier';
+import { formatErrorMessage } from './core/uxpHelpers';
 import {
   exportSelectedArtboards,
   type ScannedArtboard,
@@ -6,7 +7,7 @@ import {
   scanActiveDocument,
 } from './ps/bridge';
 
-const PLUGIN_VERSION = '0.1.3';
+const PLUGIN_VERSION = '0.1.4';
 const STORAGE_URL_KEY = 'codekiln_ps_receiver_url';
 const STORAGE_TOKEN_KEY = 'codekiln_ps_receiver_token';
 
@@ -129,7 +130,7 @@ async function refreshBoards() {
     selectedIds.clear();
     elDocName.textContent = '未检测到打开的 PSD 文档';
     renderBoards();
-    setStatus(error instanceof Error ? error.message : '读取文档失败', true, 0);
+    setStatus(formatErrorMessage(error, '读取文档失败'), true, 0);
   }
 }
 
@@ -171,10 +172,16 @@ async function testConnection() {
       elConnBadge.className = 'badge err';
       setStatus('目标地址不是 CodeKiln PS 接收服务', true);
     }
-  } catch {
+  } catch (error) {
     elConnBadge.textContent = '连接失败';
     elConnBadge.className = 'badge err';
-    setStatus('无法连接 CodeKiln：请先在 CodeKiln 设计画廊打开「从 PS 导入」', true);
+    const detail = formatErrorMessage(error, '');
+    setStatus(
+      detail
+        ? `无法连接 CodeKiln（${detail}）：请保持 CodeKiln「从 PS 导入」弹窗打开`
+        : '无法连接 CodeKiln：请先在 CodeKiln 设计画廊打开「从 PS 导入」',
+      true
+    );
   }
 }
 
@@ -190,6 +197,7 @@ async function handlePush() {
     return;
   }
   setBusy(true);
+  let phase = '导出画板';
   try {
     const exported = await exportSelectedArtboards({
       selectedIds: [...selectedIds],
@@ -198,6 +206,7 @@ async function handlePush() {
       onProgress: (pct, msg) => setStatus(msg, false, pct),
     });
 
+    phase = '推送到 CodeKiln';
     setStatus('正在推送到 CodeKiln…', false, 97);
     const body = exported.bytes.buffer.slice(
       exported.bytes.byteOffset,
@@ -231,7 +240,8 @@ async function handlePush() {
       100
     );
   } catch (error) {
-    setStatus(error instanceof Error ? error.message : '导出或推送失败', true);
+    const detail = formatErrorMessage(error, '未知错误');
+    setStatus(`${phase}失败：${detail}`, true);
   } finally {
     setBusy(false);
   }
@@ -262,7 +272,7 @@ async function handleSaveFile() {
       setStatus('已取消保存', false, 0);
     }
   } catch (error) {
-    setStatus(error instanceof Error ? error.message : '导出失败', true);
+    setStatus(`导出失败：${formatErrorMessage(error, '未知错误')}`, true);
   } finally {
     setBusy(false);
   }

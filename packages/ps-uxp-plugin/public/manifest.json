@@ -1,7 +1,7 @@
 {
   "id": "com.ensocode.codekiln.ps.vetta",
   "name": "CodeKiln Vetta 导出",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "main": "index.html",
   "manifestVersion": 5,
   "host": {

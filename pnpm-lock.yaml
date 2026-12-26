@@ -313,6 +313,10 @@ importers:
         specifier: 3.20.0
         version: 3.20.0(typescript@7.0.2)
 
+  packages/chrome-companion: {}
+
+  packages/ps-uxp-plugin: {}
+
   packages/remote:
     dependencies:
       ws:

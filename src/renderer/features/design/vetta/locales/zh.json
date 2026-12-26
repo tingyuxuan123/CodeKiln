@@ -404,7 +404,7 @@
 	"gallery.ps.receiver.title": "Photoshop UXP 插件直连",
 	"gallery.ps.receiver.listening": "等待推送中",
 	"gallery.ps.receiver.starting": "正在启动接收…",
-	"gallery.ps.receiver.hint": "复制下方连接信息粘贴到 Photoshop 插件中，点击「发送到 CodeKiln」即可推送到这里。",
+	"gallery.ps.receiver.hint": "复制下方连接信息粘贴到 Photoshop 插件中，点击「发送到 CodeKiln」即可推送到这里（推送完成前请保持此窗口打开）。",
 	"gallery.ps.receiver.allowLan": "允许局域网设备推送（设计师在另一台电脑时开启）",
 	"gallery.ps.receiver.rotate": "刷新配对码",
 	"gallery.ps.copy": "复制",

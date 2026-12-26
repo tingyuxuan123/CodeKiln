@@ -77,7 +77,9 @@ function collectInstallerFiles(root, prefix) {
   for (const name of readdirSync(root)) {
     const full = path.join(root, name);
     const rel = `${prefix}/${name}`;
-    const raw = readFileSync(full, 'utf8').replace(/\r?\n/g, '\r\n');
+    const raw = readFileSync(full, 'utf8')
+      .replace(/^\uFEFF/, '')
+      .replace(/\r?\n/g, '\r\n');
     const body = Buffer.from(raw, 'utf8');
     // Windows PowerShell 5.1 requires UTF-8 BOM to parse Chinese strings cleanly.
     files[rel] = name.endsWith('.ps1')

@@ -11,6 +11,7 @@ import {
   summarizeBoardTokens,
 } from './classifier';
 import type { RawPsArtboard } from './types';
+import { extractBatchPlayError, formatErrorMessage, safeCloseWithoutSaving } from './uxpHelpers';
 import { createZip, encodeUtf8 } from './zip';
 
 const PNG = Uint8Array.from([
@@ -327,5 +328,49 @@ describe('PS UXP core classifier & zip packer', () => {
     expect(manifest.host.data?.apiVersion).toBe(2);
     const [major, minor] = (manifest.host.minVersion ?? '0.0.0').split('.').map(Number);
     expect(major > 23 || (major === 23 && minor >= 3)).toBe(true);
+  });
+
+  it('safeCloseWithoutSaving 兼容 PS UXP API v2 同步返回 void 与异步 Promise 拒绝，formatErrorMessage 能提取跨 realm 错误与字符串', async () => {
+    let syncClosed = false;
+    await expect(
+      safeCloseWithoutSaving({
+        closeWithoutSaving() {
+          syncClosed = true;
+          return undefined;
+        },
+      })
+    ).resolves.toBeUndefined();
+    expect(syncClosed).toBe(true);
+
+    await expect(
+      safeCloseWithoutSaving({
+        closeWithoutSaving() {
+          return Promise.reject(new Error('already closed'));
+        },
+      })
+    ).resolves.toBeUndefined();
+
+    await expect(
+      safeCloseWithoutSaving({
+        closeWithoutSaving() {
+          throw new Error('sync close error');
+        },
+      })
+    ).resolves.toBeUndefined();
+
+    await expect(safeCloseWithoutSaving(null)).resolves.toBeUndefined();
+
+    expect(formatErrorMessage(new Error('boom'), 'fallback')).toBe('boom');
+    expect(formatErrorMessage({ message: 'cross-realm UXP error' }, 'fallback')).toBe(
+      'cross-realm UXP error'
+    );
+    expect(formatErrorMessage('plain string rejection', 'fallback')).toBe('plain string rejection');
+    expect(formatErrorMessage({}, 'fallback')).toBe('fallback');
+    expect(formatErrorMessage(null, 'fallback')).toBe('fallback');
+
+    expect(extractBatchPlayError([{ _obj: 'error', message: 'Cannot save PNG' }])).toBe(
+      'Cannot save PNG'
+    );
+    expect(extractBatchPlayError([{ _obj: 'save' }])).toBeNull();
   });
 });

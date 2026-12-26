@@ -9,6 +9,7 @@ import type {
   PsTextStyleInfo,
   RawPsLayerNode,
 } from '../core/types';
+import { extractBatchPlayError, safeCloseWithoutSaving } from '../core/uxpHelpers';
 
 // Photoshop & UXP built-in host modules (resolved by Photoshop UXP runtime)
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -40,7 +41,7 @@ const uxp = require('uxp') as {
         suggestedName: string,
         options?: { types?: string[] }
       ): Promise<UxpFile | null>;
-      createSessionToken(entry: UxpFile): string;
+      createSessionToken(entry: UxpFile): string | Promise<string>;
     };
     formats: { binary: unknown };
   };
@@ -49,7 +50,7 @@ const uxp = require('uxp') as {
 interface UxpFile {
   read(options?: { format?: unknown }): Promise<ArrayBuffer>;
   write(data: ArrayBuffer | Uint8Array, options?: { format?: unknown }): Promise<void>;
-  delete(): Promise<void>;
+  delete(): void | Promise<void>;
 }
 
 interface UxpFolder {
@@ -72,7 +73,11 @@ interface PsDocument {
   height: number;
   resolution: number;
   layers: PsLayer[];
-  closeWithoutSaving(): Promise<void>;
+  saveAs?: {
+    png?: (entry: UxpFile, options?: { compression?: number }, asCopy?: boolean) => Promise<void>;
+  };
+  crop?: (bounds: { left: number; top: number; right: number; bottom: number }) => Promise<void>;
+  closeWithoutSaving(): void | Promise<void>;
 }
 
 export interface ScannedArtboard {
@@ -493,108 +498,159 @@ export async function scanActiveDocument(): Promise<ScanResult> {
   };
 }
 
+function isPngBytes(bytes: Uint8Array): boolean {
+  return (
+    bytes.byteLength >= 8 &&
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47
+  );
+}
+
+async function batchPlayChecked(descriptors: Record<string, unknown>[]): Promise<Desc[]> {
+  const results = await photoshop.action.batchPlay(descriptors, { synchronousExecution: false });
+  const err = extractBatchPlayError(results);
+  if (err) throw new Error(err);
+  return results;
+}
+
 async function saveActiveDocAsPng(tempFolder: UxpFolder, fileName: string): Promise<Uint8Array> {
   const file = await tempFolder.createFile(fileName, { overwrite: true });
   try {
-    const token = uxp.storage.localFileSystem.createSessionToken(file);
-    await photoshop.action.batchPlay(
-      [
-        {
-          _obj: 'save',
-          as: {
-            _obj: 'PNGFormat',
-            method: { _enum: 'PNGMethod', _value: 'quick' },
-            PNGInterlaceType: { _enum: 'PNGInterlaceType', _value: 'PNGInterlaceNone' },
-            PNGFilter: { _enum: 'PNGFilter', _value: 'PNGFilterAdaptive' },
-            compression: 6,
-          },
-          in: { _path: token, _kind: 'local' },
-          copy: true,
-          lowerCase: true,
+    const activeDoc = photoshop.app.activeDocument;
+    if (activeDoc?.saveAs?.png) {
+      try {
+        await activeDoc.saveAs.png(file, { compression: 6 }, true);
+        const buf = new Uint8Array(await file.read({ format: uxp.storage.formats.binary }));
+        if (isPngBytes(buf)) return buf;
+      } catch {
+        // Fall back to batchPlay save below
+      }
+    }
+
+    const token = await Promise.resolve(uxp.storage.localFileSystem.createSessionToken(file));
+    await batchPlayChecked([
+      {
+        _obj: 'save',
+        as: {
+          _obj: 'PNGFormat',
+          method: { _enum: 'PNGMethod', _value: 'quick' },
+          PNGInterlaceType: { _enum: 'PNGInterlaceType', _value: 'PNGInterlaceNone' },
+          PNGFilter: { _enum: 'PNGFilter', _value: 'PNGFilterAdaptive' },
+          compression: 6,
         },
-      ],
-      { synchronousExecution: false }
-    );
-    const buf = await file.read({ format: uxp.storage.formats.binary });
-    return new Uint8Array(buf);
+        in: { _path: token, _kind: 'local' },
+        copy: true,
+        lowerCase: true,
+        _options: { dialogOptions: 'dontDisplay' },
+      },
+    ]);
+    const buf = new Uint8Array(await file.read({ format: uxp.storage.formats.binary }));
+    if (!isPngBytes(buf)) {
+      throw new Error(`导出 PNG 失败（${fileName} 内容为空或格式无效）`);
+    }
+    return buf;
   } finally {
-    await file.delete().catch(() => {});
+    try {
+      await Promise.resolve(file.delete());
+    } catch {
+      // Ignore temp file cleanup errors
+    }
   }
 }
 
 async function selectDocumentById(docId: number): Promise<void> {
-  await photoshop.action.batchPlay(
-    [{ _obj: 'select', _target: [{ _ref: 'document', _id: docId }] }],
-    { synchronousExecution: false }
-  );
+  await batchPlayChecked([{ _obj: 'select', _target: [{ _ref: 'document', _id: docId }] }]);
 }
 
-async function duplicateActiveDocument(name: string): Promise<PsDocument> {
-  await photoshop.action.batchPlay(
-    [
-      {
-        _obj: 'duplicate',
-        _target: [{ _ref: 'document', _enum: 'ordinal', _value: 'first' }],
-        name,
-      },
-    ],
-    { synchronousExecution: false }
-  );
+async function duplicateDocumentById(docId: number, name: string): Promise<PsDocument> {
+  await selectDocumentById(docId);
+  await batchPlayChecked([
+    {
+      _obj: 'duplicate',
+      _target: [{ _ref: 'document', _enum: 'ordinal', _value: 'targetEnum' }],
+      name,
+    },
+  ]);
   const duplicated = photoshop.app.activeDocument;
   if (!duplicated) throw new Error('无法复制临时导出文档');
   return duplicated;
 }
 
 async function cropActiveDoc(bounds: PsRect): Promise<void> {
-  await photoshop.action.batchPlay(
-    [
+  const active = photoshop.app.activeDocument;
+  if (
+    active &&
+    Math.round(bounds.left) === 0 &&
+    Math.round(bounds.top) === 0 &&
+    Math.round(bounds.right) === Math.round(active.width) &&
+    Math.round(bounds.bottom) === Math.round(active.height)
+  ) {
+    return;
+  }
+  const rect = {
+    _obj: 'rectangle',
+    top: { _unit: 'pixelsUnit', _value: bounds.top },
+    left: { _unit: 'pixelsUnit', _value: bounds.left },
+    bottom: { _unit: 'pixelsUnit', _value: bounds.bottom },
+    right: { _unit: 'pixelsUnit', _value: bounds.right },
+  };
+  try {
+    await batchPlayChecked([
       {
         _obj: 'crop',
-        to: {
-          _obj: 'rectangle',
-          top: { _unit: 'pixelsUnit', _value: bounds.top },
-          left: { _unit: 'pixelsUnit', _value: bounds.left },
-          bottom: { _unit: 'pixelsUnit', _value: bounds.bottom },
-          right: { _unit: 'pixelsUnit', _value: bounds.right },
-        },
+        to: rect,
+        angle: { _unit: 'angleUnit', _value: 0 },
         delete: true,
       },
-    ],
-    { synchronousExecution: false }
-  );
+    ]);
+  } catch {
+    if (active?.crop) {
+      await active.crop({
+        left: bounds.left,
+        top: bounds.top,
+        right: bounds.right,
+        bottom: bounds.bottom,
+      });
+    } else {
+      await batchPlayChecked([
+        {
+          _obj: 'crop',
+          to: rect,
+          angle: { _unit: 'angleUnit', _value: 0 },
+          delete: false,
+        },
+      ]);
+    }
+  }
 }
 
 async function hideLayersById(layerIds: readonly number[]): Promise<void> {
   if (!layerIds.length) return;
-  await photoshop.action.batchPlay(
-    [
-      {
-        _obj: 'hide',
-        null: layerIds.map((id) => ({ _ref: 'layer', _id: id })),
-      },
-    ],
-    { synchronousExecution: false }
+  await batchPlayChecked(
+    layerIds.map((id) => ({
+      _obj: 'hide',
+      null: [{ _ref: 'layer', _id: id }],
+    }))
   );
 }
 
 async function selectLayersById(layerIds: readonly number[]): Promise<void> {
   if (!layerIds.length) return;
-  await photoshop.action.batchPlay(
-    [
-      {
-        _obj: 'select',
-        _target: [{ _ref: 'layer', _id: layerIds[0] }],
-        makeVisible: false,
-      },
-      ...layerIds.slice(1).map((id) => ({
-        _obj: 'select',
-        _target: [{ _ref: 'layer', _id: id }],
-        selectionModifier: { _enum: 'selectionModifierType', _value: 'addToSelection' },
-        makeVisible: false,
-      })),
-    ],
-    { synchronousExecution: false }
-  );
+  await batchPlayChecked([
+    {
+      _obj: 'select',
+      _target: [{ _ref: 'layer', _id: layerIds[0] }],
+      makeVisible: false,
+    },
+    ...layerIds.slice(1).map((id) => ({
+      _obj: 'select',
+      _target: [{ _ref: 'layer', _id: id }],
+      selectionModifier: { _enum: 'selectionModifierType', _value: 'addToSelection' },
+      makeVisible: false,
+    })),
+  ]);
 }
 
 async function exportIsolatedLayersPng(
@@ -608,16 +664,13 @@ async function exportIsolatedLayersPng(
   await selectLayersById(layerIds);
 
   // Duplicate selected layer(s) into a brand new transparent document preserving all PS effects & masks.
-  await photoshop.action.batchPlay(
-    [
-      {
-        _obj: 'make',
-        _target: [{ _ref: 'document' }],
-        using: { _ref: 'layer', _enum: 'ordinal', _value: 'targetEnum' },
-      },
-    ],
-    { synchronousExecution: false }
-  );
+  await batchPlayChecked([
+    {
+      _obj: 'make',
+      _target: [{ _ref: 'document' }],
+      using: { _ref: 'layer', _enum: 'ordinal', _value: 'targetEnum' },
+    },
+  ]);
   const isolatedDoc = photoshop.app.activeDocument;
   if (!isolatedDoc || isolatedDoc.id === sourceDocId) return null;
 
@@ -631,8 +684,12 @@ async function exportIsolatedLayersPng(
     await cropActiveDoc({ left, top, right, bottom });
     return await saveActiveDocAsPng(tempFolder, fileName);
   } finally {
-    await isolatedDoc.closeWithoutSaving().catch(() => {});
-    await selectDocumentById(sourceDocId).catch(() => {});
+    await safeCloseWithoutSaving(isolatedDoc);
+    try {
+      await selectDocumentById(sourceDocId);
+    } catch {
+      // Ignore if parent document already closed
+    }
   }
 }
 
@@ -657,7 +714,7 @@ export async function exportSelectedArtboards(options: {
   return photoshop.core.executeAsModal(
     async () => {
       options.onProgress?.(5, '正在创建安全导出副本（不修改原稿）…');
-      const workDoc = await duplicateActiveDocument('__codekiln_vetta_export__');
+      const workDoc = await duplicateDocumentById(sourceDoc.id, '__codekiln_vetta_export__');
       try {
         const packagedBoards = [];
         for (let bIdx = 0; bIdx < chosenMeta.length; bIdx++) {
@@ -676,7 +733,7 @@ export async function exportSelectedArtboards(options: {
 
           // Clone workDoc for this artboard, hide sibling artboards, and crop to artboard bounds
           await selectDocumentById(workDoc.id);
-          const boardDoc = await duplicateActiveDocument(`__codekiln_board_${bIdx}__`);
+          const boardDoc = await duplicateDocumentById(workDoc.id, `__codekiln_board_${bIdx}__`);
           try {
             if (meta.layerIndex >= 0) {
               const siblingIds = boardDoc.layers
@@ -691,10 +748,26 @@ export async function exportSelectedArtboards(options: {
             );
             const previewPng = await saveActiveDocAsPng(tempFolder, `preview-${bIdx}.png`);
 
-            const targetLayers =
-              meta.layerIndex >= 0
-                ? (boardDoc.layers[meta.layerIndex]?.layers ?? [])
-                : boardDoc.layers;
+            const boardLayer = meta.layerIndex >= 0 ? boardDoc.layers[meta.layerIndex] : undefined;
+            const targetLayers = boardLayer ? (boardLayer.layers ?? []) : boardDoc.layers;
+            let croppedBounds: PsRect = {
+              left: 0,
+              top: 0,
+              right: boardDoc.width,
+              bottom: boardDoc.height,
+            };
+            if (boardLayer) {
+              const postCropDesc = await getLayerDescriptor(boardLayer.id, boardDoc.id).catch(
+                (): Desc => ({})
+              );
+              const ab = asRecord(postCropDesc.artboard);
+              if (ab?.artboardRect) {
+                const parsed = parseBounds(ab.artboardRect);
+                if (parsed.right > parsed.left && parsed.bottom > parsed.top) {
+                  croppedBounds = parsed;
+                }
+              }
+            }
             const boardLayers = await readLayerTreeBottomUp(
               targetLayers,
               boardDoc.id,
@@ -704,7 +777,7 @@ export async function exportSelectedArtboards(options: {
               id: bIdx + 1,
               slug: meta.slug,
               title: meta.title,
-              bounds: { left: 0, top: 0, right: boardDoc.width, bottom: boardDoc.height },
+              bounds: croppedBounds,
               layers: boardLayers,
             });
             await hideLayersById(localClassified.hiddenTextLayerIds);
@@ -718,20 +791,29 @@ export async function exportSelectedArtboards(options: {
                   Math.round(((aIdx + 1) / Math.max(1, localClassified.plannedAssets.length)) * 12),
                 `[${bIdx + 1}/${chosenMeta.length}] 切图 ${aIdx + 1}/${localClassified.plannedAssets.length}：${plan.name}`
               );
-              const png = await exportIsolatedLayersPng(
-                boardDoc.id,
-                plan.layerIds,
-                {
-                  left: plan.x,
-                  top: plan.y,
-                  right: plan.x + plan.w,
-                  bottom: plan.y + plan.h,
-                },
-                tempFolder,
-                `asset-${bIdx}-${aIdx}.png`
-              );
-              if (png && png.byteLength >= 8) {
-                exportedAssets.set(plan.exportId, png);
+              try {
+                const png = await exportIsolatedLayersPng(
+                  boardDoc.id,
+                  plan.layerIds,
+                  {
+                    left: croppedBounds.left + plan.x,
+                    top: croppedBounds.top + plan.y,
+                    right: croppedBounds.left + plan.x + plan.w,
+                    bottom: croppedBounds.top + plan.y + plan.h,
+                  },
+                  tempFolder,
+                  `asset-${bIdx}-${aIdx}.png`
+                );
+                if (png && png.byteLength >= 8) {
+                  exportedAssets.set(plan.exportId, png);
+                }
+              } catch {
+                // Skip individual un-exportable layers (e.g. empty/locked vector masks) without aborting the board
+                try {
+                  await selectDocumentById(boardDoc.id);
+                } catch {
+                  // Ignore recovery errors
+                }
               }
             }
 
@@ -745,8 +827,12 @@ export async function exportSelectedArtboards(options: {
               exportedAssets,
             });
           } finally {
-            await boardDoc.closeWithoutSaving().catch(() => {});
-            await selectDocumentById(workDoc.id).catch(() => {});
+            await safeCloseWithoutSaving(boardDoc);
+            try {
+              await selectDocumentById(workDoc.id);
+            } catch {
+              // Ignore recovery errors
+            }
           }
         }
 
@@ -761,8 +847,12 @@ export async function exportSelectedArtboards(options: {
         options.onProgress?.(100, `打包完成（${packagedBoards.length} 张画板）`);
         return { name: docName, bytes, boardCount: packagedBoards.length };
       } finally {
-        await workDoc.closeWithoutSaving().catch(() => {});
-        await selectDocumentById(sourceDoc.id).catch(() => {});
+        await safeCloseWithoutSaving(workDoc);
+        try {
+          await selectDocumentById(sourceDoc.id);
+        } catch {
+          // Ignore recovery errors
+        }
       }
     },
     { commandName: '导出到 CodeKiln Vetta' }

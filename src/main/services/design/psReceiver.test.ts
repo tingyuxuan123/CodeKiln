@@ -262,4 +262,49 @@ describe('DesignPsReceiverService', () => {
     const after = await service.request(7, { op: 'status' });
     expect(after).toMatchObject({ ok: true, status: { running: false, port: null } });
   });
+
+  it('并发 start → stop 与 start → stop → start（StrictMode 挂载竞态）严格串行，不残留未关闭端口', async () => {
+    const { service } = await setup();
+
+    // Concurrent start followed immediately by stop must leave receiver stopped with port closed.
+    const [startedThenStopped, stopped] = await Promise.all([
+      service.request(7, { op: 'start', allowLan: false }),
+      service.request(7, { op: 'stop' }),
+    ]);
+    expect(startedThenStopped.ok).toBe(true);
+    expect(stopped).toMatchObject({ ok: true, status: { running: false, port: null } });
+    const afterStop = await service.request(7, { op: 'status' });
+    expect(afterStop).toMatchObject({ ok: true, status: { running: false, port: null } });
+    if (startedThenStopped.ok && 'status' in startedThenStopped && startedThenStopped.status.port) {
+      await expect(
+        fetch(`http://127.0.0.1:${startedThenStopped.status.port}/health`)
+      ).rejects.toThrow();
+    }
+
+    // StrictMode mount -> cleanup -> remount (start -> stop -> start) must leave one healthy server.
+    const p1 = service.request(7, { op: 'start', allowLan: false });
+    const p2 = service.request(7, { op: 'stop' });
+    const p3 = service.request(7, { op: 'start', allowLan: false });
+    const [r1, r2, r3] = await Promise.all([p1, p2, p3]);
+
+    expect(r1.ok).toBe(true);
+    expect(r2).toMatchObject({ ok: true, status: { running: false, port: null } });
+    expect(r3.ok).toBe(true);
+    if (!r1.ok || !('status' in r1) || !r3.ok || !('status' in r3)) {
+      throw new Error('expected status responses');
+    }
+
+    const statusRes = await service.request(7, { op: 'status' });
+    expect(statusRes.ok).toBe(true);
+    if (!statusRes.ok || !('status' in statusRes)) throw new Error('expected status');
+    expect(statusRes.status.running).toBe(true);
+    expect(statusRes.status.port).toBe(r3.status.port);
+
+    const health = await fetch(`http://127.0.0.1:${statusRes.status.port}/health`);
+    expect(health.status).toBe(200);
+
+    if (r1.status.port && r1.status.port !== statusRes.status.port) {
+      await expect(fetch(`http://127.0.0.1:${r1.status.port}/health`)).rejects.toThrow();
+    }
+  });
 });

@@ -101,12 +101,22 @@ export class DesignPsReceiverService {
   private allowLan = false;
   private uploading = false;
   private disposed = false;
+  private lifecycle: Promise<void> = Promise.resolve();
   private readonly staged = new Map<string, StagedPackage>();
 
   constructor(
     private readonly send: (owner: number, channel: string, event: DesignPsIncomingEvent) => void,
     private readonly projects: DesignProjectsService
   ) {}
+
+  private serialize<T>(task: () => Promise<T>): Promise<T> {
+    const run = this.lifecycle.then(task, task);
+    this.lifecycle = run.then(
+      () => undefined,
+      () => undefined
+    );
+    return run;
+  }
 
   private status(): PsReceiverStatus {
     if (!this.server || !this.port || !this.token) {
@@ -292,15 +302,22 @@ export class DesignPsReceiverService {
   ): Promise<DesignPsResponse> {
     switch (request.op) {
       case 'status':
-        return { ok: true, status: this.status() };
+        return this.serialize(async () => ({ ok: true as const, status: this.status() }));
       case 'start':
-        return { ok: true, status: await this.startServer(owner, Boolean(request.allowLan)) };
+        return this.serialize(async () => ({
+          ok: true as const,
+          status: await this.startServer(owner, Boolean(request.allowLan)),
+        }));
       case 'stop':
-        await this.stopServer();
-        return { ok: true, status: this.status() };
+        return this.serialize(async () => {
+          await this.stopServer();
+          return { ok: true as const, status: this.status() };
+        });
       case 'rotateToken':
-        this.token = createPairingToken();
-        return { ok: true, status: this.status() };
+        return this.serialize(async () => {
+          this.token = createPairingToken();
+          return { ok: true as const, status: this.status() };
+        });
       case 'pickFile': {
         if (!ownerWindow) throw new DesignServiceError('FAILED', 'No owner window available');
         const picked = await dialog.showOpenDialog(ownerWindow, {
@@ -399,14 +416,16 @@ export class DesignPsReceiverService {
     for (const [id, entry] of this.staged) {
       if (entry.owner === owner) this.staged.delete(id);
     }
-    if (this.owner === owner) {
-      void this.stopServer();
-    }
+    void this.serialize(async () => {
+      if (this.owner === owner) {
+        await this.stopServer();
+      }
+    });
   }
 
   async dispose(): Promise<void> {
     this.disposed = true;
     this.staged.clear();
-    await this.stopServer();
+    await this.serialize(() => this.stopServer());
   }
 }
