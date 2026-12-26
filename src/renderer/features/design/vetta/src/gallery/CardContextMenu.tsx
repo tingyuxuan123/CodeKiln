@@ -113,7 +113,7 @@ export function CardContextMenu({ anchor, onExport, onReveal, onArchive, onClose
 			style={{ left: position.x, top: position.y }}
 			onContextMenu={(event) => event.preventDefault()}
 		>
-			{designs.length === 1 ? (
+			{designs.length === 0 ? null : designs.length === 1 ? (
 				<MenuItem icon={icons.export} label={t("gallery.menu.export")} onClick={() => onExport(designs[0])} />
 			) : (
 				<>
@@ -123,7 +123,7 @@ export function CardContextMenu({ anchor, onExport, onReveal, onArchive, onClose
 					))}
 				</>
 			)}
-			<div className="my-1 h-px bg-border" />
+			{designs.length > 0 ? <div className="my-1 h-px bg-border" /> : null}
 			<MenuItem icon={icons.reveal} label={t("gallery.menu.reveal")} onClick={onReveal} />
 			<MenuItem icon={icons.archive} label={t("gallery.menu.archive")} danger onClick={onArchive} />
 		</div>

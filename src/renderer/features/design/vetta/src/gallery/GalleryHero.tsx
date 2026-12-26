@@ -14,7 +14,7 @@ import { HeroArtwork } from "./HeroArtwork";
  * 层次全部由光晕、点阵与底部发丝线承担。
  */
 export interface GalleryHeroProps {
-	/** 一张卡 = 一个项目。 */
+	/** 同项目的原稿与可编辑设计只计一次。 */
 	projectCount: number;
 	/** 所有项目里的设计份数之和。 */
 	designCount: number;

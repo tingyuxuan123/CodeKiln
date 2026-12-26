@@ -101,8 +101,13 @@ Open Vetta 的业务代码保留在 `src/renderer/features/design/vetta/`，宿�
   `boards/*/spec.json` 与 PNG/JPEG/WebP 位图，拒绝可执行源码与 SVG。`psReceiver.ts` 按需启动本地受控接收服务
   （默认 `127.0.0.1`，可选局域网 + 短期配对码 `Authorization: Bearer` 恒时校验，拒绝浏览器 `http/https` Origin），
   校验后仅暂存内存并通知主窗口；用户显式勾选画板确认后才由 Main 建项目并独占写入 `design-resources/ps-handoff/`，
-  进入预置 `@skill:vetta-ui-design` 的重构会话。回归：`psHandoff.test.ts`、`psReceiver.test.ts`、
-  `PsImportDialog.test.tsx`、`packages/ps-uxp-plugin/src/core/classifier.test.ts`。
+  直接打开 `PsOriginalView`，不创建会话、启动引擎或发送指令。也支持 `packages/moonvy-direct/` 的静态直传包。
+- 同一项目的 PS 原稿和 `.vetd` 独立成卡，但按项目隐藏/恢复。已登记项目的原稿通过 `host/ps-original.ts`
+  绑定 projectId 重读固定目录，复用清单、标注、位图校验；画廊仅留缩略图。切图按 assetId 去重，位置按实例
+  选择，尺寸和间距先用原像素计算再按倍率转换。仅用户点击开发/转稿才为当前画板新建独立草稿，避免旧的
+  `@skill:vetta-ui-design` 草稿污染直接开发；标题和图层文字不插入草稿。回归：`psHandoff.test.ts`、
+  `psReceiver.test.ts`、`ps-original.test.ts`、`PsImportDialog.test.tsx`、`gallery-ps-original.test.tsx`、
+  `PsOriginalView.test.tsx`、`ps-inspect.test.ts`。
 
 ## 回归与重建
 

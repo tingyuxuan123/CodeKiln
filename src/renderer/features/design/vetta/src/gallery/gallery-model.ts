@@ -1,9 +1,10 @@
 /**
  * 画廊的数据模型：把「侧边栏里的项目」变成「设计稿卡片」。
  *
- * 一张卡 = 一个项目。只看 `designs/` 和项目根下直属的设计包，兼容旧稿且不递归遍历仓库。
+ * 每个项目的可编辑设计和 PS 原稿分开成卡；只浅扫设计包，不递归遍历仓库。
  */
 import type { PluginFsApi, PluginOfficialSessionSummary } from "@vetta-org/plugin-sdk";
+import type { PsOriginal } from "../../../host/ps-original";
 import { designNameOf, MANIFEST_FILE, workspaceDesignsDir } from "../vetd/manifest-types";
 import { migrateLegacyDesign } from "../vetd/migrate";
 
@@ -17,16 +18,18 @@ export interface GalleryDesign {
 	modifiedAt: number;
 }
 
-/** 画廊里的一张卡。 */
-export interface GalleryProject {
+/** 原稿没有 .vetd 路径，不可作为编辑、迁移或导出的目标。 */
+export type GalleryProject = {
 	cwd: string;
 	name: string;
-	/** 按最近改动倒序。 */
-	designs: GalleryDesign[];
-	/** 卡面代表的那一份（= designs[0]）。 */
-	cover: GalleryDesign;
-	/** 卡片排序与 info 区用的时间：最近改动的那份设计的时间。 */
 	modifiedAt: number;
+} & (
+	| { designs: GalleryDesign[]; cover: GalleryDesign; psOriginal?: never }
+	| { designs: []; cover?: never; psOriginal: PsOriginal }
+);
+
+export function galleryCardKey(card: GalleryProject): string {
+	return `${card.psOriginal ? "ps" : "vetd"}:${card.cwd}`;
 }
 
 /** 目录名去掉尾部分隔符后的最后一段，作为项目名的兜底。 */
@@ -109,11 +112,11 @@ async function describeDesign(fs: PluginFsApi, vetdPath: string, fallbackModifie
 	};
 }
 
-/** 把一个项目的扫描结果整理成卡片；没有设计的项目不进画廊。 */
+/** 按最近改动倒序的 .vetd 合为一张卡，卡面代表最近改动的那份。 */
 export function toGalleryProject(
 	project: { path: string; name?: string },
 	designs: readonly GalleryDesign[],
-): GalleryProject | null {
+) {
 	const cover = designs[0];
 	if (!cover) return null;
 	return {
@@ -132,15 +135,20 @@ export function sortGalleryProjects<T extends GalleryProject>(projects: readonly
 	);
 }
 
-/** 搜索框：按项目名与设计名匹配，大小写不敏感。空关键词返回全部。 */
-export function filterGalleryProjects<T extends GalleryProject>(projects: readonly T[], keyword: string): T[] {
+/** 同项目两张卡都能按项目名命中；设计名、原稿名和画板名只匹配各自的卡。 */
+export function filterGalleryProjects<T extends GalleryProject>(
+	projects: readonly T[],
+	keyword: string,
+	psLabel = "PS",
+): T[] {
 	const needle = keyword.trim().toLowerCase();
 	if (!needle) return [...projects];
-	return projects.filter(
-		(project) =>
-			project.name.toLowerCase().includes(needle) ||
-			project.designs.some((design) => design.name.toLowerCase().includes(needle)),
-	);
+	const matches = (value: string) => value.toLowerCase().includes(needle);
+	return projects.filter(({ name, psOriginal, designs }) => {
+		if (matches(name)) return true;
+		if (!psOriginal) return designs.some((design) => matches(design.name));
+		return matches(psLabel) || matches(psOriginal.name) || psOriginal.boards.some((board) => matches(board.title));
+	});
 }
 
 /**

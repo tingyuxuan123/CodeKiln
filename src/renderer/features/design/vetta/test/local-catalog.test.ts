@@ -182,6 +182,8 @@ describe("loadLocalDesignSystems", () => {
 
 	it("扫描已登记项目的 design-resources 目录，跳过坏包与无目录项目并去重", async () => {
 		const files: Record<string, string> = {
+			"/repo-a/design-resources/ps-handoff/DESIGN.md": "# PS original",
+			"/repo-a/design-resources/ps-handoff/theme.css": LIGHT_THEME,
 			"/repo-a/design-resources/codekiln/DESIGN.md": "---\nsystem: codekiln\nname: CodeKiln\ncategory: dev\nvibe: light\n---\n\n# CodeKiln\n\nWorkbench.",
 			"/repo-a/design-resources/codekiln/theme.css": LIGHT_THEME,
 			"/repo-a/design-resources/codekiln/demo.html": "<h1>CodeKiln</h1>",
@@ -194,6 +196,7 @@ describe("loadLocalDesignSystems", () => {
 		};
 		const dirs: Record<string, Array<{ name: string; isDirectory: boolean }>> = {
 			"/repo-a/design-resources": [
+				{ name: "ps-handoff", isDirectory: true },
 				{ name: "codekiln", isDirectory: true },
 				{ name: "broken", isDirectory: true },
 				{ name: "README.md", isDirectory: false },

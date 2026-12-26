@@ -1,6 +1,7 @@
 import type { DesignProjectEntry } from '@shared/types/design';
 import { useSettingsStore } from '@/stores/settings';
 import type { PluginOfficialProjectEntry } from '../vetta/sdk/official';
+import { mapPool } from '../vetta/src/shared/map-pool';
 import { resolveDesignRoot } from './paths';
 
 async function projectSnapshot() {
@@ -15,14 +16,20 @@ export async function listGalleryProjects() {
     useSettingsStore.getState().projects.map((project) => [project.id, project.name])
   );
   const resolve = async (entries: DesignProjectEntry[]): Promise<PluginOfficialProjectEntry[]> => {
-    const sources = await Promise.allSettled(
-      entries.map(async (entry) => {
+    const sources = await mapPool(entries, 4, async (entry) => {
+      try {
         const root = await resolveDesignRoot({ kind: 'project', projectId: entry.projectId });
-        return { name: names.get(entry.projectId) ?? entry.path.split('/').pop(), path: root.path };
-      })
-    );
-    // A missing/inaccessible project is a failed source, never a failed gallery.
-    return sources.flatMap((source) => (source.status === 'fulfilled' ? [source.value] : []));
+        return {
+          projectId: entry.projectId,
+          name: names.get(entry.projectId) ?? entry.path.split('/').pop(),
+          path: root.path,
+        };
+      } catch {
+        // A missing/inaccessible project is a failed source, never a failed gallery.
+        return null;
+      }
+    });
+    return sources.filter((source) => source !== null);
   };
   return {
     workspacePath: snapshot.workspacePath,

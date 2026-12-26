@@ -4,6 +4,7 @@
  * 缓存的意义只有一个：再次进入画廊时先画上一次的结果，不要白屏一秒再跳出内容。
  * 它不是事实源——每次进入都会重扫一遍并覆盖。
  */
+import { readPsCover, readPsOriginal } from "../../../host/ps-original";
 import { loadCover, saveCover } from "../canvas/raster-cache";
 import { getPluginCtx } from "../plugin-context";
 import { mapPool } from "../shared/map-pool";
@@ -17,13 +18,13 @@ import {
 } from "./gallery-model";
 import { parseAccentColor } from "./theme-accent";
 
-export interface GalleryCard extends GalleryProject {
-	/** 封面 jpeg dataURL；没在本机开过画布就没有。 */
+export type GalleryCard = GalleryProject & {
+	/** .vetd 封面或 PS 原稿缩略图。 */
 	coverDataUrl: string | null;
 	/** 占位底色（theme.css 的 --color-primary），封面缺失时用。 */
 	accent: string | null;
 	running: boolean;
-}
+};
 
 export interface GallerySnapshot {
 	cards: GalleryCard[];
@@ -32,6 +33,7 @@ export interface GallerySnapshot {
 }
 
 let cached: GallerySnapshot | null = null;
+const GALLERY_SCAN_CONCURRENCY = 4;
 const GALLERY_COVER_CONCURRENCY = 2;
 
 export function isGalleryAbortError(error: unknown): boolean {
@@ -43,6 +45,12 @@ function throwIfAborted(signal?: AbortSignal): void {
 }
 
 export function getCachedSnapshot(): GallerySnapshot | null {
+	return cached;
+}
+
+/** 归档按项目生效，重进画廊时也不能从缓存闪回这个项目的卡。 */
+export function removeArchivedProject(cwd: string): GallerySnapshot | null {
+	if (cached) cached = { ...cached, cards: cached.cards.filter((card) => card.cwd !== cwd) };
 	return cached;
 }
 
@@ -69,10 +77,10 @@ async function readAccent(vetdPath: string, signal?: AbortSignal): Promise<strin
  */
 async function resolveCover(vetdPath: string, signal?: AbortSignal): Promise<string | null> {
 	throwIfAborted(signal);
-	const cachedCover = await loadCover(vetdPath);
-	throwIfAborted(signal);
-	if (cachedCover) return cachedCover;
 	try {
+		const cachedCover = await loadCover(vetdPath);
+		throwIfAborted(signal);
+		if (cachedCover) return cachedCover;
 		const raw = await getPluginCtx().fs.readFile(manifestPathOf(vetdPath));
 		throwIfAborted(signal);
 		const manifest = JSON.parse(raw.content) as VetdManifest;
@@ -94,7 +102,7 @@ async function resolveCover(vetdPath: string, signal?: AbortSignal): Promise<str
 }
 
 /**
- * 扫一轮：项目列表 → 项目根与 `designs/` 的直属设计包 → 封面与占位色。
+ * 扫一轮：项目列表 → 直属设计包和独立的 PS 移交清单 → 封面与占位色。
  *
  * 归档项目不收：归档本来就是「从视野里拿走」，画廊再把它捞回来是自相矛盾的。
  */
@@ -106,19 +114,40 @@ export async function loadGallery(signal?: AbortSignal): Promise<GallerySnapshot
 		ctx.official.sessions.listRunningCwds().catch(() => [] as string[]),
 	]);
 	throwIfAborted(signal);
-	const scanned = await Promise.all(
-		snapshot.projects.map(async (project) => {
+	const scanned = await mapPool(
+		snapshot.projects,
+		GALLERY_SCAN_CONCURRENCY,
+		async (project): Promise<GalleryProject[]> => {
+			// 两个来源互不依赖，缺失或损坏的原稿不应吞掉同项目的设计包，反之亦然。
+			const [designs, psOriginal] = await Promise.all([
+				scanProjectDesigns(ctx.fs, project.path).catch(() => []),
+				project.projectId ? readPsOriginal(project.projectId).catch(() => null) : null,
+			]);
 			throwIfAborted(signal);
-			const designs = await scanProjectDesigns(ctx.fs, project.path);
-			throwIfAborted(signal);
-			return toGalleryProject(project, designs);
-		}),
+			const editable = toGalleryProject(project, designs);
+			const cards: GalleryProject[] = editable ? [editable] : [];
+			if (psOriginal) {
+				cards.push({
+					cwd: project.path,
+					name: project.name?.trim() || psOriginal.name,
+					designs: [],
+					psOriginal,
+					modifiedAt: psOriginal.modifiedAt,
+				});
+			}
+			return cards;
+		},
+		signal,
 	);
 	throwIfAborted(signal);
 	const cards = await mapPool(
-		scanned.filter((card): card is GalleryProject => card !== null),
+		scanned.flat(),
 		GALLERY_COVER_CONCURRENCY,
-		async (card) => {
+		async (card): Promise<GalleryCard> => {
+			if (card.psOriginal) {
+				const coverDataUrl = await readPsCover(card.psOriginal).catch(() => null);
+				return { ...card, coverDataUrl, accent: null, running: false };
+			}
 			const [coverDataUrl, accent] = await Promise.all([
 				resolveCover(card.cover.vetdPath, signal),
 				readAccent(card.cover.vetdPath, signal),
@@ -128,7 +157,7 @@ export async function loadGallery(signal?: AbortSignal): Promise<GallerySnapshot
 				coverDataUrl,
 				accent,
 				running: hasRunningSession(card.cwd, runningCwds),
-			} satisfies GalleryCard;
+			};
 		},
 		signal,
 	);

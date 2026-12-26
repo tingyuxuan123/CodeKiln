@@ -2,6 +2,7 @@ import { useTranslation } from "@vetta-org/plugin-sdk";
 import { useEffect, useState } from "react";
 import { GalleryCard } from "./GalleryCard";
 import { growVisibleCount, initialVisibleCount, PROJECT_GRID_CLASS } from "./gallery-layout";
+import { galleryCardKey } from "./gallery-model";
 import type { GalleryCard as GalleryCardData } from "./gallery-store";
 
 interface AllProjectsViewProps {
@@ -46,7 +47,7 @@ export function AllProjectsView({ cards, onOpen, onCardContextMenu }: AllProject
 			<div className={PROJECT_GRID_CLASS}>
 				{cards.slice(0, visible).map((card) => (
 					<GalleryCard
-						key={card.cwd}
+						key={galleryCardKey(card)}
 						card={card}
 						onOpen={() => onOpen(card)}
 						onContextMenu={(event) => onCardContextMenu(event, card)}

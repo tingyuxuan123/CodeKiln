@@ -5,7 +5,9 @@ import {
   buildPsHandoffFiles,
   PS_HANDOFF_EXTENSION,
   PS_HANDOFF_FORMAT,
+  parsePsBoardSpec,
   parsePsHandoffArchive,
+  parsePsHandoffManifest,
 } from './psHandoff';
 
 const PNG = Uint8Array.from([
@@ -264,5 +266,60 @@ describe('PS handoff (.psvet) archive protocol', () => {
     const en = buildPsHandoffDraft(parsed.name, [parsed.boards[0]], 2, 'en-US');
     expect(en.startsWith('@skill:vetta-ui-design ')).toBe(true);
     expect(en).toContain('货源大厅');
+  });
+
+  it('落盘清单与标注可分别重读，保留选定倍率、计数和引用，不依赖压缩包', () => {
+    const parsed = parsePsHandoffArchive(makeArchive());
+    const { files, boards } = buildPsHandoffFiles(parsed, ['board-01'], { scale: 3 });
+    const manifest = parsePsHandoffManifest(files.get('manifest.json')!);
+    expect(manifest.scale).toBe(3);
+    expect(manifest.boards).toEqual(boards);
+    expect([...manifest.assets.values()]).toEqual([parsed.assets.get('asset-1')?.meta]);
+    const board = manifest.boards[0];
+    expect(parsePsBoardSpec(files.get(board.spec)!, board, manifest.assets)).toEqual(
+      parsed.specs.get(board.id)
+    );
+  });
+
+  it('原包不信任声明的计数、类型，落盘清单的计数也不能超出有效范围', () => {
+    const board = {
+      id: 'board-01',
+      width: 32,
+      height: 32,
+      textCount: 7,
+      boxCount: -1,
+      assetCount: 1001,
+    };
+    const asset = { id: 'asset-1', path: 'assets/asset-1.png', mimeType: 'image/jpeg' };
+    const manifest = enc({
+      schemaVersion: 1,
+      format: PS_HANDOFF_FORMAT,
+      boards: [board],
+      assets: [asset],
+    });
+    const archive = parsePsHandoffArchive(makeArchive({ 'manifest.json': manifest }));
+    expect(archive.boards[0]).toMatchObject({ textCount: 2, boxCount: 1, assetCount: 1 });
+    expect(archive.assets.get('asset-1')?.meta.mimeType).toBe('image/png');
+    expect(parsePsHandoffManifest(manifest).boards[0]).toMatchObject({
+      textCount: 7,
+      boxCount: 0,
+      assetCount: 0,
+    });
+  });
+
+  it('拒绝超量资产声明，不能只截断前 1500 项后接受整包', () => {
+    const manifest = enc({
+      schemaVersion: 1,
+      format: PS_HANDOFF_FORMAT,
+      boards: [{ id: 'board-01', width: 32, height: 32 }],
+      assets: Array.from({ length: 1501 }, (_, i) => ({
+        id: `asset-${i + 1}`,
+        path: 'assets/asset-1.png',
+      })),
+    });
+    expect(() => parsePsHandoffArchive(makeArchive({ 'manifest.json': manifest }))).toThrow(
+      /too many assets/i
+    );
+    expect(() => parsePsHandoffManifest(manifest)).toThrow(/too many assets/i);
   });
 });

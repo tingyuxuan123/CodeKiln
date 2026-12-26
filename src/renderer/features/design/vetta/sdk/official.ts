@@ -342,6 +342,8 @@ export interface PluginOfficialProviderUpsertData {
 }
 
 export interface PluginOfficialProjectEntry {
+	/** 宿主登记的项目标识；读取 PS 原稿时用它而不是目录路径。 */
+	projectId?: string;
 	path: string;
 	name?: string;
 }
@@ -459,6 +461,8 @@ export interface PluginOfficialNavigationOpenInput {
 	section?: string;
 	/** 仅 `target: "new-session"` 使用：要新建会话的项目目录。 */
 	cwd?: string;
+	/** 从 PS 原稿显式开启独立草稿时绑定的项目标识。 */
+	psProjectId?: string;
 	/**
 	 * 仅 `target: "new-session"` 使用：预置到输入框的草稿文本，不发送，用户可继续编辑。
 	 *

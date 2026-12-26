@@ -98,7 +98,7 @@ afterEach(async () => {
   vi.clearAllMocks();
 });
 
-it('打开弹窗后自动开启本机接收，收到 PS 插件推送后展示画板并提交选中项进入重构会话', async () => {
+it('打开弹窗后自动开启本机接收，收到 PS 插件推送后仅在明确确认时提交选中画板', async () => {
   const onCommitted = vi.fn(async () => {});
   await act(async () => {
     root.render(<PsImportDialog onClose={vi.fn()} onCommitted={onCommitted} />);
@@ -113,6 +113,7 @@ it('打开弹窗后自动开启本机接收，收到 PS 插件推送后展示画
 
   expect(document.body.textContent).toContain('货源大厅');
   expect(document.body.textContent).toContain('375×774');
+  expect(commitPsHandoff).not.toHaveBeenCalled();
 
   // Uncheck board-02 so only board-01 is committed
   await act(async () => {
@@ -136,9 +137,65 @@ it('打开弹窗后自动开启本机接收，收到 PS 插件推送后展示画
   expect(onCommitted).toHaveBeenCalledWith(
     expect.objectContaining({
       cwd: '/Designs/易化宝',
-      draft: '@skill:vetta-ui-design 请重构',
+      projectId: 'proj-1',
     })
   );
+});
+
+it('本地 .psvet 在 StrictMode 重挂时仍保留暂存，真正退出才丢弃', async () => {
+  await act(async () => {
+    root.render(
+      <StrictMode>
+        <PsImportDialog
+          initialPackage={{ ...pkg, source: 'file' }}
+          onClose={vi.fn()}
+          onCommitted={vi.fn()}
+        />
+      </StrictMode>
+    );
+  });
+  const discard = { op: 'discard', packageId: 'pkg-1' };
+  expect(psApi).not.toHaveBeenCalledWith(discard);
+  expect(commitPsHandoff).not.toHaveBeenCalled();
+  await act(async () => root.render(null));
+  expect(psApi).toHaveBeenCalledWith(discard);
+});
+
+it('超过六张画板时默认全选，确认前不导入，卸载后提交完成也不接管页面', async () => {
+  const boards = Array.from({ length: 8 }, (_, index) => ({
+    ...pkg.boards[0],
+    id: `board-${index}`,
+    title: `画板 ${index}`,
+  }));
+  const onCommitted = vi.fn();
+  await act(async () => {
+    root.render(<PsImportDialog onClose={vi.fn()} onCommitted={onCommitted} />);
+  });
+  await act(async () => incomingListener?.({ package: { ...pkg, boards } }));
+  expect(document.querySelectorAll('input[type="checkbox"]:checked')).toHaveLength(8);
+  expect(commitPsHandoff).not.toHaveBeenCalled();
+  const pending = Promise.withResolvers<Awaited<ReturnType<typeof commitPsHandoff>>>();
+  commitPsHandoff.mockImplementationOnce(() => pending.promise);
+  await act(async () => {
+    document
+      .querySelector('form')
+      ?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+  });
+  expect(commitPsHandoff).toHaveBeenCalledWith(
+    expect.objectContaining({ boardIds: boards.map((b) => b.id) })
+  );
+  await act(async () => root.render(null));
+  await act(async () =>
+    pending.resolve({
+      projectId: 'proj-1',
+      cwd: '/Designs/易化宝',
+      resourcesDir: 'design-resources/ps-handoff',
+      draft: '',
+      boardCount: 8,
+      assetCount: 2,
+    })
+  );
+  expect(onCommitted).not.toHaveBeenCalled();
 });
 
 it('勾选允许局域网设备推送后会重启监听并展示局域网地址；关闭弹窗自动停止监听', async () => {

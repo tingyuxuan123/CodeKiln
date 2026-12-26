@@ -18,6 +18,8 @@ const { sessions, settings, reveal, insert, attachment } = vi.hoisted(() => ({
       },
     },
     selectConversation: vi.fn(),
+    newConversation: vi.fn(async () => 'a'),
+    setState: vi.fn(),
   },
   settings: {
     projects: [
@@ -29,7 +31,7 @@ const { sessions, settings, reveal, insert, attachment } = vi.hoisted(() => ({
   reveal: vi.fn(),
 }));
 vi.mock('@/stores/sessions', () => ({
-  useSessionsStore: { getState: () => sessions },
+  useSessionsStore: { getState: () => sessions, setState: sessions.setState },
 }));
 vi.mock('@/stores/settings', () => ({
   useSettingsStore: { getState: () => settings },
@@ -43,7 +45,7 @@ vi.mock('./composer', () => ({
   setDesignPromptAttachment: attachment,
 }));
 
-import { CANVAS_TAB_ID } from '../vetta/src/tab-ids';
+import { CANVAS_TAB_ID, GALLERY_VIEW_ID } from '../vetta/src/tab-ids';
 import { createDesignContext, emitDesignConversation } from './context';
 import { captureDesign, startEngine } from './engine';
 import { createMainDesignHost } from './main-host';
@@ -51,6 +53,34 @@ import { designPaths } from './paths';
 import { useDesignRegistry } from './registry';
 
 const mainContext = () => createDesignContext(createMainDesignHost());
+
+it('PS 原稿按项目 ID 和实际根校验，使用独立会话草稿，不混入既有草稿', async () => {
+  const resolveRoot = vi.fn(async () => ({
+    ok: true,
+    root: { ref: { kind: 'project', projectId: 'pa' }, path: '/a' },
+  }));
+  vi.stubGlobal('electronAPI', { design: { resolveRoot } });
+  const input = { target: 'new-session', psProjectId: 'pa', cwd: '/a', draft: '开发第二页' };
+  const nav = mainContext().official.navigation;
+  const before = useDesignRegistry.getState().ui;
+  try {
+    useDesignRegistry.setState({ ui: { workspaceView: GALLERY_VIEW_ID } });
+    await expect(nav.open({ ...input, psProjectId: 'pb' })).rejects.toThrow();
+    resolveRoot.mockResolvedValueOnce({
+      ok: true,
+      root: { ref: { kind: 'project', projectId: 'pa' }, path: '/moved' },
+    });
+    await expect(nav.open(input)).rejects.toThrow();
+    expect(sessions.newConversation).not.toHaveBeenCalled();
+    await nav.open(input);
+    expect(sessions.newConversation).toHaveBeenCalledWith('pa', { forceNew: true });
+    expect(sessions.setState.mock.calls[0]?.[0](sessions).conversations.a).toMatchObject({
+      draftText: '开发第二页',
+    });
+  } finally {
+    useDesignRegistry.setState({ ui: before });
+  }
+});
 
 afterEach(() => {
   vi.unstubAllGlobals();

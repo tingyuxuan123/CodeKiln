@@ -32,7 +32,7 @@ export function GalleryCard({ card, onOpen, onContextMenu }: GalleryCardProps) {
 					<img
 						src={card.coverDataUrl}
 						alt=""
-						className="h-full w-full object-cover transition duration-200 group-hover:scale-[1.02]"
+						className={`h-full w-full object-cover transition duration-200 group-hover:scale-[1.02] ${card.psOriginal ? "object-top" : ""}`}
 						draggable={false}
 					/>
 				) : (
@@ -42,21 +42,26 @@ export function GalleryCard({ card, onOpen, onContextMenu }: GalleryCardProps) {
 						style={{ backgroundColor: card.accent ?? "var(--muted)" }}
 					>
 						<span className="line-clamp-2 text-center text-sm font-medium text-white/90 drop-shadow">
-							{card.cover.name}
+							{card.psOriginal ? card.psOriginal.name : card.cover.name}
 						</span>
 					</div>
 				)}
-				{card.running ? (
+				{card.psOriginal ? (
+					<span className="absolute left-2 top-2 rounded-full bg-black/65 px-2 py-0.5 text-[11px] font-medium text-white">
+						{t("gallery.ps.original")}
+					</span>
+				) : card.running ? (
 					<span className="absolute right-2 top-2 flex items-center gap-1 rounded-full bg-black/55 px-2 py-0.5 text-[10px] text-white">
 						<span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
 						{t("gallery.card.running")}
 					</span>
 				) : null}
 			</div>
-			<div className="flex flex-col gap-0.5 px-3 py-2.5">
+			<div className="flex w-full flex-col gap-0.5 px-3 py-2.5">
 				<span className="truncate text-sm font-medium text-foreground">{card.name}</span>
 				<span className="truncate text-xs text-muted-foreground">
 					{[
+						card.psOriginal ? t("gallery.ps.boardCount", { count: card.psOriginal.boards.length }) : null,
 						count ? t("gallery.card.designCount", { count }) : null,
 						relative ?? t("gallery.card.justNow"),
 					]

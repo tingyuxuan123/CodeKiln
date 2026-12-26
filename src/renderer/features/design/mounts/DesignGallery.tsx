@@ -79,7 +79,7 @@ export function DesignGallery() {
     <DesignRoot>
       <section
         data-slot="design-gallery"
-        className="flex min-h-0 min-w-0 flex-1 flex-col bg-background"
+        className="flex min-h-0 min-w-0 flex-1 flex-col bg-background [&:has([data-slot=ps-original])>details]:hidden"
       >
         <div className="flex min-h-0 flex-1">
           {View ? (

@@ -27,19 +27,43 @@ it('one missing project root cannot block the remaining gallery sources', async 
           { projectId: 'a', path: '/a' },
           { projectId: 'broken', path: '/broken' },
         ],
-        archivedProjects: [],
+        archivedProjects: [{ projectId: 'hidden', path: '/hidden' }],
       }),
       resolveRoot: async (ref: { projectId: string }) =>
         ref.projectId === 'broken'
           ? { ok: false, error: 'missing' }
-          : { ok: true, root: { ref, path: '/a' } },
+          : { ok: true, root: { ref, path: `/${ref.projectId}` } },
     },
   });
   expect(await listGalleryProjects()).toEqual({
     workspacePath: '/Designs',
-    projects: [{ name: 'Alpha', path: '/a' }],
-    archivedProjects: [],
+    projects: [{ projectId: 'a', name: 'Alpha', path: '/a' }],
+    archivedProjects: [{ projectId: 'hidden', name: 'hidden', path: '/hidden' }],
   });
+});
+it('项目很多时限制同时解析的根，结果顺序仍与登记列表一致', async () => {
+  const entries = Array.from({ length: 10 }, (_, index) => ({
+    projectId: String(index),
+    path: `/${index}`,
+  }));
+  let active = 0;
+  let peak = 0;
+  vi.stubGlobal('electronAPI', {
+    design: {
+      projects: async () => ({ ok: true, projects: entries, archivedProjects: [] }),
+      resolveRoot: async (ref: { projectId: string }) => {
+        peak = Math.max(peak, ++active);
+        await Promise.resolve();
+        active--;
+        return { ok: true, root: { ref, path: `/${ref.projectId}` } };
+      },
+    },
+  });
+  const result = await listGalleryProjects();
+  expect(peak).toBeLessThanOrEqual(4);
+  expect(result.projects.map((project) => project.projectId)).toEqual(
+    entries.map((p) => p.projectId)
+  );
 });
 it('archive and restore send only the project id derived from the authority list', async () => {
   const requests = vi.fn(async (request: { op: string }) =>

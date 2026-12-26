@@ -261,7 +261,8 @@ async function projectPacks(ctx: PluginContext, projectPath: string) {
 	const root = `${projectKey(projectPath)}/${DESIGN_RESOURCES_DIR}`;
 	try {
 		const entries = await ctx.fs.readDir(root);
-		return entries.filter((item) => item.isDirectory && SLUG_RE.test(item.name))
+		// PS 移交目录也含 DESIGN.md / theme.css，但它是项目原稿，不是可复用风格包。
+		return entries.filter((item) => item.isDirectory && item.name !== "ps-handoff" && SLUG_RE.test(item.name))
 			.map(({ name }) => ({ projectPath, id: name, dir: `${root}/${name}` }));
 	} catch {
 		return [];

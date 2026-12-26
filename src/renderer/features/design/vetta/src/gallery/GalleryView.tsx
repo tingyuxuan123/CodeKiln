@@ -4,6 +4,7 @@ import { useTranslation } from "@vetta-org/plugin-sdk";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { MoonvyImportDialog } from "../../../mounts/MoonvyImportDialog";
 import { PsImportDialog } from "../../../mounts/PsImportDialog";
+import { PsOriginalView } from "../../../mounts/PsOriginalView";
 import { ConfirmDialog } from "../canvas/ConfirmDialog";
 import { SHARE_EXTENSION, SHARE_PREVIEW_EXTENSIONS } from "../export/share-format";
 import { parsePackagedVetd } from "../export/import-design";
@@ -32,16 +33,21 @@ import {
 	revealProject,
 } from "./gallery-actions";
 import type { DesignSystem } from "../design-systems/types";
-import { filterGalleryProjects, type GalleryDesign } from "./gallery-model";
-import { type GalleryCard as GalleryCardData, getCachedSnapshot, isGalleryAbortError, loadGallery } from "./gallery-store";
+import { filterGalleryProjects, galleryCardKey, type GalleryDesign } from "./gallery-model";
+import {
+	type GalleryCard as GalleryCardData,
+	getCachedSnapshot,
+	isGalleryAbortError,
+	loadGallery,
+	removeArchivedProject,
+} from "./gallery-store";
 import { openProjectFromGallery, startDesignProject } from "./open-project";
 import { startDesignFromSystem } from "./start-from-system";
 
 /**
  * 设计画廊：所有「带设计稿的项目」的注册中心。
  *
- * 数据在每次进入时重扫一遍（每个项目一次 readDir，便宜），但先用上一次的缓存渲染，
- * 免得每次进来都白屏一下。自己建/导/归档后走局部更新，不重扫。
+ * 数据在每次进入时重扫一遍，但先用上一次的缓存渲染，免得每次进来都白屏一下。
  */
 export function GalleryView() {
 	const { t, locale } = useTranslation();
@@ -51,6 +57,7 @@ export function GalleryView() {
 	const [menu, setMenu] = useState<CardMenuAnchor | null>(null);
 	const [creating, setCreating] = useState(false);
 	const [moonvy, setMoonvy] = useState(false);
+	const [psTarget, setPsTarget] = useState<{ projectId: string; cwd: string } | null>(null);
 	const [psImport, setPsImport] = useState<{ open: boolean; pkg: PsHandoffPackageSummary | null }>({
 		open: false,
 		pkg: null,
@@ -292,20 +299,23 @@ export function GalleryView() {
 			setArchiveTarget(null);
 			try {
 				await archiveProject(card.cwd);
-				// 局部更新即可：归档只从列表里拿走一张卡，没必要重扫全部项目。
-				setSnapshot((prev) =>
-					prev ? { ...prev, cards: prev.cards.filter((item) => item.cwd !== card.cwd) } : prev,
-				);
+				const next = removeArchivedProject(card.cwd);
+				if (!mountedRef.current) return;
+				setSnapshot(next);
+				// 已经在途的旧扫描可能仍包含被隐藏的项目，替换它而不是让结果覆盖局部更新。
+				if (loadAbortRef.current) void refresh();
 			} catch (error) {
 				notify({ message: t("gallery.archive.failed"), error });
 			}
 		},
-		[t],
+		[refresh, t],
 	);
 
 	// memo 不只是省一次 filter：AllProjectsView 以数组引用变化为「重置分页」的信号。
-	const cards = useMemo(() => filterGalleryProjects(snapshot?.cards ?? [], keyword), [snapshot, keyword]);
-	const designCount = useMemo(() => cards.reduce((total, card) => total + card.designs.length, 0), [cards]);
+	const psLabel = t("gallery.ps.original");
+	const cards = useMemo(() => filterGalleryProjects(snapshot?.cards ?? [], keyword, psLabel), [snapshot, keyword, psLabel]);
+	const projectCount = useMemo(() => new Set(cards.map((card) => card.cwd)).size, [cards]);
+	const designCount = useMemo(() => cards.reduce((total, card) => total + (card.psOriginal ? 1 : card.designs.length), 0), [cards]);
 	const empty = !loading && (snapshot?.cards.length ?? 0) === 0;
 	/** 没有缓存可先画的首次扫描：项目多时要等几秒，这段时间铺骨架而不是「0 个项目」。 */
 	const initialLoading = loading && snapshot === null;
@@ -316,6 +326,10 @@ export function GalleryView() {
 	const overflowing = hasMoreProjects(cards.length, columns);
 
 	const openCard = useCallback((card: GalleryCardData) => {
+		if (card.psOriginal) {
+			setPsTarget({ projectId: card.psOriginal.projectId, cwd: card.cwd });
+			return;
+		}
 		void openProjectFromGallery({ cwd: card.cwd, vetdPath: card.cover.vetdPath });
 	}, []);
 
@@ -338,6 +352,10 @@ export function GalleryView() {
 	 * 且页头不会反过来触发本组件重渲染，不存在循环。
 	 */
 	useEffect(() => {
+		if (psTarget) {
+			getPluginCtx().ui.setWorkspaceViewHeader(GALLERY_VIEW_ID, { hideTitle: true, immersive: false });
+			return;
+		}
 		if (view !== "projects") {
 			// immersive：页头浮在画廊之上，Hero 从窗口第一像素开始铺，
 			// 不再被 44px 页头推出一条谁也画不了的空带。
@@ -349,7 +367,7 @@ export function GalleryView() {
 			left: (
 				<GalleryToolbarLeft
 					view={view}
-					count={cards.length}
+					count={projectCount}
 					keyword={keyword}
 					onKeywordChange={setKeyword}
 					onBack={() => setView("home")}
@@ -372,10 +390,14 @@ export function GalleryView() {
 	// 离开画廊就把页头还给宿主（否则切到别的页面还挂着已卸载组件的节点）。
 	useEffect(() => () => getPluginCtx().ui.setWorkspaceViewHeader(GALLERY_VIEW_ID, null), []);
 
+	if (psTarget) {
+		return <PsOriginalView {...psTarget} onBack={() => setPsTarget(null)} />;
+	}
+
 	// 首页与空态共用同一块 Hero，只有副标题和统计随「库里有没有东西」变。
 	const hero = (
 		<GalleryHero
-			projectCount={cards.length}
+			projectCount={projectCount}
 			designCount={designCount}
 			empty={empty}
 			loading={loading}
@@ -431,7 +453,7 @@ export function GalleryView() {
 						<section>
 							<SectionHeader
 								title={t("gallery.section.mine")}
-								badge={initialLoading ? undefined : t("gallery.count", { count: cards.length })}
+								badge={initialLoading ? undefined : t("gallery.count", { count: projectCount })}
 								action={
 									overflowing ? (
 										<button
@@ -467,7 +489,7 @@ export function GalleryView() {
 										))
 									: cards.slice(0, homeCount).map((card) => (
 											<GalleryCard
-												key={card.cwd}
+												key={galleryCardKey(card)}
 												card={card}
 												onOpen={() => openCard(card)}
 												onContextMenu={(event) => openCardMenu(event, card)}
@@ -563,15 +585,11 @@ export function GalleryView() {
 				<PsImportDialog
 					initialPackage={psImport.pkg}
 					onClose={closePsImport}
-					onCommitted={async (committed) => {
-						closePsImport();
-						await refresh();
+					onCommitted={({ projectId, cwd }) => {
 						if (!mountedRef.current) return;
-						await getPluginCtx().official.navigation.open({
-							target: "new-session",
-							cwd: committed.cwd,
-							draft: committed.draft,
-						});
+						closePsImport();
+						setPsTarget({ projectId, cwd });
+						void refresh();
 					}}
 				/>
 			) : null}

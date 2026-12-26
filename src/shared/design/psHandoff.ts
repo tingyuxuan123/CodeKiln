@@ -9,6 +9,8 @@ export const PS_HANDOFF_MAX_FILE_BYTES = 16 * 1024 * 1024;
 export const PS_HANDOFF_MAX_ENTRIES = 2000;
 export const PS_HANDOFF_MAX_BOARDS = 50;
 export const PS_HANDOFF_RESOURCE_DIR = 'design-resources/ps-handoff';
+const MAX_ASSETS = 1500;
+const MAX_NODES_PER_KIND = 1000;
 
 export type PsDesignScale = 1 | 2 | 3;
 
@@ -103,7 +105,7 @@ export interface PsBoardSpec {
   assets: PsAssetPlacement[];
 }
 
-export interface ParsedPsHandoff {
+interface PsHandoffManifest {
   name: string;
   exportedAt: string;
   scale: PsDesignScale;
@@ -114,6 +116,10 @@ export interface ParsedPsHandoff {
   };
   tokens: PsHandoffTokens;
   boards: PsBoardSummary[];
+  assets: Map<string, PsAssetMeta>;
+}
+
+export interface ParsedPsHandoff extends Omit<PsHandoffManifest, 'assets'> {
   specs: Map<string, PsBoardSpec>;
   previews: Map<string, Uint8Array>;
   previewMimes: Map<string, 'image/png' | 'image/jpeg' | 'image/webp'>;
@@ -147,6 +153,7 @@ const cleanLabel = (value: unknown, fallback = 'Untitled', max = 120): string =>
 
 const BOARD_ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/i;
 const ASSET_ID_RE = /^[a-z0-9][a-z0-9_-]{0,95}$/i;
+const ASSET_PATH_RE = /^assets\/[a-z0-9][a-z0-9_.-]{0,127}\.(?:png|jpe?g|webp)$/i;
 const HEX_COLOR_RE = /^#(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
 const CSS_COLOR_RE = /^(?:#(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})|rgba?\([^()<>]{1,64}\))$/i;
 const SAFE_GRADIENT_RE = /^linear-gradient\([^<>;"'`]{4,240}\)$/i;
@@ -154,9 +161,13 @@ const SAFE_BORDER_RE =
   /^\d+(?:\.\d+)?px (?:solid|dashed) (?:#[0-9a-f]{3,8}|rgba?\([^()<>]{1,64}\))$/i;
 const SAFE_SHADOW_RE = /^[0-9a-zA-Z.,() #%+-]{4,240}$/;
 
-function assertBitmap(bytes: Uint8Array, label: string): 'image/png' | 'image/jpeg' | 'image/webp' {
+function isBitmapMime(mime: unknown): mime is PsAssetMeta['mimeType'] {
+  return mime === 'image/png' || mime === 'image/jpeg' || mime === 'image/webp';
+}
+
+export function assertPsBitmap(bytes: Uint8Array, label: string): PsAssetMeta['mimeType'] {
   const mime = sniffImageMime(bytes);
-  if (mime !== 'image/png' && mime !== 'image/jpeg' && mime !== 'image/webp') {
+  if (!isBitmapMime(mime)) {
     fail(`${label} must be a PNG, JPEG, or WebP bitmap`);
   }
   return mime;
@@ -186,16 +197,16 @@ export function isPsHandoffFileName(fileName: string): boolean {
   return fileName.toLowerCase().endsWith(`.${PS_HANDOFF_EXTENSION}`);
 }
 
-function parseAllowedEntryPath(path: string): boolean {
+export function assertPsHandoffPath(path: string): void {
   assertDesignArchivePath(path);
-  if (path === 'manifest.json') return true;
-  if (/^boards\/[a-z0-9][a-z0-9_-]{0,63}\/preview\.(?:png|jpe?g|webp)$/i.test(path)) return true;
-  if (/^boards\/[a-z0-9][a-z0-9_-]{0,63}\/spec\.json$/i.test(path)) return true;
-  if (/^assets\/[a-z0-9][a-z0-9_.-]{0,127}\.(?:png|jpe?g|webp)$/i.test(path)) return true;
-  return false;
+  if (path === 'manifest.json' || ASSET_PATH_RE.test(path)) return;
+  if (/^boards\/[a-z0-9][a-z0-9_-]{0,63}\/preview\.(?:png|jpe?g|webp)$/i.test(path)) return;
+  if (/^boards\/[a-z0-9][a-z0-9_-]{0,63}\/spec\.json$/i.test(path)) return;
+  fail(`unsupported file "${path}"`);
 }
 
 function decodeJson(bytes: Uint8Array, label: string): unknown {
+  if (bytes.byteLength > PS_HANDOFF_MAX_FILE_BYTES) fail(`${label} exceeds size limit`);
   try {
     const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
     return JSON.parse(text);
@@ -264,15 +275,16 @@ function parseRadii(raw: unknown): [number, number, number, number] | undefined 
   return [nums[0], nums[1], nums[2], nums[3]];
 }
 
-function parseSpec(
-  raw: unknown,
+export function parsePsBoardSpec(
+  bytes: Uint8Array,
   board: PsBoardSummary,
   assetById: ReadonlyMap<string, PsAssetMeta>
 ): PsBoardSpec {
+  const raw = decodeJson(bytes, board.spec);
   if (!isRecord(raw)) fail(`spec for ${board.id} must be an object`);
   const texts: PsTextNode[] = [];
   if (Array.isArray(raw.texts)) {
-    for (const [idx, item] of raw.texts.slice(0, 1000).entries()) {
+    for (const [idx, item] of raw.texts.slice(0, MAX_NODES_PER_KIND).entries()) {
       if (!isRecord(item) || typeof item.text !== 'string') continue;
       const text = normalizeNewlines(item.text).slice(0, 8192);
       if (!text.trim()) continue;
@@ -318,7 +330,7 @@ function parseSpec(
 
   const boxes: PsBoxNode[] = [];
   if (Array.isArray(raw.boxes)) {
-    for (const [idx, item] of raw.boxes.slice(0, 1000).entries()) {
+    for (const [idx, item] of raw.boxes.slice(0, MAX_NODES_PER_KIND).entries()) {
       if (!isRecord(item)) continue;
       if (!finite(item.x) || !finite(item.y) || !finite(item.w) || !finite(item.h)) continue;
       if (item.w <= 0 || item.h <= 0) continue;
@@ -348,7 +360,7 @@ function parseSpec(
 
   const assets: PsAssetPlacement[] = [];
   if (Array.isArray(raw.assets)) {
-    for (const [idx, item] of raw.assets.slice(0, 1000).entries()) {
+    for (const [idx, item] of raw.assets.slice(0, MAX_NODES_PER_KIND).entries()) {
       if (!isRecord(item) || typeof item.assetId !== 'string') continue;
       const meta = assetById.get(item.assetId);
       if (!meta) fail(`spec for ${board.id} references unknown asset ${item.assetId}`);
@@ -388,20 +400,8 @@ function parseSpec(
   };
 }
 
-export function parsePsHandoffArchive(bytes: Uint8Array): ParsedPsHandoff {
-  const entries = decodeDesignArchive(bytes, {
-    maxCompressedBytes: PS_HANDOFF_MAX_BYTES,
-    maxUncompressedBytes: PS_HANDOFF_MAX_UNCOMPRESSED_BYTES,
-    maxFileBytes: PS_HANDOFF_MAX_FILE_BYTES,
-    maxEntries: PS_HANDOFF_MAX_ENTRIES,
-  });
-
-  for (const path of entries.keys()) {
-    if (!parseAllowedEntryPath(path)) fail(`unsupported file "${path}"`);
-  }
-
-  const manifestBytes = entries.get('manifest.json');
-  if (!manifestBytes) fail('missing manifest.json');
+/** Metadata only. Counts and MIME are hints until the corresponding spec/bitmap is read. */
+export function parsePsHandoffManifest(manifestBytes: Uint8Array): PsHandoffManifest {
   const rawManifest = decodeJson(manifestBytes, 'manifest.json');
   if (!isRecord(rawManifest)) fail('manifest.json must be an object');
   if (rawManifest.format !== PS_HANDOFF_FORMAT) fail('unsupported manifest format');
@@ -412,20 +412,23 @@ export function parsePsHandoffArchive(bytes: Uint8Array): ParsedPsHandoff {
     fail(`too many boards (max ${PS_HANDOFF_MAX_BOARDS})`);
 
   const assetById = new Map<string, PsAssetMeta>();
-  const assets = new Map<string, { meta: PsAssetMeta; bytes: Uint8Array }>();
+  if (rawManifest.assets !== undefined && !Array.isArray(rawManifest.assets))
+    fail('invalid manifest assets');
   if (Array.isArray(rawManifest.assets)) {
-    for (const rawAsset of rawManifest.assets.slice(0, 1500)) {
+    if (rawManifest.assets.length > MAX_ASSETS) fail(`too many assets (max ${MAX_ASSETS})`);
+    for (const rawAsset of rawManifest.assets) {
       if (!isRecord(rawAsset)) fail('invalid asset entry');
       if (typeof rawAsset.id !== 'string' || !ASSET_ID_RE.test(rawAsset.id))
         fail('invalid asset id');
-      if (
-        typeof rawAsset.path !== 'string' ||
-        !/^assets\/[a-z0-9][a-z0-9_.-]{0,127}\.(?:png|jpe?g|webp)$/i.test(rawAsset.path)
-      )
+      if (typeof rawAsset.path !== 'string' || !ASSET_PATH_RE.test(rawAsset.path))
         fail(`invalid asset path for ${rawAsset.id}`);
-      const assetBytes = entries.get(rawAsset.path);
-      if (!assetBytes) fail(`missing asset file ${rawAsset.path}`);
-      const mimeType = assertBitmap(assetBytes, rawAsset.path);
+      const mimeType = isBitmapMime(rawAsset.mimeType)
+        ? rawAsset.mimeType
+        : /\.webp$/i.test(rawAsset.path)
+          ? 'image/webp'
+          : /\.jpe?g$/i.test(rawAsset.path)
+            ? 'image/jpeg'
+            : 'image/png';
       const width = positiveInt(rawAsset.width) ? rawAsset.width : 1;
       const height = positiveInt(rawAsset.height) ? rawAsset.height : 1;
       const meta: PsAssetMeta = {
@@ -440,21 +443,18 @@ export function parsePsHandoffArchive(bytes: Uint8Array): ParsedPsHandoff {
       };
       if (assetById.has(meta.id)) fail(`duplicate asset id ${meta.id}`);
       assetById.set(meta.id, meta);
-      assets.set(meta.id, { meta, bytes: assetBytes });
     }
   }
 
   const boards: PsBoardSummary[] = [];
   const boardIds = new Set<string>();
-  const previews = new Map<string, Uint8Array>();
-  const previewMimes = new Map<string, 'image/png' | 'image/jpeg' | 'image/webp'>();
-  const specs = new Map<string, PsBoardSpec>();
+  const count = (value: unknown) => (positiveInt(value, MAX_NODES_PER_KIND) ? value : 0);
 
   for (const rawBoard of rawManifest.boards) {
     if (!isRecord(rawBoard)) fail('invalid board entry');
     if (typeof rawBoard.id !== 'string' || !BOARD_ID_RE.test(rawBoard.id)) fail('invalid board id');
-    if (boardIds.has(rawBoard.id)) fail(`duplicate board id ${rawBoard.id}`);
-    boardIds.add(rawBoard.id);
+    if (boardIds.has(rawBoard.id.toLowerCase())) fail(`duplicate board id ${rawBoard.id}`);
+    boardIds.add(rawBoard.id.toLowerCase());
 
     if (!positiveInt(rawBoard.width) || !positiveInt(rawBoard.height))
       fail(`invalid board dimensions for ${rawBoard.id}`);
@@ -465,18 +465,12 @@ export function parsePsHandoffArchive(bytes: Uint8Array): ParsedPsHandoff {
       typeof rawBoard.preview === 'string' ? rawBoard.preview : `boards/${rawBoard.id}/preview.png`;
     if (!new RegExp(`^boards/${rawBoard.id}/preview\\.(?:png|jpe?g|webp)$`, 'i').test(previewPath))
       fail(`invalid preview path for ${rawBoard.id}`);
-    const previewBytes = entries.get(previewPath);
-    if (!previewBytes) fail(`missing preview for ${rawBoard.id}`);
-    const previewMime = assertBitmap(previewBytes, previewPath);
-
     const specPath =
       typeof rawBoard.spec === 'string' ? rawBoard.spec : `boards/${rawBoard.id}/spec.json`;
     if (specPath !== `boards/${rawBoard.id}/spec.json`)
       fail(`invalid spec path for ${rawBoard.id}`);
-    const specBytes = entries.get(specPath);
-    if (!specBytes) fail(`missing spec for ${rawBoard.id}`);
 
-    const summary: PsBoardSummary = {
+    boards.push({
       id: rawBoard.id,
       title: cleanLabel(rawBoard.title, rawBoard.id, 120),
       width: rawBoard.width,
@@ -485,19 +479,10 @@ export function parsePsHandoffArchive(bytes: Uint8Array): ParsedPsHandoff {
       y: finite(rawBoard.y) ? Math.round(rawBoard.y) : 0,
       preview: previewPath,
       spec: specPath,
-      textCount: 0,
-      boxCount: 0,
-      assetCount: 0,
-    };
-    const parsedSpec = parseSpec(decodeJson(specBytes, specPath), summary, assetById);
-    summary.textCount = parsedSpec.texts.length;
-    summary.boxCount = parsedSpec.boxes.length;
-    summary.assetCount = parsedSpec.assets.length;
-
-    boards.push(summary);
-    previews.set(summary.id, previewBytes);
-    previewMimes.set(summary.id, previewMime);
-    specs.set(summary.id, parsedSpec);
+      textCount: count(rawBoard.textCount),
+      boxCount: count(rawBoard.boxCount),
+      assetCount: count(rawBoard.assetCount),
+    });
   }
 
   const rawSource = isRecord(rawManifest.source) ? rawManifest.source : {};
@@ -521,11 +506,47 @@ export function parsePsHandoffArchive(bytes: Uint8Array): ParsedPsHandoff {
     },
     tokens: parseTokens(rawManifest.tokens),
     boards: boards.sort((a, b) => a.y - b.y || a.x - b.x),
-    specs,
-    previews,
-    previewMimes,
-    assets,
+    assets: assetById,
   };
+}
+
+export function parsePsHandoffArchive(bytes: Uint8Array): ParsedPsHandoff {
+  const entries = decodeDesignArchive(bytes, {
+    maxCompressedBytes: PS_HANDOFF_MAX_BYTES,
+    maxUncompressedBytes: PS_HANDOFF_MAX_UNCOMPRESSED_BYTES,
+    maxFileBytes: PS_HANDOFF_MAX_FILE_BYTES,
+    maxEntries: PS_HANDOFF_MAX_ENTRIES,
+  });
+  for (const path of entries.keys()) assertPsHandoffPath(path);
+  const manifestBytes = entries.get('manifest.json');
+  if (!manifestBytes) fail('missing manifest.json');
+  const manifest = parsePsHandoffManifest(manifestBytes);
+
+  const assets: ParsedPsHandoff['assets'] = new Map();
+  for (const meta of manifest.assets.values()) {
+    const assetBytes = entries.get(meta.path);
+    if (!assetBytes) fail(`missing asset file ${meta.path}`);
+    meta.mimeType = assertPsBitmap(assetBytes, meta.path);
+    assets.set(meta.id, { meta, bytes: assetBytes });
+  }
+
+  const previews: ParsedPsHandoff['previews'] = new Map();
+  const previewMimes: ParsedPsHandoff['previewMimes'] = new Map();
+  const specs: ParsedPsHandoff['specs'] = new Map();
+  for (const board of manifest.boards) {
+    const previewBytes = entries.get(board.preview);
+    if (!previewBytes) fail(`missing preview for ${board.id}`);
+    previewMimes.set(board.id, assertPsBitmap(previewBytes, board.preview));
+    previews.set(board.id, previewBytes);
+    const specBytes = entries.get(board.spec);
+    if (!specBytes) fail(`missing spec for ${board.id}`);
+    const spec = parsePsBoardSpec(specBytes, board, manifest.assets);
+    board.textCount = spec.texts.length;
+    board.boxCount = spec.boxes.length;
+    board.assetCount = spec.assets.length;
+    specs.set(board.id, spec);
+  }
+  return { ...manifest, specs, previews, previewMimes, assets };
 }
 
 function roundLogical(value: number, scale: PsDesignScale): number {

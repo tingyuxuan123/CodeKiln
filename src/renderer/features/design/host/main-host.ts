@@ -240,13 +240,29 @@ export function createMainDesignHost(): DesignContextHost {
       async open(input) {
         if (input.target !== 'new-session' || !input.cwd)
           throw new Error('Unsupported design navigation target');
+        const ps = input.psProjectId !== undefined;
         const project = useSettingsStore
           .getState()
-          .projects.find((entry) => entry.kind !== 'ssh' && entry.path === input.cwd);
+          .projects.find(
+            (entry) =>
+              entry.kind !== 'ssh' &&
+              (ps ? entry.id === input.psProjectId : entry.path === input.cwd)
+          );
         if (!project) throw new Error('Local design project not found');
-        await resolveDesignRoot({ kind: 'project', projectId: project.id });
+        const root = await resolveDesignRoot({ kind: 'project', projectId: project.id });
+        if (
+          ps &&
+          (root.ref.kind !== 'project' ||
+            root.ref.projectId !== project.id ||
+            root.path !== input.cwd ||
+            useDesignRegistry.getState().ui.workspaceView !== GALLERY_VIEW_ID)
+        )
+          throw new Error('Photoshop project is no longer active');
         closeDesignGallery();
-        const id = await useSessionsStore.getState().newConversation(project.id);
+        // A previous, unsent conversion may carry a design skill. Never mix it with a code task.
+        const id = await useSessionsStore
+          .getState()
+          .newConversation(project.id, ps ? { forceNew: true } : undefined);
         if (!id) throw new Error('Could not create design conversation');
         // This is a user-initiated navigation, never an automatic send. Append to
         // an existing empty session's local draft rather than discarding it.

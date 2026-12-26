@@ -26,13 +26,10 @@ const formatPsConnectionString = (url: string, token: string) => `${url}#${token
 const sanitizePsProjectName = (raw: string) =>
   sanitizeDesignName(raw).replace(/^\.+|\.+$/g, '') || 'Photoshop Design';
 
-const RECOMMENDED_BATCH_SIZE = 6;
-const DEFAULT_INITIAL_BATCH = 4;
-
 interface Props {
   initialPackage?: PsHandoffPackageSummary | null;
   onClose(): void;
-  onCommitted(committed: CommittedPsHandoff): Promise<void>;
+  onCommitted(committed: CommittedPsHandoff): void;
 }
 
 function psErrorKey(code: DesignErrorCode): string {
@@ -49,8 +46,7 @@ function psErrorKey(code: DesignErrorCode): string {
 }
 
 function defaultSelection(pkg: PsHandoffPackageSummary): string[] {
-  if (pkg.boards.length <= RECOMMENDED_BATCH_SIZE) return pkg.boards.map((b) => b.id);
-  return pkg.boards.slice(0, DEFAULT_INITIAL_BATCH).map((b) => b.id);
+  return pkg.boards.map((b) => b.id);
 }
 
 export function PsImportDialog({ initialPackage = null, onClose, onCommitted }: Props) {
@@ -71,7 +67,6 @@ export function PsImportDialog({ initialPackage = null, onClose, onCommitted }: 
   const [busy, setBusy] = useState<'receiver' | 'pick' | 'commit' | null>(null);
 
   const live = useRef(true);
-  const committedRef = useRef(false);
   const activePackageIdRef = useRef<string | null>(initialPackage?.packageId ?? null);
   const form = useId();
 
@@ -109,11 +104,13 @@ export function PsImportDialog({ initialPackage = null, onClose, onCommitted }: 
       live.current = false;
       unsubscribe();
       void window.electronAPI.design.ps({ op: 'stop' }).catch(() => {});
-      if (!committedRef.current && activePackageIdRef.current) {
-        void window.electronAPI.design
-          .ps({ op: 'discard', packageId: activePackageIdRef.current })
-          .catch(() => {});
-      }
+      // StrictMode 会同步重放 effect。等重挂结束再判断，避免误删拖入的暂存包。
+      queueMicrotask(() => {
+        const packageId = activePackageIdRef.current;
+        if (!live.current && packageId) {
+          void window.electronAPI.design.ps({ op: 'discard', packageId }).catch(() => {});
+        }
+      });
     };
   }, [applyPackage]);
 
@@ -227,8 +224,8 @@ export function PsImportDialog({ initialPackage = null, onClose, onCommitted }: 
         scale,
         locale,
       });
-      committedRef.current = true;
       activePackageIdRef.current = null;
+      if (!live.current) return;
       notify({
         message: t('gallery.ps.done', {
           count: committed.boardCount,
@@ -236,7 +233,7 @@ export function PsImportDialog({ initialPackage = null, onClose, onCommitted }: 
         }),
         durationMs: 5000,
       });
-      if (live.current) await onCommitted(committed);
+      onCommitted(committed);
     } catch {
       if (live.current) setError(t('gallery.ps.failed'));
     } finally {
@@ -424,12 +421,6 @@ export function PsImportDialog({ initialPackage = null, onClose, onCommitted }: 
                     )}
                   </button>
                 </div>
-
-                {pkg.boards.length > RECOMMENDED_BATCH_SIZE && (
-                  <p className="text-[11px] text-muted-foreground">
-                    {t('gallery.ps.batchHint', { count: RECOMMENDED_BATCH_SIZE })}
-                  </p>
-                )}
 
                 <div className="space-y-1">
                   {pkg.boards.map((board) => {
