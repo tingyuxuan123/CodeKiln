@@ -1,32 +1,41 @@
-version: 0.3.56
+version: 0.3.57
 files:
-  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/release-v0.3.56/CodeKiln-0.3.56-arm64-mac.zip
-    sha512: FOEJRtOTsxknZJvwUHLw86edjJv7sjG7Xxv02kj8EoP4JwCM9Mkm6D75+H76GH4dnS35XPrG8uFujASD+RagMw==
-    size: 185304536
-  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/release-v0.3.56/CodeKiln-0.3.56-arm64.dmg
-    sha512: f+RhiTY9VPHBM4UJA/CCVhVaWjNQ4gh9XKuEIF3BACPbhGox6a3CXAKjuNAjOma9TxTLD7v8CvjOAKF4QueeGg==
-    size: 179585527
-path: https://github.com/tingyuxuan123/CodeKiln/releases/download/release-v0.3.56/CodeKiln-0.3.56-arm64-mac.zip
-sha512: FOEJRtOTsxknZJvwUHLw86edjJv7sjG7Xxv02kj8EoP4JwCM9Mkm6D75+H76GH4dnS35XPrG8uFujASD+RagMw==
-releaseDate: 2026-12-25T09:08:11.403Z
-releaseName: CodeKiln 0.3.56 — 个人测试
+  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/release-v0.3.57/CodeKiln-0.3.57-arm64-mac.zip
+    sha512: 8MQQE/hmbf2eyMRCSuDOpBPomU0dpPYSxzPmjqUellG2kFlacQPSusuF13jdPLmCCXmyc1ZlOygHj2o9L4uSNg==
+    size: 185371926
+  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/release-v0.3.57/CodeKiln-0.3.57-arm64.dmg
+    sha512: vS/fxkBBVnvIrb59JTJTkQUKCDUyZQdFwfAZQcCZfR/B2JhFrvUyLd1s77FsQs+1IAiI6dqVoN0aeohVkaaYUg==
+    size: 179620067
+path: https://github.com/tingyuxuan123/CodeKiln/releases/download/release-v0.3.57/CodeKiln-0.3.57-arm64-mac.zip
+sha512: 8MQQE/hmbf2eyMRCSuDOpBPomU0dpPYSxzPmjqUellG2kFlacQPSusuF13jdPLmCCXmyc1ZlOygHj2o9L4uSNg==
+releaseDate: 2026-12-26T06:06:28.795Z
+releaseName: CodeKiln 0.3.57 — 个人测试
 releaseNotes: >
-  # CodeKiln 0.3.56
+  # CodeKiln 0.3.57
 
 
-  - 移除 RTK 命令压缩集成及探索折叠逻辑，清理相关设置、配置同步与时间线统计；PowerShell 解析迁移到 Shell
-  模块，后台任务和完成通知仅展示原始命令，避免泄露 SSH 传输凭据。
+  - 新增 Photoshop 画板导入与 UXP 导出插件（0.1.4）：通过本机或局域网配对直传画板原图、静态标注和去重 PNG
+  切图，支持径向渐变与文字字间距导出，无需登录月维，不传输 PSD 或保存配对码。
 
-  - 增强差异预览横向滚动条可见性：提高明暗主题下滑块对比度并增大轨道高度，同时修正虚拟化列表高度计算。
+  - 新增月维 Photoshop 插件直传 CodeKiln 的本地补丁，复用原版画板和切图导出流程打包为 PS 交付包。
 
-  - 支持用单个 `release-v<version>` tag 合并发布 Windows x64 与个人 Mac arm64 安装包，个人 Mac
-  仍通过个人更新源自动更新。
+  - 设计画廊支持月维画板导入与按画板增量更新：对比画板指纹、转换器版本与本地源码哈希，默认不覆盖本地修改，按内容哈希去重素材，并在
+  `.moonvy.json` 记录来源与画板映射。
 
-  - 修复 Windows 合并发布的 Linux 构建任务安装依赖时未携带 GitHub 令牌，导致下载 ripgrep 被 API 限流的问题。
+  - PS 原稿支持直接预览、检查标注与切图，并按需开发或转稿；支持导入已有项目并按画板增量更新，按画板 ID
+  或唯一标题匹配替换，保留未选画板和旧切图，提供原位更新、间距标尺、光标缩放、拖拽平移和 RGBA 色块预览。
+
+  - 修复生图结算与 Plan 策略：生图结果不再排在会话串行门后，局部快照不再清空其他会话的 Plan
+  授权态，生图下载支持应用代理配置并在发起请求前等待代理就绪。
+
+  - 修复上下文预算：封顶预算输出预留、统一占用口径并补齐 BudgetBlocked 诊断信息。
+
+  - 修复 PS 导入导出稳定性并升级 PS 插件至 0.1.4：统一处理跨 realm
+  错误与安全关闭文档，改进画板裁剪与逐层导出容错，串行化接收器启停生命周期避免端口残留。
 
 
   ---
 
 
-  Windows x64 与个人 Mac arm64 合并发布 0.3.56：Mac 包仅供信任 EnsoCode Local Signing 证书的 Mac
+  Windows x64 与个人 Mac arm64 合并发布 0.3.57：Mac 包仅供信任 EnsoCode Local Signing 证书的 Mac
   arm64 使用，未公证。安装与重启由用户操作。
