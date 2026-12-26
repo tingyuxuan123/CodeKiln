@@ -1,7 +1,17 @@
 type Raw = Record<string, unknown>;
 type Style = Record<string, number | string>;
 type Rect = { x: number; y: number; w: number; h: number };
-type Layer = { node: Raw; rect: Rect; opacity: number; file?: string; text?: string };
+type Layer = {
+  node: Raw;
+  rect: Rect;
+  opacity: number;
+  file?: string;
+  text?: string;
+  cropChildren?: Layer[];
+};
+
+/** Bump whenever converter fidelity changes so synced designs offer an upgrade pass. */
+export const MOONVY_CONVERTER_VERSION = 2;
 
 const MAX_NODES = 4096;
 const MAX_DEPTH = 48;
@@ -33,52 +43,149 @@ function rectangle(value: unknown): Rect | undefined {
   if (numeric(x) && numeric(y) && numeric(w) && numeric(h) && w > 0 && h > 0) return { x, y, w, h };
 }
 
-function color(value: unknown, alpha: number): string | undefined {
+function colorParts(value: unknown, alpha: number): { css: string; opaque: boolean } | undefined {
   const { r, g, b, alpha: percent } = record(value);
   if (!numeric(r) || !numeric(g) || !numeric(b)) return;
   const rgb = [r, g, b].map((n) => Math.round(Math.max(0, Math.min(n, 255))));
   const a = alpha * opacity(num(percent, 100) / 100);
-  return a === 1 ? `rgb(${rgb.join(',')})` : `rgba(${rgb.join(',')},${a})`;
+  return {
+    css: a === 1 ? `rgb(${rgb.join(',')})` : `rgba(${rgb.join(',')},${a})`,
+    opaque: a === 1,
+  };
+}
+
+function color(value: unknown, alpha: number): string | undefined {
+  return colorParts(value, alpha)?.css;
+}
+
+function linearAngle(gradient: Raw): number {
+  if (gradient.onlyAngle !== true) {
+    const from = record(gradient.from);
+    const to = record(gradient.to);
+    if (numeric(from.x) && numeric(from.y) && numeric(to.x) && numeric(to.y)) {
+      const dx = to.x - from.x;
+      const dy = to.y - from.y;
+      if (dx !== 0 || dy !== 0)
+        return Math.round(((Math.atan2(dx, -dy) * 180) / Math.PI) * 100) / 100;
+    }
+  }
+  // 月维 genome 已在导出时按 CSS 角度规范换算，不能再次用 90 - angle 翻转。
+  return num(gradient.angle);
 }
 
 function paint(value: unknown, gradients = false): string | undefined {
-  for (const fill of parts(value)) {
-    const alpha = opacity(fill.opacity);
-    if (fill.type === 'color') {
-      const css = color(fill.color, alpha);
+  const fills = parts(value);
+  // 图层样式叠加（Color/Gradient Overlay）追加在 fills 尾部，按从顶到底优先取最上层。
+  if (!gradients) {
+    for (let i = fills.length - 1; i >= 0; i--) {
+      const fill = fills[i];
+      if (fill.type !== 'color') continue;
+      const css = color(fill.color, opacity(fill.opacity));
       if (css) return css;
     }
-    const gradient = record(fill.gradient);
-    if (!gradients || fill.type !== 'gradient' || gradient.type !== 'linear') continue;
-    const stops: string[] = [];
-    for (const stop of parts(gradient.stops, 32)) {
-      const css = color(stop.color, alpha);
-      if (css && numeric(stop.position)) stops.push(`${css} ${opacity(stop.position) * 100}%`);
-    }
-    if (stops.length >= 2)
-      return `linear-gradient(${90 - num(gradient.angle)}deg,${stops.join(',')})`;
+    return;
   }
+  const layers: { css: string; isColor: boolean }[] = [];
+  for (let i = fills.length - 1; i >= 0; i--) {
+    const fill = fills[i];
+    const alpha = opacity(fill.opacity);
+    if (fill.type === 'color') {
+      const parsed = colorParts(fill.color, alpha);
+      if (!parsed) continue;
+      layers.push({ css: parsed.css, isColor: true });
+      if (parsed.opaque) break;
+      continue;
+    }
+    const gradient = record(fill.gradient);
+    if (fill.type !== 'gradient' || (gradient.type !== 'linear' && gradient.type !== 'radial'))
+      continue;
+    const stops: string[] = [];
+    let opaque = true;
+    for (const stop of parts(gradient.stops, 32)) {
+      const parsed = colorParts(stop.color, alpha);
+      if (parsed && numeric(stop.position)) {
+        if (!parsed.opaque) opaque = false;
+        stops.push(`${parsed.css} ${opacity(stop.position) * 100}%`);
+      }
+    }
+    if (stops.length < 2) continue;
+    const css =
+      gradient.type === 'radial'
+        ? `radial-gradient(circle,${stops.join(',')})`
+        : `linear-gradient(${linearAngle(gradient)}deg,${stops.join(',')})`;
+    layers.push({ css, isColor: false });
+    if (opaque) break;
+  }
+  if (!layers.length) return;
+  if (layers.length === 1) return layers[0].css;
+  return layers
+    .map((layer, index) =>
+      layer.isColor && index < layers.length - 1
+        ? `linear-gradient(${layer.css},${layer.css})`
+        : layer.css
+    )
+    .join(',');
+}
+
+function borderRadius(value: unknown): number | string | undefined {
+  if (numeric(value) && value > 0) return value;
+  if (!Array.isArray(value) || value.length !== 4) return;
+  const corners = value.map((v) => (numeric(v) && v > 0 ? v : 0));
+  if (!corners.some((v) => v > 0)) return;
+  return corners.every((v) => v === corners[0])
+    ? corners[0]
+    : corners.map((v) => `${v}px`).join(' ');
+}
+
+// 月维 PS 插件对 dropShadow 检查了 enabled，但漏过滤未勾选的默认 innerShadow（纯黑 35% 透明度）。
+function isLeakedPsInnerShadow(node: Raw, effect: Raw): boolean {
+  if (typeof node._psKind !== 'string' || effect.inset !== true) return false;
+  const c = record(effect.color);
+  return (
+    opacity(effect.opacity) === 1 &&
+    num(c.r, -1) === 0 &&
+    num(c.g, -1) === 0 &&
+    num(c.b, -1) === 0 &&
+    num(c.alpha, -1) === 35 &&
+    num(effect.spread) === 0 &&
+    Math.abs(num(effect.offsetX)) <= 5 &&
+    Math.abs(num(effect.offsetY)) <= 5 &&
+    num(effect.blur) >= 5 &&
+    num(effect.blur) <= 10
+  );
 }
 
 // PSD 标注有填色但不一定有路径。只用通用图形名判断轮廓，不把名称写入源码。
+const ELLIPSE_NAME = /(?:^|[\s_-])(?:ellipse|oval|circle|椭圆|圆形)(?:$|[\s\d_-])/i;
 const VECTOR_NAME =
-  /(?:^|[\s_-])(?:icon|glyph|path|vector|ellipse|oval|circle|polygon|triangle|图标|路径|矢量|椭圆|圆形|多边形|三角形)(?:$|[\s\d_-])/i;
+  /(?:^|[\s_-])(?:icon|glyph|path|vector|polygon|triangle|shape|图标|路径|矢量|多边形|三角形|形状)(?:$|[\s\d_-])/i;
 
-function shape(node: Raw): Style | undefined {
-  if (node._psKind === 'smartObject') return;
-  if (
+function isEllipseLayer(node: Raw): boolean {
+  return (
     (node._psKind === 'solidColor' || node._psKind === 'gradientFill') &&
+    borderRadius(node.borderRadius) === undefined &&
     typeof node.name === 'string' &&
-    VECTOR_NAME.test(node.name.slice(0, 256))
-  )
-    return;
+    ELLIPSE_NAME.test(node.name.slice(0, 256))
+  );
+}
+
+function shape(node: Raw, allowEllipse = false): Style | undefined {
+  if (node._psKind === 'smartObject' || node._psKind === 'pixel') return;
+  const radius = borderRadius(node.borderRadius);
+  const isShapeLayer = node._psKind === 'solidColor' || node._psKind === 'gradientFill';
+  const name = typeof node.name === 'string' ? node.name.slice(0, 256) : '';
+  if (isShapeLayer && radius === undefined) {
+    if (!allowEllipse && ELLIPSE_NAME.test(name)) return;
+    if (VECTOR_NAME.test(name)) return;
+  }
   const style: Style = {};
   const fill = paint(node.fills, true);
   if (fill) style.background = fill;
   for (const stroke of parts(node.strokes)) {
     const ink = paint(stroke.fills);
     if (!ink || num(stroke.w) <= 0) continue;
-    const line = `${num(stroke.w)}px solid ${ink}`;
+    const dashed = Array.isArray(stroke.dash) && stroke.dash.some((d) => numeric(d) && d > 0);
+    const line = `${num(stroke.w)}px ${dashed ? 'dashed' : 'solid'} ${ink}`;
     if (stroke.align === 'outside') style.outline = line;
     else {
       style.border = line;
@@ -87,11 +194,13 @@ function shape(node: Raw): Style | undefined {
     break;
   }
   if (!fill && !style.border && !style.outline) return;
-  if (num(node.borderRadius) > 0) style.borderRadius = num(node.borderRadius);
+  if (radius !== undefined) style.borderRadius = radius;
+  else if (allowEllipse && isShapeLayer && ELLIPSE_NAME.test(name)) style.borderRadius = '50%';
   const shadows: string[] = [];
   for (const effect of parts(node.effects)) {
+    if (effect.type !== 'shadow' || isLeakedPsInnerShadow(node, effect)) continue;
     const ink = color(effect.color, opacity(effect.opacity));
-    if (effect.type !== 'shadow' || !ink) continue;
+    if (!ink) continue;
     const sizes = [
       num(effect.offsetX),
       num(effect.offsetY),
@@ -109,7 +218,7 @@ function fontStyle(segment: Raw): Style {
   const ink = paint(segment.fills);
   if (ink) style.color = ink;
   const { family, style: face } = record(segment.fontName);
-  if (typeof family === 'string' && /^[\p{L}\p{N} _-]{1,100}$/u.test(family))
+  if (typeof family === 'string' && /^[\p{L}\p{N} ._-]{1,100}$/u.test(family))
     style.fontFamily = family;
   if (face === 'Italic') style.fontStyle = 'italic';
   if (num(segment.fontSize) > 0) style.fontSize = num(segment.fontSize);
@@ -122,18 +231,35 @@ function fontStyle(segment: Raw): Style {
   const decoration = segment.textDecoration;
   if (decoration === 'underline' || decoration === 'line-through')
     style.textDecoration = decoration;
+  if (segment.textCase === 'upper') style.textTransform = 'uppercase';
   return style;
 }
+
+const normalizeBreaks = (value: string) => value.replace(/\r\n?/g, '\n');
 
 function textLayer(box: Raw, text: string, style: Style): string {
   const { align } = box;
   if (align === 'left' || align === 'center' || align === 'right' || align === 'justify')
     style.textAlign = align;
-  style.whiteSpace = box.autoResizeBox === 'all' ? 'pre' : 'pre-wrap';
-  if (box.autoResizeBox === 'all' && !text.includes('\n')) style.lineHeight = `${style.height}px`;
   const segments = parts(box.segments, 64);
+  const primary = segments[0] ?? box;
+  const primarySize = num(primary.fontSize);
+  const multiline = /[\r\n]/.test(text);
+  const singleLine =
+    !multiline &&
+    (box.autoResizeBox === 'all' || (primarySize > 0 && num(style.height) <= primarySize * 1.4));
+  style.whiteSpace = singleLine || box.autoResizeBox === 'all' ? 'pre' : 'pre-wrap';
+  if (singleLine) {
+    // PS 文本框 rect 为字形紧贴外框；用 flex 在框内垂直居中并按对齐方向锚定，避免行高偏移和回退字体右溢。
+    style.display = 'flex';
+    style.alignItems = 'center';
+    style.justifyContent =
+      align === 'center' ? 'center' : align === 'right' ? 'flex-end' : 'flex-start';
+    const h = num(style.height);
+    style.lineHeight = primarySize > 0 && h < primarySize * 0.7 ? 1 : `${h}px`;
+  }
   if (segments.length <= 1) {
-    return `<div style={${json({ ...style, ...fontStyle(segments[0] ?? box) })}}>{${json(text)}}</div>`;
+    return `<div style={${json({ ...style, ...fontStyle(primary) })}}>{${json(normalizeBreaks(text))}}</div>`;
   }
   let cursor = 0;
   let content = '';
@@ -141,12 +267,12 @@ function textLayer(box: Raw, text: string, style: Style): string {
     const start = Math.max(cursor, Math.trunc(num(segment.start)));
     const end = Math.min(text.length, Math.trunc(num(segment.end)));
     if (end <= start) continue;
-    if (cursor < start) content += `{${json(text.slice(cursor, start))}}`;
-    content += `<span style={${json(fontStyle(segment))}}>{${json(text.slice(start, end))}}</span>`;
+    if (cursor < start) content += `{${json(normalizeBreaks(text.slice(cursor, start)))}}`;
+    content += `<span style={${json(fontStyle(segment))}}>{${json(normalizeBreaks(text.slice(start, end)))}}</span>`;
     cursor = end;
   }
-  if (cursor < text.length) content += `{${json(text.slice(cursor))}}`;
-  return `<div style={${json(style)}}>${content}</div>`;
+  if (cursor < text.length) content += `{${json(normalizeBreaks(text.slice(cursor)))}}`;
+  return `<div style={${json(style)}}>${singleLine ? `<span>${content}</span>` : content}</div>`;
 }
 
 function covers(a: Rect, b: Rect): boolean {
@@ -155,6 +281,16 @@ function covers(a: Rect, b: Rect): boolean {
 
 function overlaps(a: Rect, b: Rect): boolean {
   return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+}
+
+function isOpaqueBackground(style: Style | undefined, alpha: number): boolean {
+  if (!style || alpha < 1) return false;
+  return typeof style.background === 'string' && !style.background.includes('rgba(');
+}
+
+function isTranslucentScrim(style: Style | undefined, alpha: number): boolean {
+  if (!style || typeof style.background !== 'string') return false;
+  return alpha < 1 || style.background.includes('rgba(');
 }
 
 export function moonvyFrame(input: {
@@ -173,6 +309,7 @@ export function moonvyFrame(input: {
   const layers: Layer[] = [];
   const textRects: Rect[] = [];
   let remaining = MAX_NODES;
+  let sliceTotal = 0;
 
   // 子层 rect 已经在画板坐标系内，只继承可见性和透明度，不累加父坐标。
   function visit(nodes: unknown, depth: number, parentOpacity: number) {
@@ -201,12 +338,55 @@ export function moonvyFrame(input: {
           typeof id === 'string' && id.length <= 256 ? imageFile(input.slices.get(id)) : undefined;
         const layer: Layer = { node: item, rect, opacity: alpha };
         const childStart = layers.push(layer);
-        // 在同一次限额遍历中判定文字可用性；只有没产生文字的子树才折叠为切图。
+        // 在同一次限额遍历中判定文字可用性；保留含少量图标符号或复杂示意图的显式切图。
         const textStart = textRects.length;
+        const sliceStart = sliceTotal;
         visit(item.children, depth + 1, alpha);
-        if (file && textRects.length === textStart) {
+        const descendants = layers.slice(childStart);
+        const hasDescText = textRects.length > textStart;
+        const hasDescSlice = sliceTotal > sliceStart;
+        const compactGraphic =
+          !covers(rect, canvas) && rect.w < width * 0.75 && rect.h < height * 0.5;
+        let useSlice = Boolean(file && !hasDescText);
+        if (file && hasDescText && !hasDescSlice && compactGraphic) {
+          const textNodes = descendants.filter((d) => d.text !== undefined);
+          const visualNodes = descendants.filter(
+            (d) => d.text === undefined && (d.file !== undefined || d.node.type !== 'group')
+          );
+          const textChars = textNodes.reduce((sum, d) => sum + (d.text?.trim().length ?? 0), 0);
+          const iconSlice =
+            rect.w <= 96 &&
+            rect.h <= 96 &&
+            textChars <= 4 &&
+            textNodes.every((d) => !/[\r\n]/.test(d.text ?? ''));
+          const illustrationSlice = textNodes.length <= 2 && visualNodes.length >= 4;
+          useSlice = iconSlice || illustrationSlice;
+        }
+        if (file && useSlice) {
           layers.length = childStart;
+          textRects.length = textStart;
           layer.file = file;
+          sliceTotal = sliceStart + 1;
+        } else if (
+          !file &&
+          original &&
+          item.type === 'group' &&
+          !hasDescText &&
+          !hasDescSlice &&
+          compactGraphic
+        ) {
+          const visualLeaves = descendants.filter(
+            (d) => d.cropChildren !== undefined || d.node.type !== 'group'
+          );
+          const hasUnrenderable = visualLeaves.some(
+            (d) => d.cropChildren !== undefined || (!d.file && !shape(d.node))
+          );
+          if (
+            hasUnrenderable &&
+            ((rect.w <= 96 && rect.h <= 96 && visualLeaves.length >= 2) || visualLeaves.length >= 6)
+          ) {
+            layer.cropChildren = layers.splice(childStart);
+          }
         }
         continue;
       }
@@ -215,6 +395,69 @@ export function moonvyFrame(input: {
   }
   const pages = list(record(input.genome).pages);
   visit(record(pages[0]).isFrame === true ? [pages[0]] : pages, 0, 1);
+
+  // 展开无字插画组：若整组不与全画板任何文字重叠则合并为单次原图裁剪，否则退回子层绘制。
+  type Resolved = {
+    layer: Layer;
+    box?: Style;
+    cropGroup?: boolean;
+  };
+  const resolved: Resolved[] = [];
+  function flatten(items: Layer[]) {
+    for (const layer of items) {
+      if (layer.cropChildren) {
+        if (!textRects.some((t) => overlaps(layer.rect, t))) {
+          resolved.push({ layer, cropGroup: true });
+        } else {
+          flatten(layer.cropChildren);
+        }
+        continue;
+      }
+      if (layer.text || layer.file) {
+        resolved.push({ layer });
+        continue;
+      }
+      const box = shape(layer.node);
+      if (box) {
+        resolved.push({ layer, box });
+      } else if (!list(layer.node.children).length && layer.node.type !== 'group') {
+        resolved.push({ layer });
+      }
+    }
+  }
+  flatten(layers);
+
+  // 弹窗页常见结构：底层整页未切图智能对象/像素层 + 全屏半透遮罩 + 不透明前景弹窗。
+  // 当所有文字都被遮罩后的不透明前景覆盖时，用原图替代底景+遮罩，避免空白灰底或二次压暗且无文字重影。
+  let useModalBackdrop = false;
+  if (
+    original &&
+    resolved.length >= 2 &&
+    !resolved[0].layer.text &&
+    !resolved[0].layer.file &&
+    !resolved[0].box &&
+    !resolved[0].cropGroup &&
+    covers(resolved[0].layer.rect, canvas) &&
+    !resolved[1].layer.text &&
+    !resolved[1].layer.file &&
+    covers(resolved[1].layer.rect, canvas) &&
+    isTranslucentScrim(resolved[1].box, resolved[1].layer.opacity)
+  ) {
+    const opaqueCovers: Rect[] = [];
+    let allTextsCovered = true;
+    for (let i = 2; i < resolved.length; i++) {
+      const entry = resolved[i];
+      if (entry.layer.text) {
+        if (!opaqueCovers.some((r) => covers(r, entry.layer.rect))) {
+          allTextsCovered = false;
+          break;
+        }
+      } else if (isOpaqueBackground(entry.box, entry.layer.opacity)) {
+        opaqueCovers.push(entry.layer.rect);
+      }
+    }
+    useModalBackdrop = allTextsCovered;
+  }
 
   const title = json(input.title.slice(0, 256));
   const meta = `export const frame = { width: ${width}, height: ${height}, title: ${title}, radius: 0 };\n`;
@@ -249,7 +492,15 @@ export function moonvyFrame(input: {
     return `<img src={${id}} alt="" style={${json({ ...style, maxWidth: 'none' })}} />`;
   }
 
-  for (const { node, rect, opacity, file, text } of layers) {
+  const startIndex = useModalBackdrop ? 2 : 0;
+  if (useModalBackdrop && original) {
+    if (append(image(original, { position: 'absolute', left: 0, top: 0, width, height }), original))
+      layerCount++;
+  }
+
+  for (let i = startIndex; i < resolved.length; i++) {
+    const { layer, box, cropGroup } = resolved[i];
+    const { node, rect, opacity, file, text } = layer;
     const { x, y, w, h } = rect;
     const style: Style = { position: 'absolute', left: x, top: y, width: w, height: h };
     if (opacity < 1) style.opacity = opacity;
@@ -259,25 +510,27 @@ export function moonvyFrame(input: {
     } else if (file) {
       if (!append(image(file, style), file)) break;
       sliceCount++;
+    } else if (box) {
+      if (!append(`<div style={${json({ ...style, ...box })}} />`)) break;
+    } else if (cropGroup && original) {
+      const crop = image(original, { position: 'absolute', left: -x, top: -y, width, height });
+      delete style.opacity;
+      style.overflow = 'hidden';
+      if (!append(`<div style={${json(style)}}>${crop}</div>`, original)) break;
     } else {
-      const box = shape(node);
-      if (box) {
-        if (!append(`<div style={${json({ ...style, ...box })}} />`)) break;
-      } else {
-        // 原图已经合成过文字和透明度。只裁剪叶节点，避免铺整页或让文字背后留下重影。
-        if (
-          !original ||
-          list(node.children).length ||
-          node.type === 'group' ||
-          covers(rect, canvas) ||
-          textRects.some((t) => overlaps(rect, t))
-        )
-          continue;
-        const crop = image(original, { position: 'absolute', left: -x, top: -y, width, height });
-        delete style.opacity;
-        style.overflow = 'hidden';
-        if (!append(`<div style={${json(style)}}>${crop}</div>`, original)) break;
+      // 原图已经合成过文字和透明度。只裁剪叶节点，避免铺整页或让文字背后留下重影。
+      const blockedByText = textRects.some((t) => overlaps(rect, t));
+      if (blockedByText && isEllipseLayer(node)) {
+        const ellipse = shape(node, true);
+        if (ellipse && !append(`<div style={${json({ ...style, ...ellipse })}} />`)) break;
+        if (ellipse) layerCount++;
+        continue;
       }
+      if (!original || covers(rect, canvas) || blockedByText) continue;
+      const crop = image(original, { position: 'absolute', left: -x, top: -y, width, height });
+      delete style.opacity;
+      style.overflow = 'hidden';
+      if (!append(`<div style={${json(style)}}>${crop}</div>`, original)) break;
     }
     layerCount++;
   }

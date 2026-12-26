@@ -22,6 +22,8 @@ interface CanvasCornerActionsProps {
 		disabledReason?: string | null;
 		onImplement(): void;
 	};
+	/** 月维来源设计：重新读取月维画板并对比更新。 */
+	moonvyUpdate?: { onOpen(): void };
 	onToggleHistory(): void;
 	responsiveCheck?: { open: boolean; onOpen(): void };
 	/** 画布变窄时的档位（见 responsive.ts）；缺省 full。 */
@@ -48,6 +50,12 @@ const icons = {
 			<path d="m8 8-4 4 4 4" strokeLinecap="round" strokeLinejoin="round" />
 			<path d="m16 8 4 4-4 4" strokeLinecap="round" strokeLinejoin="round" />
 			<path d="m14 5-4 14" strokeLinecap="round" strokeLinejoin="round" />
+		</svg>
+	),
+	moonvyUpdate: (
+		<svg viewBox="0 0 24 24" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden>
+			<path d="M21 12a9 9 0 0 0-15.5-6.3L3 8m0-5v5h5" strokeLinecap="round" strokeLinejoin="round" />
+			<path d="M3 12a9 9 0 0 0 15.5 6.3L21 16m0 5v-5h-5" strokeLinecap="round" strokeLinejoin="round" />
 		</svg>
 	),
 };
@@ -107,6 +115,7 @@ export function CanvasCornerActions({
 	onExport,
 	materials,
 	implement,
+	moonvyUpdate,
 	onToggleHistory,
 	responsiveCheck,
 	density = "full",
@@ -144,6 +153,16 @@ export function CanvasCornerActions({
 					onClick={implement.onImplement}
 				>
 					{icons.code}
+				</Action>
+			) : null}
+			{moonvyUpdate ? (
+				<Action
+					label={t("canvas.moonvy.update")}
+					showLabel={density === "full"}
+					active={false}
+					onClick={moonvyUpdate.onOpen}
+				>
+					{icons.moonvyUpdate}
 				</Action>
 			) : null}
 			<Action label={t("controlbar.history")} showLabel={density === "full"} active={historyOpen} onClick={onToggleHistory}>

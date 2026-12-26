@@ -94,8 +94,12 @@ Open Vetta 的业务代码保留在 `src/renderer/features/design/vetta/`，宿�
   完整画板集合。`moonvy.ts` 适配的是网页数据而非公开 API，页面更新时检查 `loveStage`、`fetchFull`
   和 `files.genome`。只读选中的详情；原图、标注与切图限定月维文件域，拒绝重定向，不向素材请求转发登录凭据。
   缺标注可保留原图，权限拒绝则中止。`moonvyLayers.ts` 将标注转为静态 JSX 和本地图片引用，不执行外来源码；
-  使用新建项目 ID 和独占写入，不向旧稿同步。回归：`moonvy.test.ts`、`moonvyLayers.test.ts`、
-  `moonvy-import.test.ts`、`MoonvyImportDialog.test.tsx`。
+  新建导入使用新建项目 ID 和独占写入，并在 `.vetd/.moonvy.json` 记录来源链接、转换器版本与画板指纹映射
+  （该文件不随 `.vetdz` 分享包导出）。已有月维设计可在画廊右键或主窗口画布右上角显式发起「从月维更新」：
+  Main 仅回传不含素材 URL 的画板指纹，Renderer 对比远端变更、转换器升级与本地源码哈希，默认仅勾选新增与
+  可更新画板（绝不默认覆盖本地已改画框或自动删除远端已移除画框），更新素材按内容哈希 `moonvy-<sha256-16>`
+  去重落盘，避免覆盖旧画板引用的 `moonvy-N.png`。回归：`moonvy.test.ts`、`moonvyReader.test.ts`、
+  `moonvyLayers.test.ts`、`moonvySync.test.ts`、`moonvy-import.test.ts`、`MoonvyImportDialog.test.tsx`。
 - 画廊「从 PS 导入」支持 Photoshop 2022+ UXP 插件（`packages/ps-uxp-plugin/`）推送或本地拖入 `.psvet`
   移交包。`src/shared/design/psHandoff.ts` 复用 `decodeDesignArchive` 与魔数校验，仅放行 `manifest.json`、
   `boards/*/spec.json` 与 PNG/JPEG/WebP 位图，拒绝可执行源码与 SVG。`psReceiver.ts` 按需启动本地受控接收服务

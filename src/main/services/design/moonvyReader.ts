@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { moonvyFrame } from '@shared/design/moonvyLayers';
 import type { DesignMoonvyRequest, DesignMoonvyResponse, MoonvyBoard } from '@shared/types/design';
@@ -55,6 +56,21 @@ async function readFolder(request: ReadRequest, signal: AbortSignal) {
   }
 }
 
+function boardFingerprint(board: {
+  image: string;
+  width: number;
+  height: number;
+  title: string;
+  updatedAt?: string;
+}): string {
+  return createHash('sha256')
+    .update(
+      `${board.image}\0${board.width}x${board.height}\0${board.title}\0${board.updatedAt ?? ''}`
+    )
+    .digest('hex')
+    .slice(0, 16);
+}
+
 export async function requestMoonvy(
   request: ReadRequest,
   owner: AbortSignal
@@ -65,12 +81,21 @@ export async function requestMoonvy(
   ]);
   try {
     const { name, boards } = await readFolder(request, signal);
+    const fingerprints = new Map(boards.map((board) => [board.id, boardFingerprint(board)]));
     if (request.op === 'scan') {
       return {
         ok: true,
         name,
         boards: boards.map(
-          ({ id, title, width, height, x, y }): MoonvyBoard => ({ id, title, width, height, x, y })
+          ({ id, title, width, height, x, y }): MoonvyBoard => ({
+            id,
+            title,
+            width,
+            height,
+            x,
+            y,
+            fingerprint: fingerprints.get(id),
+          })
         ),
       };
     }
@@ -90,7 +115,17 @@ export async function requestMoonvy(
       const converted = moonvyFrame({ title, width, height, ...input });
       bytes += Buffer.byteLength(converted.source);
       if (bytes > 12 * 1024 * 1024) tooLarge();
-      return { id, title, width, height, x, y, ...converted };
+      const fingerprint = fingerprints.get(id);
+      return {
+        id,
+        title,
+        width,
+        height,
+        x,
+        y,
+        ...(fingerprint ? { fingerprint } : {}),
+        ...converted,
+      };
     });
     return { ok: true, name, frames, assets: local.assets };
   } catch (error) {

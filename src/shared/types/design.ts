@@ -112,6 +112,8 @@ export interface MoonvyBoard {
   height: number;
   x: number;
   y: number;
+  /** Opaque content hash computed in Main from preview asset & upload metadata; never a URL. */
+  fingerprint?: string;
 }
 export interface MoonvyConversion {
   name: string;

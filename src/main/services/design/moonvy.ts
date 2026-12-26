@@ -40,7 +40,8 @@ export function moonvyPageScript(url: string, ids: string[]): string {
       if (!matches() || d.parentId !== folder || d.projectId !== project) return null;
       const size = d.meta?.designInfo ?? d.preview;
       boards.push({id:d.id, title:d.name, width:size?.w, height:size?.h, x:d.x, y:d.y,
-        image:d.preview?.large, genome:d.files?.genome?.url ?? null});
+        image:d.preview?.large, genome:d.files?.genome?.url ?? null,
+        updatedAt:d.meta?.uploadDate ?? null});
     }
     return {name: dir?.id === folder ? dir.name : document.title.split(' - ')[0].split(' | ')[0], boards};
   })()`;
@@ -49,6 +50,7 @@ export function moonvyPageScript(url: string, ids: string[]): string {
 interface RemoteBoard extends MoonvyBoard {
   image: string;
   genome: string | null;
+  updatedAt?: string;
 }
 
 function resource(value: unknown, kind: 'image' | 'json'): value is string {
@@ -68,6 +70,13 @@ const label = (value: unknown) =>
         .slice(0, 60)
     : '';
 
+const stamp = (v: unknown): string | null =>
+  typeof v === 'string'
+    ? v.trim().slice(0, 64) || null
+    : typeof v === 'number' && Number.isFinite(v)
+      ? String(v)
+      : null;
+
 export function readMoonvyProject(raw: unknown, ids: string[]) {
   if (!record(raw) || !Array.isArray(raw.boards) || raw.boards.length > 500)
     throw new DesignServiceError('FAILED', 'Invalid Moonvy folder');
@@ -83,6 +92,7 @@ export function readMoonvyProject(raw: unknown, ids: string[]) {
       (ids.length && !ids.includes(b.id))
     )
       continue;
+    const updatedAt = stamp(b.updatedAt);
     boards.set(b.id, {
       id: b.id,
       title: label(b.title) || 'Moonvy',
@@ -92,6 +102,7 @@ export function readMoonvyProject(raw: unknown, ids: string[]) {
       y: position(b.y),
       image: b.image,
       genome: resource(b.genome, 'json') ? b.genome : null,
+      ...(updatedAt ? { updatedAt } : {}),
     });
   }
   if (!boards.size || (ids.length && boards.size !== ids.length))
@@ -280,7 +291,7 @@ async function downloadBatch(boards: RemoteBoard[], signal: AbortSignal, fetcher
     await required(b.id, image(b.image));
   });
   const local: LocalBoard[] = await Promise.all(
-    boards.map(async ({ image: src, genome: url, ...board }) => ({
+    boards.map(async ({ image: src, genome: url, updatedAt: _updatedAt, ...board }) => ({
       ...board,
       original: await image(src),
       genome: url ? await genomes.get(url) : null,

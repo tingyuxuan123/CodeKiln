@@ -303,4 +303,458 @@ describe('Moonvy 标注转画框', () => {
     expect((await render(result.source)).textContent).toContain('货源大厅');
     expect(convert(...Array(10_000).fill(text)).textCount).toBeLessThan(10_000);
   });
+
+  it('渐变直接使用月维 CSS 角度并支持径向渐变、多填充叠色、四角圆角数组与虚线描边', async () => {
+    const stops = [
+      { color: { r: 254, g: 157, b: 1 }, position: 0 },
+      { color: { r: 255, g: 87, b: 51 }, position: 1 },
+    ];
+    const overlay = { type: 'color', color: { r: 0, g: 123, b: 255 }, opacity: 1, visible: true };
+    const result = convert(
+      {
+        type: 'layer',
+        rect: { x: 0, y: 0, w: 750, h: 200 },
+        borderRadius: [24, 24, 0, 0],
+        fills: [
+          { type: 'gradient', gradient: { type: 'linear', angle: 180, onlyAngle: true, stops } },
+        ],
+      },
+      {
+        type: 'layer',
+        rect: { x: 24, y: 220, w: 300, h: 60 },
+        borderRadius: [16, 16, 16, 16],
+        fills: [
+          {
+            type: 'gradient',
+            gradient: {
+              type: 'linear',
+              angle: 0,
+              onlyAngle: false,
+              from: { x: 0, y: 0 },
+              to: { x: 1, y: 0 },
+              stops,
+            },
+          },
+        ],
+        strokes: [{ w: 2, align: 'inside', dash: [4, 4], fills: [fill] }],
+      },
+      {
+        type: 'layer',
+        rect: { x: 24, y: 300, w: 120, h: 120 },
+        borderRadius: [-1, 0, 0, 0],
+        fills: [{ type: 'gradient', gradient: { type: 'radial', stops } }],
+      },
+      {
+        type: 'layer',
+        rect: { x: 200, y: 300, w: 100, h: 40 },
+        fills: [fill, overlay],
+      }
+    );
+    const root = await render(result.source);
+    const s0 = root.children[0].getAttribute('style')!;
+    const s1 = root.children[1].getAttribute('style')!;
+    const s2 = root.children[2].getAttribute('style')!;
+    const s3 = root.children[3].getAttribute('style')!;
+    expect(s0).toContain('linear-gradient(180deg');
+    expect(s0).toContain('border-radius:24px 24px 0px 0px');
+    expect(s1).toContain('linear-gradient(90deg');
+    expect(s1).toContain('border-radius:16px');
+    expect(s1).toContain('2px dashed');
+    expect(s2).toContain('radial-gradient(');
+    expect(s2).not.toContain('border-radius');
+    expect(s3.replaceAll(', ', ',')).toContain('rgb(0,123,255)');
+  });
+
+  it('过滤 PS 插件泄漏的默认未启用黑色内阴影，保留真实内发光与非 PS 内阴影', async () => {
+    const leaked = {
+      type: 'shadow',
+      inset: true,
+      offsetX: 0,
+      offsetY: 4,
+      blur: 8,
+      spread: 0,
+      color: { r: 0, g: 0, b: 0, alpha: 35 },
+      visible: true,
+    };
+    const drop = {
+      type: 'shadow',
+      offsetX: 0,
+      offsetY: -4,
+      blur: 6,
+      spread: 0,
+      color: { r: 229, g: 229, b: 229, alpha: 75 },
+      visible: true,
+    };
+    const glow = {
+      type: 'shadow',
+      inset: true,
+      offsetX: 0,
+      offsetY: 0,
+      blur: 20,
+      spread: 0,
+      color: { r: 255, g: 255, b: 255, alpha: 100 },
+      visible: true,
+    };
+    const result = convert(
+      {
+        type: 'layer',
+        _psKind: 'solidColor',
+        rect: { x: 0, y: 1400, w: 750, h: 126 },
+        fills: [fill],
+        effects: [drop, leaked],
+      },
+      {
+        type: 'layer',
+        _psKind: 'solidColor',
+        rect: { x: 48, y: 382, w: 290, h: 192 },
+        fills: [fill],
+        effects: [glow],
+      },
+      { type: 'layer', rect: { x: 48, y: 600, w: 200, h: 60 }, fills: [fill], effects: [leaked] }
+    );
+    const root = await render(result.source);
+    expect(root.children[0].getAttribute('style')).toContain('0px -4px 6px 0px');
+    expect(root.children[0].getAttribute('style')).not.toContain('inset');
+    expect(root.children[1].getAttribute('style')).toContain('inset 0px 0px 20px 0px');
+    expect(root.children[2].getAttribute('style')).toContain('inset 0px 4px 8px 0px');
+  });
+
+  it('保留含图标符号或示意图装饰字的显式切图，但普通按钮切图仍拆成可编辑文字', async () => {
+    const iconSlice = {
+      type: 'group',
+      name: 'icon_bond',
+      rect: { x: 48, y: 983, w: 40, h: 41 },
+      slices: { base: { id: 'bond' } },
+      children: [
+        {
+          type: 'layer',
+          _psKind: 'solidColor',
+          name: '矩形 565',
+          rect: { x: 48, y: 983, w: 40, h: 41 },
+          strokes: [{ w: 3, fills: [fill] }],
+        },
+        { type: 'text', rect: { x: 60, y: 992, w: 16, h: 22 }, textbox: { text: '￥' } },
+      ],
+    };
+    const cardSlice = {
+      type: 'group',
+      name: '行驶证',
+      rect: { x: 49, y: 787, w: 290, h: 192 },
+      slices: { base: { id: 'license' } },
+      children: [
+        {
+          type: 'layer',
+          _psKind: 'solidColor',
+          rect: { x: 49, y: 787, w: 290, h: 192 },
+          fills: [fill],
+        },
+        {
+          type: 'layer',
+          _psKind: 'solidColor',
+          rect: { x: 49, y: 787, w: 24, h: 24 },
+          strokes: [{ w: 4, fills: [fill] }],
+        },
+        {
+          type: 'layer',
+          _psKind: 'solidColor',
+          rect: { x: 315, y: 787, w: 24, h: 24 },
+          strokes: [{ w: 4, fills: [fill] }],
+        },
+        {
+          type: 'layer',
+          _psKind: 'solidColor',
+          rect: { x: 49, y: 955, w: 24, h: 24 },
+          strokes: [{ w: 4, fills: [fill] }],
+        },
+        {
+          type: 'text',
+          rect: { x: 93, y: 835, w: 203, h: 16 },
+          textbox: { text: '中华人民共和国机动车行驶证' },
+        },
+      ],
+    };
+    const buttonSlice = {
+      type: 'group',
+      name: '提交按钮',
+      rect: { x: 24, y: 1200, w: 220, h: 64 },
+      slices: { base: { id: 'btn' } },
+      children: [
+        {
+          type: 'layer',
+          _psKind: 'solidColor',
+          borderRadius: 32,
+          rect: { x: 24, y: 1200, w: 220, h: 64 },
+          fills: [fill],
+        },
+        { type: 'text', rect: { x: 90, y: 1218, w: 80, h: 28 }, textbox: { text: '立即提交' } },
+      ],
+    };
+    const result = moonvyFrame({
+      ...frame,
+      slices: new Map([
+        ['bond', 'bond.png'],
+        ['license', 'license.png'],
+        ['btn', 'btn.png'],
+      ]),
+      genome: { pages: [{ ...page, children: [iconSlice, cardSlice, buttonSlice] }] },
+    });
+    expect(result).toMatchObject({ sliceCount: 2, textCount: 1 });
+    expect(result.source).toContain('bond.png');
+    expect(result.source).toContain('license.png');
+    expect(result.source).not.toContain('btn.png');
+    const root = await render(result.source);
+    expect(root.textContent).toBe('立即提交');
+  });
+
+  it('叠字圆底退回圆形样式不消失，带叠色像素层与形状路径及无字插画组裁剪原图', async () => {
+    const step = {
+      type: 'group',
+      rect: { x: 273, y: 185, w: 32, h: 32 },
+      children: [
+        {
+          type: 'layer',
+          _psKind: 'solidColor',
+          name: '椭圆 3',
+          rect: { x: 273, y: 185, w: 32, h: 32 },
+          fills: [fill],
+        },
+        { type: 'text', rect: { x: 283, y: 192, w: 12, h: 18 }, textbox: { text: '2' } },
+      ],
+    };
+    const pixelOverlay = {
+      type: 'layer',
+      _psKind: 'pixel',
+      name: '我的',
+      rect: { x: 587, y: 1441, w: 44, h: 46 },
+      fills: [
+        {
+          type: 'gradient',
+          gradient: {
+            type: 'linear',
+            angle: 180,
+            stops: [
+              { color: fill.color, position: 0 },
+              { color: { r: 0, g: 0, b: 0 }, position: 1 },
+            ],
+          },
+        },
+      ],
+    };
+    const customShape = {
+      type: 'layer',
+      _psKind: 'solidColor',
+      name: '形状 3',
+      rect: { x: 234, y: 449, w: 41, h: 36 },
+      fills: [fill],
+    };
+    const roundedShape = {
+      type: 'layer',
+      _psKind: 'solidColor',
+      name: '形状 1',
+      rect: { x: 320, y: 449, w: 80, h: 36 },
+      borderRadius: 12,
+      fills: [fill],
+    };
+    const idCardGroup = {
+      type: 'group',
+      name: '身份证1',
+      rect: { x: 48, y: 382, w: 160, h: 120 },
+      children: [
+        {
+          type: 'layer',
+          _psKind: 'solidColor',
+          name: '矩形 13',
+          rect: { x: 48, y: 382, w: 160, h: 120 },
+          fills: [fill],
+        },
+        {
+          type: 'layer',
+          _psKind: 'solidColor',
+          name: '矩形 14',
+          rect: { x: 48, y: 382, w: 20, h: 20 },
+          strokes: [{ w: 4, fills: [fill] }],
+        },
+        {
+          type: 'layer',
+          _psKind: 'solidColor',
+          name: '矩形 14 拷贝',
+          rect: { x: 188, y: 382, w: 20, h: 20 },
+          strokes: [{ w: 4, fills: [fill] }],
+        },
+        {
+          type: 'layer',
+          _psKind: 'solidColor',
+          name: '矩形 15',
+          rect: { x: 64, y: 400, w: 128, h: 84 },
+          fills: [fill],
+        },
+        {
+          type: 'layer',
+          _psKind: 'solidColor',
+          name: '矩形 16',
+          rect: { x: 74, y: 440, w: 50, h: 8 },
+          fills: [fill],
+        },
+        {
+          type: 'layer',
+          _psKind: 'solidColor',
+          name: '形状 2',
+          rect: { x: 140, y: 420, w: 30, h: 30 },
+          fills: [fill],
+        },
+      ],
+    };
+    const badgeIconGroup = {
+      type: 'group',
+      name: '始发地',
+      rect: { x: 48, y: 307, w: 40, h: 40 },
+      children: [
+        {
+          type: 'layer',
+          _psKind: 'solidColor',
+          name: 'bg',
+          rect: { x: 48, y: 307, w: 40, h: 40 },
+          fills: [fill],
+        },
+        {
+          type: 'layer',
+          _psKind: 'solidColor',
+          name: 'icon_send',
+          rect: { x: 56, y: 317, w: 24, h: 21 },
+          fills: [fill],
+        },
+      ],
+    };
+    const result = convert(
+      step,
+      pixelOverlay,
+      customShape,
+      roundedShape,
+      idCardGroup,
+      badgeIconGroup
+    );
+    const root = await render(result.source);
+    // 椭圆 3 在文字 "2" 背后保留圆形底色
+    expect(root.children[0].getAttribute('style')).toContain('border-radius:50%');
+    expect(root.children[1].textContent).toBe('2');
+    // pixel 叠色、形状 3、身份证1整组、始发地40x40图标组各裁剪 1 次原图，不画成方块
+    const crops = root.querySelectorAll('img[src="../assets/original-1.png"]');
+    expect(crops).toHaveLength(4);
+    // 带 borderRadius 的形状仍按 CSS 圆角矩形渲染
+    expect(root.children[4].getAttribute('style')).toContain('border-radius:12px');
+  });
+
+  it('弹窗页底层整页智能对象与半透遮罩合并为原图底景，不丢失背景且不二次压暗', async () => {
+    const modal = convert(
+      { type: 'component', _psKind: 'smartObject', name: 'bg', rect: page.rect },
+      {
+        type: 'layer',
+        _psKind: 'solidColor',
+        name: 'mask',
+        rect: page.rect,
+        blend: { opacity: 0.5 },
+        fills: [fill],
+      },
+      {
+        type: 'group',
+        rect: { x: 24, y: 981, w: 702, h: 368 },
+        children: [
+          {
+            type: 'layer',
+            _psKind: 'solidColor',
+            borderRadius: 24,
+            rect: { x: 24, y: 981, w: 702, h: 368 },
+            fills: [{ type: 'color', color: { r: 255, g: 255, b: 255 }, opacity: 1 }],
+          },
+          { type: 'text', rect: { x: 82, y: 1038, w: 125, h: 30 }, textbox: { text: '输入报价' } },
+        ],
+      }
+    );
+    const root = await render(modal.source);
+    expect(root.firstElementChild?.tagName).toBe('IMG');
+    expect(root.firstElementChild?.getAttribute('src')).toBe('../assets/original-1.png');
+    expect(root.innerHTML).not.toContain('opacity:0.5');
+    expect(root.textContent).toBe('输入报价');
+
+    // 若文字裸露在半透遮罩上（无不透明前景遮挡），绝不铺原图避免重影
+    const floating = convert(
+      { type: 'component', _psKind: 'smartObject', name: 'bg', rect: page.rect },
+      {
+        type: 'layer',
+        _psKind: 'solidColor',
+        name: 'mask',
+        rect: page.rect,
+        blend: { opacity: 0.5 },
+        fills: [fill],
+      },
+      { type: 'text', rect: { x: 82, y: 200, w: 125, h: 30 }, textbox: { text: '裸露文字' } }
+    );
+    expect(floating.source).not.toContain(frame.original);
+  });
+
+  it('文本归一化 \\r 换行、支持带点字体名、单行垂直居中且右对齐不向右溢出', async () => {
+    const crText = {
+      type: 'text',
+      rect: { x: 55, y: 904, w: 575, h: 152 },
+      textbox: {
+        text: '第一行\r第二行',
+        align: 'left',
+        autoResizeBox: 'all',
+        segments: [{ start: 0, end: 7, fontSize: 28, lineHeight: 'auto', fills: [fill] }],
+      },
+    };
+    const dashText = {
+      type: 'text',
+      rect: { x: 59, y: 361, w: 35, h: 6 },
+      textbox: {
+        text: '--',
+        align: 'left',
+        autoResizeBox: 'all',
+        segments: [{ start: 0, end: 2, fontSize: 46, lineHeight: 'auto', fills: [fill] }],
+      },
+    };
+    const rightText = {
+      type: 'text',
+      rect: { x: 571, y: 590, w: 93, h: 22 },
+      textbox: {
+        text: '支付记录',
+        align: 'right',
+        autoResizeBox: 'all',
+        segments: [
+          {
+            start: 0,
+            end: 4,
+            fontSize: 24,
+            fontName: { family: 'Alibaba Health Font 2.0 CN' },
+            lineHeight: { unit: 'px', value: 39 },
+            fills: [fill],
+          },
+        ],
+      },
+    };
+    const singleParagraph = {
+      type: 'text',
+      rect: { x: 302, y: 1458, w: 175, h: 23 },
+      textbox: {
+        text: '请填写车主报价。',
+        align: 'justify',
+        segments: [{ start: 0, end: 8, fontSize: 24, fills: [fill] }],
+      },
+    };
+    const root = await render(convert(crText, dashText, rightText, singleParagraph).source);
+    const sCr = root.children[0].getAttribute('style')!;
+    const sDash = root.children[1].getAttribute('style')!;
+    const sRight = root.children[2].getAttribute('style')!;
+    const sPara = root.children[3].getAttribute('style')!;
+    expect(root.children[0].textContent).toBe('第一行\n第二行');
+    expect(sCr).not.toContain('line-height:152px');
+    expect(sDash).toContain('display:flex');
+    expect(sDash).toContain('align-items:center');
+    expect(sDash).not.toContain('line-height:6px');
+    expect(sRight).toContain('display:flex');
+    expect(sRight).toContain('justify-content:flex-end');
+    expect(sRight).toContain('Alibaba Health Font 2.0 CN');
+    expect(sPara).toContain('white-space:pre');
+    expect(sPara).not.toContain('white-space:pre-wrap');
+  });
 });

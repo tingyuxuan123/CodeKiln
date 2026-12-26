@@ -57,6 +57,8 @@ export function GalleryView() {
 	const [menu, setMenu] = useState<CardMenuAnchor | null>(null);
 	const [creating, setCreating] = useState(false);
 	const [moonvy, setMoonvy] = useState(false);
+	const [moonvyUpdate, setMoonvyUpdate] = useState<{ cwd: string; design: GalleryDesign } | null>(null);
+	const [menuMoonvyDesigns, setMenuMoonvyDesigns] = useState<GalleryDesign[]>([]);
 	const [psTarget, setPsTarget] = useState<{ projectId: string; cwd: string } | null>(null);
 	const [psImport, setPsImport] = useState<{ open: boolean; pkg: PsHandoffPackageSummary | null }>({
 		open: false,
@@ -64,6 +66,7 @@ export function GalleryView() {
 	});
 	const showMoonvy = () => { setBusy(true); setMoonvy(true); };
 	const closeMoonvy = () => { setMoonvy(false); setBusy(false); };
+	const closeMoonvyUpdate = () => { setMoonvyUpdate(null); setBusy(false); };
 	const showPsImport = (pkg: PsHandoffPackageSummary | null = null) => {
 		setBusy(true);
 		setPsImport({ open: true, pkg });
@@ -333,6 +336,32 @@ export function GalleryView() {
 		void openProjectFromGallery({ cwd: card.cwd, vetdPath: card.cover.vetdPath });
 	}, []);
 
+	useEffect(() => {
+		if (!menu || menu.card.designs.length === 0 || !window.electronAPI?.design?.moonvy) {
+			setMenuMoonvyDesigns([]);
+			return;
+		}
+		let cancelled = false;
+		setMenuMoonvyDesigns([]);
+		void import("../../../host/moonvy-import")
+			.then(async ({ isMoonvyDesignBundle }) => {
+				const checks = await Promise.all(
+					menu.card.designs.map(async (design) =>
+						(await isMoonvyDesignBundle(design.vetdPath)) ? design : null
+					),
+				);
+				if (!cancelled) {
+					setMenuMoonvyDesigns(checks.filter((design): design is GalleryDesign => design !== null));
+				}
+			})
+			.catch(() => {
+				if (!cancelled) setMenuMoonvyDesigns([]);
+			});
+		return () => {
+			cancelled = true;
+		};
+	}, [menu]);
+
 	const openCardMenu = useCallback((event: React.MouseEvent, card: GalleryCardData) => {
 		event.preventDefault();
 		const box = rootRef.current?.getBoundingClientRect();
@@ -513,6 +542,13 @@ export function GalleryView() {
 			{menu ? (
 				<CardContextMenu
 					anchor={menu}
+					moonvyDesigns={menuMoonvyDesigns}
+					onMoonvyUpdate={(design) => {
+						const cwd = menu.card.cwd;
+						setMenu(null);
+						setBusy(true);
+						setMoonvyUpdate({ cwd, design });
+					}}
 					onExport={(design) => void onExport(design)}
 					onReveal={() => {
 						const target = menu.card.cwd;
@@ -579,6 +615,29 @@ export function GalleryView() {
 					try { await enterCreated(created); }
 					catch (error) { notify({ message: t("gallery.moonvy.openFailed"), error }); }
 				}} />
+			) : null}
+
+			{moonvyUpdate ? (
+				<MoonvyImportDialog
+					updateTarget={{
+						cwd: moonvyUpdate.cwd,
+						vetdPath: moonvyUpdate.design.vetdPath,
+						name: moonvyUpdate.design.name,
+					}}
+					onClose={closeMoonvyUpdate}
+					onUpdated={async () => {
+						const target = moonvyUpdate;
+						closeMoonvyUpdate();
+						try {
+							await refresh();
+							if (mountedRef.current) {
+								await openProjectFromGallery({ cwd: target.cwd, vetdPath: target.design.vetdPath });
+							}
+						} catch (error) {
+							notify({ message: t("gallery.moonvy.openFailed"), error });
+						}
+					}}
+				/>
 			) : null}
 
 			{psImport.open ? (

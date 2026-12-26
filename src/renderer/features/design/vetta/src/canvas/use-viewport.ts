@@ -97,6 +97,79 @@ export function fitViewport(
 	};
 }
 
+export interface ViewportFrameBounds {
+	id?: string;
+	x: number;
+	y: number;
+	width: number;
+	height: number;
+}
+
+const MIN_LEGIBLE_FIT_ZOOM = 0.2;
+
+/** 当前可见视口里是否至少露出一个画框。 */
+export function viewportShowsAnyFrame(
+	viewport: Viewport,
+	size: { width: number; height: number },
+	frames: readonly ViewportFrameBounds[],
+): boolean {
+	if (frames.length === 0 || size.width <= 0 || size.height <= 0 || viewport.zoom <= 0) return false;
+	const left = -viewport.x / viewport.zoom;
+	const top = -viewport.y / viewport.zoom;
+	const right = left + size.width / viewport.zoom;
+	const bottom = top + size.height / viewport.zoom;
+	return frames.some(
+		(frame) => frame.x < right && frame.x + frame.width > left && frame.y < bottom && frame.y + frame.height > top,
+	);
+}
+
+/**
+ * 视口掉出画布外（一帧都看不见）时的恢复落点：整份设计放得下且清晰（≥ 20%）就看全景，
+ * 超大多画板项目（如几十张月维画板横向铺开）则定位到首选画板或最左上画板，避免缩成看不清的 5%。
+ */
+export function recoverViewportForFrames(
+	frames: readonly ViewportFrameBounds[],
+	size: { width: number; height: number },
+	preferredIds?: readonly string[],
+	padding = 80,
+): Viewport | null {
+	if (frames.length === 0 || size.width <= 0 || size.height <= 0) return null;
+	const minX = Math.min(...frames.map((frame) => frame.x));
+	const minY = Math.min(...frames.map((frame) => frame.y));
+	const maxX = Math.max(...frames.map((frame) => frame.x + frame.width));
+	const maxY = Math.max(...frames.map((frame) => frame.y + frame.height));
+	const allFit = fitViewport({ x: minX, y: minY, width: maxX - minX, height: maxY - minY }, size, padding);
+	if (allFit && allFit.zoom >= MIN_LEGIBLE_FIT_ZOOM) return allFit;
+	const preferred = preferredIds?.length
+		? preferredIds
+				.map((id) => frames.find((frame) => frame.id === id))
+				.find((frame): frame is ViewportFrameBounds => frame !== undefined)
+		: undefined;
+	const target =
+		preferred ??
+		[...frames].sort((a, b) => (a.x === b.x ? a.y - b.y : a.x - b.x))[0];
+	return fitViewport(target, size, padding);
+}
+
+/**
+ * 点击底部百分比「重置缩放」：当前看得见画框就绕视口中心回到 100%（不把画框甩出屏外）；
+ * 已经漂到空白处时则直接把画框拉回视野。
+ */
+export function resetZoomViewport(
+	current: Viewport,
+	size: { width: number; height: number },
+	frames: readonly ViewportFrameBounds[],
+	padding = 80,
+): Viewport {
+	if (frames.length === 0 || size.width <= 0 || size.height <= 0) return { ...current, zoom: 1 };
+	if (!viewportShowsAnyFrame(current, size, frames)) {
+		return recoverViewportForFrames(frames, size, undefined, padding) ?? { ...current, zoom: 1 };
+	}
+	const centered = zoomAround(current, 1, size.width / 2, size.height / 2);
+	if (viewportShowsAnyFrame(centered, size, frames)) return centered;
+	return recoverViewportForFrames(frames, size, undefined, padding) ?? centered;
+}
+
 interface UseViewportOptions {
 	/** 初始视口（编辑态从 manifest.canvas 读回，只读画布进来时 fit 一次）。 */
 	initial: Viewport;

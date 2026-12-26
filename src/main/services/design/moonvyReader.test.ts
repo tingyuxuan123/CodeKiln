@@ -70,3 +70,36 @@ it('失败只回传选中画板的 ID 供定位，不返回素材地址', async 
   expect(JSON.stringify(result)).not.toContain('moonvy.com');
   expect(guest.fetch).toHaveBeenCalledOnce();
 });
+
+it('扫描和转换返回不透出素材地址的画板指纹，原图或上传时间变化时指纹随之变化', async () => {
+  const scan = () => requestMoonvy({ op: 'scan', url }, new AbortController().signal);
+  page.executeJavaScript.mockResolvedValueOnce({
+    name: 'Demo',
+    boards: [
+      { id, image, width: 750, height: 1547, title: 'Page One', updatedAt: '2026-12-22T08:00:00Z' },
+    ],
+  });
+  const first = await scan();
+  expect(first).toMatchObject({ ok: true });
+  expect(JSON.stringify(first)).not.toContain('fs.moonvy.com');
+  const fp1 = first.ok && 'boards' in first ? first.boards[0].fingerprint : undefined;
+  expect(fp1).toMatch(/^[a-f0-9]{16}$/);
+
+  page.executeJavaScript.mockResolvedValueOnce({
+    name: 'Demo',
+    boards: [
+      {
+        id,
+        image: 'https://fs.moonvy.com/board-v2.png',
+        width: 750,
+        height: 1547,
+        title: 'Page One',
+        updatedAt: '2026-12-26T09:00:00Z',
+      },
+    ],
+  });
+  const second = await scan();
+  const fp2 = second.ok && 'boards' in second ? second.boards[0].fingerprint : undefined;
+  expect(fp2).toMatch(/^[a-f0-9]{16}$/);
+  expect(fp2).not.toBe(fp1);
+});

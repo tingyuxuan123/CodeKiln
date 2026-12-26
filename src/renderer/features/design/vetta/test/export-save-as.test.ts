@@ -116,3 +116,27 @@ it("never saves a share whose source entry count is rejected by the importer", a
 	await expect(exportDesign(ctx, fakeSession())).rejects.toThrow();
 	expect(calls).toEqual([]);
 });
+
+it("excludes .moonvy.json sync metadata from share archives so private links never leak", async () => {
+	const { ctx, calls } = fakeCtx(() => "/Users/me/Desktop/checkout-share.vetdz");
+	ctx.fs.listFilesRecursive = async () => [
+		{ name: "app.tsx", path: "/proj/checkout.vetd/app.tsx", relPath: "app.tsx" },
+		{ name: ".moonvy.json", path: "/proj/checkout.vetd/.moonvy.json", relPath: ".moonvy.json" },
+	];
+	ctx.fs.readFile = async (path: string) => {
+		if (path.endsWith("/index.html")) return { content: "<html></html>", encoding: "utf8" };
+		if (path.endsWith("/.moonvy.json")) {
+			return {
+				content: JSON.stringify({ url: "https://moonvy.com/project/secret/folder" }),
+				encoding: "utf8",
+			};
+		}
+		return { content: "x", encoding: "utf8" };
+	};
+	await exportDesign(ctx, fakeSession());
+	expect(calls).toHaveLength(1);
+	const { parsePackagedVetd } = await import("../src/export/import-design");
+	const bytes = Uint8Array.from(atob(calls[0].content), (c) => c.charCodeAt(0));
+	const parsed = parsePackagedVetd(bytes);
+	expect([...parsed.designFiles.keys()]).toEqual(["app.tsx"]);
+});

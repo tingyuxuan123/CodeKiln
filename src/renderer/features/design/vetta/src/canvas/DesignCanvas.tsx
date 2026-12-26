@@ -46,6 +46,7 @@ import {
 	type FrameWheel,
 	type SelectedElementPayload,
 } from "./bridge-client";
+import { MoonvyImportDialog } from "../../../mounts/MoonvyImportDialog";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { CanvasDotGlow } from "./CanvasDotGlow";
 import { ControlBar, type CanvasTool } from "./ControlBar";
@@ -99,7 +100,14 @@ import {
 	type SnapSolution,
 	solveSnap,
 } from "./snap";
-import { inverseScale, useViewport, type Viewport } from "./use-viewport";
+import {
+	inverseScale,
+	recoverViewportForFrames,
+	resetZoomViewport,
+	useViewport,
+	type Viewport,
+	viewportShowsAnyFrame,
+} from "./use-viewport";
 import { SelectionAskBadge } from "./SelectionAskBadge";
 import { SnapGuides } from "./SnapGuides";
 import { useFrameAssets } from "./use-frame-assets";
@@ -367,6 +375,31 @@ export function DesignCanvas({
 	/** 正在查看的旧版本。非 null 时画布上装的是那一版的内容，不是最新的。 */
 	const [peek, setPeek] = useState<PeekState | null>(null);
 	const [peekBusy, setPeekBusy] = useState(false);
+	const canMoonvyUpdate =
+		typeof document !== "undefined" &&
+		!document.querySelector('[data-slot="design-window"]') &&
+		Boolean(typeof window !== "undefined" && window.electronAPI?.design?.moonvy);
+	const [isMoonvyBundle, setIsMoonvyBundle] = useState(false);
+	const [moonvyUpdateOpen, setMoonvyUpdateOpen] = useState(false);
+	useEffect(() => {
+		setMoonvyUpdateOpen(false);
+		if (!canMoonvyUpdate) {
+			setIsMoonvyBundle(false);
+			return;
+		}
+		let cancelled = false;
+		void import("../../../host/moonvy-import")
+			.then(({ isMoonvyDesignBundle }) => isMoonvyDesignBundle(session.vetdPath))
+			.then((matched) => {
+				if (!cancelled) setIsMoonvyBundle(matched);
+			})
+			.catch(() => {
+				if (!cancelled) setIsMoonvyBundle(false);
+			});
+		return () => {
+			cancelled = true;
+		};
+	}, [canMoonvyUpdate, session.vetdPath]);
 
 	/**
 	 * 查看/退出/恢复共用的收尾：置忙、出错报到界面上。
@@ -497,6 +530,18 @@ export function DesignCanvas({
 	useEffect(() => {
 		syncCullRect(viewport, sizeRef.current);
 	}, [viewport, syncCullRect, sizeRef]);
+
+	// 打开设计稿时若持久化视口掉在画布空白处（零画框可见），自动把画框拉回视野一次。
+	const recoveredViewportSessionRef = useRef<DesignSession | null>(null);
+	useEffect(() => {
+		if (recoveredViewportSessionRef.current === session) return;
+		const size = sizeRef.current;
+		if (size.width <= 0 || size.height <= 0 || storedManifest.frames.length === 0) return;
+		recoveredViewportSessionRef.current = session;
+		if (viewportShowsAnyFrame(viewportRef.current, size, storedManifest.frames)) return;
+		const recovered = recoverViewportForFrames(storedManifest.frames, size);
+		if (recovered) view.commitViewport(recovered);
+	}, [session, storedManifest.frames, cullRect, sizeRef, viewportRef, view.commitViewport]);
 
 	useEffect(() => {
 		const handle = session.on((change) => {
@@ -1975,7 +2020,7 @@ export function DesignCanvas({
 				style={{
 					top: 12 + (peek ? PEEK_BANNER_HEIGHT : 0),
 					// 给右上角按钮组留出位置（它在窄档会收成图标），标题在剩下的空间里截断，不与它打架。
-					maxWidth: `calc(100% - ${CORNER_RESERVE[density.corner] + 36 + (canCheck ? density.corner === "full" ? 112 : 40 : 0)}px)`,
+					maxWidth: `calc(100% - ${CORNER_RESERVE[density.corner] + 36 + (canCheck ? density.corner === "full" ? 112 : 40 : 0) + (isMoonvyBundle && !peek ? density.corner === "full" ? 116 : 40 : 0)}px)`,
 				}}
 				className="pointer-events-auto absolute left-3 z-40 flex min-w-0 items-center gap-1"
 				onPointerDown={(event) => event.stopPropagation()}
@@ -2014,6 +2059,11 @@ export function DesignCanvas({
 							},
 						),
 				}}
+				moonvyUpdate={
+					isMoonvyBundle && !peek
+						? { onOpen: () => setMoonvyUpdateOpen(true) }
+						: undefined
+				}
 				trailing={modeToggle}
 				responsiveCheck={canCheck ? {
 					open: check?.owner === session && check.open,
@@ -2103,7 +2153,7 @@ export function DesignCanvas({
 				onToolChange={setTool}
 				onZoomDelta={view.zoomBy}
 				onZoomReset={() => {
-					view.commitViewport({ ...viewportRef.current, zoom: 1 });
+					view.commitViewport(resetZoomViewport(viewportRef.current, sizeRef.current, manifestRef.current.frames));
 				}}
 				onDesignSystems={() => {
 					setMenuAnchor(null);
@@ -2137,6 +2187,25 @@ export function DesignCanvas({
 					onPickFrame={openCheck}
 					onClose={closeCheck}
 					onPreview={(size) => { closeCheck(); onPreviewViewport(checkFrame.id, size); }}
+				/>
+			) : null}
+			{moonvyUpdateOpen ? (
+				<MoonvyImportDialog
+					updateTarget={{ cwd: cwd ?? session.dirPath, vetdPath: session.vetdPath, name: session.name }}
+					onClose={() => setMoonvyUpdateOpen(false)}
+					onUpdated={async (summary) => {
+						setMoonvyUpdateOpen(false);
+						await session.reload();
+						reloadAll();
+						if (
+							session.manifest.frames.length > 0 &&
+							!viewportShowsAnyFrame(viewportRef.current, sizeRef.current, session.manifest.frames)
+						) {
+							const preferred = [...summary.addedFrameIds, ...summary.updatedFrameIds];
+							const recovered = recoverViewportForFrames(session.manifest.frames, sizeRef.current, preferred);
+							if (recovered) view.commitViewport(recovered);
+						}
+					}}
 				/>
 			) : null}
 		</>

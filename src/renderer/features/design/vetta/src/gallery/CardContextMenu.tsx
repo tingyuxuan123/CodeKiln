@@ -12,6 +12,8 @@ export interface CardMenuAnchor {
 
 interface CardContextMenuProps {
 	anchor: CardMenuAnchor;
+	moonvyDesigns?: GalleryDesign[];
+	onMoonvyUpdate?: (design: GalleryDesign) => void;
 	onExport(design: GalleryDesign): void;
 	onReveal(): void;
 	onArchive(): void;
@@ -21,6 +23,12 @@ interface CardContextMenuProps {
 const EDGE_GAP = 8;
 
 const icons = {
+	moonvyUpdate: (
+		<svg viewBox="0 0 24 24" className="size-3.5" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
+			<path d="M21 12a9 9 0 00-15.5-6.3L3 8m0-5v5h5" strokeLinecap="round" strokeLinejoin="round" />
+			<path d="M3 12a9 9 0 0015.5 6.3L21 16m0 5v-5h-5" strokeLinecap="round" strokeLinejoin="round" />
+		</svg>
+	),
 	export: (
 		<svg viewBox="0 0 24 24" className="size-3.5" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
 			<path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2" strokeLinecap="round" strokeLinejoin="round" />
@@ -70,7 +78,15 @@ function MenuItem({
  * 导出是**设计**级动作而卡片是**项目**级的：只有一份设计时直接导，多份时把歧义
  * 显式摊开给用户选，而不是替他挑一份。
  */
-export function CardContextMenu({ anchor, onExport, onReveal, onArchive, onClose }: CardContextMenuProps) {
+export function CardContextMenu({
+	anchor,
+	moonvyDesigns = [],
+	onMoonvyUpdate,
+	onExport,
+	onReveal,
+	onArchive,
+	onClose,
+}: CardContextMenuProps) {
 	const { t } = useTranslation();
 	const ref = useRef<HTMLDivElement | null>(null);
 	const [position, setPosition] = useState({ x: anchor.x, y: anchor.y });
@@ -84,7 +100,7 @@ export function CardContextMenu({ anchor, onExport, onReveal, onArchive, onClose
 			x: Math.max(EDGE_GAP, Math.min(anchor.x, parent.clientWidth - element.offsetWidth - EDGE_GAP)),
 			y: Math.max(EDGE_GAP, Math.min(anchor.y, parent.clientHeight - element.offsetHeight - EDGE_GAP)),
 		});
-	}, [anchor.x, anchor.y]);
+	}, [anchor.x, anchor.y, moonvyDesigns.length]);
 
 	useEffect(() => {
 		const onPointerDown = (event: PointerEvent): void => {
@@ -113,6 +129,20 @@ export function CardContextMenu({ anchor, onExport, onReveal, onArchive, onClose
 			style={{ left: position.x, top: position.y }}
 			onContextMenu={(event) => event.preventDefault()}
 		>
+			{onMoonvyUpdate && moonvyDesigns.length === 1 ? (
+				<MenuItem
+					icon={icons.moonvyUpdate}
+					label={t("gallery.menu.moonvyUpdate")}
+					onClick={() => onMoonvyUpdate(moonvyDesigns[0])}
+				/>
+			) : onMoonvyUpdate && moonvyDesigns.length > 1 ? (
+				<>
+					<p className="px-2 py-1 text-[11px] text-muted-foreground">{t("gallery.menu.moonvyUpdateWhich")}</p>
+					{moonvyDesigns.map((design) => (
+						<MenuItem key={`moonvy-${design.vetdPath}`} label={design.name} onClick={() => onMoonvyUpdate(design)} />
+					))}
+				</>
+			) : null}
 			{designs.length === 0 ? null : designs.length === 1 ? (
 				<MenuItem icon={icons.export} label={t("gallery.menu.export")} onClick={() => onExport(designs[0])} />
 			) : (

@@ -124,3 +124,28 @@ it("renders the apply-to-code button when provided, dispatches clicks, and respe
 	act(() => root.unmount());
 	host.remove();
 });
+
+it("renders the moonvy update action when provided and dispatches clicks", () => {
+	const host = document.createElement("div");
+	document.body.appendChild(host);
+	const root = createRoot(host);
+	const onOpen = vi.fn();
+	act(() => {
+		root.render(
+			<CanvasCornerActions
+				offsetTop={0}
+				historyOpen={false}
+				onExport={() => {}}
+				materials={{ selectedCount: 0, totalCount: 1, progress: null, onPick: () => {} }}
+				moonvyUpdate={{ onOpen }}
+				onToggleHistory={() => {}}
+			/>,
+		);
+	});
+	const button = host.querySelector("button[aria-label='canvas.moonvy.update']") as HTMLButtonElement | null;
+	expect(button).not.toBeNull();
+	act(() => button?.click());
+	expect(onOpen).toHaveBeenCalledOnce();
+	act(() => root.unmount());
+	host.remove();
+});

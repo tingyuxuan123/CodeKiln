@@ -9,9 +9,9 @@ import { SHARE_EXTENSION } from "./share-format";
 import { parsePackagedVetd } from "./import-design";
 
 const BUILD_DIR = ".vetd-build";
-// `.notes.json` 是用户和 Vetta 之间的工作批注，不是设计内容，分享包不带。
+// `.notes.json` 是用户和 Vetta 之间的工作批注，`.moonvy.json` 含外部月维同步链接，分享包都不带。
 // `design.json` 在包里单独以 manifest.json 落一份，不重复进 design/。
-const EXCLUDED_PREFIXES = [`${BUILD_DIR}/`, "node_modules/", ".snapshots/", ".history/", ".history-pack.zip", ".notes.json", MANIFEST_FILE];
+const EXCLUDED_PREFIXES = [`${BUILD_DIR}/`, "node_modules/", ".snapshots/", ".history/", ".history-pack.zip", ".notes.json", ".moonvy.json", MANIFEST_FILE];
 const MAX_PACKAGE_BYTES = 32 * 1024 * 1024;
 const packageQueues = new Map<string, Promise<unknown>>();
 

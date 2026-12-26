@@ -168,6 +168,12 @@ export class DesignSession {
 	 */
 	async reload(): Promise<void> {
 		if (this.disposed) return;
+		if (this.reconcileTimer !== null) {
+			window.clearTimeout(this.reconcileTimer);
+			this.reconcileTimer = null;
+		}
+		await this.writing;
+		if (this.disposed) return;
 		// 整份内容被换掉（版本恢复、进出历史预览）：栈里的前后状态全部作废。
 		this.undoHistory.clear();
 		this.emit("history");

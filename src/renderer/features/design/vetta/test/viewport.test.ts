@@ -3,7 +3,16 @@
  * 这里测的是两处都依赖的不变量：绕定点缩放时锚点不动、fit 后内容完整可见且居中。
  */
 import { expect, it } from "vitest";
-import { clampZoom, fitViewport, MAX_ZOOM, MIN_ZOOM, zoomAround } from "../src/canvas/use-viewport";
+import {
+	clampZoom,
+	fitViewport,
+	MAX_ZOOM,
+	MIN_ZOOM,
+	recoverViewportForFrames,
+	resetZoomViewport,
+	viewportShowsAnyFrame,
+	zoomAround,
+} from "../src/canvas/use-viewport";
 
 /** 容器内坐标 → 世界坐标（与 useViewport.toWorld 同一条换算）。 */
 function toWorld(viewport: { x: number; y: number; zoom: number }, localX: number, localY: number) {
@@ -53,4 +62,68 @@ it("returns null when there is nothing to fit or the container is unmeasured", (
 	expect(fitViewport(null, { width: 100, height: 100 }, 20)).toBeNull();
 	expect(fitViewport({ x: 0, y: 0, width: 0, height: 0 }, { width: 100, height: 100 }, 20)).toBeNull();
 	expect(fitViewport({ x: 0, y: 0, width: 10, height: 10 }, { width: 0, height: 0 }, 20)).toBeNull();
+});
+
+it("detects when the viewport is stranded off-canvas with zero visible frames", () => {
+	const frames = [
+		{ id: "board-01", x: 14377, y: 0, width: 750, height: 1547 },
+		{ id: "board-09", x: 27, y: 19, width: 750, height: 1547 },
+	];
+	const size = { width: 856, height: 783 };
+	expect(viewportShowsAnyFrame({ zoom: 0.6266, x: 33403.75, y: 27305.13 }, size, frames)).toBe(false);
+	expect(viewportShowsAnyFrame({ zoom: 0.4, x: -5532, y: 80 }, size, frames)).toBe(true);
+	expect(viewportShowsAnyFrame({ zoom: 1, x: 0, y: 0 }, { width: 0, height: 0 }, frames)).toBe(false);
+	expect(viewportShowsAnyFrame({ zoom: 1, x: 0, y: 0 }, size, [])).toBe(false);
+});
+
+it("recovers onto all frames when legible, or focuses a target artboard on huge multi-board layouts", () => {
+	const size = { width: 856, height: 783 };
+	// Small 2-frame layout: fit everything.
+	const small = [
+		{ id: "a", x: 0, y: 0, width: 390, height: 844 },
+		{ id: "b", x: 470, y: 0, width: 390, height: 844 },
+	];
+	const fittedSmall = recoverViewportForFrames(small, size);
+	expect(fittedSmall).not.toBeNull();
+	expect(fittedSmall!.zoom).toBeGreaterThanOrEqual(0.2);
+	expect(viewportShowsAnyFrame(fittedSmall!, size, small)).toBe(true);
+
+	// Huge 45-board Moonvy layout spanning 21,224px: don't shrink to unreadable 0.05 zoom;
+	// focus on the first preferred or top-left artboard at legible scale.
+	const huge = [
+		{ id: "board-01", x: 14377, y: 0, width: 750, height: 1547 },
+		{ id: "board-09", x: 27, y: 19, width: 750, height: 1547 },
+		{ id: "board-45", x: 20474, y: 0, width: 750, height: 1828 },
+	];
+	const recovered = recoverViewportForFrames(huge, size, ["board-45"]);
+	expect(recovered).not.toBeNull();
+	expect(recovered!.zoom).toBeGreaterThanOrEqual(0.3);
+	expect(viewportShowsAnyFrame(recovered!, size, [huge[2]])).toBe(true);
+
+	const fallback = recoverViewportForFrames(huge, size);
+	expect(fallback).not.toBeNull();
+	expect(fallback!.zoom).toBeGreaterThanOrEqual(0.3);
+	expect(viewportShowsAnyFrame(fallback!, size, [huge[1]])).toBe(true);
+});
+
+it("resets zoom around the viewport center when on-canvas, and recovers to frames when stranded", () => {
+	const frames = [
+		{ id: "board-01", x: 14377, y: 0, width: 750, height: 1547 },
+		{ id: "board-09", x: 27, y: 19, width: 750, height: 1547 },
+	];
+	const size = { width: 856, height: 783 };
+	// On-canvas: keep the world point at container center fixed while zooming to 100%.
+	const onBoard = { zoom: 0.4, x: -5532, y: 80 };
+	const beforeCenter = toWorld(onBoard, size.width / 2, size.height / 2);
+	const reset = resetZoomViewport(onBoard, size, frames);
+	expect(reset.zoom).toBe(1);
+	const afterCenter = toWorld(reset, size.width / 2, size.height / 2);
+	expect(afterCenter.x).toBeCloseTo(beforeCenter.x, 5);
+	expect(afterCenter.y).toBeCloseTo(beforeCenter.y, 5);
+	expect(viewportShowsAnyFrame(reset, size, frames)).toBe(true);
+
+	// Off-canvas (stranded): recover back onto frames instead of staying lost at 100%.
+	const stranded = { zoom: 0.6266, x: 33403.75, y: 27305.13 };
+	const recovered = resetZoomViewport(stranded, size, frames);
+	expect(viewportShowsAnyFrame(recovered, size, frames)).toBe(true);
 });
