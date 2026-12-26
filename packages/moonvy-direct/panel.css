@@ -1,0 +1,11 @@
+.direct { display: flex; flex-direction: column; text-align: left; flex: none; }
+.direct .line { display: flex; align-items: center; font-size: 13px; margin: 12px 0; }
+.direct .line > * { margin-right: 8px; }
+.direct .caption { font-size: 12px; color: var(--text-secondary); line-height: 1.5; }
+.direct input { width: 100%; height: 32px; box-sizing: border-box; margin-top: 8px; padding: 4px 8px; font-size: 13px; background: var(--input-bg); color: var(--input-text); border: 1px solid var(--input-border); border-radius: 4px; }
+.direct .status { font-size: 13px; line-height: 1.5; min-height: 42px; margin-bottom: 8px; }
+.direct .status.error { color: #ff997a; }
+.theme-light .direct .status.error { color: #9b2812; }
+.direct > .button { width: 100%; margin-bottom: 4px; }
+.PageUp .selected-artboards .list .layer-item { flex-shrink: 0; }
+#app { min-height: 536px; }
