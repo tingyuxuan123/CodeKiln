@@ -9,11 +9,16 @@ import {
   buildPsHandoffDraft,
   buildPsHandoffFiles,
   isPsHandoffFileName,
+  mergePsHandoffFiles,
   type ParsedPsHandoff,
   PS_HANDOFF_EXTENSION,
   PS_HANDOFF_MAX_BYTES,
+  PS_HANDOFF_MAX_FILE_BYTES,
   PS_HANDOFF_RESOURCE_DIR,
+  type PsBoardSpec,
+  parsePsBoardSpec,
   parsePsHandoffArchive,
+  parsePsHandoffManifest,
 } from '@shared/design/psHandoff';
 import type {
   DesignPsIncomingEvent,
@@ -24,7 +29,7 @@ import type {
 } from '@shared/types/design';
 import { IPC_CHANNELS } from '@shared/types/ipc';
 import { type BrowserWindow, dialog } from 'electron';
-import { DesignServiceError, tooLarge } from './errors';
+import { DesignServiceError, isErrno, tooLarge } from './errors';
 import { readBounded } from './files';
 import type { DesignProjectsService } from './projects';
 import { checkedPath } from './security';
@@ -97,6 +102,7 @@ export class DesignPsReceiverService {
   private owner: number | null = null;
   private server?: Server;
   private port: number | null = null;
+  private preferredPort: number | null = null;
   private token: string | null = null;
   private allowLan = false;
   private uploading = false;
@@ -206,91 +212,112 @@ export class DesignPsReceiverService {
     this.owner = owner;
     const host = allowLan ? '0.0.0.0' : '127.0.0.1';
 
-    await new Promise<void>((resolve, reject) => {
-      const server = createServer((request, response) => {
-        response.setHeader('Cache-Control', 'no-store');
-        response.setHeader('X-Content-Type-Options', 'nosniff');
-        response.setHeader('Referrer-Policy', 'no-referrer');
-        const url = request.url?.split('?')[0] ?? '';
+    const server = createServer((request, response) => {
+      response.setHeader('Cache-Control', 'no-store');
+      response.setHeader('X-Content-Type-Options', 'nosniff');
+      response.setHeader('Referrer-Policy', 'no-referrer');
+      const url = request.url?.split('?')[0] ?? '';
 
-        // Block web-browser origins to prevent cross-site probing/CSRF against localhost.
-        const origin = request.headers.origin;
-        if (typeof origin === 'string' && /^https?:\/\//i.test(origin)) {
-          response.writeHead(403, { 'Content-Type': 'application/json' });
-          response.end(JSON.stringify({ ok: false, error: 'Browser origin is not allowed' }));
-          return;
-        }
+      // Block web-browser origins to prevent cross-site probing/CSRF against localhost.
+      const origin = request.headers.origin;
+      if (typeof origin === 'string' && /^https?:\/\//i.test(origin)) {
+        response.writeHead(403, { 'Content-Type': 'application/json' });
+        response.end(JSON.stringify({ ok: false, error: 'Browser origin is not allowed' }));
+        return;
+      }
 
-        if (request.method === 'GET' && url === '/health') {
+      if (request.method === 'GET' && url === '/health') {
+        response.writeHead(200, { 'Content-Type': 'application/json' });
+        response.end(JSON.stringify({ ok: true, app: 'codekiln-ps-receiver', version: 1 }));
+        return;
+      }
+
+      if (request.method !== 'POST' || url !== '/api/ps-handoff') {
+        response.writeHead(404, { 'Content-Type': 'application/json' });
+        response.end(JSON.stringify({ ok: false, error: 'Not found' }));
+        return;
+      }
+
+      const auth = request.headers.authorization;
+      const expected = this.token ? `Bearer ${this.token}` : '';
+      if (!expected || typeof auth !== 'string' || !constantTimeEquals(auth, expected)) {
+        response.writeHead(401, { 'Content-Type': 'application/json' });
+        response.end(JSON.stringify({ ok: false, error: 'Invalid pairing token' }));
+        return;
+      }
+
+      if (this.uploading) {
+        response.writeHead(429, { 'Content-Type': 'application/json' });
+        response.end(JSON.stringify({ ok: false, error: 'Another upload is in progress' }));
+        return;
+      }
+
+      this.uploading = true;
+      void this.readBody(request)
+        .then((body) => {
+          const parsed = parsePsHandoffArchive(
+            new Uint8Array(body.buffer, body.byteOffset, body.byteLength)
+          );
+          const targetOwner = this.owner;
+          if (targetOwner === null || this.disposed) {
+            response.writeHead(503, { 'Content-Type': 'application/json' });
+            response.end(JSON.stringify({ ok: false, error: 'Receiver unavailable' }));
+            return;
+          }
+          const summary = this.stage(targetOwner, parsed, 'push');
+          this.send(targetOwner, IPC_CHANNELS.DESIGN_PS_INCOMING, { package: summary });
           response.writeHead(200, { 'Content-Type': 'application/json' });
-          response.end(JSON.stringify({ ok: true, app: 'codekiln-ps-receiver', version: 1 }));
-          return;
-        }
-
-        if (request.method !== 'POST' || url !== '/api/ps-handoff') {
-          response.writeHead(404, { 'Content-Type': 'application/json' });
-          response.end(JSON.stringify({ ok: false, error: 'Not found' }));
-          return;
-        }
-
-        const auth = request.headers.authorization;
-        const expected = this.token ? `Bearer ${this.token}` : '';
-        if (!expected || typeof auth !== 'string' || !constantTimeEquals(auth, expected)) {
-          response.writeHead(401, { 'Content-Type': 'application/json' });
-          response.end(JSON.stringify({ ok: false, error: 'Invalid pairing token' }));
-          return;
-        }
-
-        if (this.uploading) {
-          response.writeHead(429, { 'Content-Type': 'application/json' });
-          response.end(JSON.stringify({ ok: false, error: 'Another upload is in progress' }));
-          return;
-        }
-
-        this.uploading = true;
-        void this.readBody(request)
-          .then((body) => {
-            const parsed = parsePsHandoffArchive(
-              new Uint8Array(body.buffer, body.byteOffset, body.byteLength)
-            );
-            const targetOwner = this.owner;
-            if (targetOwner === null || this.disposed) {
-              response.writeHead(503, { 'Content-Type': 'application/json' });
-              response.end(JSON.stringify({ ok: false, error: 'Receiver unavailable' }));
-              return;
-            }
-            const summary = this.stage(targetOwner, parsed, 'push');
-            this.send(targetOwner, IPC_CHANNELS.DESIGN_PS_INCOMING, { package: summary });
-            response.writeHead(200, { 'Content-Type': 'application/json' });
-            response.end(
-              JSON.stringify({
-                ok: true,
-                packageId: summary.packageId,
-                name: summary.name,
-                boardCount: summary.boards.length,
-              })
-            );
-          })
-          .catch((error: unknown) => {
-            const isTooLarge = error instanceof DesignServiceError && error.code === 'TOO_LARGE';
-            const statusCode = isTooLarge ? 413 : 400;
-            const message = error instanceof Error ? error.message : 'Invalid Photoshop package';
-            if (!response.headersSent) {
-              response.writeHead(statusCode, { 'Content-Type': 'application/json' });
-              response.end(JSON.stringify({ ok: false, error: message }));
-            }
-          })
-          .finally(() => {
-            this.uploading = false;
-          });
-      });
-      this.server = server;
-      server.once('error', reject);
-      server.listen(0, host, () => {
-        this.port = (server.address() as AddressInfo).port;
-        resolve();
-      });
+          response.end(
+            JSON.stringify({
+              ok: true,
+              packageId: summary.packageId,
+              name: summary.name,
+              boardCount: summary.boards.length,
+            })
+          );
+        })
+        .catch((error: unknown) => {
+          const isTooLarge = error instanceof DesignServiceError && error.code === 'TOO_LARGE';
+          const statusCode = isTooLarge ? 413 : 400;
+          const message = error instanceof Error ? error.message : 'Invalid Photoshop package';
+          if (!response.headersSent) {
+            response.writeHead(statusCode, { 'Content-Type': 'application/json' });
+            response.end(JSON.stringify({ ok: false, error: message }));
+          }
+        })
+        .finally(() => {
+          this.uploading = false;
+        });
     });
+    this.server = server;
+
+    const listenOn = (port: number) =>
+      new Promise<void>((resolve, reject) => {
+        const onError = (err: Error) => {
+          server.off('listening', onListening);
+          reject(err);
+        };
+        const onListening = () => {
+          server.off('error', onError);
+          this.port = (server.address() as AddressInfo).port;
+          this.preferredPort = this.port;
+          resolve();
+        };
+        server.once('error', onError);
+        server.once('listening', onListening);
+        server.listen(port, host);
+      });
+
+    if (this.preferredPort !== null) {
+      try {
+        await listenOn(this.preferredPort);
+      } catch (error) {
+        if (!isErrno(error, 'EADDRINUSE') && !isErrno(error, 'EACCES')) throw error;
+        await listenOn(0);
+      }
+    } else {
+      await listenOn(0);
+    }
 
     return this.status();
   }
@@ -373,6 +400,117 @@ export class DesignPsReceiverService {
         const entry = this.staged.get(request.packageId);
         if (!entry || entry.owner !== owner)
           throw new DesignServiceError('NOT_FOUND', 'Photoshop handoff package not found');
+
+        if (request.targetProjectId) {
+          const existingProject = this.projects.resolveProject(request.targetProjectId);
+          if (!existingProject)
+            throw new DesignServiceError('NOT_FOUND', 'Local project is unavailable');
+          const projectRoot = existingProject.path;
+
+          let existingManifestBytes: Buffer | null = null;
+          try {
+            const manifestTarget = await checkedPath(
+              projectRoot,
+              `${PS_HANDOFF_RESOURCE_DIR}/manifest.json`
+            );
+            existingManifestBytes = await readBounded(manifestTarget, PS_HANDOFF_MAX_FILE_BYTES);
+          } catch (error) {
+            if (!isErrno(error, 'ENOENT')) throw error;
+          }
+
+          if (existingManifestBytes) {
+            const existingManifest = parsePsHandoffManifest(
+              new Uint8Array(
+                existingManifestBytes.buffer,
+                existingManifestBytes.byteOffset,
+                existingManifestBytes.byteLength
+              )
+            );
+            const existingSpecs = new Map<string, PsBoardSpec>();
+            for (const board of existingManifest.boards) {
+              try {
+                const specTarget = await checkedPath(
+                  projectRoot,
+                  `${PS_HANDOFF_RESOURCE_DIR}/${board.spec}`
+                );
+                const specBytes = await readBounded(specTarget, PS_HANDOFF_MAX_FILE_BYTES);
+                existingSpecs.set(
+                  board.id,
+                  parsePsBoardSpec(
+                    new Uint8Array(specBytes.buffer, specBytes.byteOffset, specBytes.byteLength),
+                    board,
+                    existingManifest.assets
+                  )
+                );
+              } catch {
+                // Skip unreadable specs; merge keeps existing assets intact when a spec is missing.
+              }
+            }
+            const merged = mergePsHandoffFiles(
+              { manifest: existingManifest, specs: existingSpecs },
+              entry.parsed,
+              request.boardIds,
+              { ...(request.scale ? { scale: request.scale } : {}) }
+            );
+            let assetCount = 0;
+            for (const [relPath, bytes] of merged.files.entries()) {
+              const targetRel = `${PS_HANDOFF_RESOURCE_DIR}/${relPath}`;
+              const target = await checkedPath(projectRoot, targetRel, true);
+              await mkdir(path.dirname(target), { recursive: true });
+              await writeFile(target, bytes);
+              if (relPath.startsWith('assets/')) assetCount++;
+            }
+            this.staged.delete(request.packageId);
+            const draft = buildPsHandoffDraft(
+              existingManifest.name || request.projectName,
+              merged.boards,
+              merged.scale,
+              request.locale ?? 'zh'
+            );
+            return {
+              ok: true,
+              projectId: existingProject.projectId,
+              cwd: toDesignSdkPath(projectRoot),
+              resourcesDir: PS_HANDOFF_RESOURCE_DIR,
+              draft,
+              boardCount: merged.boards.length,
+              assetCount,
+              updated: true,
+              replacedBoardCount: merged.replacedBoardCount,
+              addedBoardCount: merged.addedBoardCount,
+            };
+          }
+
+          const built = buildPsHandoffFiles(entry.parsed, request.boardIds, {
+            ...(request.scale ? { scale: request.scale } : {}),
+          });
+          let assetCount = 0;
+          for (const [relPath, bytes] of built.files.entries()) {
+            const targetRel = `${PS_HANDOFF_RESOURCE_DIR}/${relPath}`;
+            const target = await checkedPath(projectRoot, targetRel, 'createOnly');
+            await mkdir(path.dirname(target), { recursive: true });
+            await writeFile(target, bytes, { flag: 'wx' });
+            if (relPath.startsWith('assets/')) assetCount++;
+          }
+          this.staged.delete(request.packageId);
+          const draft = buildPsHandoffDraft(
+            request.projectName,
+            built.boards,
+            built.scale,
+            request.locale ?? 'zh'
+          );
+          return {
+            ok: true,
+            projectId: existingProject.projectId,
+            cwd: toDesignSdkPath(projectRoot),
+            resourcesDir: PS_HANDOFF_RESOURCE_DIR,
+            draft,
+            boardCount: built.boards.length,
+            assetCount,
+            updated: false,
+          };
+        }
+
         const built = buildPsHandoffFiles(entry.parsed, request.boardIds, {
           ...(request.scale ? { scale: request.scale } : {}),
         });

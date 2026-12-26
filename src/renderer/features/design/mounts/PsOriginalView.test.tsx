@@ -12,11 +12,18 @@ const mock = vi.hoisted(() => ({
   page: vi.fn(),
   asset: vi.fn(),
   notify: vi.fn(),
+  commitPs: vi.fn(),
 }));
 vi.mock('../host/ps-original', () => ({
   readPsOriginal: mock.data,
   readPsBoard: mock.page,
   readPsAsset: mock.asset,
+}));
+vi.mock('../host/ps-import', () => ({
+  commitPsHandoff: mock.commitPs,
+  listPsTargetProjects: vi.fn(async () => []),
+  formatPsConnectionString: (url: string, token: string) => `${url}#${token}`,
+  sanitizePsProjectName: (raw: string) => raw.trim() || 'Photoshop Design',
 }));
 vi.mock('../vetta/src/plugin-context', () => ({
   getPluginCtx: () => ({
@@ -242,4 +249,142 @@ it('原稿和页面读取失败均可重试，失败期间不会循环读取', a
   expect(mock.page).toHaveBeenCalledOnce();
   await click('重新读取');
   expect(host.querySelector('img')?.alt).toBe('第一页');
+});
+
+it('选中图层并悬停另一图层时在画布绘制红线间距标尺，并为 rgba 颜色展示色块', async () => {
+  mock.page.mockResolvedValueOnce({
+    ...page,
+    spec: {
+      ...page.spec,
+      texts: [
+        {
+          ...rect,
+          id: 't1',
+          name: '顶部标题',
+          text: '运力查询',
+          x: 40,
+          y: 40,
+          w: 120,
+          h: 30,
+          color: 'rgba(51,51,51,0.8)',
+        },
+      ],
+      boxes: [
+        {
+          ...rect,
+          id: 'b1',
+          name: '底部按钮',
+          x: 40,
+          y: 120,
+          w: 120,
+          h: 40,
+          fill: 'rgba(0,123,255,0.9)',
+        },
+      ],
+      assets: [],
+    },
+  });
+  await render();
+  await click('运力查询');
+  const swatch = host.querySelector<HTMLSpanElement>('aside dd span[style]');
+  expect(swatch?.style.backgroundColor).toContain('rgba(51, 51, 51, 0.8)');
+
+  const btnRow = [...host.querySelectorAll('nav button')].find(
+    (b) => b.textContent?.trim() === '底部按钮'
+  );
+  expect(btnRow).toBeTruthy();
+  await act(async () => {
+    btnRow?.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+  });
+  const guides = host.querySelector('[data-slot="ps-guides"]');
+  expect(guides).toBeTruthy();
+  expect(guides?.textContent).toContain('25');
+});
+
+it('支持在 PS 原稿视图顶栏一键打开更新弹窗并在提交后原位重载当前画板', async () => {
+  let incoming: ((event: { package: unknown }) => void) | null = null;
+  const psApi = vi.fn(async (req: { op: string }) =>
+    req.op === 'start'
+      ? {
+          ok: true,
+          status: {
+            running: true,
+            port: 49333,
+            token: 'ck-upd',
+            allowLan: false,
+            urls: ['http://127.0.0.1:49333'],
+          },
+        }
+      : { ok: true }
+  );
+  vi.stubGlobal('electronAPI', {
+    design: {
+      ps: psApi,
+      onPsIncoming: (cb: (event: { package: unknown }) => void) => {
+        incoming = cb;
+        return () => {
+          if (incoming === cb) incoming = null;
+        };
+      },
+    },
+  });
+  mock.commitPs.mockResolvedValueOnce({
+    projectId: 'p',
+    cwd: '/original',
+    resourcesDir: 'design-resources/ps-handoff',
+    draft: '',
+    boardCount: 2,
+    assetCount: 2,
+    updated: true,
+    replacedBoardCount: 1,
+    addedBoardCount: 0,
+  });
+
+  await render();
+  await click('第二页');
+  expect(host.querySelector('img')?.alt).toBe('第二页');
+  await click('更新原稿');
+  expect(document.body.textContent).toContain('更新 PS 原稿');
+
+  await act(async () => {
+    incoming?.({
+      package: {
+        packageId: 'pkg-upd',
+        name: '货主',
+        exportedAt: '2026-12-26T12:00:00.000Z',
+        scale: 2,
+        source: 'push',
+        assetCount: 1,
+        boards: [
+          {
+            id: 'p2',
+            title: '第二页',
+            width: 750,
+            height: 1547,
+            x: 0,
+            y: 0,
+            textCount: 1,
+            boxCount: 1,
+            assetCount: 0,
+          },
+        ],
+      },
+    });
+  });
+
+  const form = document.querySelector('form');
+  expect(form).toBeTruthy();
+  await act(async () => {
+    form?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+  });
+
+  expect(mock.commitPs).toHaveBeenCalledWith(
+    expect.objectContaining({
+      packageId: 'pkg-upd',
+      targetProjectId: 'p',
+      boardIds: ['p2'],
+    })
+  );
+  expect(mock.data).toHaveBeenCalledTimes(2);
+  expect(host.querySelector('img')?.alt).toBe('第二页');
 });

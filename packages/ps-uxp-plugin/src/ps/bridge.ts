@@ -213,6 +213,18 @@ function extractText(desc: Desc, resolution: number): PsTextStyleInfo | undefine
       Math.round(rawLeading._value * (isPoints ? resolution / 72 : 1) * scaleY * 10) / 10;
   }
 
+  let letterSpacing: number | undefined;
+  const rawTracking = firstStyle?.tracking;
+  if (
+    typeof rawTracking === 'number' &&
+    Number.isFinite(rawTracking) &&
+    rawTracking !== 0 &&
+    fontSize
+  ) {
+    const pxTracking = Math.round((rawTracking / 1000) * fontSize * 10) / 10;
+    if (pxTracking !== 0) letterSpacing = pxTracking;
+  }
+
   const styleName = String(firstStyle?.fontStyleName ?? '').toLowerCase();
   const fontWeight =
     styleName.includes('heavy') || styleName.includes('black')
@@ -253,6 +265,7 @@ function extractText(desc: Desc, resolution: number): PsTextStyleInfo | undefine
     ...(color ? { color } : {}),
     align,
     ...(lineHeight ? { lineHeight } : {}),
+    ...(letterSpacing !== undefined ? { letterSpacing } : {}),
   };
 }
 

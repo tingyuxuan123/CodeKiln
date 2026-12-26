@@ -2,10 +2,11 @@ import type { DesignPsIncomingEvent, PsHandoffPackageSummary } from '@shared/typ
 import { act, StrictMode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import type { CommittedPsHandoff } from '../host/ps-import';
 import { PsImportDialog } from './PsImportDialog';
 
 const commitPsHandoff = vi.hoisted(() =>
-  vi.fn(async () => ({
+  vi.fn<() => Promise<CommittedPsHandoff>>(async () => ({
     projectId: 'proj-1',
     cwd: '/Designs/易化宝',
     resourcesDir: 'design-resources/ps-handoff',
@@ -14,8 +15,12 @@ const commitPsHandoff = vi.hoisted(() =>
     assetCount: 2,
   }))
 );
+const listPsTargetProjects = vi.hoisted(() =>
+  vi.fn(async () => [] as Array<{ projectId: string; name: string; path: string }>)
+);
 vi.mock('../host/ps-import', () => ({
   commitPsHandoff,
+  listPsTargetProjects,
   formatPsConnectionString: (url: string, token: string) => `${url}#${token}`,
   sanitizePsProjectName: (raw: string) => raw.trim() || 'Photoshop Design',
 }));
@@ -93,6 +98,8 @@ beforeEach(async () => {
 afterEach(async () => {
   await act(async () => root.unmount());
   host.remove();
+  window.localStorage.removeItem('enso:design:ps-allow-lan');
+  listPsTargetProjects.mockResolvedValue([]);
   incomingListener = null;
   vi.unstubAllGlobals();
   vi.clearAllMocks();
@@ -275,4 +282,87 @@ it('StrictMode 下旧 start 晚于新 start 返回时，仍显示最新有效端
 
   expect(document.body.textContent).toContain('http://127.0.0.1:50002#ck-live');
   expect(document.body.textContent).not.toContain('50001');
+});
+
+it('支持切换导入/更新到已有项目、锁定目标项目更新模式，并记住局域网推送偏好', async () => {
+  listPsTargetProjects.mockResolvedValue([
+    { projectId: 'repo-1', name: 'my-miniapp', path: '/workspace/my-miniapp' },
+    { projectId: 'repo-2', name: 'admin-web', path: '/workspace/admin-web' },
+  ]);
+  commitPsHandoff.mockResolvedValueOnce({
+    projectId: 'repo-2',
+    cwd: '/workspace/admin-web',
+    resourcesDir: 'design-resources/ps-handoff',
+    draft: '',
+    boardCount: 3,
+    assetCount: 2,
+    updated: true,
+    replacedBoardCount: 1,
+    addedBoardCount: 1,
+  });
+
+  const onCommitted = vi.fn();
+  await act(async () => {
+    root.render(<PsImportDialog onClose={vi.fn()} onCommitted={onCommitted} />);
+  });
+
+  // Enable LAN push and verify preference persists when remounting
+  const lanToggle = document.querySelector<HTMLInputElement>('input[type="checkbox"]');
+  await act(async () => {
+    lanToggle?.click();
+  });
+  expect(window.localStorage.getItem('enso:design:ps-allow-lan')).toBe('true');
+
+  await act(async () => {
+    incomingListener?.({ package: pkg });
+  });
+
+  const existingBtn = [...document.querySelectorAll('button')].find((b) =>
+    b.textContent?.includes('已有项目')
+  );
+  expect(existingBtn).toBeTruthy();
+  await act(async () => {
+    existingBtn?.click();
+  });
+
+  const select = document.querySelector<HTMLSelectElement>('select[aria-label="目标项目"]');
+  expect(select).toBeTruthy();
+  await act(async () => {
+    if (select) {
+      select.value = 'repo-2';
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+  });
+
+  await act(async () => {
+    document
+      .querySelector('form')
+      ?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+  });
+
+  expect(commitPsHandoff).toHaveBeenCalledWith(
+    expect.objectContaining({
+      packageId: 'pkg-1',
+      projectName: 'admin-web',
+      targetProjectId: 'repo-2',
+      boardIds: ['board-01', 'board-02'],
+    })
+  );
+
+  // Remount in locked targetProject mode: should honor saved allowLan=true and skip project name input
+  psApi.mockClear();
+  await act(async () => {
+    root.render(
+      <PsImportDialog
+        initialPackage={{ ...pkg, source: 'file' }}
+        targetProject={{ projectId: 'repo-1', name: 'my-miniapp', cwd: '/workspace/my-miniapp' }}
+        onClose={vi.fn()}
+        onCommitted={onCommitted}
+      />
+    );
+  });
+  expect(psApi).toHaveBeenCalledWith({ op: 'start', allowLan: true });
+  expect(document.body.textContent).toContain('更新 PS 原稿');
+  expect(document.body.textContent).toContain('my-miniapp');
+  expect(document.querySelector('input[aria-label="项目名称"]')).toBeNull();
 });

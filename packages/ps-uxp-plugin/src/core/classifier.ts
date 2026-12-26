@@ -32,10 +32,23 @@ export function rgbToCss(color: PsRgbColor, extraAlpha = 1): string {
  * CSS linear-gradient angle: 0deg = bottom→top, 90deg = left→right, 180deg = top→bottom.
  */
 export function psGradientToCss(gradient: PsGradientFill): string | undefined {
-  if (gradient.type !== 'linear' || gradient.stops.length < 2) return undefined;
+  if ((gradient.type !== 'linear' && gradient.type !== 'radial') || gradient.stops.length < 2) {
+    return undefined;
+  }
+  const alpha = clamp01(gradient.opacity ?? 1);
+  if (gradient.type === 'radial') {
+    const ordered = gradient.reverse
+      ? [...gradient.stops]
+          .reverse()
+          .map((s) => ({ color: s.color, position: 1 - clamp01(s.position) }))
+      : gradient.stops;
+    const stops = ordered.map(
+      (s) => `${rgbToCss(s.color, alpha)} ${Math.round(clamp01(s.position) * 1000) / 10}%`
+    );
+    return `radial-gradient(circle, ${stops.join(', ')})`;
+  }
   const rawAngle = gradient.reverse ? gradient.angle + 180 : gradient.angle;
   const cssDeg = Math.round((((90 - rawAngle) % 360) + 360) % 360);
-  const alpha = clamp01(gradient.opacity ?? 1);
   const stops = gradient.stops.map(
     (s) => `${rgbToCss(s.color, alpha)} ${Math.round(clamp01(s.position) * 1000) / 10}%`
   );
@@ -117,12 +130,14 @@ function isPureCssBox(node: RawPsLayerNode): boolean {
   if (node.hasUserMask || node.hasUnsupportedEffects || node.clipping) return false;
   if (node.blendMode && node.blendMode.toLowerCase() !== 'normal') return false;
   if (EXPLICIT_ASSET_NAME.test(node.name)) return false;
-  const hasFill = Boolean(
-    node.fillColor || (node.gradientFill && node.gradientFill.type === 'linear')
+  const supportedGradient = Boolean(
+    node.gradientFill &&
+      (node.gradientFill.type === 'linear' || node.gradientFill.type === 'radial')
   );
+  const hasFill = Boolean(node.fillColor || supportedGradient);
   const hasStroke = Boolean(node.stroke && node.stroke.width > 0);
   if (!hasFill && !hasStroke) return false;
-  if (node.gradientFill && node.gradientFill.type !== 'linear') return false;
+  if (node.gradientFill && !supportedGradient) return false;
   return true;
 }
 

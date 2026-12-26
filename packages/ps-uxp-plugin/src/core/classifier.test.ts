@@ -33,6 +33,12 @@ describe('PS UXP core classifier & zip packer', () => {
     expect(psGradientToCss({ type: 'linear', angle: 90, reverse: true, stops })).toBe(
       'linear-gradient(180deg, #fe9d01 0%, #ff5733 100%)'
     );
+    expect(psGradientToCss({ type: 'radial', angle: 90, stops })).toBe(
+      'radial-gradient(circle, #fe9d01 0%, #ff5733 100%)'
+    );
+    expect(psGradientToCss({ type: 'radial', angle: 90, reverse: true, stops })).toBe(
+      'radial-gradient(circle, #ff5733 0%, #fe9d01 100%)'
+    );
 
     expect(
       psShadowToCss([

@@ -11,6 +11,7 @@ import {
   PanelsTopLeft,
   Plus,
   RectangleHorizontal,
+  RefreshCw,
   Search,
   Type,
   X,
@@ -31,6 +32,7 @@ import { cn } from '@/lib/utils';
 import { type PsOriginal, readPsBoard, readPsOriginal } from '../host/ps-original';
 import { useTranslation } from '../host/translation';
 import { getPluginCtx, notify } from '../vetta/src/plugin-context';
+import { PsImportDialog } from './PsImportDialog';
 import { PsSlices, SlicePreview } from './PsSlices';
 import {
   boardDraft,
@@ -38,6 +40,7 @@ import {
   inspectLayers,
   layersAt,
   measure,
+  measureGuides,
   type PsLayer,
   pageAssets,
   px,
@@ -125,7 +128,7 @@ function Metrics({ values }: { values: Record<string, string | undefined> }) {
             <div key={key} className="contents">
               <dt className="text-muted-foreground">{key}</dt>
               <dd className="select-text text-right wrap-anywhere">
-                {value.startsWith('#') && (
+                {(value.startsWith('#') || /^rgba?\(/i.test(value)) && (
                   <span
                     className="mr-1.5 inline-block size-3 rounded-sm border border-line align-middle"
                     style={{ backgroundColor: value }}
@@ -293,8 +296,21 @@ function Stage({
   const { spec } = page;
   const { t } = useTranslation();
   const view = useRef<HTMLDivElement>(null);
+  const stageRef = useRef<HTMLButtonElement>(null);
   const [manual, setManual] = useState<number | null>(null);
   const [fit, setFit] = useState(1);
+  const [spaceHeld, setSpaceHeld] = useState(false);
+  const [panning, setPanning] = useState(false);
+  const pendingScrollRef = useRef<{ zoom: number; left: number; top: number } | null>(null);
+  const panRef = useRef<{
+    x: number;
+    y: number;
+    left: number;
+    top: number;
+    moved: boolean;
+  } | null>(null);
+  const suppressClickRef = useRef(false);
+
   useLayoutEffect(() => {
     const el = view.current!;
     const update = () =>
@@ -311,6 +327,116 @@ function Stage({
     return () => ro.disconnect();
   }, [spec]);
   const zoom = manual ?? fit;
+  const zoomRef = useRef(zoom);
+  zoomRef.current = zoom;
+
+  useLayoutEffect(() => {
+    const next = pendingScrollRef.current;
+    if (next && next.zoom === zoom && view.current) {
+      pendingScrollRef.current = null;
+      view.current.scrollLeft = next.left;
+      view.current.scrollTop = next.top;
+    }
+  }, [zoom]);
+
+  useEffect(() => {
+    const el = view.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      const prevZoom = zoomRef.current;
+      const factor = Math.exp(-Math.max(-120, Math.min(120, e.deltaY)) * 0.004);
+      const nextZoom = Math.max(0.02, Math.min(4, prevZoom * factor));
+      if (Math.abs(nextZoom - prevZoom) < 0.0001) return;
+      const stageEl = stageRef.current;
+      if (stageEl) {
+        const viewRect = el.getBoundingClientRect();
+        const stageRect = stageEl.getBoundingClientRect();
+        const cursorInViewX = e.clientX - viewRect.left;
+        const cursorInViewY = e.clientY - viewRect.top;
+        const worldX = (e.clientX - stageRect.left) / prevZoom;
+        const worldY = (e.clientY - stageRect.top) / prevZoom;
+        const nextStageW = spec.width * nextZoom;
+        const nextStageH = spec.height * nextZoom;
+        const stageOffsetX = Math.max(32, (el.clientWidth - nextStageW) / 2);
+        const stageOffsetY = Math.max(32, (el.clientHeight - nextStageH) / 2);
+        pendingScrollRef.current = {
+          zoom: nextZoom,
+          left: Math.max(0, stageOffsetX + worldX * nextZoom - cursorInViewX),
+          top: Math.max(0, stageOffsetY + worldY * nextZoom - cursorInViewY),
+        };
+      }
+      setManual(nextZoom);
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, [spec.width, spec.height]);
+
+  useEffect(() => {
+    const isEditable = (target: EventTarget | null) => {
+      if (!(target instanceof HTMLElement)) return false;
+      const tag = target.tagName;
+      return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code === 'Space' && !e.repeat && !isEditable(e.target)) {
+        setSpaceHeld(true);
+      }
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.code === 'Space') setSpaceHeld(false);
+    };
+    const onBlur = () => setSpaceHeld(false);
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onBlur);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onBlur);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!panning) return;
+    const onMove = (e: globalThis.MouseEvent) => {
+      const pan = panRef.current;
+      const el = view.current;
+      if (!pan || !el) return;
+      const dx = e.clientX - pan.x;
+      const dy = e.clientY - pan.y;
+      if (Math.hypot(dx, dy) > 3) pan.moved = true;
+      el.scrollLeft = pan.left - dx;
+      el.scrollTop = pan.top - dy;
+    };
+    const onUp = () => {
+      const pan = panRef.current;
+      panRef.current = null;
+      setPanning(false);
+      if (pan?.moved) {
+        suppressClickRef.current = true;
+        queueMicrotask(() => {
+          suppressClickRef.current = false;
+        });
+      }
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+    return () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+  }, [panning]);
+
+  const guides = useMemo(
+    () =>
+      selected && hover && selected !== hover
+        ? measureGuides(selected.node, hover.node, scale)
+        : [],
+    [selected, hover, scale]
+  );
+
   const lastPick = useRef<{ x: number; y: number; layer: PsLayer | null } | null>(null);
   const point = (e: MouseEvent<HTMLButtonElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
@@ -374,10 +500,30 @@ function Stage({
           <Maximize />
         </Button>
       </div>
-      <div ref={view} className="flex min-h-0 flex-1 overflow-auto p-8">
+      <div
+        ref={view}
+        className="flex min-h-0 flex-1 overflow-auto p-8"
+        onMouseDown={(e) => {
+          if (e.button === 1 || (e.button === 0 && spaceHeld)) {
+            const el = view.current;
+            if (!el) return;
+            e.preventDefault();
+            panRef.current = {
+              x: e.clientX,
+              y: e.clientY,
+              left: el.scrollLeft,
+              top: el.scrollTop,
+              moved: false,
+            };
+            setPanning(true);
+          }
+        }}
+      >
         <button
+          ref={stageRef}
           type="button"
           onClick={(e) => {
+            if (suppressClickRef.current || spaceHeld) return;
             const { x, y, displayScale } = point(e);
             const keyboard = e.detail === 0;
             const hits = keyboard ? layers : layersAt(layers, x, y);
@@ -394,11 +540,15 @@ function Stage({
             onHover(null);
           }}
           onMouseMove={(e) => {
+            if (panning) return;
             const { x, y } = point(e);
             onHover(layersAt(layers, x, y)[0] ?? null);
           }}
           onMouseLeave={() => onHover(null)}
-          className="relative m-auto shrink-0 cursor-crosshair border-0 p-0 shadow-md outline-none focus-visible:ring-2 focus-visible:ring-brand"
+          className={cn(
+            'relative m-auto shrink-0 border-0 p-0 shadow-md outline-none focus-visible:ring-2 focus-visible:ring-brand',
+            panning ? 'cursor-grabbing' : spaceHeld ? 'cursor-grab' : 'cursor-crosshair'
+          )}
           style={{ width: spec.width * zoom, height: spec.height * zoom }}
         >
           <img
@@ -433,6 +583,58 @@ function Stage({
               </span>
             )}
           </span>
+          {guides.length > 0 && (
+            <span data-slot="ps-guides" className="pointer-events-none absolute inset-0">
+              <svg
+                aria-hidden="true"
+                viewBox={`0 0 ${spec.width} ${spec.height}`}
+                className="absolute inset-0 size-full overflow-visible text-destructive"
+              >
+                {guides.map((g) => (
+                  <g key={`${g.axis}-${g.x1}-${g.y1}-${g.x2}-${g.y2}`}>
+                    {g.ext && (
+                      <line
+                        x1={g.ext.x1}
+                        y1={g.ext.y1}
+                        x2={g.ext.x2}
+                        y2={g.ext.y2}
+                        stroke="currentColor"
+                        strokeOpacity={0.55}
+                        strokeWidth={1}
+                        strokeDasharray="3 3"
+                        vectorEffect="non-scaling-stroke"
+                      />
+                    )}
+                    <line
+                      x1={g.x1}
+                      y1={g.y1}
+                      x2={g.x2}
+                      y2={g.y2}
+                      stroke="currentColor"
+                      strokeWidth={1.25}
+                      vectorEffect="non-scaling-stroke"
+                    />
+                  </g>
+                ))}
+              </svg>
+              {guides.map((g) => {
+                const mx = (g.x1 + g.x2) / 2;
+                const my = (g.y1 + g.y2) / 2;
+                return (
+                  <span
+                    key={`label-${g.axis}-${g.x1}-${g.y1}-${g.x2}-${g.y2}`}
+                    style={{
+                      left: `${(100 * mx) / spec.width}%`,
+                      top: `${(100 * my) / spec.height}%`,
+                    }}
+                    className="absolute -translate-x-1/2 -translate-y-1/2 whitespace-nowrap rounded-sm bg-destructive px-1 py-px text-[10px] leading-tight font-medium text-destructive-foreground shadow-xs"
+                  >
+                    {g.label}
+                  </span>
+                );
+              })}
+            </span>
+          )}
         </button>
       </div>
     </div>
@@ -454,20 +656,30 @@ function ErrorState({ retry }: { retry: () => void }) {
 function Reader({
   original,
   cwd,
+  initialBoardId,
+  onBoardChange,
   onBack,
+  onReload,
 }: {
   original: PsOriginal;
   cwd: string;
+  initialBoardId: string | null;
+  onBoardChange: (id: string) => void;
   onBack: () => void;
+  onReload: () => void;
 }) {
   const { locale, t } = useTranslation();
-  const [board, setBoard] = useState(original.boards[0]);
+  const [board, setBoard] = useState(
+    () => original.boards.find((b) => b.id === initialBoardId) ?? original.boards[0]
+  );
   const [page, setPage] = useState<Page | null>();
   const [selected, select] = useState<PsLayer | null>(null);
   const [hover, setHover] = useState<PsLayer | null>(null);
   const [assets, setAssets] = useState(false);
   const [raw, setRaw] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [updating, setUpdating] = useState(false);
+  const canUpdate = Boolean(window.electronAPI?.design?.ps);
   const scale = raw ? 1 : original.scale;
   const layers = useMemo(() => (page ? inspectLayers(page.spec) : []), [page]);
   const groups = useMemo(() => pageAssets(layers), [layers]);
@@ -487,6 +699,7 @@ function Reader({
     };
   }, [original, board.id, page]);
   const change = (item: PsBoardSummary) => {
+    onBoardChange(item.id);
     setPage(undefined);
     select(null);
     setHover(null);
@@ -533,6 +746,18 @@ function Reader({
           {original.name}
         </span>
         <span className="mr-auto shrink-0 text-muted-foreground">{t('gallery.ps.original')}</span>
+        {canUpdate && (
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={busy}
+            onClick={() => setUpdating(true)}
+            title={t('psView.updateHint')}
+          >
+            <RefreshCw />
+            {t('psView.update')}
+          </Button>
+        )}
         <Button
           size="sm"
           variant="outline"
@@ -676,6 +901,16 @@ function Reader({
           <span className="m-auto text-muted-foreground">{t('gallery.ps.loading')}</span>
         )}
       </div>
+      {updating && (
+        <PsImportDialog
+          targetProject={{ projectId: original.projectId, name: original.name, cwd }}
+          onClose={() => setUpdating(false)}
+          onCommitted={() => {
+            setUpdating(false);
+            onReload();
+          }}
+        />
+      )}
     </>
   );
 }
@@ -683,6 +918,12 @@ function Reader({
 function Project({ projectId, cwd, onBack }: Props) {
   const { t } = useTranslation();
   const [original, setOriginal] = useState<PsOriginal | null>();
+  const [reloadEpoch, setReloadEpoch] = useState(0);
+  const activeBoardIdRef = useRef<string | null>(null);
+  const reload = useCallback(() => {
+    setReloadEpoch((n) => n + 1);
+    setOriginal(undefined);
+  }, []);
   useEffect(() => {
     if (original !== undefined) return;
     let live = true;
@@ -698,7 +939,21 @@ function Project({ projectId, cwd, onBack }: Props) {
       live = false;
     };
   }, [projectId, original]);
-  if (original) return <Reader original={original} cwd={cwd} onBack={onBack} />;
+  if (original) {
+    return (
+      <Reader
+        key={reloadEpoch}
+        original={original}
+        cwd={cwd}
+        initialBoardId={activeBoardIdRef.current}
+        onBoardChange={(id) => {
+          activeBoardIdRef.current = id;
+        }}
+        onBack={onBack}
+        onReload={reload}
+      />
+    );
+  }
   return (
     <>
       <Button className="m-3 self-start" variant="ghost" onClick={onBack}>

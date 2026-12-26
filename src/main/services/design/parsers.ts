@@ -101,8 +101,9 @@ export function parsePs(v: unknown): DesignPsRequest | null {
   }
   if (
     v.op === 'commit' &&
-    keys(v, ['op', 'packageId', 'projectName', 'boardIds', 'scale', 'locale']) &&
+    keys(v, ['op', 'packageId', 'projectName', 'targetProjectId', 'boardIds', 'scale', 'locale']) &&
     token(v.packageId) &&
+    (v.targetProjectId === undefined || token(v.targetProjectId)) &&
     validDesignProjectName(v.projectName) &&
     strings(v.boardIds, PS_HANDOFF_MAX_BOARDS) &&
     v.boardIds.length > 0 &&
@@ -115,6 +116,7 @@ export function parsePs(v: unknown): DesignPsRequest | null {
       op: 'commit',
       packageId: v.packageId,
       projectName: v.projectName,
+      ...(typeof v.targetProjectId === 'string' ? { targetProjectId: v.targetProjectId } : {}),
       boardIds: [...v.boardIds],
       ...(v.scale === 1 || v.scale === 2 || v.scale === 3 ? { scale: v.scale } : {}),
       ...(typeof v.locale === 'string' ? { locale: v.locale } : {}),

@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   buildPsHandoffDraft,
   buildPsHandoffFiles,
+  mergePsHandoffFiles,
   PS_HANDOFF_EXTENSION,
   PS_HANDOFF_FORMAT,
   parsePsBoardSpec,
@@ -321,5 +322,155 @@ describe('PS handoff (.psvet) archive protocol', () => {
       /too many assets/i
     );
     expect(() => parsePsHandoffManifest(manifest)).toThrow(/too many assets/i);
+  });
+
+  it('允许径向渐变并支持与已有原稿合并更新：保留未选旧画板和旧切图，新切图内容寻址不覆盖', () => {
+    const PNG_B = Uint8Array.from([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44,
+      0x52, 0x01, 0x02,
+    ]);
+    const initial = parsePsHandoffArchive(makeArchive());
+    const initialBuilt = buildPsHandoffFiles(initial, ['board-01', 'board-02'], { scale: 2 });
+    const existingManifest = parsePsHandoffManifest(initialBuilt.files.get('manifest.json')!);
+    const existingSpecs = new Map(
+      existingManifest.boards.map((b) => [
+        b.id,
+        parsePsBoardSpec(initialBuilt.files.get(b.spec)!, b, existingManifest.assets),
+      ])
+    );
+
+    // 推送更新：board-01 改内容并换新切图 PNG_B（同文件名 asset-1.png），新增 board-03（带径向渐变），未选 board-02
+    const updatedArchive = makeArchive({
+      'manifest.json': enc({
+        schemaVersion: 1,
+        format: PS_HANDOFF_FORMAT,
+        name: '香仓-易化宝-小程序',
+        exportedAt: '2026-12-26T12:00:00.000Z',
+        source: { app: 'photoshop', version: '25.0.0', pluginVersion: '0.1.0', scale: 2 },
+        tokens: {
+          colors: [{ hex: '#007bff', count: 10 }],
+          fontSizes: [28],
+          radii: [12],
+          fonts: [],
+        },
+        boards: [
+          {
+            id: 'incoming-1',
+            title: '货源大厅',
+            width: 750,
+            height: 1600,
+            x: 0,
+            y: 0,
+            preview: 'boards/incoming-1/preview.png',
+            spec: 'boards/incoming-1/spec.json',
+          },
+          {
+            id: 'board-03',
+            title: '个人中心',
+            width: 750,
+            height: 1547,
+            x: 1660,
+            y: 0,
+            preview: 'boards/board-03/preview.png',
+            spec: 'boards/board-03/spec.json',
+          },
+        ],
+        assets: [{ id: 'asset-1', path: 'assets/asset-1.png', width: 64, height: 64 }],
+      }),
+      'boards/board-01/preview.png': null,
+      'boards/board-01/spec.json': null,
+      'boards/board-02/preview.png': null,
+      'boards/board-02/spec.json': null,
+      'boards/incoming-1/preview.png': PNG_B,
+      'boards/incoming-1/spec.json': enc({
+        id: 'incoming-1',
+        title: '货源大厅',
+        width: 750,
+        height: 1600,
+        texts: [
+          {
+            id: 't1',
+            name: '标题',
+            text: '货源大厅新版',
+            x: 100,
+            y: 100,
+            w: 200,
+            h: 36,
+            fontSize: 36,
+          },
+        ],
+        boxes: [],
+        assets: [
+          {
+            id: 'a1',
+            name: 'icon_new',
+            assetId: 'asset-1',
+            path: 'assets/asset-1.png',
+            x: 48,
+            y: 352,
+            w: 64,
+            h: 64,
+          },
+        ],
+      }),
+      'boards/board-03/preview.png': PNG_B,
+      'boards/board-03/spec.json': enc({
+        id: 'board-03',
+        title: '个人中心',
+        width: 750,
+        height: 1547,
+        texts: [],
+        boxes: [
+          {
+            id: 'b3',
+            name: '径向光晕',
+            x: 0,
+            y: 0,
+            w: 200,
+            h: 200,
+            gradient: 'radial-gradient(circle, #007bff 0%, rgba(0,123,255,0) 100%)',
+          },
+        ],
+        assets: [],
+      }),
+      'assets/asset-1.png': PNG_B,
+      'assets/asset-2.png': null,
+    });
+
+    const incoming = parsePsHandoffArchive(updatedArchive);
+    expect(incoming.specs.get('board-03')?.boxes[0]?.gradient).toBe(
+      'radial-gradient(circle, #007bff 0%, rgba(0,123,255,0) 100%)'
+    );
+
+    const merged = mergePsHandoffFiles(
+      { manifest: existingManifest, specs: existingSpecs },
+      incoming,
+      ['incoming-1', 'board-03'],
+      { scale: 2 }
+    );
+    expect(merged.replacedBoardCount).toBe(1);
+    expect(merged.addedBoardCount).toBe(1);
+    expect(merged.boards.map((b) => [b.id, b.title])).toEqual([
+      ['board-01', '货源大厅'],
+      ['board-02', '法人信息1'],
+      ['board-03', '个人中心'],
+    ]);
+    // 绝不覆写旧画板 board-02 仍在引用的 assets/asset-1.png 或 assets/asset-2.png
+    expect(merged.files.has('assets/asset-1.png')).toBe(false);
+    expect(merged.files.has('assets/asset-2.png')).toBe(false);
+    const writtenAssetPaths = [...merged.files.keys()].filter((k) => k.startsWith('assets/'));
+    expect(writtenAssetPaths).toHaveLength(1);
+    expect(writtenAssetPaths[0]).toMatch(/^assets\/asset-[a-f0-9]{16}\.png$/);
+    // 合并后的 manifest 同时保留旧画板 asset-2 与新画板内容寻址素材
+    const mergedManifest = parsePsHandoffManifest(merged.files.get('manifest.json')!);
+    expect(mergedManifest.boards).toHaveLength(3);
+    expect(mergedManifest.assets.has('asset-2')).toBe(true);
+    expect(
+      parsePsBoardSpec(
+        merged.files.get('boards/board-01/spec.json')!,
+        mergedManifest.boards[0],
+        mergedManifest.assets
+      ).texts[0]?.text
+    ).toBe('货源大厅新版');
   });
 });

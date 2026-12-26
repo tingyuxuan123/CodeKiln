@@ -179,6 +179,7 @@ export type DesignPsRequest =
       op: 'commit';
       packageId: string;
       projectName: string;
+      targetProjectId?: string;
       boardIds: string[];
       scale?: PsHandoffScale;
       locale?: string;
@@ -199,6 +200,9 @@ export type DesignPsResponse =
           draft: string;
           boardCount: number;
           assetCount: number;
+          updated?: boolean;
+          replacedBoardCount?: number;
+          addedBoardCount?: number;
         }
       | { discarded: true }
     ));

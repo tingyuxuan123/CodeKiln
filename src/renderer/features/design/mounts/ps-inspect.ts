@@ -65,6 +65,25 @@ function insets(a: Rect, b: Rect, scale: PsDesignScale) {
     };
 }
 
+export interface PsMeasureGuide {
+  axis: 'x' | 'y';
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  label: string;
+  ext?: { x1: number; y1: number; x2: number; y2: number };
+}
+
+function containsRect(outer: Rect, inner: Rect): boolean {
+  return (
+    inner.x >= outer.x &&
+    inner.y >= outer.y &&
+    inner.x + inner.w <= outer.x + outer.w &&
+    inner.y + inner.h <= outer.y + outer.h
+  );
+}
+
 /** Compare in PS coordinates first; rounding the individual edges loses half-pixel gaps. */
 export function measure(a: Rect, b: Rect, scale: PsDesignScale) {
   return (
@@ -74,6 +93,130 @@ export function measure(a: Rect, b: Rect, scale: PsDesignScale) {
       y: px(Math.max(0, a.y - b.y - b.h, b.y - a.y - a.h), scale),
     }
   );
+}
+
+/** Build canvas redline segments between a selected layer `a` and hovered layer `b` in PS coords. */
+export function measureGuides(a: Rect, b: Rect, scale: PsDesignScale): PsMeasureGuide[] {
+  const guides: PsMeasureGuide[] = [];
+
+  if (containsRect(a, b) || containsRect(b, a)) {
+    const outer = containsRect(a, b) ? a : b;
+    const inner = containsRect(a, b) ? b : a;
+    const left = inner.x - outer.x;
+    const right = outer.x + outer.w - (inner.x + inner.w);
+    const top = inner.y - outer.y;
+    const bottom = outer.y + outer.h - (inner.y + inner.h);
+    const cx = inner.x + inner.w / 2;
+    const cy = inner.y + inner.h / 2;
+    if (left > 0) {
+      guides.push({
+        axis: 'x',
+        x1: outer.x,
+        y1: cy,
+        x2: inner.x,
+        y2: cy,
+        label: String(px(left, scale)),
+      });
+    }
+    if (right > 0) {
+      guides.push({
+        axis: 'x',
+        x1: inner.x + inner.w,
+        y1: cy,
+        x2: outer.x + outer.w,
+        y2: cy,
+        label: String(px(right, scale)),
+      });
+    }
+    if (top > 0) {
+      guides.push({
+        axis: 'y',
+        x1: cx,
+        y1: outer.y,
+        x2: cx,
+        y2: inner.y,
+        label: String(px(top, scale)),
+      });
+    }
+    if (bottom > 0) {
+      guides.push({
+        axis: 'y',
+        x1: cx,
+        y1: inner.y + inner.h,
+        x2: cx,
+        y2: outer.y + outer.h,
+        label: String(px(bottom, scale)),
+      });
+    }
+    return guides;
+  }
+
+  const aRight = a.x + a.w;
+  const aBottom = a.y + a.h;
+  const bRight = b.x + b.w;
+  const bBottom = b.y + b.h;
+  const aMidX = a.x + a.w / 2;
+  const aMidY = a.y + a.h / 2;
+
+  const gapRight = b.x - aRight;
+  const gapLeft = a.x - bRight;
+  if (gapRight > 0 || gapLeft > 0) {
+    const x1 = gapRight > 0 ? aRight : bRight;
+    const x2 = gapRight > 0 ? b.x : a.x;
+    const dist = gapRight > 0 ? gapRight : gapLeft;
+    const ovTop = Math.max(a.y, b.y);
+    const ovBottom = Math.min(aBottom, bBottom);
+    const y = ovBottom > ovTop ? (ovTop + ovBottom) / 2 : aMidY;
+    const ext =
+      ovBottom > ovTop
+        ? undefined
+        : {
+            x1: gapRight > 0 ? b.x : bRight,
+            y1: b.y > aMidY ? b.y : bBottom,
+            x2: gapRight > 0 ? b.x : bRight,
+            y2: aMidY,
+          };
+    guides.push({
+      axis: 'x',
+      x1,
+      y1: y,
+      x2,
+      y2: y,
+      label: String(px(dist, scale)),
+      ...(ext ? { ext } : {}),
+    });
+  }
+
+  const gapBottom = b.y - aBottom;
+  const gapTop = a.y - bBottom;
+  if (gapBottom > 0 || gapTop > 0) {
+    const y1 = gapBottom > 0 ? aBottom : bBottom;
+    const y2 = gapBottom > 0 ? b.y : a.y;
+    const dist = gapBottom > 0 ? gapBottom : gapTop;
+    const ovLeft = Math.max(a.x, b.x);
+    const ovRight = Math.min(aRight, bRight);
+    const x = ovRight > ovLeft ? (ovLeft + ovRight) / 2 : aMidX;
+    const ext =
+      ovRight > ovLeft
+        ? undefined
+        : {
+            x1: b.x > aMidX ? b.x : bRight,
+            y1: gapBottom > 0 ? b.y : bBottom,
+            x2: aMidX,
+            y2: gapBottom > 0 ? b.y : bBottom,
+          };
+    guides.push({
+      axis: 'y',
+      x1: x,
+      y1,
+      x2: x,
+      y2,
+      label: String(px(dist, scale)),
+      ...(ext ? { ext } : {}),
+    });
+  }
+
+  return guides;
 }
 
 export function assetFileName(name: string, assetId: string, mime: string) {

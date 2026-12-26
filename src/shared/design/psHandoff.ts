@@ -105,7 +105,7 @@ export interface PsBoardSpec {
   assets: PsAssetPlacement[];
 }
 
-interface PsHandoffManifest {
+export interface PsHandoffManifest {
   name: string;
   exportedAt: string;
   scale: PsDesignScale;
@@ -156,7 +156,7 @@ const ASSET_ID_RE = /^[a-z0-9][a-z0-9_-]{0,95}$/i;
 const ASSET_PATH_RE = /^assets\/[a-z0-9][a-z0-9_.-]{0,127}\.(?:png|jpe?g|webp)$/i;
 const HEX_COLOR_RE = /^#(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
 const CSS_COLOR_RE = /^(?:#(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})|rgba?\([^()<>]{1,64}\))$/i;
-const SAFE_GRADIENT_RE = /^linear-gradient\([^<>;"'`]{4,240}\)$/i;
+const SAFE_GRADIENT_RE = /^(?:linear|radial)-gradient\([^<>;"'`]{4,240}\)$/i;
 const SAFE_BORDER_RE =
   /^\d+(?:\.\d+)?px (?:solid|dashed) (?:#[0-9a-f]{3,8}|rgba?\([^()<>]{1,64}\))$/i;
 const SAFE_SHADOW_RE = /^[0-9a-zA-Z.,() #%+-]{4,240}$/;
@@ -703,6 +703,368 @@ function buildIndexMd(parsed: ParsedPsHandoff, paths: string[]): string {
   ].join('\n');
 }
 
+function enrichBoardSpec(spec: PsBoardSpec, scale: PsDesignScale) {
+  return {
+    ...spec,
+    scale,
+    logicalWidth: Math.round(spec.width / scale),
+    logicalHeight: Math.round(spec.height / scale),
+    texts: spec.texts.map((t) => ({
+      ...t,
+      logicalX: roundLogical(t.x, scale),
+      logicalY: roundLogical(t.y, scale),
+      logicalW: roundLogical(t.w, scale),
+      logicalH: roundLogical(t.h, scale),
+      ...(t.fontSize !== undefined ? { logicalFontSize: roundLogical(t.fontSize, scale) } : {}),
+      ...(t.lineHeight !== undefined
+        ? { logicalLineHeight: roundLogical(t.lineHeight, scale) }
+        : {}),
+    })),
+    boxes: spec.boxes.map((b) => ({
+      ...b,
+      logicalX: roundLogical(b.x, scale),
+      logicalY: roundLogical(b.y, scale),
+      logicalW: roundLogical(b.w, scale),
+      logicalH: roundLogical(b.h, scale),
+      ...(b.radii
+        ? {
+            logicalRadii: b.radii.map((r) => roundLogical(r, scale)) as [
+              number,
+              number,
+              number,
+              number,
+            ],
+          }
+        : {}),
+    })),
+    assets: spec.assets.map((a) => ({
+      ...a,
+      logicalX: roundLogical(a.x, scale),
+      logicalY: roundLogical(a.y, scale),
+      logicalW: roundLogical(a.w, scale),
+      logicalH: roundLogical(a.h, scale),
+    })),
+  };
+}
+
+const SHA256_K = new Uint32Array([
+  0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+  0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+  0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+  0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+  0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+  0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+  0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+  0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+]);
+
+function sha256HexSync(data: Uint8Array): string {
+  const len = data.byteLength;
+  const paddedLen = Math.ceil((len + 9) / 64) * 64;
+  const buf = new Uint8Array(paddedLen);
+  buf.set(data);
+  buf[len] = 0x80;
+  const view = new DataView(buf.buffer);
+  const bitLenHi = Math.floor(len / 0x20000000);
+  const bitLenLo = (len << 3) >>> 0;
+  view.setUint32(paddedLen - 8, bitLenHi, false);
+  view.setUint32(paddedLen - 4, bitLenLo, false);
+
+  let h0 = 0x6a09e667;
+  let h1 = 0xbb67ae85;
+  let h2 = 0x3c6ef372;
+  let h3 = 0xa54ff53a;
+  let h4 = 0x510e527f;
+  let h5 = 0x9b05688c;
+  let h6 = 0x1f83d9ab;
+  let h7 = 0x5be0cd19;
+  const w = new Uint32Array(64);
+  const rotr = (x: number, n: number) => (x >>> n) | (x << (32 - n));
+
+  for (let offset = 0; offset < paddedLen; offset += 64) {
+    for (let i = 0; i < 16; i++) w[i] = view.getUint32(offset + i * 4, false);
+    for (let i = 16; i < 64; i++) {
+      const s0 = rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >>> 3);
+      const s1 = rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >>> 10);
+      w[i] = (w[i - 16] + s0 + w[i - 7] + s1) >>> 0;
+    }
+    let a = h0;
+    let b = h1;
+    let c = h2;
+    let d = h3;
+    let e = h4;
+    let f = h5;
+    let g = h6;
+    let h = h7;
+    for (let i = 0; i < 64; i++) {
+      const S1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
+      const ch = (e & f) ^ (~e & g);
+      const t1 = (h + S1 + ch + SHA256_K[i] + w[i]) >>> 0;
+      const S0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
+      const maj = (a & b) ^ (a & c) ^ (b & c);
+      const t2 = (S0 + maj) >>> 0;
+      h = g;
+      g = f;
+      f = e;
+      e = (d + t1) >>> 0;
+      d = c;
+      c = b;
+      b = a;
+      a = (t1 + t2) >>> 0;
+    }
+    h0 = (h0 + a) >>> 0;
+    h1 = (h1 + b) >>> 0;
+    h2 = (h2 + c) >>> 0;
+    h3 = (h3 + d) >>> 0;
+    h4 = (h4 + e) >>> 0;
+    h5 = (h5 + f) >>> 0;
+    h6 = (h6 + g) >>> 0;
+    h7 = (h7 + h) >>> 0;
+  }
+  return [h0, h1, h2, h3, h4, h5, h6, h7].map((v) => v.toString(16).padStart(8, '0')).join('');
+}
+
+function extFromBitmapMime(mime: PsAssetMeta['mimeType']): 'png' | 'jpg' | 'webp' {
+  return mime === 'image/jpeg' ? 'jpg' : mime === 'image/webp' ? 'webp' : 'png';
+}
+
+function mergeTokens(existing: PsHandoffTokens, incoming: PsHandoffTokens): PsHandoffTokens {
+  const colorCounts = new Map<string, number>();
+  for (const c of [...existing.colors, ...incoming.colors]) {
+    colorCounts.set(c.hex, Math.max(colorCounts.get(c.hex) ?? 0, c.count));
+  }
+  return {
+    colors: [...colorCounts.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 64)
+      .map(([hex, count]) => ({ hex, count })),
+    fontSizes: [...new Set([...existing.fontSizes, ...incoming.fontSizes])]
+      .sort((a, b) => a - b)
+      .slice(0, 32),
+    radii: [...new Set([...existing.radii, ...incoming.radii])].sort((a, b) => a - b).slice(0, 32),
+    fonts: [...new Set([...incoming.fonts, ...existing.fonts])].slice(0, 24),
+  };
+}
+
+export interface ExistingPsHandoff {
+  manifest: PsHandoffManifest;
+  specs: ReadonlyMap<string, PsBoardSpec>;
+}
+
+/**
+ * Merge newly pushed/imported PS boards into an existing project's `ps-handoff` bundle.
+ * Preserves untouched boards & their legacy asset filenames, and writes incoming assets
+ * under content-addressed `assets/asset-<sha256-16>.<ext>` paths so nothing is clobbered.
+ */
+export function mergePsHandoffFiles(
+  existing: ExistingPsHandoff,
+  incoming: ParsedPsHandoff,
+  selectedBoardIds: readonly string[],
+  options: { scale?: PsDesignScale } = {}
+): {
+  files: Map<string, Uint8Array>;
+  boards: PsBoardSummary[];
+  scale: PsDesignScale;
+  replacedBoardCount: number;
+  addedBoardCount: number;
+} {
+  const scale = options.scale ?? incoming.scale;
+  const selectedSet = new Set(selectedBoardIds);
+  const selected = incoming.boards.filter((b) => selectedSet.has(b.id));
+  if (!selected.length) fail('at least one board must be selected');
+
+  const encoder = new TextEncoder();
+  const files = new Map<string, Uint8Array>();
+  const boards: PsBoardSummary[] = existing.manifest.boards.map((b) => ({ ...b }));
+  const indexById = new Map(boards.map((b, index) => [b.id.toLowerCase(), index]));
+
+  // Build unique-title fallback map for boards whose PS ID changed across exports.
+  const existingTitleCounts = new Map<string, number>();
+  const existingIndexByUniqueTitle = new Map<string, number>();
+  for (let i = 0; i < boards.length; i++) {
+    const title = boards[i].title;
+    const count = (existingTitleCounts.get(title) ?? 0) + 1;
+    existingTitleCounts.set(title, count);
+    if (count === 1) existingIndexByUniqueTitle.set(title, i);
+    else existingIndexByUniqueTitle.delete(title);
+  }
+  const incomingUnmatchedTitleCounts = new Map<string, number>();
+  for (const board of selected) {
+    if (indexById.has(board.id.toLowerCase())) continue;
+    incomingUnmatchedTitleCounts.set(
+      board.title,
+      (incomingUnmatchedTitleCounts.get(board.title) ?? 0) + 1
+    );
+  }
+
+  const usedBoardIds = new Set(boards.map((b) => b.id.toLowerCase()));
+  const nextBoardId = (preferred: string): string => {
+    if (!usedBoardIds.has(preferred.toLowerCase())) {
+      usedBoardIds.add(preferred.toLowerCase());
+      return preferred;
+    }
+    for (let seq = 1; ; seq++) {
+      const candidate = `board-${String(seq).padStart(2, '0')}`;
+      if (!usedBoardIds.has(candidate)) {
+        usedBoardIds.add(candidate);
+        return candidate;
+      }
+    }
+  };
+
+  const mergedAssets = new Map<string, PsAssetMeta>(existing.manifest.assets);
+  const assetBySha = new Map<string, PsAssetMeta>();
+  for (const meta of mergedAssets.values()) {
+    if (meta.sha256) assetBySha.set(meta.sha256, meta);
+  }
+
+  const registerIncomingAsset = (incomingAssetId: string): PsAssetMeta => {
+    const entry = incoming.assets.get(incomingAssetId);
+    if (!entry) fail(`missing incoming asset ${incomingAssetId}`);
+    const sha256 = sha256HexSync(entry.bytes);
+    const existingSame = assetBySha.get(sha256);
+    if (existingSame) return existingSame;
+    const ext = extFromBitmapMime(entry.meta.mimeType);
+    let id = `asset-${sha256.slice(0, 16)}`;
+    for (let suffix = 2; mergedAssets.has(id); suffix++) {
+      id = `asset-${sha256.slice(0, 16)}-${suffix}`;
+    }
+    const meta: PsAssetMeta = {
+      id,
+      path: `assets/${id}.${ext}`,
+      width: entry.meta.width,
+      height: entry.meta.height,
+      mimeType: entry.meta.mimeType,
+      sha256,
+    };
+    mergedAssets.set(id, meta);
+    assetBySha.set(sha256, meta);
+    files.set(meta.path, entry.bytes);
+    return meta;
+  };
+
+  let replacedBoardCount = 0;
+  let addedBoardCount = 0;
+  const updatedBoardIds = new Set<string>();
+  const referencedAssetIds = new Set<string>();
+
+  for (const incomingBoard of selected) {
+    const preview = incoming.previews.get(incomingBoard.id);
+    const previewMime = incoming.previewMimes.get(incomingBoard.id);
+    const spec = incoming.specs.get(incomingBoard.id);
+    if (!preview || !previewMime || !spec) fail(`incomplete board ${incomingBoard.id}`);
+
+    let matchIndex = indexById.get(incomingBoard.id.toLowerCase());
+    if (matchIndex === undefined && incomingUnmatchedTitleCounts.get(incomingBoard.title) === 1) {
+      matchIndex = existingIndexByUniqueTitle.get(incomingBoard.title);
+    }
+
+    const targetId =
+      matchIndex !== undefined ? boards[matchIndex].id : nextBoardId(incomingBoard.id);
+    const previewPath = `boards/${targetId}/preview.${extFromBitmapMime(previewMime)}`;
+    const specPath = `boards/${targetId}/spec.json`;
+    files.set(previewPath, preview);
+
+    const remappedSpec: PsBoardSpec = {
+      ...spec,
+      id: targetId,
+      assets: spec.assets.map((placement) => {
+        const meta = registerIncomingAsset(placement.assetId);
+        referencedAssetIds.add(meta.id);
+        return { ...placement, assetId: meta.id, path: meta.path };
+      }),
+    };
+    files.set(
+      specPath,
+      encoder.encode(`${JSON.stringify(enrichBoardSpec(remappedSpec, scale), null, 2)}\n`)
+    );
+
+    const summary: PsBoardSummary = {
+      id: targetId,
+      title: incomingBoard.title,
+      width: incomingBoard.width,
+      height: incomingBoard.height,
+      x: incomingBoard.x,
+      y: incomingBoard.y,
+      preview: previewPath,
+      spec: specPath,
+      textCount: remappedSpec.texts.length,
+      boxCount: remappedSpec.boxes.length,
+      assetCount: remappedSpec.assets.length,
+    };
+
+    if (matchIndex !== undefined) {
+      boards[matchIndex] = summary;
+      replacedBoardCount++;
+    } else {
+      boards.push(summary);
+      indexById.set(targetId.toLowerCase(), boards.length - 1);
+      addedBoardCount++;
+    }
+    updatedBoardIds.add(targetId);
+  }
+
+  if (boards.length > PS_HANDOFF_MAX_BOARDS) {
+    fail(`too many boards after merge (max ${PS_HANDOFF_MAX_BOARDS})`);
+  }
+
+  // Keep assets referenced by untouched boards as well.
+  for (const board of boards) {
+    if (updatedBoardIds.has(board.id)) continue;
+    const oldSpec = existing.specs.get(board.id);
+    if (!oldSpec) {
+      for (const id of existing.manifest.assets.keys()) referencedAssetIds.add(id);
+      break;
+    }
+    for (const placement of oldSpec.assets) referencedAssetIds.add(placement.assetId);
+  }
+
+  const manifestAssets = [...referencedAssetIds]
+    .map((id) => mergedAssets.get(id))
+    .filter((meta): meta is PsAssetMeta => meta !== undefined);
+  if (manifestAssets.length > MAX_ASSETS) {
+    fail(`too many assets after merge (max ${MAX_ASSETS})`);
+  }
+
+  const tokens = mergeTokens(existing.manifest.tokens, incoming.tokens);
+  const mergedForDocs: ParsedPsHandoff = {
+    ...incoming,
+    name: existing.manifest.name || incoming.name,
+    scale,
+    tokens,
+    boards,
+  };
+  const manifestOut = {
+    schemaVersion: 1,
+    format: PS_HANDOFF_FORMAT,
+    name: mergedForDocs.name,
+    exportedAt: incoming.exportedAt,
+    source: { ...incoming.source, scale },
+    tokens,
+    boards: boards.map((b) => ({
+      ...b,
+      logicalWidth: Math.round(b.width / scale),
+      logicalHeight: Math.round(b.height / scale),
+    })),
+    assets: manifestAssets,
+  };
+
+  files.set('manifest.json', encoder.encode(`${JSON.stringify(manifestOut, null, 2)}\n`));
+  files.set('theme.css', encoder.encode(buildThemeCss(tokens)));
+  files.set('DESIGN.md', encoder.encode(buildDesignMd(mergedForDocs, boards, scale)));
+
+  const allPaths = [
+    'DESIGN.md',
+    'theme.css',
+    'manifest.json',
+    ...boards.flatMap((b) => [b.preview, b.spec]),
+    ...manifestAssets.map((a) => a.path),
+  ].filter((p, i, arr) => arr.indexOf(p) === i);
+  files.set('INDEX.md', encoder.encode(buildIndexMd(mergedForDocs, allPaths)));
+
+  return { files, boards, scale, replacedBoardCount, addedBoardCount };
+}
+
 export function buildPsHandoffFiles(
   parsed: ParsedPsHandoff,
   selectedBoardIds: readonly string[],
@@ -728,49 +1090,10 @@ export function buildPsHandoffFiles(
     files.set(board.preview, preview);
 
     for (const placement of spec.assets) usedAssetIds.add(placement.assetId);
-
-    const enrichedSpec = {
-      ...spec,
-      scale,
-      logicalWidth: Math.round(spec.width / scale),
-      logicalHeight: Math.round(spec.height / scale),
-      texts: spec.texts.map((t) => ({
-        ...t,
-        logicalX: roundLogical(t.x, scale),
-        logicalY: roundLogical(t.y, scale),
-        logicalW: roundLogical(t.w, scale),
-        logicalH: roundLogical(t.h, scale),
-        ...(t.fontSize !== undefined ? { logicalFontSize: roundLogical(t.fontSize, scale) } : {}),
-        ...(t.lineHeight !== undefined
-          ? { logicalLineHeight: roundLogical(t.lineHeight, scale) }
-          : {}),
-      })),
-      boxes: spec.boxes.map((b) => ({
-        ...b,
-        logicalX: roundLogical(b.x, scale),
-        logicalY: roundLogical(b.y, scale),
-        logicalW: roundLogical(b.w, scale),
-        logicalH: roundLogical(b.h, scale),
-        ...(b.radii
-          ? {
-              logicalRadii: b.radii.map((r) => roundLogical(r, scale)) as [
-                number,
-                number,
-                number,
-                number,
-              ],
-            }
-          : {}),
-      })),
-      assets: spec.assets.map((a) => ({
-        ...a,
-        logicalX: roundLogical(a.x, scale),
-        logicalY: roundLogical(a.y, scale),
-        logicalW: roundLogical(a.w, scale),
-        logicalH: roundLogical(a.h, scale),
-      })),
-    };
-    files.set(board.spec, encoder.encode(`${JSON.stringify(enrichedSpec, null, 2)}\n`));
+    files.set(
+      board.spec,
+      encoder.encode(`${JSON.stringify(enrichBoardSpec(spec, scale), null, 2)}\n`)
+    );
   }
 
   const manifestAssets: PsAssetMeta[] = [];

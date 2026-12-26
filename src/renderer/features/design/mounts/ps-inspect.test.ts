@@ -6,6 +6,7 @@ import {
   inspectLayers,
   layersAt,
   measure,
+  measureGuides,
   pageAssets,
 } from './ps-inspect';
 
@@ -71,6 +72,19 @@ describe('PS 原稿查看', () => {
       right: 8.5,
       bottom: 16,
     });
+
+    // 画布红线标尺：嵌套时输出四方向内边距线段，分离时输出水平/垂直间距线段
+    const nestedGuides = measureGuides(rect, { x: 10, y: 6, w: 15, h: 14 }, 2);
+    expect(nestedGuides.map((g) => g.label)).toEqual(['4', '8.5', '2', '16']);
+    const separatedGuides = measureGuides(
+      { x: 10, y: 20, w: 40, h: 30 },
+      { x: 70, y: 80, w: 20, h: 20 },
+      2
+    );
+    expect(separatedGuides.map((g) => [g.axis, g.label])).toEqual([
+      ['x', '10'],
+      ['y', '15'],
+    ]);
   });
   it('按当前画板素材 ID 去重，不按名称合并，保留每个位置', () => {
     const groups = pageAssets(inspectLayers(spec));

@@ -16,18 +16,43 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
-import type { CommittedPsHandoff } from '../host/ps-import';
+import type { CommittedPsHandoff, PsTargetProjectOption } from '../host/ps-import';
 import { useTranslation } from '../host/translation';
 import { notify } from '../vetta/src/plugin-context';
 import { sanitizeDesignName } from '../vetta/src/vetd/scaffold';
 import { DesignRoot } from './DesignRoot';
 
+const PS_ALLOW_LAN_KEY = 'enso:design:ps-allow-lan';
+
 const formatPsConnectionString = (url: string, token: string) => `${url}#${token}`;
 const sanitizePsProjectName = (raw: string) =>
   sanitizeDesignName(raw).replace(/^\.+|\.+$/g, '') || 'Photoshop Design';
 
+function readSavedAllowLan(): boolean {
+  try {
+    return window.localStorage.getItem(PS_ALLOW_LAN_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+function saveAllowLan(allowLan: boolean): void {
+  try {
+    window.localStorage.setItem(PS_ALLOW_LAN_KEY, allowLan ? 'true' : 'false');
+  } catch {
+    // Ignore storage quota or private-mode errors
+  }
+}
+
+export interface PsImportTargetProject {
+  projectId: string;
+  name: string;
+  cwd: string;
+}
+
 interface Props {
   initialPackage?: PsHandoffPackageSummary | null;
+  targetProject?: PsImportTargetProject | null;
   onClose(): void;
   onCommitted(committed: CommittedPsHandoff): void;
 }
@@ -49,13 +74,27 @@ function defaultSelection(pkg: PsHandoffPackageSummary): string[] {
   return pkg.boards.map((b) => b.id);
 }
 
-export function PsImportDialog({ initialPackage = null, onClose, onCommitted }: Props) {
+export function PsImportDialog({
+  initialPackage = null,
+  targetProject = null,
+  onClose,
+  onCommitted,
+}: Props) {
   const { t, locale } = useTranslation();
   const [receiver, setReceiver] = useState<PsReceiverStatus | null>(null);
   const [pkg, setPkg] = useState<PsHandoffPackageSummary | null>(initialPackage);
   const [projectName, setProjectName] = useState(
-    initialPackage ? sanitizePsProjectName(initialPackage.name) : ''
+    targetProject
+      ? sanitizePsProjectName(targetProject.name)
+      : initialPackage
+        ? sanitizePsProjectName(initialPackage.name)
+        : ''
   );
+  const [targetMode, setTargetMode] = useState<'new' | 'existing'>(
+    targetProject ? 'existing' : 'new'
+  );
+  const [projectOptions, setProjectOptions] = useState<PsTargetProjectOption[]>([]);
+  const [targetProjectId, setTargetProjectId] = useState(targetProject?.projectId ?? '');
   const [scale, setScale] = useState<PsHandoffScale>(initialPackage?.scale ?? 2);
   const [selectedIds, setSelectedIds] = useState<string[]>(
     initialPackage ? defaultSelection(initialPackage) : []
@@ -70,20 +109,23 @@ export function PsImportDialog({ initialPackage = null, onClose, onCommitted }: 
   const activePackageIdRef = useRef<string | null>(initialPackage?.packageId ?? null);
   const form = useId();
 
-  const applyPackage = useCallback((next: PsHandoffPackageSummary) => {
-    const previous = activePackageIdRef.current;
-    if (previous && previous !== next.packageId) {
-      void window.electronAPI.design.ps({ op: 'discard', packageId: previous }).catch(() => {});
-    }
-    activePackageIdRef.current = next.packageId;
-    setPkg(next);
-    setProjectName(sanitizePsProjectName(next.name));
-    setScale(next.scale);
-    setSelectedIds(defaultSelection(next));
-    setPreviewBoardId(null);
-    setPreviewUrl(null);
-    setError('');
-  }, []);
+  const applyPackage = useCallback(
+    (next: PsHandoffPackageSummary) => {
+      const previous = activePackageIdRef.current;
+      if (previous && previous !== next.packageId) {
+        void window.electronAPI.design.ps({ op: 'discard', packageId: previous }).catch(() => {});
+      }
+      activePackageIdRef.current = next.packageId;
+      setPkg(next);
+      if (!targetProject) setProjectName(sanitizePsProjectName(next.name));
+      setScale(next.scale);
+      setSelectedIds(defaultSelection(next));
+      setPreviewBoardId(null);
+      setPreviewUrl(null);
+      setError('');
+    },
+    [targetProject]
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -94,11 +136,27 @@ export function PsImportDialog({ initialPackage = null, onClose, onCommitted }: 
     });
     void (async () => {
       const started = await window.electronAPI.design
-        .ps({ op: 'start', allowLan: false })
+        .ps({ op: 'start', allowLan: readSavedAllowLan() })
         .catch(() => null);
       if (cancelled || !live.current) return;
       if (started?.ok && 'status' in started) setReceiver(started.status);
     })();
+    if (!targetProject) {
+      void (async () => {
+        try {
+          const mod = await import('../host/ps-import');
+          const targets =
+            typeof mod.listPsTargetProjects === 'function' ? await mod.listPsTargetProjects() : [];
+          if (cancelled || !live.current) return;
+          setProjectOptions(targets);
+          if (targets.length > 0) {
+            setTargetProjectId((current) => current || targets[0].projectId);
+          }
+        } catch {
+          // Ignore unavailable project list (e.g. partial test mocks or missing IPC)
+        }
+      })();
+    }
     return () => {
       cancelled = true;
       live.current = false;
@@ -112,7 +170,7 @@ export function PsImportDialog({ initialPackage = null, onClose, onCommitted }: 
         }
       });
     };
-  }, [applyPackage]);
+  }, [applyPackage, targetProject]);
 
   const close = () => {
     if (busy === 'commit') return;
@@ -127,8 +185,12 @@ export function PsImportDialog({ initialPackage = null, onClose, onCommitted }: 
     try {
       const result = await window.electronAPI.design.ps({ op: 'start', allowLan });
       if (!live.current) return;
-      if (result.ok && 'status' in result) setReceiver(result.status);
-      else if (!result.ok) setError(t(psErrorKey(result.code)));
+      if (result.ok && 'status' in result) {
+        saveAllowLan(result.status.allowLan);
+        setReceiver(result.status);
+      } else if (!result.ok) {
+        setError(t(psErrorKey(result.code)));
+      }
     } finally {
       if (live.current) setBusy(null);
     }
@@ -207,8 +269,24 @@ export function PsImportDialog({ initialPackage = null, onClose, onCommitted }: 
     setError('');
   };
 
+  const effectiveTargetId = targetProject
+    ? targetProject.projectId
+    : targetMode === 'existing'
+      ? targetProjectId
+      : undefined;
+  const effectiveProjectName = targetProject
+    ? targetProject.name
+    : effectiveTargetId
+      ? (projectOptions.find((item) => item.projectId === effectiveTargetId)?.name ?? projectName)
+      : projectName;
+
   const canCommit =
-    !busy && !!pkg && selectedIds.length > 0 && sanitizePsProjectName(projectName).length > 0;
+    !busy &&
+    !!pkg &&
+    selectedIds.length > 0 &&
+    (effectiveTargetId
+      ? effectiveTargetId.length > 0
+      : sanitizePsProjectName(projectName).length > 0);
 
   const submit = async () => {
     if (!canCommit || !pkg) return;
@@ -219,18 +297,25 @@ export function PsImportDialog({ initialPackage = null, onClose, onCommitted }: 
       if (!live.current) return;
       const committed = await commitPsHandoff({
         packageId: pkg.packageId,
-        projectName,
+        projectName: effectiveProjectName,
         boardIds: selectedIds,
         scale,
         locale,
+        ...(effectiveTargetId ? { targetProjectId: effectiveTargetId } : {}),
       });
       activePackageIdRef.current = null;
       if (!live.current) return;
       notify({
-        message: t('gallery.ps.done', {
-          count: committed.boardCount,
-          assets: committed.assetCount,
-        }),
+        message: committed.updated
+          ? t('gallery.ps.updatedDone', {
+              replaced: committed.replacedBoardCount ?? 0,
+              added: committed.addedBoardCount ?? 0,
+              total: committed.boardCount,
+            })
+          : t('gallery.ps.done', {
+              count: committed.boardCount,
+              assets: committed.assetCount,
+            }),
         durationMs: 5000,
       });
       onCommitted(committed);
@@ -255,8 +340,14 @@ export function PsImportDialog({ initialPackage = null, onClose, onCommitted }: 
       >
         <DesignRoot>
           <DialogHeader>
-            <DialogTitle>{t('gallery.ps.title')}</DialogTitle>
-            <DialogDescription>{t('gallery.ps.description')}</DialogDescription>
+            <DialogTitle>
+              {targetProject ? t('gallery.ps.updateTitle') : t('gallery.ps.title')}
+            </DialogTitle>
+            <DialogDescription>
+              {targetProject
+                ? t('gallery.ps.updateDescription', { name: targetProject.name })
+                : t('gallery.ps.description')}
+            </DialogDescription>
           </DialogHeader>
           <DialogPanel className="max-h-[60vh]">
             {error && (
@@ -360,17 +451,63 @@ export function PsImportDialog({ initialPackage = null, onClose, onCommitted }: 
                   void submit();
                 }}
               >
+                {!targetProject && projectOptions.length > 0 ? (
+                  <div className="flex rounded-md border border-line bg-muted/50 p-0.5 text-xs">
+                    {(['new', 'existing'] as const).map((mode) => (
+                      <button
+                        key={mode}
+                        type="button"
+                        aria-pressed={targetMode === mode}
+                        disabled={busy === 'commit'}
+                        onClick={() => setTargetMode(mode)}
+                        className={`h-7 flex-1 rounded px-2.5 transition-colors ${
+                          targetMode === mode
+                            ? 'bg-card font-medium text-foreground shadow-xs'
+                            : 'text-muted-foreground hover:text-foreground'
+                        }`}
+                      >
+                        {t(mode === 'new' ? 'gallery.ps.targetNew' : 'gallery.ps.targetExisting')}
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
+
                 <div className="grid grid-cols-[1fr_auto] gap-2">
                   <div>
                     <label className="mb-1 block text-[11px] text-muted-foreground">
-                      {t('gallery.ps.projectName')}
+                      {effectiveTargetId
+                        ? t('gallery.ps.targetProject')
+                        : t('gallery.ps.projectName')}
                     </label>
-                    <Input
-                      aria-label={t('gallery.ps.projectName')}
-                      value={projectName}
-                      disabled={busy === 'commit'}
-                      onChange={(e) => setProjectName(e.target.value)}
-                    />
+                    {targetProject ? (
+                      <div
+                        className="flex h-9 items-center truncate rounded-md border border-line bg-muted/40 px-2.5 text-xs font-medium text-foreground"
+                        title={targetProject.cwd}
+                      >
+                        {targetProject.name}
+                      </div>
+                    ) : targetMode === 'existing' ? (
+                      <select
+                        aria-label={t('gallery.ps.targetProject')}
+                        value={targetProjectId}
+                        disabled={busy === 'commit'}
+                        onChange={(e) => setTargetProjectId(e.target.value)}
+                        className="h-9 w-full rounded-md border border-line bg-card px-2.5 text-xs text-foreground outline-none focus-visible:ring-2 focus-visible:ring-brand"
+                      >
+                        {projectOptions.map((option) => (
+                          <option key={option.projectId} value={option.projectId}>
+                            {option.name}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <Input
+                        aria-label={t('gallery.ps.projectName')}
+                        value={projectName}
+                        disabled={busy === 'commit'}
+                        onChange={(e) => setProjectName(e.target.value)}
+                      />
+                    )}
                   </div>
                   <div>
                     <label className="mb-1 block text-[11px] text-muted-foreground">
@@ -395,6 +532,10 @@ export function PsImportDialog({ initialPackage = null, onClose, onCommitted }: 
                     </div>
                   </div>
                 </div>
+
+                {effectiveTargetId ? (
+                  <p className="text-[11px] text-muted-foreground">{t('gallery.ps.mergeHint')}</p>
+                ) : null}
 
                 <div className="flex items-center justify-between gap-3 border-b border-line pb-2 text-xs">
                   <span className="text-muted-foreground">
@@ -502,7 +643,9 @@ export function PsImportDialog({ initialPackage = null, onClose, onCommitted }: 
               <Button size="sm" type="submit" form={form} disabled={!canCommit}>
                 {busy === 'commit'
                   ? t('gallery.ps.committing')
-                  : t('gallery.ps.import', { count: selectedIds.length })}
+                  : effectiveTargetId
+                    ? t('gallery.ps.updateAction', { count: selectedIds.length })
+                    : t('gallery.ps.import', { count: selectedIds.length })}
               </Button>
             ) : null}
           </DialogFooter>

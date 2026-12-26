@@ -307,4 +307,108 @@ describe('DesignPsReceiverService', () => {
       await expect(fetch(`http://127.0.0.1:${r1.status.port}/health`)).rejects.toThrow();
     }
   });
+
+  it('支持直接导入到已有代码项目、增量合并更新已有 PS 原稿，并优先复用上次监听端口', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'ps-existing-'));
+    temps.push(dir);
+    const existingRepo = path.join(dir, 'my-miniapp');
+    const workspace = path.join(dir, 'Designs');
+    await rm(existingRepo, { recursive: true, force: true });
+    await import('node:fs/promises').then((fs) => fs.mkdir(existingRepo, { recursive: true }));
+    const storage = new DesignStorage(path.join(dir, 'storage'));
+    const projects = new DesignProjectsService(
+      workspace,
+      {
+        rendererProjection: () => ({
+          projects: [
+            { projectId: 'repo-1', canonicalPath: existingRepo, state: 'active', kind: 'local' },
+          ],
+        }),
+        createProject: () => {
+          throw new Error('should not create a new project when targetProjectId is set');
+        },
+      } as never,
+      storage
+    );
+    const service = new DesignPsReceiverService(vi.fn(), projects);
+    services.push(service);
+
+    // 优先复用上次端口
+    const s1 = await service.request(7, { op: 'start', allowLan: false });
+    if (!s1.ok || !('status' in s1) || !s1.status.port) throw new Error('expected port');
+    const firstPort = s1.status.port;
+    await service.request(7, { op: 'stop' });
+    const s2 = await service.request(7, { op: 'start', allowLan: false });
+    if (!s2.ok || !('status' in s2)) throw new Error('expected port');
+    expect(s2.status.port).toBe(firstPort);
+    expect(s2.status.token).toBe(s1.status.token);
+
+    // 1. 首次导入到已有业务仓库：不新建项目，只写入 design-resources/ps-handoff/
+    const loaded1 = await service.request(7, {
+      op: 'loadBuffer',
+      fileName: 'v1.psvet',
+      data: Buffer.from(makePsvet('易化宝')).toString('base64'),
+    });
+    if (!loaded1.ok || !('package' in loaded1)) throw new Error('expected package');
+    const firstCommit = await service.request(7, {
+      op: 'commit',
+      packageId: loaded1.package.packageId,
+      projectName: '易化宝',
+      targetProjectId: 'repo-1',
+      boardIds: ['board-01', 'board-02'],
+      scale: 2,
+    });
+    expect(firstCommit).toMatchObject({
+      ok: true,
+      projectId: 'repo-1',
+      boardCount: 2,
+      updated: false,
+    });
+
+    // 2. 再次更新其中 1 张画板到同一项目：保留未选中的 board-02
+    const loaded2 = await service.request(7, {
+      op: 'loadBuffer',
+      fileName: 'v2.psvet',
+      data: Buffer.from(makePsvet('易化宝')).toString('base64'),
+    });
+    if (!loaded2.ok || !('package' in loaded2)) throw new Error('expected package');
+    const secondCommit = await service.request(7, {
+      op: 'commit',
+      packageId: loaded2.package.packageId,
+      projectName: '易化宝',
+      targetProjectId: 'repo-1',
+      boardIds: ['board-01'],
+      scale: 2,
+    });
+    expect(secondCommit).toMatchObject({
+      ok: true,
+      projectId: 'repo-1',
+      boardCount: 2,
+      updated: true,
+      replacedBoardCount: 1,
+      addedBoardCount: 0,
+    });
+
+    const manifestJson = JSON.parse(
+      await readFile(path.join(existingRepo, PS_HANDOFF_RESOURCE_DIR, 'manifest.json'), 'utf8')
+    );
+    expect(manifestJson.boards.map((b: { id: string }) => b.id)).toEqual(['board-01', 'board-02']);
+
+    // 3. 未知 projectId 拒绝
+    const loaded3 = await service.request(7, {
+      op: 'loadBuffer',
+      fileName: 'v3.psvet',
+      data: Buffer.from(makePsvet('易化宝')).toString('base64'),
+    });
+    if (!loaded3.ok || !('package' in loaded3)) throw new Error('expected package');
+    await expect(
+      service.request(7, {
+        op: 'commit',
+        packageId: loaded3.package.packageId,
+        projectName: '易化宝',
+        targetProjectId: 'unknown-id',
+        boardIds: ['board-01'],
+      })
+    ).rejects.toMatchObject({ code: 'NOT_FOUND' });
+  });
 });

@@ -1,7 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, realpath, rm } from 'node:fs/promises';
 import path from 'node:path';
-import type { DesignProjectsRequest, DesignProjectsResponse } from '@shared/types/design';
+import type {
+  DesignProjectEntry,
+  DesignProjectsRequest,
+  DesignProjectsResponse,
+} from '@shared/types/design';
 import type { SourceAuthorityRegistry } from '../sourceAuthorityRegistry';
 import { DesignServiceError, isErrno } from './errors';
 import type { DesignStorage } from './storage';
@@ -35,6 +39,17 @@ export class DesignProjectsService {
     const next = this.queue.catch(() => {}).then(() => this.perform(request));
     this.queue = next;
     return next;
+  }
+  resolveProject(projectId: string): DesignProjectEntry | null {
+    const match = this.registry
+      .rendererProjection()
+      .projects.find(
+        (p) =>
+          p.projectId === projectId &&
+          p.state === 'active' &&
+          (p.kind === undefined || p.kind === 'local')
+      );
+    return match ? { projectId: match.projectId, path: match.canonicalPath } : null;
   }
   private async archived(): Promise<Set<string>> {
     const response = await this.storage.request({
