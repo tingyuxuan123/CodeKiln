@@ -1,3 +1,5 @@
+import { previewImageMime } from '@shared/markdownPreviewImage';
+
 /**
  * Files 面板 tab 标识辅助函数。预览 tab 用 NUL 分隔的 marker（`assertEntryName`
  * 已禁止真实文件名含 NUL），与真实 rel 永不冲突，替代此前的 `#preview` 字符串拼接。
@@ -90,4 +92,26 @@ export function fileHighlightCacheKey(
   contents: string
 ): string {
   return `${conversationId}:${rel}:${version}:${contents.length}:${fnv1aHex(contents)}`;
+}
+
+/** 工作区图片文件判定（与 Main `files:read-image` 白名单保持单一来源） */
+export function isImageRel(rel: string): boolean {
+  return previewImageMime(rel) !== null;
+}
+
+export function isSvgRel(rel: string): boolean {
+  return previewImageMime(rel) === 'image/svg+xml';
+}
+
+export function isRasterImageRel(rel: string): boolean {
+  const mime = previewImageMime(rel);
+  return mime !== null && mime !== 'image/svg+xml';
+}
+
+/** 校验主进程返回的 data URL 与目标 MIME 一致且为合法非空 base64 */
+export function isValidImageDataUrl(dataUrl: string, mime: string): boolean {
+  const prefix = `data:${mime};base64,`;
+  if (!dataUrl.startsWith(prefix)) return false;
+  const payload = dataUrl.slice(prefix.length);
+  return payload.length > 0 && /^[A-Za-z0-9+/=]+$/.test(payload);
 }

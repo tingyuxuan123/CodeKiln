@@ -1,9 +1,9 @@
 import type { FilesReadRelResult } from '@shared/types/filesWorkspace';
 
-export async function readWorkspaceDocument(
-  read: () => Promise<FilesReadRelResult>,
+export async function readWorkspaceDocument<T = FilesReadRelResult>(
+  read: () => Promise<T>,
   state: () => { revision: number; migrating: boolean }
-): Promise<FilesReadRelResult | null> {
+): Promise<T | null> {
   const { revision, migrating } = state();
   if (migrating) return null;
   const result = await read();

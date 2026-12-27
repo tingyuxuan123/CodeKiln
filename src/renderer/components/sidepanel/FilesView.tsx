@@ -1,6 +1,7 @@
 import { useDraggable } from '@dnd-kit/core';
 import { Editor, type EditorOptions } from '@pierre/diffs/edit';
 import { EditProvider, File, useWorkerPool, Virtualizer } from '@pierre/diffs/react';
+import { previewImageMime } from '@shared/markdownPreviewImage';
 import { projectDisplayName } from '@shared/projectName';
 import type { FilesDirEntry } from '@shared/types';
 import type { ProjectedMessage } from '@shared/types/agent';
@@ -31,6 +32,7 @@ import {
   requestFocusComposer,
 } from '@/components/chat/composerMentionBridge';
 import type { DragPayload } from '@/components/chat/dragDrop';
+import { copyImageToClipboard } from '@/components/chat/imageClipboard';
 import { Button } from '@/components/ui/button';
 import {
   ContextMenu,
@@ -58,6 +60,7 @@ import { buildTimeline, completedEditWriteFingerprint } from '@/stores/sessions/
 import { sessionWorkspaceCwd } from '@/stores/sessions/workspaceCwd';
 import { useSettingsStore } from '@/stores/settings';
 import { FileExternalOpenButton } from './FileExternalOpenButton';
+import { FileImagePreview, type ImageDimensions } from './FileImagePreview';
 import { FilesSearchPane } from './FilesSearchPane';
 import { FileTypeIcon } from './fileIcons';
 import { FileMarkdownPreview } from './filePreviewMarkdown';
@@ -65,6 +68,9 @@ import { ancestorDirs, applyCompletedWrites } from './filesTreeRefresh';
 import {
   fileHighlightCacheKey,
   fromPreviewKey,
+  isRasterImageRel,
+  isSvgRel,
+  isValidImageDataUrl,
   type RelMutation,
   remapRelForRename,
   renameDraftDecision,
@@ -148,7 +154,13 @@ interface OpenDoc {
   tooLarge?: boolean;
   preview?: boolean;
   designPreview?: boolean;
-  /** 同 tab 内的 source/preview 切换（仅 Markdown）；undefined 视为 source */
+  /** 纯位图图片文件（仅支持图片预览，不可切源码或文本写盘） */
+  imageOnly?: boolean;
+  /** 经 workspaceFiles.readImage 校验读取的图片 data URL */
+  imageDataUrl?: string;
+  /** 文本正文是否已加载（SVG 初始仅预览时为 false，避免误把空草稿写盘） */
+  textLoaded?: boolean;
+  /** 同 tab 内的 source/preview 切换（Markdown / SVG）；undefined 视为 source */
   viewMode?: 'source' | 'preview';
   pluginViewer?: string;
 }
@@ -186,6 +198,29 @@ export function FilesView({ conversationId, projectId }: FilesViewProps) {
       ),
     [conversationId, req]
   );
+  const readImageFile = useCallback(
+    async (rel: string) => {
+      const mime = previewImageMime(rel);
+      if (!mime) return { ok: false as const, error: 'unsupported' };
+      const result = await readWorkspaceDocument(
+        () => window.electronAPI.workspaceFiles.readImage({ ...req, rel }),
+        () => {
+          const state = useSessionsStore.getState();
+          return {
+            revision: state.workspaceRevisionByConversation[conversationId] ?? 0,
+            migrating: Boolean(state.conversations[conversationId]?.workspaceMigrating),
+          };
+        }
+      );
+      if (!result) return null;
+      if (!result.ok) return result;
+      if (!isValidImageDataUrl(result.dataUrl, mime)) {
+        return { ok: false as const, error: 'unsupported' };
+      }
+      return result;
+    },
+    [conversationId, req]
+  );
   const workerPool = useWorkerPool();
   const workerWorking = Boolean(workerPool?.isWorkingPool());
   const [highlighterReady, setHighlighterReady] = useState(false);
@@ -203,6 +238,7 @@ export function FilesView({ conversationId, projectId }: FilesViewProps) {
   }>(null);
   const [confirmDelete, setConfirmDelete] = useState<null | { rel: string; name: string }>(null);
   const [copiedRel, setCopiedRel] = useState<string | null>(null);
+  const [imageDimensions, setImageDimensions] = useState<ImageDimensions | null>(null);
   const copyTimerRef = useRef<number | null>(null);
   useEffect(() => {
     return () => {
@@ -253,6 +289,18 @@ export function FilesView({ conversationId, projectId }: FilesViewProps) {
     );
   }, []);
 
+  const applyDiskImage = useCallback((rel: string, dataUrl: string) => {
+    setOpenDocs((docs) =>
+      docs.map((doc) =>
+        doc.rel === rel
+          ? doc.imageDataUrl === dataUrl && !doc.tooLarge && !doc.conflict
+            ? doc
+            : { ...doc, imageDataUrl: dataUrl, tooLarge: false, conflict: false }
+          : doc
+      )
+    );
+  }, []);
+
   const failToast = useCallback(
     (error?: string) => {
       addToast({
@@ -268,10 +316,75 @@ export function FilesView({ conversationId, projectId }: FilesViewProps) {
     [t]
   );
 
+  const loadSvgSource = useCallback(
+    async (rel: string) => {
+      const epoch = opEpochRef.current;
+      const result = await readFile(rel);
+      if (!result || wasPathInvalidated(mutationsRef.current, rel, epoch)) return;
+      if (!result.ok) {
+        if (result.error !== 'too-large') {
+          failToast(result.error);
+          return;
+        }
+        setOpenDocs((docs) =>
+          docs.map((doc) =>
+            doc.rel === rel ? { ...doc, tooLarge: true, viewMode: 'source' } : doc
+          )
+        );
+        return;
+      }
+      setOpenDocs((docs) =>
+        docs.map((doc) =>
+          doc.rel === rel
+            ? {
+                ...doc,
+                contents: result.content,
+                draft: result.content,
+                version: doc.version + 1,
+                dirty: false,
+                conflict: false,
+                tooLarge: false,
+                textLoaded: true,
+                viewMode: 'source',
+              }
+            : doc
+        )
+      );
+    },
+    [failToast, readFile]
+  );
+
   const openFile = useCallback(
     async (rel: string, viewMode?: 'source' | 'preview') => {
       const existing = openDocsRef.current.find((doc) => doc.rel === rel);
       if (existing) {
+        if (existing.imageOnly) {
+          setActiveRel(rel);
+          return;
+        }
+        if (viewMode === 'source' && isSvgRel(rel) && existing.textLoaded === false) {
+          setActiveRel(rel);
+          await loadSvgSource(rel);
+          return;
+        }
+        if (viewMode === 'preview' && isSvgRel(rel) && !existing.imageDataUrl) {
+          setActiveRel(rel);
+          const epoch = opEpochRef.current;
+          const imgResult = await readImageFile(rel);
+          if (!imgResult || wasPathInvalidated(mutationsRef.current, rel, epoch)) return;
+          if (!imgResult.ok) {
+            failToast(imgResult.error);
+            return;
+          }
+          setOpenDocs((docs) =>
+            docs.map((doc) =>
+              doc.rel === rel
+                ? { ...doc, imageDataUrl: imgResult.dataUrl, tooLarge: false, viewMode: 'preview' }
+                : doc
+            )
+          );
+          return;
+        }
         if (viewMode) {
           setOpenDocs((docs) => docs.map((doc) => (doc.rel === rel ? { ...doc, viewMode } : doc)));
         }
@@ -293,11 +406,123 @@ export function FilesView({ conversationId, projectId }: FilesViewProps) {
                   dirty: false,
                   conflict: false,
                   designPreview: true,
+                  textLoaded: false,
                 },
               ]
         );
         setActiveRel(rel);
         return;
+      }
+      if (isRasterImageRel(rel)) {
+        const epoch = opEpochRef.current;
+        const imgResult = await readImageFile(rel);
+        if (!imgResult || wasPathInvalidated(mutationsRef.current, rel, epoch)) return;
+        if (!imgResult.ok) {
+          if (imgResult.error !== 'too-large') {
+            failToast(imgResult.error);
+            return;
+          }
+          setOpenDocs((docs) =>
+            docs.some((doc) => doc.rel === rel)
+              ? docs
+              : [
+                  ...docs,
+                  {
+                    rel,
+                    contents: '',
+                    draft: '',
+                    version: 0,
+                    dirty: false,
+                    conflict: false,
+                    tooLarge: true,
+                    imageOnly: true,
+                    textLoaded: false,
+                  },
+                ]
+          );
+          setActiveRel(rel);
+          return;
+        }
+        setOpenDocs((docs) =>
+          docs.some((doc) => doc.rel === rel)
+            ? docs
+            : [
+                ...docs,
+                {
+                  rel,
+                  contents: '',
+                  draft: '',
+                  version: 0,
+                  dirty: false,
+                  conflict: false,
+                  imageOnly: true,
+                  imageDataUrl: imgResult.dataUrl,
+                  textLoaded: false,
+                },
+              ]
+        );
+        setActiveRel(rel);
+        void window.electronAPI.workspaceFiles.watchStart({ ...req, rel });
+        return;
+      }
+      const defaultPluginViewer =
+        viewMode === undefined
+          ? pluginFileViewersFor(rel, pluginViewers).find((viewer) => viewer.default)
+          : undefined;
+      if (isSvgRel(rel) && viewMode !== 'source' && !defaultPluginViewer) {
+        const epoch = opEpochRef.current;
+        const imgResult = await readImageFile(rel);
+        if (!imgResult || wasPathInvalidated(mutationsRef.current, rel, epoch)) return;
+        if (imgResult.ok) {
+          setOpenDocs((docs) =>
+            docs.some((doc) => doc.rel === rel)
+              ? docs
+              : [
+                  ...docs,
+                  {
+                    rel,
+                    contents: '',
+                    draft: '',
+                    version: 0,
+                    dirty: false,
+                    conflict: false,
+                    imageDataUrl: imgResult.dataUrl,
+                    textLoaded: false,
+                    viewMode: 'preview',
+                  },
+                ]
+          );
+          setActiveRel(rel);
+          void window.electronAPI.workspaceFiles.watchStart({ ...req, rel });
+          return;
+        }
+        if (imgResult.error === 'too-large') {
+          setOpenDocs((docs) =>
+            docs.some((doc) => doc.rel === rel)
+              ? docs
+              : [
+                  ...docs,
+                  {
+                    rel,
+                    contents: '',
+                    draft: '',
+                    version: 0,
+                    dirty: false,
+                    conflict: false,
+                    tooLarge: true,
+                    imageOnly: true,
+                    textLoaded: false,
+                  },
+                ]
+          );
+          setActiveRel(rel);
+          return;
+        }
+        if (imgResult.error !== 'unsupported') {
+          failToast(imgResult.error);
+          return;
+        }
+        // Empty or malformed .svg falls back to the UTF-8 source editor.
       }
       const epoch = opEpochRef.current;
       const result = await readFile(rel);
@@ -307,48 +532,50 @@ export function FilesView({ conversationId, projectId }: FilesViewProps) {
           failToast(result.error);
           return;
         }
-        setOpenDocs((docs) => [
-          ...docs,
-          {
-            rel,
-            contents: '',
-            draft: '',
-            version: 0,
-            dirty: false,
-            conflict: false,
-            tooLarge: true,
-          },
-        ]);
+        setOpenDocs((docs) =>
+          docs.some((doc) => doc.rel === rel)
+            ? docs
+            : [
+                ...docs,
+                {
+                  rel,
+                  contents: '',
+                  draft: '',
+                  version: 0,
+                  dirty: false,
+                  conflict: false,
+                  tooLarge: true,
+                  textLoaded: false,
+                },
+              ]
+        );
         setActiveRel(rel);
         return;
       }
-      setOpenDocs((docs) => [
-        ...docs,
-        {
-          rel,
-          contents: result.content,
-          draft: result.content,
-          version: 0,
-          dirty: false,
-          conflict: false,
-          viewMode,
-          ...(viewMode === undefined
-            ? {
-                pluginViewer: pluginFileViewersFor(rel, pluginViewers).find(
-                  (viewer) => viewer.default
-                )
-                  ? fileViewerKey(
-                      pluginFileViewersFor(rel, pluginViewers).find((viewer) => viewer.default)!
-                    )
-                  : undefined,
-              }
-            : {}),
-        },
-      ]);
+      setOpenDocs((docs) =>
+        docs.some((doc) => doc.rel === rel)
+          ? docs
+          : [
+              ...docs,
+              {
+                rel,
+                contents: result.content,
+                draft: result.content,
+                version: 0,
+                dirty: false,
+                conflict: false,
+                textLoaded: true,
+                viewMode,
+                ...(defaultPluginViewer
+                  ? { pluginViewer: fileViewerKey(defaultPluginViewer) }
+                  : {}),
+              },
+            ]
+      );
       setActiveRel(rel);
       void window.electronAPI.workspaceFiles.watchStart({ ...req, rel });
     },
-    [designAvailable, failToast, readFile, req, pluginViewers]
+    [designAvailable, failToast, loadSvgSource, pluginViewers, readFile, readImageFile, req]
   );
 
   const [confirmClose, setConfirmClose] = useState<null | {
@@ -419,15 +646,38 @@ export function FilesView({ conversationId, projectId }: FilesViewProps) {
       if (event.conversationId !== conversationId) return;
       const doc = openDocsRef.current.find((item) => item.rel === event.rel);
       if (!doc || doc.designPreview) return;
-      void readFile(event.rel).then((result) => {
-        if (alive && result?.ok) applyDisk(event.rel, result.content);
-      });
+      if (doc.imageOnly) {
+        void readImageFile(event.rel).then((result) => {
+          if (!alive || !result) return;
+          if (result.ok) applyDiskImage(event.rel, result.dataUrl);
+          else if (result.error === 'too-large') {
+            setOpenDocs((docs) =>
+              docs.map((item) =>
+                item.rel === event.rel
+                  ? { ...item, imageDataUrl: undefined, tooLarge: true, conflict: false }
+                  : item
+              )
+            );
+          }
+        });
+        return;
+      }
+      if (isSvgRel(event.rel) && (doc.viewMode === 'preview' || doc.imageDataUrl)) {
+        void readImageFile(event.rel).then((result) => {
+          if (alive && result?.ok) applyDiskImage(event.rel, result.dataUrl);
+        });
+      }
+      if (doc.textLoaded !== false) {
+        void readFile(event.rel).then((result) => {
+          if (alive && result?.ok) applyDisk(event.rel, result.content);
+        });
+      }
     });
     return () => {
       alive = false;
       unsubscribe();
     };
-  }, [applyDisk, conversationId, readFile]);
+  }, [applyDisk, applyDiskImage, conversationId, readFile, readImageFile]);
 
   const running = useSessionsStore((s) => s.conversations[conversationId]?.status === 'running');
   const root = useSessionsStore((s) =>
@@ -465,15 +715,29 @@ export function FilesView({ conversationId, projectId }: FilesViewProps) {
     let alive = true;
     const rels = new Set(editedRelsKey ? editedRelsKey.split('\n') : []);
     for (const rel of rels) {
-      if (!openDocsRef.current.some((doc) => doc.rel === rel && !doc.designPreview)) continue;
-      void readFile(rel).then((result) => {
-        if (alive && result?.ok) applyDisk(rel, result.content);
-      });
+      const doc = openDocsRef.current.find((item) => item.rel === rel && !item.designPreview);
+      if (!doc) continue;
+      if (doc.imageOnly) {
+        void readImageFile(rel).then((result) => {
+          if (alive && result?.ok) applyDiskImage(rel, result.dataUrl);
+        });
+        continue;
+      }
+      if (isSvgRel(rel) && (doc.viewMode === 'preview' || doc.imageDataUrl)) {
+        void readImageFile(rel).then((result) => {
+          if (alive && result?.ok) applyDiskImage(rel, result.dataUrl);
+        });
+      }
+      if (doc.textLoaded !== false) {
+        void readFile(rel).then((result) => {
+          if (alive && result?.ok) applyDisk(rel, result.content);
+        });
+      }
     }
     return () => {
       alive = false;
     };
-  }, [applyDisk, readFile, editedRelsKey]);
+  }, [applyDisk, applyDiskImage, readFile, readImageFile, editedRelsKey]);
 
   const seenWritesRef = useRef<Set<string> | null>(null);
   const seenWritesSessionRef = useRef(conversationId);
@@ -488,6 +752,40 @@ export function FilesView({ conversationId, projectId }: FilesViewProps) {
       if (doc.designPreview) continue;
       const rel = fromPreviewKey(doc.rel);
       const epoch = opEpochRef.current;
+      if (doc.imageOnly || (isSvgRel(rel) && doc.textLoaded === false)) {
+        void readImageFile(rel).then((result) => {
+          if (!alive || !result || wasPathInvalidated(mutationsRef.current, rel, epoch)) return;
+          setOpenDocs((docs) =>
+            docs.map((current) => {
+              if (current.rel !== doc.rel) return current;
+              if (result.ok) {
+                return {
+                  ...current,
+                  imageDataUrl: result.dataUrl,
+                  tooLarge: false,
+                  conflict: false,
+                };
+              }
+              if (result.error === 'too-large') {
+                return {
+                  ...current,
+                  imageDataUrl: undefined,
+                  tooLarge: true,
+                  conflict: false,
+                };
+              }
+              return { ...current, conflict: true };
+            })
+          );
+        });
+        continue;
+      }
+      if (isSvgRel(rel) && doc.imageDataUrl) {
+        void readImageFile(rel).then((result) => {
+          if (!alive || !result || wasPathInvalidated(mutationsRef.current, rel, epoch)) return;
+          if (result.ok) applyDiskImage(rel, result.dataUrl);
+        });
+      }
       void readFile(rel).then((result) => {
         if (!alive || !result || wasPathInvalidated(mutationsRef.current, rel, epoch)) return;
         setOpenDocs((docs) =>
@@ -502,7 +800,7 @@ export function FilesView({ conversationId, projectId }: FilesViewProps) {
     return () => {
       alive = false;
     };
-  }, [bumpTree, readFile, workspaceMigrating, workspaceRevision]);
+  }, [applyDiskImage, bumpTree, readFile, readImageFile, workspaceMigrating, workspaceRevision]);
 
   const expandDir = useCallback((rel: string) => {
     if (!rel) return;
@@ -629,7 +927,7 @@ export function FilesView({ conversationId, projectId }: FilesViewProps) {
           return;
         }
         if (viewer === 'markdown' && !line) void openPreview(rel, true);
-        else void openFile(rel, 'source');
+        else void openFile(rel, line || !isSvgRel(rel) ? 'source' : undefined);
       }),
     [conversationId, openFile, openPreview]
   );
@@ -697,7 +995,15 @@ export function FilesView({ conversationId, projectId }: FilesViewProps) {
         return;
       }
       const doc = openDocsRef.current.find((item) => item.rel === rel);
-      if (!doc || doc.preview || doc.designPreview) return;
+      if (
+        !doc ||
+        doc.preview ||
+        doc.designPreview ||
+        doc.imageOnly ||
+        doc.tooLarge ||
+        doc.textLoaded === false
+      )
+        return;
       const content = doc.draft;
       const epoch = opEpochRef.current;
       const result = await window.electronAPI.workspaceFiles.write({ ...req, rel, content });
@@ -714,17 +1020,56 @@ export function FilesView({ conversationId, projectId }: FilesViewProps) {
             : item
         )
       );
+      if (isSvgRel(rel)) {
+        void readImageFile(rel).then((img) => {
+          if (img?.ok && !wasPathInvalidated(mutationsRef.current, rel, epoch)) {
+            applyDiskImage(rel, img.dataUrl);
+          }
+        });
+      }
     },
-    [conversationId, failToast, req, t]
+    [applyDiskImage, conversationId, failToast, readImageFile, req, t]
   );
 
-  const toggleDocViewMode = useCallback((rel: string) => {
-    setOpenDocs((docs) =>
-      docs.map((doc) =>
-        doc.rel === rel ? { ...doc, viewMode: toggleViewMode(doc.viewMode) } : doc
-      )
-    );
-  }, []);
+  const toggleDocViewMode = useCallback(
+    async (rel: string) => {
+      const doc = openDocsRef.current.find((item) => item.rel === rel);
+      if (!doc || doc.imageOnly) return;
+      const next = toggleViewMode(doc.viewMode);
+      if (isSvgRel(rel)) {
+        if (next === 'source' && doc.textLoaded === false) {
+          await loadSvgSource(rel);
+          return;
+        }
+        if (next === 'preview') {
+          const epoch = opEpochRef.current;
+          const imgResult = await readImageFile(rel);
+          if (!imgResult || wasPathInvalidated(mutationsRef.current, rel, epoch)) return;
+          if (!imgResult.ok) {
+            failToast(imgResult.error);
+            return;
+          }
+          setOpenDocs((docs) =>
+            docs.map((item) =>
+              item.rel === rel
+                ? {
+                    ...item,
+                    imageDataUrl: imgResult.dataUrl,
+                    tooLarge: false,
+                    viewMode: 'preview',
+                  }
+                : item
+            )
+          );
+          return;
+        }
+      }
+      setOpenDocs((docs) =>
+        docs.map((item) => (item.rel === rel ? { ...item, viewMode: next } : item))
+      );
+    },
+    [failToast, loadSvgSource, readImageFile]
+  );
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -738,13 +1083,31 @@ export function FilesView({ conversationId, projectId }: FilesViewProps) {
   }, [activeRel, save]);
 
   const active = openDocs.find((doc) => doc.rel === activeRel) ?? null;
-  const previewInBrowser = local && active != null && isHtmlRel(active.rel);
-  const showingInlinePreview = !previewInBrowser && active?.viewMode === 'preview';
-  const previewLabel = t(showingInlinePreview ? 'View Source' : 'Preview');
   const availableViewers = active ? pluginFileViewersFor(active.rel, pluginViewers) : [];
   const pluginViewer = availableViewers.find(
     (viewer) => fileViewerKey(viewer) === active?.pluginViewer
   );
+  const showingImagePreview = Boolean(
+    active &&
+      !active.designPreview &&
+      !active.tooLarge &&
+      !pluginViewer &&
+      !active.preview &&
+      active.imageDataUrl &&
+      (active.imageOnly || (isSvgRel(active.rel) && active.viewMode === 'preview'))
+  );
+  const previewInBrowser = local && active != null && isHtmlRel(active.rel);
+  const showingInlinePreview =
+    !previewInBrowser &&
+    (showingImagePreview || (active?.viewMode === 'preview' && isMarkdownRel(active.rel)));
+  const canToggleInlinePreview = Boolean(
+    active &&
+      !active.preview &&
+      !active.imageOnly &&
+      ((!active.tooLarge && isMarkdownRel(active.rel)) ||
+        (isSvgRel(active.rel) && (!active.tooLarge || Boolean(active.imageDataUrl))))
+  );
+  const previewLabel = t(showingInlinePreview ? 'View Source' : 'Preview');
   const htmlTitle =
     active && !active.tooLarge && isHtmlRel(active.rel) ? extractHtmlTitle(active.draft) : null;
   const breadcrumbs = active ? fileBreadcrumbs(active.rel) : [];
@@ -752,6 +1115,8 @@ export function FilesView({ conversationId, projectId }: FilesViewProps) {
     active &&
       !active.designPreview &&
       !active.tooLarge &&
+      !active.imageOnly &&
+      !showingImagePreview &&
       !pluginViewer &&
       !active.preview &&
       !(active.viewMode === 'preview' && isMarkdownRel(active.rel))
@@ -826,8 +1191,32 @@ export function FilesView({ conversationId, projectId }: FilesViewProps) {
     });
   }, []);
 
+  useEffect(() => {
+    void activeRel;
+    setImageDimensions(null);
+  }, [activeRel]);
+
   const copyActiveContents = useCallback(async () => {
     if (!active || active.tooLarge) return;
+    if (showingImagePreview) {
+      if (!active.imageOnly || !active.imageDataUrl) return;
+      try {
+        await copyImageToClipboard(active.imageDataUrl);
+        setCopiedRel(active.rel);
+        if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = window.setTimeout(() => {
+          setCopiedRel(null);
+          copyTimerRef.current = null;
+        }, 1500);
+      } catch (error: unknown) {
+        addToast({
+          type: 'error',
+          title: t('Could not copy image'),
+          description: error instanceof Error ? error.message : String(error),
+        });
+      }
+      return;
+    }
     const text = active.preview ? active.contents : active.draft;
     try {
       await navigator.clipboard?.writeText(text);
@@ -840,7 +1229,7 @@ export function FilesView({ conversationId, projectId }: FilesViewProps) {
     } catch {
       failToast();
     }
-  }, [active, failToast]);
+  }, [active, failToast, showingImagePreview, t]);
   const editOptions = useMemo<EditorOptions<undefined>>(
     () => ({
       enabledSelectionAction: true,
@@ -1294,33 +1683,49 @@ export function FilesView({ conversationId, projectId }: FilesViewProps) {
                     </span>
                   </>
                 )}
-                {!active.preview && !active.tooLarge && availableViewers.length > 0 && (
-                  <select
-                    aria-label={t('File viewer')}
-                    className="ml-1 h-6 max-w-48 shrink-0 rounded border border-border/70 bg-background px-1.5 text-[calc(11rem/14)]"
-                    value={pluginViewer ? fileViewerKey(pluginViewer) : ''}
-                    onChange={(event) => {
-                      const value = event.target.value;
-                      setOpenDocs((docs) =>
-                        docs.map((doc) =>
-                          doc.rel === active.rel
-                            ? { ...doc, pluginViewer: value || undefined }
-                            : doc
-                        )
-                      );
-                    }}
-                  >
-                    <option value="">{t('View Source')}</option>
-                    {availableViewers.map((viewer) => (
-                      <option key={fileViewerKey(viewer)} value={fileViewerKey(viewer)}>
-                        {viewer.title} · {viewer.pluginName}
-                      </option>
-                    ))}
-                  </select>
+                {showingImagePreview && imageDimensions && (
+                  <>
+                    <span className="shrink-0 text-muted-foreground/50" aria-hidden>
+                      ·
+                    </span>
+                    <span
+                      data-slot="files-image-dimensions"
+                      className="shrink-0 text-[calc(11rem/14)] tabular-nums text-muted-foreground"
+                    >
+                      {imageDimensions.width} × {imageDimensions.height}
+                    </span>
+                  </>
                 )}
+                {!active.preview &&
+                  !active.tooLarge &&
+                  !active.imageOnly &&
+                  availableViewers.length > 0 && (
+                    <select
+                      aria-label={t('File viewer')}
+                      className="ml-1 h-6 max-w-48 shrink-0 rounded border border-border/70 bg-background px-1.5 text-[calc(11rem/14)]"
+                      value={pluginViewer ? fileViewerKey(pluginViewer) : ''}
+                      onChange={(event) => {
+                        const value = event.target.value;
+                        setOpenDocs((docs) =>
+                          docs.map((doc) =>
+                            doc.rel === active.rel
+                              ? { ...doc, pluginViewer: value || undefined }
+                              : doc
+                          )
+                        );
+                      }}
+                    >
+                      <option value="">{t('View Source')}</option>
+                      {availableViewers.map((viewer) => (
+                        <option key={fileViewerKey(viewer)} value={fileViewerKey(viewer)}>
+                          {viewer.title} · {viewer.pluginName}
+                        </option>
+                      ))}
+                    </select>
+                  )}
               </div>
               <div className="flex shrink-0 items-center gap-1">
-                {active.dirty && !active.preview && !active.tooLarge && (
+                {active.dirty && !active.preview && !active.tooLarge && !active.imageOnly && (
                   <Button
                     type="button"
                     variant="outline"
@@ -1331,13 +1736,17 @@ export function FilesView({ conversationId, projectId }: FilesViewProps) {
                     {t('Save')}
                   </Button>
                 )}
-                {!active.tooLarge && (
+                {!active.tooLarge && (!showingImagePreview || active.imageOnly) && (
                   <Button
                     type="button"
                     variant="ghost"
                     size="icon-xs"
-                    aria-label={t('Copy file contents')}
-                    title={copiedRel === active.rel ? t('Copied') : t('Copy file contents')}
+                    aria-label={t(showingImagePreview ? 'Copy image' : 'Copy file contents')}
+                    title={
+                      copiedRel === active.rel
+                        ? t(showingImagePreview ? 'Image copied' : 'Copied')
+                        : t(showingImagePreview ? 'Copy image' : 'Copy file contents')
+                    }
                     onClick={() => void copyActiveContents()}
                   >
                     {copiedRel === active.rel ? (
@@ -1361,27 +1770,26 @@ export function FilesView({ conversationId, projectId }: FilesViewProps) {
                     <WrapText className="size-3.5" />
                   </Button>
                 )}
-                {!active.preview &&
-                  (previewInBrowser || (!active.tooLarge && isMarkdownRel(active.rel))) && (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="xs"
-                      aria-label={previewLabel}
-                      title={previewInBrowser ? t('Open in Built-in Browser') : undefined}
-                      onClick={() => {
-                        if (previewInBrowser) void openInBrowser(active.rel);
-                        else toggleDocViewMode(active.rel);
-                      }}
-                    >
-                      {showingInlinePreview ? (
-                        <Code2 className="h-3.5 w-3.5" />
-                      ) : (
-                        <Eye className="h-3.5 w-3.5" />
-                      )}
-                      {previewLabel}
-                    </Button>
-                  )}
+                {!active.preview && (previewInBrowser || canToggleInlinePreview) && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="xs"
+                    aria-label={previewLabel}
+                    title={previewInBrowser ? t('Open in Built-in Browser') : undefined}
+                    onClick={() => {
+                      if (previewInBrowser) void openInBrowser(active.rel);
+                      else void toggleDocViewMode(active.rel);
+                    }}
+                  >
+                    {showingInlinePreview ? (
+                      <Code2 className="h-3.5 w-3.5" />
+                    ) : (
+                      <Eye className="h-3.5 w-3.5" />
+                    )}
+                    {previewLabel}
+                  </Button>
+                )}
                 {local && !active.preview && (
                   <FileExternalOpenButton
                     conversationId={conversationId}
@@ -1417,7 +1825,30 @@ export function FilesView({ conversationId, projectId }: FilesViewProps) {
                 className="underline"
                 disabled={workspaceMigrating}
                 onClick={() => {
-                  void readFile(fromPreviewKey(active.rel)).then((result) => {
+                  const targetRel = fromPreviewKey(active.rel);
+                  if (
+                    active.imageOnly ||
+                    (isSvgRel(targetRel) &&
+                      active.viewMode === 'preview' &&
+                      active.textLoaded === false)
+                  ) {
+                    void readImageFile(targetRel).then((result) => {
+                      if (!result) return;
+                      if (result.ok) {
+                        applyDiskImage(active.rel, result.dataUrl);
+                      } else if (result.error === 'too-large') {
+                        setOpenDocs((docs) =>
+                          docs.map((doc) =>
+                            doc.rel === active.rel
+                              ? { ...doc, imageDataUrl: undefined, tooLarge: true, conflict: false }
+                              : doc
+                          )
+                        );
+                      }
+                    });
+                    return;
+                  }
+                  void readFile(targetRel).then((result) => {
                     if (!result?.ok) return;
                     setOpenDocs((docs) =>
                       docs.map((doc) =>
@@ -1429,6 +1860,7 @@ export function FilesView({ conversationId, projectId }: FilesViewProps) {
                               version: doc.version + 1,
                               dirty: false,
                               conflict: false,
+                              textLoaded: true,
                             }
                           : doc
                       )
@@ -1454,6 +1886,13 @@ export function FilesView({ conversationId, projectId }: FilesViewProps) {
                   revision={workspaceRevision}
                 />
               ) : null
+            ) : showingImagePreview && active.imageDataUrl ? (
+              <FileImagePreview
+                key={active.rel}
+                src={active.imageDataUrl}
+                alt={fromPreviewKey(active.rel)}
+                onDimensions={setImageDimensions}
+              />
             ) : active.tooLarge ? (
               <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center text-sm text-muted-foreground">
                 <span>{t('This file is too large to open in the editor.')}</span>

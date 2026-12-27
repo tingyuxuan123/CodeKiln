@@ -158,6 +158,15 @@ class MediaAndDefaultsTest {
     }
 
     @Test
+    fun interruptedAttachmentIsNotAnUnsupportedDesktopOrAnAcceptedMessage() {
+        for (raw in listOf("File upload unavailable or too large", "Image upload unavailable or too large")) {
+            val explanation = friendlyRemoteError(raw)
+            assertTrue(explanation.contains("附件"))
+            assertFalse(explanation.contains("更新电脑"))
+        }
+    }
+
+    @Test
     fun translatesCrypticProtocolErrorsIntoActionableChinese() {
         assertEquals(
             "当前手机是「仅查看」权限，无法发消息或操作。请在电脑 CodeKiln「设置 → 设备」把本手机切为「可操作」。",

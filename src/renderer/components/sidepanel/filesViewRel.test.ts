@@ -2,7 +2,11 @@ import { describe, expect, it } from 'vitest';
 import {
   fileHighlightCacheKey,
   fromPreviewKey,
+  isImageRel,
   isPreviewKey,
+  isRasterImageRel,
+  isSvgRel,
+  isValidImageDataUrl,
   remapRelForRename,
   renameDraftDecision,
   shouldCloseForDelete,
@@ -145,5 +149,47 @@ describe('fileHighlightCacheKey', () => {
     expect(fileHighlightCacheKey('conv-1', 'src/main/ipc/other.ts', 0, 'const a = 1;')).not.toBe(
       k1
     );
+  });
+});
+
+describe('image rel helpers & data URL validation', () => {
+  it('区分位图图片、SVG 和非图片路径（大小写不敏感）', () => {
+    for (const rel of [
+      'design-resources/ps-handoff/assets/asset-10.png',
+      'photo.JPG',
+      'banner.jpeg',
+      'anim.gif',
+      'preview.webp',
+      'sprite.bmp',
+      'favicon.ico',
+    ]) {
+      expect(isImageRel(rel)).toBe(true);
+      expect(isRasterImageRel(rel)).toBe(true);
+      expect(isSvgRel(rel)).toBe(false);
+    }
+
+    expect(isImageRel('icons/logo.svg')).toBe(true);
+    expect(isRasterImageRel('icons/logo.svg')).toBe(false);
+    expect(isSvgRel('icons/logo.svg')).toBe(true);
+    expect(isSvgRel('icons/LOGO.SVG')).toBe(true);
+
+    for (const rel of ['README.md', 'src/index.ts', 'report.html', 'doc.pdf', 'Makefile']) {
+      expect(isImageRel(rel)).toBe(false);
+      expect(isRasterImageRel(rel)).toBe(false);
+      expect(isSvgRel(rel)).toBe(false);
+    }
+  });
+
+  it('校验 data URL 前缀与 base64 正文，拒绝伪造或非匹配 MIME', () => {
+    expect(isValidImageDataUrl('data:image/png;base64,iVBORw0KGgo=', 'image/png')).toBe(true);
+    expect(isValidImageDataUrl('data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=', 'image/svg+xml')).toBe(
+      true
+    );
+    expect(isValidImageDataUrl('data:image/svg+xml;base64,PHN2Zz4=', 'image/png')).toBe(false);
+    expect(isValidImageDataUrl('data:image/svg+xml,<svg/>', 'image/svg+xml')).toBe(false);
+    expect(isValidImageDataUrl('data:image/png;base64,', 'image/png')).toBe(false);
+    expect(isValidImageDataUrl('data:image/png;base64,abc def', 'image/png')).toBe(false);
+    expect(isValidImageDataUrl('file:///tmp/a.png', 'image/png')).toBe(false);
+    expect(isValidImageDataUrl('https://example.com/a.png', 'image/png')).toBe(false);
   });
 });

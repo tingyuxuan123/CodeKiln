@@ -16,6 +16,8 @@ const harness = vi.hoisted(() => ({
   pending: null as [string, undefined, 'markdown'] | null,
   editors: [] as { focus: ReturnType<typeof vi.fn> }[],
   read: vi.fn(),
+  readImage: vi.fn(),
+  write: vi.fn(),
   listDir: vi.fn(),
   reveal: vi.fn(),
   absPath: vi.fn(),
@@ -24,6 +26,10 @@ const harness = vi.hoisted(() => ({
   openInApps: vi.fn(),
   addSidePanelBrowser: vi.fn(),
   navigate: vi.fn(),
+  addToast: vi.fn(),
+  watchListener: null as
+    | ((event: { conversationId: string; rel: string; type: 'change' | 'rename' }) => void)
+    | null,
   designEnabled: true,
   projectKind: 'local',
   workerPool: null as null | {
@@ -138,7 +144,9 @@ vi.mock('@/components/chat/composerMentionBridge', () => ({
   insertComposerMention: vi.fn(),
   requestFocusComposer: vi.fn(),
 }));
-vi.mock('@/components/ui/toast', () => ({ addToast: vi.fn() }));
+vi.mock('@/components/ui/toast', () => ({
+  addToast: (...args: unknown[]) => harness.addToast(...args),
+}));
 vi.mock('@/hooks/useColorScheme', () => ({
   useCodeHighlightOptions: (options: unknown) => options,
 }));
@@ -228,6 +236,8 @@ beforeEach(() => {
     electronAPI: {
       workspaceFiles: {
         read: harness.read,
+        readImage: harness.readImage,
+        write: harness.write,
         listDir: harness.listDir,
         reveal: harness.reveal,
         absPath: harness.absPath,
@@ -235,7 +245,18 @@ beforeEach(() => {
         copyPath: harness.copyPath,
         watchStart: vi.fn(async () => ({ ok: true })),
         watchStop: vi.fn(async () => ({ ok: true })),
-        onChange: () => vi.fn(),
+        onChange: (
+          listener: (event: {
+            conversationId: string;
+            rel: string;
+            type: 'change' | 'rename';
+          }) => void
+        ) => {
+          harness.watchListener = listener;
+          return () => {
+            if (harness.watchListener === listener) harness.watchListener = null;
+          };
+        },
       },
       projects: { openInApps: harness.openInApps },
       browser: { navigate: harness.navigate },
@@ -249,6 +270,12 @@ beforeEach(() => {
   harness.designEnabled = true;
   harness.projectKind = 'local';
   harness.read.mockReset().mockResolvedValue({ ok: true, content: '# README\ncontent' });
+  harness.readImage
+    .mockReset()
+    .mockResolvedValue({ ok: true, dataUrl: 'data:image/png;base64,iVBORw0KGgo=' });
+  harness.write.mockReset().mockResolvedValue({ ok: true });
+  harness.addToast.mockReset();
+  harness.watchListener = null;
   harness.listDir.mockReset().mockResolvedValue({ ok: true, entries: [] });
   harness.reveal.mockReset().mockResolvedValue({ ok: true });
   harness.absPath.mockReset();
@@ -498,5 +525,187 @@ describe('FilesView 文件链接预览', () => {
     expect(reopenedRender?.edit).toBe(true);
     expect(reopenedRender?.editorOptions).toBe(editorOptionsBefore);
     expect(harness.workerPool.primeFileHighlightCache).toHaveBeenCalledTimes(1);
+  });
+
+  it('文件树点击位图图片通过 readImage 预览，不走文本读取也不弹出失败提示', async () => {
+    harness.listDir.mockResolvedValue({
+      ok: true,
+      entries: [{ name: 'asset-10.png', kind: 'file' }],
+    });
+    harness.read.mockResolvedValue({ ok: false, error: 'binary' });
+    await mount();
+    const button = [...container.querySelectorAll('button')].find((el) =>
+      el.textContent?.includes('asset-10.png')
+    );
+    expect(button).toBeDefined();
+    await act(async () => button?.click());
+
+    expect(harness.read).not.toHaveBeenCalled();
+    expect(harness.readImage).toHaveBeenCalledWith({
+      conversationId: 'owner',
+      projectId: 'project',
+      rel: 'asset-10.png',
+    });
+    expect(harness.addToast).not.toHaveBeenCalled();
+    const img = container.querySelector('img[data-viewer="image"]') as HTMLImageElement | null;
+    expect(img).not.toBeNull();
+    expect(img?.getAttribute('src')).toBe('data:image/png;base64,iVBORw0KGgo=');
+    expect(container.querySelector('button[aria-current="true"]')?.textContent).toContain(
+      'asset-10.png'
+    );
+    expect(container.querySelector('button[aria-label="Word wrap"]')).toBeNull();
+  });
+
+  it('外部入口打开位图图片走 readImage，Cmd+S 不会把空草稿写回磁盘', async () => {
+    harness.readImage.mockResolvedValue({
+      ok: true,
+      dataUrl: 'data:image/webp;base64,UklGRg==',
+    });
+    await mount();
+    await act(async () => harness.opener?.('boards/board-01/preview.webp'));
+
+    expect(harness.read).not.toHaveBeenCalled();
+    expect(harness.readImage).toHaveBeenCalledWith({
+      conversationId: 'owner',
+      projectId: 'project',
+      rel: 'boards/board-01/preview.webp',
+    });
+    expect(container.querySelector('img[data-viewer="image"]')?.getAttribute('src')).toBe(
+      'data:image/webp;base64,UklGRg=='
+    );
+
+    await act(async () => {
+      const event = Object.assign(new window.Event('keydown'), { key: 's', metaKey: true });
+      window.dispatchEvent(event);
+    });
+    expect(harness.write).not.toHaveBeenCalled();
+  });
+
+  it('图片解码失败时显示兜底文案；SVG 仅预览态按 Cmd+S 也不误写空文件', async () => {
+    harness.readImage.mockResolvedValue({
+      ok: true,
+      dataUrl: 'data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=',
+    });
+    await mount();
+    await act(async () => harness.opener?.('icon.svg'));
+
+    await act(async () => {
+      const event = Object.assign(new window.Event('keydown'), { key: 's', metaKey: true });
+      window.dispatchEvent(event);
+    });
+    expect(harness.write).not.toHaveBeenCalled();
+
+    const img = container.querySelector('img[data-viewer="image"]');
+    expect(img).not.toBeNull();
+    await act(async () => {
+      img?.dispatchEvent(new window.Event('error'));
+    });
+    expect(container.querySelector('img[data-viewer="image"]')).toBeNull();
+    expect(container.textContent).toContain('Could not preview this image.');
+  });
+
+  it('磁盘文件变更时刷新已打开的图片预览，SSH 图片同样可预览且不显示本地定位', async () => {
+    harness.projectKind = 'ssh';
+    harness.readImage
+      .mockResolvedValueOnce({ ok: true, dataUrl: 'data:image/png;base64,AAAA' })
+      .mockResolvedValueOnce({ ok: true, dataUrl: 'data:image/png;base64,BBBB' });
+    await mount();
+    await act(async () => harness.opener?.('assets/shot.png'));
+    expect(container.querySelector('img[data-viewer="image"]')?.getAttribute('src')).toBe(
+      'data:image/png;base64,AAAA'
+    );
+    expect(container.textContent).not.toContain('Reveal in Finder');
+
+    await act(async () => {
+      harness.watchListener?.({
+        conversationId: 'owner',
+        rel: 'assets/shot.png',
+        type: 'change',
+      });
+    });
+    expect(harness.read).not.toHaveBeenCalled();
+    expect(container.querySelector('img[data-viewer="image"]')?.getAttribute('src')).toBe(
+      'data:image/png;base64,BBBB'
+    );
+  });
+
+  it('过大图片展示过大占位与定位入口，不弹通用失败提示', async () => {
+    harness.readImage.mockResolvedValue({ ok: false, error: 'too-large' });
+    await mount();
+    await act(async () => harness.opener?.('huge.png'));
+
+    expect(harness.addToast).not.toHaveBeenCalled();
+    expect(container.querySelector('img[data-viewer="image"]')).toBeNull();
+    expect(container.textContent).toContain('This file is too large to open in the editor.');
+    const button = [...container.querySelectorAll('button')].find((el) =>
+      el.textContent?.includes('Reveal in Finder')
+    );
+    expect(button).toBeDefined();
+    await act(async () => button?.click());
+    expect(harness.reveal).toHaveBeenCalledWith({
+      conversationId: 'owner',
+      projectId: 'project',
+      rel: 'huge.png',
+    });
+  });
+
+  it('readImage 返回不匹配 MIME 的 data URL 时拒绝渲染并提示失败', async () => {
+    harness.readImage.mockResolvedValue({
+      ok: true,
+      dataUrl: 'data:image/svg+xml;base64,PHN2Zz4=',
+    });
+    await mount();
+    await act(async () => harness.opener?.('fake.png'));
+
+    expect(container.querySelector('img[data-viewer="image"]')).toBeNull();
+    expect(harness.addToast).toHaveBeenCalled();
+  });
+
+  it('SVG 默认以 img 预览并支持切换查看源码与切回预览', async () => {
+    harness.listDir.mockResolvedValue({
+      ok: true,
+      entries: [{ name: 'logo.svg', kind: 'file' }],
+    });
+    harness.readImage.mockResolvedValue({
+      ok: true,
+      dataUrl: 'data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=',
+    });
+    harness.read.mockResolvedValue({ ok: true, content: '<svg></svg>' });
+    await mount();
+    const button = [...container.querySelectorAll('button')].find((el) =>
+      el.textContent?.includes('logo.svg')
+    );
+    await act(async () => button?.click());
+
+    expect(harness.read).not.toHaveBeenCalled();
+    const img = container.querySelector('img[data-viewer="image"]');
+    expect(img?.getAttribute('src')).toBe('data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=');
+
+    await toggle('View Source');
+    expect(harness.read).toHaveBeenCalledWith({
+      conversationId: 'owner',
+      projectId: 'project',
+      rel: 'logo.svg',
+    });
+    expect(container.querySelector('[data-viewer="source"]')?.textContent).toBe('<svg></svg>');
+
+    await toggle('Preview');
+    expect(container.querySelector('img[data-viewer="image"]')?.getAttribute('src')).toBe(
+      'data:image/svg+xml;base64,PHN2Zz48L3N2Zz4='
+    );
+  });
+
+  it('带行号打开 SVG 直接进入源码并聚焦目标行，空/损坏 SVG 自动回退源码编辑', async () => {
+    harness.read.mockResolvedValue({ ok: true, content: '<svg>\n  <rect />\n</svg>' });
+    await mount();
+    await act(async () => harness.opener?.('icon.svg', 2));
+    expect(container.querySelector('[data-viewer="source"]')).not.toBeNull();
+    expect(harness.editors.at(-1)?.focus).toHaveBeenCalledWith({ lineNumber: 2 });
+
+    harness.readImage.mockResolvedValueOnce({ ok: false, error: 'unsupported' });
+    harness.read.mockResolvedValueOnce({ ok: true, content: '' });
+    await act(async () => harness.opener?.('empty.svg'));
+    expect(container.querySelector('[data-viewer="source"]')).not.toBeNull();
+    expect(harness.addToast).not.toHaveBeenCalled();
   });
 });

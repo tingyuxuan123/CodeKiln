@@ -1,6 +1,7 @@
 package io.codekiln.kit
 
 import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel as Signal
 import kotlinx.coroutines.flow.*
 import kotlinx.serialization.json.*
 import java.util.concurrent.ConcurrentHashMap
@@ -85,8 +86,9 @@ class SessionConnection(
     @Volatile private var active: Channel? = null
     @Volatile private var token: String? = null
     private var sequence = 0L
-    private var background = false
+    @Volatile private var background = false
     private var reconnect: Job? = null
+    private val wakeReconnect = Signal<Unit>(Signal.CONFLATED)
     private var stopped = false
     @Volatile private var addresses = credential.addresses
     private val _resumeCount = MutableStateFlow(0)
@@ -104,7 +106,8 @@ class SessionConnection(
         }
         return authenticate(raw, type, NoiseKeyPair.fromPrivate(credential.devicePrivateKey), credential.hostKey, deviceName, model).first
     }
-    internal suspend fun install(link: AuthenticatedChannel) {
+    // RemoteHost sends a ping every 10 s on both paths, but not while waiting for pairing approval.
+    internal suspend fun install(link: AuthenticatedChannel, idleTimeoutMs: Long = 45_000) {
         val channel = link.channel
         try {
             channel.sendJson(envelope("hello") {
@@ -125,29 +128,36 @@ class SessionConnection(
                 sequence = 0
             }
             token = welcome.string("token")
+            val refresh = active == null || resync
             links[channel] = link
             if (active == null || link.transport == "direct") active = channel
             updateState()
-            scope.launch { pump(link) }
+            scope.launch { pump(link, refresh, resync, idleTimeoutMs) }
             scope.launch { try { for (chunk in channel.bytes) if (active == channel) _bytes.emit(chunk) } catch (_: Exception) {} }
             if (active == channel) {
                 channel.sendJson(envelope("pace") { put("mode", if (background) "background" else "foreground") }, true)
                 if (welcome.boolean("resumed")) pending.replay().forEach { channel.sendJson(it) }
             }
-            // The handler may synchronously request catalog/open; it must see the new token + link.
-            if (resync) _events.emit(envelope("resync"))
         } catch (e: Exception) { channel.close(); throw e }
     }
     private fun updateState() {
       val link = active?.let { links[it] }
       _state.value = ConnectionState(if (link == null) "offline" else "online", link?.transport, links.size > 1, _state.value.rtt)
     }
-    private suspend fun pump(link: AuthenticatedChannel) {
+    private suspend fun pump(link: AuthenticatedChannel, refresh: Boolean, resync: Boolean, idleTimeoutMs: Long) {
         val channel = link.channel
         try {
-            for (value in channel.json) {
+            // One projection refresh after the link and token are usable. A rejected resume also
+            // carries a redundant resync immediately after welcome; later resets are independent.
+            if (refresh) _events.emit(envelope("resync"))
+            var first = true
+            while (true) {
+                val value = withTimeoutOrNull(idleTimeoutMs) { channel.json.receiveCatching().getOrNull() } ?: break
                 val message = Protocol.parse(value)
                 val type = message.string("type")
+                val duplicate = first && resync && type == "resync"
+                first = false
+                if (duplicate) continue
                 if (type == "evt" && message.string("event") == "connection.ping") {
                     channel.sendJson(envelope("evt") { put("event", "connection.pong"); put("data", message.getValue("data")) }, true); continue
                 }
@@ -193,16 +203,27 @@ class SessionConnection(
         var next = first; var delayMs = 500L
         while (scope.isActive && !stopped) {
             try {
-                if (active == null) { _state.value = ConnectionState("connecting"); install(next ?: open()); next = null; delayMs = 500; secondaryDelayMs = 3000L; secondaryRetryAt = 0L }
-                if (links.size < 2 && System.currentTimeMillis() >= secondaryRetryAt) {
-                    val type = if (links[active]?.transport == "direct") "relay" else "direct"
+                if (active == null) {
+                    _state.value = ConnectionState("connecting")
+                    val link = next ?: open()
+                    next = null // Even a failed hello consumes the pairing channel.
+                    install(link)
+                    delayMs = 500; secondaryDelayMs = 3000L; secondaryRetryAt = 0L
+                }
+                val primary = active?.let { links[it] }
+                if (primary != null && links.size < 2 && System.currentTimeMillis() >= secondaryRetryAt) {
+                    val type = if (primary.transport == "direct") "relay" else "direct"
                     if ((type == "relay" && credential.relay != null) || (type == "direct" && addresses.isNotEmpty())) {
                         try { install(open(type)); secondaryDelayMs = 3000L; secondaryRetryAt = 0L }
                         catch (_: Exception) { secondaryRetryAt = System.currentTimeMillis() + secondaryDelayMs; secondaryDelayMs = minOf(secondaryDelayMs * 2, 60_000L) }
                     }
                 }
-                delay(3000)
-            } catch (e: Exception) { _state.value = ConnectionState("offline", error = e.message); delay(delayMs); delayMs = minOf(delayMs * 2, 30_000) }
+                withTimeoutOrNull(3000) { wakeReconnect.receive() }
+            } catch (e: Exception) {
+                currentCoroutineContext().ensureActive()
+                _state.value = ConnectionState("offline", error = e.message)
+                delayMs = if (withTimeoutOrNull(delayMs) { wakeReconnect.receive() } != null) 500 else minOf(delayMs * 2, 30_000)
+            }
         }
     }
     suspend fun promote() {
@@ -212,9 +233,9 @@ class SessionConnection(
         pending.replay().forEach { backup.sendJson(it) }
     }
     fun setBackground(value: Boolean) { background = value; scope.launch { active?.sendJson(envelope("pace") { put("mode", if (value) "background" else "foreground") }, true) } }
-    fun networkChanged() { secondaryDelayMs = 3000L; secondaryRetryAt = 0L; scope.launch { val old = active; try { promote() } finally { old?.close() } } }
+    fun networkChanged() { secondaryDelayMs = 3000L; secondaryRetryAt = 0L; scope.launch { val old = active; try { promote() } finally { old?.close(); wakeReconnect.trySend(Unit) } } }
     /** Drops physical paths only. The logical identity, ACK cursor and stable pending IDs survive. */
-    fun reconnectNow() { links.keys.toList().forEach(Channel::close) }
+    fun reconnectNow() { links.keys.toList().forEach(Channel::close); wakeReconnect.trySend(Unit) }
     internal fun streamSession(): String {
         if (active == null) throw RequestNotSentException()
         return token ?: throw RequestNotSentException()
