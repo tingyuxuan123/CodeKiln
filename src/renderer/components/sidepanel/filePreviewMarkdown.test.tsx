@@ -95,6 +95,7 @@ describe('FileMarkdownPreview：README 常见 HTML 布局落进最终 DOM', () =
     expect(html).toContain('--chat-headings-scale:1');
     expect(html).toContain('--chat-code-block-weight:400');
     expect(html).toContain('--chat-inline-code-scale:1');
+    expect(html).toContain('--chat-font-compensation:1');
   });
   it('<p align> 与 <h1 align> 保留 align 属性', () => {
     const html = renderPreview('<p align="center">centered</p>\n\n<h1 align="center">Title</h1>\n');

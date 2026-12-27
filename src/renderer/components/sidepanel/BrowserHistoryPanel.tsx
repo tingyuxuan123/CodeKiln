@@ -122,7 +122,7 @@ export function BrowserHistoryPanel({
                     {item.url}
                   </span>
                   <time
-                    className="mt-1 block text-[11px] text-muted-foreground"
+                    className="mt-1 block text-[calc(11rem/14)] text-muted-foreground"
                     dateTime={new Date(item.visitedAt).toISOString()}
                   >
                     {new Date(item.visitedAt).toLocaleString(locale)}

@@ -406,7 +406,7 @@ export function ContextProjectionModal({
                     <dt className="text-[calc(11.5rem/14)] text-muted-foreground">
                       {t('Projected history')}
                     </dt>
-                    <dd className="mt-1 font-semibold text-[28px] leading-none tracking-tight text-foreground tabular-nums">
+                    <dd className="mt-1 font-semibold text-[calc(28rem/14)] leading-none tracking-tight text-foreground tabular-nums">
                       {formatTokenCount(projection.projectedTokens)}
                     </dd>
                   </div>
@@ -414,7 +414,7 @@ export function ContextProjectionModal({
                     <dt className="text-[calc(11.5rem/14)] text-muted-foreground">
                       {t('Raw history')}
                     </dt>
-                    <dd className="mt-1 font-medium text-[20px] leading-none text-foreground/80 tabular-nums">
+                    <dd className="mt-1 font-medium text-[calc(20rem/14)] leading-none text-foreground/80 tabular-nums">
                       {formatTokenCount(projection.rawTokens)}
                     </dd>
                   </div>
@@ -422,7 +422,7 @@ export function ContextProjectionModal({
                     <dt className="text-[calc(11.5rem/14)] text-muted-foreground">
                       {t('Message count')}
                     </dt>
-                    <dd className="mt-1 font-medium text-[20px] leading-none text-foreground/80 tabular-nums">
+                    <dd className="mt-1 font-medium text-[calc(20rem/14)] leading-none text-foreground/80 tabular-nums">
                       {projection.rawCount}
                     </dd>
                   </div>
@@ -430,7 +430,7 @@ export function ContextProjectionModal({
                     <dt className="text-[calc(11.5rem/14)] text-muted-foreground">
                       {t('Compression blocks')}
                     </dt>
-                    <dd className="mt-1 font-medium text-[20px] leading-none text-foreground/80 tabular-nums">
+                    <dd className="mt-1 font-medium text-[calc(20rem/14)] leading-none text-foreground/80 tabular-nums">
                       {projection.activeBlockCount}
                     </dd>
                   </div>
@@ -654,12 +654,12 @@ export function ContextProjectionModal({
                                     {t(ROLE_LABEL[msg.role] ?? msg.role)}
                                   </span>
                                   {msg.archived && (
-                                    <span className="shrink-0 rounded bg-muted px-1.5 text-[10.5px] leading-[18px] text-muted-foreground">
+                                    <span className="shrink-0 rounded bg-muted px-1.5 text-[calc(10.5rem/14)] leading-[calc(18rem/14)] text-muted-foreground">
                                       {t('Hidden')}
                                     </span>
                                   )}
                                   {msg.summaryBefore && (
-                                    <span className="shrink-0 rounded bg-muted px-1.5 text-[10.5px] leading-[18px] text-foreground/80">
+                                    <span className="shrink-0 rounded bg-muted px-1.5 text-[calc(10.5rem/14)] leading-[calc(18rem/14)] text-foreground/80">
                                       {t('Summary')}
                                     </span>
                                   )}

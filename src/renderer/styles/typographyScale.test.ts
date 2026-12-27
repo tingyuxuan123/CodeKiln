@@ -3,12 +3,24 @@ import { compile } from 'tailwindcss';
 import { describe, expect, it } from 'vitest';
 
 const components = [
+  'app/RailTip',
+  'chat/ApprovalBar',
+  'chat/ApprovalReviewBar',
   'chat/Composer',
-  'chat/TimelineRow',
+  'chat/ContextProjectionModal',
+  'chat/FlipMetricValue',
   'chat/Sidebar',
+  'chat/ThinkingLevelSlider',
+  'chat/TimelineRow',
+  'chat/WorkspaceBranchList',
+  'settings/GeneralSettings',
   'settings/SettingsContent',
   'settings/SettingsLayout',
-  'settings/GeneralSettings',
+  'settings/UiFontSizeSettings',
+  'sidepanel/BrowserDeviceToolbar',
+  'sidepanel/BrowserDownloadsPanel',
+  'sidepanel/BrowserHistoryPanel',
+  'sidepanel/SidePanelRail',
   'ui/button',
   'ui/input',
 ];

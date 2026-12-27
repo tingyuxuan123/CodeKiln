@@ -45,7 +45,7 @@ export function PluginStatusItems({ sessionId }: { sessionId: string | null }) {
         const command = item.command
           ? pluginCommands().find((c) => c.pluginId === item.pluginId && c.id === item.command)
           : undefined;
-        const className = cn('shrink-0 truncate px-1 text-[11px]', TONE[item.tone]);
+        const className = cn('shrink-0 truncate px-1 text-[calc(11rem/14)]', TONE[item.tone]);
         const title = item.tooltip ? `${item.tooltip} · ${item.pluginName}` : item.pluginName;
         return command ? (
           <button

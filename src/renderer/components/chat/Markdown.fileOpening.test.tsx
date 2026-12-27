@@ -99,9 +99,12 @@ describe('聊天Markdown排版范围', () => {
       '--chat-body-scale'
     );
     for (const level of [1, 2, 3, 4, 5, 6]) {
-      expect(container.querySelector(`h${level} span`)?.getAttribute('style')).toContain(
+      const style = container.querySelector(`h${level} span`)?.getAttribute('style') ?? '';
+      expect(style).toContain(
         level <= 3 ? '--chat-headings-scale' : '--chat-small-heading-relative-scale'
       );
+      if (level <= 3) expect(style).toContain('--chat-font-compensation');
+      else expect(style).not.toContain('--chat-font-compensation');
     }
     expect(container.querySelector('h1')?.className).toContain('text-base');
     expect(container.querySelector('h3')?.className).toContain('text-sm');

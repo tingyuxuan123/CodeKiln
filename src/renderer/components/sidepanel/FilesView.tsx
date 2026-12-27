@@ -848,7 +848,7 @@ export function FilesView({ conversationId, projectId }: FilesViewProps) {
         const button = document.createElement('button');
         button.type = 'button';
         button.style.cssText =
-          'appearance:none;border:0;margin:0;background:transparent;padding:2px 8px;font:inherit;font-size:12px;font-weight:500;line-height:20px;cursor:pointer;color:inherit;border-radius:6px';
+          'appearance:none;border:0;margin:0;background:transparent;padding:2px 8px;font:inherit;font-size:calc(12rem/14);font-weight:500;line-height:calc(20rem/14);cursor:pointer;color:inherit;border-radius:6px';
         button.textContent = t('Send to conversation');
         button.addEventListener('mouseenter', () => {
           button.style.background = 'color-mix(in lab, currentColor 8%, transparent)';

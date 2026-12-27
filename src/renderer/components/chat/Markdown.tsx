@@ -650,7 +650,9 @@ export function markdownUrlTransform(value: string, key?: string, allowLocal = t
 
 /** 模块级稳定引用：react-markdown 按组件类型协调子树，内联对象每帧都会拆掉 CodeBlock */
 const headingStyle = { fontWeight: 'var(--chat-headings-weight, 600)' };
-const headingSizeStyle = { fontSize: 'calc(1em * var(--chat-headings-scale, 1))' };
+const headingSizeStyle = {
+  fontSize: 'calc(1em * var(--chat-headings-scale, 1) * var(--chat-font-compensation, 1))',
+};
 const smallHeadingSizeStyle = {
   fontSize: 'calc(1em * var(--chat-small-heading-relative-scale, 1))',
 };

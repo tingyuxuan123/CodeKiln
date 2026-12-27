@@ -53,6 +53,11 @@ import { parseTerminalShell } from '@shared/terminalShell';
 import { DEFAULT_DISABLED_BUILTIN_TOOLS } from '@shared/types';
 import type { AgentMode, SourceAuthorityProjection } from '@shared/types/agent';
 import { DEFAULT_SPEECH_MODEL_ID, SYSTEM_MICROPHONE } from '@shared/types/speech';
+import {
+  chatFontCompensation,
+  normalizeUiFontSize,
+  UI_FONT_SIZE_DEFAULT,
+} from '@shared/uiFontSize';
 import { parseUsageModelPricing } from '@shared/usage/pricing';
 import {
   findVirtualModel,
@@ -100,11 +105,16 @@ function normalizeSubagentAllowedModes(modes: readonly AgentMode[]): AgentMode[]
 
 export * from './types';
 
-// Apply terminal font settings to app CSS variables
-function applyTerminalFont(fontFamily: string, fontSize: number): void {
+// 界面文字大小独立控制 :root 根字号与聊天区补偿系数；终端字号不再改写全局根字号。
+function applyUiFontSize(value: unknown): void {
   const root = document.documentElement;
-  root.style.setProperty('--font-family-mono', fontFamily);
-  root.style.setProperty('--font-size-base', `${fontSize}px`);
+  const resolved = normalizeUiFontSize(value);
+  root.style.setProperty('--font-size-base', `${resolved}px`);
+  root.style.setProperty('--chat-font-compensation', chatFontCompensation(resolved));
+}
+
+function applyTerminalFontFamily(fontFamily: string): void {
+  document.documentElement.style.setProperty('--font-family-mono', fontFamily);
 }
 
 function applyChatTypography(value: unknown): void {
@@ -128,14 +138,15 @@ function applySettings(state: {
   theme: Theme;
   builtinTheme?: BuiltinTheme;
   accentColor?: AccentColor;
+  uiFontSize?: unknown;
   chatTypography?: unknown;
   terminalFontFamily: string;
-  terminalFontSize: number;
   language: Locale;
   chatWide?: boolean;
 }): void {
   applyAppTheme(state.theme, state.builtinTheme ?? 'kiln');
-  applyTerminalFont(state.terminalFontFamily, state.terminalFontSize);
+  applyUiFontSize(state.uiFontSize);
+  applyTerminalFontFamily(state.terminalFontFamily);
   applyChatTypography(state.chatTypography);
   document.documentElement.lang = normalizeLocale(state.language) === 'zh' ? 'zh-CN' : 'en';
   document.documentElement.dataset.accent = resolveAccentColor(state.accentColor);
@@ -158,6 +169,7 @@ const initialState = {
   pluginTheme: '',
   pluginAutoUpdate: true,
   accentColor: DEFAULT_ACCENT_COLOR,
+  uiFontSize: UI_FONT_SIZE_DEFAULT,
   chatTypography: normalizeDesktopChatTypography(undefined),
   language: getDefaultLocale(),
   fileOpenRules: [] as FileOpenRule[],
@@ -302,6 +314,12 @@ export const useSettingsStore = create<SettingsState>()(
         set({ accentColor });
       },
 
+      setUiFontSize: (value) => {
+        const uiFontSize = normalizeUiFontSize(value);
+        applyUiFontSize(uiFontSize);
+        set({ uiFontSize });
+      },
+
       setChatTypography: (value) => {
         const chatTypography = normalizeDesktopChatTypography(value);
         applyChatTypography(chatTypography);
@@ -316,12 +334,11 @@ export const useSettingsStore = create<SettingsState>()(
       setTerminalTheme: (terminalTheme) => set({ terminalTheme }),
 
       setTerminalFontSize: (terminalFontSize) => {
-        applyTerminalFont(get().terminalFontFamily, terminalFontSize);
         set({ terminalFontSize });
       },
 
       setTerminalFontFamily: (terminalFontFamily) => {
-        applyTerminalFont(terminalFontFamily, get().terminalFontSize);
+        applyTerminalFontFamily(terminalFontFamily);
         set({ terminalFontFamily });
       },
 
@@ -1085,6 +1102,7 @@ export const useSettingsStore = create<SettingsState>()(
       merge: (persisted, current) => mergeSettingsState(persisted, current),
       partialize: (state) => ({
         ...state,
+        uiFontSize: normalizeUiFontSize(state.uiFontSize),
         chatTypography: normalizeDesktopChatTypography(state.chatTypography),
         fileOpenRules: normalizeFileOpenRules(state.fileOpenRules),
         contextMenuOpen: normalizeContextMenuOpen(state.contextMenuOpen),

@@ -110,14 +110,15 @@ export function chatTypographyVariables(value: unknown): ChatTypographyVariables
 
 /** 放在原有用户正文字号容器内，勿放在包裹 Markdown 的公共祖先上（避免二次缩放）。 */
 export const chatBodyTypographyStyle = {
-  fontSize: 'calc(1em * var(--chat-body-scale, 1))',
+  fontSize: 'calc(1em * var(--chat-body-scale, 1) * var(--chat-font-compensation, 1))',
   fontWeight: 'var(--chat-body-weight, 400)',
 };
 export const chatInlineCodeTypographyStyle = {
-  fontSize: 'calc(11rem / 14 * var(--chat-inline-code-scale, 1))',
+  fontSize:
+    'calc(11rem / 14 * var(--chat-inline-code-scale, 1) * var(--chat-font-compensation, 1))',
   fontWeight: 'var(--chat-inline-code-weight, 400)',
 };
 export const chatCodeBlockTypographyStyle = {
-  fontSize: 'calc(11rem / 14 * var(--chat-code-block-scale, 1))',
+  fontSize: 'calc(11rem / 14 * var(--chat-code-block-scale, 1) * var(--chat-font-compensation, 1))',
   fontWeight: 'var(--chat-code-block-weight, 400)',
 };

@@ -207,6 +207,7 @@ describe('config sync portable preference contract', () => {
     const portable = [
       'theme',
       'accentColor',
+      'uiFontSize',
       'language',
       'terminalTheme',
       'terminalFontSize',
@@ -284,6 +285,7 @@ describe('config sync portable preference contract', () => {
     const input = bundle({
       theme: 'system',
       accentColor: 'teal',
+      uiFontSize: 16,
       language: 'zh',
       terminalTheme: 'Dracula',
       terminalFontSize: 16,
@@ -367,6 +369,10 @@ describe('config sync portable preference contract', () => {
       ['theme', 'neon'],
       ['lightPalette', 'neon'],
       ['accentColor', 'neon'],
+      ['uiFontSize', 9],
+      ['uiFontSize', 25],
+      ['uiFontSize', 14.5],
+      ['uiFontSize', '16'],
       ['language', 'fr'],
       ['terminalFontSize', 0],
       ['terminalFontWeight', '650'],

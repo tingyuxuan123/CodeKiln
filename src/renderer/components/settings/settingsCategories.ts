@@ -40,7 +40,11 @@ const PROVIDER_ROUTING_ROWS = new Set([
   'providers.subagentModels',
 ]);
 
-const APPEARANCE_TYPOGRAPHY_ROWS = new Set(['appearance.chatTypography', 'appearance.terminal']);
+const APPEARANCE_TYPOGRAPHY_ROWS = new Set([
+  'appearance.uiFontSize',
+  'appearance.chatTypography',
+  'appearance.terminal',
+]);
 
 const APPEARANCE_BACKGROUND_ROWS = new Set(['appearance.background']);
 

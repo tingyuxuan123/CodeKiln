@@ -140,7 +140,7 @@ export function ApprovalBar({
         </span>
       </div>
       {active.reviewFallback && (
-        <p className="mt-1 text-[11px] text-amber-600 dark:text-amber-400">
+        <p className="mt-1 text-[calc(11rem/14)] text-amber-600 dark:text-amber-400">
           {t(REVIEW_FALLBACK_LABELS[active.reviewFallback])}
         </p>
       )}

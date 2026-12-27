@@ -190,7 +190,7 @@ export function BrowserDownloadsPanel({
                       )}
                     </div>
                   </div>
-                  <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-muted-foreground">
+                  <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[calc(11rem/14)] text-muted-foreground">
                     <span
                       className={cn(
                         item.state === 'interrupted' && 'text-destructive',

@@ -95,6 +95,7 @@ export interface ConfigSyncState {
   builtinTheme?: 'kiln' | 'aurora-frost';
   workspaceLayout?: WorkspaceLayout;
   accentColor?: AccentColor;
+  uiFontSize?: number;
   chatTypography?: ChatTypography;
   language?: Locale;
   terminalTheme?: string;

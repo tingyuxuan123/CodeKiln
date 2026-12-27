@@ -13,6 +13,8 @@ const state = vi.hoisted(() => ({
   pluginTheme: '',
   setBuiltinTheme: vi.fn(),
   terminalTheme: 'Dracula',
+  uiFontSize: 14,
+  setUiFontSize: vi.fn(),
   terminalFontSize: 14,
   terminalFontFamily: 'monospace',
   terminalFontWeight: 'normal',

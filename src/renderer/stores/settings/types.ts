@@ -101,6 +101,8 @@ export interface SettingsState {
   pluginAutoUpdate: boolean;
   /** 界面强调色；写入 `html[data-accent]`，缺省 violet */
   accentColor: import('@shared/accentColor').AccentColor;
+  /** 界面文字大小（10–24px，缺省 14）；写入 `:root --font-size-base` 并同步聊天补偿系数，独立于聊天排版与终端。 */
+  uiFontSize: number;
   /** 聊天正文/标题/表格/块代码/行内代码的完整排版偏好；不影响文件预览与shell。 */
   chatTypography: import('@shared/chatTypography').ChatTypography;
   language: Locale;
@@ -343,6 +345,7 @@ export interface SettingsState {
   setPluginTheme: (theme: string) => void;
   setPluginAutoUpdate: (enabled: boolean) => void;
   setAccentColor: (accent: import('@shared/accentColor').AccentColor) => void;
+  setUiFontSize: (size: number) => void;
   setChatTypography: (typography: import('@shared/chatTypography').ChatTypography) => void;
   setLanguage: (language: Locale) => void;
   setTerminalTheme: (theme: string) => void;

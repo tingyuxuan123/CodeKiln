@@ -105,7 +105,7 @@ export function DiffCount({
 }) {
   if (added <= 0 && removed <= 0) return null;
   return (
-    <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap font-mono text-[12px] leading-none tabular-nums">
+    <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap font-mono text-[calc(12rem/14)] leading-none tabular-nums">
       {added > 0 && (
         <span className="inline-flex items-center text-emerald-600 dark:text-emerald-400">
           +<FlipMetricValue value={String(added)} animateInitial={animateInitial} />

@@ -19,7 +19,7 @@ export function ApprovalReviewBar({ value }: { value: unknown }) {
   if (!record) return null;
   return (
     <div
-      className="flex min-w-0 flex-wrap items-center gap-1.5 border-border/60 border-t px-3 py-1 text-[10px] text-muted-foreground"
+      className="flex min-w-0 flex-wrap items-center gap-1.5 border-border/60 border-t px-3 py-1 text-[calc(10rem/14)] text-muted-foreground"
       data-approval-review={record.verdict}
     >
       <span className="font-semibold text-foreground/75">

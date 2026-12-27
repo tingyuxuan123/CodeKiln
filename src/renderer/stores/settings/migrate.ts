@@ -22,6 +22,11 @@ import {
   COMPUTER_DEFAULT_OFF_SETTINGS_VERSION,
   effectiveSubagentAllowedModes,
 } from '@shared/types/builtinTools';
+import {
+  clampLegacyUiFontSize,
+  normalizeUiFontSize,
+  UI_FONT_SIZE_DEFAULT,
+} from '@shared/uiFontSize';
 import { parseWebSearchChain } from '@shared/webSearchChain';
 import { parseWorkspaceLayout } from '@shared/workspaceLayout';
 import { DEFAULT_MONO_FONT_FAMILY, normalizeDesktopChatTypography } from '@/lib/desktopTypography';
@@ -44,7 +49,7 @@ export function normalizeBuiltinTheme(value: unknown): BuiltinTheme {
  */
 
 /** 当前持久化数据版本；改数据形状时 +1 并在 `migrateSettings` 里加一段 */
-export const SETTINGS_VERSION = 26;
+export const SETTINGS_VERSION = 27;
 
 export function mergeSettingsState<T extends { editMode: EditMode; accentColor: AccentColor }>(
   persisted: unknown,
@@ -137,6 +142,9 @@ export function mergeSettingsState<T extends { editMode: EditMode; accentColor: 
     ...('chatTypography' in source || 'chatTypography' in current
       ? { chatTypography: normalizeDesktopChatTypography(source.chatTypography) }
       : {}),
+    ...('uiFontSize' in source || 'uiFontSize' in current
+      ? { uiFontSize: normalizeUiFontSize(source.uiFontSize) }
+      : {}),
     editMode,
     accentColor,
   } as T;
@@ -165,6 +173,7 @@ export function mergeSettingsState<T extends { editMode: EditMode; accentColor: 
  * v23 → v24: 移除语音输入设置。
  * v24 → v25：Kiln 替代多套浅色方案，旧终端同步模式改为跟随系统。
  * v25 → v26：旧标准压缩默认值迁为自主区间压缩，保留其它策略。
+ * v26 → v27：界面文字大小（uiFontSize）从 terminalFontSize 解耦；旧版改过终端字号则继承并夹回界面范围，保持视觉大小不跳变。
  */
 export function migrateSettings(persisted: unknown, version: number): unknown {
   if (version >= SETTINGS_VERSION) return persisted;
@@ -315,6 +324,12 @@ export function migrateSettings(persisted: unknown, version: number): unknown {
   }
   if (version < AUTONOMOUS_RANGE_DEFAULT_SETTINGS_VERSION) {
     state = migrateCompactStrategyDefault(state);
+  }
+  if (version < 27 && state.uiFontSize === undefined) {
+    const legacy = clampLegacyUiFontSize(state.terminalFontSize);
+    if (legacy !== null && legacy !== UI_FONT_SIZE_DEFAULT) {
+      state = { ...state, uiFontSize: legacy };
+    }
   }
   return state;
 }

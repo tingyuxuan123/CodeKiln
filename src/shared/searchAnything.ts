@@ -254,6 +254,13 @@ const STATIC_CATALOG: SettingsSearchEntry[] = [
   { id: 'appearance.workspaceLayout', category: 'appearance', title: 'Workspace layout' },
   { id: 'appearance.accent', category: 'appearance', title: 'Accent color' },
   {
+    id: 'appearance.uiFontSize',
+    category: 'appearance',
+    title: 'Interface text size',
+    description:
+      'Adjusts the sidebar, tabs, composer, settings and other interface text without affecting chat content or the terminal.',
+  },
+  {
     id: 'appearance.chatTypography',
     category: 'appearance',
     title: 'Chat typography',

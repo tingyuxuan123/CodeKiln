@@ -25,6 +25,7 @@ import {
 import { parseImageGenerationSettings } from '@shared/imageGeneration';
 import { normalizeSshTimeoutSeconds } from '@shared/sshTimeout';
 import { IPC_CHANNELS, isEditMode, resolveEditMode } from '@shared/types';
+import { parseUiFontSize } from '@shared/uiFontSize';
 import { parseWorkspaceLayout } from '@shared/workspaceLayout';
 import { app, BrowserWindow, ipcMain } from 'electron';
 import { approvalReviewerConsentConfiguration } from '../services/configSync/approvalReviewerConsent';
@@ -59,6 +60,7 @@ export const SETTINGS_STATE_FIELDS = [
   'pluginTheme',
   'workspaceLayout',
   'accentColor',
+  'uiFontSize',
   'chatTypography',
   'language',
   'terminalTheme',
@@ -388,6 +390,11 @@ function scheduleWrite(
         if (!typography) return false;
         normalized = { ...normalized, chatTypography: typography };
       }
+      if ('uiFontSize' in state) {
+        const uiFontSize = parseUiFontSize(state.uiFontSize);
+        if (uiFontSize === null) return false;
+        normalized = { ...normalized, uiFontSize };
+      }
       if ('workspaceLayout' in state && !parseWorkspaceLayout(state.workspaceLayout)) return false;
       if ('fileOpenRules' in state) {
         const rules = parseFileOpenRules(state.fileOpenRules);
@@ -646,6 +653,10 @@ export function patchSettingsState(
     const typography = parseChatTypography(value);
     if (!typography) return { ok: false, error: 'Invalid chat typography' };
     targetValue = typography;
+  } else if (targetField === 'uiFontSize') {
+    const uiFontSize = parseUiFontSize(value);
+    if (uiFontSize === null) return { ok: false, error: 'Invalid UI font size' };
+    targetValue = uiFontSize;
   } else if (targetField === 'fileOpenRules') {
     const rules = parseFileOpenRules(value);
     if (!rules) return { ok: false, error: 'Invalid file open rules' };

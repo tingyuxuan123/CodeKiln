@@ -279,4 +279,18 @@ describe('settings广播策略', () => {
     expect(readTraySleepPolicy()).toBe('never');
     expect(readTrayPreventDisplaySleep()).toBe(false);
   });
+
+  it('uiFontSize 持久化严格校验 10-24 整数，拒绝越界与非整数', async () => {
+    const settings = await import('./settings');
+    expect(settings.SETTINGS_STATE_FIELDS).toContain('uiFontSize');
+    for (const bad of [9, 25, 14.5, '16', null, {}, []]) {
+      expect(settings.patchSettingsState('uiFontSize', bad)).toMatchObject({ ok: false });
+    }
+    expect(settings.patchSettingsState('uiFontSize', 18)).toMatchObject({ ok: true, value: 18 });
+    settings.flushSettings();
+    expect(
+      JSON.parse(readFileSync(path.join(userData, 'settings.json'), 'utf8'))['enso-settings'].state
+        .uiFontSize
+    ).toBe(18);
+  });
 });

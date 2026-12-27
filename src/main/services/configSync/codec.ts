@@ -25,6 +25,7 @@ import {
   resolveEditMode,
   THINKING_LEVELS,
 } from '@shared/types';
+import { parseUiFontSize } from '@shared/uiFontSize';
 import { parseWorkspaceLayout } from '@shared/workspaceLayout';
 import { hasBase64Shape } from './assets';
 import type { ConfigSyncBundle, ConfigSyncMcpServer, ConfigSyncProvider } from './types';
@@ -86,6 +87,7 @@ const STATE_KEYS = [
   'lightPalette',
   'workspaceLayout',
   'accentColor',
+  'uiFontSize',
   'chatTypography',
   'language',
   'terminalTheme',
@@ -992,6 +994,8 @@ export function validateBundle(value: unknown): ConfigSyncBundle {
     throw new Error('Invalid state.workspaceLayout');
   if (state.accentColor !== undefined && parseAccentColor(state.accentColor) === null)
     throw new Error('Invalid state.accentColor');
+  if (state.uiFontSize !== undefined && parseUiFontSize(state.uiFontSize) === null)
+    throw new Error('Invalid state.uiFontSize');
   if (state.chatTypography !== undefined && parseChatTypography(state.chatTypography) === null)
     throw new Error('Invalid state.chatTypography');
   if (state.language !== undefined && !['en', 'zh'].includes(String(state.language)))

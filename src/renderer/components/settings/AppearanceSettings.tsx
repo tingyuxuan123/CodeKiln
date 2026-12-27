@@ -58,6 +58,7 @@ import { BUILTIN_THEME_ID, buildThemeEntries, builtinThemeId } from './appearanc
 import { ChatTypographySettings } from './ChatTypographySettings';
 import { fontWeightOptions } from './constants';
 import { SettingsPageHeader, SettingsRow } from './SettingsLayout';
+import { UiFontSizeSettings } from './UiFontSizeSettings';
 import { WorkspacePreview } from './WorkspacePreview';
 
 /** 背景图设置区：百分比滑块行（拖动时本地预览，松手才写 store，避免拖动中频繁 IPC） */
@@ -961,6 +962,9 @@ export function AppearanceSettings({
 
         <TabsPanel value="typography" className="space-y-[20px] pt-[16px]">
           <div className="min-w-0">
+            <UiFontSizeSettings />
+          </div>
+          <div className="min-w-0 border-t border-border pt-[22px]">
             <ChatTypographySettings />
           </div>
           <section

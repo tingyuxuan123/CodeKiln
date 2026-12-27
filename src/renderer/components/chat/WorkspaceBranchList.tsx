@@ -73,7 +73,7 @@ export function WorkspaceBranchList({
           className="h-8 text-xs [&_input]:pl-7"
         />
       </div>
-      <p className="px-2 py-1 text-[11px] text-muted-foreground">
+      <p className="px-2 py-1 text-[calc(11rem/14)] text-muted-foreground">
         {t('Switching branches affects all conversations in this workspace.')}
       </p>
       {data?.blockedReason && (

@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest';
 import {
   CHAT_TYPOGRAPHY_DEFAULTS,
   CHAT_TYPOGRAPHY_PARTS,
+  chatBodyTypographyStyle,
+  chatCodeBlockTypographyStyle,
+  chatInlineCodeTypographyStyle,
   chatTypographyVariables,
   normalizeChatTypography,
   parseChatTypography,
@@ -85,5 +88,11 @@ describe('聊天排版偏好', () => {
     expect(vars['--chat-table-header-weight']).toBe('500');
     expect(Object.keys(vars).every((key) => key.startsWith('--chat-'))).toBe(true);
     expect(Object.values(chatTypographyVariables(CHAT_TYPOGRAPHY_DEFAULTS))).not.toContain('NaN');
+  });
+
+  it('聊天排版样式乘以根字号补偿变量，避免界面字号二次放大聊天内容', () => {
+    expect(chatBodyTypographyStyle.fontSize).toContain('var(--chat-font-compensation, 1)');
+    expect(chatInlineCodeTypographyStyle.fontSize).toContain('var(--chat-font-compensation, 1)');
+    expect(chatCodeBlockTypographyStyle.fontSize).toContain('var(--chat-font-compensation, 1)');
   });
 });

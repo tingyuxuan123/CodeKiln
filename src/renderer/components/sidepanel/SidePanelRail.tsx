@@ -56,7 +56,7 @@ function RailBadge({ count, tone }: { count: number; tone: 'warning' | 'info' })
       data-rail-badge={tone}
       aria-hidden="true"
       className={cn(
-        'pointer-events-none absolute -top-0.5 -right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[10px] font-semibold leading-none tabular-nums shadow-xs',
+        'pointer-events-none absolute -top-0.5 -right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[calc(10rem/14)] font-semibold leading-none tabular-nums shadow-xs',
         tone === 'warning' ? 'bg-warning text-warning-foreground' : 'bg-info text-info-foreground'
       )}
     >

@@ -49,7 +49,7 @@ const TRIGGER =
 
 function Chip({ label, value }: { label: string; value: ReactNode }) {
   return (
-    <span className="inline-flex shrink-0 items-stretch overflow-hidden rounded-md border border-border/70 bg-muted/40 text-[11px] leading-5 tabular-nums">
+    <span className="inline-flex shrink-0 items-stretch overflow-hidden rounded-md border border-border/70 bg-muted/40 text-[calc(11rem/14)] leading-5 tabular-nums">
       <span className="px-1.5 text-muted-foreground">{label}</span>
       <span className="border-l border-border/70 px-1.5 text-foreground/80">{value}</span>
     </span>

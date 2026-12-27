@@ -1,4 +1,8 @@
-import { CHAT_TYPOGRAPHY_DEFAULTS, chatTypographyVariables } from '@shared/chatTypography';
+import {
+  CHAT_TYPOGRAPHY_DEFAULTS,
+  type ChatTypographyVariables,
+  chatTypographyVariables,
+} from '@shared/chatTypography';
 import {
   classifyPreviewImageSrc,
   normalizeRemoteImageUrl,
@@ -13,7 +17,10 @@ import { MarkdownCtx, markdownComponents } from '@/components/chat/Markdown';
 import { buildFilePreviewSanitizeSchema, rehypeRejectUnsafeImageSrc } from './filePreviewSanitize';
 
 const REMARK_PLUGINS = [remarkGfm];
-const PREVIEW_TYPOGRAPHY = chatTypographyVariables(CHAT_TYPOGRAPHY_DEFAULTS);
+const PREVIEW_TYPOGRAPHY: ChatTypographyVariables = {
+  ...chatTypographyVariables(CHAT_TYPOGRAPHY_DEFAULTS),
+  '--chat-font-compensation': '1',
+};
 const SANITIZE_SCHEMA = buildFilePreviewSanitizeSchema();
 const REHYPE_PLUGINS = [
   rehypeRaw,

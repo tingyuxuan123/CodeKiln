@@ -106,9 +106,43 @@ describe('Kettu 桌面字体默认值升级', () => {
       terminalFontSize: 20,
       chatTypography: { ...oldTypography, body: { fontSize: 20, fontWeight: 500 } },
     };
-    expect(migrateSettings(custom, 19)).toEqual(custom);
+    expect(migrateSettings(custom, 19)).toEqual({ ...custom, uiFontSize: 20 });
     const explicit = { chatTypography: oldTypography };
     expect(migrateSettings(explicit, SETTINGS_VERSION)).toBe(explicit);
+  });
+});
+
+describe('v27 界面文字大小独立拆分迁移', () => {
+  const current = {
+    editMode: 'apply_patch' as const,
+    accentColor: 'fox' as const,
+    uiFontSize: 14,
+  };
+
+  it('旧版改过终端字号时，v27 继承到 uiFontSize 并夹回合法范围，迁移幂等', () => {
+    const migrated = migrateSettings({ terminalFontSize: 18 }, 26);
+    expect(migrated).toEqual({ terminalFontSize: 18, uiFontSize: 18 });
+    expect(migrateSettings(migrated, 26)).toEqual(migrated);
+
+    expect(migrateSettings({ terminalFontSize: 30 }, 26)).toEqual({
+      terminalFontSize: 30,
+      uiFontSize: 24,
+    });
+    expect(migrateSettings({ terminalFontSize: 8 }, 26)).toEqual({
+      terminalFontSize: 8,
+      uiFontSize: 10,
+    });
+  });
+
+  it('旧版默认终端字号或已有 uiFontSize 不额外覆盖，水合拒绝脏值', () => {
+    expect(migrateSettings({ terminalFontSize: 14 }, 26)).toEqual({ terminalFontSize: 14 });
+    expect(migrateSettings({ terminalFontSize: 20, uiFontSize: 16 }, 26)).toEqual({
+      terminalFontSize: 20,
+      uiFontSize: 16,
+    });
+    expect(mergeSettingsState({ uiFontSize: 18 }, current).uiFontSize).toBe(18);
+    expect(mergeSettingsState({ uiFontSize: 99 }, current).uiFontSize).toBe(14);
+    expect(mergeSettingsState({ uiFontSize: '18' }, current).uiFontSize).toBe(14);
   });
 });
 

@@ -69,4 +69,40 @@ describe('聊天排版持久化', () => {
     expect(store.getState()).toHaveProperty('chatTypography.body.fontSize', 14);
     expect(setProperty).toHaveBeenCalledWith('--chat-body-scale', String(14 / 15));
   });
+
+  it('界面文字大小独立控制根字号与聊天补偿，终端字号不再改写根字号', async () => {
+    const store = settings.useSettingsStore;
+    expect(store.getState()).toHaveProperty('uiFontSize', 14);
+    setProperty.mockClear();
+    writeKey.mockClear();
+
+    store.getState().setUiFontSize(18);
+    expect(store.getState().uiFontSize).toBe(18);
+    expect(setProperty).toHaveBeenCalledWith('--font-size-base', '18px');
+    expect(setProperty).toHaveBeenCalledWith('--chat-font-compensation', String(14 / 18));
+    expect(writeKey).toHaveBeenCalledWith(
+      'enso-settings',
+      expect.objectContaining({
+        state: expect.objectContaining({ uiFontSize: 18 }),
+      })
+    );
+
+    setProperty.mockClear();
+    store.getState().setTerminalFontSize(22);
+    expect(store.getState().terminalFontSize).toBe(22);
+    expect(setProperty).not.toHaveBeenCalledWith('--font-size-base', expect.anything());
+    expect(setProperty).not.toHaveBeenCalledWith('--chat-font-compensation', expect.anything());
+
+    setProperty.mockClear();
+    read.mockResolvedValueOnce({
+      'enso-settings': {
+        version: 27,
+        state: { uiFontSize: 99, terminalFontSize: 20 },
+      },
+    });
+    await store.persist.rehydrate();
+    expect(store.getState().uiFontSize).toBe(14);
+    expect(setProperty).toHaveBeenCalledWith('--font-size-base', '14px');
+    expect(setProperty).toHaveBeenCalledWith('--chat-font-compensation', '1');
+  });
 });

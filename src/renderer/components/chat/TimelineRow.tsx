@@ -499,7 +499,8 @@ function UserBody({ children, className }: { children: ReactNode; className?: st
       data-user-body-typography
       style={{
         ...chatBodyTypographyStyle,
-        lineHeight: 'calc(24rem / 14 * var(--chat-body-scale, 1))',
+        lineHeight:
+          'calc(24rem / 14 * var(--chat-body-scale, 1) * var(--chat-font-compensation, 1))',
       }}
       className={className}
     >

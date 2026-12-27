@@ -1668,6 +1668,10 @@ export const zhTranslations: Record<string, string> = {
   '{{enabled}}/{{total}} enabled': '已启用 {{enabled}}/{{total}}',
   'Fetch models': '拉取模型',
   'Chat typography': '聊天排版',
+  'Interface text size': '界面文字大小',
+  'Adjusts the sidebar, tabs, composer, settings and other interface text without affecting chat content or the terminal.':
+    '调整侧边栏、页签、输入框、设置等界面文字，不影响聊天内容和终端。',
+  'Sidebar, tabs and controls': '侧边栏、页签与界面控件',
   'Chat body, headings, tables, code blocks and inline code font size and weight':
     '聊天正文、标题、表格、代码块和行内代码的字号与字重',
   'Chat body': '聊天正文',

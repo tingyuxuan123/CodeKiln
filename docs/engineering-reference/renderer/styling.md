@@ -101,10 +101,18 @@ className={cn('text-sm font-medium', !enabled && 'text-muted-foreground line-thr
 自定义字号、字重、字体和全局缩放不变。回归：`kettuTypography.test.ts`、settings 的
 `chatTypography.test.ts` / `migrate.test.ts`。
 
+界面文字大小由独立的 `uiFontSize`（`shared/uiFontSize.ts`，10–24px，默认 14px）控制
+`:root` 的 `--font-size-base` 与 `--chat-font-compensation`（`14 / uiFontSize`），与
+`terminalFontSize` 解耦：终端字号只影响交互终端，不再改写全局根字号；v27 迁移把旧版自定义
+`terminalFontSize` 夹回界面范围继承到 `uiFontSize` 以保持升级后视觉一致。
+
 聊天排版由 `shared/chatTypography.ts` 集中定义正文、标题、表格、代码块与行内代码的字号/字重。
-`--chat-*` 变量按原宿主基线等比应用，不能修改根字号；用户正文单独包文本，避免芯片、元信息或
-嵌套 Markdown 二次放大。文件预览显式重置默认变量，聊天设置不影响它。偏好本机容错、导入严格校验，
-回归：`chatTypography.test.ts`、`CodeBlock.test.tsx`、`TimelineRow.actions.test.tsx`。
+`--chat-*` 变量按原宿主基线并乘以 `--chat-font-compensation` 应用，既不修改根字号，也不被
+`uiFontSize` 二次叠乘放大；用户正文单独包文本，避免芯片、元信息或嵌套 Markdown 二次放大。
+文件预览显式重置默认变量并把 `--chat-font-compensation` 设为 `1`，因此跟随界面字号缩放、
+不受聊天设置影响。偏好本机容错、导入严格校验，回归：`uiFontSize.test.ts`、
+`chatTypography.test.ts`、`UiFontSizeSettings.test.tsx`、`CodeBlock.test.tsx`、
+`TimelineRow.actions.test.tsx`。
 
 ## 设置页的数据布局
 

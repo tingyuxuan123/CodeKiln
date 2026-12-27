@@ -80,6 +80,7 @@ describe('resolveSettingsSubTab', () => {
     expect(resolveSettingsSubTab('appearance', 'appearance.themes')).toBe('theme');
     expect(resolveSettingsSubTab('appearance', 'appearance.theme')).toBe('theme');
     expect(resolveSettingsSubTab('appearance', 'appearance.accent')).toBe('theme');
+    expect(resolveSettingsSubTab('appearance', 'appearance.uiFontSize')).toBe('typography');
     expect(resolveSettingsSubTab('appearance', 'appearance.chatTypography')).toBe('typography');
     expect(resolveSettingsSubTab('appearance', 'appearance.terminal')).toBe('typography');
     expect(resolveSettingsSubTab('appearance', 'appearance.background')).toBe('background');

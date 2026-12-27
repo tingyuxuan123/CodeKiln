@@ -112,7 +112,7 @@ export function ThinkingLevelSlider({
               }}
               style={{ left: offsetOf(labelIndex) }}
               className={cn(
-                'absolute top-0 whitespace-nowrap text-[11px] leading-4 transition-colors',
+                'absolute top-0 whitespace-nowrap text-[calc(11rem/14)] leading-4 transition-colors',
                 labelIndex === 0
                   ? 'text-left'
                   : labelIndex === levels.length - 1
