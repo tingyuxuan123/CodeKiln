@@ -3,10 +3,13 @@ package io.github.tingyuxuan123.codekiln
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.test.platform.app.InstrumentationRegistry
 import io.codekiln.kit.Approval
@@ -24,6 +27,8 @@ import io.codekiln.kit.SlashCommand
 import io.github.tingyuxuan123.codekiln.ui.EnsoTheme
 import io.github.tingyuxuan123.codekiln.ui.conversation.ComposerBar
 import io.github.tingyuxuan123.codekiln.ui.conversation.ConversationScreen
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import org.junit.Rule
 import org.junit.Test
 import java.io.File
@@ -89,6 +94,7 @@ class ConversationScreenTest {
                     state = state,
                     selection = Selection("host-1", "s1"),
                     onBack = {},
+                    onReload = {},
                     onApprove = { _, _ -> },
                     onAnswer = { _, _ -> },
                     onAbort = {},
@@ -117,6 +123,7 @@ class ConversationScreenTest {
                     state = state,
                     selection = Selection("host-1", "s1"),
                     onBack = {},
+                    onReload = {},
                     onApprove = { _, _ -> },
                     onAnswer = { _, _ -> },
                     onAbort = {},
@@ -141,6 +148,47 @@ class ConversationScreenTest {
     fun capturesDarkScreenForReview() = capture(dark = true)
 
     @Test
+    fun closingAnInlineImageKeepsTheUnsentDraft() {
+        val image = MessagePart("image", "", raw = buildJsonObject {
+            put("data", "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGP4z8AARAwQCgAf7gP9i18U1AAAAABJRU5ErkJggg==")
+        })
+        val view = SessionView("s1", messages = mapOf(0 to SessionMessage("assistant", listOf(image))))
+        compose.setContent {
+            EnsoTheme(dark = false) {
+                ConversationScreen(
+                    state = state.copy(session = view), selection = Selection("host-1", "s1"),
+                    onBack = { error("Preview must not close the conversation") },
+                    onReload = {},
+                    onApprove = { _, _ -> }, onAnswer = { _, _ -> }, onAbort = {},
+                    onSend = { _, _, _, _ -> }, onEnqueue = { _, _ -> }, onHistory = {}, onModels = {}, onFatal = {},
+                )
+            }
+        }
+        compose.onNode(hasSetTextAction()).performTextInput("还没发送的文字")
+        compose.onNodeWithContentDescription("会话图片").performClick()
+        compose.onNodeWithContentDescription("关闭预览").performClick()
+        compose.onNodeWithText("还没发送的文字").assertIsDisplayed()
+    }
+
+    @Test
+    fun retryIsAvailableAfterTheTransientErrorClearsAndDoesNotNavigateBack() {
+        var reloaded = false
+        compose.setContent {
+            EnsoTheme(dark = false) {
+                ConversationScreen(
+                    state = state.copy(session = null, sessionOpenFailed = true, error = null),
+                    selection = Selection("host-1", "s1"),
+                    onBack = { error("Retry navigated away") }, onReload = { reloaded = true },
+                    onApprove = { _, _ -> }, onAnswer = { _, _ -> }, onAbort = {},
+                    onSend = { _, _, _, _ -> }, onEnqueue = { _, _ -> }, onHistory = {}, onModels = {}, onFatal = {},
+                )
+            }
+        }
+        compose.onNodeWithText("重新读取会话").assertIsDisplayed().performClick()
+        compose.runOnIdle { check(reloaded) }
+    }
+
+    @Test
     fun disabledComposerShowsDraftButDoesNotOfferEditing() {
         compose.setContent {
             EnsoTheme(dark = false) {
@@ -163,6 +211,7 @@ class ConversationScreenTest {
                     state = state,
                     selection = Selection("host-1", "s1"),
                     onBack = {},
+                    onReload = {},
                     onApprove = { _, _ -> },
                     onAnswer = { _, _ -> },
                     onAbort = {},

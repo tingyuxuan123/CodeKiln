@@ -7,6 +7,9 @@ internal fun friendlyRemoteError(raw: String?, fallback: String = "操作失败�
     val msg = raw?.trim().orEmpty()
     if (msg.isEmpty()) return fallback
     return when {
+        msg == "Invalid or expired pairing link" ->
+            "配对链接无效或已过期，请在电脑端重新生成后再试。"
+
         msg.contains("Operate scope required", ignoreCase = true) ||
             msg.contains("Upload forbidden", ignoreCase = true) ->
             "当前手机是「仅查看」权限，无法发消息或操作。请在电脑 CodeKiln「设置 → 设备」把本手机切为「可操作」。"

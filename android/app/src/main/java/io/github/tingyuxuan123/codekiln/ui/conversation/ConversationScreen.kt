@@ -1,5 +1,6 @@
 package io.github.tingyuxuan123.codekiln.ui.conversation
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -45,12 +46,12 @@ internal fun ConversationScreen(
     onSend: (String, List<ImageUpload>, Boolean, () -> Unit) -> Unit,
     onEnqueue: (String, List<ImageUpload>) -> Unit,
     onHistory: () -> Unit,
+    onReload: () -> Unit,
     onModels: () -> Unit,
     onFatal: (String) -> Unit,
     options: TimelineOptions = TimelineOptions(),
     onOpenWorkspace: (WorkspaceSheetTab) -> Unit = {},
     onFetchImage: (suspend (String) -> RemoteImageData)? = null,
-    onPreviewImage: ((PreviewImagePayload) -> Unit)? = null,
     onSaveImage: ((PreviewImagePayload) -> Unit)? = null,
     onShareImage: ((PreviewImagePayload) -> Unit)? = null,
     onSendWithFiles: ((String, List<ImageUpload>, List<FileUpload>, Boolean, () -> Unit) -> Unit)? = null,
@@ -62,6 +63,7 @@ internal fun ConversationScreen(
     var draft by remember(selection) { mutableStateOf("") }
     var images by remember(selection) { mutableStateOf(emptyList<ImageUpload>()) }
     var files by remember(selection) { mutableStateOf(emptyList<FileUpload>()) }
+    var preview by remember(selection) { mutableStateOf<PreviewImagePayload?>(null) }
     val listState = rememberLazyListState()
     val online = host?.connection?.status == "online"
     val running = view?.status == "running" || view?.status == "starting" || session?.status == "running"
@@ -80,6 +82,19 @@ internal fun ConversationScreen(
     LaunchedEffect(selection) {
         val count = state.session?.messages?.size ?: 0
         if (count > 0) listState.scrollToItem(count - 1)
+    }
+
+    // Keep the composer state and scroll position alive, but remove the editor from focus while viewing.
+    BackHandler(enabled = preview != null) { preview = null }
+    val image = preview
+    if (image != null) {
+        ImagePreviewScreen(
+            payload = image,
+            onBack = { preview = null },
+            onSave = { onSaveImage?.invoke(image) },
+            onShare = { onShareImage?.invoke(image) },
+        )
+        return
     }
 
     Column(Modifier.fillMaxSize().background(Enso.colors.page).navigationBarsPadding().imePadding()) {
@@ -177,10 +192,10 @@ internal fun ConversationScreen(
         Box(Modifier.weight(1f)) {
             if (view == null) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    if (state.error == null) {
+                    if (!state.sessionOpenFailed) {
                         Glyph(EnsoIcon.Loader, Modifier.size(22.dp), Enso.colors.dim, "正在读取会话")
                     } else {
-                        Text("重新读取会话", style = ensoText(14, 20), color = Enso.colors.ink, modifier = Modifier.clickable(onClick = onBack))
+                        Text("重新读取会话", style = ensoText(14, 20), color = Enso.colors.ink, modifier = Modifier.clickable(onClick = onReload))
                     }
                 }
             } else {
@@ -208,7 +223,7 @@ internal fun ConversationScreen(
                             options = options,
                             live = running && index == entries.lastOrNull()?.key,
                             onFetchImage = onFetchImage,
-                            onPreviewImage = onPreviewImage,
+                            onPreviewImage = { preview = it },
                             onSaveImage = onSaveImage,
                             onShareImage = onShareImage,
                         )

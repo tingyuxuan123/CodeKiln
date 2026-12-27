@@ -22,6 +22,10 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class MediaAndDefaultsTest {
+    @Test fun invalidPairingLinkOffersARecoveryStep() {
+        assertEquals("配对链接无效或已过期，请在电脑端重新生成后再试。", friendlyRemoteError("Invalid or expired pairing link"))
+    }
+
     @Test
     fun parsesGenerateAndEditImageToolResults() {
         val message = SessionMessage(

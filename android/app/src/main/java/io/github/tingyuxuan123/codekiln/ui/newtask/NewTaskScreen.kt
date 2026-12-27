@@ -98,7 +98,14 @@ internal fun NewTaskScreen(
     var hostId by remember { mutableStateOf(preselectHostId ?: defaults.hostId.takeIf { state.newConversations.containsKey(it) } ?: resolved?.hostId.orEmpty()) }
     val operation = state.newConversations[hostId]
     val saved = operation?.draft
-    var projectId by remember(hostId) { mutableStateOf(saved?.target?.projectId ?: preselectProjectId ?: resolved?.projectId.orEmpty()) }
+    val locked = operation?.locked == true
+    val keepProject = locked || (saved != null &&
+        (saved.text.isNotBlank() || saved.images.isNotEmpty() || saved.files.isNotEmpty()))
+    var projectId by remember(hostId) {
+        // Opening the screen alone creates a blank draft; it must not override another project's +.
+        val explicit = preselectProjectId?.takeIf { hostId == preselectHostId && !keepProject }
+        mutableStateOf(explicit ?: saved?.target?.projectId ?: resolved?.projectId.orEmpty())
+    }
     var providerId by remember(hostId) { mutableStateOf(saved?.target?.providerId ?: resolved?.providerId.orEmpty()) }
     var modelId by remember(hostId) { mutableStateOf(saved?.target?.modelId ?: resolved?.modelId.orEmpty()) }
     var reasoning by remember(hostId) { mutableStateOf(saved?.target?.reasoning ?: resolved?.reasoning ?: true) }
@@ -107,7 +114,6 @@ internal fun NewTaskScreen(
     val draft = saved?.text.orEmpty()
     val images = saved?.images.orEmpty()
     val files = saved?.files.orEmpty()
-    val locked = operation?.locked == true
     var sheet by remember { mutableStateOf(PickerSheet.NONE) }
     var projectQuery by remember { mutableStateOf("") }
     var confirmDifferent by remember(hostId) { mutableStateOf(false) }
@@ -117,11 +123,12 @@ internal fun NewTaskScreen(
 
     val activeHost: ComputerUi? = state.computers.find { it.id == hostId }
     val selectableProjects = activeHost?.catalog?.projects?.filter { !it.archived && it.kind != "ssh" }.orEmpty()
-    val activeProject: CatalogProject? = selectableProjects.find { it.id == projectId } ?: if (locked) null else selectableProjects.firstOrNull()
+    val activeProject: CatalogProject? = selectableProjects.find { it.id == projectId } ?: if (keepProject) null else selectableProjects.firstOrNull()
+    val missingDraftProject = keepProject && !locked && activeProject == null
     val providers = activeHost?.catalog?.providers.orEmpty()
     val activeProvider: CatalogProvider? = providers.find { it.id == providerId } ?: if (locked) null else providers.firstOrNull()
     val activeModel = activeProvider?.models?.find { it.id == modelId } ?: if (locked) null else activeProvider?.models?.firstOrNull()
-    val displayProject = activeProject?.name ?: saved?.target?.projectId
+    val displayProject = activeProject?.name ?: activeHost?.catalog?.projects?.find { it.id == projectId }?.name ?: saved?.target?.projectId
     val displayModel = activeModel?.label ?: saved?.target?.modelId
 
     val target = if (locked) saved?.target else if (activeHost != null && activeProject != null && activeProvider != null && activeModel != null)
@@ -150,7 +157,7 @@ internal fun NewTaskScreen(
         }
     }
 
-    val canCreate = !locked && activeHost?.connection?.status == "online" && target != null
+    val canCreate = !locked && activeHost?.connection?.status == "online" && activeProject != null && target != null
 
     Column(Modifier.fillMaxSize().background(Enso.colors.page).navigationBarsPadding().imePadding()) {
         // 顶栏：可点击的项目/电脑切换器
@@ -233,12 +240,20 @@ internal fun NewTaskScreen(
             if (onlineHosts.isEmpty() || activeProject == null) {
                 Column(Modifier.fillMaxWidth().ensoCard().padding(20.dp)) {
                     Text(
-                        if (onlineHosts.isEmpty()) "没有在线的电脑" else "暂无可新建会话的本地项目",
+                        when {
+                            onlineHosts.isEmpty() -> "没有在线的电脑"
+                            missingDraftProject -> "草稿所在的项目已不可用"
+                            else -> "暂无可新建会话的本地项目"
+                        },
                         style = ensoText(16, 22, FontWeight.SemiBold),
                         color = Enso.colors.ink,
                     )
                     Text(
-                        if (onlineHosts.isEmpty()) "请先在「设置 → 我的电脑」把一台电脑重新连上，或配对新电脑。" else "当前在线电脑仅含归档或 SSH 项目，请在桌面端打开本地项目后再试。",
+                        when {
+                            onlineHosts.isEmpty() -> "请先在「设置 → 我的电脑」把一台电脑重新连上，或配对新电脑。"
+                            missingDraftProject -> "草稿和附件已保留。请恢复原项目，或点「切换项目 / 电脑」选择其他项目后再发送。"
+                            else -> "当前在线电脑仅含归档或 SSH 项目，请在桌面端打开本地项目后再试。"
+                        },
                         style = ensoText(13, 20),
                         color = Enso.colors.dim,
                         modifier = Modifier.padding(top = 6.dp),

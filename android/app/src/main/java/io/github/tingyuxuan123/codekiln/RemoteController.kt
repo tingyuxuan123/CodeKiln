@@ -23,7 +23,16 @@ data class RemoteUiState(
     val error: String? = null, val notice: String? = null, val loaded: Boolean = false,
     val newConversations: Map<String, NewConversationState> = emptyMap(),
     val newConversationArchives: Map<String, List<NewConversationState>> = emptyMap(),
+    val sessionOpenFailed: Boolean = false,
 )
+
+internal fun RemoteUiState.withEarlierMessages(owner: Selection, pageStart: SessionView, data: JsonElement): RemoteUiState {
+    val current = session ?: return this
+    if (selection != owner || current.sessionId != owner.sessionId || current.generation != pageStart.generation ||
+        current.baseIndex != pageStart.baseIndex) return this
+    // Keep any live updates received while the older page was in flight.
+    return copy(session = current.prependHistory(data))
+}
 
 class CodeKilnApplication : Application() {
     lateinit var remote: RemoteController; private set
@@ -40,6 +49,7 @@ class RemoteController(private val application: Application) {
     private val imageCache = LinkedHashMap<String, RemoteImageData>(32, 0.75f, true)
     private var pairingJob: Job? = null
     private var openJob: Job? = null
+    private var historyJob: Job? = null
     private var loadingSelection: Selection? = null
     private val eventBuffer = mutableListOf<JsonObject>()
     private var background = false
@@ -88,6 +98,10 @@ class RemoteController(private val application: Application) {
                 withContext(Dispatchers.IO) { store.save(next) }; credentials = next
                 connect(result.credential, result.connection)
                 _state.update { it.copy(notice = "已配对 ${result.credential.name}") }
+            } catch (e: TimeoutCancellationException) {
+                result?.connection?.channel?.close()
+                ensureActive()
+                fail("配对超时，请在电脑端重新生成配对链接或二维码。")
             } catch (e: CancellationException) { result?.connection?.channel?.close(); throw e }
             catch (e: Exception) { result?.connection?.channel?.close(); fail(e.message ?: "配对失败") }
             finally { _state.update { it.copy(pairing = false, verification = null) } }
@@ -156,9 +170,10 @@ class RemoteController(private val application: Application) {
     }
     fun open(hostId: String, sessionId: String) {
         openJob?.cancel()
+        historyJob?.cancel()
         val previous = _state.value.selection
         val next = Selection(hostId, sessionId)
-        _state.update { it.copy(selection = next, session = if (previous == next) it.session else null, error = null) }
+        _state.update { it.copy(selection = next, session = if (previous == next) it.session else null, sessionOpenFailed = false, error = null) }
         loadingSelection = next; eventBuffer.clear()
         openJob = scope.launch {
             try {
@@ -169,13 +184,18 @@ class RemoteController(private val application: Application) {
                 eventBuffer.forEach { view = view.reduce(it) }; eventBuffer.clear(); loadingSelection = null
                 _state.update { it.copy(session = view) }
             } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { loadingSelection = null; fail(e.message ?: "打开会话失败") }
+            catch (e: Exception) {
+                ensureActive()
+                loadingSelection = null
+                eventBuffer.clear()
+                _state.update { it.copy(sessionOpenFailed = true, error = friendlyRemoteError(e.message, "打开会话失败")) }
+            }
         }
     }
     fun back() {
-        openJob?.cancel(); loadingSelection = null; eventBuffer.clear()
+        openJob?.cancel(); historyJob?.cancel(); loadingSelection = null; eventBuffer.clear()
         val selected = _state.value.selection
-        _state.update { it.copy(selection = null, session = null) }
+        _state.update { it.copy(selection = null, session = null, sessionOpenFailed = false) }
         selected?.let { scope.launch { try { clients[it.hostId]?.closeSession(it.sessionId) } catch (_: Exception) {} } }
     }
     private fun command(success: String? = null, action: suspend () -> Unit) {
@@ -236,7 +256,22 @@ class RemoteController(private val application: Application) {
     fun config(provider: String?, model: String?, reasoning: Boolean?, thinking: ThinkingLevel?) = command("设置已更新") {
         val (client, selection) = selected(); client.setConfig(selection.sessionId, provider, model, reasoning, thinking); refresh(selection.hostId)
     }
-    fun history() = command { val (client, selection) = selected(); val current = requireNotNull(_state.value.session); val data = client.history(selection.sessionId, current.messages.keys.minOrNull()); _state.update { it.copy(session = it.session?.prependHistory(data)) } }
+    fun history() {
+        if (historyJob?.isActive == true || loadingSelection != null) return
+        val state = _state.value
+        val owner = state.selection ?: return
+        val current = state.session?.takeIf { it.hasMoreHistory && it.sessionId == owner.sessionId } ?: return
+        val client = clients[owner.hostId] ?: return
+        // Paging is a read, not a global command. Leaving or reopening a session ends its ownership.
+        historyJob = scope.launch {
+            try {
+                val data = client.history(owner.sessionId, current.baseIndex)
+                ensureActive()
+                _state.update { it.withEarlierMessages(owner, current, data) }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { ensureActive(); fail(e.message ?: "读取历史失败") }
+        }
+    }
     fun editNewConversation(hostId: String, draft: NewConversationDraft) = newConversations.edit(hostId, draft)
     fun editRejectedNewConversation(hostId: String) = newConversations.editRejected(hostId)
     fun startDifferentNewConversation(hostId: String) = newConversations.startDifferent(hostId)

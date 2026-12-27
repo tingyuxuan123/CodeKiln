@@ -28,7 +28,8 @@ internal suspend fun authenticate(raw: RawTransport, transport: String, key: Noi
 
 class PairingClient {
     suspend fun pair(code: String, deviceName: String, model: String, onVerification: (String) -> Unit): PairingResult {
-        val data = PairingCode.decode(code)
+        val data = try { PairingCode.decode(code) }
+        catch (e: Exception) { throw IllegalArgumentException("Invalid or expired pairing link", e) }
         val key = NoiseKeyPair.generate()
         val (raw, transport) = dialPreferred(data.addresses, data.relay)
         val (connection, hash) = authenticate(raw, transport, key, data.hostKey, deviceName, model, data)

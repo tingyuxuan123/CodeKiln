@@ -36,7 +36,6 @@ import io.github.tingyuxuan123.codekiln.ui.computers.ComputersScreen
 import io.github.tingyuxuan123.codekiln.ui.computers.OnboardingScreen
 import io.github.tingyuxuan123.codekiln.ui.computers.PairScreen
 import io.github.tingyuxuan123.codekiln.ui.conversation.ConversationScreen
-import io.github.tingyuxuan123.codekiln.ui.conversation.ImagePreviewScreen
 import io.github.tingyuxuan123.codekiln.ui.conversation.ModelSheetContent
 import io.github.tingyuxuan123.codekiln.ui.conversation.PreviewImagePayload
 import io.github.tingyuxuan123.codekiln.ui.conversation.SessionWorkspaceSheetContent
@@ -117,7 +116,6 @@ private fun RemoteShell(
     }
     var modelsOpen by remember { mutableStateOf(false) }
     var workspaceTab by remember { mutableStateOf<WorkspaceSheetTab?>(null) }
-    var previewImage by remember { mutableStateOf<PreviewImagePayload?>(null) }
     var defaults by remember { mutableStateOf(prefs.newTaskDefaults) }
     var compactTools by remember { mutableStateOf(prefs.compactReadOnlyTools) }
     var liveReasoning by remember { mutableStateOf(prefs.expandLiveReasoning) }
@@ -181,9 +179,8 @@ private fun RemoteShell(
 
     val showOnboarding = state.loaded && state.computers.isEmpty() && push == Push.NONE
 
-    BackHandler(enabled = previewImage != null || push != Push.NONE || tab != Tab.INBOX) {
+    BackHandler(enabled = push != Push.NONE || tab != Tab.INBOX) {
         when {
-            previewImage != null -> previewImage = null
             push == Push.CONVERSATION -> {
                 controller.back()
                 push = Push.NONE
@@ -202,15 +199,6 @@ private fun RemoteShell(
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
             Box(Modifier.weight(1f)) {
                 when {
-                    previewImage != null -> {
-                        val active = previewImage!!
-                        ImagePreviewScreen(
-                            payload = active,
-                            onBack = { previewImage = null },
-                            onSave = { savePreviewImage(active) },
-                            onShare = { sharePreviewImage(active) },
-                        )
-                    }
                     push == Push.CONVERSATION -> {
                         val selection: Selection? = state.selection
                         if (selection == null) {
@@ -236,7 +224,7 @@ private fun RemoteShell(
                                 options = TimelineOptions(compactTools, liveReasoning),
                                 onOpenWorkspace = { workspaceTab = it },
                                 onFetchImage = { rel -> controller.fetchSessionImage(selection.hostId, selection.sessionId, rel) },
-                                onPreviewImage = { previewImage = it },
+                                onReload = { controller.open(selection.hostId, selection.sessionId) },
                                 onSaveImage = ::savePreviewImage,
                                 onShareImage = ::sharePreviewImage,
                             )
@@ -390,7 +378,7 @@ private fun RemoteShell(
                     }
                 }
             }
-            if (push == Push.NONE && !showOnboarding && previewImage == null) {
+            if (push == Push.NONE && !showOnboarding) {
                 val counts = inboxCounts(state.computers)
                 BottomTabs(selected = tab, attention = counts.attention) { tab = it }
             }

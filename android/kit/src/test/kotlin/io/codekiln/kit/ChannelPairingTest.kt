@@ -7,6 +7,16 @@ import org.junit.Test
 import kotlin.test.*
 
 class ChannelPairingTest {
+    @Test fun invalidInvitesFailBeforeDialingWithAnActionableReason() = runBlocking<Unit> {
+        val expired = PairingCode.encode(PairingData(1, 1, ByteArray(16), ByteArray(32), ByteArray(32), "Test", listOf("127.0.0.1:1234")))
+        for (code in listOf("invalid", "codekiln://pair#AQ", expired)) {
+            val failure = assertFailsWith<IllegalArgumentException> {
+                PairingClient().pair(code, "phone", "test") { fail("Invalid invite reached confirmation") }
+            }
+            assertEquals("Invalid or expired pairing link", failure.message)
+        }
+    }
+
     @Test fun pairingRoundTripAndExpiry() {
         val data = PairingData(1, 100_000, ByteArray(16), ByteArray(32) { 1 }, ByteArray(32) { 2 }, "电脑", listOf("[::1]:2345"))
         val code = PairingCode.encode(data)
