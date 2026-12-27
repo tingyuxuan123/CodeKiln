@@ -95,6 +95,7 @@ internal fun MessageBlock(
     outputs: Map<String, String>,
     options: TimelineOptions,
     live: Boolean,
+    onExpand: () -> Unit,
     onFetchImage: (suspend (String) -> RemoteImageData)? = null,
     onPreviewImage: ((PreviewImagePayload) -> Unit)? = null,
     onSaveImage: ((PreviewImagePayload) -> Unit)? = null,
@@ -114,7 +115,7 @@ internal fun MessageBlock(
                     onShareImage = onShareImage,
                 )
             } else {
-                ToolResultCard(message)
+                ToolResultCard(message, onExpand)
             }
         }
         "compactionSummary" -> Text(
@@ -128,6 +129,7 @@ internal fun MessageBlock(
             outputs = outputs,
             options = options,
             live = live,
+            onExpand = onExpand,
             onFetchImage = onFetchImage,
             onPreviewImage = onPreviewImage,
             onSaveImage = onSaveImage,
@@ -168,6 +170,7 @@ private fun AssistantBlock(
     outputs: Map<String, String>,
     options: TimelineOptions,
     live: Boolean,
+    onExpand: () -> Unit,
     onFetchImage: (suspend (String) -> RemoteImageData)?,
     onPreviewImage: ((PreviewImagePayload) -> Unit)?,
     onSaveImage: ((PreviewImagePayload) -> Unit)?,
@@ -206,11 +209,12 @@ private fun AssistantBlock(
                         }
                     }
                 }
-                "thinking" -> ThinkingStrip(part.text, defaultOpen = live && options.expandLiveReasoning)
+                "thinking" -> ThinkingStrip(part.text, defaultOpen = live && options.expandLiveReasoning, onExpand = onExpand)
                 "toolCall" -> ToolCallCard(
                     part,
                     outputs[part.id],
                     compact = options.compactReadOnlyTools && part.name in readOnlyTools,
+                    onExpand = onExpand,
                     live = live,
                 )
                 "image" -> ((part.raw["data"] as? JsonPrimitive)?.content)?.let { data ->
@@ -379,7 +383,7 @@ private fun RemoteGeneratedImageCard(
 }
 
 @Composable
-private fun ThinkingStrip(text: String, defaultOpen: Boolean) {
+private fun ThinkingStrip(text: String, defaultOpen: Boolean, onExpand: () -> Unit) {
     var open by remember(text) { mutableStateOf(defaultOpen) }
     val lineColor = Enso.colors.line
     // 思考是过程不是结论：用左侧一条随内容延伸的细线收住，不给它一整张卡片的分量。
@@ -396,7 +400,7 @@ private fun ThinkingStrip(text: String, defaultOpen: Boolean) {
             }
             .padding(start = 12.dp),
     ) {
-        Row(Modifier.clickable { open = !open }, verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.clickable { if (!open) onExpand(); open = !open }, verticalAlignment = Alignment.CenterVertically) {
             Glyph(EnsoIcon.Brain, Modifier.size(14.dp), Enso.colors.yellow)
             Text(
                 "思考 · ${text.length} 字",
@@ -421,7 +425,7 @@ private fun ThinkingStrip(text: String, defaultOpen: Boolean) {
 }
 
 @Composable
-private fun ToolCallCard(part: MessagePart, output: String?, compact: Boolean, live: Boolean = false) {
+private fun ToolCallCard(part: MessagePart, output: String?, compact: Boolean, onExpand: () -> Unit, live: Boolean = false) {
     val name = part.name.ifBlank { "tool" }
     var open by remember(part.id, part.text) {
         mutableStateOf(live && name in expandedByDefault)
@@ -434,7 +438,7 @@ private fun ToolCallCard(part: MessagePart, output: String?, compact: Boolean, l
                 .fillMaxWidth()
                 .clip(Enso.pillShape)
                 .background(Enso.colors.card2)
-                .clickable { open = true }
+                .clickable { onExpand(); open = true }
                 .padding(horizontal = 12.dp, vertical = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -460,7 +464,7 @@ private fun ToolCallCard(part: MessagePart, output: String?, compact: Boolean, l
             .border(1.dp, Enso.colors.line, Enso.controlRadius)
             .padding(horizontal = 12.dp, vertical = 8.dp),
     ) {
-        Row(Modifier.clickable { open = !open }, verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.clickable { if (!open) onExpand(); open = !open }, verticalAlignment = Alignment.CenterVertically) {
             Glyph(
                 if (name in expandedByDefault) EnsoIcon.Terminal else EnsoIcon.Wrench,
                 Modifier.size(14.dp),
@@ -497,7 +501,7 @@ private fun ToolCallCard(part: MessagePart, output: String?, compact: Boolean, l
 }
 
 @Composable
-private fun ToolResultCard(message: SessionMessage) {
+private fun ToolResultCard(message: SessionMessage, onExpand: () -> Unit) {
     val text = message.content.joinToString("\n") { it.text }
     if (text.isBlank()) return
     var open by remember(message) { mutableStateOf(false) }
@@ -513,7 +517,7 @@ private fun ToolResultCard(message: SessionMessage) {
             .background(if (message.error) Enso.colors.red.copy(alpha = 0.08f) else Enso.colors.card2)
             .padding(horizontal = 12.dp, vertical = 7.dp),
     ) {
-        Row(Modifier.clickable { open = !open }, verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.clickable { if (!open) onExpand(); open = !open }, verticalAlignment = Alignment.CenterVertically) {
             Glyph(
                 if (message.error) EnsoIcon.Error else EnsoIcon.Terminal,
                 Modifier.size(13.dp),

@@ -5,6 +5,27 @@ import org.junit.Test
 import kotlin.test.*
 
 class ClientModelsTest {
+    @Test fun unsequencedResumeSnapshotStartsANewGenerationAtItsOwnWatermark() {
+        val previous = SessionView("s", generation = "old", seq = 100)
+        fun event(json: String) = Json.parseToJsonElement(json).jsonObject
+        val resumed = previous.reduce(event("""{"type":"snapshot","partial":true,"sessions":[{"identity":{"sessionId":"s","generation":"new"},"status":"idle","messages":[]}]}"""))
+        val running = resumed.reduce(event("""{"type":"status","identity":{"sessionId":"s","generation":"new"},"seq":1,"status":"running"}"""))
+        val reply = running.reduce(event("""{"type":"message-upsert","identity":{"sessionId":"s","generation":"new"},"seq":2,"index":0,"message":{"role":"assistant","content":[{"type":"text","text":"new reply"}]}}"""))
+        assertEquals("running", reply.status)
+        assertEquals("new reply", reply.messages[0]?.content?.single()?.text)
+        assertEquals(reply, reply.reduce(event("""{"type":"status","identity":{"sessionId":"s","generation":"old"},"seq":101,"status":"idle"}""")))
+    }
+
+    @Test fun sameGenerationSnapshotKeepsItsWatermarkAndCannotRewindIt() {
+        val initial = SessionView("s", generation = "g", seq = 100, status = "running")
+        fun snapshot(seq: String) = Json.parseToJsonElement("""{"type":"snapshot",$seq"sessions":[{"identity":{"sessionId":"s","generation":"g"},"status":"idle"}]}""").jsonObject
+        val refreshed = initial.reduce(snapshot(""))
+        assertEquals("idle", refreshed.status)
+        assertEquals(100L, refreshed.seq)
+        assertEquals(initial, initial.reduce(snapshot("\"seq\":99,")))
+        assertEquals(101L, initial.reduce(snapshot("\"seq\":101,")).seq)
+    }
+
     @Test fun reducerReplacesWholeMessageAndDropsStaleGeneration() {
         val initial = SessionView.fromOpen(Json.parseToJsonElement("""{"ok":true,"source":"live","seq":3,"snapshot":{"identity":{"sessionId":"s","generation":"g"},"status":"running","baseIndex":5,"messages":[{"role":"assistant","content":[{"type":"text","text":"old"}]}]}}"""))
         fun event(seq: Int, generation: String = "g") = Json.parseToJsonElement("""{"type":"message-upsert","seq":$seq,"identity":{"sessionId":"s","generation":"$generation"},"index":5,"message":{"role":"assistant","content":[{"type":"text","text":"new"}]}}""").jsonObject

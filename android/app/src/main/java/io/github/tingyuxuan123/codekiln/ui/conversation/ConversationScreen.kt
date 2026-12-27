@@ -12,6 +12,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.runtime.retain.retain
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -60,29 +62,16 @@ internal fun ConversationScreen(
     val host: ComputerUi? = state.computers.find { it.id == selection.hostId }
     val session: CatalogSession? = host?.catalog?.sessions?.find { it.id == selection.sessionId }
     val view = state.session
-    var draft by remember(selection) { mutableStateOf("") }
-    var images by remember(selection) { mutableStateOf(emptyList<ImageUpload>()) }
-    var files by remember(selection) { mutableStateOf(emptyList<FileUpload>()) }
+    // Keep drafts across Activity recreation without putting file/image bytes in a saved-state Bundle.
+    var draft by retain(selection) { mutableStateOf("") }
+    var images by retain(selection) { mutableStateOf(emptyList<ImageUpload>()) }
+    var files by retain(selection) { mutableStateOf(emptyList<FileUpload>()) }
     var preview by remember(selection) { mutableStateOf<PreviewImagePayload?>(null) }
-    val listState = rememberLazyListState()
+    val listState = key(selection) { rememberLazyListState() }
+    var followTail by rememberSaveable(selection) { mutableStateOf(true) }
     val online = host?.connection?.status == "online"
     val running = view?.status == "running" || view?.status == "starting" || session?.status == "running"
     val commands: List<SlashCommand> = (view?.commands.orEmpty() + session?.slashCommands.orEmpty()).distinctBy { it.name }
-    val messageCount = view?.messages?.size ?: 0
-
-    // 贴底：只有本来就在底部时才跟随新消息，避免抢走正在回看历史的人。
-    LaunchedEffect(messageCount) {
-        if (messageCount == 0) return@LaunchedEffect
-        val info = listState.layoutInfo
-        val atBottom = info.visibleItemsInfo.lastOrNull()?.index.let { it == null || it >= info.totalItemsCount - 2 }
-        if (atBottom) listState.animateScrollToItem((info.totalItemsCount - 1).coerceAtLeast(0))
-    }
-
-    // 首屏落到底部：会话打开时看到的是最新一轮，而不是浮在顶上的最早几条。
-    LaunchedEffect(selection) {
-        val count = state.session?.messages?.size ?: 0
-        if (count > 0) listState.scrollToItem(count - 1)
-    }
 
     // Keep the composer state and scroll position alive, but remove the editor from focus while viewing.
     BackHandler(enabled = preview != null) { preview = null }
@@ -199,6 +188,21 @@ internal fun ConversationScreen(
                     }
                 }
             } else {
+                LaunchedEffect(listState) {
+                    // Follow measured content, including async history, growing Markdown and the running row.
+                    // A gesture, a history request or opening details pauses following until the end is visible again.
+                    snapshotFlow { listState.layoutInfo to listState.isScrollInProgress }.collect { (layout, moving) ->
+                        if (layout.totalItemsCount == 0) return@collect
+                        if (moving || !listState.canScrollForward) {
+                            followTail = !listState.canScrollForward
+                        } else if (followTail) {
+                            val last = layout.totalItemsCount - 1
+                            val visible = layout.visibleItemsInfo.lastOrNull()
+                            // If the last item itself exceeds the viewport, target its end, not its top.
+                            listState.requestScrollToItem(last, visible?.takeIf { it.index == last }?.size ?: 0)
+                        }
+                    }
+                }
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize(),
@@ -211,7 +215,10 @@ internal fun ConversationScreen(
                                 "加载更早消息",
                                 style = ensoText(13, 18),
                                 color = Enso.colors.dim,
-                                modifier = Modifier.fillMaxWidth().clickable(onClick = onHistory).padding(vertical = 4.dp),
+                                modifier = Modifier.fillMaxWidth().clickable {
+                                    followTail = false
+                                    onHistory()
+                                }.padding(vertical = 4.dp),
                             )
                         }
                     }
@@ -222,6 +229,7 @@ internal fun ConversationScreen(
                             outputs = view.toolOutput,
                             options = options,
                             live = running && index == entries.lastOrNull()?.key,
+                            onExpand = { followTail = false },
                             onFetchImage = onFetchImage,
                             onPreviewImage = { preview = it },
                             onSaveImage = onSaveImage,

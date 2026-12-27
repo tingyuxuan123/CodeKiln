@@ -152,7 +152,11 @@ data class SessionView(
     fun reduce(event: JsonObject): SessionView {
         if (event.string("type") == "snapshot") {
             val snapshot = event.objects("sessions").firstOrNull { it.getValue("identity").jsonObject.string("sessionId") == sessionId } ?: return this
-            return fromSnapshot(snapshot, event["seq"]?.jsonPrimitive?.longOrNull ?: seq)
+            // A resumed worker starts its own sequence; its initial snapshot may have no seq.
+            val sameGeneration = snapshot.getValue("identity").jsonObject.string("generation") == generation
+            val watermark = event["seq"]?.jsonPrimitive?.longOrNull
+            if (sameGeneration && watermark != null && watermark < seq) return this
+            return fromSnapshot(snapshot, watermark ?: if (sameGeneration) seq else 0L)
         }
         val identity = event["identity"] as? JsonObject ?: return this
         if (identity.string("sessionId") != sessionId || (generation.isNotEmpty() && identity.string("generation") != generation)) return this
