@@ -180,6 +180,35 @@ export function reorder(frame: Structure, from: number, to: number): string | nu
 		1,
 	);
 	order.splice(targetSlot, 0, moving);
+	return writeOrder(frame, order);
+}
+
+export function reorderSelection(frame: Structure, indices: readonly number[], mode: string) {
+	const targets = selected(frame, indices);
+	if (!targets) return null;
+	const chosen = new Set(targets.map((node) => node.layer));
+	const dom = frame.layers.map((node) => node.layer);
+	const visual = layerOrder(dom);
+	let next: EditableLayer[];
+	if (mode === "front" || mode === "back") {
+		const moving = visual.filter((layer) => chosen.has(layer));
+		const rest = visual.filter((layer) => !chosen.has(layer));
+		next = mode === "front" ? rest.concat(moving) : moving.concat(rest);
+	} else if (mode === "raise" || mode === "lower") {
+		next = visual.slice();
+		// 从移动方向的前端反扫，未选中的邻层可穿过整个连续块，每个选中层只移动一次。
+		const step = mode === "raise" ? 1 : -1;
+		for (let i = step === 1 ? next.length - 2 : 1; i >= 0 && i < next.length; i -= step) {
+			const j = i + step;
+			if (chosen.has(next[i]) && !chosen.has(next[j])) [next[i], next[j]] = [next[j], next[i]];
+		}
+	} else return null;
+
+	const source = next.every((layer, i) => layer === visual[i]) ? frame.source : writeOrder(frame, next);
+	return { source, order: (source === frame.source ? dom : next).map((layer) => layer.index) };
+}
+
+function writeOrder(frame: Structure, order: readonly EditableLayer[]): string {
 	const normalize = order.some((layer) => layer.style.zIndex !== undefined);
 	return rewrite(
 		frame.source,

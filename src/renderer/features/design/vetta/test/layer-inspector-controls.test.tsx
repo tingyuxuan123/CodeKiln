@@ -1,6 +1,7 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
+import { LayerColorSwatch, settleLayerPicker } from "../src/canvas/LayerColorSwatch";
 import { LayerPaletteProvider } from "../src/canvas/LayerFields";
 import { LayerProperties } from "../src/canvas/LayerProperties";
 import type { EditableLayer, LayerStyle } from "../src/vetd/layer-source";
@@ -88,9 +89,170 @@ it("previews HSB and alpha without rounding imported alpha, then confirms once o
 	expect(dialog.isConnected).toBe(false);
 });
 
-it("drops the preview on Escape, outside press, cancel or selection change without saving", () => {
+it("applies only the latest color once on a normal outside press or a second trigger click", () => {
+	const { rootNode, open, commit } = inspect({ background: "#ff000080" });
+	const trigger = rootNode.querySelector<HTMLButtonElement>('button[aria-label="layer.pickColor"]')!;
+	const panel = document.createElement("aside");
+	panel.dataset.layerPanel = "";
+	rootNode.append(panel);
+	for (const target of [document.body, panel, trigger]) {
+		const dialog = open();
+		slide(dialog, "hue", 120);
+		slide(dialog, "hue", 240);
+		pointer(target, "pointerdown", 0);
+		pointer(target, "pointerup", 0);
+		act(() => target.click());
+		expect(dialog.isConnected).toBe(false);
+		expect(trigger.getAttribute("aria-expanded")).toBe("false");
+		expect(commit.mock.calls).toEqual([[{ style: { background: "#0000ff80" } }]]);
+		commit.mockClear();
+	}
+});
+
+it("does not save when dismissing an unchanged or fully reverted draft", () => {
+	const { rootNode, open, commit } = inspect({ background: "#ff0000" });
+	open();
+	pointer(document.body, "pointerdown", 0);
+	const dialog = open();
+	slide(dialog, "hue", 120);
+	slide(dialog, "hue", 0);
+	act(() => rootNode.querySelector<HTMLButtonElement>('button[aria-label="layer.pickColor"]')!.click());
+	expect(dialog.isConnected).toBe(false);
+	expect(commit).not.toHaveBeenCalled();
+});
+
+it("cancels on a layer row or frame selector before their click and change handlers switch the selection", () => {
+	const { rootNode, open, commit, preview, select } = inspect({ background: "#ff0000" });
+	const row = document.createElement("button"), frame = document.createElement("select");
+	row.dataset.layerRow = "1";
+	frame.dataset.layerFrame = "";
+	const child = row.appendChild(document.createElement("span"));
+	rootNode.append(row, frame);
+	for (const target of [child, frame]) {
+		const dialog = open();
+		slide(dialog, "hue", 120);
+		pointer(target, "pointerdown", 0);
+		expect(dialog.isConnected).toBe(false);
+		expect(preview).toHaveBeenLastCalledWith(null);
+		select(shape(1, { background: "#ff0000" }));
+	}
+	expect(commit).not.toHaveBeenCalled();
+});
+
+it("defers surface presses to the hit test, committing blank clicks but not selection changes", () => {
+	const { rootNode, open, commit, preview, select } = inspect({ background: "#ff0000" });
+	const surface = document.createElement("div");
+	surface.dataset.layerSurface = "";
+	const handle = surface.appendChild(document.createElement("div"));
+	handle.dataset.layerHandle = "nw";
+	const input = surface.appendChild(document.createElement("textarea"));
+	rootNode.append(surface);
+	for (const target of [surface, handle]) {
+		const dialog = open();
+		slide(dialog, "hue", 120);
+		pointer(target, "pointerdown", 0);
+		expect(dialog.isConnected).toBe(true);
+		expect(commit).not.toHaveBeenCalled();
+		act(() => { settleLayerPicker(target === surface); settleLayerPicker(true); });
+		expect(dialog.isConnected).toBe(false);
+		if (target === surface) expect(commit.mock.calls).toEqual([[{ style: { background: "#00ff00" } }]]);
+		else {
+			expect(commit).not.toHaveBeenCalled();
+			expect(preview).toHaveBeenLastCalledWith(null);
+		}
+		commit.mockClear();
+	}
+	slide(open(), "hue", 120);
+	pointer(input, "pointerdown", 0);
+	expect(commit).toHaveBeenCalledOnce();
+	commit.mockClear();
+	slide(open(), "hue", 120);
+	pointer(surface, "pointerdown", 0);
+	select(shape(1));
+	act(() => settleLayerPicker(true));
+	expect(commit).not.toHaveBeenCalled();
+	expect(preview).toHaveBeenLastCalledWith(null);
+});
+
+it("waits for the surface context-menu hit test instead of saving before a right-click changes selection", () => {
+	const { rootNode, open, commit, preview } = inspect({ background: "#ff0000" });
+	const surface = rootNode.appendChild(document.createElement("div"));
+	surface.dataset.layerSurface = "";
+	const handle = surface.appendChild(document.createElement("div"));
+	const dialog = open();
+	slide(dialog, "hue", 120);
+	pointer(handle, "pointerdown", 0, { button: 2 });
+	expect(dialog.isConnected).toBe(true);
+	expect(commit).not.toHaveBeenCalled();
+	act(() => settleLayerPicker(false));
+	expect(preview).toHaveBeenLastCalledWith(null);
+	expect(commit).not.toHaveBeenCalled();
+	slide(open(), "hue", 120);
+	pointer(surface.appendChild(document.createElement("textarea")), "pointerdown", 0, { button: 2 });
+	expect(commit).toHaveBeenCalledOnce();
+});
+
+it("defers left presses on bare backdrops and non-interactive frame descendants until the marquee settles", () => {
+	const { rootNode, open, commit, preview } = inspect({ background: "#ff0000" });
+	const backdrop = rootNode.appendChild(document.createElement("div"));
+	backdrop.dataset.layerBackdrop = "";
+	const frame = backdrop.appendChild(document.createElement("div"));
+	frame.dataset.vetdFrame = "";
+	const content = frame.appendChild(document.createElement("span"));
+	for (const target of [backdrop, content]) {
+		const dialog = open();
+		slide(dialog, "hue", 120);
+		pointer(target, "pointerdown", 0);
+		expect(dialog.isConnected).toBe(true);
+		expect(commit).not.toHaveBeenCalled();
+		act(() => settleLayerPicker(false));
+		expect(preview).toHaveBeenLastCalledWith(null);
+	}
+	const control = frame.appendChild(document.createElement("button")).appendChild(document.createElement("span"));
+	const panel = frame.appendChild(document.createElement("aside"));
+	panel.dataset.layerPanel = "";
+	for (const target of [control, panel, backdrop.appendChild(document.createElement("div"))]) {
+		slide(open(), "hue", 120);
+		pointer(target, "pointerdown", 0);
+		expect(commit).toHaveBeenCalledOnce();
+		commit.mockClear();
+	}
+	slide(open(), "hue", 120);
+	pointer(backdrop, "pointerdown", 0, { button: 2 });
+	expect(commit).toHaveBeenCalledOnce();
+});
+
+it("will not save an earlier preview after a later patch fails validation", () => {
+	const host = document.createElement("div");
+	document.body.append(host);
+	const root = createRoot(host);
+	dispose = () => { act(() => root.unmount()); host.remove(); };
+	const commit = vi.fn(), preview = vi.fn();
+	act(() => root.render(<LayerColorSwatch displayed="#ff0000" value="#ff0000" actions={{ commit, preview }} label="Fill"
+		patch={(color) => ({ style: { background: color === "#0000ff" ? "invalid" : color } })} />));
+	act(() => host.querySelector("button")!.click());
+	const dialog = document.querySelector<HTMLElement>('[role="dialog"][data-layer-menu]')!;
+	slide(dialog, "hue", 120);
+	slide(dialog, "hue", 240);
+	expect(preview).toHaveBeenLastCalledWith(null);
+	pointer(document.body, "pointerdown", 0);
+	expect(commit).not.toHaveBeenCalled();
+});
+
+it("drops an obsolete preview if the source color changes under the same layer index", () => {
+	const { open, select, commit, preview } = inspect({ background: "#ff0000" });
+	const dialog = open();
+	slide(dialog, "hue", 120);
+	select(shape(0, { background: "#123456" }));
+	expect(dialog.isConnected).toBe(false);
+	pointer(document.body, "pointerdown", 0);
+	expect(preview).toHaveBeenLastCalledWith(null);
+	expect(commit).not.toHaveBeenCalled();
+});
+
+it("drops the preview on Escape, cancel or selection change without saving", () => {
 	const { open, layer, commit, preview, select } = inspect({ background: "rgba(255,0,0,0.00390625)" });
-	for (const dismiss of [escape, () => pointer(document.body, "pointerdown", 0), (dialog: HTMLElement) => click(dialog, "cancel"), () => select(shape(1))]) {
+	for (const dismiss of [escape, (dialog: HTMLElement) => click(dialog, "cancel"), () => select(shape(1))]) {
 		const dialog = open();
 		slide(dialog, "hue", 240);
 		select(layer);

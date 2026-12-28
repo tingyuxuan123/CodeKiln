@@ -1,7 +1,7 @@
 import { useTranslation } from "@vetta-org/plugin-sdk";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { notify } from "../plugin-context";
-import { deleteLayers, duplicateLayers, insertLayer, pasteLayers, reorderLayer, replaceLayerImage, type EditableLayer, type IndexedPatch, type LayerStyle } from "../vetd/layer-source";
+import { deleteLayers, duplicateLayers, insertLayer, pasteLayers, reorderLayer, reorderLayers, replaceLayerImage, type EditableLayer, type IndexedPatch, type LayerStyle } from "../vetd/layer-source";
 import { layerTransition, type LayerTransition } from "../vetd/layer-remap";
 import type { LayerEditorProps } from "./LayerEditor";
 import { commandForKey, nudgeLayers, reorderIndices, styleForPaste, type DrawTool, type LayerCommand, type LayerTool } from "./layer-commands";
@@ -61,13 +61,13 @@ export function useLayerCommands({ props, source, layers, ordered, structural, s
 		if (command === "lock") {
 			clearDraft();
 			const next = new Set(locked);
-			for (const i of indices) if (locked.has(index)) next.delete(i); else next.add(i);
+			const unlock = indices.some((i) => locked.has(i));
+			for (const i of indices) if (unlock) next.delete(i); else next.add(i);
 			setLocked(next);
 			return;
 		}
 		if (indices.some((i) => locked.has(i))) return;
-		const slot = ordered.findIndex((item) => item.index === index);
-		const layer = ordered[slot];
+		const layer = ordered.find((item) => item.index === index);
 		if (!layer) return;
 		if (command === "copyStyle") {
 			styles.set(session, styleForPaste(layer.style, layer.kind));
@@ -90,11 +90,13 @@ export function useLayerCommands({ props, source, layers, ordered, structural, s
 		if (!structural) return;
 		switch (command) {
 			case "copy": clipboard.set(session, { source, indices }); break;
-			case "duplicate": append(duplicateLayers(source, indices, offset), indices.length); break;
+			case "duplicate": append(duplicateLayers(source, indices, offset ?? { x: 0, y: 0 }), indices.length); break;
 			case "delete": changeOrder(deleteLayers(source, indices), layers.map((item) => item.index).filter((i) => !indices.includes(i)), []); break;
 			default: {
-				const to = command === "back" ? 0 : command === "front" ? ordered.length - 1 : slot + (command === "raise" ? 1 : -1);
-				if (ordered[to]) reorder(index, ordered[to].index);
+				const moved = reorderLayers(source, indices, command);
+				if (!moved || moved.source === source) return;
+				const slots = new Map(moved.order.map((old, i) => [old, i]));
+				changeOrder(moved.source, moved.order, indices.map((i) => slots.get(i)!));
 			}
 		}
 	};
@@ -124,7 +126,6 @@ export function useLayerCommands({ props, source, layers, ordered, structural, s
 			case "select": case "rect": case "line": case "text": case "ellipse": case "image":
 				if (structural) choose(command);
 				break;
-			case "duplicate": execute(command, selectedIndices, { x: 0, y: 0 }); break;
 			default: execute(command, selectedIndices);
 		}
 	});
@@ -156,5 +157,5 @@ export function useLayerCommands({ props, source, layers, ordered, structural, s
 		if (source) append(insertLayer(source, { kind, ...box, ...(kind === "image" ? { asset: image.current ?? "" } : kind === "text" ? { text: t("layer.text") } : {}) }));
 		choose("select");
 	};
-	return { tool, choose, draw, loadImage, execute, reorder };
+	return { tool, choose, draw, loadImage, execute, reorder, canPaste: clipboard.has(session), canPasteStyle: styles.has(session) };
 }

@@ -602,6 +602,7 @@ export function DesignCanvas({
 	 */
 	const inspectFrameId = tool === "select" && !panActive && !suspended ? activeFrameId : null;
 	const editedFrame = editingLayers ? storedManifest.frames.find((frame) => frame.id === activeFrameId) : undefined;
+	const fitLayerFrame = useRef<(() => void) | null>(null);
 	useLayerFocus(session.vetdPath, !!editedFrame, view);
 	const changeTool = useCallback((next: CanvasTool) => {
 		if (next === "layers") {
@@ -1514,7 +1515,10 @@ export function DesignCanvas({
 	 */
 	const { blockedReason } = useNotesHandoff(cwd);
 	const sendImplementToCodebase = useImplementHandoff(cwd);
-	const frameAssets = useFrameAssets(session, cwd, !blockedReason && !peek && !suspended);
+	const frameAssets = useFrameAssets(session, cwd, {
+		canSendPrompt: !blockedReason && !peek && !suspended,
+		canImportAsset: !peek && !suspended,
+	});
 
 	/**
 	 * 备注自动派活：只要会话空闲，落下的备注就自己交给 agent。用户不必再去点「让
@@ -1830,6 +1834,7 @@ export function DesignCanvas({
 	const canvas = (
 		<div
 			ref={containerRef}
+			data-layer-backdrop={editedFrame && !panActive ? "" : undefined}
 			// select-none：画布外壳（frame 标题、尺寸标注等）不参与文本选择，
 			// 否则拖动平移会把它们刷成蓝色高亮，看着像选中了 frame。
 			// overflow-clip：画布只通过 world transform 平移。hidden 仍允许浏览器滚动
@@ -1861,7 +1866,7 @@ export function DesignCanvas({
 			}}
 		>
 			<CanvasDotGlow />
-			<div ref={worldRef} className="absolute left-0 top-0" style={worldStyle}>
+			<div ref={worldRef} data-layer-backdrop={editedFrame && !panActive ? "" : undefined} className="absolute left-0 top-0" style={worldStyle}>
 				{renderedFrames.map((frame) => (
 					<FrameView
 						key={frame.id}
@@ -1986,7 +1991,7 @@ export function DesignCanvas({
 			{editingLayers && (editedFrame ? (
 				<Suspense fallback={null}>
 					<LayerEditor key={`${port}:${editedFrame.id}`} frame={manifest.frames.find((f) => f.id === editedFrame.id) ?? editedFrame}
-						dock={layerDock} importImage={frameAssets.disabled ? undefined : frameAssets.importLayerImage}
+						dock={layerDock} importImage={frameAssets.canImportAsset ? frameAssets.importLayerImage : undefined} fitRef={fitLayerFrame}
 						frames={manifest.frames} onFrame={(id) => selectFrame(id, false)} references={references} onReferences={setReferences}
 						session={session} bridge={bridge} view={view} revision={layerRevision} panActive={panActive} onClose={() => setTool("select")} />
 				</Suspense>
@@ -2217,6 +2222,7 @@ export function DesignCanvas({
 				onToolChange={changeTool}
 				onZoomDelta={view.zoomBy}
 				onZoomReset={() => {
+					if (editedFrame) { fitLayerFrame.current?.(); return; }
 					view.commitViewport(resetZoomViewport(viewportRef.current, sizeRef.current, manifestRef.current.frames));
 				}}
 				onDesignSystems={() => {

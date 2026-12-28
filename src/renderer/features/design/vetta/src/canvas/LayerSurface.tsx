@@ -8,6 +8,8 @@ import { handles, hitLayer, layerAngle, layerAxes, layerBox, layerVisible, marqu
 import { layerTargets, solveLayerDrag } from "./layer-snapping";
 import { beginDetail, LayerDetailHandles, type DetailDrag } from "./LayerDetailHandles";
 import { LayerText, type LayerActions } from "./LayerFields";
+import type { OpenLayerMenu } from "./LayerContextMenu";
+import { settleLayerPicker } from "./LayerColorSwatch";
 import { useFrameInput } from "./frame-input";
 import { drawBox, nudgeLayers, type DrawTool, type LayerTool } from "./layer-commands";
 import type { SnapDecoration, SnapRect } from "./snap";
@@ -33,6 +35,7 @@ interface LayerSurfaceProps {
 	tool?: LayerTool;
 	onDraw?(kind: DrawTool, box: LayerBox): void;
 	onDuplicate?(offset: { x: number; y: number }): void;
+	onMenu?: OpenLayerMenu;
 }
 
 type Point = { clientX: number; clientY: number };
@@ -88,7 +91,7 @@ function LayerMeasure({ box, target, frame }: { box: LayerBox; target?: Editable
 /** This surface lives in the transformed canvas world, not inside the untrusted design iframe. */
 export function LayerSurface({
 	frame, layers, locked, selected, draft, panActive, getZoom, pick, actions, onClose, tool = "select", onDraw, onDuplicate,
-	selectedIndices, drafts, containerRef, pickMany, previewMany, commitMany,
+	selectedIndices, drafts, containerRef, pickMany, previewMany, commitMany, onMenu,
 }: LayerSurfaceProps) {
 	const { t } = useTranslation();
 	const gesture = useRef<Gesture | null>(null);
@@ -213,6 +216,7 @@ export function LayerSurface({
 		if (capture === root && tool === "select" && editable && members.length === 1) {
 			const patch = beginDetail(members[0], event, root, zoom);
 			if (patch) {
+				settleLayerPicker(true);
 				gesture.current = { ...start, kind: "detail", members, patch };
 				capture.setPointerCapture(id);
 				return;
@@ -235,11 +239,13 @@ export function LayerSurface({
 			const next = through ? hit(clientX, clientY, false, indices.at(-1)) ?? index : index;
 			if (event.shiftKey && pickMany) click = ids.has(next) ? indices.filter((i) => i !== next) : [...indices, next];
 			else if (through || ids.size > 1) click = [next];
+			settleLayerPicker(ids.has(index) && !click);
 			if (!ids.has(index) || !editable) {
 				moving = layers.filter((item) => item.index === index);
 				pick(index);
 			}
 		}
+		if (edge !== "move") settleLayerPicker(true);
 		if (!moving.length || moving.some((layer) => locked.has(layer.index))) return;
 		const targets = layerTargets(layers, new Set(moving.map((layer) => layer.index)), frame);
 		gesture.current = { ...start, kind: "drag", edge, members: moving, box: selectionBounds(moving), targets, click, duplicate: edge === "move" && !!event.altKey };
@@ -266,6 +272,7 @@ export function LayerSurface({
 			const next = areaBox(start, event);
 			if (start.tool === "select") {
 				const hits = next ? marqueeLayers(layers, next, frame, locked) : [];
+				settleLayerPicker(!next);
 				select([...start.keep, ...hits.map(({ index }) => index)]);
 			} else if (next) onDraw?.(start.tool, next);
 			return;
@@ -314,9 +321,19 @@ export function LayerSurface({
 			onPointerDown={(event) => {
 				if (panActive) return;
 				event.stopPropagation();
+				if (event.button === 2 && !gesture.current) {
+					const index = hit(event.clientX, event.clientY, true);
+					settleLayerPicker(index === null || ids.has(index));
+				}
 				if (event.button === 0 && !gesture.current) begin(event, event.currentTarget);
 			}}
 			onPointerMove={move}
+			onContextMenu={(event) => {
+				if (!onMenu || panActive || gesture.current || (event.target instanceof Element && event.target.closest("input,textarea"))) return;
+				const index = hit(event.clientX, event.clientY, true);
+				settleLayerPicker(index === null || ids.has(index));
+				if (index !== null) onMenu(index, event);
+			}}
 			onPointerLeave={(event) => {
 				if (!gesture.current) clearInput();
 				else if (gesture.current.kind === "detail" && event.pointerId === gesture.current.id) cancelDrag();

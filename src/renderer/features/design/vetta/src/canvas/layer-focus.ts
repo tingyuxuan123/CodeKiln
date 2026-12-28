@@ -1,7 +1,13 @@
-import { useLayoutEffect, useRef } from "react";
+import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, type RefObject } from "react";
 import { fitViewport, MAX_ZOOM, type Viewport, type ViewportController, type ViewportFrameBounds } from "./use-viewport";
 
 export const compactLayout = (width: number) => width < 860;
+type FocusView = Pick<ViewportController, "containerRef" | "sizeRef" | "commitViewport">;
+export type LayerPanels = { left: boolean; right: boolean; compactTab: "layers" | "properties" | null };
+
+export function visiblePanels(width: number, { left, right, compactTab }: LayerPanels) {
+	return compactLayout(width) ? { left: compactTab === "layers", right: compactTab === "properties" } : { left, right };
+}
 
 export function fitLayerViewport(frame: ViewportFrameBounds, size: { width: number; height: number }, left: boolean, right: boolean) {
 	const x = left ? (compactLayout(size.width) ? 216 : 232) : 12;
@@ -9,6 +15,36 @@ export function fitLayerViewport(frame: ViewportFrameBounds, size: { width: numb
 	const bounds = { width: size.width - x - (right ? 288 : 12), height: size.height - y - 88 };
 	const fit = fitViewport(frame, bounds, 0, MAX_ZOOM);
 	return fit && { ...fit, x: fit.x + x, y: fit.y + y };
+}
+
+// useWidthLevel's compact state can lag the first measurement by one render. Resolve panels
+// from that very measurement; once it succeeds, only an explicit action may fit again.
+export function useLayerFit(
+	{ id, x, y, width, height }: ViewportFrameBounds & { id: string },
+	{ containerRef, sizeRef, commitViewport }: FocusView,
+	{ left, right, compactTab }: LayerPanels,
+	fitRef?: RefObject<(() => void) | null>,
+) {
+	const fitted = useRef<string | null>(null);
+	const fit = useCallback(() => {
+		const el = containerRef.current;
+		const size = el?.clientWidth && el.clientHeight ? { width: el.clientWidth, height: el.clientHeight } : sizeRef.current;
+		const panels = visiblePanels(size.width, { left, right, compactTab });
+		const next = fitLayerViewport({ x, y, width, height }, size, panels.left, panels.right);
+		if (!next) return false;
+		fitted.current = id;
+		commitViewport(next);
+		return true;
+	}, [containerRef, sizeRef, commitViewport, id, x, y, width, height, left, right, compactTab]);
+	useImperativeHandle(fitRef, () => fit, [fit]);
+	useEffect(() => {
+		if (fitted.current === id || fit() || !containerRef.current || typeof ResizeObserver === "undefined") return;
+		const observer = new ResizeObserver(() => {
+			if (fitted.current === id || fit()) observer.disconnect();
+		});
+		observer.observe(containerRef.current);
+		return () => observer.disconnect();
+	}, [id, fit, containerRef]);
 }
 
 // Owned by the canvas, not the frame-keyed editor. The child fits in a passive effect,

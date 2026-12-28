@@ -25,7 +25,7 @@ afterEach(() => {
 	notify.mockClear();
 });
 
-async function mount(initial = source, slowSave?: Promise<boolean>, unmeasured = false, importImage?: LayerEditorProps["importImage"]) {
+async function mount(initial = source, slowSave?: Promise<boolean>, unmeasured: boolean | "hidden" = false, importImage?: LayerEditorProps["importImage"]) {
 	let file = initial;
 	const host = document.createElement("div");
 	const world = document.createElement("div");
@@ -52,21 +52,158 @@ async function mount(initial = source, slowSave?: Promise<boolean>, unmeasured =
 		} },
 		bridge: { previewLayer },
 		view: { worldRef: { current: world }, containerRef: { current: host }, viewportRef: { current: { x: 0, y: 0, zoom: 0.5 } }, sizeRef: { current: { width: 1280, height: 900 } }, commitViewport: vi.fn() },
-		panActive: false, revision: 0, onClose: vi.fn(), dock: host, importImage,
+		panActive: false, revision: 0, onClose: vi.fn(), dock: host, importImage, fitRef: { current: null },
 	};
 	if (unmeasured) {
 		props.view.sizeRef.current = { width: 0, height: 0 };
-		Object.defineProperties(host, { clientWidth: { value: 1200 }, clientHeight: { value: 900 } });
+		if (unmeasured !== "hidden") Object.defineProperties(host, { clientWidth: { value: 1200 }, clientHeight: { value: 900 } });
 	}
 	const render = (revision: number) => act(async () => { root.render(<LayerEditor {...props} revision={revision} />); });
 	await render(0);
 	const row = (index: number) => host.querySelector<HTMLButtonElement>(`[data-layer-row="${index}"]`)!;
-	return { host, world, row, saveLayerEdit, previewLayer, view: props.view, read: () => file, replay, external: (value: string) => { file = value; }, render, close: () => act(() => root.render(null)) };
+	return { host, world, row, saveLayerEdit, previewLayer, view: props.view, fit: () => props.fitRef?.current?.(), read: () => file, replay, external: (value: string) => { file = value; }, render, close: () => act(() => root.render(null)) };
 }
 
 it("fits a background canvas before its first ResizeObserver notification", async () => {
 	const { view } = await mount(source, undefined, true);
 	expect(view.commitViewport).toHaveBeenCalledWith(expect.objectContaining({ zoom: 732 / 1547, y: 80 }));
+});
+
+it("fits once at the first usable compact size and never resets a manual pan/zoom until requested", async () => {
+	const observers = new Set<ResizeObserverCallback>();
+	vi.stubGlobal("ResizeObserver", class {
+		constructor(private callback: ResizeObserverCallback) {}
+		observe() { observers.add(this.callback); }
+		disconnect() { observers.delete(this.callback); }
+	});
+	try {
+		const { host, view, fit } = await mount(source, undefined, "hidden");
+		const resize = (width: number) => act(() => {
+			view.sizeRef.current = { width, height: 900 };
+			for (const callback of [...observers]) callback([{ contentRect: new DOMRect(0, 0, width, 900) } as ResizeObserverEntry], {} as ResizeObserver);
+		});
+		expect(view.commitViewport).not.toHaveBeenCalled();
+		resize(720);
+		const commit = vi.mocked(view.commitViewport);
+		expect(commit).toHaveBeenCalledOnce();
+		const initial = commit.mock.calls[0][0];
+		expect(initial.x + 375 * initial.zoom).toBeCloseTo((216 + 720 - 12) / 2);
+		view.viewportRef.current = { zoom: 2.5, x: 432, y: -183 };
+		await pressButton(host, "properties");
+		resize(1280);
+		await pressButton(host, "collapse");
+		resize(1100);
+		expect(commit).toHaveBeenCalledOnce();
+		fit();
+		expect(commit).toHaveBeenCalledTimes(2);
+		const reset = commit.mock.calls[1][0];
+		expect(reset.x + 375 * reset.zoom).toBeCloseTo((12 + 1100 - 288) / 2);
+	} finally {
+		vi.unstubAllGlobals();
+	}
+});
+
+function contextMenu(el: HTMLElement, x = 155, y = 215) {
+	act(() => { el.dispatchEvent(new MouseEvent("contextmenu", { clientX: x, clientY: y, button: 2, bubbles: true, cancelable: true })); });
+	return (name: string) => document.querySelector<HTMLButtonElement>(`[role="menuitem"][aria-label="layer.${name}"]`)!;
+}
+
+it("shares the full canvas/list context menu, retains the group and moves all its members in one edit", async () => {
+	const { host, world, row, read, saveLayerEdit } = await mount();
+	const surface = world.querySelector<HTMLElement>("[data-layer-surface]")!;
+	act(() => row(0).click());
+	const item = contextMenu(surface);
+	expect(row(1).getAttribute("aria-pressed")).toBe("true");
+	expect(row(0).getAttribute("aria-pressed")).toBe("false");
+	for (const name of ["copy", "paste", "duplicate", "copyStyle", "pasteStyle", "front", "raise", "lower", "back", "hide", "lock", "rename", "delete"]) expect(item(name), name).not.toBeNull();
+	expect(item("paste").disabled).toBe(true);
+	act(() => item("copy").click());
+	contextMenu(row(0));
+	await act(async () => item("paste").click());
+	expect(parseLayers(read())[2].style.left).toBe(316);
+	act(() => row(0).click());
+	act(() => { row(1).dispatchEvent(new MouseEvent("click", { bubbles: true, shiftKey: true })); });
+	contextMenu(surface, 125, 215);
+	expect(item("rename").disabled).toBe(true);
+	await act(async () => item("front").click());
+	expect(parseLayers(read()).map((l) => l.style.left)).toEqual([316, 210, 300]);
+	expect(saveLayerEdit).toHaveBeenCalledTimes(2);
+	expect(saveLayerEdit.mock.lastCall?.[3]?.transition?.forward.select).toEqual([1, 2]);
+	contextMenu(row(1));
+	await act(async () => item("duplicate").click());
+	expect(parseLayers(read()).map((l) => l.style.left)).toEqual([316, 210, 300, 210, 300]);
+	expect(host.querySelectorAll('[data-layer-row][aria-pressed="true"]')).toHaveLength(2);
+	contextMenu(surface, 125, 215);
+	await act(async () => item("delete").click());
+	expect(parseLayers(read())).toHaveLength(3);
+});
+
+it("opens on locked hits for unlock, supports rename even with a collapsed list and drops stale menus", async () => {
+	const { host, world, row, read, external, render, saveLayerEdit } = await mount();
+	const surface = world.querySelector<HTMLElement>("[data-layer-surface]")!;
+	const item = contextMenu(row(1));
+	act(() => item("lock").click());
+	contextMenu(surface);
+	expect(item("delete")?.disabled).toBe(true);
+	act(() => item("unlock").click());
+	await pressButton(host, "collapse");
+	contextMenu(surface);
+	act(() => item("rename").click());
+	await enterField(fieldOf(document.body, "rename"), "新名字");
+	expect(parseLayers(read())[1].name).toBe("新名字");
+	contextMenu(surface);
+	await command(item("copy"), "Escape");
+	expect(item("delete")).toBeNull();
+	contextMenu(surface);
+	external(source);
+	await render(1);
+	expect(item("delete")).toBeNull();
+	expect(saveLayerEdit).toHaveBeenCalledOnce();
+});
+
+it.each([[20, 20, 1], [155, 215, 0]])("settles a color on a blank press, not a change of layer (%i,%i)", async (clientX, clientY, saves) => {
+	const { host, world, row, read, saveLayerEdit } = await mount();
+	act(() => row(0).click());
+	await pressButton(host, "pickColor");
+	type(fieldOf(document.body, "picker.hue"), "120");
+	expect(read()).toBe(source);
+	const surface = world.querySelector<HTMLElement>("[data-layer-surface]")!;
+	surface.setPointerCapture = vi.fn();
+	for (const event of ["pointerdown", "pointerup"]) await act(async () => {
+		surface.dispatchEvent(new PointerEvent(event, { clientX, clientY, button: 0, pointerId: 7, bubbles: true }));
+	});
+	expect(saveLayerEdit).toHaveBeenCalledTimes(saves);
+	expect(document.querySelector("[role=dialog][data-layer-menu]")).toBeNull();
+	expect(row(1).getAttribute("aria-pressed")).toBe(saves ? "false" : "true");
+	if (saves) expect(parseLayers(read())[0].style.background).not.toBe("rgb(0,123,255)");
+	else expect(read()).toBe(source);
+});
+
+it.each(["right-click", "outside-marquee", "outside-click"])("settles picker after determining the actual canvas action: %s", async (mode) => {
+	const { host, world, row, saveLayerEdit } = await mount();
+	act(() => row(0).click());
+	await pressButton(host, "pickColor");
+	type(fieldOf(document.body, "picker.hue"), "120");
+	const surface = world.querySelector<HTMLElement>("[data-layer-surface]")!;
+	host.dataset.layerBackdrop = "";
+	host.setPointerCapture = vi.fn();
+	const point = (el: HTMLElement, type: string, clientX: number, clientY: number, button = 0) => act(async () => {
+		el.dispatchEvent(new PointerEvent(type, { clientX, clientY, button, pointerId: 8, bubbles: true, cancelable: true }));
+	});
+	if (mode === "right-click") {
+		await point(surface, "pointerdown", 155, 215, 2);
+		contextMenu(surface);
+		expect(row(1).getAttribute("aria-pressed")).toBe("true");
+	} else {
+		await point(host, "pointerdown", -10, -10);
+		if (mode === "outside-click") await point(host, "pointerup", -10, -10);
+		else {
+			await point(host, "pointerup", 250, 230);
+			expect(row(1).getAttribute("aria-pressed")).toBe("true");
+		}
+	}
+	expect(saveLayerEdit).toHaveBeenCalledTimes(mode === "outside-click" ? 1 : 0);
+	expect(document.querySelector("[role=dialog][data-layer-menu]")).toBeNull();
 });
 
 function type(input: HTMLInputElement | HTMLTextAreaElement, value: string) {

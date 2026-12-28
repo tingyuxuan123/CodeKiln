@@ -1,12 +1,13 @@
 import { useTranslation } from "@vetta-org/plugin-sdk";
 import { ChevronDown, Frame, Layers, PanelLeft, PanelRight, X, PanelsTopLeft } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { notify } from "../plugin-context";
 import type { DesignSession } from "../vetd/design-session";
 import { acceptsPatch, layerOrder, normalizeLayerPatch, inspectLayerSource, patchLayers, renameLayer, type EditableLayer, type IndexedPatch, type LayerPatch } from "../vetd/layer-source";
 import { remapLocks, type LayerRemap, type LayerTransition } from "../vetd/layer-remap";
 import { LayerList } from "./LayerList";
+import { LayerContextMenu, type LayerMenuAnchor, type OpenLayerMenu } from "./LayerContextMenu";
 import { useLayerCommands } from "./use-layer-commands";
 import { LayerTools } from "./LayerTools";
 import type { VetdFrameEntry } from "../vetd/manifest-types";
@@ -17,7 +18,7 @@ import { LayerSurface } from "./LayerSurface";
 import { layerBox } from "./layer-gestures";
 import { alignLayers, selectRange } from "./layer-align";
 import { useWidthLevel } from "./responsive";
-import { compactLayout, fitLayerViewport } from "./layer-focus";
+import { compactLayout, useLayerFit } from "./layer-focus";
 import type { ViewportController } from "./use-viewport";
 
 type EditorView = Pick<ViewportController, "worldRef" | "containerRef" | "viewportRef" | "sizeRef" | "commitViewport">;
@@ -28,6 +29,7 @@ export interface LayerEditorProps {
 	references?: boolean;
 	onReferences?(visible: boolean): void;
 	dock?: HTMLDivElement | null;
+	fitRef?: RefObject<(() => void) | null>;
 	importImage?(id: string, file: File, valid: () => boolean): Promise<string | null>;
 	session: Pick<DesignSession, "readFrameSource" | "saveLayerEdit" | "onLayerReplay">;
 	bridge: Pick<BridgeHub, "previewLayer">;
@@ -56,6 +58,8 @@ export function LayerEditor(props: LayerEditorProps) {
 	const [failed, setFailed] = useState(false);
 	const [reload, setReload] = useState(0);
 	const [selectedIndices, setSelectedIndices] = useState<readonly number[]>([]);
+	const [menu, setMenu] = useState<LayerMenuAnchor | null>(null);
+	const [renaming, setRenaming] = useState<number | null>(null);
 	const [locked, setLocked] = useState<ReadonlySet<number>>(() => new Set());
 	const [drafts, setDrafts] = useState<ReadonlyMap<number, LayerPatch>>(() => new Map());
 	const [pending, setPending] = useState(0);
@@ -171,6 +175,17 @@ export function LayerEditor(props: LayerEditorProps) {
 		bridge.previewLayer(id, previews.length === 1 ? previews[0] : previews);
 	};
 	const commands = useLayerCommands({ props, source, layers, ordered, structural, selectedIndices, locked, setLocked, clearDraft, replace, commitMany, pick });
+	const closeMenu = useCallback(() => setMenu(null), []);
+	useEffect(() => { setMenu(null); setRenaming(null); }, [layers, panActive]);
+	const openMenu: OpenLayerMenu = (index, event) => {
+		event.preventDefault(); event.stopPropagation();
+		if (panActive || !byIndex.has(index)) return;
+		commands.choose("select");
+		const indices = selectedIndices.includes(index) ? selectedIndices : [index];
+		pickMany(indices);
+		const trigger = event.currentTarget.querySelector<HTMLElement>("[data-layer-row]") ?? event.currentTarget;
+		setMenu({ x: event.clientX, y: event.clientY, trigger, layers, indices });
+	};
 	const all = (patch: LayerPatch) => selectedIndices.map((index) => ({ index, patch }));
 	const actions: LayerActions = {
 		preview: (patch) => previewMany(patch && all(patch)),
@@ -179,26 +194,8 @@ export function LayerEditor(props: LayerEditorProps) {
 
 	const showLeft = compact ? compactTab === "layers" : left;
 	const showRight = compact ? compactTab === "properties" : right;
-	const { containerRef, sizeRef, commitViewport } = view;
-	const { x, y, width, height } = frame;
-	useEffect(() => {
-		let previous = "";
-		const fit = () => {
-			// A background Electron window can have layout before the observer's first callback.
-			const element = containerRef.current;
-			const size = element?.clientWidth && element.clientHeight ? { width: element.clientWidth, height: element.clientHeight } : sizeRef.current;
-			const key = `${size.width}:${size.height}`;
-			if (key === previous) return;
-			previous = key;
-			const next = fitLayerViewport({ x, y, width, height }, size, showLeft, showRight);
-			if (next) commitViewport(next);
-		};
-		fit();
-		if (!containerRef.current || typeof ResizeObserver === "undefined") return;
-		const observer = new ResizeObserver(fit);
-		observer.observe(containerRef.current);
-		return () => observer.disconnect();
-	}, [containerRef, sizeRef, commitViewport, x, y, width, height, showLeft, showRight]);
+	const { containerRef, sizeRef } = view;
+	useLayerFit(frame, view, { left, right, compactTab }, props.fitRef);
 	const locate = (layer: EditableLayer, shift: boolean) => {
 		commands.choose("select");
 		if (shift) pickMany(selectRange(ordered, selectedIndices[0], layer.index, locked));
@@ -218,9 +215,17 @@ export function LayerEditor(props: LayerEditorProps) {
 	const close = <button type="button" className={button} title={t("layer.close")} aria-label={t("layer.close")} onClick={onClose}><X size={15} /></button>;
 	return (
 		<>
+			{menu && menu.layers === layers && menu.indices === selectedIndices && <LayerContextMenu anchor={menu} structural={structural} locked={locked}
+				selection={selection} canPaste={commands.canPaste} canPasteStyle={commands.canPasteStyle} onClose={closeMenu}
+				onCommand={(command) => {
+					if (command !== "rename") { commands.execute(command, selectedIndices); return; }
+					if (!selected || selection.length !== 1 || locked.has(selected.index) || !structural) return;
+					if (compact) setCompactTab("layers"); else setLeft(true);
+					setRenaming(selected.index);
+				}} />}
 			{dock && createPortal(<LayerTools tool={commands.tool} structural={structural} choose={commands.choose} onFile={props.importImage && commands.loadImage} />, dock)}
 			{(layers.length > 0 || structural) && view.worldRef.current && createPortal(
-				<LayerSurface frame={frame} layers={layers} panActive={panActive} locked={locked} selected={selected}
+				<LayerSurface frame={frame} layers={layers} panActive={panActive} locked={locked} selected={selected} onMenu={openMenu}
 					containerRef={containerRef} selectedIndices={selectedIndices} pickMany={pickMany} drafts={drafts} previewMany={previewMany} commitMany={commitMany}
 					tool={commands.tool} onDraw={commands.draw} onDuplicate={(offset) => commands.execute("duplicate", selectedIndices, offset)}
 					getZoom={() => view.viewportRef.current.zoom} draft={selected ? drafts.get(selected.index) ?? null : null} actions={actions} pick={pick} onClose={onClose} />,
@@ -235,13 +240,14 @@ export function LayerEditor(props: LayerEditorProps) {
 					</header>
 					<label className="relative mx-2 mt-1 flex h-8 shrink-0 items-center rounded-md px-1.5 font-medium hover:bg-accent">
 						<Frame size={14} className="shrink-0" />
-						<select aria-label={t("layer.switchFrame")} value={frame.id} onChange={(e) => onFrame?.(e.target.value)} className="h-full min-w-0 flex-1 cursor-pointer appearance-none truncate bg-transparent pl-2 pr-5">
+						<select data-layer-frame="" aria-label={t("layer.switchFrame")} value={frame.id} onChange={(e) => onFrame?.(e.target.value)} className="h-full min-w-0 flex-1 cursor-pointer appearance-none truncate bg-transparent pl-2 pr-5">
 							{frames.map((item) => <option key={item.id} value={item.id}>{item.title || item.id}</option>)}
 						</select>
 						<ChevronDown size={13} className="pointer-events-none absolute right-1.5" />
 					</label>
 					{!layers.length && <p className="px-3 pb-3 pt-1 leading-relaxed text-muted-foreground">{t(failed ? "layer.readFailed" : source === null ? "layer.loading" : structural ? "layer.drawHint" : "layer.unsupported")}</p>}
 					{layers.length > 0 && <LayerList layers={ordered} selectedIndices={selectedIndices} structural={structural} locked={locked} onPick={locate}
+						onMenu={openMenu} renaming={renaming} setRenaming={setRenaming}
 						onReorder={commands.reorder} onCommand={(index, command) => commands.execute(command, [index])}
 						onRename={(index, name) => { if (source && !locked.has(index)) replace(renameLayer(source, index, name)); }} />}
 				</Panel>

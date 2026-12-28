@@ -9,6 +9,12 @@ import { withAlpha } from "./layer-values";
 import type { LayerActions } from "./LayerFields";
 
 const FrameLayers = createContext<readonly EditableLayer[]>([]);
+const openPicker = new WeakMap<Document, (apply: boolean) => void>();
+
+/** Surface presses can only be classified after the layer hit test or marquee gesture. */
+export function settleLayerPicker(apply: boolean) {
+	openPicker.get(document)?.(apply);
+}
 
 export function LayerPaletteProvider({ layers, children }: { layers: readonly EditableLayer[]; children: ReactNode }) {
 	return <FrameLayers.Provider value={layers}>{children}</FrameLayers.Provider>;
@@ -58,6 +64,7 @@ function Picker({ value, label, actions, patch, anchor, close }: Props & { ancho
 	const layers = useContext(FrameLayers);
 	const palette = useMemo(() => framePalette(layers), [layers]);
 	const panel = useRef<HTMLDivElement>(null);
+	const initial = useRef(value);
 	const settled = useRef(false);
 	const proposed = useRef<LayerPatch | null>(null);
 	const sample = useRef<AbortController | null>(null);
@@ -66,32 +73,39 @@ function Picker({ value, label, actions, patch, anchor, close }: Props & { ancho
 	const [{ css, hsv }, setDraft] = useState(() => ({ css: original.rgb ? value : null, hsv: hexToHsv(original.rgb ?? "#000000") }));
 	const rgb = hsvToHex(hsv);
 	const { alpha, replace } = layerColor(css);
+	const finish = (apply: boolean, focus = true) => {
+		if (settled.current) return;
+		settled.current = true;
+		if (apply && proposed.current && anchor.isConnected && initial.current === value) actions.commit(proposed.current);
+		else actions.preview(null);
+		close();
+		if (focus) anchor.focus({ preventScroll: true });
+	};
 	const update = (next: string, coordinates?: Hsv) => {
 		const color = layerColor(next);
-		if (!color.rgb || settled.current) return;
+		if (settled.current) return;
+		if (!color.rgb) return finish(false, false);
 		const changed = original.rgb !== color.rgb || original.alpha !== color.alpha;
 		const draft = changed ? patch(next) : null;
-		if (draft && !isValidLayerPatch(draft)) return;
+		if (draft && !isValidLayerPatch(draft)) return finish(false, false);
 		proposed.current = draft;
 		setDraft({ css: next, hsv: coordinates ?? hexToHsv(color.rgb) });
 		actions.preview(draft);
 	};
 	const shade = (next: Hsv) => update(replace(hsvToHex(next)), next);
-	const finish = (apply: boolean, focus = true) => {
-		if (settled.current) return;
-		settled.current = true;
-		if (apply && proposed.current) actions.commit(proposed.current);
-		else actions.preview(null);
-		close();
-		if (focus) anchor.focus({ preventScroll: true });
-	};
-	const dismiss = useEffectEvent((focus: boolean) => finish(false, focus));
+	const dismiss = useEffectEvent((apply: boolean, focus = false) => finish(apply, focus));
+	useLayoutEffect(() => {
+		if (initial.current !== value) dismiss(false);
+	}, [value]);
 	const cleanup = useEffectEvent(() => {
 		sample.current?.abort();
 		if (!settled.current && proposed.current) actions.preview(null);
 	});
 	useLayoutEffect(() => {
 		const el = panel.current!;
+		const owner = anchor.ownerDocument;
+		const settle = (apply: boolean) => dismiss(apply);
+		openPicker.set(owner, settle);
 		const position = () => {
 			const bounds = anchor.getBoundingClientRect();
 			const side = anchor.closest("[data-layer-panel]")?.getBoundingClientRect() ?? bounds;
@@ -102,19 +116,28 @@ function Picker({ value, label, actions, patch, anchor, close }: Props & { ancho
 		position();
 		el.focus({ preventScroll: true });
 		const outside = (e: PointerEvent) => {
-			if (e.target instanceof Node && !el.contains(e.target) && !anchor.contains(e.target)) dismiss(false);
+			const target = e.target;
+			if (!(target instanceof Element) || el.contains(target) || anchor.contains(target)) return;
+			// The list changes selection on click (the frame switcher on change), after this capture.
+			if (target.closest("[data-layer-row],[data-layer-frame]")) return dismiss(false);
+			// LayerSurface resolves right-click hits and distinguishes a blank click from a marquee.
+			if ((e.button === 0 || e.button === 2) && target.closest("[data-layer-surface]") && !target.closest("input,textarea,select,[contenteditable=true]")) return;
+			if (e.button === 0 && (target.matches("[data-layer-backdrop]") || target.closest("[data-vetd-frame]")) &&
+				!target.closest("button,input,textarea,select,a,[contenteditable=true],[role=toolbar],[data-layer-panel],[data-layer-menu]")) return;
+			dismiss(true);
 		};
 		const escape = (e: KeyboardEvent) => {
 			if (e.key !== "Escape") return;
 			e.preventDefault();
 			e.stopPropagation();
-			dismiss(true);
+			dismiss(false, true);
 		};
 		window.addEventListener("keydown", escape, true);
 		window.addEventListener("pointerdown", outside, true);
 		window.addEventListener("resize", position);
 		window.addEventListener("scroll", position, true);
 		return () => {
+			if (openPicker.get(owner) === settle) openPicker.delete(owner);
 			window.removeEventListener("keydown", escape, true);
 			window.removeEventListener("pointerdown", outside, true);
 			window.removeEventListener("resize", position);
@@ -192,7 +215,10 @@ export function LayerColorSwatch({ displayed, ...props }: Props & { displayed: s
 	return <>
 		<button type="button" aria-label={title} title={`${title} · ${t("layer.picker.system")}`} aria-haspopup="dialog" aria-expanded={!!anchor}
 			className="size-4 shrink-0 cursor-pointer rounded-full border border-border hover:ring-1 hover:ring-[var(--vetd-selected)]" style={{ backgroundColor: picked ?? rgb ?? "transparent" }}
-			onClick={(e) => setAnchor(anchor ? null : e.currentTarget)} onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); setAnchor(null); native.current?.click(); }} />
+			onClick={(e) => {
+				settleLayerPicker(true);
+				if (!anchor) setAnchor(e.currentTarget);
+			}} onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); setAnchor(null); native.current?.click(); }} />
 		<input ref={native} type="color" hidden aria-label={t("layer.picker.system")} value={picked ?? rgb ?? "#000000"}
 			onInput={(e) => {
 				const next = e.currentTarget.value;

@@ -1,7 +1,7 @@
 import { useTranslation } from "@vetta-org/plugin-sdk";
 import { Circle, Eye, EyeOff, Group, Image, Lock, LockOpen, Minus, Search, Square, Type } from "lucide-react";
 import { useEffect, useRef, useState, type DragEvent } from "react";
-import { createPortal } from "react-dom";
+import type { OpenLayerMenu } from "./LayerContextMenu";
 import type { EditableLayer } from "../vetd/layer-source";
 import { dropTarget, type LayerCommand } from "./layer-commands";
 
@@ -11,6 +11,9 @@ interface Props {
 	locked: ReadonlySet<number>;
 	structural: boolean;
 	onPick(layer: EditableLayer, shift: boolean): void;
+	onMenu: OpenLayerMenu;
+	renaming: number | null;
+	setRenaming(index: number | null): void;
 	onRename(index: number, name: string): void;
 	onReorder(from: number, to: number): void;
 	onCommand(index: number, action: LayerCommand): void;
@@ -45,11 +48,9 @@ function Rename({ initial, commit }: { initial: string; commit(name?: string): v
 		}} />;
 }
 
-export function LayerList({ layers, selectedIndices, locked, structural, onPick, onRename, onReorder, onCommand }: Props) {
+export function LayerList({ layers, selectedIndices, locked, structural, onPick, onMenu, renaming, setRenaming, onRename, onReorder, onCommand }: Props) {
 	const { t } = useTranslation();
 	const [query, setQuery] = useState("");
-	const [renaming, setRenaming] = useState<number | null>(null);
-	const [menu, setMenu] = useState<{ index: number; x: number; y: number } | null>(null);
 	const [drop, setDrop] = useState<{ index: number; above: boolean } | null>(null);
 	const drag = useRef<number | null>(null);
 	const list = useRef<HTMLDivElement>(null);
@@ -59,26 +60,16 @@ export function LayerList({ layers, selectedIndices, locked, structural, onPick,
 		const type = layerType(layer);
 		const name = layer.name || layer.text?.trim() || `${t(`layer.${type}`)} ${layer.index + 1}`;
 		return { layer, type, name };
-	}).filter(({ name, layer, type }) => !needle || [name, layer.text, type, t(`layer.${type}`), layer.kind, t(`layer.${layer.kind}`),
+	}).filter(({ name, layer, type }) => !needle || layer.index === renaming || [name, layer.text, type, t(`layer.${type}`), layer.kind, t(`layer.${layer.kind}`),
 		type === "shape" ? t("layer.rect") : ""].join(" ").toLowerCase().includes(needle));
 	useEffect(() => {
 		if (selected !== undefined) list.current?.querySelector(`[data-layer-row="${selected}"]`)?.scrollIntoView({ block: "nearest" });
 	}, [selected]);
 	const endDrag = () => { drag.current = null; setDrop(null); };
-	useEffect(() => { setRenaming(null); setMenu(null); endDrag(); }, [layers]);
+	useEffect(() => { endDrag(); }, [layers]);
 	useEffect(() => {
-		if (!menu) return;
-		const dismiss = (e: Event) => { if (!(e.target instanceof Element && e.target.closest("[data-layer-menu]"))) setMenu(null); };
-		const escape = (e: KeyboardEvent) => { if (e.key === "Escape") { e.stopPropagation(); setMenu(null); } };
-		window.addEventListener("pointerdown", dismiss, true);
-		window.addEventListener("keydown", escape, true);
-		window.addEventListener("blur", dismiss);
-		return () => {
-			window.removeEventListener("pointerdown", dismiss, true);
-			window.removeEventListener("keydown", escape, true);
-			window.removeEventListener("blur", dismiss);
-		};
-	}, [menu]);
+		if (renaming !== null) list.current?.querySelector("input")?.scrollIntoView({ block: "nearest" });
+	}, [renaming]);
 	const insertion = (event: DragEvent, index: number) => {
 		if (drag.current === null || needle) return null;
 		event.preventDefault();
@@ -86,7 +77,6 @@ export function LayerList({ layers, selectedIndices, locked, structural, onPick,
 		const above = event.clientY < rect.top + rect.height / 2;
 		return { index, above };
 	};
-	const target = menu && layers.find((item) => item.index === menu.index);
 	return <>
 		<label className="mx-2 mt-1 flex h-7 shrink-0 items-center gap-1.5 rounded-md bg-muted/60 px-2 text-muted-foreground focus-within:ring-1 focus-within:ring-[var(--vetd-selected)]">
 			<Search size={13} /><input type="search" aria-label={t("layer.search")} placeholder={t("layer.search")} value={query}
@@ -117,10 +107,7 @@ export function LayerList({ layers, selectedIndices, locked, structural, onPick,
 						const to = dropTarget(layers.map((item) => item.index), from, index, boundary.above);
 						if (from !== to) onReorder(from, to);
 					}}
-					onContextMenu={(event) => {
-						event.preventDefault(); event.stopPropagation();
-						setMenu({ index, x: Math.max(4, Math.min(event.clientX, innerWidth - 180)), y: Math.max(4, Math.min(event.clientY, innerHeight - 240)) });
-					}}>
+					onContextMenu={(event) => { if (renaming !== index) onMenu(index, event); }}>
 					{drop?.index === index && <div data-insertion="" className={`pointer-events-none absolute inset-x-0 z-10 h-0.5 bg-[var(--vetd-selected)] ${drop.above ? "top-0" : "bottom-0"}`} />}
 					{renaming === index ? <Rename initial={name} commit={(next) => { setRenaming(null); if (next && next !== name) onRename(index, next); }} /> :
 						<button type="button" title={name} aria-pressed={active} data-layer-row={index}
@@ -138,16 +125,5 @@ export function LayerList({ layers, selectedIndices, locked, structural, onPick,
 				</div>;
 			})}
 		</div>
-		{menu && target && createPortal(<div role="menu" data-layer-menu="" className="fixed z-[100] max-h-[95vh] w-44 overflow-auto rounded-lg border border-border bg-popover p-1 text-xs text-popover-foreground shadow-lg"
-			style={{ left: menu.x, top: menu.y }} onPointerDown={(e) => e.stopPropagation()}>
-			{(["rename", "duplicate", "front", "back", "visibility", "lock", "delete"] as const).map((action) => {
-				const frozen = locked.has(menu.index);
-				const key = action === "lock" ? frozen ? "unlock" : "lock" : action === "visibility" ? target.style.visibility === "hidden" ? "show" : "hide" : action;
-				const label = t(`layer.${key}`);
-				return <button type="button" key={action} role="menuitem" aria-label={label} className={`block w-full truncate rounded px-2 py-1.5 text-left hover:bg-accent disabled:opacity-40 ${action === "delete" ? "text-destructive" : ""}`}
-					disabled={action !== "lock" && (frozen || (!structural && action !== "visibility"))}
-					onClick={() => { setMenu(null); if (action === "rename") setRenaming(menu.index); else onCommand(menu.index, action); }}>{label}</button>;
-			})}
-		</div>, document.body)}
 	</>;
 }

@@ -11,6 +11,7 @@ import {
 	remove,
 	rename,
 	reorder,
+	reorderSelection,
 	replaceImage,
 } from "./layer-mutations";
 import { validStyle } from "./layer-style";
@@ -430,6 +431,16 @@ export function pasteLayers(
 export function reorderLayer(source: string, fromIndex: number, toIndex: number): string | null {
 	const frame = asStructure(scanFrame(source));
 	return frame && reorder(frame, fromIndex, toIndex);
+}
+
+/** order[新 DOM 下标] 是变更前的 DOM 下标，可直接交给 layerTransition。 */
+export function reorderLayers(
+	source: string,
+	indices: readonly number[],
+	mode: "front" | "back" | "raise" | "lower",
+): { source: string; order: number[] } | null {
+	const frame = asStructure(scanFrame(source));
+	return frame && reorderSelection(frame, indices, mode);
 }
 
 export function renameLayer(source: string, index: number, name: string): string | null {
