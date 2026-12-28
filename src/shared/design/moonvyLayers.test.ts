@@ -170,6 +170,116 @@ describe('Moonvy 标注转画框', () => {
     }
   });
 
+  // 月维 PSD 的「新增承运商」按钮：填充透明，但轮廓仍有独立描边。
+  const buttonOutline = {
+    type: 'layer',
+    _psKind: 'solidColor',
+    name: '矩形 553',
+    rect: { x: 48, y: 1412, w: 656, h: 94 },
+    blend: { visible: true, opacity: 0 },
+    fills: [{ ...fill, color: { r: 241, g: 245, b: 248 } }],
+    borderRadius: 46,
+    strokes: [{ fills: [fill], w: 1, align: 'center' }],
+  };
+
+  it('可见 PSD 形状填充为零时保留按钮描边、圆角、图标和可编辑文字，不回贴原图', async () => {
+    const result = convert({
+      type: 'group',
+      rect: buttonOutline.rect,
+      children: [
+        buttonOutline,
+        { type: 'text', rect: { x: 325, y: 1443, w: 156, h: 31 }, textbox: { text: '新增承运商' } },
+        { ...slice, rect: { x: 269, y: 1439, w: 40, h: 40 } },
+      ],
+    });
+    expect(result).toMatchObject({ layerCount: 3, textCount: 1, sliceCount: 1 });
+    expect(result.source).not.toContain(frame.original);
+    const root = await render(result.source);
+    const css = root.children[0].getAttribute('style')!;
+    expect(css).toContain('border:1px solid rgb(51,51,51)');
+    expect(css).toContain('border-radius:46px');
+    expect(css).toContain('box-sizing:border-box');
+    expect(css).not.toMatch(/background|opacity/);
+    expect(root.children[1].textContent).toBe('新增承运商');
+    expect(root.children[2].getAttribute('src')).toBe('../assets/slice-1.png');
+  });
+
+  it('透明形状仅保留描边并继承父组透明度，不恢复填充、阴影或切图', async () => {
+    const child = {
+      ...buttonOutline,
+      _psKind: 'gradientFill',
+      effects: [{ type: 'shadow', color: fill.color, blur: 4 }],
+      slices: slice.slices,
+      strokes: [{ w: 2, align: 'outside', dash: [4, 4], fills: [fill] }],
+    };
+    const result = convert({ type: 'group', blend: { opacity: 0.6 }, children: [child] });
+    const root = await render(result.source);
+    const css = root.firstElementChild!.getAttribute('style')!;
+    expect(css).toContain('outline:2px dashed rgb(51,51,51)');
+    expect(css).toContain('opacity:0.6');
+    expect(css).not.toMatch(/background|shadow/);
+    expect(root.querySelector('img')).toBeNull();
+  });
+
+  it('隐藏层、透明父组、无效描边和非 PSD 形状不能因描边兜底重新出现', async () => {
+    const stroke = buttonOutline.strokes[0];
+    const result = convert(
+      text,
+      { ...buttonOutline, visible: false },
+      { ...buttonOutline, blend: { visible: false, opacity: 0 } },
+      { ...buttonOutline, type: 'group', children: [buttonOutline, text] },
+      { ...buttonOutline, _psKind: 'pixel' },
+      { ...buttonOutline, _psKind: undefined },
+      { ...buttonOutline, blend: undefined, opacity: 0 },
+      { ...buttonOutline, strokes: [] },
+      { ...buttonOutline, strokes: [{ ...stroke, visible: false }] },
+      { ...buttonOutline, strokes: [{ ...stroke, opacity: 0 }] },
+      { ...buttonOutline, strokes: [{ ...stroke, w: 0 }] },
+      { ...buttonOutline, strokes: [{ ...stroke, fills: [{ ...fill, visible: false }] }] }
+    );
+    const root = await render(result.source);
+    expect(root.children).toHaveLength(1);
+    expect(root.textContent).toBe('货源大厅');
+    expect(result.source).not.toContain(frame.original);
+  });
+
+  it('完全透明的描边不计作还原层，也不阻止后续有效描边', async () => {
+    const invisible = { w: 1, fills: [{ ...fill, color: { ...fill.color, alpha: 0 } }] };
+    const empty = convert({ ...buttonOutline, strokes: [invisible] });
+    expect(empty.layerCount).toBe(0);
+    expect((await render(empty.source)).querySelector('img')?.getAttribute('src')).toBe(
+      '../assets/original-1.png'
+    );
+    const result = convert({
+      ...buttonOutline,
+      strokes: [invisible, { w: 2, opacity: 0.5, fills: [fill] }],
+    });
+    expect((await render(result.source)).innerHTML).toContain(
+      'border:2px solid rgba(51,51,51,0.5)'
+    );
+  });
+
+  it('补出的按钮轮廓不参与插图判定，不把带文字的按钮合并为静态切图', async () => {
+    const bounds = { x: 270, y: 88, w: 220, h: 64 };
+    const result = convert({
+      ...slice,
+      rect: bounds,
+      children: [
+        { ...buttonOutline, rect: bounds },
+        text,
+        ...[276, 282, 288].map((x) => ({
+          type: 'layer',
+          rect: { x, y: 116, w: 4, h: 4 },
+          fills: [fill],
+        })),
+      ],
+    });
+    const root = await render(result.source);
+    expect(root.textContent).toBe('货源大厅');
+    expect(root.querySelector('img')).toBeNull();
+    expect(root.innerHTML).toContain('border-radius:46px');
+  });
+
   it('无法还原的像素层只露出原图对应区域，不能受图片 max-width 限制缩小', async () => {
     const { source, layerCount } = convert(
       { type: 'layer', _psKind: 'pixel', rect: { x: 16, y: 23, w: 90, h: 30 } },

@@ -1,3 +1,4 @@
+import { MOONVY_CONVERTER_VERSION } from '@shared/design/moonvyLayers';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -198,7 +199,7 @@ it('对比更新模式自动扫描已保存链接，只默认勾选新增与更�
       version: 1,
       url,
       folderName: 'Demo',
-      converterVersion: 2,
+      converterVersion: MOONVY_CONVERTER_VERSION,
       syncedAt: 1000,
       boards: {
         [b1]: {
@@ -392,7 +393,7 @@ it('全部画板已是最新但布局偏离或存在旧画板时，可不重下�
       version: 1,
       url,
       folderName: 'Demo',
-      converterVersion: 2,
+      converterVersion: MOONVY_CONVERTER_VERSION,
       syncedAt: 1000,
       boards: {
         [b1]: {

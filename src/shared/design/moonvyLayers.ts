@@ -7,11 +7,12 @@ type Layer = {
   opacity: number;
   file?: string;
   text?: string;
+  strokeOnly?: Style;
   cropChildren?: Layer[];
 };
 
 /** Bump whenever converter fidelity changes so synced designs offer an upgrade pass. */
-export const MOONVY_CONVERTER_VERSION = 2;
+export const MOONVY_CONVERTER_VERSION = 3;
 
 const MAX_NODES = 4096;
 const MAX_DEPTH = 48;
@@ -169,6 +170,30 @@ function isEllipseLayer(node: Raw): boolean {
   );
 }
 
+// 月维的 PSD 形状有时将填充透明度写进 blend.opacity，但图层描边仍然可见。
+// 仅为显式可见的形状叶子恢复描边，不能顺带恢复填色、效果、切图或子树。
+function transparentShapeStroke(node: Raw, blend: Raw): Style | undefined {
+  if (
+    blend.visible !== true ||
+    blend.opacity !== 0 ||
+    node.opacity === 0 ||
+    node.type !== 'layer' ||
+    node.isFrame === true ||
+    (node._psKind !== 'solidColor' && node._psKind !== 'gradientFill') ||
+    list(node.children).length ||
+    !list(node.strokes).length
+  )
+    return;
+  // 全透明的描边不能占用一个还原层，否则空画板不会回退到原图。
+  const strokes = parts(node.strokes).map((stroke) => ({
+    ...stroke,
+    fills: parts(stroke.fills)
+      .filter((fill) => num(record(fill.color).alpha, 100) > 0)
+      .map((fill) => ({ ...fill, opacity: opacity(fill.opacity) * opacity(stroke.opacity) })),
+  }));
+  return shape({ ...node, strokes, fills: undefined, effects: undefined }, true);
+}
+
 function shape(node: Raw, allowEllipse = false): Style | undefined {
   if (node._psKind === 'smartObject' || node._psKind === 'pixel') return;
   const radius = borderRadius(node.borderRadius);
@@ -318,9 +343,16 @@ export function moonvyFrame(input: {
       if (--remaining < 0) return;
       if (!isRecord(item)) continue;
       const blend = record(item.blend);
+      if (blend.visible === false || item.visible === false) continue;
       const alpha = parentOpacity * opacity(blend.opacity ?? item.opacity);
-      if (!alpha || blend.visible === false || item.visible === false) continue;
       const rect = rectangle(item.rect);
+      if (!alpha) {
+        if (rect && overlaps(rect, canvas)) {
+          const strokeOnly = transparentShapeStroke(item, blend);
+          if (strokeOnly) layers.push({ node: item, rect, opacity: parentOpacity, strokeOnly });
+        }
+        continue;
+      }
       if (depth === 0 && item.isFrame === true) {
         Object.assign(root, shape(item));
       } else if (rect && overlaps(rect, canvas)) {
@@ -342,7 +374,8 @@ export function moonvyFrame(input: {
         const textStart = textRects.length;
         const sliceStart = sliceTotal;
         visit(item.children, depth + 1, alpha);
-        const descendants = layers.slice(childStart);
+        // 补出的轮廓不是额外的插画元素，不应让含字按钮越过整组切图的阈值。
+        const descendants = layers.slice(childStart).filter((d) => !d.strokeOnly);
         const hasDescText = textRects.length > textStart;
         const hasDescSlice = sliceTotal > sliceStart;
         const compactGraphic =
@@ -417,7 +450,7 @@ export function moonvyFrame(input: {
         resolved.push({ layer });
         continue;
       }
-      const box = shape(layer.node);
+      const box = layer.strokeOnly ?? shape(layer.node);
       if (box) {
         resolved.push({ layer, box });
       } else if (!list(layer.node.children).length && layer.node.type !== 'group') {
