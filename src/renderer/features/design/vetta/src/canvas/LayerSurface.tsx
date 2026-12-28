@@ -7,6 +7,7 @@ import { handles, hitLayer, layerAxes, layerBox, layerVisible, type LayerBox, ty
 import { layerTargets, solveLayerDrag } from "./layer-snapping";
 import { LayerText, type LayerActions } from "./LayerFields";
 import { useFrameInput } from "./frame-input";
+import { drawBox, type DrawTool, type LayerTool } from "./layer-commands";
 import type { SnapDecoration, SnapRect } from "./snap";
 import { SnapGuides } from "./SnapGuides";
 
@@ -21,11 +22,15 @@ interface LayerSurfaceProps {
 	pick(index: number | null): void;
 	actions: LayerActions;
 	onClose(): void;
+	tool?: LayerTool;
+	onDraw?(kind: DrawTool, box: LayerBox): void;
+	onDuplicate?(offset: { x: number; y: number }): void;
 }
 
 type Point = { clientX: number; clientY: number };
 type Drag = Point & {
 	id: number; zoom: number; edge: LayerEdge; layer: EditableLayer; targets: SnapRect[];
+	duplicate?: boolean;
 	axisLock?: ReturnType<typeof layerAxes>;
 };
 
@@ -58,9 +63,18 @@ function LayerMeasure({ box, target, frame }: { box: LayerBox; target?: Editable
 }
 
 /** This surface lives in the transformed canvas world, not inside the untrusted design iframe. */
-export function LayerSurface({ frame, layers, locked, selected, draft, panActive, getZoom, pick, actions, onClose }: LayerSurfaceProps) {
+export function LayerSurface({ frame, layers, locked, selected, draft, panActive, getZoom, pick, actions, onClose, tool = "select", onDraw, onDuplicate }: LayerSurfaceProps) {
 	const { t } = useTranslation();
 	const drag = useRef<Drag | null>(null);
+	const drawing = useRef<(Point & { id: number; tool: DrawTool; x: number; y: number; zoom: number }) | null>(null);
+	const [creation, setCreation] = useState<LayerBox | null>(null);
+	const creationBox = (point: Point) => {
+		const start = drawing.current!;
+		const dx = point.clientX - start.clientX;
+		const dy = point.clientY - start.clientY;
+		const click = Math.hypot(dx, dy) < 3;
+		return drawBox(start.tool, start.x, start.y, start.x + (click ? 0 : dx / start.zoom), start.y + (click ? 0 : dy / start.zoom));
+	};
 	const pointer = useRef<Point | null>(null);
 	const surface = useRef<HTMLDivElement>(null);
 	const [hover, setHover] = useState<number | null>(null);
@@ -88,6 +102,7 @@ export function LayerSurface({ frame, layers, locked, selected, draft, panActive
 		return solveLayerDrag(layerBox(start.layer.style), start.edge, dx, dy, start.zoom, input, start.targets);
 	};
 	const apply = (input: Point & LayerKeys) => {
+		if (drawing.current) { setCreation(creationBox(input)); return; }
 		const start = drag.current;
 		if (!start) {
 			setHover(hit(input.clientX, input.clientY, input.altKey));
@@ -108,6 +123,12 @@ export function LayerSurface({ frame, layers, locked, selected, draft, panActive
 	};
 	const cancelDrag = () => {
 		clearInput();
+		if (drawing.current) {
+			const { id } = drawing.current;
+			drawing.current = null;
+			setCreation(null);
+			if (surface.current?.hasPointerCapture(id)) surface.current.releasePointerCapture(id);
+		}
 		const start = drag.current;
 		if (!start) return;
 		drag.current = null;
@@ -115,9 +136,9 @@ export function LayerSurface({ frame, layers, locked, selected, draft, panActive
 		actions.preview(null);
 	};
 	useEffect(() => {
-		if (panActive || typing !== null || (drag.current && (drag.current.layer !== selected || locked.has(drag.current.layer.index)))) cancelDrag();
+		if (panActive || typing !== null || (drawing.current && drawing.current.tool !== tool) || (drag.current && (tool !== "select" || drag.current.layer !== selected || locked.has(drag.current.layer.index)))) cancelDrag();
 		if (typing !== null && typing !== selected?.index) setTyping(null);
-	}, [panActive, selected, locked, typing]);
+	}, [panActive, selected, locked, typing, tool]);
 	// A modifier can change without any pointer movement. Drop queued samples with old flags.
 	const modifier = useEffectEvent((event: KeyboardEvent) => {
 		if (!pointer.current || event.repeat || panActive || typing !== null) return;
@@ -139,7 +160,17 @@ export function LayerSurface({ frame, layers, locked, selected, draft, panActive
 	}, []);
 	const begin = (event: PointerEvent<HTMLDivElement>) => {
 		event.stopPropagation();
-		if (event.button !== 0 || drag.current || panActive) return;
+		if (event.button !== 0 || drawing.current || drag.current || panActive) return;
+		if (tool !== "select") {
+			event.currentTarget.focus({ preventScroll: true });
+			clearInput();
+			const rect = event.currentTarget.getBoundingClientRect();
+			const { clientX, clientY, pointerId: id } = event;
+			const zoom = getZoom();
+			drawing.current = { id, clientX, clientY, zoom, tool, x: (clientX - rect.left) / zoom, y: (clientY - rect.top) / zoom };
+			event.currentTarget.setPointerCapture(id);
+			return;
+		}
 		const edge = handles.find((edge) => event.target instanceof HTMLElement && event.target.dataset.layerHandle === edge) ?? "move";
 		const index = edge !== "move" ? selected?.index ?? null : hit(event.clientX, event.clientY);
 		event.currentTarget.focus({ preventScroll: true });
@@ -149,33 +180,46 @@ export function LayerSurface({ frame, layers, locked, selected, draft, panActive
 		const layer = layers.find((item) => item.index === index);
 		if (!layer || locked.has(layer.index)) return;
 		event.currentTarget.setPointerCapture(event.pointerId);
-		drag.current = { id: event.pointerId, edge, layer, clientX: event.clientX, clientY: event.clientY, zoom: getZoom(), targets: layerTargets(layers, layer.index, frame) };
+		drag.current = { id: event.pointerId, edge, layer, clientX: event.clientX, clientY: event.clientY, zoom: getZoom(), targets: layerTargets(layers, layer.index, frame), duplicate: edge === "move" && event.altKey };
 	};
 	const finish = (event: PointerEvent<HTMLDivElement>) => {
+		if (drawing.current?.id === event.pointerId) {
+			const next = creationBox(event);
+			const kind = drawing.current.tool;
+			drawing.current = null;
+			setCreation(null);
+			clearInput();
+			onDraw?.(kind, next);
+			return;
+		}
 		const start = drag.current;
 		if (start?.id !== event.pointerId) return;
 		clearInput();
 		pointer.current = { clientX: event.clientX, clientY: event.clientY };
 		drag.current = null;
 		const result = resolve(start, event);
-		if (result) actions.commit({ style: result.box });
+		if (result && start.duplicate && onDuplicate) {
+			const original = layerBox(start.layer.style);
+			actions.preview(null);
+			onDuplicate({ x: result.box.left - original.left, y: result.box.top - original.top });
+		} else if (result) actions.commit({ style: result.box });
 		else actions.preview(null);
 	};
 	return (
 		<div ref={surface} data-layer-surface="" role="application" tabIndex={0} aria-label={t("layer.edit")}
 			className="absolute z-20 touch-none outline-none"
-			style={{ left: frame.x, top: frame.y, width: frame.width, height: frame.height, pointerEvents: panActive ? "none" : "auto", cursor: hover !== null ? "move" : "default" }}
+			style={{ left: frame.x, top: frame.y, width: frame.width, height: frame.height, pointerEvents: panActive ? "none" : "auto", cursor: tool !== "select" ? "crosshair" : hover !== null ? "move" : "default" }}
 			onPointerDown={begin}
 			onPointerMove={({ clientX, clientY, pointerId, shiftKey, altKey, ctrlKey, metaKey }) => {
-				if (panActive || typing !== null || (drag.current && drag.current.id !== pointerId)) return;
+				if (panActive || typing !== null || (drag.current && drag.current.id !== pointerId) || (drawing.current && drawing.current.id !== pointerId)) return;
 				pointer.current = { clientX, clientY };
 				sample.push({ clientX, clientY, shiftKey, altKey, ctrlKey, metaKey });
 			}}
-			onPointerLeave={() => { if (!drag.current) clearInput(); }}
+			onPointerLeave={() => { if (!drag.current && !drawing.current) clearInput(); }}
 			onBlur={(e) => { if (e.target === e.currentTarget) cancelDrag(); }}
 			onPointerUp={finish}
 			onPointerCancel={(e) => { if (!drag.current || e.pointerId === drag.current.id) cancelDrag(); }}
-			onLostPointerCapture={(e) => { if (e.pointerId === drag.current?.id) cancelDrag(); }}
+			onLostPointerCapture={(e) => { if (e.pointerId === drag.current?.id || e.pointerId === drawing.current?.id) cancelDrag(); }}
 			onDoubleClick={(event) => {
 				const index = hit(event.clientX, event.clientY);
 				if (index === null || !layers.some((layer) => layer.index === index && layer.text !== undefined)) return;
@@ -185,7 +229,7 @@ export function LayerSurface({ frame, layers, locked, selected, draft, panActive
 			onKeyDown={(event) => {
 				if (event.target !== event.currentTarget) return;
 				if (event.key === "Escape") {
-					if (drag.current) cancelDrag();
+					if (drag.current || drawing.current) cancelDrag();
 					else if (selected) pick(null);
 					else onClose();
 					return;
@@ -201,7 +245,8 @@ export function LayerSurface({ frame, layers, locked, selected, draft, panActive
 				}
 			}}
 		>
-			{!panActive && hoverLayer && <div data-layer-hover={hoverLayer.index} className="pointer-events-none absolute opacity-70" style={{ ...layerBox(hoverLayer.style), outline }} />}
+			{creation && <div data-layer-creation="" className="pointer-events-none absolute bg-[var(--selection)]" style={{ ...creation, outline, borderRadius: tool === "ellipse" ? "50%" : 0 }} />}
+			{tool === "select" && !panActive && hoverLayer && <div data-layer-hover={hoverLayer.index} className="pointer-events-none absolute opacity-70" style={{ ...layerBox(hoverLayer.style), outline }} />}
 			{!panActive && selected && box && !locked.has(selected.index) ? (
 				<div data-layer-selection={selected.index} className="pointer-events-none absolute" style={{ ...box, outline }}>
 					{handles.map((edge) => (

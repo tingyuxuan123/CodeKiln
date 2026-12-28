@@ -392,6 +392,7 @@ export function DesignCanvas({
 	const canEditLayers = !peek && !peekBusy && !suspended && !moonvyUpdateOpen && !historyOpen;
 	const editingLayers = canEditLayers && tool === "layers";
 	const [references, setReferences] = useState(false);
+	const [layerDock, setLayerDock] = useState<HTMLDivElement | null>(null);
 	const [clearLayerSelection, setClearLayerSelection] = useState(0);
 	useEffect(() => { setReferences(false); }, [session, editingLayers]);
 	useEffect(() => {
@@ -1989,6 +1990,7 @@ export function DesignCanvas({
 			{editingLayers && (editedFrame ? (
 				<Suspense fallback={null}>
 					<LayerEditor key={`${port}:${editedFrame.id}`} frame={manifest.frames.find((f) => f.id === editedFrame.id) ?? editedFrame}
+						dock={layerDock} importImage={frameAssets.disabled ? undefined : frameAssets.importLayerImage}
 						frames={manifest.frames} onFrame={(id) => selectFrame(id, false)} references={references} onReferences={setReferences} clearSelection={clearLayerSelection}
 						session={session} bridge={bridge} view={view} revision={layerRevision} panActive={panActive} onClose={() => setTool("select")} />
 				</Suspense>
@@ -2199,6 +2201,7 @@ export function DesignCanvas({
 
 			<ControlBar
 				tool={tool}
+				layerDock={editedFrame ? setLayerDock : undefined}
 				allowLayers={canEditLayers && manifest.frames.length > 0}
 				zoom={zoomSource}
 				designSystemsActive={designDialogOpen}

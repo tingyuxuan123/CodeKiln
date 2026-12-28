@@ -1,3 +1,4 @@
+import type { LayerTransition } from "./layer-remap";
 import type { VetdFrameEntry } from "./manifest-types";
 
 /**
@@ -29,7 +30,7 @@ export type UndoEntry =
 	  }
 	| { type: "create"; id: string; source: string; fields: FrameFields }
 	| { type: "delete"; id: string; source: string; fields: FrameFields }
-	| { type: "layer"; id: string; before: string; after: string }
+	| { type: "layer"; id: string; before: string; after: string; transition?: LayerTransition }
 	| { type: "rename"; id: string; before: string; after: string };
 
 export function entryKind(entry: UndoEntry): UndoKind {

@@ -174,6 +174,29 @@ it("仅在图层历史真正写回后通知编辑器，先于排队的回读；�
 	handle.dispose();
 });
 
+it("结构编辑回放按方向通知目标映射，属性编辑仍传三个参数，冲突不通知", async () => {
+	const { session, files } = await openSession();
+	const replay = vi.fn();
+	session.onLayerReplay(replay);
+	const transition = {
+		forward: { order: [1, null], select: [1] },
+		backward: { order: [null, 0], select: [0] },
+	};
+	expect(await session.saveLayerEdit("home", original, edited, { transition })).toBe(true);
+	expect(replay).not.toHaveBeenCalled();
+	await session.undo();
+	await session.redo();
+	await session.saveLayerEdit("home", edited, `${edited}\n`);
+	await session.undo();
+	files.set(homePath, "外部修改");
+	expect(await session.undo()).toEqual({ status: "conflict", kind: "layer" });
+	expect(replay.mock.calls).toEqual([
+		["home", edited, original, transition.backward],
+		["home", original, edited, transition.forward],
+		["home", `${edited}\n`, edited],
+	]);
+});
+
 it("宿主未提供条件替换时不能回退到直接覆盖", async () => {
 	const { session, files, fs } = await openSession();
 	Reflect.deleteProperty(fs, "replaceFrameSource");

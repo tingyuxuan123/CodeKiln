@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import { moonvyFrame } from "@shared/design/moonvyLayers";
 import { LayerEditor, type LayerEditorProps } from "../src/canvas/LayerEditor";
 import { parseLayers } from "../src/vetd/layer-source";
+import type { LayerRemap, LayerTransition } from "../src/vetd/layer-remap";
 
 vi.mock("@vetta-org/plugin-sdk", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 const { notify } = vi.hoisted(() => ({ notify: vi.fn() }));
@@ -24,24 +25,24 @@ afterEach(() => {
 	notify.mockClear();
 });
 
-async function mount(initial = source, slowSave?: Promise<boolean>, unmeasured = false) {
+async function mount(initial = source, slowSave?: Promise<boolean>, unmeasured = false, importImage?: LayerEditorProps["importImage"]) {
 	let file = initial;
 	const host = document.createElement("div");
 	const world = document.createElement("div");
 	document.body.append(host, world);
 	const root = createRoot(host);
 	cleanups.push(() => { act(() => root.unmount()); host.remove(); world.remove(); });
-	const saveLayerEdit = vi.fn(async (_: string, before: string, after: string) => {
+	const saveLayerEdit = vi.fn(async (_: string, before: string, after: string, _options?: { transition?: LayerTransition }) => {
 		if (slowSave) return slowSave;
 		if (before !== file) return false;
 		file = after;
 		return true;
 	});
 	const previewLayer = vi.fn();
-	let onReplay: ((id: string, before: string, after: string) => void) | undefined;
-	const replay = (next: string, before = file) => act(() => {
+	let onReplay: ((id: string, before: string, after: string, remap?: LayerRemap) => void) | undefined;
+	const replay = (next: string, before = file, remap?: LayerRemap) => act(() => {
 		file = next;
-		onReplay?.("home", before, next);
+		onReplay?.("home", before, next, remap);
 	});
 	const props: LayerEditorProps = {
 		frame: { id: "home", file: "frames/home.tsx", title: "找车", x: 0, y: 0, width: 750, height: 1547, meta: { title: "找车", width: 750, height: 1547 } },
@@ -51,7 +52,7 @@ async function mount(initial = source, slowSave?: Promise<boolean>, unmeasured =
 		} },
 		bridge: { previewLayer },
 		view: { worldRef: { current: world }, containerRef: { current: host }, viewportRef: { current: { x: 0, y: 0, zoom: 0.5 } }, sizeRef: { current: { width: 1280, height: 900 } }, commitViewport: vi.fn() },
-		panActive: false, revision: 0, onClose: vi.fn(),
+		panActive: false, revision: 0, onClose: vi.fn(), dock: host, importImage,
 	};
 	if (unmeasured) {
 		props.view.sizeRef.current = { width: 0, height: 0 };
@@ -75,6 +76,120 @@ function type(input: HTMLInputElement | HTMLTextAreaElement, value: string) {
 		input.dispatchEvent(new Event("input", { bubbles: true }));
 	});
 }
+
+async function command(el: HTMLElement, key: string, init: KeyboardEventInit = {}) {
+	await act(async () => { el.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...init })); });
+}
+
+it("keeps a locked layer attached to its content when reordering, undoing and deleting", async () => {
+	const { host, row, read, saveLayerEdit, replay } = await mount();
+	act(() => row(0).click());
+	await command(host, "l", { metaKey: true, shiftKey: true });
+	await command(host, "Delete");
+	expect(saveLayerEdit).not.toHaveBeenCalled();
+	act(() => row(1).click());
+	await command(host, "[");
+	expect(parseLayers(read())[0].text).toBe("立即查询");
+	const moved = read();
+	const mapping = saveLayerEdit.mock.calls[0][3]!.transition!;
+	const locked = (i: number) => !!row(i).parentElement!.querySelector('[aria-label="layer.unlock"]');
+	expect(locked(1)).toBe(true);
+	expect(row(0).getAttribute("aria-pressed")).toBe("true");
+	replay(source, moved, mapping.backward);
+	expect(locked(0)).toBe(true);
+	expect(row(1).getAttribute("aria-pressed")).toBe("true");
+	replay(moved, source, mapping.forward);
+	await command(host, "Backspace");
+	expect(parseLayers(read())).toHaveLength(1);
+	expect(locked(0)).toBe(true);
+});
+
+it("searches and renames without handling control keys typed in inputs, pastes a copy snapshot", async () => {
+	const { host, row, read, saveLayerEdit } = await mount();
+	act(() => row(1).click());
+	await command(host, "c", { ctrlKey: true });
+	act(() => { row(1).dispatchEvent(new MouseEvent("dblclick", { bubbles: true })); });
+	const rename = fieldOf(host, "rename");
+	type(rename, "主标题");
+	await command(rename, "Delete");
+	expect(saveLayerEdit).not.toHaveBeenCalled();
+	await command(rename, "Enter");
+	expect(row(1).textContent).toContain("主标题");
+	const search = fieldOf(host, "search");
+	type(search, "查");
+	expect(row(0)).toBeNull();
+	expect(row(1).textContent).toContain("主标题");
+	type(search, "");
+	await command(host, "v", { ctrlKey: true });
+	expect(row(2).textContent).toContain("立即查询");
+	await command(host, "d", { metaKey: true });
+	expect(parseLayers(read())).toHaveLength(4);
+	expect(row(3).getAttribute("aria-pressed")).toBe("true");
+	act(() => { row(3).dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); });
+	const remove = document.querySelector<HTMLButtonElement>('[role="menuitem"][aria-label="layer.delete"]');
+	expect(remove).not.toBeNull();
+	await act(async () => remove!.click());
+	expect(parseLayers(read())).toHaveLength(3);
+});
+
+it("uses the validated image only in the design revision from which it was picked", async () => {
+	const delayed = Promise.withResolvers<string>();
+	let valid: (() => boolean) | undefined;
+	const { host, external, render, saveLayerEdit } = await mount(source, undefined, false, async (_, __, current) => {
+		valid = current;
+		return delayed.promise;
+	});
+	const input = host.querySelector<HTMLInputElement>('input[aria-label="layer.importImage"]')!;
+	Object.defineProperty(input, "files", { value: [new File(["data"], "test.png")] });
+	act(() => { input.dispatchEvent(new Event("change", { bubbles: true })); });
+	expect(valid?.()).toBe(true);
+	external(source.replace("立即查询", "外部内容"));
+	await render(1);
+	await act(async () => delayed.resolve(`assets/image-${"1".repeat(64)}.png`));
+	expect(valid?.()).toBe(false);
+	expect(saveLayerEdit).not.toHaveBeenCalled();
+	expect(host.querySelector('[data-layer-tool="image"]')?.getAttribute("aria-pressed")).toBe("false");
+});
+
+it("drops a layer above another with a visible insertion mark, ignoring external drops", async () => {
+	const { host, row, read, saveLayerEdit } = await mount();
+	const dataTransfer = new DataTransfer();
+	const drag = (i: number, type: string) => act(async () => {
+		// happy-dom's DragEvent drops both MouseEvent coordinates and dataTransfer.
+		const event = new MouseEvent(type, { clientY: -1, bubbles: true, cancelable: true });
+		Object.defineProperty(event, "dataTransfer", { value: dataTransfer });
+		row(i).dispatchEvent(event);
+	});
+	await drag(1, "drop");
+	expect(saveLayerEdit).not.toHaveBeenCalled();
+	await drag(0, "dragstart");
+	await drag(1, "dragover");
+	expect(host.querySelector("[data-insertion]")).not.toBeNull();
+	await drag(1, "drop");
+	expect(parseLayers(read())[0].text).toBe("立即查询");
+	expect(host.querySelector("[data-insertion]")).toBeNull();
+	expect(saveLayerEdit).toHaveBeenCalledOnce();
+});
+
+it("draws once on release, Alt-drags a copy and can start over from an empty static root", async () => {
+	const { host, world, read, saveLayerEdit } = await mount(`export default () => <div style={{position:'relative'}}></div>`);
+	const surface = world.querySelector<HTMLElement>("[data-layer-surface]")!;
+	expect(surface).not.toBeNull();
+	surface.setPointerCapture = vi.fn();
+	const point = (type: string, x: number, y: number, altKey = false) => act(async () => {
+		surface.dispatchEvent(new PointerEvent(type, { clientX: x, clientY: y, altKey, button: 0, pointerId: 7, bubbles: true }));
+	});
+	await command(host, "o");
+	await point("pointerdown", 35, 60);
+	await point("pointermove", 5, 10);
+	expect(saveLayerEdit).not.toHaveBeenCalled();
+	await point("pointerup", 5, 10);
+	expect(parseLayers(read())[0].style).toMatchObject({ left: 10, top: 20, width: 60, height: 100, borderRadius: "50%" });
+	await point("pointerdown", 15, 30, true);
+	await point("pointerup", 65, 60, true);
+	expect(parseLayers(read()).map(({ style }) => style.left)).toEqual([10, 110]);
+	expect(saveLayerEdit).toHaveBeenCalledTimes(2);
+});
 
 it("previews, cancels and commits a selected text field, then follows undo or an external revision", async () => {
 	const { host, row, previewLayer, saveLayerEdit, read, external, render } = await mount();

@@ -1,5 +1,17 @@
 import { parse } from "@babel/parser";
+import {
+	asStructure,
+	cloneSelection,
+	insert,
+	type LayerSpec,
+	literal,
+	remove,
+	rename,
+	reorder,
+} from "./layer-mutations";
 import { validStyle } from "./layer-style";
+
+export { layerOrder, type LayerSpec } from "./layer-mutations";
 
 export type LayerStyle = Record<string, string | number>;
 
@@ -10,6 +22,7 @@ export interface EditableLayer {
 	line: number;
 	kind: "text" | "shape" | "image" | "group";
 	style: LayerStyle;
+	name?: string;
 	text?: string;
 }
 
@@ -42,15 +55,14 @@ type Element = Extract<Expression, { type: "JSXElement" }>;
 type Child = Element["children"][number];
 type Range = { start: number; end: number };
 type StyleSource = { style: LayerStyle; values: Map<string, Range>; tail: number };
-type LayerSource = { layer: EditableLayer; css: StyleSource; text?: Range & { raw: boolean } };
+type LayerSource = { element: Element; layer: EditableLayer; css: StyleSource; text?: Range & { raw: boolean } };
 
 function tag(element: Element): string | null {
 	const { name } = element.openingElement;
 	return name.type === "JSXIdentifier" ? name.name : null;
 }
 
-function frameRoot(source: string): Element | null {
-	const { program } = parse(source, { sourceType: "module", plugins: ["jsx", "typescript"], attachComment: false });
+function frameRoot(program: ReturnType<typeof parse>["program"]): Element | null {
 	const defaults = program.body.filter((node) => node.type === "ExportDefaultDeclaration");
 	if (defaults.length !== 1) return null;
 	const fn = defaults[0].declaration;
@@ -160,6 +172,11 @@ function readLayer(element: Element, index: number): LayerSource | null {
 	const children = element.children.filter(content);
 	if (!children.every(isStatic)) return null;
 	const layer: EditableLayer = { index, line: element.loc!.start.line, style, kind: "shape" };
+	for (const attr of element.openingElement.attributes) {
+		if (attr.type !== "JSXAttribute" || attr.name.name !== "data-layer-name") continue;
+		const name = attr.value?.type === "JSXExpressionContainer" ? attr.value.expression : attr.value;
+		if (name?.type === "StringLiteral" && name.value.length <= 128) layer.name = name.value;
+	}
 	const only = children.length === 1 ? children[0] : null;
 	const literal = only?.type === "JSXExpressionContainer" ? only.expression : only;
 	if (tag(element) === "img") {
@@ -170,35 +187,53 @@ function readLayer(element: Element, index: number): LayerSource | null {
 	} else if (literal?.type === "StringLiteral" || (literal?.type === "JSXText" && !literal.value.includes("\n"))) {
 		layer.kind = "text";
 		layer.text = literal.value;
-		return { layer, css, text: { start: literal.start!, end: literal.end!, raw: literal.type === "JSXText" } };
+		return {
+			element,
+			layer,
+			css,
+			text: { start: literal.start!, end: literal.end!, raw: literal.type === "JSXText" },
+		};
 	} else if (children.length) {
 		layer.kind = "group";
 	}
-	return { layer, css };
+	return { element, layer, css };
 }
 
-function scan(source: string): LayerSource[] {
+function scanFrame(source: string, tokens = false) {
 	try {
-		const root = frameRoot(source);
-		if (!root) return [];
+		const file = parse(source, {
+			sourceType: "module",
+			plugins: ["jsx", "typescript"],
+			attachComment: false,
+			tokens,
+		});
+		const root = frameRoot(file.program);
+		if (!root) return null;
 		const style = readStyle(root)?.style;
-		if (!style || style.position !== "relative" || !unshifted(style, true)) return [];
+		if (!style || style.position !== "relative" || !unshifted(style, true)) return null;
 		const layers: LayerSource[] = [];
 		let index = 0;
 		for (const child of root.children) {
 			if (!content(child) || (child.type === "JSXText" && !child.value.trim())) continue;
 			// 组件/片段/表达式会产生零到多个 DOM 节点，不能再拿源码下标对应预览。
-			if (child.type !== "JSXElement") return [];
+			if (child.type !== "JSXElement") return null;
 			const name = tag(child);
 			if (!name || name[0] < "a" || name[0] > "z" || ["title", "meta", "link", "style", "script"].includes(name))
-				return [];
+				return null;
 			const item = readLayer(child, index++);
 			if (item) layers.push(item);
 		}
-		return layers;
+		return { source, file, root, layers, count: index };
 	} catch {
-		return [];
+		return null;
 	}
+}
+
+/** @internal 保留 AST 区间只用于同一版源码的结构操作，绝不跨版本复用。 */
+export type LayerFrame = NonNullable<ReturnType<typeof scanFrame>>;
+
+function scan(source: string): LayerSource[] {
+	return scanFrame(source)?.layers ?? [];
 }
 
 export function parseLayers(source: string): EditableLayer[] {
@@ -228,14 +263,6 @@ export function normalizeLayerPatch(layer: EditableLayer, patch: LayerPatch): La
 	return { ...patch, style };
 }
 
-// 替换后仍是单行 JS 字面量，不能让文本拼成 JSX 或改变后续月维图层行号。
-function literal(value: string | number): string {
-	return JSON.stringify(value)
-		.replaceAll("<", "\\u003c")
-		.replaceAll("\u2028", "\\u2028")
-		.replaceAll("\u2029", "\\u2029");
-}
-
 export function patchLayer(source: string, index: number, patch: LayerPatch): string | null {
 	if (!Number.isInteger(index) || index < 0 || !isValidLayerPatch(patch)) return null;
 	const target = scan(source).find(({ layer }) => layer.index === index);
@@ -262,4 +289,48 @@ export function patchLayer(source: string, index: number, patch: LayerPatch): st
 		source = source.slice(0, start) + value + source.slice(end);
 	}
 	return source;
+}
+
+export function canEditLayerStructure(source: string): boolean {
+	return asStructure(scanFrame(source)) !== null;
+}
+
+export function insertLayer(source: string, spec: LayerSpec, atIndex?: number): string | null {
+	if (!validFields(spec, (key) => GEOMETRY.includes(key) || ["kind", "text", "asset"].includes(key))) return null;
+	if (!GEOMETRY.every((key) => validStyle(key, Reflect.get(spec, key)))) return null;
+	const frame = asStructure(scanFrame(source, true));
+	return frame && insert(frame, spec, atIndex);
+}
+
+export function deleteLayers(source: string, indices: readonly number[]): string | null {
+	const frame = asStructure(scanFrame(source));
+	return frame && remove(frame, indices);
+}
+
+type Offset = { x: number; y: number };
+
+export function duplicateLayers(source: string, indices: readonly number[], offset?: Offset): string | null {
+	return pasteLayers(source, source, indices, offset);
+}
+
+export function pasteLayers(
+	source: string,
+	fromSource: string,
+	indices: readonly number[],
+	offset?: Offset,
+): string | null {
+	if (offset !== undefined && !validFields(offset, (key) => key === "x" || key === "y")) return null;
+	const frame = asStructure(scanFrame(source, source !== fromSource));
+	const from = source === fromSource ? frame : asStructure(scanFrame(fromSource));
+	return frame && from && cloneSelection(frame, from, indices, readStyle, offset);
+}
+
+export function reorderLayer(source: string, fromIndex: number, toIndex: number): string | null {
+	const frame = asStructure(scanFrame(source));
+	return frame && reorder(frame, fromIndex, toIndex);
+}
+
+export function renameLayer(source: string, index: number, name: string): string | null {
+	const frame = asStructure(scanFrame(source));
+	return frame && rename(frame, index, name);
 }

@@ -41,6 +41,11 @@ export function useFrameAssets(session: DesignSession, cwd: string | null, enabl
 		return isCurrent(request) ? request : null;
 	};
 
+	const upload = (request: Request, file: File, valid: () => boolean = () => true) => {
+		const canWrite = () => isCurrent(request) && valid();
+		const target = { sessionId: request.sessionId, cwd: request.cwd, designDir: request.target.dir };
+		return importFrameAsset(file, canWrite, (relative, base64) => writeOwnedDesignAsset(target, relative, base64, canWrite));
+	};
 	const run = async (request: Request, file?: File): Promise<void> => {
 		if (!isCurrent(request) || running.current) return;
 		running.current = true;
@@ -49,11 +54,7 @@ export function useFrameAssets(session: DesignSession, cwd: string | null, enabl
 		try {
 			const ctx = getPluginCtx();
 			if (file) {
-				const canWrite = () => isCurrent(request);
-				const target = { sessionId: request.sessionId, cwd: request.cwd, designDir: request.target.dir };
-				asset = await importFrameAsset(file, canWrite, (relative, base64) =>
-					writeOwnedDesignAsset(target, relative, base64, canWrite),
-				);
+				asset = await upload(request, file);
 				if (!asset || !isCurrent(request)) return;
 			}
 			const delivery = await ctx.conversation.sendPrompt(
@@ -74,6 +75,11 @@ export function useFrameAssets(session: DesignSession, cwd: string | null, enabl
 
 	return {
 		disabled: !enabled || !sessionId || !cwd || busy,
+		// A layer is placed directly by the user. Never dispatch a conversation for this import.
+		async importLayerImage(frameId: string, file: File, valid: () => boolean) {
+			const request = requestFor(frameId);
+			return request ? upload(request, file, valid) : null;
+		},
 		fileInput,
 		fill(frameId: string) {
 			const request = requestFor(frameId);

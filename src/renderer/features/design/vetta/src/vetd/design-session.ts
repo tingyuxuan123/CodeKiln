@@ -4,6 +4,7 @@ import { bootstrapHistory } from "../history/history-bootstrap";
 import { type ParsedFrameMeta, parseFrameMeta, sameMeta, sanitizeFrameTitle, withFrameTitle } from "./frame-meta";
 import { FALLBACK_FRAME_SIZE, resolveFrameSizes } from "./frame-size";
 import type { InteractionMode } from "./interaction-mode";
+import type { LayerRemap, LayerTransition } from "./layer-remap";
 import {
 	designNameOf,
 	emptyManifest,
@@ -81,7 +82,7 @@ function recoverFrameEntry(value: unknown): RecoveredFrameEntry | null {
 }
 
 export type DesignChange = "frames" | "theme" | "history";
-type LayerReplay = (id: string, before: string, after: string) => void;
+type LayerReplay = (id: string, before: string, after: string, remap?: LayerRemap) => void;
 
 /** 撤销 / 重做的结果：done 带上受影响且仍存在的 frame（画布据此选中）；conflict = 这一步已被改动过，无法执行。 */
 export type UndoOutcome =
@@ -137,7 +138,7 @@ export class DesignSession {
 		return { dispose: () => this.listeners.delete(listener) };
 	}
 
-	/** 只通知已落盘的非结构化图层属性回放。普通 HMR 不能证明子节点下标仍对应同一图层。 */
+	/** 只通知已落盘的本地图层回放。结构变化携带目标下标映射，不从 HMR 推断身份。 */
 	onLayerReplay(listener: LayerReplay): Disposable {
 		this.layerReplays.add(listener);
 		return { dispose: () => this.layerReplays.delete(listener) };
@@ -451,10 +452,11 @@ export class DesignSession {
 		});
 	}
 
-	saveLayerEdit(id: string, before: string, after: string): Promise<boolean> {
+	saveLayerEdit(id: string, before: string, after: string, options?: { transition?: LayerTransition }): Promise<boolean> {
+		const transition = options?.transition;
 		return this.enqueueEdit(async (signal) => {
 			if (!(await this.replaceLayerSource(id, before, after, signal)) || signal.aborted) return false;
-			if (before !== after) this.recordEntry({ type: "layer", id, before, after });
+			if (before !== after) this.recordEntry({ type: "layer", id, before, after, transition });
 			return true;
 		});
 	}
@@ -723,8 +725,12 @@ export class DesignSession {
 		else history.markRedone();
 		if (entry.type === "layer") {
 			const undo = direction === "undo";
+			const before = undo ? entry.after : entry.before;
+			const after = undo ? entry.before : entry.after;
+			const remap = undo ? entry.transition?.backward : entry.transition?.forward;
 			for (const replay of this.layerReplays) {
-				replay(entry.id, undo ? entry.after : entry.before, undo ? entry.before : entry.after);
+				if (remap) replay(entry.id, before, after, remap);
+				else replay(entry.id, before, after);
 			}
 		}
 		this.emit("history");
