@@ -32,7 +32,7 @@ async function mount(initial = source, slowSave?: Promise<boolean>, unmeasured =
 	document.body.append(host, world);
 	const root = createRoot(host);
 	cleanups.push(() => { act(() => root.unmount()); host.remove(); world.remove(); });
-	const saveLayerEdit = vi.fn(async (_: string, before: string, after: string, _options?: { transition?: LayerTransition }) => {
+	const saveLayerEdit = vi.fn(async (_: string, before: string, after: string, _options?: { transition?: LayerTransition; nudge?: readonly number[] }) => {
 		if (slowSave) return slowSave;
 		if (before !== file) return false;
 		file = after;
@@ -80,6 +80,88 @@ function type(input: HTMLInputElement | HTMLTextAreaElement, value: string) {
 async function command(el: HTMLElement, key: string, init: KeyboardEventInit = {}) {
 	await act(async () => { el.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...init })); });
 }
+
+it("keeps mixed stacks intact unless an explicit validated replacement is submitted", async () => {
+	const stacked = source.replace("rgb(0,123,255)", "linear-gradient(90deg,#111,#333)")
+		.replace('"borderRadius":34', '"borderRadius":34,"boxShadow":"0 1px 2px #111","outline":"2px dashed #111"');
+	const { host, row, read, saveLayerEdit } = await mount(stacked);
+	act(() => row(0).click());
+	act(() => { row(1).dispatchEvent(new MouseEvent("click", { bubbles: true, shiftKey: true })); });
+	expect(fieldOf(host, "fill").placeholder).toBe("layer.mixed");
+	await enterField(fieldOf(host, "fill"), "url(x)");
+	expect(read()).toBe(stacked);
+	await enterField(fieldOf(host, "fill"), "#ffeecc");
+	await enterField(fieldOf(host, "shadow"), "0 0 4px #fff");
+	await enterField(fieldOf(host, "stroke"), "2px solid #000");
+	for (const item of parseLayers(read())) {
+		expect(item.style).toMatchObject({ background: "#ffeecc", boxShadow: "0 0 4px #fff", outline: "none", border: "2px solid #000", boxSizing: "border-box" });
+	}
+	expect(saveLayerEdit).toHaveBeenCalledTimes(3);
+});
+
+it("edits effects, preserves per-layer flips when assigning an angle and tags only arrow nudges", async () => {
+	const { host, world, row, read, saveLayerEdit, previewLayer } = await mount();
+	act(() => row(0).click());
+	await pressButton(host, "flipX");
+	expect(parseLayers(read())[0].style.transform).toBe("scaleX(-1)");
+	act(() => { row(1).dispatchEvent(new MouseEvent("click", { bubbles: true, shiftKey: true })); });
+	await enterField(fieldOf(host, "rotation"), "30");
+	expect(parseLayers(read()).map(({ style }) => style.transform)).toEqual(["rotate(30deg) scaleX(-1)", "rotate(30deg)"]);
+	expect(saveLayerEdit).toHaveBeenCalledTimes(2);
+	const blur = fieldOf(host, "layerBlur");
+	type(blur, "4.5");
+	expect(previewLayer.mock.lastCall?.[1]).toMatchObject([{ style: { filter: "blur(4.5px)" } }, { style: { filter: "blur(4.5px)" } }]);
+	await command(blur, "Enter");
+	await enterField(fieldOf(host, "backgroundBlur"), "3");
+	selectValue(host, "mixBlendMode", "multiply");
+	selectValue(host, "overflow", "hidden");
+	for (const { style } of parseLayers(read())) expect(style).toMatchObject({ filter: "blur(4.5px)", backdropFilter: "blur(3px)", mixBlendMode: "multiply", overflow: "hidden" });
+	expect(saveLayerEdit.mock.lastCall?.[3]?.nudge).toBeUndefined();
+	await command(world.querySelector<HTMLElement>("[data-layer-surface]")!, "ArrowRight");
+	expect(saveLayerEdit.mock.lastCall?.[3]?.nudge).toEqual([0, 1]);
+});
+
+function selectValue(host: HTMLElement, name: string, value: string) {
+	const el = host.querySelector<HTMLSelectElement>(`select[aria-label="layer.${name}"]`)!;
+	act(() => { el.value = value; el.dispatchEvent(new Event("change", { bubbles: true })); });
+}
+
+it("copies appearance without moving a text layer, changing its content or using the layer clipboard", async () => {
+	const { host, row, read, saveLayerEdit } = await mount();
+	act(() => row(0).click());
+	await command(host, "ç", { code: "KeyC", altKey: true, metaKey: true });
+	act(() => row(1).click());
+	await command(host, "v", { altKey: true, metaKey: true });
+	expect(saveLayerEdit).toHaveBeenCalledOnce();
+	expect(parseLayers(read())[1]).toMatchObject({ text: "立即查询", style: { left: 300, top: 420, width: 150, height: 30, borderRadius: 34, background: "rgb(0,123,255)" } });
+	await command(host, "v", { metaKey: true });
+	expect(parseLayers(read())).toHaveLength(2);
+});
+
+it("fits and replaces only a selected local image and drops late import results after switching selection", async () => {
+	const frame = `import image0 from '../assets/moonvy-1.png';\nexport default () => <div style={{position:'relative'}}>${[0, 20].map((left) => `<img src={image0} style={{position:'absolute',left:${left},top:0,width:40,height:20}} />`).join("")}</div>`;
+	const next = `assets/image-${"a".repeat(64)}.png`;
+	const delayed = Promise.withResolvers<string>();
+	const upload = vi.fn().mockResolvedValueOnce(next).mockReturnValueOnce(delayed.promise);
+	const { host, row, read, saveLayerEdit } = await mount(frame, undefined, false, upload);
+	act(() => row(0).click());
+	selectValue(host, "objectFit", "contain");
+	expect(parseLayers(read())[0].style.objectFit).toBe("contain");
+	const choose = () => {
+		const input = host.querySelector<HTMLInputElement>('input[aria-label="layer.replaceImage"]')!;
+		Object.defineProperty(input, "files", { configurable: true, value: [new File(["data"], "other.png")] });
+		input.dispatchEvent(new Event("change", { bubbles: true }));
+	};
+	await act(async () => choose());
+	expect(read()).toContain(next);
+	expect(read().match(/src=\{image0\}/g)).toHaveLength(1);
+	expect(parseLayers(read())[0].style).toMatchObject({ objectFit: "contain", width: 40, height: 20 });
+	act(choose);
+	act(() => row(1).click());
+	await act(async () => delayed.resolve(`assets/image-${"c".repeat(64)}.png`));
+	expect(upload.mock.calls[1][2]()).toBe(false);
+	expect(saveLayerEdit).toHaveBeenCalledTimes(2);
+});
 
 it("Shift selects a layer range, previews mixed values together and saves a single atomic edit", async () => {
 	const { host, row, read, saveLayerEdit, previewLayer, replay } = await mount();
@@ -148,12 +230,23 @@ it("searches and renames without handling control keys typed in inputs, pastes a
 	expect(row(2).textContent).toContain("立即查询");
 	await command(host, "d", { metaKey: true });
 	expect(parseLayers(read())).toHaveLength(4);
+	expect(parseLayers(read())[3].style).toEqual(parseLayers(read())[2].style);
 	expect(row(3).getAttribute("aria-pressed")).toBe("true");
 	act(() => { row(3).dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); });
 	const remove = document.querySelector<HTMLButtonElement>('[role="menuitem"][aria-label="layer.delete"]');
 	expect(remove).not.toBeNull();
 	await act(async () => remove!.click());
 	expect(parseLayers(read())).toHaveLength(3);
+});
+
+it("nudges from the focused list row and does not hijack arrows on form controls", async () => {
+	const { host, row, read, saveLayerEdit } = await mount();
+	act(() => { row(0).focus(); row(0).click(); });
+	await command(row(0), "ArrowLeft", { shiftKey: true });
+	expect(parseLayers(read())[0].style.left).toBe(200);
+	expect(saveLayerEdit.mock.lastCall?.[3]?.nudge).toEqual([0]);
+	await command(fieldOf(host, "search"), "ArrowLeft");
+	expect(saveLayerEdit).toHaveBeenCalledOnce();
 });
 
 it("uses the validated image only in the design revision from which it was picked", async () => {

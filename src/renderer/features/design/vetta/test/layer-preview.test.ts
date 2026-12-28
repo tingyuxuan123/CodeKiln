@@ -21,6 +21,7 @@ it("previews a batch without ever restoring over a newer HMR write; stale or dup
 	show(null);
 	expect(element.style.left).toBe("1px");
 	expect(other.style.left).toBe("105px");
+	expect(other.style.width).toBe("");
 	show([a, { ...b, line: 1 }]);
 	expect(element.style.left).toBe("1px");
 	show([a, a]);
@@ -29,6 +30,37 @@ it("previews a batch without ever restoring over a newer HMR write; stale or dup
 	show(b);
 	expect(element.style.left).toBe("1px");
 	expect(other.style.left).toBe("70px");
+});
+
+it("restores unrelated preview properties after a partial HMR update, including crop and shorthand styles", () => {
+	const { element, show } = fixture();
+	element.innerHTML = `<img style="position:absolute;left:-40px;top:-10px;width:300px;height:100px" />`;
+	element.style.setProperty("background-color", "red", "important");
+	const image = element.querySelector("img")!;
+	show({ index: 0, line: 7, style: { left: 33, filter: "blur(6px)", objectFit: "contain", background: "#000" } });
+	expect(element.style.filter).toBe("blur(6px)");
+	image.style.width = "308px";
+	element.style.left = "21px";
+	element.style.opacity = "0.7";
+	show(null);
+	expect(image.style).toMatchObject({ width: "308px", left: "-40px", top: "-10px", height: "100px", objectFit: "" });
+	expect(element.style).toMatchObject({ filter: "", left: "21px", opacity: "0.7", backgroundColor: "red" });
+	expect(element.style.getPropertyPriority("background-color")).toBe("important");
+});
+
+it("previews controlled effects and fits the inner crop image without mutating its original offsets", () => {
+	const { element, show } = fixture();
+	element.innerHTML = '<img style="position:absolute;left:-40px;top:-80px;width:420px;height:800px" />';
+	const img = element.querySelector("img")!;
+	const original = img.getAttribute("style");
+	show({ index: 0, line: 7, style: { width: 102 } });
+	expect(img.getAttribute("style")).toBe(original);
+	show({ index: 0, line: 7, style: { transform: "rotate(15deg) scaleX(-1)", objectFit: "contain", filter: "blur(3px)", mixBlendMode: "multiply", overflow: "hidden" } });
+	expect(img.style).toMatchObject({ objectFit: "contain", left: "0px", top: "0px", width: "100%", height: "100%" });
+	expect(element.style).toMatchObject({ transform: "rotate(15deg) scaleX(-1)", filter: "blur(3px)", mixBlendMode: "multiply", overflow: "hidden", objectFit: "" });
+	show(null);
+	expect(img.getAttribute("style")).toBe(original);
+	expect(element.style.transform).toBe("");
 });
 
 it("previews text metrics, flex anchors, corner radii, shadows and restores the original style", () => {

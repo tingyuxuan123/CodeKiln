@@ -1,6 +1,25 @@
 import { describe, expect, it } from "vitest";
 import { ENGINE_FILES } from "../src/engine/engine-files";
-import { formatFills, formatShadows, parseFills, parseShadows } from "../src/vetd/layer-style";
+import { formatFills, formatShadows, parseFills, parseShadows, formatTransform, parseTransform, validStyle } from "../src/vetd/layer-style";
+
+it("只接受规范顺序的旋转和翻转，不执行未知函数、重复参数或单位换算", () => {
+	for (const css of ["none", "scaleX(-1)", "scaleY(-1)", "rotate(-18.25deg)", "rotate(45deg) scaleX(-1) scaleY(-1)", "scaleX(-1) scaleY(-1)"]) {
+		expect(validStyle("transform", css), css).toBe(true);
+		expect(formatTransform(parseTransform(css)!)).toBe(css);
+	}
+	expect(parseTransform("rotate(-12deg) scaleY(-1)")).toEqual({ angle: -12, flipX: false, flipY: true });
+	for (const css of ["", " ", "scaleX(1)", "scale(-1)", "scaleY(-1) scaleX(-1)", "rotate(5rad)", "rotate(1deg) rotate(1deg)", "rotate(4deg)scaleX(-1)", "rotate(2deg) url(x)", "translate(0)", "rotate(100001deg)", "rotate(1e4deg)", "scaleY(-1)\n", "none;position:fixed"]) {
+		expect(parseTransform(css), css).toBeNull();
+	}
+	expect(formatTransform({ angle: NaN, flipX: false, flipY: false })).toBe("");
+});
+
+it("效果只接受独立的有界模糊及混合、溢出和图片适配枚举", () => {
+	for (const [key, choices] of Object.entries({ filter: ["blur(2.5px)", "none"], backdropFilter: ["blur(0px)", "none"], mixBlendMode: ["normal", "multiply", "soft-light"], overflow: ["visible", "hidden"], objectFit: ["cover", "contain", "fill"] })) {
+		for (const value of choices) expect(validStyle(key, value)).toBe(true);
+		for (const bad of [0, "initial", "var(--x)", "expression(x)", "url(image)", "blur(-1px)", "blur(99999px)", "blur(5px) blur(4px)", "blur(5px);color:red", "cover\n", "scroll", "unset"]) expect(validStyle(key, bad), `${key}: ${bad}`).toBe(false);
+	}
+});
 
 it("独立 engine 模板物化与编辑器共用的校验模块", () => {
 	expect(ENGINE_FILES["src/layer-style.ts"]).toContain("validStyle");

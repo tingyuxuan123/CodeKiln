@@ -22,7 +22,7 @@ import {
 } from "./bridge";
 import { consumeOffscreenMark } from "./offscreen-mark";
 import { type Preloadable, preloadable } from "./preloadable";
-import { HOME_FRAME_ID, frameOfPath, homeFrameId, isFrameFile, pathOfFrame } from "./routes";
+import { HOME_FRAME_ID, frameOfPath, homeFrameId, ignoredFrameExports, isFrameFile, pathOfFrame } from "./routes";
 import { applyStorageSeed } from "./storage-sync";
 
 /**
@@ -30,7 +30,12 @@ import { applyStorageSeed } from "./storage-sync";
  * 都是懒加载的，这里又早于首次渲染，设计稿代码读存储时拿到的已经是画布上的状态。
  * 只在 dev server 下认这个参数：导出与部署出去的站点不该被一个查询串清空存储。
  */
-if (import.meta.env.DEV) applyStorageSeed(window);
+if (import.meta.env.DEV) {
+	applyStorageSeed(window);
+	// @vitejs/plugin-react's refresh runtime consults this before propagating invalidations.
+	const dev = window as Window & { __getReactRefreshIgnoredExports?: typeof ignoredFrameExports };
+	dev.__getReactRefreshIgnoredExports = ignoredFrameExports;
+}
 const offscreenWindow = import.meta.env.DEV && consumeOffscreenMark(window);
 
 interface FrameModule {

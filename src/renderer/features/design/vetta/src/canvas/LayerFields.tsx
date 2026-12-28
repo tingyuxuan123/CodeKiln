@@ -3,8 +3,13 @@ import { Contrast } from "lucide-react";
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { isValidLayerPatch, type LayerPatch } from "../vetd/layer-source";
 import { validStyle } from "../vetd/layer-style";
+import { layerColor } from "./layer-colors";
 import { pickerColor } from "./layer-gestures";
-import { colorAlpha, fieldNumber, withAlpha, withPickerColor } from "./layer-values";
+import { fieldNumber, withAlpha } from "./layer-values";
+import { LayerColorSwatch } from "./LayerColorSwatch";
+import { useLayerScrub } from "./use-layer-scrub";
+
+export { LayerPaletteProvider } from "./LayerColorSwatch";
 
 export interface LayerActions {
 	preview(patch: LayerPatch | null): void;
@@ -115,44 +120,21 @@ interface FieldProps {
 	unit?: string;
 	step?: number;
 	stepBase?: number;
-	color?: boolean;
+	color?: { value: string | null; patch(css: string): LayerPatch };
 }
 
 export function Field({ name, value, actions, patch, short, unit, step, stepBase, color }: FieldProps) {
 	const { t } = useTranslation();
 	const field = useDraft(value === null ? null : String(value), patch, actions, { step, stepBase });
-	const picker = useRef<HTMLInputElement>(null);
-	const [picked, setPicked] = useState<string | null>(null);
-	const rgb = color ? pickerColor(field.value) : null;
-	// React's color onChange also fires for each continuous input. Commit only on native change.
-	useEffect(() => {
-		const el = picker.current;
-		if (!el) return;
-		const onChange = () => {
-			setPicked(null);
-			if (el.value === rgb) actions.preview(null);
-			else actions.commit(patch(el.value));
-		};
-		el.addEventListener("change", onChange);
-		return () => el.removeEventListener("change", onChange);
-	}, [patch, actions, rgb]);
+	const base = value === null || field.value === "" || field.value !== String(value) ? NaN : stepBase ?? Number(value);
+	const scrub = useLayerScrub(name, base, step, patch, actions);
 	const label = t(`layer.${name}`);
 	return (
 		<div className={control} title={label}>
-			{short !== "" && <span className="shrink-0 text-[11px] text-muted-foreground">{short ?? label}</span>}
-			{color ? (
-				<span className="relative size-4 shrink-0 overflow-hidden rounded-full border border-border" style={{ background: picked ?? rgb ?? "transparent" }}>
-					<input ref={picker} type="color" aria-label={t("layer.pickColor", { name: label })} value={picked ?? rgb ?? "#000000"}
-						onInput={(event) => {
-							const next = event.currentTarget.value;
-							setPicked(next === rgb ? null : next);
-							actions.preview(next === rgb ? null : patch(next));
-						}}
-						className="absolute inset-0 h-full w-full cursor-pointer opacity-0" />
-				</span>
-			) : null}
-			<input {...field} aria-label={label} className={inputClass} inputMode={step ? "decimal" : "text"} placeholder={value === null ? t("layer.mixed") : "—"} />
-			{unit ? <span className="text-[10px] text-muted-foreground">{unit}</span> : null}
+			{short !== "" && <span {...scrub.bind} className="shrink-0 select-none text-[11px] text-muted-foreground">{short ?? label}</span>}
+			{color && <LayerColorSwatch {...color} label={label} actions={actions} displayed={field.value} />}
+			<input {...field} value={scrub.value ?? field.value} aria-label={label} className={inputClass} inputMode={step ? "decimal" : "text"} placeholder={value === null ? t("layer.mixed") : "—"} />
+			{unit ? <span {...(short === "" ? scrub.bind : undefined)} className="select-none text-[10px] text-muted-foreground">{unit}</span> : null}
 		</div>
 	);
 }
@@ -163,18 +145,18 @@ export function NumberField({ value, patch, step = 1, ...props }: Omit<FieldProp
 
 export function ColorField({ name, value, actions, patch, children }: Pick<FieldProps, "name" | "actions" | "patch"> & { value: string | null; children?: ReactNode }) {
 	// A shared alpha-only edit would also replace every layer's RGB with the primary's.
-	if (value === null) return <Field name={name} short="" color value={null} actions={actions} patch={(raw) => patch(raw.trim())} />;
-	const rgb = pickerColor(value);
-	const alpha = <NumberField name="alpha" short={children ? <Contrast size={13} /> : ""} value={Number((colorAlpha(value) * 100).toFixed(2))}
+	if (value === null) return <Field name={name} short="" color={{ value, patch }} value={null} actions={actions} patch={(raw) => patch(raw.trim())} />;
+	const { rgb, alpha: opacity, replace } = layerColor(value);
+	const alpha = <NumberField name="alpha" short={children ? <Contrast size={13} /> : ""} value={Number((opacity * 100).toFixed(2))}
 		actions={actions} unit="%" patch={(n) => patch(withAlpha(rgb ?? "#000000", n / 100))} />;
 	return (
 		<div className={children ? "grid min-w-0 grid-cols-1 gap-1" : "grid min-w-0 grid-cols-[minmax(0,1fr)_58px] gap-1"}>
-			<Field name={name} short="" color value={rgb ?? value} actions={actions} patch={(raw) => {
+			<Field name={name} short="" color={{ value, patch }} value={rgb ?? value} actions={actions} patch={(raw) => {
 				const next = raw.trim();
 				// Only an explicit alpha (#rgba, #rrggbbaa, rgba) replaces the separate percent field.
 				const plain = /^(?:#(?:[\da-f]{3}|[\da-f]{6})$|rgb\()/i.test(next) && validStyle("color", next);
 				const replacement = plain ? pickerColor(next) : null;
-				return patch(replacement ? withPickerColor(value, replacement) : next);
+				return patch(replacement ? replace(replacement) : next);
 			}} />
 			{children ? (
 				<div className="grid min-w-0 grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-center gap-1">

@@ -21,6 +21,14 @@ export function isFrameFile(basename: string): boolean {
 	return !basename.startsWith("_");
 }
 
+/** The host reads `frame` from disk. Its new object identity must not invalidate the
+ * React component boundary on every layer edit and drop a rapid undo during reload. */
+export function ignoredFrameExports({ id }: { id: string }): string[] {
+	const path = id.replaceAll("\\", "/");
+	const match = /\.vetd\/frames\/([^/?#]+\.tsx)$/.exec(path);
+	return match && isFrameFile(match[1]) && !path.includes("/node_modules/") ? ["frame"] : [];
+}
+
 /** 路由路径。Route 的 path 与导航目标共用它，所以这里不做 URL 编码。 */
 export function pathOfFrame(frameId: string): string {
 	return frameId === HOME_FRAME_ID ? "/" : `/${frameId}`;

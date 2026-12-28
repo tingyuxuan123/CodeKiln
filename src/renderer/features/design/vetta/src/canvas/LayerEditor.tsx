@@ -12,7 +12,7 @@ import { LayerTools } from "./LayerTools";
 import type { VetdFrameEntry } from "../vetd/manifest-types";
 import type { BridgeHub } from "./bridge-client";
 import { LayerProperties } from "./LayerProperties";
-import type { LayerActions } from "./LayerFields";
+import { type LayerActions, LayerPaletteProvider } from "./LayerFields";
 import { LayerSurface } from "./LayerSurface";
 import { layerBox } from "./layer-gestures";
 import { alignLayers, selectRange } from "./layer-align";
@@ -125,7 +125,7 @@ export function LayerEditor(props: LayerEditorProps) {
 		setSelectedIndices(indices);
 	};
 	const pick = (index: number | null) => pickMany(index === null ? [] : [index]);
-	const replace = (after: string | null, transition?: LayerTransition) => {
+	const replace = (after: string | null, transition?: LayerTransition, nudge?: readonly number[]) => {
 		clearDraft();
 		const before = latest.current;
 		if (before === null || before !== source || !mounted.current) return;
@@ -138,7 +138,7 @@ export function LayerEditor(props: LayerEditorProps) {
 		latest.current = after;
 		setSource(after);
 		setPending((count) => count + 1);
-		void session.saveLayerEdit(id, before, after, transition ? { transition } : undefined).then((ok) => {
+		void session.saveLayerEdit(id, before, after, transition ? { transition } : nudge ? { nudge } : undefined).then((ok) => {
 			if (!ok) recover("layer.conflict");
 		}).catch(() => recover("layer.failed")).finally(() => {
 			if (mounted.current) setPending((count) => count - 1);
@@ -152,9 +152,9 @@ export function LayerEditor(props: LayerEditorProps) {
 			setReload((n) => n + 1);
 		}
 	};
-	const commitMany = (patches: readonly IndexedPatch[]) => {
+	const commitMany = (patches: readonly IndexedPatch[], kind?: "nudge") => {
 		if (!source || !patches.length || patches.some(({ index }) => locked.has(index))) { clearDraft(); return; }
-		replace(patchLayers(source, patches));
+		replace(patchLayers(source, patches), undefined, kind === "nudge" ? patches.map(({ index }) => index) : undefined);
 	};
 	const previewMany = (patches: readonly IndexedPatch[] | null) => {
 		if (!patches?.length || source !== latest.current) { clearDraft(); return; }
@@ -258,8 +258,12 @@ export function LayerEditor(props: LayerEditorProps) {
 					</header>
 					<div className="min-h-0 overflow-y-auto overscroll-contain" key={selectedIndices.join(",")}>
 						{selected && !selectedIndices.some((index) => locked.has(index)) ? (
-							<LayerProperties key={replayVersion} layer={selected} layers={selection} actions={actions}
-								onAlign={(mode) => commitMany(alignLayers(selection, frame, mode))} />
+							<LayerPaletteProvider layers={layers}>
+								<LayerProperties key={replayVersion} layer={selected} layers={selection} actions={actions}
+									batch={{ preview: previewMany, commit: commitMany }}
+									onReplace={structural && props.importImage && selection.length === 1 ? (file) => commands.loadImage(file, selected.index) : undefined}
+									onAlign={(mode) => commitMany(alignLayers(selection, frame, mode))} />
+							</LayerPaletteProvider>
 						) : <div className="space-y-2 p-3 leading-relaxed text-muted-foreground">
 							<p>{t(selected ? "layer.locked" : "layer.pick")}</p>
 							{!selected && <p>{t("layer.gestures")}</p>}

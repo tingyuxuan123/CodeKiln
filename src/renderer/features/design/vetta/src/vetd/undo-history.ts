@@ -38,6 +38,8 @@ export function entryKind(entry: UndoEntry): UndoKind {
 }
 
 export const UNDO_LIMIT = 100;
+const NUDGE_WINDOW_MS = 400;
+export type LayerNudge = { at: number; indices: readonly number[] };
 /** 保留完整源码才能逐字校验冲突。按 UTF-16 码元给快照约 32 MiB 预算，超大单步仍可撤销。 */
 const SOURCE_LIMIT = 16 * 1024 * 1024;
 
@@ -71,12 +73,36 @@ export function sameFields(a: FrameFields, b: FrameFields): boolean {
 export class UndoHistory {
 	private undoStack: UndoEntry[] = [];
 	private redoStack: UndoEntry[] = [];
+	/** 只记当前可合并的栈顶，不随历史回放恢复。 */
+	private lastNudge?: { at: number; targets: string };
+
+	endNudge(): void {
+		this.lastNudge = undefined;
+	}
 
 	/** 新的用户操作：入撤销栈，重做栈作废。 */
-	record(entry: UndoEntry): void {
+	record(entry: UndoEntry, nudge?: LayerNudge): void {
+		const previous = this.lastNudge;
+		this.endNudge();
+		this.redoStack = [];
+		if (
+			entry.type === "layer" && !entry.transition && nudge?.indices.length &&
+			nudge.indices.every((index) => Number.isSafeInteger(index) && index >= 0)
+		) {
+			const targets = [...new Set(nudge.indices)].sort((a, b) => a - b).join(",");
+			const top = this.undoTop;
+			if (
+				previous?.targets === targets && nudge.at >= previous.at && nudge.at - previous.at <= NUDGE_WINDOW_MS &&
+				top?.type === "layer" && top.id === entry.id && top.after === entry.before
+			) {
+				this.undoStack.pop();
+				if (top.before === entry.after) return;
+				entry = { ...entry, before: top.before };
+			}
+			this.lastNudge = { at: nudge.at, targets };
+		}
 		this.undoStack.push(entry);
 		if (this.undoStack.length > UNDO_LIMIT) this.undoStack.shift();
-		this.redoStack = [];
 		let total = this.undoStack.reduce((sum, item) => sum + sourceLength(item), 0);
 		while (total > SOURCE_LIMIT && this.undoStack.length > 1) {
 			total -= sourceLength(this.undoStack[0]);
@@ -102,26 +128,31 @@ export class UndoHistory {
 
 	/** 撤销成功：这条从撤销栈挪到重做栈。 */
 	markUndone(): void {
+		this.endNudge();
 		const entry = this.undoStack.pop();
 		if (entry) this.redoStack.push(entry);
 	}
 
 	/** 重做成功：挪回撤销栈（不清重做栈里剩下的）。 */
 	markRedone(): void {
+		this.endNudge();
 		const entry = this.redoStack.pop();
 		if (entry) this.undoStack.push(entry);
 	}
 
 	/** 冲突：放弃栈顶这一条，两个栈都不留。 */
 	dropUndoTop(): void {
+		this.endNudge();
 		this.undoStack.pop();
 	}
 
 	dropRedoTop(): void {
+		this.endNudge();
 		this.redoStack.pop();
 	}
 
 	clear(): void {
+		this.endNudge();
 		this.undoStack = [];
 		this.redoStack = [];
 	}

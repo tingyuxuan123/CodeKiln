@@ -1,6 +1,8 @@
 import { moonvyFrame } from "@shared/design/moonvyLayers";
 import { describe, expect, it } from "vitest";
 import {
+	acceptsPatch,
+	duplicateLayers,
 	isValidLayerPatch,
 	type LayerStyle,
 	normalizeLayerPatch,
@@ -15,6 +17,61 @@ const shape = `<div style={{${box}}} />`;
 const root = (body: string, style = `position:'relative',width:750,height:1547`) =>
 	`<div style={{${style}}}>${body}</div>`;
 const frame = (body: string) => `export default function Frame() { return (${root(body)}); }`;
+
+it("中心旋转与翻转可回读、克隆；富文本组仅增加 transform 权限", () => {
+	const transform = "rotate(15deg) scaleX(-1) scaleY(-1)";
+	const group = `<div style={{${box},transformOrigin:'50% 50%'}}><span>Hi</span></div>`;
+	const source = frame(group + shape);
+	const style = {
+		transform: "rotate(-12.5deg)",
+		filter: "blur(8px)",
+		backdropFilter: "none",
+		mixBlendMode: "multiply",
+	};
+	const layer = parseLayers(source)[0];
+	expect(acceptsPatch(layer, { style: { transform } })).toBe(true);
+	const forbidden = {
+		filter: "none",
+		backdropFilter: "blur(8px)",
+		mixBlendMode: "multiply",
+		overflow: "hidden",
+		objectFit: "fill",
+	};
+	for (const [key, value] of Object.entries(forbidden)) {
+		expect(acceptsPatch(layer, { style: { [key]: value } })).toBe(false);
+	}
+	const edited = patchLayers(source, [
+		{ index: 0, patch: { style: { transform } } },
+		{ index: 1, patch: { style } },
+	])!;
+	expect(parseLayers(edited)).toMatchObject([{ kind: "group", style: { transform } }, { style }]);
+	expect(parseLayers(duplicateLayers(edited, [0, 1])!).slice(2)).toMatchObject([
+		{ kind: "group", style: { transform } },
+		{ style },
+	]);
+	expect(parseLayers(patchLayer(edited, 0, { style: { transform: "none" } })!)[0].style.transform).toBe("none");
+});
+
+it("拒绝旋转根、非中心原点与未知变换，不能只因允许规范 transform 就失去静态坐标约束", () => {
+	expect(parseLayers(`export default () => ${root(shape, `position:'relative',transform:'rotate(10deg)'`)}`)).toEqual(
+		[],
+	);
+	for (const field of [
+		"transformOrigin:'top left'",
+		"transformOrigin:'0 0'",
+		"transform:'matrix(1,0,0,1,0,0)'",
+		"transform:'scale(2)'",
+		"rotate:'15deg'",
+		"scale:'-1'",
+		"translate:'10px'",
+		"WebkitTransform:'translateX(10px)'",
+		"webkitTransformOrigin:'10% 10%'",
+	]) {
+		const source = frame(`<div style={{${box},${field}}} />` + shape);
+		expect(parseLayers(source), field).toMatchObject([{ index: 1 }]);
+		expect(patchLayer(source, 0, { style: { transform: "scaleX(-1)" } })).toBeNull();
+	}
+});
 
 it("批量属性按同一份 DOM 下标反向改写，同一行未知占位不丢，任一非法则整批拒绝", () => {
 	const text = `<div style={{${box},whiteSpace:'pre',lineHeight:'40px'}}>ok</div>`;

@@ -9,6 +9,41 @@ const MAX_LAYERS = 8;
 const MAX_STOPS = 32;
 const MAX_CSS = 32768;
 
+export type LayerTransform = { angle: number; flipX: boolean; flipY: boolean };
+export const blendModes = ["normal", "multiply", "screen", "overlay", "darken", "lighten", "color-dodge", "color-burn", "hard-light", "soft-light", "difference", "exclusion", "hue", "saturation", "color", "luminosity"] as const;
+
+/** Unique order and single spaces only: rotate → scaleX → scaleY. No CSS expression parser. */
+export function parseTransform(css: string): LayerTransform | null {
+	if (css === "none") return { angle: 0, flipX: false, flipY: false };
+	if (typeof css !== "string" || !css || css.length > 96 || css.trim() !== css) return null;
+	const tokens = css.split(" ");
+	let angle = 0;
+	const rotation = /^rotate\((-?(?:\d+|\d*\.\d+))deg\)$/.exec(tokens[0]);
+	if (rotation) {
+		angle = Number(rotation[1]);
+		if (Math.abs(angle) > LIMIT) return null;
+		tokens.shift();
+	}
+	const flipX = tokens[0] === "scaleX(-1)";
+	if (flipX) tokens.shift();
+	const flipY = tokens[0] === "scaleY(-1)";
+	if (flipY) tokens.shift();
+	return tokens.length ? null : { angle, flipX, flipY };
+}
+
+export function formatTransform({ angle, flipX, flipY }: LayerTransform): string {
+	if (!Number.isFinite(angle) || Math.abs(angle) > LIMIT) return "";
+	const degrees = Number(angle.toFixed(6));
+	return [degrees && `rotate(${degrees}deg)`, flipX && "scaleX(-1)", flipY && "scaleY(-1)"].filter(Boolean).join(" ") || "none";
+}
+
+export function blurRadius(css: string): number | null {
+	if (css === "none") return 0;
+	if (typeof css !== "string" || css.length > 40 || css.trim() !== css) return null;
+	const blur = /^blur\((\d+|\d*\.\d+)px\)$/.exec(css);
+	return blur && Number(blur[1]) <= 256 ? Number(blur[1]) : null;
+}
+
 function scalar(token: string, unit = ""): number {
 	if (!token.endsWith(unit)) return NaN;
 	const raw = token.slice(0, token.length - unit.length);
@@ -184,6 +219,12 @@ export function validStyle(key: string, value: unknown): boolean {
 	if (key === "boxShadow") return parseShadows(value) !== null;
 	if (value.length > 256) return false;
 	switch (key) {
+		case "transform": return parseTransform(value) !== null;
+		case "filter":
+		case "backdropFilter": return blurRadius(value) !== null;
+		case "mixBlendMode": return blendModes.some((mode) => mode === value);
+		case "overflow": return value === "hidden" || value === "visible";
+		case "objectFit": return value === "cover" || value === "contain" || value === "fill";
 		case "visibility":
 			return value === "hidden" || value === "visible";
 		case "boxSizing":

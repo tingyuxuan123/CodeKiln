@@ -5,6 +5,7 @@ import type { EditableLayer } from "../vetd/layer-source";
 import { validStyle } from "../vetd/layer-style";
 import type { LayerAlignment } from "./layer-align";
 import { LayerAlignmentTools } from "./LayerAlignmentTools";
+import { ImageFields, LayerEffects, LayerOrientation, type LayerBatchActions } from "./LayerEffects";
 import { ColorField, control, Field, fieldBase, type LayerActions, LayerText, NumberField, ToolButton } from "./LayerFields";
 import { FillFields, ShadowFields } from "./LayerPaintFields";
 import { cornerRadii, fieldNumber } from "./layer-values";
@@ -50,7 +51,7 @@ function Corners({ layers, actions }: SelectionProps) {
 	);
 }
 
-function Geometry({ layers, actions, allowCorners }: SelectionProps & { allowCorners: boolean }) {
+function Geometry({ layers, actions, allowCorners, batch }: SelectionProps & { allowCorners: boolean; batch?: LayerBatchActions }) {
 	const { t } = useTranslation();
 	const size = { width: sharedStyle(layers, "width"), height: sharedStyle(layers, "height") };
 	const opacity = sharedStyle(layers, "opacity", 1);
@@ -77,6 +78,7 @@ function Geometry({ layers, actions, allowCorners }: SelectionProps & { allowCor
 			<NumberField name="left" short="X" value={sharedStyle(layers, "left")} actions={actions} patch={(left) => ({ style: { left } })} />
 			<NumberField name="top" short="Y" value={sharedStyle(layers, "top")} actions={actions} patch={(top) => ({ style: { top } })} />
 			{dimension("width", "W")}{dimension("height", "H")}
+			<LayerOrientation layers={layers} actions={actions} batch={batch} />
 			<NumberField name="opacity" value={opacity === null ? null : Number((Number(opacity) * 100).toFixed(2))} unit="%" actions={actions}
 				patch={(percent) => ({ style: { opacity: percent / 100 } })} />
 			{allowCorners && <Corners layers={layers} actions={actions} />}
@@ -170,12 +172,18 @@ function StrokeFields({ layer, actions }: Props) {
 	);
 }
 
-function MixedPaint({ name }: { name: "fill" | "stroke" | "shadow" }) {
+function MixedPaint({ name, actions }: { name: "fill" | "stroke" | "shadow"; actions: LayerActions }) {
 	const { t } = useTranslation();
 	return (
-		<section className="flex items-center justify-between gap-2">
-			<h4 className="font-medium">{t(`layer.${name}`)}</h4>
-			<span className="text-muted-foreground">{t("layer.mixed")}</span>
+		<section className="flex flex-col gap-2">
+			<h4 className="flex items-center justify-between font-medium">{t(`layer.${name}`)}
+				<span className="font-normal text-muted-foreground">{t("layer.mixed")}</span>
+			</h4>
+			<Field name={name} value={null} short="" actions={actions} patch={(raw) => {
+				const value = raw.trim();
+				if (name === "stroke") return { style: { border: value, outline: "none" } };
+				return { style: { [name === "fill" ? "background" : "boxShadow"]: value } };
+			}} />
 		</section>
 	);
 }
@@ -186,7 +194,7 @@ function SelectionFill({ layers, actions }: SelectionProps) {
 	if (css !== null) return <FillFields css={css} actions={actions} />;
 	// Rebuilding a stack from any one layer would silently replace the other layers' stops.
 	if (!layers.every(({ style }) => style.background == null || style.background === "none" || validStyle("color", style.background))) {
-		return <MixedPaint name="fill" />;
+		return <MixedPaint name="fill" actions={actions} />;
 	}
 	return (
 		<section className="flex flex-col gap-2">
@@ -196,8 +204,9 @@ function SelectionFill({ layers, actions }: SelectionProps) {
 	);
 }
 
-export function LayerProperties({ layer, layers: selection, actions, onAlign }: Props & {
+export function LayerProperties({ layer, layers: selection, actions, onAlign, onReplace, batch }: Props & {
 	layers?: readonly EditableLayer[]; onAlign?(mode: LayerAlignment): void;
+	batch?: LayerBatchActions; onReplace?(file: File): void;
 }) {
 	const { t } = useTranslation();
 	const layers = selection?.length ? selection : [layer];
@@ -210,12 +219,14 @@ export function LayerProperties({ layer, layers: selection, actions, onAlign }: 
 	return (
 		<div key={layers.map((item) => item.index).join(",")} className="flex flex-col gap-4 px-3 pb-3">
 			<LayerAlignmentTools count={layers.length} onAlign={onAlign} />
-			<Geometry layers={layers} actions={actions} allowCorners={canPaint} />
+			<Geometry layers={layers} actions={actions} allowCorners={canPaint} batch={batch} />
+			{kind === "image" && <ImageFields layers={layers} actions={actions} onReplace={onReplace} />}
 			{canEditText && <Typography layers={layers} actions={actions} />}
 			{canFill && <SelectionFill layers={layers} actions={actions} />}
-			{canPaint && (stroke ? <StrokeFields layer={layer} actions={actions} /> : <MixedPaint name="stroke" />)}
-			{canPaint && (shadow === null ? <MixedPaint name="shadow" /> : <ShadowFields css={shadow} actions={actions} />)}
-			{(kind === "group" || kind === "image") && <p className="text-xs leading-relaxed text-muted-foreground">{t(`layer.${kind}Hint`)}</p>}
+			{canPaint && (stroke ? <StrokeFields layer={layer} actions={actions} /> : <MixedPaint name="stroke" actions={actions} />)}
+			{canPaint && (shadow === null ? <MixedPaint name="shadow" actions={actions} /> : <ShadowFields css={shadow} actions={actions} />)}
+			{canPaint && <LayerEffects layers={layers} actions={actions} />}
+			{kind === "group" && <p className="text-xs leading-relaxed text-muted-foreground">{t("layer.groupHint")}</p>}
 		</div>
 	);
 }

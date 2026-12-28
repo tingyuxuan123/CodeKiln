@@ -1,13 +1,17 @@
 import { parse } from "@babel/parser";
 import {
 	asStructure,
+	centeredOrigin,
 	cloneSelection,
+	imageBindings,
+	imageSource,
 	insert,
 	type LayerSpec,
 	literal,
 	remove,
 	rename,
 	reorder,
+	replaceImage,
 } from "./layer-mutations";
 import { validStyle } from "./layer-style";
 
@@ -22,6 +26,8 @@ export interface EditableLayer {
 	line: number;
 	kind: "text" | "shape" | "image" | "group";
 	style: LayerStyle;
+	/** 裁剪图只有 objectFit 取自内图，位置和尺寸始终属于外框。 */
+	crop?: boolean;
 	name?: string;
 	text?: string;
 }
@@ -30,7 +36,7 @@ export type LayerPatch = { style?: LayerStyle; text?: string };
 export type IndexedPatch = { index: number; patch: LayerPatch };
 
 const GEOMETRY = ["left", "top", "width", "height"];
-const GROUP_KEYS = new Set([...GEOMETRY, "opacity", "visibility"]);
+const GROUP_KEYS = new Set([...GEOMETRY, "opacity", "visibility", "transform"]);
 
 function validFields(value: unknown, accept: (key: string, field: unknown) => boolean): boolean {
 	if (!value || typeof value !== "object") return false;
@@ -56,7 +62,13 @@ type Element = Extract<Expression, { type: "JSXElement" }>;
 type Child = Element["children"][number];
 type Range = { start: number; end: number };
 type StyleSource = { style: LayerStyle; values: Map<string, Range>; tail: number };
-type LayerSource = { element: Element; layer: EditableLayer; css: StyleSource; text?: Range & { raw: boolean } };
+type LayerSource = {
+	element: Element;
+	layer: EditableLayer;
+	css: StyleSource;
+	crop?: StyleSource;
+	text?: Range & { raw: boolean };
+};
 
 function tag(element: Element): string | null {
 	const { name } = element.openingElement;
@@ -129,7 +141,10 @@ function readStyle(element: Element): StyleSource | null {
 function unshifted(style: LayerStyle, root: boolean): boolean {
 	for (const [key, value] of Object.entries(style)) {
 		if (key === "display" && value === "contents") return false;
-		if (["transform", "translate", "scale", "rotate"].includes(key) && value !== "none") return false;
+		if (key === "transform" && (root ? value !== "none" : !validStyle(key, value))) return false;
+		if (key === "transformOrigin" && !centeredOrigin(value)) return false;
+		if (/^(?:-?(?:webkit|moz|ms|o)-?transform|transform-|transformBox)/i.test(key)) return false;
+		if (["translate", "scale", "rotate"].includes(key) && value !== "none") return false;
 		if (key === "zoom" && value !== 1) return false;
 		// inset: 0 也能覆盖子层的 left/top；不能同时依赖两份坐标。
 		if (!root && key.startsWith("inset")) return false;
@@ -160,7 +175,24 @@ function isStatic(child: Child): boolean {
 	);
 }
 
-function readLayer(element: Element, index: number): LayerSource | null {
+function importedImage(element: Element, assets: ReadonlyMap<string, string>) {
+	const src = imageSource(element);
+	return src?.type === "Identifier" && assets.has(src.name);
+}
+
+function readCrop(image: Element, assets: ReadonlyMap<string, string>): StyleSource | null {
+	if (tag(image) !== "img" || image.children.some(content) || !importedImage(image, assets)) return null;
+	const css = readStyle(image);
+	if (!css || css.style.position !== "absolute" || !unshifted(css.style, false)) return null;
+	const { left, top, width, height, objectFit } = css.style;
+	if (!validStyle("left", left) || !validStyle("top", top)) return null;
+	if (width !== "100%" && !validStyle("width", width)) return null;
+	if (height !== "100%" && !validStyle("height", height)) return null;
+	if (objectFit !== undefined && !validStyle("objectFit", objectFit)) return null;
+	return css;
+}
+
+function readLayer(element: Element, index: number, assets: ReadonlyMap<string, string>): LayerSource | null {
 	const css = readStyle(element);
 	if (!css) return null;
 	const { style } = css;
@@ -181,10 +213,19 @@ function readLayer(element: Element, index: number): LayerSource | null {
 	const only = children.length === 1 ? children[0] : null;
 	const literal = only?.type === "JSXExpressionContainer" ? only.expression : only;
 	if (tag(element) === "img") {
-		if (children.length) return null;
+		if (children.length || !importedImage(element, assets)) return null;
 		layer.kind = "image";
-	} else if (style.overflow === "hidden" && only?.type === "JSXElement" && tag(only) === "img") {
-		layer.kind = "image";
+	} else if (tag(element) === "div" && validStyle("overflow", style.overflow) && only?.type === "JSXElement") {
+		const crop = readCrop(only, assets);
+		if (crop) {
+			layer.kind = "image";
+			layer.crop = true;
+			layer.style = { ...style };
+			delete layer.style.objectFit;
+			if (crop.style.objectFit !== undefined) layer.style.objectFit = crop.style.objectFit;
+			return { element, layer, css, crop };
+		}
+		layer.kind = "group";
 	} else if (literal?.type === "StringLiteral" || (literal?.type === "JSXText" && !literal.value.includes("\n"))) {
 		layer.kind = "text";
 		layer.text = literal.value;
@@ -213,6 +254,7 @@ function scanFrame(source: string, tokens = false) {
 		const style = readStyle(root)?.style;
 		if (!style || style.position !== "relative" || !unshifted(style, true)) return null;
 		const layers: LayerSource[] = [];
+		const assets = imageBindings(file);
 		let index = 0;
 		for (const child of root.children) {
 			if (!content(child) || (child.type === "JSXText" && !child.value.trim())) continue;
@@ -221,10 +263,10 @@ function scanFrame(source: string, tokens = false) {
 			const name = tag(child);
 			if (!name || name[0] < "a" || name[0] > "z" || ["title", "meta", "link", "style", "script"].includes(name))
 				return null;
-			const item = readLayer(child, index++);
+			const item = readLayer(child, index++, assets);
 			if (item) layers.push(item);
 		}
-		return { source, file, root, layers, count: index };
+		return { source, file, root, layers, assets, count: index };
 	} catch {
 		return null;
 	}
@@ -275,22 +317,39 @@ export function patchLayer(source: string, index: number, patch: LayerPatch): st
 }
 
 export function acceptsPatch(layer: EditableLayer, patch: LayerPatch): boolean {
-	return isValidLayerPatch(patch) && (patch.text === undefined || layer.text !== undefined) &&
-		(layer.kind !== "group" || Object.keys(patch.style ?? {}).every((key) => GROUP_KEYS.has(key)));
+	return (
+		isValidLayerPatch(patch) &&
+		(patch.text === undefined || layer.text !== undefined) &&
+		(patch.style?.objectFit === undefined || layer.kind === "image") &&
+		(layer.kind !== "group" || Object.keys(patch.style ?? {}).every((key) => GROUP_KEYS.has(key)))
+	);
 }
 
-function editsFor(target: LayerSource, patch: LayerPatch) {
-	const { layer, css, text } = target;
-	patch = normalizeLayerPatch(layer, patch);
+function styleEdits(css: StyleSource, style: LayerStyle) {
 	const edits: (Range & { value: string })[] = [];
 	const additions: string[] = [];
-	for (const [key, value] of Object.entries(patch.style ?? {})) {
-		if (layer.style[key] === value) continue;
+	for (const [key, value] of Object.entries(style)) {
+		if (css.style[key] === value) continue;
 		const range = css.values.get(key);
 		if (range) edits.push({ ...range, value: literal(value) });
 		else additions.push(`${literal(key)}:${literal(value)}`);
 	}
 	if (additions.length) edits.push({ start: css.tail, end: css.tail, value: `,${additions.join(",")}` });
+	return edits;
+}
+
+// 月维原图靠负偏移裁剪。只有主动切换适配模式或换图才让内图随框缩放。
+function fitEdits(crop: StyleSource, objectFit: string | number) {
+	return styleEdits(crop, { left: 0, top: 0, width: "100%", height: "100%", objectFit });
+}
+
+function editsFor(target: LayerSource, patch: LayerPatch) {
+	const { layer, css, crop, text } = target;
+	patch = normalizeLayerPatch(layer, patch);
+	const style = patch.style ?? {};
+	const { objectFit, ...outer } = style;
+	const edits = styleEdits(css, crop ? outer : style);
+	if (crop && objectFit !== undefined) edits.push(...fitEdits(crop, objectFit));
 	if (patch.text !== undefined && patch.text !== layer.text) {
 		if (!text) return null;
 		const value = literal(patch.text);
@@ -327,6 +386,15 @@ export function patchLayers(source: string, patches: readonly IndexedPatch[]): s
 
 export function canEditLayerStructure(source: string): boolean {
 	return asStructure(scanFrame(source)) !== null;
+}
+
+export function replaceLayerImage(source: string, index: number, asset: string): string | null {
+	if (!Number.isInteger(index) || index < 0) return null;
+	const frame = asStructure(scanFrame(source, true));
+	const target = frame?.layers[index];
+	if (!frame || target?.layer.kind !== "image") return null;
+	const { crop } = target;
+	return replaceImage(frame, index, asset, crop ? fitEdits(crop, crop.style.objectFit ?? "cover") : []);
 }
 
 export function insertLayer(source: string, spec: LayerSpec, atIndex?: number): string | null {

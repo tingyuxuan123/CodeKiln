@@ -1,6 +1,7 @@
 import { useTranslation } from "@vetta-org/plugin-sdk";
-import { Minus, MoveHorizontal, Plus } from "lucide-react";
-import { useMemo } from "react";
+import { GripVertical, Minus, MoveHorizontal, Plus } from "lucide-react";
+import { useMemo, useRef, useState, type DragEvent } from "react";
+import { isValidLayerPatch, type LayerPatch } from "../vetd/layer-source";
 import { type Fill, type LayerShadow, formatFills, formatShadows, parseFills, parseShadows } from "../vetd/layer-style";
 import { ColorField, control, Field, type LayerActions, NumberField, ToolButton } from "./LayerFields";
 
@@ -9,6 +10,57 @@ type Gradient = Exclude<Fill, { kind: "solid" }>;
 
 function replace<T>(items: T[], index: number, item: T): T[] {
 	return items.map((current, i) => i === index ? item : current);
+}
+
+/** CSS paints are already top-first. Only a drag originating in this exact stack can move a row. */
+function usePaintOrder<T>(items: T[] | null, kind: "Fill" | "Shadow", update: (next: T[]) => LayerPatch, actions: LayerActions) {
+	const { t } = useTranslation();
+	const drag = useRef<{ items: T[]; index: number } | null>(null);
+	const [drop, setDrop] = useState<{ index: number; above: boolean } | null>(null);
+	const end = () => { drag.current = null; setDrop(null); };
+	const move = (from: number, to: number) => {
+		if (!items || from === to || to < 0 || to >= items.length) return;
+		const next = [...items];
+		next.splice(to, 0, ...next.splice(from, 1));
+		const patch = update(next);
+		if (isValidLayerPatch(patch)) actions.commit(patch);
+	};
+	const insertion = (event: DragEvent, index: number) => {
+		if (drag.current?.items !== items) return null;
+		event.preventDefault();
+		event.stopPropagation();
+		const rect = event.currentTarget.getBoundingClientRect();
+		return { index, above: event.clientY < rect.top + rect.height / 2 };
+	};
+	const label = t(`layer.reorder${kind}`);
+	return (index: number) => ({
+		row: {
+			onDragOver: (e: DragEvent) => setDrop(insertion(e, index)),
+			onDragLeave(e: DragEvent) {
+				if (!(e.relatedTarget instanceof Node && e.currentTarget.contains(e.relatedTarget))) setDrop(null);
+			},
+			onDrop(e: DragEvent) {
+				const target = insertion(e, index);
+				const from = drag.current?.index;
+				end();
+				if (!target || from === undefined) return;
+				const boundary = index + (target.above ? 0 : 1);
+				move(from, boundary - (from < boundary ? 1 : 0));
+			},
+		},
+		mark: drop?.index === index && drag.current?.items === items && <div data-insertion="" className={`pointer-events-none absolute inset-x-0 z-10 h-0.5 bg-[var(--vetd-selected)] ${drop.above ? "top-0" : "bottom-0"}`} />,
+		grip: items && items.length > 1 && <button type="button" draggable title={label} aria-label={label}
+			className="inline-flex h-6 w-4 shrink-0 cursor-grab items-center justify-center rounded-md text-muted-foreground hover:bg-accent active:cursor-grabbing"
+			onDragStart={(e) => {
+				drag.current = { items, index };
+				e.dataTransfer.effectAllowed = "move";
+				e.dataTransfer.setData("application/x-vetd-paint", String(index));
+			}} onDragEnd={end} onKeyDown={(e) => {
+				if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+				e.preventDefault();
+				move(index, index + (e.key === "ArrowUp" ? -1 : 1));
+			}}><GripVertical size={14} /></button>,
+	});
 }
 
 function switchFill(fill: Fill, kind: string): Fill {
@@ -63,6 +115,7 @@ export function FillFields({ css, actions }: PaintProps) {
 	const { t } = useTranslation();
 	const fills = useMemo(() => parseFills(css), [css]);
 	const update = (next: Fill[]) => ({ style: { background: formatFills(next) } });
+	const order = usePaintOrder(fills, "Fill", update, actions);
 	return (
 		<section className="flex flex-col gap-2">
 			<h4 className="flex items-center justify-between font-medium">
@@ -75,9 +128,12 @@ export function FillFields({ css, actions }: PaintProps) {
 			{!fills && <Field name="background" value={css} actions={actions} patch={(background) => ({ style: { background } })} />}
 			{fills?.map((fill, index) => {
 				const patch = (next: Fill) => update(replace(fills, index, next));
+				const { row, mark, grip } = order(index);
 				return (
-					<div key={index} className="flex flex-col gap-1.5">
+					<div key={index} {...row} className="relative flex flex-col gap-1.5">
+						{mark}
 						<div className="flex items-center gap-1">
+							{grip}
 							<select className={`${control} flex-1 text-xs`} aria-label={t("layer.fillType")} value={fill.kind}
 								onChange={(e) => actions.commit(patch(switchFill(fill, e.currentTarget.value)))}>
 								{["solid", "linear", "radial"].map((mode) => <option key={mode} value={mode}>{t(`layer.fill.${mode}`)}</option>)}
@@ -99,6 +155,7 @@ export function ShadowFields({ css, actions }: PaintProps) {
 	const { t } = useTranslation();
 	const shadows = useMemo(() => parseShadows(css), [css]);
 	const update = (next: LayerShadow[]) => ({ style: { boxShadow: formatShadows(next) } });
+	const order = usePaintOrder(shadows, "Shadow", update, actions);
 	return (
 		<section className="flex flex-col gap-2">
 			<h4 className="flex items-center justify-between font-medium">
@@ -111,9 +168,12 @@ export function ShadowFields({ css, actions }: PaintProps) {
 			{!shadows && <Field name="shadow" value={css} actions={actions} patch={(boxShadow) => ({ style: { boxShadow } })} />}
 			{shadows?.map((shadow, index) => {
 				const patch = (next: Partial<LayerShadow>) => update(replace(shadows, index, { ...shadow, ...next }));
+				const { row, mark, grip } = order(index);
 				return (
-					<div key={index} className="flex flex-col gap-1.5">
+					<div key={index} {...row} className="relative flex flex-col gap-1.5">
+						{mark}
 						<div className="flex items-center gap-1">
+							{grip}
 							<select aria-label={t("layer.shadowType")} className={`${control} flex-1 text-xs`} value={shadow.inset ? "inset" : "outset"}
 								onChange={(event) => actions.commit(patch({ inset: event.currentTarget.value === "inset" }))}>
 								<option value="outset">{t("layer.outerShadow")}</option>

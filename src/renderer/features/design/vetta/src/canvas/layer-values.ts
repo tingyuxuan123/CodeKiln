@@ -1,3 +1,5 @@
+import { validStyle } from "../vetd/layer-style";
+
 /** Four arithmetic operators only. A leading '-' remains an absolute negative coordinate. */
 export function fieldNumber(raw: string, base = 0): number {
 	if (raw.length > 96) return NaN;
@@ -33,8 +35,9 @@ function hexAlpha(css: string): string | null {
 export function colorAlpha(css: string): number {
 	const hex = hexAlpha(css);
 	if (hex !== null) return parseInt(hex, 16) / 255;
-	const rgba = /^rgba\([^()]+,\s*([\d.]+)\s*\)$/i.exec(css);
-	return rgba ? Number(rgba[1]) : 1;
+	// The shared parser also accepts alpha in exponential notation (e.g. 1e-7).
+	if (!/^rgba\(/i.test(css) || !validStyle("color", css)) return 1;
+	return Number(css.slice(css.lastIndexOf(",") + 1, -1));
 }
 
 export function withAlpha(rgb: string, alpha: number): string {

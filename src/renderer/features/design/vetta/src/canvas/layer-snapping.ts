@@ -1,5 +1,5 @@
 import type { EditableLayer } from "../vetd/layer-source";
-import { anchoredResize, dragLayer, layerAxes, layerBox, layerVisible, type LayerBox, type LayerEdge, type LayerKeys } from "./layer-gestures";
+import { anchoredResize, dragLayer, layerAngle, layerAxes, layerBox, layerVisible, rotatedBounds, rotatedHandle, rotateVector, type LayerBox, type LayerEdge, type LayerKeys } from "./layer-gestures";
 import { describeSnap, solveSnap, type SnapDecoration, type SnapEdge, type SnapRect } from "./snap";
 
 const SNAP_PX = 4;
@@ -12,14 +12,29 @@ function rect({ left, top, width, height }: LayerBox): SnapRect {
 export function layerTargets(layers: readonly EditableLayer[], excluded: ReadonlySet<number>, frame: { width: number; height: number }): SnapRect[] {
 	return [
 		{ x: 0, y: 0, width: frame.width, height: frame.height },
-		...layers.filter((layer) => !excluded.has(layer.index) && layerVisible(layer.style)).map((layer) => rect(layerBox(layer.style))),
+		...layers.filter((layer) => !excluded.has(layer.index) && layerVisible(layer.style))
+			.map(({ style }) => rect(rotatedBounds(layerBox(style), layerAngle(style)))),
 	];
 }
 
 /** Always solve from the pointer-down geometry, never from the snapped preview. */
 export function solveLayerDrag(
-	start: LayerBox, edge: LayerEdge, dx: number, dy: number, zoom: number, keys: LayerKeys, targets: readonly SnapRect[],
+	start: LayerBox, edge: LayerEdge, dx: number, dy: number, zoom: number, keys: LayerKeys, targets: readonly SnapRect[], angle = 0,
 ): { box: LayerBox; snap: SnapDecoration | null } {
+	if (angle && edge !== "move") {
+		if (angle % 90 === 0) {
+			// Quarter-turns still have axis-aligned edges. Solve in world coordinates, then swap back.
+			const result = solveLayerDrag(rotatedBounds(start, angle), rotatedHandle(edge, angle), dx, dy, zoom, keys, targets);
+			return { box: rotatedBounds(result.box, -angle), snap: result.snap };
+		}
+		// Oblique edges cannot align to an axis guide. Resize locally and rotate the center's
+		// displacement back to world space, keeping the opposite anchor fixed through the drag.
+		const local = rotateVector(dx, dy, -angle);
+		const next = dragLayer(start, edge, local.x, local.y, zoom, keys);
+		const dw = (next.width - start.width) / 2, dh = (next.height - start.height) / 2;
+		const shift = rotateVector(next.left - start.left + dw, next.top - start.top + dh, angle);
+		return { box: { ...next, left: start.left - dw + shift.x, top: start.top - dh + shift.y }, snap: null };
+	}
 	const free = dragLayer(start, edge, dx, dy, zoom, keys);
 	if (keys.ctrlKey || keys.metaKey) return { box: free, snap: null };
 	// Test the actual pointer location, not its rounded world pixel (especially at high zoom).
@@ -27,7 +42,7 @@ export function solveLayerDrag(
 	const axes = layerAxes(edge, dx, dy, keys);
 	const edges = (sign: number): SnapEdge[] | undefined => !sign ? [] : edge === "move" ? undefined : [sign < 0 ? "start" : "end"];
 	const threshold = SNAP_PX / zoom;
-	let { x, y } = solveSnap({ moving: rect(raw), targets, threshold, edges: { x: edges(axes.x), y: edges(axes.y) } });
+	let { x, y } = solveSnap({ moving: rect(rotatedBounds(raw, angle)), targets, threshold, edges: { x: edges(axes.x), y: edges(axes.y) } });
 	if (!x && !y) return { box: free, snap: null };
 	let box: LayerBox;
 	if (edge === "move") {
@@ -55,5 +70,5 @@ export function solveLayerDrag(
 			box = anchoredResize(start, axes, x ? width : free.width, y ? height : free.height, keys.altKey);
 		}
 	}
-	return { box, snap: x || y ? describeSnap(rect(box), targets, { x, y }) : null };
+	return { box, snap: x || y ? describeSnap(rect(rotatedBounds(box, angle)), targets, { x, y }) : null };
 }

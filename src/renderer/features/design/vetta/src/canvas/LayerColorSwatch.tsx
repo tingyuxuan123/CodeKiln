@@ -1,0 +1,204 @@
+import { useTranslation } from "@vetta-org/plugin-sdk";
+import { Pipette } from "lucide-react";
+import { createContext, useContext, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { hexToHsv, hsvToHex, type Hsv } from "../mockup/color";
+import { PluginPortal } from "../plugin-portal";
+import { type EditableLayer, isValidLayerPatch, type LayerPatch } from "../vetd/layer-source";
+import { framePalette, layerColor } from "./layer-colors";
+import { withAlpha } from "./layer-values";
+import type { LayerActions } from "./LayerFields";
+
+const FrameLayers = createContext<readonly EditableLayer[]>([]);
+
+export function LayerPaletteProvider({ layers, children }: { layers: readonly EditableLayer[]; children: ReactNode }) {
+	return <FrameLayers.Provider value={layers}>{children}</FrameLayers.Provider>;
+}
+
+type Props = { value: string | null; label: string; actions: LayerActions; patch(css: string): LayerPatch };
+type Dropper = new () => { open(options: { signal: AbortSignal }): Promise<{ sRGBHex: string }> };
+
+const clamp = (n: number) => Math.max(0, Math.min(1, n));
+const checker = { backgroundImage: "conic-gradient(var(--border) 25%, transparent 0 50%, var(--border) 0 75%, transparent 0)", backgroundSize: "8px 8px" };
+const rail = "h-3 w-full cursor-pointer appearance-none rounded-full outline-offset-4 focus-visible:outline-[var(--vetd-selected)] [&::-webkit-slider-thumb]:size-4 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:border-2 [&::-webkit-slider-thumb]:border-white [&::-webkit-slider-thumb]:shadow-md";
+
+function Shade({ hsv, set }: { hsv: Hsv; set(next: Hsv): void }) {
+	const { t } = useTranslation();
+	const pointer = useRef<number | null>(null);
+	const update = (e: React.PointerEvent<HTMLDivElement>) => {
+		const { left, top, width, height } = e.currentTarget.getBoundingClientRect();
+		if (width && height) set({ ...hsv, s: clamp((e.clientX - left) / width), v: 1 - clamp((e.clientY - top) / height) });
+	};
+	return <div role="slider" tabIndex={0} aria-label={t("layer.picker.shade")} aria-valuenow={Math.round(hsv.s * 100)}
+		aria-valuetext={`S ${Math.round(hsv.s * 100)}%, B ${Math.round(hsv.v * 100)}%`}
+		className="relative h-32 shrink-0 cursor-crosshair touch-none overflow-hidden rounded-md border border-border focus-visible:outline-[var(--vetd-selected)]"
+		style={{ backgroundColor: hsvToHex({ h: hsv.h, s: 1, v: 1 }), backgroundImage: "linear-gradient(to top, #000, transparent),linear-gradient(to right, #fff, transparent)" }}
+		onPointerDown={(e) => {
+			if (e.button !== 0 || pointer.current !== null) return;
+			pointer.current = e.pointerId;
+			e.currentTarget.setPointerCapture?.(e.pointerId);
+			update(e);
+		}}
+		onPointerMove={(e) => { if (pointer.current === e.pointerId) update(e); }}
+		onPointerUp={() => { pointer.current = null; }} onPointerCancel={() => { pointer.current = null; }} onLostPointerCapture={() => { pointer.current = null; }}
+		onKeyDown={(e) => {
+			const x = Number(e.key === "ArrowRight") - Number(e.key === "ArrowLeft");
+			const y = Number(e.key === "ArrowUp") - Number(e.key === "ArrowDown");
+			if (!x && !y) return;
+			e.preventDefault();
+			const step = e.shiftKey ? 0.1 : 0.01;
+			set({ ...hsv, s: clamp(hsv.s + x * step), v: clamp(hsv.v + y * step) });
+		}}>
+		<span className="pointer-events-none absolute size-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white shadow-md ring-1 ring-black/40"
+			style={{ left: `${hsv.s * 100}%`, top: `${(1 - hsv.v) * 100}%` }} />
+	</div>;
+}
+
+function Picker({ value, label, actions, patch, anchor, close }: Props & { anchor: HTMLButtonElement; close(): void }) {
+	const { t } = useTranslation();
+	const layers = useContext(FrameLayers);
+	const palette = useMemo(() => framePalette(layers), [layers]);
+	const panel = useRef<HTMLDivElement>(null);
+	const settled = useRef(false);
+	const proposed = useRef<LayerPatch | null>(null);
+	const sample = useRef<AbortController | null>(null);
+	const EyeDropper = (window as Window & { EyeDropper?: Dropper }).EyeDropper;
+	const original = layerColor(value);
+	const [{ css, hsv }, setDraft] = useState(() => ({ css: original.rgb ? value : null, hsv: hexToHsv(original.rgb ?? "#000000") }));
+	const rgb = hsvToHex(hsv);
+	const { alpha, replace } = layerColor(css);
+	const update = (next: string, coordinates?: Hsv) => {
+		const color = layerColor(next);
+		if (!color.rgb || settled.current) return;
+		const changed = original.rgb !== color.rgb || original.alpha !== color.alpha;
+		const draft = changed ? patch(next) : null;
+		if (draft && !isValidLayerPatch(draft)) return;
+		proposed.current = draft;
+		setDraft({ css: next, hsv: coordinates ?? hexToHsv(color.rgb) });
+		actions.preview(draft);
+	};
+	const shade = (next: Hsv) => update(replace(hsvToHex(next)), next);
+	const finish = (apply: boolean, focus = true) => {
+		if (settled.current) return;
+		settled.current = true;
+		if (apply && proposed.current) actions.commit(proposed.current);
+		else actions.preview(null);
+		close();
+		if (focus) anchor.focus({ preventScroll: true });
+	};
+	const dismiss = useEffectEvent((focus: boolean) => finish(false, focus));
+	const cleanup = useEffectEvent(() => {
+		sample.current?.abort();
+		if (!settled.current && proposed.current) actions.preview(null);
+	});
+	useLayoutEffect(() => {
+		const el = panel.current!;
+		const position = () => {
+			const bounds = anchor.getBoundingClientRect();
+			const side = anchor.closest("[data-layer-panel]")?.getBoundingClientRect() ?? bounds;
+			const left = side.left >= el.offsetWidth + 16 ? side.left - el.offsetWidth - 8 : side.right + 8;
+			el.style.left = `${Math.max(8, Math.min(left, innerWidth - el.offsetWidth - 8))}px`;
+			el.style.top = `${Math.max(8, Math.min(bounds.top - 12, innerHeight - el.offsetHeight - 8))}px`;
+		};
+		position();
+		el.focus({ preventScroll: true });
+		const outside = (e: PointerEvent) => {
+			if (e.target instanceof Node && !el.contains(e.target) && !anchor.contains(e.target)) dismiss(false);
+		};
+		const escape = (e: KeyboardEvent) => {
+			if (e.key !== "Escape") return;
+			e.preventDefault();
+			e.stopPropagation();
+			dismiss(true);
+		};
+		window.addEventListener("keydown", escape, true);
+		window.addEventListener("pointerdown", outside, true);
+		window.addEventListener("resize", position);
+		window.addEventListener("scroll", position, true);
+		return () => {
+			window.removeEventListener("keydown", escape, true);
+			window.removeEventListener("pointerdown", outside, true);
+			window.removeEventListener("resize", position);
+			window.removeEventListener("scroll", position, true);
+			cleanup();
+		};
+	}, [anchor]);
+	const eyedrop = async () => {
+		if (!EyeDropper || sample.current) return;
+		const controller = new AbortController();
+		sample.current = controller;
+		try {
+			const { sRGBHex } = await new EyeDropper().open({ signal: controller.signal });
+			if (!controller.signal.aborted && /^#[\da-f]{6}$/i.test(sRGBHex)) update(replace(sRGBHex));
+		} catch { /* Canceled or unavailable: keep the manual picker and its current draft. */ }
+		finally { sample.current = null; }
+	};
+	return <PluginPortal>
+		<div ref={panel} data-layer-menu="" role="dialog" tabIndex={-1} aria-label={label}
+			className="fixed z-[1010] flex max-h-[calc(100vh-16px)] w-[248px] max-w-[calc(100vw-16px)] flex-col gap-3 overflow-y-auto overscroll-contain rounded-xl border border-border bg-popover p-3 text-xs text-popover-foreground shadow-xl outline-none"
+			onPointerDown={(e) => e.stopPropagation()} onPointerMove={(e) => e.stopPropagation()} onPointerUp={(e) => e.stopPropagation()}
+			onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()} onWheel={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+			<Shade hsv={hsv} set={shade} />
+			<input type="range" className={`${rail} shrink-0`} min={0} max={360} step={1} value={hsv.h} aria-label={t("layer.picker.hue")}
+				style={{ backgroundImage: "linear-gradient(to right,#f00,#ff0,#0f0,#0ff,#00f,#f0f,#f00)" }} onChange={(e) => {
+					const next = { ...hsv, h: Number(e.currentTarget.value) };
+					if (css === null) setDraft({ css, hsv: next });
+					else shade(next);
+				}} />
+			<div className="flex shrink-0 rounded-full" style={checker}>
+				<input type="range" className={`${rail} bg-transparent disabled:opacity-40`} disabled={css === null} min={0} max={100} step={0.01} value={alpha * 100} aria-label={t("layer.picker.alpha")}
+					style={{ backgroundImage: `linear-gradient(to right,transparent,${rgb})` }} onChange={(e) => update(withAlpha(rgb, Number(e.currentTarget.value) / 100), hsv)} />
+			</div>
+			<div className="flex items-center gap-2 tabular-nums">
+				<span className="size-6 overflow-hidden rounded-md border border-border" style={checker}><span className="block size-full" style={{ backgroundColor: css ?? "transparent" }} /></span>
+				<span className="font-medium">{css ? rgb.toUpperCase() : t("layer.mixed")}</span><span className="mr-auto text-muted-foreground">{css && `${Number((alpha * 100).toFixed(2))}%`}</span>
+				{typeof EyeDropper === "function" && <button type="button" className="inline-flex size-6 items-center justify-center rounded-md hover:bg-accent" aria-label={t("layer.picker.eyedropper")} title={t("layer.picker.eyedropper")} onClick={eyedrop}><Pipette size={15} /></button>}
+			</div>
+			{palette.length > 0 && <div role="group" aria-label={t("layer.picker.palette")}>
+				<p className="mb-1.5 text-[11px] text-muted-foreground">{t("layer.picker.palette")}</p>
+				<div className="grid grid-cols-8 gap-1.5">
+					{palette.map((swatch) => <button type="button" key={swatch} title={swatch} aria-label={swatch} style={checker} onClick={() => update(swatch)}
+						className="aspect-square overflow-hidden rounded-md border border-border hover:ring-1 hover:ring-[var(--vetd-selected)]">
+						<span className="block size-full" style={{ backgroundColor: swatch }} />
+					</button>)}
+				</div>
+			</div>}
+			<div className="flex justify-end gap-2">
+				<button type="button" className="h-7 rounded-md px-3 hover:bg-accent" aria-label={t("layer.picker.cancel")} onClick={() => finish(false)}>{t("layer.picker.cancel")}</button>
+				<button type="button" className="h-7 rounded-md bg-primary px-3 font-medium text-primary-foreground" aria-label={t("layer.picker.apply")} onClick={() => finish(true)}>{t("layer.picker.apply")}</button>
+			</div>
+		</div>
+	</PluginPortal>;
+}
+
+export function LayerColorSwatch({ displayed, ...props }: Props & { displayed: string }) {
+	const { t } = useTranslation();
+	const { label, value, patch, actions } = props;
+	const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null);
+	const native = useRef<HTMLInputElement>(null);
+	const [picked, setPicked] = useState<string | null>(null);
+	const { rgb } = layerColor(displayed);
+	// The optional system picker emits many inputs, followed by one native change.
+	useEffect(() => {
+		const el = native.current!;
+		const change = () => {
+			setPicked(null);
+			if (el.value === rgb) actions.preview(null);
+			else actions.commit(patch(layerColor(value).replace(el.value)));
+		};
+		el.addEventListener("change", change);
+		return () => el.removeEventListener("change", change);
+	}, [actions, patch, rgb, value]);
+	const title = t("layer.pickColor", { name: label });
+	return <>
+		<button type="button" aria-label={title} title={`${title} · ${t("layer.picker.system")}`} aria-haspopup="dialog" aria-expanded={!!anchor}
+			className="size-4 shrink-0 cursor-pointer rounded-full border border-border hover:ring-1 hover:ring-[var(--vetd-selected)]" style={{ backgroundColor: picked ?? rgb ?? "transparent" }}
+			onClick={(e) => setAnchor(anchor ? null : e.currentTarget)} onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); setAnchor(null); native.current?.click(); }} />
+		<input ref={native} type="color" hidden aria-label={t("layer.picker.system")} value={picked ?? rgb ?? "#000000"}
+			onInput={(e) => {
+				const next = e.currentTarget.value;
+				setPicked(next === rgb ? null : next);
+				actions.preview(next === rgb ? null : patch(layerColor(value).replace(next)));
+			}} />
+		{anchor && <Picker {...props} anchor={anchor} close={() => setAnchor(null)} />}
+	</>;
+}

@@ -15,12 +15,16 @@ type Node = LayerFrame["layers"][number];
 type Element = Node["element"];
 type Edit = { start: number; end: number; value: string };
 type ImageRef = { start: number; end: number; asset: string };
-type Structure = LayerFrame & { assets: Map<string, string>; refs: ImageRef[][]; eol: string };
+type Structure = LayerFrame & { refs: ImageRef[][]; eol: string };
 
 // 已导入位图的包内标识，不接受 src、URL、子目录、查询参数或可执行资源。
 const ASSET =
 	/^assets\/(?:image-[a-f0-9]{64}(?:-[2-8])?\.(?:png|jpg|webp|gif)|(?:moonvy|original|slice)-[a-zA-Z0-9_-]{1,150}\.(?:png|jpe?g|webp|gif|avif))$/;
 const MAX_Z = 2147483647;
+
+export function centeredOrigin(value: string | number): boolean {
+	return typeof value === "string" && /^(?:center|50%)(?:\s+(?:center|50%))?$/.test(value.trim());
+}
 
 // 保持单行字面量，不能让文本拼成 JSX 或改变后续月维图层行号。
 export function literal(value: string | number): string {
@@ -42,14 +46,23 @@ export function layerOrder(layers: readonly EditableLayer[]): EditableLayer[] {
 	return [...layers].sort((a, b) => z(a) - z(b) || a.index - b.index);
 }
 
+/** srcSet 可能覆盖 src，不能确定当前显示的图。结构操作还要核对标识符的本地 import。 */
+export function imageSource(element: Element) {
+	const { attributes } = element.openingElement;
+	if (attributes.some((a) => a.type === "JSXAttribute" && String(a.name.name).toLowerCase() === "srcset"))
+		return null;
+	const src = attributes.find((a) => a.type === "JSXAttribute" && a.name.name === "src");
+	if (src?.type !== "JSXAttribute") return null;
+	const expr = src.value?.type === "JSXExpressionContainer" ? src.value.expression : src.value;
+	return expr?.type === "Identifier" || (expr?.type === "StringLiteral" && expr.value) ? expr : null;
+}
+
 function images(element: Element, assets: Map<string, string>, refs: ImageRef[]): boolean {
-	const { name, attributes } = element.openingElement;
+	const { name } = element.openingElement;
 	if (name.type !== "JSXIdentifier" || !["div", "img", "span"].includes(name.name)) return false;
 	if (name.name === "img") {
-		const src = attributes.find((a) => a.type === "JSXAttribute" && a.name.name === "src");
-		if (src?.type !== "JSXAttribute" || src.value?.type !== "JSXExpressionContainer") return false;
-		const id = src.value.expression;
-		if (id.type !== "Identifier") return false;
+		const id = imageSource(element);
+		if (id?.type !== "Identifier") return false;
 		const asset = assets.get(id.name);
 		if (!asset) return false;
 		refs.push({ start: id.start!, end: id.end!, asset });
@@ -57,11 +70,10 @@ function images(element: Element, assets: Map<string, string>, refs: ImageRef[])
 	return element.children.every((child) => child.type !== "JSXElement" || images(child, assets, refs));
 }
 
-/** 普通补丁可以跳过静态占位节点；结构操作必须对每个 DOM 槽位都有唯一的 AST 对应。 */
-export function asStructure(frame: LayerFrame | null): Structure | null {
-	if (!frame || frame.layers.length !== frame.count) return null;
+/** A JSX identifier alone is not proof of an imported bitmap. Resolve once for both edit paths. */
+export function imageBindings(file: ReturnType<typeof import("@babel/parser").parse>): Map<string, string> {
 	const assets = new Map<string, string>();
-	for (const statement of frame.file.program.body) {
+	for (const statement of file.program.body) {
 		if (statement.type !== "ImportDeclaration" || statement.importKind === "type" || statement.attributes?.length)
 			continue;
 		const path = statement.source.value;
@@ -71,16 +83,22 @@ export function asStructure(frame: LayerFrame | null): Structure | null {
 		}
 	}
 	// 无参、仅 return 的函数体仍可能有一个局部绑定：具名函数表达式自身。
-	const fn = frame.file.program.body.find((stmt) => stmt.type === "ExportDefaultDeclaration")?.declaration;
+	const fn = file.program.body.find((stmt) => stmt.type === "ExportDefaultDeclaration")?.declaration;
 	if (fn?.type === "FunctionExpression" && fn.id) assets.delete(fn.id.name);
+	return assets;
+}
+
+/** 普通补丁可以跳过静态占位节点；结构操作必须对每个 DOM 槽位都有唯一的 AST 对应。 */
+export function asStructure(frame: LayerFrame | null): Structure | null {
+	if (!frame || frame.layers.length !== frame.count) return null;
 	const refs: ImageRef[][] = [];
 	for (const { element, layer } of frame.layers) {
 		const order = z(layer);
 		const found: ImageRef[] = [];
-		if (!Number.isInteger(order) || Math.abs(order) > MAX_Z || !images(element, assets, found)) return null;
+		if (!Number.isInteger(order) || Math.abs(order) > MAX_Z || !images(element, frame.assets, found)) return null;
 		refs.push(found);
 	}
-	return { ...frame, assets, refs, eol: frame.source.includes("\r\n") ? "\r\n" : "\n" };
+	return { ...frame, refs, eol: frame.source.includes("\r\n") ? "\r\n" : "\n" };
 }
 
 // 全部区间均基于同一次解析。一次拼接保留帧元数据、注释和未改动的 JSX。
@@ -199,13 +217,26 @@ function imports(frame: Structure) {
 	return { resolve, additions };
 }
 
+function importEdits(frame: Structure, additions: string[]): Edit[] {
+	if (!additions.length) return [];
+	const at = frame.file.program.body[0].start!;
+	return [{ start: at, end: at, value: additions.join("") }];
+}
+
+export function replaceImage(frame: Structure, index: number, asset: string, edits: Edit[]): string | null {
+	if (typeof asset !== "string" || !ASSET.test(asset) || frame.refs[index]?.length !== 1) return null;
+	const ref = frame.refs[index][0];
+	if (asset !== ref.asset) {
+		const paths = imports(frame);
+		edits.push({ ...ref, value: paths.resolve(asset) });
+		edits.push(...importEdits(frame, paths.additions));
+	}
+	return rewrite(frame.source, edits);
+}
+
 function addNodes(frame: Structure, index: number, nodes: string[], additions: string[]): string | null {
 	const { source, root, layers, eol } = frame;
-	const edits: Edit[] = [];
-	if (additions.length) {
-		const at = frame.file.program.body[0].start!;
-		edits.push({ start: at, end: at, value: additions.join("") });
-	}
+	const edits = importEdits(frame, additions);
 	if (root.openingElement.selfClosing) {
 		// Babel 允许 / 与 > 之间有空白或注释，只移除真正的 JSX 闭合斜杠。
 		const afterAttrs = root.openingElement.attributes.at(-1)!.end!;
@@ -270,29 +301,27 @@ const layout = new Map<string, string[]>([
 	["alignItems", ["center"]],
 	["whiteSpace", ["pre", "pre-wrap"]],
 	["maxWidth", ["none"]],
-	["overflow", ["hidden"]],
 ]);
 type ReadStyle = (element: Element) => Node["css"] | null;
 
-function portable(element: Element, css: Node["css"] | null, readStyle: ReadStyle, outer = true): boolean {
+function portable(node: Node, readStyle: ReadStyle, element = node.element): boolean {
+	const outer = element === node.element;
+	const css = outer ? node.css : (node.crop ?? readStyle(element));
 	if (!css) return false;
+	const isImage = element.openingElement.name.type === "JSXIdentifier" && element.openingElement.name.name === "img";
 	for (const attr of element.openingElement.attributes) {
 		if (attr.type !== "JSXAttribute" || attr.name.type !== "JSXIdentifier") return false;
-		if (
-			attr.name.name === "src" &&
-			element.openingElement.name.type === "JSXIdentifier" &&
-			element.openingElement.name.name === "img"
-		)
-			continue;
+		if (attr.name.name === "src" && isImage) continue;
 		if (!["style", "alt", "data-layer-name"].includes(attr.name.name)) return false;
 	}
 	for (const [key, value] of Object.entries(css.style)) {
 		if (outer && key === "zIndex") continue;
+		if (key === "objectFit" && !isImage) return false;
+		if (key === "transformOrigin" && centeredOrigin(value)) continue;
+		if (css === node.crop && (key === "width" || key === "height") && value === "100%") continue;
 		if (!validStyle(key, value) && !layout.get(key)?.includes(String(value))) return false;
 	}
-	return element.children.every(
-		(child) => child.type !== "JSXElement" || portable(child, readStyle(child), readStyle, false),
-	);
+	return element.children.every((child) => child.type !== "JSXElement" || portable(node, readStyle, child));
 }
 
 export function cloneSelection(
@@ -310,7 +339,7 @@ export function cloneSelection(
 	const nodes: string[] = [];
 	for (const layer of layerOrder(copies.map((node) => node.layer))) {
 		const node = from.layers[layer.index];
-		if (!portable(node.element, node.css, readStyle)) return null;
+		if (!portable(node, readStyle)) return null;
 		const edits: Edit[] = [];
 		for (const [key, delta] of [
 			["left", offset.x],

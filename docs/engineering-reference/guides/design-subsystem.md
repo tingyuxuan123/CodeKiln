@@ -100,7 +100,7 @@ Open Vetta 的业务代码保留在 `src/renderer/features/design/vetta/`，宿�
   可更新画板（绝不默认覆盖本地已改画框或自动删除远端已移除画框），更新素材按内容哈希 `moonvy-<sha256-16>`
   去重落盘，避免覆盖旧画板引用的 `moonvy-N.png`。回归：`moonvy.test.ts`、`moonvyReader.test.ts`、
   `moonvyLayers.test.ts`、`moonvySync.test.ts`、`moonvy-import.test.ts`、`MoonvyImportDialog.test.tsx`。
-- 桌面画布「编辑图层」只改本地 `.vetd/frames/*.tsx`，不改 `.moonvy.json` 的同步基线，也不回传月维。
+- 桌面画布「编辑图层」的源码编辑只改本地 `.vetd/frames/*.tsx`，不改 `.moonvy.json` 的同步基线，也不回传月维。
   `layer-source.ts` 静态解析相对定位根下可确定坐标的绝对定位子层，按原始 DOM 序号定位、按 AST 区间改写；
   行号只辅助核对预览，同一行可有多层。只替换字面量文案，不摊平富文本、动态组件或回退整图。
   拖动与输入预览由画布单向发给 iframe，iframe 消息无写入权。松手、回车或失焦后，`DesignSession` 将保存和
@@ -109,10 +109,25 @@ Open Vetta 的业务代码保留在 `src/renderer/features/design/vetta/`，宿�
   `layer-preview.test.ts`、`undo-redo.test.ts`、`src/main/services/design/fs.test.ts`。
 - 图层吸附在画框局部坐标按 `4 / zoom` 求解，移动与缩放的预览、提交共用 `layer-snapping.ts`；
   Shift 锁轴或保比例，Alt 悬停测距或从中心缩放，Ctrl / Cmd 临时关闭吸附。红线复用 PS 原稿的 `measureGuides`，
-  传入的是设计像素，不再乘画布缩放比例。只有本地属性撤销/重做写回成功且操作前源码完全匹配时，才保留选区和临时锁；
+  传入的是设计像素，不再乘画布缩放比例。只有本地撤销/重做写回成功且操作前源码完全匹配时，才保留或重映射选区和临时锁；
   外部更新不能凭同一子节点下标认定还是同一层。`resources/design/engine/src/layer-style.ts` 是预览与写回共用的
   样式白名单，新增字段也需检查 `normalizeLayerPatch` 的联动和 `layer-preview.ts` 的数字单位。回归：
   `layer-gestures.test.ts`、`layer-surface.test.tsx`、`layer-style.test.ts`、`layer-values.test.ts`。
+- 专注图层时，视口快照归画布而不是按 frame 重建的编辑器所有。进入和切画框按实际展开的面板适配，退出仅恢复同一文档的视口。
+  后台 Electron 窗口可能已有布局但首次 ResizeObserver 尚未通知，应优先读取容器实测尺寸。参照画框保留原位图调度和 bridge 生命周期，
+  仅调整透明度、`inert` 和指针响应，不从挂载集合硬删。回归：`layer-focus.test.tsx`、`layer-editor.test.tsx`。
+- `layer-mutations.ts` 结构编辑要求所有根子节点都能可靠对应静态 DOM。列表按绘制顺序逆序显示，显式 zIndex 的层重排后同步规范化；
+  新增槽位不继承锁。`layer-remap.ts` 用双向下标映射处理结构回放，不能靠层数是否变化判断同一性。多选 `patchLayers` 只解析一次，
+  校验整批后逆向拼接，一次保存、一条历史。仅同画框、同选区且源码连续的方向键微调在 400ms 内合并。Ctrl/Cmd+D 原位复制，
+  剪贴板限同一设计会话。回归：`layer-mutations.test.ts`、`layer-remap.test.ts`、`layer-marquee.test.tsx`、`layer-align.test.ts`。
+- 图片导入沿用会话归属和位图校验，向 `assets/` 写入内容寻址素材；真正的放置或替换仍通过图层源码比对，不覆盖素材。
+  月维裁剪层默认只改外框，显式适配/换图才将内图偏移归零、尺寸改为随框。变换只允许中心旋转和固定顺序翻转；所有效果、色板和样式粘贴
+  均走共享白名单，批量预览先核对所有目标的下标和行号，撤回不覆盖 HMR 新内容。回归：`layer-images.test.ts`、
+  `layer-rotation.test.tsx`、`layer-inspector-controls.test.tsx`、`layer-preview.test.ts`。
+- 连续改图层、马上撤销时若宿主选框和磁盘已恢复但画面还是上一版，检查 Vite 的 `vite:invalidate` 和 iframe 导航。
+  `export const frame` 是宿主从源码读取的画板元数据，原地改 JSX 也会重建这个对象。开发引擎只对 `.vetd/frames/*.tsx`
+  忽略该元数据的 Fast Refresh 身份变化，避免整页重载期间丢掉后一次更新；布局与其它组件仍按原规则处理。验证需对比
+  `layer-refresh.test.ts`、热更新前后实际 iframe 的 `performance.timeOrigin`、图层 DOM 和文件内容，不能只看选框。
 - 画廊「从 PS 导入」支持 Photoshop 2022+ UXP 插件（`packages/ps-uxp-plugin/`）推送或本地拖入 `.psvet`
   移交包。`src/shared/design/psHandoff.ts` 复用 `decodeDesignArchive` 与魔数校验，仅放行 `manifest.json`、
   `boards/*/spec.json` 与 PNG/JPEG/WebP 位图，拒绝可执行源码与 SVG（渐变允许 `linear-gradient` 与 `radial-gradient`）。

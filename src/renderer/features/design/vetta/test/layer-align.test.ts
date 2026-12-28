@@ -18,6 +18,18 @@ it("scales each child around a moving origin using independent x and y factors",
 	]);
 });
 
+it("uses the visual edges of rotated layers while keeping a single layer's local box", () => {
+	const rotated = { ...layers[0], style: { ...layers[0].style, transform: "rotate(90deg) scaleX(-1)" } };
+	expect(selectionBounds([rotated])).toEqual({ left: 20, top: 10, width: 40, height: 10 });
+	expect(selectionBounds([rotated, layers[1]])).toEqual({ left: 35, top: -5, width: 145, height: 125 });
+	expect(alignLayers([rotated], frame, "left")[0].patch.style).toEqual({ left: -15 });
+	expect(alignLayers([rotated, layers[1]], frame, "top").map(({ patch }) => patch.style?.top)).toEqual([10, -5]);
+	expect(transformSelection([rotated, layers[1]], { left: 40, top: 15, width: 145, height: 125 })[0].patch.style)
+		.toEqual({ left: 25, top: 30, width: 40, height: 10 });
+	expect(transformSelection([rotated, layers[1]], { left: 35, top: -5, width: 290, height: 125 })[0].patch.style)
+		.toEqual({ left: 25, top: 5, width: 40, height: 20 });
+});
+
 it("aligns one layer within its frame or several within the selection, preserving size", () => {
 	expect(alignLayers([layers[0]], frame, "centerX")[0].patch.style).toEqual({ left: 230 });
 	expect(alignLayers([layers[0]], frame, "bottom")[0].patch.style).toEqual({ top: 290 });

@@ -1,0 +1,103 @@
+import { useTranslation } from "@vetta-org/plugin-sdk";
+import { FlipHorizontal2, FlipVertical2, ImagePlus } from "lucide-react";
+import { useRef } from "react";
+import { FRAME_ASSET_ACCEPT } from "../assets/frame-assets";
+import type { EditableLayer, IndexedPatch } from "../vetd/layer-source";
+import { blendModes, blurRadius, formatTransform, parseTransform, type LayerTransform } from "../vetd/layer-style";
+import { control, type LayerActions, NumberField, ToolButton } from "./LayerFields";
+
+interface Props {
+	layers: readonly EditableLayer[];
+	actions: LayerActions;
+}
+
+export interface LayerBatchActions {
+	preview(patches: IndexedPatch[] | null): void;
+	commit(patches: IndexedPatch[]): void;
+}
+
+function same<T>(values: readonly T[]) {
+	return values.every((value) => value === values[0]) ? values[0] : null;
+}
+
+export function LayerOrientation({ layers, actions, batch }: Props & { batch?: LayerBatchActions }) {
+	const current = layers.map(({ style }) => parseTransform(String(style.transform ?? "none"))!);
+	if (current.some((item) => !item)) return null;
+	const angle = same(current.map((value) => value.angle));
+	const apply = (update: Partial<LayerTransform>, commit: boolean) => {
+		const patches = layers.map(({ index }, i) => ({ index, patch: { style: { transform: formatTransform({ ...current[i], ...update }) } } }));
+		if (batch) {
+			if (commit) batch.commit(patches); else batch.preview(patches);
+		} else if (commit) actions.commit(patches[0].patch);
+		else actions.preview(patches[0].patch);
+	};
+	// Update only the changed component. A mixed rotation must not copy the primary's flips.
+	const rotation: LayerActions = {
+		preview(patch) {
+			const next = parseTransform(String(patch?.style?.transform));
+			if (next) apply({ angle: next.angle }, false);
+			else actions.preview(null);
+		},
+		commit(patch) {
+			const next = parseTransform(String(patch.style?.transform));
+			if (next) apply({ angle: next.angle }, true);
+		},
+	};
+	return <>
+		<NumberField name="rotation" value={angle} unit="°" actions={rotation}
+			patch={(value) => ({ style: { transform: formatTransform({ angle: value, flipX: false, flipY: false }) } })} />
+		<div className="flex items-center justify-evenly rounded-md bg-muted/65">
+			{([["flipX", FlipHorizontal2], ["flipY", FlipVertical2]] as const).map(([key, Icon]) => {
+				const state = same(current.map((value) => value[key]));
+				return <ToolButton name={key} key={key} active={state ?? "mixed"} onClick={() => apply({ [key]: state !== true }, true)}><Icon size={15} /></ToolButton>;
+			})}
+		</div>
+	</>;
+}
+
+function Choice({ name, options, value, actions }: {
+	name: "mixBlendMode" | "overflow" | "objectFit"; options: readonly string[]; value: string | null; actions: LayerActions;
+}) {
+	const { t } = useTranslation();
+	return <select className={`${control} min-w-0 w-full text-xs`} aria-label={t(`layer.${name}`)} title={t(`layer.${name}`)} value={value ?? ""}
+		onChange={(e) => actions.commit({ style: { [name]: e.currentTarget.value } })}>
+		{value === null && <option value="" disabled>{t("layer.mixed")}</option>}
+		{value === "crop" && <option value="crop" disabled>{t("layer.originalCrop")}</option>}
+		{options.map((item) => <option key={item} value={item}>{t(`layer.${name}.${item}`)}</option>)}
+	</select>;
+}
+
+export function LayerEffects({ layers, actions }: Props) {
+	const { t } = useTranslation();
+	return <section className="grid grid-cols-2 gap-2">
+		<h4 className="col-span-2 font-medium">{t("layer.effects")}</h4>
+		<Choice name="mixBlendMode" options={blendModes} value={same(layers.map(({ style }) => String(style.mixBlendMode ?? "normal")))} actions={actions} />
+		<Choice name="overflow" options={["visible", "hidden"]} value={same(layers.map(({ style }) => String(style.overflow ?? "visible")))} actions={actions} />
+		{(["filter", "backdropFilter"] as const).map((key) => <NumberField key={key} name={key === "filter" ? "layerBlur" : "backgroundBlur"}
+			value={same(layers.map(({ style }) => blurRadius(String(style[key] ?? "none"))))} unit="px" actions={actions}
+			patch={(radius) => ({ style: { [key]: radius === 0 ? "none" : `blur(${radius}px)` } })} />)}
+	</section>;
+}
+
+export function ImageFields({ layers, actions, onReplace }: Props & { onReplace?(file: File): void }) {
+	const { t } = useTranslation();
+	const input = useRef<HTMLInputElement>(null);
+	const fit = same(layers.map(({ crop, style }) => String(style.objectFit ?? (crop ? "crop" : "fill"))));
+	return <section className="flex flex-col gap-2">
+		<div className="flex items-center justify-between gap-1">
+			<h4 className="font-medium">{t("layer.image")}</h4>
+			{onReplace && <>
+				<input type="file" hidden ref={input} aria-label={t("layer.replaceImage")} accept={FRAME_ASSET_ACCEPT} onChange={(event) => {
+					const file = event.currentTarget.files?.[0];
+					event.currentTarget.value = "";
+					if (file) onReplace(file);
+				}} />
+				<button type="button" className="inline-flex h-7 items-center gap-1.5 rounded-md px-2 hover:bg-accent" onClick={() => input.current?.click()}>
+					<ImagePlus size={14} />{t("layer.replaceImage")}
+				</button>
+			</>}
+		</div>
+		<Choice name="objectFit" options={["cover", "contain", "fill"]} value={fit} actions={actions} />
+		<p className="leading-relaxed text-muted-foreground">{t(layers.some((item) => item.crop && !item.style.objectFit) ? "layer.cropHint" : "layer.fitHint")}</p>
+	</section>;
+}

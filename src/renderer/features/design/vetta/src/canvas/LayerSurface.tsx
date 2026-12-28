@@ -4,11 +4,12 @@ import { measureGuides } from "../../../mounts/ps-inspect";
 import type { EditableLayer, IndexedPatch, LayerPatch } from "../vetd/layer-source";
 import type { VetdFrameEntry } from "../vetd/manifest-types";
 import { selectionBounds, transformSelection } from "./layer-align";
-import { handles, hitLayer, layerAxes, layerBox, layerVisible, marqueeLayers, type LayerBox, type LayerEdge, type LayerKeys } from "./layer-gestures";
+import { handles, hitLayer, layerAngle, layerAxes, layerBox, layerVisible, marqueeLayers, rotatedBounds, rotatedHandle, type LayerBox, type LayerEdge, type LayerKeys } from "./layer-gestures";
 import { layerTargets, solveLayerDrag } from "./layer-snapping";
+import { beginDetail, LayerDetailHandles, type DetailDrag } from "./LayerDetailHandles";
 import { LayerText, type LayerActions } from "./LayerFields";
 import { useFrameInput } from "./frame-input";
-import { drawBox, type DrawTool, type LayerTool } from "./layer-commands";
+import { drawBox, nudgeLayers, type DrawTool, type LayerTool } from "./layer-commands";
 import type { SnapDecoration, SnapRect } from "./snap";
 import { SnapGuides } from "./SnapGuides";
 
@@ -43,6 +44,7 @@ type Drag = Start & {
 	axisLock?: ReturnType<typeof layerAxes>;
 };
 type Area = Start & { kind: "area"; tool: LayerTool; x: number; y: number; keep: readonly number[] };
+type Gesture = Drag | Area | (Start & { kind: "detail"; members: EditableLayer[]; patch: DetailDrag });
 
 function areaBox(start: Area, point: Point): LayerBox | null {
 	const dx = point.clientX - start.clientX;
@@ -57,10 +59,11 @@ function areaBox(start: Area, point: Point): LayerBox | null {
 const scale = "var(--vetd-lscale, 1)";
 const outline = `calc(1.5px * ${scale}) solid var(--vetd-selected)`;
 const unlocked = new Set<number>();
+const rotation = (angle: number) => angle ? `rotate(${angle}deg)` : undefined;
 
 function LayerMeasure({ box, target, frame }: { box: LayerBox; target?: EditableLayer; frame: VetdFrameEntry }) {
 	const rect = ({ left, top, width, height }: LayerBox) => ({ x: left, y: top, w: width, h: height });
-	const other = target ? rect(layerBox(target.style)) : { x: 0, y: 0, w: frame.width, h: frame.height };
+	const other = target ? rect(rotatedBounds(layerBox(target.style), layerAngle(target.style))) : { x: 0, y: 0, w: frame.width, h: frame.height };
 	const guides = measureGuides(rect(box), other, 1);
 	if (!guides.length) return null;
 	return (
@@ -88,7 +91,7 @@ export function LayerSurface({
 	selectedIndices, drafts, containerRef, pickMany, previewMany, commitMany,
 }: LayerSurfaceProps) {
 	const { t } = useTranslation();
-	const gesture = useRef<Drag | Area | null>(null);
+	const gesture = useRef<Gesture | null>(null);
 	const [area, setArea] = useState<LayerBox | null>(null);
 	const pointer = useRef<Point | null>(null);
 	const surface = useRef<HTMLDivElement>(null);
@@ -106,6 +109,7 @@ export function LayerSurface({
 	});
 	const hoverLayer = hover === null || ids.has(hover) ? undefined : layers.find((layer) => layer.index === hover);
 	const box = shown.length ? selectionBounds(shown) : null;
+	const angle = shown.length === 1 ? layerAngle(shown[0].style) : 0;
 	const marquee = tool === "select" ? area : null;
 	const select = (next: readonly number[]) => {
 		// List selections can include hidden or locked layers. Never carry them into a canvas
@@ -119,7 +123,7 @@ export function LayerSurface({
 		const rect = surface.current!.getBoundingClientRect();
 		return hitLayer(layers, (x - rect.left) / getZoom(), (y - rect.top) / getZoom(), includeLocked ? unlocked : locked, after);
 	};
-	const valid = (start: Drag | Area) => start.source === layers && !panActive && (start.kind === "area"
+	const valid = (start: Gesture) => start.source === layers && !panActive && (start.kind === "area"
 		? start.tool === tool
 		: tool === "select" && editable && ids.size === start.members.length && start.members.every((layer) => ids.has(layer.index)));
 	const resolve = (start: Drag, input: Point & LayerKeys) => {
@@ -135,7 +139,8 @@ export function LayerSurface({
 			dy *= start.axisLock.y;
 			if (!dx && !dy) return null;
 		}
-		return solveLayerDrag(start.box, start.edge, dx, dy, start.zoom, input, start.targets);
+		const angle = start.members.length === 1 ? layerAngle(start.members[0].style) : 0;
+		return solveLayerDrag(start.box, start.edge, dx, dy, start.zoom, input, start.targets, angle);
 	};
 	const preview = (start: Drag, box: LayerBox | null) => {
 		if (start.members.length > 1) previewMany?.(box ? transformSelection(start.members, box) : null);
@@ -151,6 +156,7 @@ export function LayerSurface({
 		}
 		if (!valid(start)) return;
 		if (start.kind === "area") { setArea(areaBox(start, input)); return; }
+		if (start.kind === "detail") { actions.preview(start.patch(input)); return; }
 		const result = resolve(start, input);
 		setSnap(result?.snap ?? null);
 		preview(start, result?.box ?? null);
@@ -171,6 +177,7 @@ export function LayerSurface({
 		gesture.current = null;
 		if (start.capture.hasPointerCapture(start.id)) start.capture.releasePointerCapture(start.id);
 		if (start.kind === "drag") preview(start, null);
+		if (start.kind === "detail") actions.preview(null);
 	};
 	useEffect(() => {
 		if (panActive || typing !== null || (gesture.current && !valid(gesture.current))) cancelDrag();
@@ -203,6 +210,14 @@ export function LayerSurface({
 		root.focus({ preventScroll: true });
 		setTyping(null);
 		clearInput();
+		if (capture === root && tool === "select" && editable && members.length === 1) {
+			const patch = beginDetail(members[0], event, root, zoom);
+			if (patch) {
+				gesture.current = { ...start, kind: "detail", members, patch };
+				capture.setPointerCapture(id);
+				return;
+			}
+		}
 		const edge = handles.find((edge) => event.target instanceof HTMLElement && event.target.dataset.layerHandle === edge) ?? "move";
 		const through = event.ctrlKey || event.metaKey;
 		const index = edge !== "move" ? indices.at(-1) : capture === root && tool === "select" ? hit(clientX, clientY) : null;
@@ -241,6 +256,12 @@ export function LayerSurface({
 		if (!valid(start)) { cancelDrag(); return; }
 		clearInput();
 		gesture.current = null;
+		if (start.kind === "detail") {
+			const patch = start.patch(event);
+			if (patch) actions.commit(patch);
+			else actions.preview(null);
+			return;
+		}
 		if (start.kind === "area") {
 			const next = areaBox(start, event);
 			if (start.tool === "select") {
@@ -296,7 +317,10 @@ export function LayerSurface({
 				if (event.button === 0 && !gesture.current) begin(event, event.currentTarget);
 			}}
 			onPointerMove={move}
-			onPointerLeave={() => { if (!gesture.current) clearInput(); }}
+			onPointerLeave={(event) => {
+				if (!gesture.current) clearInput();
+				else if (gesture.current.kind === "detail" && event.pointerId === gesture.current.id) cancelDrag();
+			}}
 			onBlur={(e) => { if (e.target === e.currentTarget) cancelDrag(); }}
 			onPointerUp={finish}
 			onPointerCancel={(e) => { if (!gesture.current || e.pointerId === gesture.current.id) cancelDrag(); }}
@@ -318,12 +342,9 @@ export function LayerSurface({
 				}
 				if (!box || !editable || gesture.current || tool !== "select" || panActive || event.ctrlKey || event.metaKey || event.altKey) return;
 				if (event.key === "Enter" && ids.size === 1 && selected?.text !== undefined) setTyping(selected.index);
-				const step = event.shiftKey ? 10 : 1;
-				const dx = event.key === "ArrowLeft" ? -step : event.key === "ArrowRight" ? step : 0;
-				const dy = event.key === "ArrowUp" ? -step : event.key === "ArrowDown" ? step : 0;
-				if (dx || dy) {
+				const nudges = nudgeLayers(members, event.key, event.shiftKey);
+				if (nudges.length) {
 					event.preventDefault();
-					const nudges = members.map(({ index, style }) => ({ index, patch: { style: { left: Number(style.left) + dx, top: Number(style.top) + dy } } }));
 					if (commitMany) commitMany(nudges, "nudge");
 					else actions.commit(nudges.find(({ index }) => index === selected?.index)?.patch ?? nudges[0].patch);
 				}
@@ -332,32 +353,33 @@ export function LayerSurface({
 			{area && tool !== "select" && <div data-layer-creation="" className="pointer-events-none absolute bg-[var(--selection)]" style={{ ...area, outline, borderRadius: tool === "ellipse" ? "50%" : 0 }} />}
 			{marquee && <div data-layer-marquee="" className="pointer-events-none absolute vetd-marquee-fill" style={{ ...marquee, outline }} />}
 			{!panActive && (marquee ? marqueeLayers(layers, marquee, frame, locked) : shown.length > 1 ? shown : []).map((layer) => (
-				<div key={layer.index} data-layer-member={layer.index} className="pointer-events-none absolute opacity-70" style={{ ...layerBox(layer.style), outline }} />
+				<div key={layer.index} data-layer-member={layer.index} className="pointer-events-none absolute opacity-70" style={{ ...layerBox(layer.style), outline, transform: rotation(layerAngle(layer.style)) }} />
 			))}
-			{tool === "select" && !panActive && hoverLayer && <div data-layer-hover={hoverLayer.index} className="pointer-events-none absolute opacity-70" style={{ ...layerBox(hoverLayer.style), outline }} />}
+			{tool === "select" && !panActive && hoverLayer && <div data-layer-hover={hoverLayer.index} className="pointer-events-none absolute opacity-70" style={{ ...layerBox(hoverLayer.style), outline, transform: rotation(layerAngle(hoverLayer.style)) }} />}
 			{!panActive && !marquee && editable && box && tool === "select" ? (
-				<div data-layer-selection={indices.join(" ")} className="pointer-events-none absolute" style={{ ...box, outline }}>
+				<div data-layer-selection={indices.join(" ")} data-layer-angle={angle} className="pointer-events-none absolute" style={{ ...box, outline, transform: rotation(angle) }}>
+					{shown.length === 1 && typing === null && <LayerDetailHandles layer={shown[0]} />}
 					{handles.map((edge) => (
 						<div key={edge} data-layer-handle={edge} className="pointer-events-auto absolute size-2 border border-[var(--vetd-selected)] bg-popover"
 							style={{
 								top: edge.includes("n") ? 0 : edge.includes("s") ? "100%" : "50%",
 								left: edge.includes("w") ? 0 : edge.includes("e") ? "100%" : "50%",
-								transform: `translate(-50%, -50%) scale(${scale})`, cursor: `${edge}-resize`,
+								transform: `translate(-50%, -50%) scale(${scale})`, cursor: `${rotatedHandle(edge, angle)}-resize`,
 							}} />
 					))}
 					<span className="absolute left-1/2 top-full origin-top whitespace-nowrap rounded-sm bg-[var(--vetd-selected)] px-1.5 py-0.5 text-[11px] text-white tabular-nums"
 						style={{ transform: `translateX(-50%) scale(${scale}) translateY(8px)` }}>
-						{Math.round(box.width)} × {Math.round(box.height)}
+						{Math.round(box.width)} × {Math.round(box.height)}{angle ? ` · ${angle}°` : ""}
 					</span>
 				</div>
 			) : null}
 			{!panActive && snap && <div data-layer-snap={snap.guides.map(({ axis }) => axis).join(" ")}>
 				<SnapGuides {...snap} scale={1 / getZoom()} />
 			</div>}
-			{tool === "select" && !panActive && measuring && box && typing === null && <LayerMeasure box={box} target={hoverLayer} frame={frame} />}
+			{tool === "select" && !panActive && measuring && box && typing === null && <LayerMeasure box={rotatedBounds(box, angle)} target={hoverLayer} frame={frame} />}
 			{ids.size === 1 && selected && selected.index === typing && selected.text !== undefined && box ? (
 				<LayerText value={selected.text} actions={actions} onFinish={() => { setTyping(null); }}
-					inline={{ ...box, minHeight: `calc(28px * ${scale})`, minWidth: `calc(68px * ${scale})`,
+					inline={{ ...box, transform: rotation(angle), minHeight: `calc(28px * ${scale})`, minWidth: `calc(68px * ${scale})`,
 						fontSize: `max(${Number(selected.style.fontSize) || 16}px, calc(13px * ${scale}))`,
 						fontFamily: String(selected.style.fontFamily ?? "inherit"), fontWeight: selected.style.fontWeight,
 						textAlign: selected.style.textAlign as CSSProperties["textAlign"], lineHeight: 1.2 }} />

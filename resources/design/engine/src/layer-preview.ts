@@ -27,27 +27,62 @@ export function createLayerPreview(getFrameId: () => string | null) {
 			if (!(node instanceof HTMLElement) || targets.has(node) || node.dataset.vetdSource !== `frames/${id}.tsx:${draft.line}`) return;
 			if (draft.text !== undefined && (typeof draft.text !== "string" || node.childElementCount)) return;
 			if (draft.style && Object.entries(draft.style).some(([key, value]) => !validStyle(key, value))) return;
+			if (draft.style?.objectFit !== undefined && !(node instanceof HTMLImageElement) && !cropImage(node)) return;
 			targets.set(node, draft);
 		}
 		for (const [node, draft] of targets) restore.push(applyPreview(node, draft));
 	};
 }
 
+function cropImage(node: HTMLElement) {
+	const child = node.firstElementChild;
+	return node instanceof HTMLDivElement && node.childElementCount === 1 && child instanceof HTMLImageElement && child.style.position === "absolute" ? child : null;
+}
+
+function restoreStyle(node: HTMLElement, before: string | null, applied: string | null) {
+	if (before === applied) return;
+	if (node.getAttribute("style") === applied) {
+		if (before === null) node.removeAttribute("style");
+		else node.setAttribute("style", before);
+		return;
+	}
+	// Only pay the CSSOM diff cost on a concurrent change. A shorthand such as background
+	// may touch several longhands; keep HMR's values and priorities, not the rest of the draft.
+	const original = document.createElement("div").style;
+	const preview = document.createElement("div").style;
+	original.cssText = before ?? "";
+	preview.cssText = applied ?? "";
+	const keys = new Set([...Array.from(preview), ...Array.from(original)]);
+	const same = (a: CSSStyleDeclaration, b: CSSStyleDeclaration, key: string) =>
+		a.getPropertyValue(key) === b.getPropertyValue(key) && a.getPropertyPriority(key) === b.getPropertyPriority(key);
+	for (const key of keys) {
+		if (same(original, preview, key) || !same(node.style, preview, key)) continue;
+		const value = original.getPropertyValue(key);
+		if (value) node.style.setProperty(key, value, original.getPropertyPriority(key));
+		else node.style.removeProperty(key);
+	}
+}
+
 function applyPreview(node: HTMLElement, draft: LayerPreview) {
 	const previousStyle = node.getAttribute("style");
 	const previousText = draft.text === undefined ? null : node.textContent;
+	const inner = draft.style?.objectFit === undefined ? null : cropImage(node);
+	const previousImage = inner?.getAttribute("style");
 	if (draft.text !== undefined) node.textContent = draft.text;
 	for (const [name, value] of Object.entries(draft.style ?? {})) {
+		if (inner && name === "objectFit") {
+			Object.assign(inner.style, { left: "0px", top: "0px", width: "100%", height: "100%", objectFit: value });
+			continue;
+		}
 		const css = typeof value === "number" && pixels.has(name) ? `${value}px` : String(value);
 		Object.assign(node.style, { [name]: css });
 	}
 	const appliedStyle = node.getAttribute("style");
+	const appliedImage = inner?.getAttribute("style");
 	return () => {
 		if (!node.isConnected) return;
-		if (node.getAttribute("style") === appliedStyle) {
-			if (previousStyle === null) node.removeAttribute("style");
-			else node.setAttribute("style", previousStyle);
-		}
+		if (inner && inner.parentElement === node) restoreStyle(inner, previousImage ?? null, appliedImage ?? null);
+		restoreStyle(node, previousStyle, appliedStyle);
 		if (draft.text !== undefined && !node.childElementCount && node.textContent === draft.text) node.textContent = previousText;
 	};
 }

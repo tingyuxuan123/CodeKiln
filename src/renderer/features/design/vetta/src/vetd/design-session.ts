@@ -19,6 +19,7 @@ import {
 	type FrameFields,
 	entryKind,
 	fieldsOf,
+	type LayerNudge,
 	sameFields,
 	type UndoEntry,
 	UndoHistory,
@@ -401,8 +402,8 @@ export class DesignSession {
 		else this.recordEntry(entry);
 	}
 
-	private recordEntry(entry: UndoEntry): void {
-		this.undoHistory.record(entry);
+	private recordEntry(entry: UndoEntry, nudge?: LayerNudge): void {
+		this.undoHistory.record(entry, nudge);
 		this.emit("history");
 	}
 
@@ -423,7 +424,7 @@ export class DesignSession {
 		});
 		this.editQueue = run.then(
 			() => undefined,
-			() => undefined,
+			() => this.undoHistory.endNudge(),
 		);
 		return run;
 	}
@@ -452,11 +453,22 @@ export class DesignSession {
 		});
 	}
 
-	saveLayerEdit(id: string, before: string, after: string, options?: { transition?: LayerTransition }): Promise<boolean> {
+	saveLayerEdit(
+		id: string,
+		before: string,
+		after: string,
+		options?: { transition?: LayerTransition; nudge?: readonly number[] },
+	): Promise<boolean> {
 		const transition = options?.transition;
+		// 按键间隔和目标在入队时确定，不能受前面尚未完成的磁盘操作影响。
+		const nudge = options?.nudge && { at: performance.now(), indices: [...options.nudge] };
 		return this.enqueueEdit(async (signal) => {
-			if (!(await this.replaceLayerSource(id, before, after, signal)) || signal.aborted) return false;
-			if (before !== after) this.recordEntry({ type: "layer", id, before, after, transition });
+			const saved = await this.replaceLayerSource(id, before, after, signal);
+			if (!saved || signal.aborted || before === after) {
+				this.undoHistory.endNudge();
+				return saved && !signal.aborted;
+			}
+			this.recordEntry({ type: "layer", id, before, after, transition }, nudge);
 			return true;
 		});
 	}
@@ -709,6 +721,7 @@ export class DesignSession {
 
 	private async stepHistory(direction: "undo" | "redo", signal: AbortSignal): Promise<UndoOutcome> {
 		const history = this.undoHistory;
+		history.endNudge();
 		const entry = direction === "undo" ? history.undoTop : history.redoTop;
 		if (!entry || signal.aborted) return { status: "empty" };
 		const kind = entryKind(entry);

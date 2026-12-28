@@ -1,14 +1,15 @@
 import { useTranslation } from "@vetta-org/plugin-sdk";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { notify } from "../plugin-context";
-import { deleteLayers, duplicateLayers, insertLayer, pasteLayers, reorderLayer, type EditableLayer, type IndexedPatch } from "../vetd/layer-source";
+import { deleteLayers, duplicateLayers, insertLayer, pasteLayers, reorderLayer, replaceLayerImage, type EditableLayer, type IndexedPatch, type LayerStyle } from "../vetd/layer-source";
 import { layerTransition, type LayerTransition } from "../vetd/layer-remap";
 import type { LayerEditorProps } from "./LayerEditor";
-import { commandForKey, reorderIndices, type DrawTool, type LayerCommand, type LayerTool } from "./layer-commands";
-import type { LayerBox } from "./layer-gestures";
+import { commandForKey, nudgeLayers, reorderIndices, styleForPaste, type DrawTool, type LayerCommand, type LayerTool } from "./layer-commands";
+import { layerVisible, type LayerBox } from "./layer-gestures";
 
 // No raw JSX on the system clipboard, and no asset references across documents.
 const clipboard = new WeakMap<LayerEditorProps["session"], { source: string; indices: readonly number[] }>();
+const styles = new WeakMap<LayerEditorProps["session"], LayerStyle>();
 
 interface Commands {
 	props: LayerEditorProps;
@@ -21,7 +22,7 @@ interface Commands {
 	setLocked(next: ReadonlySet<number>): void;
 	clearDraft(): void;
 	replace(after: string | null, transition?: LayerTransition): void;
-	commitMany(patches: readonly IndexedPatch[]): void;
+	commitMany(patches: readonly IndexedPatch[], kind?: "nudge"): void;
 	pick(index: number | null): void;
 }
 
@@ -35,6 +36,7 @@ export function useLayerCommands({ props, source, layers, ordered, structural, s
 		setTool("select");
 		return () => { request.current++; };
 	}, [source, session, frame.id]);
+	useLayoutEffect(() => () => { request.current++; }, [selectedIndices, locked]);
 	const changeOrder = (next: string | null, order: readonly (number | null)[], select: readonly number[]) => {
 		if (structural) replace(next, layerTransition(order, layers.length, selectedIndices, select));
 	};
@@ -67,6 +69,19 @@ export function useLayerCommands({ props, source, layers, ordered, structural, s
 		const slot = ordered.findIndex((item) => item.index === index);
 		const layer = ordered[slot];
 		if (!layer) return;
+		if (command === "copyStyle") {
+			styles.set(session, styleForPaste(layer.style, layer.kind));
+			return;
+		}
+		if (command === "pasteStyle") {
+			const style = styles.get(session);
+			if (!style) return;
+			const targets = new Set(indices);
+			commitMany(layers.filter((item) => targets.has(item.index)).map((item) => ({
+				index: item.index, patch: { style: styleForPaste(style, item.kind) },
+			})));
+			return;
+		}
 		if (command === "visibility") {
 			const visibility = layer.style.visibility === "hidden" ? "visible" : "hidden";
 			commitMany(indices.map((index) => ({ index, patch: { style: { visibility } } })));
@@ -90,6 +105,16 @@ export function useLayerCommands({ props, source, layers, ordered, structural, s
 	};
 	const shortcut = useEffectEvent((event: KeyboardEvent) => {
 		if (panActive || !(event.target instanceof HTMLElement) || event.target.closest("input,textarea,select,[contenteditable=true],[data-layer-menu]")) return;
+		if (tool === "select" && !event.ctrlKey && !event.metaKey && !event.altKey && !event.isComposing && !event.defaultPrevented &&
+			event.key.startsWith("Arrow") && event.target.closest("[data-layer-row]")) {
+			const selected = new Set(selectedIndices);
+			const targets = layers.filter(({ index, style }) => selected.has(index) && !locked.has(index) && layerVisible(style));
+			if (targets.length && targets.length === selected.size) {
+				event.preventDefault(); event.stopPropagation();
+				commitMany(nudgeLayers(targets, event.key, event.shiftKey), "nudge");
+			}
+			return;
+		}
 		if (event.key === "Escape" && tool !== "select") { event.preventDefault(); event.stopPropagation(); choose("select"); return; }
 		const command = commandForKey(event);
 		if (!command) return;
@@ -99,6 +124,7 @@ export function useLayerCommands({ props, source, layers, ordered, structural, s
 			case "select": case "rect": case "line": case "text": case "ellipse": case "image":
 				if (structural) choose(command);
 				break;
+			case "duplicate": execute(command, selectedIndices, { x: 0, y: 0 }); break;
 			default: execute(command, selectedIndices);
 		}
 	});
@@ -107,14 +133,19 @@ export function useLayerCommands({ props, source, layers, ordered, structural, s
 		container?.addEventListener("keydown", shortcut, true);
 		return () => container?.removeEventListener("keydown", shortcut, true);
 	}, [containerRef]);
-	const loadImage = async (file: File) => {
-		if (!importImage || !source) return;
+	const loadImage = async (file: File, replaceIndex?: number) => {
+		if (!importImage || !source || !structural) return;
+		if (replaceIndex !== undefined && (locked.has(replaceIndex) || selectedIndices.length !== 1 || selectedIndices[0] !== replaceIndex || layers[replaceIndex]?.kind !== "image")) return;
 		const token = ++request.current;
 		const valid = () => request.current === token;
 		try {
 			const path = await importImage(frame.id, file, valid);
 			if (!valid()) return;
 			if (!path) throw new Error("No active design");
+			if (replaceIndex !== undefined) {
+				replace(replaceLayerImage(source, replaceIndex, path));
+				return;
+			}
 			image.current = path;
 			choose("image");
 		} catch (error) {

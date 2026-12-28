@@ -5,7 +5,7 @@
  * - 新建 / 删除 / 重命名会动源码，撤销要把文件写回或删掉；
  * - agent 在中间改过的 frame 不被静默覆盖，而是报冲突并放弃这一条。
  */
-import { expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // 版本历史的 git 引导不是这里要测的，且依赖宿主的 runner。
 vi.mock("../src/history/history-bootstrap", () => ({ bootstrapHistory: async () => {} }));
 
@@ -195,6 +195,132 @@ it("结构编辑回放按方向通知目标映射，属性编辑仍传三个参�
 		["home", original, edited, transition.forward],
 		["home", `${edited}\n`, edited],
 	]);
+});
+
+describe("方向键微调历史", () => {
+	const nudge = { nudge: [1, 3] };
+	const twice = `${edited} // 2`;
+	const final = `${edited} // 3`;
+	beforeEach(() => { vi.useFakeTimers(); });
+	afterEach(() => { vi.useRealTimers(); });
+
+	it("同组乱序目标连续按键滚动计时，连按只回放起点和终点，仍逐次条件写", async () => {
+		const { session, files, fs } = await openSession();
+		const replay = vi.fn();
+		session.onLayerReplay(replay);
+		await session.saveLayerEdit("home", original, edited, nudge);
+		vi.advanceTimersByTime(400);
+		await session.saveLayerEdit("home", edited, twice, { nudge: [3, 1, 3] });
+		vi.advanceTimersByTime(350);
+		await session.saveLayerEdit("home", twice, final, nudge);
+		expect(fs.replaceFrameSource).toHaveBeenCalledTimes(3);
+		expect(await session.undo()).toMatchObject({ status: "done", kind: "layer" });
+		expect(files.get(homePath)).toBe(original);
+		expect(session.undoHistory.canUndo).toBe(false);
+		await session.redo();
+		expect(files.get(homePath)).toBe(final);
+		expect(replay.mock.calls).toEqual([["home", final, original], ["home", original, final]]);
+	});
+
+	it.each([399, 401])("慢 IO 堵住队列时按入队间隔 %i ms 决定是否合并", async (gap) => {
+		const { session, files, fs } = await openSession();
+		const read = pauseRead(fs);
+		const indices = [3, 1];
+		const first = session.saveLayerEdit("home", original, edited, { nudge: indices });
+		indices.pop();
+		await read.started;
+		vi.advanceTimersByTime(gap);
+		const second = session.saveLayerEdit("home", edited, twice, nudge);
+		vi.advanceTimersByTime(1000);
+		read.finish(original);
+		expect(await Promise.all([first, second])).toEqual([true, true]);
+		await session.undo();
+		expect(files.get(homePath)).toBe(gap <= 400 ? original : edited);
+	});
+
+	it("净零移动不留下空历史，也不能接上之前的另一组微调", async () => {
+		const { session, files } = await openSession();
+		await session.saveLayerEdit("home", original, edited, nudge);
+		await session.saveLayerEdit("home", edited, twice, { nudge: [2] });
+		await session.saveLayerEdit("home", twice, edited, { nudge: [2] });
+		await session.saveLayerEdit("home", edited, final, nudge);
+		await session.undo();
+		expect(files.get(homePath)).toBe(edited);
+		await session.undo();
+		expect(files.get(homePath)).toBe(original);
+		expect(session.undoHistory.canUndo).toBe(false);
+	});
+
+	it.each(["undo-redo", "empty-redo", "conflict", "rename-conflict", "failed-io", "reload", "external"])(
+		"%s 切断合并，不能吞掉前一步或外部改动",
+		async (boundary) => {
+			const { session, files, fs } = await openSession();
+			await session.saveLayerEdit("home", original, edited, nudge);
+			if (boundary === "undo-redo") {
+				await session.undo();
+				await session.redo();
+			} else if (boundary === "empty-redo") await session.redo();
+			else if (boundary === "conflict") {
+				fs.replaceFrameSource.mockResolvedValueOnce(false);
+				expect(await session.saveLayerEdit("home", edited, twice, nudge)).toBe(false);
+			} else if (boundary === "rename-conflict") {
+				fs.replaceFrameSource.mockResolvedValueOnce(false);
+				await expect(session.renameFrame("home", "其他标题")).rejects.toThrow();
+			} else if (boundary === "failed-io") {
+				fs.replaceFrameSource.mockRejectedValueOnce(new Error("ENOSPC"));
+				await expect(session.saveLayerEdit("home", edited, twice, nudge)).rejects.toThrow("ENOSPC");
+			} else if (boundary === "reload") await session.reload();
+			else files.set(homePath, "来自外部");
+			const before = files.get(homePath) ?? "";
+			await session.saveLayerEdit("home", before, final, nudge);
+			await session.undo();
+			expect(files.get(homePath)).toBe(before);
+			expect(session.undoHistory.canUndo).toBe(boundary !== "reload");
+		},
+	);
+
+	it.each([
+		undefined,
+		{ nudge: [] },
+		{ nudge: [1, -1] },
+		{ nudge: [1, 1.5] },
+		{
+			nudge: [1, 3],
+			transition: { forward: { order: [1, 0], select: [1] }, backward: { order: [1, 0], select: [0] } },
+		},
+	])("普通属性、无效集合或结构编辑永不合并：%o", async (options) => {
+		const { session, files } = await openSession();
+		await session.saveLayerEdit("home", original, edited, options);
+		await session.saveLayerEdit("home", edited, twice, options);
+		await session.undo();
+		expect(files.get(homePath)).toBe(edited);
+	});
+
+	it("相同源码也不能跨画框或不同目标集合合并", async () => {
+		const detail = `${VETD}/frames/detail.tsx`;
+		const { session, files } = await openSession({ [detail]: edited });
+		await session.saveLayerEdit("home", original, edited, nudge);
+		await session.saveLayerEdit("detail", edited, twice, nudge);
+		await session.saveLayerEdit("detail", twice, final, { nudge: [1] });
+		await session.undo();
+		expect(files.get(detail)).toBe(twice);
+		await session.undo();
+		expect(files.get(detail)).toBe(edited);
+		await session.undo();
+		expect(files.get(homePath)).toBe(original);
+	});
+
+	it("合并后的最终快照仍参与内存预算，保留最近一步", () => {
+		const history = new UndoHistory();
+		const press = { indices: [0], at: 1 };
+		const layer = { type: "layer", id: "home" } as const;
+		history.record({ ...layer, before: "a", after: "b" });
+		history.record({ ...layer, before: "b", after: "c" }, press);
+		history.record({ ...layer, before: "c", after: "x".repeat(16 * 1024 * 1024) }, press);
+		expect(history.undoTop).toMatchObject({ before: "b" });
+		history.markUndone();
+		expect(history.canUndo).toBe(false);
+	});
 });
 
 it("宿主未提供条件替换时不能回退到直接覆盖", async () => {

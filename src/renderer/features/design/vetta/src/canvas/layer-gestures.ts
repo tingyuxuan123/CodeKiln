@@ -1,4 +1,5 @@
 import type { EditableLayer, LayerStyle } from "../vetd/layer-source";
+import { parseTransform, validStyle } from "../vetd/layer-style";
 
 export type LayerBox = { left: number; top: number; width: number; height: number };
 export const handles = ["nw", "n", "ne", "e", "se", "s", "sw", "w"] as const;
@@ -13,6 +14,30 @@ export function layerVisible(style: LayerStyle): boolean {
 	return style.visibility !== "hidden" && style.visibility !== "collapse" && style.display !== "none" && Number(style.opacity) !== 0;
 }
 
+/** Flips leave the centered rectangle unchanged. Only use angles from the shared CSS whitelist. */
+export function layerAngle(style: LayerStyle): number {
+	return typeof style.transform === "string" ? (parseTransform(style.transform)?.angle ?? 0) % 360 : 0;
+}
+
+export function rotateVector(x: number, y: number, angle: number) {
+	const radians = angle * Math.PI / 180;
+	const sin = Math.sin(radians), cos = Math.cos(radians);
+	return { x: x * cos - y * sin, y: x * sin + y * cos };
+}
+
+export function rotatedBounds(box: LayerBox, angle: number): LayerBox {
+	if (angle % 180 === 0) return box;
+	const radians = angle * Math.PI / 180;
+	const sin = Math.abs(Math.sin(radians)), cos = angle % 90 === 0 ? 0 : Math.abs(Math.cos(radians));
+	const width = box.width * cos + box.height * sin;
+	const height = box.height * cos + box.width * sin;
+	return { left: box.left + (box.width - width) / 2, top: box.top + (box.height - height) / 2, width, height };
+}
+
+export function rotatedHandle(edge: (typeof handles)[number], angle: number) {
+	return handles[(handles.indexOf(edge) + Math.round(angle / 45) % 8 + 8) % 8];
+}
+
 /** Only Ctrl/Cmd clicks need the full stack. Keep ordinary hover linear and allocation-free. */
 export function hitLayer(layers: readonly EditableLayer[], x: number, y: number, locked: ReadonlySet<number>, after?: number): number | null {
 	const stack: { index: number; order: number }[] | undefined = after === undefined ? undefined : [];
@@ -22,7 +47,11 @@ export function hitLayer(layers: readonly EditableLayer[], x: number, y: number,
 		const { index, style } = layers[i];
 		if (!layerVisible(style) || locked.has(index)) continue;
 		const box = layerBox(style);
-		if (x < box.left || x >= box.left + box.width || y < box.top || y >= box.top + box.height) continue;
+		const angle = layerAngle(style);
+		if (angle) {
+			const local = rotateVector(x - box.left - box.width / 2, y - box.top - box.height / 2, -angle);
+			if (Math.abs(local.x) > box.width / 2 || Math.abs(local.y) > box.height / 2) continue;
+		} else if (x < box.left || x >= box.left + box.width || y < box.top || y >= box.top + box.height) continue;
 		const order = !style.zIndex || style.zIndex === "auto" ? 0 : Number(style.zIndex);
 		if (!Number.isInteger(order)) return null;
 		stack?.push({ index, order });
@@ -44,7 +73,14 @@ export function marqueeLayers(layers: readonly EditableLayer[], box: LayerBox, f
 	return layers.filter(({ index, style }) => {
 		if (locked.has(index) || !layerVisible(style)) return false;
 		const b = layerBox(style);
-		return b.left < right && b.left + b.width > left && b.top < bottom && b.top + b.height > top;
+		const angle = layerAngle(style);
+		const bounds = rotatedBounds(b, angle);
+		if (bounds.left >= right || bounds.left + bounds.width <= left || bounds.top >= bottom || bounds.top + bounds.height <= top) return false;
+		if (angle % 90 === 0) return true;
+		// The other two separating axes are the layer's own edges, not its empty AABB corners.
+		const local = rotateVector((left + right - b.width) / 2 - b.left, (top + bottom - b.height) / 2 - b.top, -angle);
+		const reach = rotatedBounds({ left, top, width: right - left, height: bottom - top }, -angle);
+		return Math.abs(local.x) * 2 < b.width + reach.width && Math.abs(local.y) * 2 < b.height + reach.height;
 	});
 }
 
@@ -90,7 +126,7 @@ export function dragLayer(start: LayerBox, edge: LayerEdge, dx: number, dy: numb
 export function pickerColor(value: string): string | null {
 	if (/^#[\da-f]{3,4}$/i.test(value)) return `#${[...value.slice(1, 4)].map((c) => c + c).join("")}`.toLowerCase();
 	if (/^#[\da-f]{6}([\da-f]{2})?$/i.test(value)) return value.slice(0, 7).toLowerCase();
-	const rgb = /^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*[\d.]+)?\s*\)$/i.exec(value);
-	if (!rgb || rgb.slice(1, 4).some((n) => Number(n) > 255)) return null;
-	return `#${rgb.slice(1, 4).map((n) => Number(n).toString(16).padStart(2, "0")).join("")}`;
+	if (!/^rgba?\(/i.test(value) || !validStyle("color", value)) return null;
+	const rgb = value.slice(value.indexOf("(") + 1, -1).split(",", 3);
+	return `#${rgb.map((n) => Number(n).toString(16).padStart(2, "0")).join("")}`;
 }

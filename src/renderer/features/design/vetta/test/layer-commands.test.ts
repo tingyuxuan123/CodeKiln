@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { commandForKey, dropTarget, drawBox, reorderIndices } from "../src/canvas/layer-commands";
+import { commandForKey, dropTarget, drawBox, reorderIndices, styleForPaste } from "../src/canvas/layer-commands";
 
 it("interprets shortcuts only when modifiers match, including macOS option characters", () => {
 	const key = (key: string, init: KeyboardEventInit = {}) => commandForKey(new KeyboardEvent("keydown", { key, ...init }));
@@ -12,6 +12,18 @@ it("interprets shortcuts only when modifiers match, including macOS option chara
 	expect(key("Backspace", { isComposing: true })).toBeNull();
 	expect(key("v", { ctrlKey: true })).toBe("paste");
 	expect(key("v")).toBe("select");
+	expect(key("ç", { metaKey: true, altKey: true, code: "KeyC" })).toBe("copyStyle");
+	expect(key("v", { ctrlKey: true, altKey: true })).toBe("pasteStyle");
+	expect(key("v", { altKey: true })).toBeNull();
+});
+
+it("copies only approved appearance fields applicable to the destination, not layout, visibility or source expressions", () => {
+	const source = { position: "absolute", left: 9, width: 20, visibility: "hidden", opacity: 0.8, fontSize: 16, color: "#000", background: "#fff", borderRadius: 3,
+		filter: "url(bad)", transform: "rotate(30deg)", objectFit: "cover", transformOrigin: "left", zIndex: 8, border: "2px solid #aaa" };
+	expect(styleForPaste(source, "shape")).toEqual({ opacity: 0.8, background: "#fff", borderRadius: 3, border: "2px solid #aaa", outline: "none" });
+	expect(styleForPaste(source, "text")).toMatchObject({ fontSize: 16, color: "#000" });
+	expect(styleForPaste(source, "image")).not.toHaveProperty("background");
+	expect(styleForPaste(source, "group")).toEqual({ opacity: 0.8 });
 });
 
 it("maps a reversed list insertion before or after a row, retaining original DOM identities", () => {
