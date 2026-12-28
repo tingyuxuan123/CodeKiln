@@ -1,6 +1,9 @@
 import { usePluginShortcutScope, useTranslation } from "@vetta-org/plugin-sdk";
+import { Layers } from "lucide-react";
 import {
 	type CSSProperties,
+	lazy,
+	Suspense,
 	type PointerEvent as ReactPointerEvent,
 	type ReactNode,
 	type RefObject,
@@ -111,6 +114,9 @@ import {
 import { SelectionAskBadge } from "./SelectionAskBadge";
 import { SnapGuides } from "./SnapGuides";
 import { useFrameAssets } from "./use-frame-assets";
+
+// Do not load a TSX parser just to pan a design or ask about an element.
+const LayerEditor = lazy(() => import("./LayerEditor").then(({ LayerEditor }) => ({ default: LayerEditor })));
 
 export type CanvasSelection =
 	| { kind: "frames"; ids: string[] }
@@ -381,6 +387,9 @@ export function DesignCanvas({
 		Boolean(typeof window !== "undefined" && window.electronAPI?.design?.moonvy);
 	const [isMoonvyBundle, setIsMoonvyBundle] = useState(false);
 	const [moonvyUpdateOpen, setMoonvyUpdateOpen] = useState(false);
+	const [layerRevision, setLayerRevision] = useState(0);
+	const canEditLayers = !peek && !peekBusy && !suspended && !moonvyUpdateOpen && !historyOpen;
+	const editingLayers = canEditLayers && tool === "layers";
 	useEffect(() => {
 		setMoonvyUpdateOpen(false);
 		if (!canMoonvyUpdate) {
@@ -415,6 +424,7 @@ export function DesignCanvas({
 	const runPeekAction = async (action: () => Promise<void>): Promise<void> => {
 		setPeekBusy(true);
 		try {
+			await session.waitForEdits();
 			await action();
 		} catch (error) {
 			console.error("[vetta-ui-design] 查看历史版本失败", error);
@@ -587,6 +597,16 @@ export function DesignCanvas({
 	 * 托手工具/按住空格时不开：那时整块画布都在平移，指针不该被 iframe 吃掉。
 	 */
 	const inspectFrameId = tool === "select" && !panActive && !suspended ? activeFrameId : null;
+	const editedFrame = editingLayers ? storedManifest.frames.find((frame) => frame.id === activeFrameId) : undefined;
+	const changeTool = useCallback((next: CanvasTool) => {
+		if (next === "layers") {
+			const id = activeFrameId ?? (storedManifest.frames.length === 1 ? storedManifest.frames[0].id : null);
+			setSelection(id ? { kind: "frames", ids: [id] } : null);
+			setMenuAnchor(null);
+			setAskOpen(false);
+		}
+		setTool(next);
+	}, [activeFrameId, storedManifest.frames]);
 
 	const liveFrameId = liveFrameIdOf({ suspended, activeFrameId, pressHold, frames: storedManifest.frames });
 	const liveFrameIdRef = useRef(liveFrameId);
@@ -773,6 +793,7 @@ export function DesignCanvas({
 				if (outcome.status === "conflict") {
 					notify({ variant: "warning", message: t(`undo.conflict.${direction}`), durationMs: 5000 });
 				} else if (outcome.status === "done" && outcome.ids.length > 0) {
+					if (outcome.kind === "layer") setLayerRevision((revision) => revision + 1);
 					// 选中受影响的 frame：用户一眼看到「刚才那一步」落在了哪。
 					setSelection({ kind: "frames", ids: outcome.ids });
 				}
@@ -786,7 +807,7 @@ export function DesignCanvas({
 	usePluginShortcutScope(registerShortcutScope, {
 		id: "undo-redo",
 		kind: "surface",
-		enabled: () => peek === null && !suspended,
+		enabled: () => peek === null && !peekBusy && !suspended && !moonvyUpdateOpen && !historyOpen,
 		bindings: [
 			{ key: "mod+z", when: "not-editable", run: () => void runHistory("undo") },
 			{ key: "mod+shift+z", when: "not-editable", run: () => void runHistory("redo") },
@@ -924,6 +945,7 @@ export function DesignCanvas({
 				notifyFrameSettled(frameId);
 				if (!frameId) return;
 				invalidateRaster(frameId);
+				if (toolRef.current === "layers" && frameId === liveFrameIdRef.current) setLayerRevision((revision) => revision + 1);
 				setSelection((current) => selectionAfterHmr(current, frameId, askOpenRef.current));
 			},
 			onRendered: (frameId) => {
@@ -968,7 +990,12 @@ export function DesignCanvas({
 			// 画布里的输入框（frame 重命名）也在这个容器内，事件会冒泡上来。
 			// 不放行的话空格会被 preventDefault 掉（打不出空格），Esc 也会顺带清空选中。
 			const target = event.target as HTMLElement | null;
-			if (target && (target.isContentEditable || target.tagName === "INPUT" || target.tagName === "TEXTAREA")) {
+			if (target && (target.isContentEditable || target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT")) {
+				return;
+			}
+			if (event.key === "Escape" && toolRef.current === "layers") {
+				// The editing surface handles its own selection and gesture cancellation first.
+				if (!target?.closest("[data-layer-surface]")) setTool("select");
 				return;
 			}
 			if (event.code === "Space" && !event.repeat) {
@@ -1005,6 +1032,7 @@ export function DesignCanvas({
 		const container = containerRef.current;
 		if (!container) return;
 		const onWheel = (event: WheelEvent): void => {
+			if (event.target instanceof Element && event.target.closest("[data-layer-panel], [data-layer-surface] textarea")) return;
 			event.preventDefault();
 			view.applyWheel(event);
 		};
@@ -1049,6 +1077,12 @@ export function DesignCanvas({
 		if (panActive) {
 			(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
 			view.beginPan(event.pointerId, event.clientX, event.clientY);
+			return;
+		}
+		if (editingLayers) {
+			// A single click chooses a board. Dragging it here must never move the entire frame.
+			const id = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-vetd-frame]")?.dataset.vetdFrame : null;
+			setSelection(id ? { kind: "frames", ids: [id] } : null);
 			return;
 		}
 		// 备注工具：点哪儿就在哪儿出草稿输入框（frame 上命中就锚 frame，空白处是自由
@@ -1660,7 +1694,7 @@ export function DesignCanvas({
 	 * 钉在那个元素的选框上——追问的对象是它，不是整个 frame。
 	 */
 	const frameMenuItems = useMemo((): FrameMenuItem[] | null => {
-		if (menuFrameId === null) return null;
+		if (menuFrameId === null || editingLayers) return null;
 		const items: FrameMenuItem[] = [];
 		if (askInMenu) {
 			const frame = storedManifest.frames.find((entry) => entry.id === menuFrameId);
@@ -1675,6 +1709,9 @@ export function DesignCanvas({
 				active: askOpen,
 				onSelect: () => setAskOpen((open) => !open),
 			});
+		}
+		if (canEditLayers && tool === "select") {
+			items.push({ key: "layers", icon: <Layers className="size-3.5" aria-hidden />, label: t("layer.edit"), onSelect: () => changeTool("layers") });
 		}
 		const sizeFrame = storedManifest.frames.find((entry) => entry.id === menuFrameId);
 		if (sizeFrame) {
@@ -1705,7 +1742,7 @@ export function DesignCanvas({
 			});
 		}
 		return items;
-	}, [menuFrameId, askInMenu, askMode, askOpen, tool, sizeTargetId, storedManifest.frames, expandAction, toggleExpanded, t]);
+	}, [menuFrameId, askInMenu, askMode, askOpen, tool, sizeTargetId, storedManifest.frames, expandAction, toggleExpanded, t, canEditLayers, editingLayers, changeTool]);
 
 	const sizeTargetFrame =
 		sizeTargetId === null ? null : (storedManifest.frames.find((entry) => entry.id === sizeTargetId) ?? null);
@@ -1827,7 +1864,7 @@ export function DesignCanvas({
 						selected={selectedIds.includes(frame.id)}
 						entered={inspectFrameId === frame.id}
 						interactive={tool === "select" && !panActive}
-						resizable={selectedIds.length === 1}
+						resizable={selectedIds.length === 1 && !editingLayers}
 						menuItems={frame.id === menuFrameId ? frameMenuItems : null}
 						onMenuSlot={handleMenuSlot}
 						mounted={isMounted(frame.id)}
@@ -1937,6 +1974,14 @@ export function DesignCanvas({
 				accept={FRAME_ASSET_ACCEPT}
 				onChange={(event) => frameAssets.useFile(event.currentTarget.files?.[0])}
 			/>
+			{editingLayers && (editedFrame ? (
+				<Suspense fallback={null}>
+					<LayerEditor key={`${port}:${editedFrame.id}`} frame={manifest.frames.find((f) => f.id === editedFrame.id) ?? editedFrame}
+						session={session} bridge={bridge} view={view} revision={layerRevision} panActive={panActive} onClose={() => setTool("select")} />
+				</Suspense>
+			) : (
+				<div className="pointer-events-none absolute bottom-20 left-1/2 z-30 -translate-x-1/2 whitespace-nowrap rounded-full border border-border bg-popover px-3 py-1.5 text-xs text-foreground shadow-sm">{t("layer.pickFrame")}</div>
+			))}
 			{menuAnchor ? (
 				<FrameContextMenu
 					anchor={menuAnchor}
@@ -2061,7 +2106,10 @@ export function DesignCanvas({
 				}}
 				moonvyUpdate={
 					isMoonvyBundle && !peek
-						? { onOpen: () => setMoonvyUpdateOpen(true) }
+						? { onOpen: () => {
+							if (editingLayers) setTool("select");
+							void session.waitForEdits().then(() => setMoonvyUpdateOpen(true));
+						} }
 						: undefined
 				}
 				trailing={modeToggle}
@@ -2072,7 +2120,10 @@ export function DesignCanvas({
 						if (id) openCheck(id);
 					},
 				} : undefined}
-				onToggleHistory={() => setHistoryOpen((open) => !open)}
+				onToggleHistory={() => {
+					if (editingLayers) setTool("select");
+					setHistoryOpen((open) => !open);
+				}}
 			/>
 
 			{peek ? (
@@ -2135,14 +2186,15 @@ export function DesignCanvas({
 
 			<ControlBar
 				tool={tool}
+				allowLayers={canEditLayers && manifest.frames.length > 0}
 				zoom={zoomSource}
 				designSystemsActive={designDialogOpen}
 				pendingNotes={pendingNoteCount}
 				lift={tool === "frame" ? BOTTOM_PANEL_LIFT : 0}
 				density={density.dock}
 				history={{
-					canUndo: undoState.canUndo && peek === null && !suspended,
-					canRedo: undoState.canRedo && peek === null && !suspended,
+					canUndo: undoState.canUndo && canEditLayers,
+					canRedo: undoState.canRedo && canEditLayers,
 					undoLabel: undoState.undoKind ? t(`undo.action.${undoState.undoKind}`) : null,
 					redoLabel: undoState.redoKind ? t(`undo.action.${undoState.redoKind}`) : null,
 					onUndo: () => void runHistory("undo"),
@@ -2150,7 +2202,7 @@ export function DesignCanvas({
 				}}
 				notesVisible={notesVisible}
 				onToggleNotes={onToggleNotes}
-				onToolChange={setTool}
+				onToolChange={changeTool}
 				onZoomDelta={view.zoomBy}
 				onZoomReset={() => {
 					view.commitViewport(resetZoomViewport(viewportRef.current, sizeRef.current, manifestRef.current.frames));

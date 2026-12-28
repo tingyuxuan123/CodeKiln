@@ -47,6 +47,24 @@ export function CanvasTab() {
 	const [selectedPath, setSelectedPath] = useState<string | null>(null);
 	const [phase, setPhase] = useState<Phase>({ kind: "idle" });
 	const [session, setSession] = useState<DesignSession | null>(null);
+	const [switching, setSwitching] = useState(false);
+	const sessionRef = useRef(session);
+	sessionRef.current = session;
+	const switchVersion = useRef(0);
+	const switchDocument = useCallback(async (path: string) => {
+		const current = sessionRef.current;
+		const request = ++switchVersion.current;
+		// A programmatic file-tree switch need not focus a button. Settle the active draft first.
+		const focus = document.activeElement;
+		if (focus instanceof HTMLElement && focus.closest("[data-layer-panel], [data-layer-surface]")) focus.blur();
+		setSwitching(true);
+		try {
+			await current?.waitForEdits();
+			if (request === switchVersion.current && sessionRef.current === current) setSelectedPath(path);
+		} finally {
+			if (request === switchVersion.current) setSwitching(false);
+		}
+	}, []);
 	// The first frame can arrive after this tab mounts. DesignCanvas only re-renders itself.
 	const hasFrames = useSyncExternalStore(
 		useCallback((onStoreChange: () => void) => {
@@ -143,14 +161,14 @@ export function CanvasTab() {
 			const pending = takePendingDesignPath(cwd ?? undefined);
 			if (!pending) return;
 			void refreshFiles().then((found) => {
-				if (!disposed && found.includes(pending)) setSelectedPath(pending);
+				if (!disposed && found.includes(pending)) void switchDocument(pending);
 			});
 		});
 		return () => {
 			disposed = true;
 			unsubscribe();
 		};
-	}, [cwd, refreshFiles]);
+	}, [cwd, refreshFiles, switchDocument]);
 
 	// Open the selected design: session + engine server; teardown on switch.
 	useEffect(() => {
@@ -262,7 +280,7 @@ export function CanvasTab() {
 			const result = await scaffoldDesign(ctx.fs, cwd, "design");
 			notify({ message: t("create.done", { path: result.vetdPath }), variant: "success", durationMs: 4000 });
 			await refreshFiles();
-			setSelectedPath(result.vetdPath);
+			await switchDocument(result.vetdPath);
 		} catch (error) {
 			notify({ message: t("create.failed"), error });
 		}
@@ -371,7 +389,8 @@ export function CanvasTab() {
 		<>
 			<select
 				value={selectedPath ?? ""}
-				onChange={(event) => setSelectedPath(event.target.value)}
+				disabled={switching}
+				onChange={(event) => void switchDocument(event.target.value)}
 				title={t("canvas.picker.label")}
 				aria-label={t("canvas.picker.label")}
 				className="h-7 min-w-0 max-w-52 truncate rounded-md border-none bg-transparent px-1 text-sm font-medium text-foreground outline-none transition-colors hover:bg-accent focus:outline-none"
@@ -447,7 +466,7 @@ export function CanvasTab() {
 								bridge={bridgeRef.current}
 								onEngineUnavailable={onEngineUnavailable}
 								captureRef={captureRef}
-								suspended={interacting}
+								suspended={interacting || switching}
 								resolveNoteElementsRef={resolveNoteElementsRef}
 								notesVisible={notesVisibility.visible}
 								showNotes={notesVisibility.show}

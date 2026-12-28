@@ -1,4 +1,5 @@
 import { useTranslation } from "@vetta-org/plugin-sdk";
+import { Layers } from "lucide-react";
 import {
 	type PointerEvent as ReactPointerEvent,
 	type ReactNode,
@@ -13,10 +14,11 @@ import type { DockDensity } from "./responsive";
 import { NotesVisibilitySwitch } from "./NotesVisibilitySwitch";
 import { DOCK_GAP, DOCK_ICON, dockMagnifyScale, dockTransition, usePrefersReducedMotion } from "./dock-magnify";
 
-export type CanvasTool = "select" | "hand" | "frame" | "note";
+export type CanvasTool = "select" | "hand" | "frame" | "note" | "layers";
 
 interface ControlBarProps {
 	tool: CanvasTool;
+	allowLayers?: boolean;
 	/**
 	 * 缩放读数的来源：一个「当前值 + 订阅」的二元组，而不是一个数。
 	 *
@@ -137,6 +139,7 @@ const icons = {
  */
 export function ControlBar({
 	tool,
+	allowLayers,
 	zoom: zoomSource,
 	designSystemsActive,
 	pendingNotes,
@@ -196,6 +199,14 @@ export function ControlBar({
 				onClick: () => onToolChange("select"),
 				content: icons.select,
 			},
+			...(allowLayers ? [{
+				type: "item" as const,
+				key: "layers",
+				label: t("layer.edit"),
+				active: tool === "layers",
+				onClick: () => onToolChange(tool === "layers" ? "select" : "layers"),
+				content: <Layers className="size-4" aria-hidden />,
+			}] : []),
 			{
 				type: "item",
 				key: "hand",
@@ -262,6 +273,7 @@ export function ControlBar({
 		return compact ? items.filter((slot) => slot.key !== "zoom-out" && slot.key !== "zoom-in") : items;
 	}, [
 		compact,
+		allowLayers,
 		history,
 		designSystemsActive,
 		pendingNotes,

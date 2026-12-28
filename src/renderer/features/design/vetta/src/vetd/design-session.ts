@@ -118,7 +118,9 @@ export class DesignSession {
 	readonly undoHistory = new UndoHistory();
 	/** 进行中的事务：把同一次用户操作里的多步写入合成一条记录。 */
 	private txn: { kind: UndoKind; before: Map<string, FrameFields> } | null = null;
-	private undoQueue: Promise<unknown> = Promise.resolve();
+	private editQueue = Promise.resolve();
+	private edits = new AbortController();
+	private pendingPatches: { signal: AbortSignal; entries: UndoEntry[] } | null = null;
 
 	constructor(ctx: PluginContext, vetdPath: string) {
 		this.ctx = ctx;
@@ -168,6 +170,7 @@ export class DesignSession {
 	 */
 	async reload(): Promise<void> {
 		if (this.disposed) return;
+		this.edits.abort();
 		if (this.reconcileTimer !== null) {
 			window.clearTimeout(this.reconcileTimer);
 			this.reconcileTimer = null;
@@ -179,6 +182,8 @@ export class DesignSession {
 		this.emit("history");
 		await this.loadManifest();
 		await this.reconcile();
+		if (this.disposed) return;
+		this.edits = new AbortController();
 		this.emit("frames");
 		await this.emitThemeIfChanged();
 	}
@@ -198,6 +203,7 @@ export class DesignSession {
 
 	dispose(): void {
 		this.disposed = true;
+		this.edits.abort();
 		for (const handle of this.watchHandles) handle.dispose();
 		this.watchHandles.length = 0;
 		if (this.reconcileTimer !== null) window.clearTimeout(this.reconcileTimer);
@@ -379,12 +385,90 @@ export class DesignSession {
 			if (!sameFields(before, after)) changes.push({ id, before, after });
 		}
 		if (changes.length === 0) return;
-		this.recordEntry({ type: "patch", kind: txn.kind, changes });
+		const entry: UndoEntry = { type: "patch", kind: txn.kind, changes };
+		// 源码落盘时仍可拖动画框。只推迟入栈，避免撤销错弹刚发生的移动。
+		if (this.pendingPatches && !this.pendingPatches.signal.aborted) this.pendingPatches.entries.push(entry);
+		else this.recordEntry(entry);
 	}
 
 	private recordEntry(entry: UndoEntry): void {
 		this.undoHistory.record(entry);
 		this.emit("history");
+	}
+
+	/** 读改写和撤销共用队列；在入队时捕获版本，重载连尚未开始的旧操作也一并作废。 */
+	private enqueueEdit<T>(edit: (signal: AbortSignal) => Promise<T>): Promise<T> {
+		const { signal } = this.edits;
+		const run = this.editQueue.then(async () => {
+			const patches: UndoEntry[] = [];
+			this.pendingPatches = { signal, entries: patches };
+			try {
+				return await edit(signal);
+			} finally {
+				this.pendingPatches = null;
+				if (!signal.aborted) {
+					for (const patch of patches) this.recordEntry(patch);
+				}
+			}
+		});
+		this.editQueue = run.then(
+			() => undefined,
+			() => undefined,
+		);
+		return run;
+	}
+
+	/** 切换工作区内容前，先停止接收新编辑，再等已经发出的写入结束。 */
+	async waitForEdits(): Promise<void> {
+		await this.editQueue;
+		await this.writing;
+	}
+
+	private frameSourcePath(id: string): string | null {
+		if (!id || /[/\\:\0]/.test(id) || !isFrameFile(`${id}.tsx`)) return null;
+		const frame = this.manifest.frames.find((entry) => entry.id === id);
+		return frame?.file === `frames/${id}.tsx` ? `${this.dirPath}/${frame.file}` : null;
+	}
+
+	readFrameSource(id: string): Promise<string> {
+		return this.enqueueEdit(async (signal) => {
+			const path = this.frameSourcePath(id);
+			if (!path || signal.aborted) throw new Error("Invalid frame");
+			const file = await this.ctx.fs.readFile(path);
+			if (signal.aborted || path !== this.frameSourcePath(id) || file.encoding === "base64") {
+				throw new Error("Invalid frame source");
+			}
+			return file.content;
+		});
+	}
+
+	saveLayerEdit(id: string, before: string, after: string): Promise<boolean> {
+		return this.enqueueEdit(async (signal) => {
+			if (!(await this.replaceLayerSource(id, before, after, signal)) || signal.aborted) return false;
+			if (before !== after) this.recordEntry({ type: "layer", id, before, after });
+			return true;
+		});
+	}
+
+	/** 保存、撤销和重做均比较整份源码，不能只核对改动的那一小段。 */
+	private async replaceLayerSource(id: string, before: string, after: string, signal: AbortSignal): Promise<boolean> {
+		const path = this.frameSourcePath(id);
+		if (!path || signal.aborted) return false;
+		let file;
+		try {
+			file = await this.ctx.fs.readFile(path);
+		} catch (error) {
+			// 宿主的 readFile 异常不带 errno。只有帧确实消失才是冲突，其他 IO 错误上抛。
+			if (signal.aborted || (await this.ctx.fs.stat(path)) === null) return false;
+			throw error;
+		}
+		if (signal.aborted || path !== this.frameSourcePath(id) || file.encoding === "base64" || file.content !== before) {
+			return false;
+		}
+		// 这次预读允许重载/销毁取消尚未发出的编辑；跨窗口的最终核对和写入必须由宿主执行。
+		if (before === after) return true;
+		if (!this.ctx.fs.replaceFrameSource) return false;
+		return (await this.ctx.fs.replaceFrameSource(path, before, after)) && !signal.aborted;
 	}
 
 	/** User drag/resize on the canvas — manifest-only, never written back to tsx. */
@@ -481,7 +565,7 @@ export class DesignSession {
 	 * Canvas "Frame" tool: scaffold a blank frame tsx at an explicit canvas spot.
 	 * `radius` 随新建一并落进 manifest（预设尺寸带设备圆角），这样新建仍是撤销栈里的一条。
 	 */
-	async createFrame(
+	createFrame(
 		title: string,
 		width: number,
 		height: number,
@@ -489,6 +573,19 @@ export class DesignSession {
 		y: number,
 		radius?: number,
 	): Promise<string> {
+		return this.enqueueEdit((signal) => this.createFrameInner(signal, title, width, height, x, y, radius));
+	}
+
+	private async createFrameInner(
+		signal: AbortSignal,
+		title: string,
+		width: number,
+		height: number,
+		x: number,
+		y: number,
+		radius?: number,
+	): Promise<string> {
+		signal.throwIfAborted();
 		const existing = new Set(this.manifest.frames.map((frame) => frame.id));
 		let index = this.manifest.frames.length + 1;
 		let id = `frame-${index}`;
@@ -496,12 +593,15 @@ export class DesignSession {
 			index += 1;
 			id = `frame-${index}`;
 		}
-		this.pendingPlacements.set(id, { x, y });
 		const background = blankFrameBackground(await this.readThemeCss());
+		signal.throwIfAborted();
+		this.pendingPlacements.set(id, { x, y });
 		// 带圆角的预设把声明也写进 tsx：agent 读源码就知道这是一台有圆角的设备。
 		const source = blankFrameSource(title, width, height, background, radius);
 		await this.ctx.fs.writeFile(`${this.dirPath}/frames/${id}.tsx`, source);
+		signal.throwIfAborted();
 		await this.reconcile();
+		signal.throwIfAborted();
 		const created = this.manifest.frames.find((frame) => frame.id === id);
 		if (created) {
 			if (radius !== undefined) {
@@ -535,23 +635,27 @@ export class DesignSession {
 		};
 	}
 
-	/**
-	 * 画布上重命名 frame：写回 tsx 的 meta 声明（标题的真相在那里），manifest 先
-	 * 乐观更新——文件监听到 reconcile 有防抖，等它回来标题会先跳回旧值再变。
-	 */
-	async renameFrame(id: string, rawTitle: string): Promise<void> {
-		await this.renameFrameInner(id, rawTitle, true);
+	/** 标题的真相在 tsx 的 meta 声明里；写回后立即同步 manifest，不等文件监听的防抖。 */
+	renameFrame(id: string, rawTitle: string): Promise<void> {
+		return this.enqueueEdit((signal) => this.renameFrameInner(id, rawTitle, true, signal));
 	}
 
-	private async renameFrameInner(id: string, rawTitle: string, record: boolean): Promise<void> {
+	private async renameFrameInner(id: string, rawTitle: string, record: boolean, signal: AbortSignal): Promise<void> {
 		const frame = this.manifest.frames.find((entry) => entry.id === id);
-		if (!frame) return;
+		const path = this.frameSourcePath(id);
+		if (!frame || signal.aborted) return;
+		if (!path) throw new Error("Invalid frame");
 		const title = sanitizeFrameTitle(rawTitle);
 		if (!title || title === frame.title) return;
-		const path = `${this.dirPath}/${frame.file}`;
 		const source = (await this.ctx.fs.readFile(path)).content;
+		if (signal.aborted) return;
+		if (path !== this.frameSourcePath(id) || parseFrameMeta(source, id).title !== frame.meta.title) {
+			throw new Error("Frame title changed");
+		}
 		const next = withFrameTitle(source, title);
 		if (next === null) throw new Error(`frame meta declaration not found in ${frame.file}`);
+		if (!(await this.ctx.fs.replaceFrameSource?.(path, source, next))) throw new Error("Frame source changed");
+		if (signal.aborted) return;
 		this.manifest = {
 			...this.manifest,
 			frames: this.manifest.frames.map((entry) =>
@@ -559,52 +663,46 @@ export class DesignSession {
 			),
 		};
 		this.emit("frames");
-		await this.ctx.fs.writeFile(path, next);
 		await this.persist();
-		if (record) this.recordEntry({ type: "rename", id, before: frame.title, after: title });
+		if (record && !signal.aborted) this.recordEntry({ type: "rename", id, before: frame.title, after: title });
 	}
 
 	/**
 	 * 画布右键「删除 Frame」：包里的 tsx 才是真相，删掉源码后 reconcile
 	 * 自然会把它从 manifest 里摘掉，不必单独改 manifest。
 	 */
-	async deleteFrame(id: string): Promise<void> {
-		const frame = this.manifest.frames.find((entry) => entry.id === id);
-		if (!frame) return;
-		const fields = fieldsOf(frame);
-		// 删除前先把源码存下来：撤销要靠它把文件写回去（宿主的删除没有回收站）。
-		let source: string | null = null;
-		try {
-			source = (await this.ctx.fs.readFile(`${this.dirPath}/${frame.file}`)).content;
-		} catch {
-			source = null;
-		}
-		await this.ctx.fs.delete(`${this.dirPath}/${frame.file}`);
-		await this.reconcile();
-		if (source !== null) this.recordEntry({ type: "delete", id, source, fields });
+	deleteFrame(id: string): Promise<void> {
+		return this.enqueueEdit(async (signal) => {
+			const frame = this.manifest.frames.find((entry) => entry.id === id);
+			const path = this.frameSourcePath(id);
+			if (!frame || !path || signal.aborted) return;
+			const fields = fieldsOf(frame);
+			// 删除前先把源码存下来：撤销要靠它把文件写回去（宿主的删除没有回收站）。
+			const source = (await this.ctx.fs.readFile(path)).content;
+			if (signal.aborted || path !== this.frameSourcePath(id)) return;
+			await this.ctx.fs.delete(path);
+			if (signal.aborted) return;
+			await this.reconcile();
+			if (!signal.aborted) this.recordEntry({ type: "delete", id, source, fields });
+		});
 	}
 
 	/** 撤销用户的上一步操作。串行执行：连按快捷键时，上一步（可能要写文件）没落定不会开始下一步。 */
 	undo(): Promise<UndoOutcome> {
-		return this.enqueueUndo("undo");
+		return this.enqueueEdit((signal) => this.stepHistory("undo", signal));
 	}
 
 	redo(): Promise<UndoOutcome> {
-		return this.enqueueUndo("redo");
+		return this.enqueueEdit((signal) => this.stepHistory("redo", signal));
 	}
 
-	private enqueueUndo(direction: "undo" | "redo"): Promise<UndoOutcome> {
-		const run = this.undoQueue.then(() => this.stepHistory(direction));
-		this.undoQueue = run.catch(() => undefined);
-		return run;
-	}
-
-	private async stepHistory(direction: "undo" | "redo"): Promise<UndoOutcome> {
+	private async stepHistory(direction: "undo" | "redo", signal: AbortSignal): Promise<UndoOutcome> {
 		const history = this.undoHistory;
 		const entry = direction === "undo" ? history.undoTop : history.redoTop;
-		if (!entry) return { status: "empty" };
+		if (!entry || signal.aborted) return { status: "empty" };
 		const kind = entryKind(entry);
-		const ids = await this.applyEntry(entry, direction);
+		const ids = await this.applyEntry(entry, direction, signal);
+		if (signal.aborted) return { status: "empty" };
 		if (ids === null) {
 			// 这一步之后 frame 被别处改动过（多半是 agent）：放弃它，不静默覆盖。
 			if (direction === "undo") history.dropUndoTop();
@@ -619,7 +717,7 @@ export class DesignSession {
 	}
 
 	/** 执行一条记录；返回受影响的 frame id，前置条件不成立（已被改动）返回 null。 */
-	private async applyEntry(entry: UndoEntry, direction: "undo" | "redo"): Promise<string[] | null> {
+	private async applyEntry(entry: UndoEntry, direction: "undo" | "redo", signal: AbortSignal): Promise<string[] | null> {
 		const undoing = direction === "undo";
 		switch (entry.type) {
 			case "patch": {
@@ -634,15 +732,21 @@ export class DesignSession {
 				void this.persist();
 				return entry.changes.map((change) => change.id);
 			}
+			case "layer": {
+				const before = undoing ? entry.after : entry.before;
+				const after = undoing ? entry.before : entry.after;
+				return (await this.replaceLayerSource(entry.id, before, after, signal)) ? [entry.id] : null;
+			}
 			case "create":
-				return undoing ? this.removeFrameFile(entry.id, entry.source) : this.restoreFrameFile(entry);
 			case "delete":
-				return undoing ? this.restoreFrameFile(entry) : this.removeFrameFile(entry.id, entry.source);
+				return undoing === (entry.type === "create")
+					? this.removeFrameFile(entry.id, entry.source, signal)
+					: this.restoreFrameFile(entry, signal);
 			case "rename": {
 				const frame = this.manifest.frames.find((candidate) => candidate.id === entry.id);
 				if (!frame || frame.title !== (undoing ? entry.after : entry.before)) return null;
 				try {
-					await this.renameFrameInner(entry.id, undoing ? entry.before : entry.after, false);
+					await this.renameFrameInner(entry.id, undoing ? entry.before : entry.after, false, signal);
 				} catch {
 					return null;
 				}
@@ -652,30 +756,36 @@ export class DesignSession {
 	}
 
 	/** 删掉 frame 的源码；文件内容已不是记录里的那份（被 agent 画过）就不动它。 */
-	private async removeFrameFile(id: string, source: string): Promise<string[] | null> {
-		const frame = this.manifest.frames.find((candidate) => candidate.id === id);
-		if (!frame) return null;
-		const path = `${this.dirPath}/${frame.file}`;
+	private async removeFrameFile(id: string, source: string, signal: AbortSignal): Promise<string[] | null> {
+		const path = this.frameSourcePath(id);
+		if (!path) return null;
 		try {
 			if ((await this.ctx.fs.readFile(path)).content !== source) return null;
 		} catch {
 			return null;
 		}
+		if (signal.aborted || path !== this.frameSourcePath(id)) return null;
 		await this.ctx.fs.delete(path);
+		if (signal.aborted) return null;
 		await this.reconcile();
 		return [id];
 	}
 
 	/** 把源码按原 id、原位置写回去，再补上用户调过的尺寸 / 圆角 / 展开态。id 已被占用就不动。 */
-	private async restoreFrameFile(entry: { id: string; source: string; fields: FrameFields }): Promise<string[] | null> {
+	private async restoreFrameFile(
+		entry: { id: string; source: string; fields: FrameFields },
+		signal: AbortSignal,
+	): Promise<string[] | null> {
 		const path = `${this.dirPath}/frames/${entry.id}.tsx`;
 		if (this.manifest.frames.some((frame) => frame.id === entry.id) || (await this.ctx.fs.stat(path)) !== null) {
 			return null;
 		}
+		if (signal.aborted) return null;
 		this.pendingPlacements.set(entry.id, { x: entry.fields.x, y: entry.fields.y });
 		await this.ctx.fs.writeFile(path, entry.source);
+		if (signal.aborted) return null;
 		await this.reconcile();
-		if (!this.manifest.frames.some((frame) => frame.id === entry.id)) return null;
+		if (signal.aborted || !this.manifest.frames.some((frame) => frame.id === entry.id)) return null;
 		this.applyFields(entry.id, entry.fields);
 		this.emit("frames");
 		void this.persist();

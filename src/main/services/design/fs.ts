@@ -1,4 +1,5 @@
-import { mkdir, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { lstat, mkdir, open, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type {
   DesignFsEntry,
@@ -14,7 +15,76 @@ import { IGNORED_DIR_NAMES } from '../filesWorkspace';
 import { DesignServiceError, isErrno, MAX_FILE_BYTES, MAX_LIST_FILES, tooLarge } from './errors';
 import { mimeType, readBounded } from './files';
 import { resolveDesignRoot } from './roots';
-import { checkedPath } from './security';
+import { checkedPath, isFrameSourcePath } from './security';
+
+// 同一画框可能由主窗口、独立窗口经不同的 session/project 根访问。按规范文件路径排队。
+const mutations = new Map<string, Promise<void>>();
+async function mutateFiles<T>(
+  root: string,
+  rels: string[],
+  mode: true | 'createOnly',
+  task: (...files: string[]) => Promise<T>
+): Promise<T> {
+  const files = await Promise.all(rels.map((rel) => checkedPath(root, rel, mode)));
+  const keys = files.map((file) =>
+    process.platform === 'win32' || process.platform === 'darwin'
+      ? file.normalize().toLowerCase()
+      : file
+  );
+  const previous = keys.map((key) => mutations.get(key));
+  const turn = Promise.withResolvers<void>();
+  for (const key of keys) mutations.set(key, turn.promise);
+  try {
+    if (previous.some(Boolean)) {
+      await Promise.all(previous);
+      for (const [i, rel] of rels.entries()) {
+        if ((await checkedPath(root, rel, mode)) !== files[i])
+          throw new DesignServiceError('PERMISSION_DENIED', 'Design path changed while waiting');
+      }
+    }
+    return await task(...files);
+  } finally {
+    turn.resolve();
+    for (const key of keys) if (mutations.get(key) === turn.promise) mutations.delete(key);
+  }
+}
+
+async function replaceFrameSource(
+  root: string,
+  file: string,
+  { rel, before, after }: Extract<DesignFsRequest, { op: 'replaceFrameSource' }>
+): Promise<boolean> {
+  if (Buffer.byteLength(before) > MAX_FILE_BYTES || Buffer.byteLength(after) > MAX_FILE_BYTES)
+    tooLarge();
+  const expected = Buffer.from(before);
+  const temp = path.join(path.dirname(file), `.frame-${randomUUID()}.tmp`);
+  let staged = false;
+  try {
+    const info = await lstat(file);
+    if (!info.isFile()) throw new DesignServiceError('INVALID_ARGUMENT', 'Expected a frame file');
+    if (info.size > MAX_FILE_BYTES) tooLarge();
+    if (before !== after) {
+      const handle = await open(temp, 'wx', info.mode & 0o777);
+      staged = true;
+      try {
+        await handle.writeFile(after);
+      } finally {
+        await handle.close();
+      }
+      if ((await checkedPath(root, rel, 'createOnly')) !== file) return false;
+    }
+    // 不协作的外部进程仍可在比对和 rename 之间改盘；尽量缩短这个窗口。
+    if (!(await readBounded(file)).equals(expected)) return false;
+    if (staged) await rename(temp, file);
+    staged = false;
+    return true;
+  } catch (error) {
+    if (isErrno(error, 'ENOENT')) return false;
+    throw error;
+  } finally {
+    if (staged) await rm(temp, { force: true });
+  }
+}
 
 export async function designFs(request: DesignFsRequest): Promise<DesignFsResponse> {
   const root = (await resolveDesignRoot(request.root)).path;
@@ -26,29 +96,45 @@ export async function designFsAtRoot(
   request: DesignFsRequest
 ): Promise<DesignFsResponse> {
   if (request.op === 'rename') {
-    const from = await checkedPath(root, request.from, true);
-    const to = await checkedPath(root, request.to, true);
-    await mkdir(path.dirname(to), { recursive: true });
-    await rename(from, to);
+    await mutateFiles(root, [request.from, request.to], true, async (from, to) => {
+      await mkdir(path.dirname(to), { recursive: true });
+      await rename(from, to);
+    });
     return { ok: true };
   }
-  const writing =
-    request.op === 'writeFile' || request.op === 'delete' || request.op === 'createDirectory';
-  const exclusive = request.op === 'writeFile' && request.createOnly;
-  const file = await checkedPath(root, request.rel, exclusive ? 'createOnly' : writing);
+  if (request.op === 'replaceFrameSource') {
+    if (!isFrameSourcePath(request.rel, root))
+      throw new DesignServiceError('PERMISSION_DENIED', 'Expected a .vetd frame source');
+    // 沿用独占新建的无别名校验，但只能替换已有普通文件。
+    const replaced = await mutateFiles(root, [request.rel], 'createOnly', (file) =>
+      replaceFrameSource(root, file, request)
+    );
+    return { ok: true, replaced };
+  }
+  if (request.op === 'writeFile') {
+    await mutateFiles(
+      root,
+      [request.rel],
+      request.createOnly ? 'createOnly' : true,
+      async (file) => {
+        const bytes = Buffer.from(request.content, request.encoding);
+        if (bytes.length > MAX_FILE_BYTES) tooLarge();
+        await mkdir(path.dirname(file), { recursive: true });
+        await writeFile(file, bytes, { flag: request.createOnly ? 'wx' : 'w' });
+      }
+    );
+    return { ok: true };
+  }
+  if (request.op === 'delete') {
+    await mutateFiles(root, [request.rel], true, (file) =>
+      rm(file, { recursive: true, force: true })
+    );
+    return { ok: true };
+  }
+  const file = await checkedPath(root, request.rel, request.op === 'createDirectory');
   switch (request.op) {
-    case 'writeFile': {
-      const bytes = Buffer.from(request.content, request.encoding);
-      if (bytes.length > MAX_FILE_BYTES) tooLarge();
-      await mkdir(path.dirname(file), { recursive: true });
-      await writeFile(file, bytes, { flag: exclusive ? 'wx' : 'w' });
-      return { ok: true };
-    }
     case 'createDirectory':
       await mkdir(file, { recursive: true });
-      return { ok: true };
-    case 'delete':
-      await rm(file, { recursive: true, force: true });
       return { ok: true };
     case 'stat': {
       try {

@@ -12,6 +12,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
 	designs: [] as string[],
 	startDesignServer: vi.fn(),
+	waitForEdits: vi.fn(async () => {}),
 	replaceFrames: (_ids: readonly string[]) => {},
 	// 必须是稳定引用：t 在开设计那个 effect 的依赖里，每次渲染换新函数会无限重开。
 	t: (key: string) => key,
@@ -49,6 +50,7 @@ vi.mock("../src/vetd/design-session", () => ({
 		open(): Promise<void> {
 			return Promise.resolve();
 		}
+		waitForEdits = mocks.waitForEdits;
 		dispose(): void {}
 	},
 }));
@@ -162,6 +164,21 @@ it("leaves a request for another project's cwd for that project's canvas", async
 
 	expect(picker().value).toBe(FIRST);
 	expect(mocks.startDesignServer).toHaveBeenCalledTimes(1);
+});
+
+it("does not dispose a canvas with outstanding edits when a file-tree request switches designs", async () => {
+	const { promise, resolve } = Promise.withResolvers<void>();
+	mocks.waitForEdits.mockReturnValueOnce(promise);
+	await act(async () => root.render(<CanvasTab />));
+	await flush();
+	mocks.designs = [FIRST, SECOND];
+	await act(async () => setPendingDesignPath(SECOND, "C:/project"));
+	await flush();
+	expect(picker().value).toBe(FIRST);
+	expect(picker().disabled).toBe(true);
+	await act(async () => resolve());
+	await flush();
+	expect(picker().value).toBe(SECOND);
 });
 
 it("空画布收到首个画框后能直接进入交互，不用重开画布", async () => {

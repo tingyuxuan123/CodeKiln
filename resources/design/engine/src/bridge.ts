@@ -7,12 +7,13 @@
  *
  * Message contract (both directions carry `{ vetd: true }`):
  *   parent → iframe: set-mode | show-frame | navigate | reload | clear-selection | capture
- *                    | resolve-element | interaction-config | frame-radius
+ *                    | resolve-element | interaction-config | frame-radius | layer-preview
  *   iframe → parent: ready | rendered | selected | exit-inspect | captured | hmr-updated
  *                    | frame-error | context-menu | navigated | wheel | space | element-resolved
  *                    | storage | status-bar-kind
  */
 import { pathOfFrame } from "./routes";
+import { createLayerPreview } from "./layer-preview";
 import { isRoundFrame } from "./round-frame";
 import { watchCustomStatusBar } from "./status-bar-probe";
 import { setTouchMode } from "./touch";
@@ -535,10 +536,16 @@ export function installBridge(host: BridgeHost): void {
 		true,
 	);
 
+	const previewLayer = createLayerPreview(() => host.getFrameId());
 	window.addEventListener("message", (event: MessageEvent) => {
 		const data = event.data as Record<string, unknown> | null;
 		if (!data || data.vetd !== true) return;
 		switch (data.type) {
+			case "layer-preview":
+				if (import.meta.env.DEV && event.source === window.parent && window.parent !== window) {
+					previewLayer(event.data.draft);
+				}
+				return;
 			case "set-mode":
 				setMode(data.mode === "inspect" ? "inspect" : "off");
 				return;
@@ -591,6 +598,7 @@ export function installBridge(host: BridgeHost): void {
 				return;
 			}
 			case "capture": {
+				previewLayer(null);
 				const requestId = typeof data.requestId === "string" ? data.requestId : "";
 				// keepHighlight: bake the selected-element outline into the shot (used by
 				// "让 Vetta 调整" so the model SEES which element the user means).
@@ -649,6 +657,7 @@ export function installBridge(host: BridgeHost): void {
 	});
 
 	if (import.meta.hot) {
+		import.meta.hot.on("vite:beforeUpdate", () => previewLayer(null));
 		import.meta.hot.on("vite:afterUpdate", () => {
 			// Overlays may point at stale rects after an HMR swap.
 			moveOverlay(hoverOverlay, null);

@@ -122,6 +122,14 @@ export function createDesignContext(host?: DesignContextHost): PluginContext {
     async writeFile(path, content, encoding = 'utf8') {
       unwrap(await api().fs({ op: 'writeFile', ...designPaths.map(path), content, encoding }));
     },
+    async replaceFrameSource(path, before, after) {
+      const result = unwrap(
+        await api().fs({ op: 'replaceFrameSource', ...designPaths.map(path), before, after })
+      );
+      if (!('replaced' in result) || typeof result.replaced !== 'boolean')
+        throw new Error('Missing frame replacement result');
+      return result.replaced;
+    },
     async stat(path) {
       const result = unwrap(await api().fs({ op: 'stat', ...designPaths.map(path) }));
       if (!('stat' in result)) throw new Error('Missing file stat');

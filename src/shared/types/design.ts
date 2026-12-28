@@ -63,6 +63,7 @@ export type DesignFsRequest = { root: DesignRootRef } & (
   | { op: 'readFile'; rel: string }
   | { op: 'readBinaryFile'; rel: string }
   | { op: 'writeFile'; rel: string; content: string; encoding: DesignFsEncoding; createOnly?: true }
+  | { op: 'replaceFrameSource'; rel: string; before: string; after: string }
   | { op: 'stat'; rel: string }
   | { op: 'rename'; from: string; to: string }
   | { op: 'delete'; rel: string }
@@ -78,6 +79,7 @@ export type DesignFsRequest = { root: DesignRootRef } & (
 export type DesignFsResponse =
   | DesignResult<{ entries: DesignFsEntry[] }>
   | DesignResult<{ content: string; encoding: DesignFsEncoding }>
+  | DesignResult<{ replaced: boolean }>
   | DesignResult<{ data: string; mimeType: string; size: number }>
   | DesignResult<{ stat: { size: number; modifiedAt: number; createdAt: number } | null }>
   | DesignResult<{ files: Array<{ name: string; rel: string }> }>

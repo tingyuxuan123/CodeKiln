@@ -3,6 +3,38 @@ import { parseDesignRequest } from './parsers';
 
 const root = { kind: 'session', sessionId: 'session-1' };
 describe('设计 IPC unknown 收窄', () => {
+  it('有条件替换只接受有界的帧源码，不接收路径别名、写入选项或其他产物', () => {
+    const edit = {
+      root,
+      op: 'replaceFrameSource',
+      rel: 'designs/demo.vetd/frames/board-01.tsx',
+      before: '原文',
+      after: '改后',
+    };
+    expect(parseDesignRequest('fs', edit)).toEqual(edit);
+    for (const patch of [
+      { before: undefined },
+      { after: 42 },
+      { after: 'x'.repeat(32 * 1024 * 1024 + 1) },
+      { before: '\ud800' },
+      { encoding: 'utf8' },
+      { createOnly: true },
+      { root: { ...root, path: '/other' } },
+      ...[
+        'src/frames/home.tsx',
+        'demo.vetd/frames/../home.tsx',
+        'demo.vetd//frames/home.tsx',
+        'demo.vetd/frames/_layout.tsx',
+        'demo.vetd/frames/nested/home.tsx',
+        'demo.vetd/frames/home:alias.tsx',
+        'demo.vetd/frames/home.ts',
+        'demo.vetd/theme.css',
+      ].map((rel) => ({ rel })),
+    ]) {
+      expect(parseDesignRequest('fs', { ...edit, ...patch })).toBeNull();
+    }
+  });
+
   it('仅在写文件时接受显式的只新建标记，不接受自定义文件打开参数', () => {
     const write = {
       root,

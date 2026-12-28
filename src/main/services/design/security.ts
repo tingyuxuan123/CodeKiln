@@ -1,5 +1,6 @@
 import { lstat, realpath } from 'node:fs/promises';
 import path from 'node:path';
+import { sourceDesignFile } from '@shared/design/sourceBundle';
 import { DesignServiceError, isErrno } from './errors';
 
 export function isRelativePath(value: unknown): value is string {
@@ -13,6 +14,20 @@ export function isRelativePath(value: unknown): value is string {
     !value.split('/').includes('..')
   );
 }
+/** 解析 IPC 时尚不知道 root，执行时须再核对裸 frames/ 的根确实是设计包。 */
+export function isFrameSourcePath(rel: string, root?: string): boolean {
+  if (!isRelativePath(rel) || rel.includes(':')) return false;
+  const parts = rel.split('/');
+  if (parts.some((p) => !p || p.startsWith('.') || p === 'node_modules')) return false;
+  if (parts.length === 2) {
+    return (
+      /^frames\/[^_][^/]*\.tsx$/.test(rel) &&
+      (root === undefined || /^[^.].*\.vetd$/.test(path.basename(root)))
+    );
+  }
+  return sourceDesignFile(rel)?.kind === 'frame';
+}
+
 /** Upstream scaffold/import/notes/snapshots/direction/apply all write inside a design package.
  * migrate also uses .vetd.d + .vetd.migrating; gallery writes design-resources/<id>;
  * materials/export-tool writes <design>-frames[-N].pdf or <design>-frames[-N]/*.png.

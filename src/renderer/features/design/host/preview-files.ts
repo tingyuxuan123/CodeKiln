@@ -83,6 +83,8 @@ function boundContext(
   };
   const fs: PluginContext['fs'] = {
     ...ctx.fs,
+    // 预览和导入无需编辑图层，不能继承按全局根映射的写入能力。
+    replaceFrameSource: undefined,
     async stat(path) {
       await validate();
       const result = unwrap(

@@ -15,7 +15,7 @@ import { ControlBar } from "../src/canvas/ControlBar";
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-function render(history: Parameters<typeof ControlBar>[0]["history"]) {
+function render(history: Parameters<typeof ControlBar>[0]["history"], onToolChange = vi.fn()) {
 	const host = document.createElement("div");
 	document.body.appendChild(host);
 	const root = createRoot(host);
@@ -29,7 +29,8 @@ function render(history: Parameters<typeof ControlBar>[0]["history"]) {
 				notesVisible
 				onToggleNotes={() => {}}
 				history={history}
-				onToolChange={() => {}}
+				onToolChange={onToolChange}
+				allowLayers={Boolean(history)}
 				onZoomDelta={() => {}}
 				onZoomReset={() => {}}
 				onDesignSystems={() => {}}
@@ -71,5 +72,14 @@ it("disables undo / redo when the stacks are empty and names the action otherwis
 it("hides the group when no history is wired", () => {
 	const view = render(undefined);
 	expect(view.button("controlbar.undo")).toBeNull();
+	expect(view.button("layer.edit")).toBeNull();
+	view.cleanup();
+});
+
+it("offers a separate layer tool in writable designs", () => {
+	const onToolChange = vi.fn();
+	const view = render({ canUndo: false, canRedo: false, undoLabel: null, redoLabel: null, onUndo: vi.fn(), onRedo: vi.fn() }, onToolChange);
+	act(() => view.button("layer.edit")?.click());
+	expect(onToolChange).toHaveBeenCalledWith("layers");
 	view.cleanup();
 });

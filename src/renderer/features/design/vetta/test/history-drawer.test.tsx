@@ -24,7 +24,8 @@ import type { DesignSession } from "../src/vetd/design-session";
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const session = { dirPath: "/w/a.vetd" } as unknown as DesignSession;
+const waitForEdits = vi.fn(async () => {});
+const session = { dirPath: "/w/a.vetd", waitForEdits } as unknown as DesignSession;
 const onPeek = vi.fn();
 const onRestored = vi.fn();
 
@@ -109,6 +110,8 @@ describe("HistoryDrawer", () => {
 	});
 
 	it("恢复要先过二次确认", async () => {
+		const edits = Promise.withResolvers<void>();
+		waitForEdits.mockReturnValueOnce(edits.promise);
 		await render();
 		await act(async () => {
 			buttonsWithText("history.restore")[0]?.click();
@@ -122,6 +125,8 @@ describe("HistoryDrawer", () => {
 		await act(async () => {
 			buttonsWithText("history.confirm.ok")[0]?.click();
 		});
+		expect(restoreDesign).not.toHaveBeenCalled();
+		await act(async () => edits.resolve());
 		expect(restoreDesign).toHaveBeenCalledTimes(1);
 		expect(restoreDesign.mock.calls[0]?.[2]).toMatchObject({ sha: "c2" });
 	});

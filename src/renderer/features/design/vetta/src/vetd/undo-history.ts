@@ -9,7 +9,7 @@ import type { VetdFrameEntry } from "./manifest-types";
  */
 
 /** 一次用户操作的类别；界面据此显示「撤销 xxx」。 */
-export type UndoKind = "move" | "resize" | "arrange" | "radius" | "size" | "expand" | "create" | "delete" | "rename";
+export type UndoKind = "move" | "resize" | "arrange" | "radius" | "size" | "expand" | "create" | "delete" | "rename" | "layer";
 
 /** manifest 里属于「用户在画布上调的」那几个字段。radius 缺省 = 默认圆角，expanded 缺省 = 收起。 */
 export interface FrameFields {
@@ -29,14 +29,21 @@ export type UndoEntry =
 	  }
 	| { type: "create"; id: string; source: string; fields: FrameFields }
 	| { type: "delete"; id: string; source: string; fields: FrameFields }
+	| { type: "layer"; id: string; before: string; after: string }
 	| { type: "rename"; id: string; before: string; after: string };
 
 export function entryKind(entry: UndoEntry): UndoKind {
 	return entry.type === "patch" ? entry.kind : entry.type;
 }
 
-/** 栈深上限：够用，也限制了删除记录里保存的源码占多少内存。 */
 export const UNDO_LIMIT = 100;
+/** 保留完整源码才能逐字校验冲突。按 UTF-16 码元给快照约 32 MiB 预算，超大单步仍可撤销。 */
+const SOURCE_LIMIT = 16 * 1024 * 1024;
+
+function sourceLength(entry: UndoEntry): number {
+	if (entry.type === "layer") return entry.before.length + entry.after.length;
+	return entry.type === "create" || entry.type === "delete" ? entry.source.length : 0;
+}
 
 export function fieldsOf(frame: Pick<VetdFrameEntry, "x" | "y" | "width" | "height" | "radius" | "expanded">): FrameFields {
 	return {
@@ -69,6 +76,11 @@ export class UndoHistory {
 		this.undoStack.push(entry);
 		if (this.undoStack.length > UNDO_LIMIT) this.undoStack.shift();
 		this.redoStack = [];
+		let total = this.undoStack.reduce((sum, item) => sum + sourceLength(item), 0);
+		while (total > SOURCE_LIMIT && this.undoStack.length > 1) {
+			total -= sourceLength(this.undoStack[0]);
+			this.undoStack.shift();
+		}
 	}
 
 	get undoTop(): UndoEntry | undefined {

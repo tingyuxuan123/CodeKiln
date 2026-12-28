@@ -88,6 +88,7 @@ export function HistoryDrawer({ session, peekSha, onPeek, onRestored, offsetTop,
 		setConfirming(null);
 		setBusy(target.sha);
 		try {
+			await session.waitForEdits();
 			await restoreDesign(getPluginCtx(), session.dirPath, target, { session });
 			onRestored();
 			await refresh();

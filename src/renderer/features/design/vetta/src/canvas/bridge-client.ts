@@ -4,6 +4,7 @@
  * postMessage traffic per frame iframe.
  */
 import { parseStorageEntries, type StorageEntries } from "@design-engine/src/storage-sync";
+import type { LayerPreview } from "@design-engine/src/layer-preview";
 import { designFrameOrigin } from "../shared/frame-origin";
 
 export interface SelectedElementPayload {
@@ -339,6 +340,10 @@ export class BridgeHub {
 
 	clearSelection(frameId: string): void {
 		this.post(frameId, { type: "clear-selection" });
+	}
+
+	previewLayer(frameId: string, draft: LayerPreview | null): void {
+		this.post(frameId, { type: "layer-preview", draft });
 	}
 
 	/**

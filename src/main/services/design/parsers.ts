@@ -23,7 +23,7 @@ import { MOONVY_SELECTION_LIMIT } from '@shared/types/design';
 import { MAX_FILE_BYTES, record } from './errors';
 import { externalUrl } from './network';
 import { validDesignProjectName } from './projects';
-import { isRelativePath, isStoragePath } from './security';
+import { isFrameSourcePath, isRelativePath, isStoragePath } from './security';
 
 export const token = (v: unknown): v is string =>
   typeof v === 'string' && v.length > 0 && v.length <= 256 && !v.includes('\0');
@@ -203,6 +203,18 @@ export function parseFs(v: unknown): DesignFsRequest | null {
       : null;
   if (!isRelativePath(v.rel)) return null;
   const base = { root, rel: v.rel };
+  if (v.op === 'replaceFrameSource') {
+    if (
+      !keys(v, ['root', 'op', 'rel', 'before', 'after']) ||
+      !isFrameSourcePath(v.rel) ||
+      !text(v.before, MAX_FILE_BYTES) ||
+      !text(v.after, MAX_FILE_BYTES) ||
+      !v.before.isWellFormed() ||
+      !v.after.isWellFormed()
+    )
+      return null;
+    return { ...base, op: v.op, before: v.before, after: v.after };
+  }
   if (v.op === 'writeFile') {
     if (
       !text(v.content) ||

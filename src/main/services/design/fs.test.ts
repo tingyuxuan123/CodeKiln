@@ -1,8 +1,19 @@
-import { mkdir, mkdtemp, rm, symlink, truncate, writeFile } from 'node:fs/promises';
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  symlink,
+  truncate,
+  writeFile,
+} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
+import * as files from './files';
 import { designFsAtRoot } from './fs';
+import * as security from './security';
 
 const temps: string[] = [];
 const root = { kind: 'project', projectId: 'fixture' } as const;
@@ -12,8 +23,132 @@ async function temp() {
   return dir;
 }
 afterEach(async () => {
+  vi.restoreAllMocks();
   await Promise.all(temps.splice(0).map((p) => rm(p, { recursive: true, force: true })));
 });
+
+const edit = {
+  root,
+  op: 'replaceFrameSource',
+  rel: 'a.vetd/frames/home.tsx',
+  before: '图层\r\n',
+  after: '新图层\r\n',
+} as const;
+
+async function frameFixture() {
+  const dir = await temp();
+  const file = path.join(dir, edit.rel);
+  const frames = path.dirname(file);
+  await mkdir(frames, { recursive: true });
+  await writeFile(file, edit.before);
+  return { dir, file, frames };
+}
+
+it('同一文件在不同窗口和不同权威根中竞争同一基线，只有一次替换成功', async () => {
+  const { dir, file, frames } = await frameFixture();
+  const results = await Promise.all(
+    Array.from({ length: 8 }, (_, i) =>
+      i % 2
+        ? designFsAtRoot(dir, { ...edit, after: `edit-${i}` })
+        : designFsAtRoot(path.join(dir, 'a.vetd'), {
+            ...edit,
+            root: { kind: 'session', sessionId: 'other-window' },
+            rel: 'frames/home.tsx',
+            after: `edit-${i}`,
+          })
+    )
+  );
+  const winners = results.map((r) => r.ok && 'replaced' in r && r.replaced);
+  expect(winners.filter(Boolean)).toHaveLength(1);
+  expect(await readFile(file, 'utf8')).toBe(`edit-${winners.indexOf(true)}`);
+  expect(await readdir(frames)).toEqual(['home.tsx']);
+});
+
+it('临时文件写完才核对原文件，外部更新保留，冲突后清掉临时文件', async () => {
+  const { dir, file, frames } = await frameFixture();
+  vi.spyOn(files, 'readBounded').mockImplementationOnce(async (target) => {
+    const staged = (await readdir(frames)).filter((name) => name !== 'home.tsx');
+    expect(staged).toHaveLength(1);
+    expect(await readFile(path.join(frames, staged[0]), 'utf8')).toBe(edit.after);
+    await writeFile(file, '外部修改');
+    return readFile(target);
+  });
+  expect(await designFsAtRoot(dir, edit)).toEqual({ ok: true, replaced: false });
+  expect(await readFile(file, 'utf8')).toBe('外部修改');
+  expect(await readdir(frames)).toEqual(['home.tsx']);
+});
+
+it('同路径普通写等待条件写，轮到它时必须重新校验路径，失败不会堵住队列', async () => {
+  const { dir, file, frames } = await frameFixture();
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  vi.spyOn(files, 'readBounded').mockImplementationOnce(async () => {
+    entered.resolve();
+    await release.promise;
+    throw new Error('I/O failure');
+  });
+  const first = designFsAtRoot(dir, edit);
+  await entered.promise;
+  const checked = Promise.withResolvers<void>();
+  const validate = security.checkedPath;
+  const check = vi.spyOn(security, 'checkedPath');
+  check.mockImplementationOnce(async (...args) => {
+    const path = await validate(...args);
+    checked.resolve();
+    return path;
+  });
+  const second = designFsAtRoot(dir, {
+    root,
+    op: 'writeFile',
+    rel: edit.rel,
+    encoding: 'utf8',
+    content: '过期',
+  });
+  await checked.promise;
+  check.mockRejectedValueOnce(new Error('Path changed'));
+  release.resolve();
+  await expect(first).rejects.toThrow('I/O failure');
+  await expect(second).rejects.toThrow('Path changed');
+  expect(await readFile(file, 'utf8')).toBe(edit.before);
+  expect(await readdir(frames)).toEqual(['home.tsx']);
+  expect(await designFsAtRoot(dir, edit)).toEqual({ ok: true, replaced: true });
+});
+
+it('旧基线、已删除和二进制文件都不被覆盖', async () => {
+  const { dir, file } = await frameFixture();
+  const write = {
+    root,
+    op: 'writeFile',
+    rel: edit.rel,
+    encoding: 'utf8',
+    content: '普通写',
+  } as const;
+  await Promise.all([designFsAtRoot(dir, edit), designFsAtRoot(dir, write)]);
+  expect(await readFile(file, 'utf8')).toBe(write.content);
+  expect(await designFsAtRoot(dir, edit)).toEqual({ ok: true, replaced: false });
+  await writeFile(file, Buffer.from([255]));
+  expect(await designFsAtRoot(dir, { ...edit, before: '�' })).toEqual({
+    ok: true,
+    replaced: false,
+  });
+  expect(await readFile(file)).toEqual(Buffer.from([255]));
+  await rm(file);
+  expect(await designFsAtRoot(dir, edit)).toEqual({ ok: true, replaced: false });
+  expect(await readdir(path.dirname(file))).toEqual([]);
+});
+
+it('条件写不能经包内别名跳转到另一设计，也不能写非画框文件', async () => {
+  const { dir, frames, file } = await frameFixture();
+  await mkdir(path.join(dir, 'alias.vetd'));
+  await symlink(frames, path.join(dir, 'alias.vetd', 'frames'), 'junction');
+  for (const rel of ['alias.vetd/frames/home.tsx', 'a.vetd/theme.css', 'frames/home.tsx']) {
+    await expect(designFsAtRoot(dir, { ...edit, rel })).rejects.toMatchObject({
+      code: 'PERMISSION_DENIED',
+    });
+  }
+  expect(await readFile(file, 'utf8')).toBe(edit.before);
+});
+
 it('并发新建同一风格只能成功一次，普通编辑仍可覆盖', async () => {
   const dir = await temp();
   const rel = 'design-resources/sample/theme.css';

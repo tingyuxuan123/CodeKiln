@@ -25,6 +25,11 @@ function memoryCtx(initial: Record<string, string>) {
 		writeFile: vi.fn(async (path: string, content: string) => {
 			files.set(path, content);
 		}),
+		replaceFrameSource: vi.fn(async (path: string, before: string, after: string) => {
+			if (files.get(path) !== before) return false;
+			files.set(path, after);
+			return true;
+		}),
 		delete: vi.fn(async (path: string) => {
 			files.delete(path);
 		}),
@@ -39,21 +44,35 @@ function memoryCtx(initial: Record<string, string>) {
 		}),
 		watchDirectory: vi.fn(() => ({ dispose: vi.fn() })),
 	};
-	return { ctx: { fs } as never, files };
+	return { ctx: { fs } as never, files, fs };
 }
 
 const source = (title: string, width = 390, height = 844) =>
 	`export const frame = { width: ${width}, height: ${height}, title: "${title}" };\nexport default function F() { return null; }\n`;
 
+const homePath = `${VETD}/frames/home.tsx`;
+const original = source("首页");
+const edited = original.replace("return null", "return <div>图层</div>");
+
 async function openSession(extra: Record<string, string> = {}) {
-	const { ctx, files } = memoryCtx({
-		[`${VETD}/frames/home.tsx`]: source("首页"),
+	const { ctx, files, fs } = memoryCtx({
+		[homePath]: original,
 		[`${VETD}/frames/detail.tsx`]: source("详情"),
 		...extra,
 	});
 	const session = new DesignSession(ctx, VETD);
 	await session.open();
-	return { session, files };
+	return { session, files, fs };
+}
+
+function pauseRead(fs: ReturnType<typeof memoryCtx>["fs"]) {
+	const started = Promise.withResolvers<void>();
+	const read = Promise.withResolvers<{ content: string }>();
+	fs.readFile.mockImplementationOnce(() => {
+		started.resolve();
+		return read.promise;
+	});
+	return { started: started.promise, finish: (content: string) => read.resolve({ content }) };
 }
 
 const frameOf = (session: DesignSession, id: string) => {
@@ -85,6 +104,191 @@ it("fieldsOf / sameFields treat missing radius and collapsed state as defaults",
 	expect(sameFields(fieldsOf(base), fieldsOf({ ...base, expanded: undefined }))).toBe(true);
 	expect(sameFields(fieldsOf(base), fieldsOf({ ...base, radius: 0 }))).toBe(false);
 	expect(sameFields(fieldsOf({ ...base, expanded: true }), fieldsOf(base))).toBe(false);
+});
+
+it("大画框的源码撤销受总量限制，仍能撤销最近的编辑", () => {
+	const history = new UndoHistory();
+	const large = "x".repeat(1024 * 1024);
+	for (let i = 0; i < UNDO_LIMIT; i++) {
+		history.record({ type: "layer", id: String(i), before: large, after: `${large}${i}` });
+	}
+	expect(history.undoTop).toMatchObject({ type: "layer", id: String(UNDO_LIMIT - 1) });
+	let count = 0;
+	while (history.canUndo) {
+		history.markUndone();
+		count++;
+	}
+	expect(count).toBeLessThan(UNDO_LIMIT);
+});
+
+it("图层编辑读写指定帧，撤销后原样保存不写盘也不丢失重做", async () => {
+	const { session, files, fs } = await openSession();
+	expect(await session.readFrameSource("home")).toBe(original);
+	expect(await session.saveLayerEdit("home", original, edited)).toBe(true);
+	expect(files.get(homePath)).toBe(edited);
+	expect(await session.undo()).toEqual({ status: "done", kind: "layer", ids: ["home"] });
+	expect(files.get(homePath)).toBe(original);
+	fs.writeFile.mockClear();
+	expect(await session.saveLayerEdit("home", original, original)).toBe(true);
+	expect(fs.writeFile).not.toHaveBeenCalled();
+	expect(session.undoHistory.canUndo).toBe(false);
+	expect(await session.redo()).toEqual({ status: "done", kind: "layer", ids: ["home"] });
+	expect(files.get(homePath)).toBe(edited);
+});
+
+it("保存和撤销重做以宿主条件写的结果为准，读盘后另一窗口抢先更新也不能盲写", async () => {
+	const { session, files, fs } = await openSession();
+	fs.writeFile.mockClear();
+	fs.replaceFrameSource.mockImplementationOnce(async () => {
+		files.set(homePath, "其他窗口");
+		return false;
+	});
+	expect(await session.saveLayerEdit("home", original, edited)).toBe(false);
+	expect(files.get(homePath)).toBe("其他窗口");
+	expect(session.undoHistory.canUndo).toBe(false);
+	files.set(homePath, original);
+	expect(await session.saveLayerEdit("home", original, edited)).toBe(true);
+	expect(await session.undo()).toMatchObject({ status: "done", kind: "layer" });
+	fs.replaceFrameSource.mockResolvedValueOnce(false);
+	expect(await session.redo()).toEqual({ status: "conflict", kind: "layer" });
+	expect(files.get(homePath)).toBe(original);
+	expect(fs.writeFile).not.toHaveBeenCalled();
+});
+
+it("宿主未提供条件替换时不能回退到直接覆盖", async () => {
+	const { session, files, fs } = await openSession();
+	Reflect.deleteProperty(fs, "replaceFrameSource");
+	expect(await session.saveLayerEdit("home", original, edited)).toBe(false);
+	expect(files.get(homePath)).toBe(original);
+});
+
+it("不接受游离文件、跨帧路径、结构件或夹带目录的帧 id", async () => {
+	const { session, files, fs } = await openSession();
+	files.set(`${VETD}/frames/other.tsx`, original);
+	const home = frameOf(session, "home");
+	home.file = "frames/detail.tsx";
+	fs.readFile.mockClear();
+	fs.writeFile.mockClear();
+	for (const id of ["../outside", "..\\outside", "_layout"]) {
+		session.manifest.frames.push({ ...home, id, file: `frames/${id}.tsx` });
+	}
+	for (const id of ["other", "home", "../outside", "..\\outside", "_layout"]) {
+		await expect(session.readFrameSource(id)).rejects.toThrow();
+		expect(await session.saveLayerEdit(id, original, edited)).toBe(false);
+	}
+	expect(fs.readFile).not.toHaveBeenCalled();
+	expect(fs.writeFile).not.toHaveBeenCalled();
+});
+
+it.each(["undo", "redo"] as const)("图层 %s 严格核对整份源码，不覆盖修改区域以外的变化", async (direction) => {
+	const { session, files } = await openSession();
+	await session.saveLayerEdit("home", original, edited);
+	if (direction === "redo") await session.undo();
+	const changed = `// agent\n${files.get(homePath)}`;
+	files.set(homePath, changed);
+	expect(await session[direction]()).toEqual({ status: "conflict", kind: "layer" });
+	expect(await session[direction]()).toEqual({ status: "empty" });
+	expect(await session.saveLayerEdit("home", original, edited)).toBe(false);
+	expect(files.get(homePath)).toBe(changed);
+	files.delete(homePath);
+	expect(await session.saveLayerEdit("home", original, edited)).toBe(false);
+	expect(files.has(homePath)).toBe(false);
+});
+
+it("真实读写错误向调用者报告，不记失败的操作，不阻塞后续编辑", async () => {
+	const { session, files, fs } = await openSession();
+	fs.readFile.mockRejectedValueOnce(new Error("EACCES"));
+	await expect(session.saveLayerEdit("home", original, edited)).rejects.toThrow("EACCES");
+	fs.replaceFrameSource.mockRejectedValueOnce(new Error("ENOSPC"));
+	await expect(session.saveLayerEdit("home", original, edited)).rejects.toThrow("ENOSPC");
+	expect(session.undoHistory.canUndo).toBe(false);
+	expect(files.get(homePath)).toBe(original);
+	expect(await session.saveLayerEdit("home", original, edited)).toBe(true);
+});
+
+it("同一队列按发起顺序保存、拒绝旧基线、连按撤销并等待落盘", async () => {
+	const { session, files } = await openSession();
+	const first = session.saveLayerEdit("home", original, edited);
+	const stale = session.saveLayerEdit("home", original, "stale");
+	const next = session.saveLayerEdit("home", edited, `${edited}\n`);
+	const undo = [session.undo(), session.undo()];
+	await session.waitForEdits();
+	expect(session.undoHistory.canRedo).toBe(true);
+	expect(files.get(homePath)).toBe(original);
+	expect(await Promise.all([first, stale, next])).toEqual([true, false, true]);
+	for (const step of undo) expect(await step).toMatchObject({ status: "done", kind: "layer" });
+});
+
+it("图层编辑后连续重命名、删除不会丢失内容，逆序撤销恢复各版", async () => {
+	const { session, files } = await openSession();
+	await Promise.all([
+		session.saveLayerEdit("home", original, edited),
+		session.renameFrame("home", "新首页"),
+		session.deleteFrame("home"),
+	]);
+	expect(files.has(homePath)).toBe(false);
+	expect(await session.undo()).toMatchObject({ status: "done", kind: "delete" });
+	expect(files.get(homePath)).toBe(edited.replace("首页", "新首页"));
+	expect(await session.undo()).toMatchObject({ status: "done", kind: "rename" });
+	expect(files.get(homePath)).toBe(edited);
+	expect(await session.undo()).toMatchObject({ status: "done", kind: "layer" });
+	expect(files.get(homePath)).toBe(original);
+});
+
+it("重命名和图层编辑后连按撤销，不覆盖尚未同步到 manifest 的外部标题", async () => {
+	const { session, files } = await openSession();
+	await session.renameFrame("home", "新首页");
+	await session.saveLayerEdit("home", original.replace("首页", "新首页"), edited.replace("首页", "新首页"));
+	const external = edited.replace("首页", "外部标题");
+	files.set(homePath, external);
+	expect(await Promise.all([session.undo(), session.undo()])).toEqual([
+		{ status: "conflict", kind: "layer" },
+		{ status: "conflict", kind: "rename" },
+	]);
+	expect(files.get(homePath)).toBe(external);
+});
+
+it.each(["reload", "dispose"] as const)("%s 使读盘中和排队中的旧图层写入失效", async (action) => {
+	const { session, files, fs } = await openSession();
+	const read = pauseRead(fs);
+	const saving = session.saveLayerEdit("home", original, edited);
+	const queued = session.saveLayerEdit("home", original, "stale");
+	await read.started;
+	const changing = session[action]();
+	read.finish(original);
+	expect(await Promise.all([saving, queued])).toEqual([false, false]);
+	await changing;
+	expect(files.get(homePath)).toBe(original);
+	expect(session.undoHistory.canUndo).toBe(false);
+});
+
+it("重载后旧撤销即使最后才返回，也不能修改源码或丢失新版本上的移动记录", async () => {
+	const { session, files, fs } = await openSession();
+	await session.saveLayerEdit("home", original, edited);
+	const read = pauseRead(fs);
+	const undo = session.undo();
+	await read.started;
+	await session.reload();
+	session.updateFramePlacements(new Map([["detail", { x: 500 }]]));
+	read.finish(edited);
+	expect(await undo).toEqual({ status: "empty" });
+	expect(files.get(homePath)).toBe(edited);
+	expect(await session.undo()).toMatchObject({ status: "done", kind: "move" });
+});
+
+it("撤销读源码时新发生的移动不会被当成图层记录移到重做栈", async () => {
+	const { session, files, fs } = await openSession();
+	await session.saveLayerEdit("home", original, edited);
+	const read = pauseRead(fs);
+	const undo = session.undo();
+	await read.started;
+	session.updateFramePlacements(new Map([["detail", { x: 500 }]]));
+	read.finish(edited);
+	expect(await undo).toMatchObject({ status: "done", kind: "layer" });
+	expect(files.get(homePath)).toBe(original);
+	expect(session.undoHistory.canRedo).toBe(false);
+	expect(await session.undo()).toMatchObject({ status: "done", kind: "move" });
+	expect(await session.undo()).toEqual({ status: "empty" });
 });
 
 it("undoes and redoes a move, one entry per user action", async () => {

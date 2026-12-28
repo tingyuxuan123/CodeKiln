@@ -100,6 +100,13 @@ Open Vetta 的业务代码保留在 `src/renderer/features/design/vetta/`，宿�
   可更新画板（绝不默认覆盖本地已改画框或自动删除远端已移除画框），更新素材按内容哈希 `moonvy-<sha256-16>`
   去重落盘，避免覆盖旧画板引用的 `moonvy-N.png`。回归：`moonvy.test.ts`、`moonvyReader.test.ts`、
   `moonvyLayers.test.ts`、`moonvySync.test.ts`、`moonvy-import.test.ts`、`MoonvyImportDialog.test.tsx`。
+- 桌面画布「编辑图层」只改本地 `.vetd/frames/*.tsx`，不改 `.moonvy.json` 的同步基线，也不回传月维。
+  `layer-source.ts` 静态解析相对定位根下可确定坐标的绝对定位子层，按原始 DOM 序号定位、按 AST 区间改写；
+  行号只辅助核对预览，同一行可有多层。只替换字面量文案，不摊平富文本、动态组件或回退整图。
+  拖动与输入预览由画布单向发给 iframe，iframe 消息无写入权。松手、回车或失焦后，`DesignSession` 将保存和
+  撤销重做串行，已有 `design.fs` 的 `replaceFrameSource` 在 Main 按规范路径排队，核对整份源码后再替换，
+  冲突不回退到普通写入。切稿和历史恢复先等待已提交编辑。回归：`layer-editor.test.tsx`、`layer-source.test.ts`、
+  `layer-preview.test.ts`、`undo-redo.test.ts`、`src/main/services/design/fs.test.ts`。
 - 画廊「从 PS 导入」支持 Photoshop 2022+ UXP 插件（`packages/ps-uxp-plugin/`）推送或本地拖入 `.psvet`
   移交包。`src/shared/design/psHandoff.ts` 复用 `decodeDesignArchive` 与魔数校验，仅放行 `manifest.json`、
   `boards/*/spec.json` 与 PNG/JPEG/WebP 位图，拒绝可执行源码与 SVG（渐变允许 `linear-gradient` 与 `radial-gradient`）。

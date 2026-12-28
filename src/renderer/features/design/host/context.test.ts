@@ -142,6 +142,23 @@ it('sends only root references and relative paths; rejects outside paths before 
   await expect(ctx.fs.readFile('/adapter-other/passwords')).rejects.toThrow();
   expect(fs).toHaveBeenCalledTimes(1);
 });
+it('宿主只传权威根、相对路径及源码；区分替换冲突、错误和坏响应', async () => {
+  designPaths.remember({ ref: root, path: '/adapter' });
+  const fs = vi
+    .fn()
+    .mockResolvedValueOnce({ ok: true, replaced: false })
+    .mockResolvedValueOnce({ ok: false, error: 'disk full' })
+    .mockResolvedValueOnce({ ok: true });
+  vi.stubGlobal('electronAPI', { design: { fs } });
+  const ctx = createDesignContext();
+  const replace = () => ctx.fs.replaceFrameSource?.('/adapter/a.vetd/frames/a.tsx', 'a', 'b');
+  expect(await replace()).toBe(false);
+  expect(fs.mock.calls).toEqual([
+    [{ op: 'replaceFrameSource', root, rel: 'a.vetd/frames/a.tsx', before: 'a', after: 'b' }],
+  ]);
+  await expect(replace()).rejects.toThrow('disk full');
+  await expect(replace()).rejects.toThrow();
+});
 it('reconstructs SDK scan-relative paths from Main root-relative files', async () => {
   designPaths.remember({ ref: root, path: '/adapter' });
   vi.stubGlobal('electronAPI', {
