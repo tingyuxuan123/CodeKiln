@@ -13,8 +13,9 @@ export function layerVisible(style: LayerStyle): boolean {
 	return style.visibility !== "hidden" && style.visibility !== "collapse" && style.display !== "none" && Number(style.opacity) !== 0;
 }
 
-/** Absolute siblings paint by z-index, then source order. Never change their original DOM indices. */
-export function hitLayer(layers: readonly EditableLayer[], x: number, y: number, locked: ReadonlySet<number>): number | null {
+/** Only Ctrl/Cmd clicks need the full stack. Keep ordinary hover linear and allocation-free. */
+export function hitLayer(layers: readonly EditableLayer[], x: number, y: number, locked: ReadonlySet<number>, after?: number): number | null {
+	const stack: { index: number; order: number }[] | undefined = after === undefined ? undefined : [];
 	let best: number | null = null;
 	let highest = -Infinity;
 	for (let i = layers.length - 1; i >= 0; i--) {
@@ -24,11 +25,27 @@ export function hitLayer(layers: readonly EditableLayer[], x: number, y: number,
 		if (x < box.left || x >= box.left + box.width || y < box.top || y >= box.top + box.height) continue;
 		const order = !style.zIndex || style.zIndex === "auto" ? 0 : Number(style.zIndex);
 		if (!Number.isInteger(order)) return null;
+		stack?.push({ index, order });
 		if (order <= highest) continue;
 		highest = order;
 		best = index;
 	}
-	return best;
+	if (!stack) return best;
+	// Stable sort preserves reverse source order for equal z-indices. Wrap back to the front.
+	stack.sort((a, b) => b.order - a.order);
+	return stack[stack.findIndex(({ index }) => index === after) + 1]?.index ?? best;
+}
+
+/** The marquee may start outside the frame. Only the visible portion of a layer can intersect it. */
+export function marqueeLayers(layers: readonly EditableLayer[], box: LayerBox, frame: { width: number; height: number }, locked: ReadonlySet<number>) {
+	const left = Math.max(box.left, 0), right = Math.min(box.left + box.width, frame.width);
+	const top = Math.max(box.top, 0), bottom = Math.min(box.top + box.height, frame.height);
+	if (right <= left || bottom <= top) return [];
+	return layers.filter(({ index, style }) => {
+		if (locked.has(index) || !layerVisible(style)) return false;
+		const b = layerBox(style);
+		return b.left < right && b.left + b.width > left && b.top < bottom && b.top + b.height > top;
+	});
 }
 
 /** 0 excludes an axis from both pointer deltas and snapping. Negative means the start edge. */

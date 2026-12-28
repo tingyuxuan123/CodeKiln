@@ -11,13 +11,18 @@ export interface LayerActions {
 	commit(patch: LayerPatch): void;
 }
 
+// A mixed selection has no common starting point for relative arithmetic or arrow keys.
+export function fieldBase(value: string | number | null) {
+	return value === null ? NaN : Number(value) || 0;
+}
+
 /** Only complete, valid values cross the preview bridge. Escape cancels even when it causes a blur. */
-function useDraft(value: string, patch: (raw: string) => LayerPatch, actions: LayerActions, {
+function useDraft(value: string | null, patch: (raw: string) => LayerPatch, actions: LayerActions, {
 	onFinish, step, stepBase,
 }: { onFinish?(): void; step?: number; stepBase?: number }) {
 	const [draft, setDraft] = useState<string | null>(null);
 	const settled = useRef(false);
-	const shown = draft ?? value;
+	const shown = draft ?? value ?? "";
 	const invalid = draft !== null && !isValidLayerPatch(patch(shown));
 	const preview = (next: string) => {
 		settled.current = false;
@@ -44,8 +49,9 @@ function useDraft(value: string, patch: (raw: string) => LayerPatch, actions: La
 			if (event.nativeEvent.isComposing || event.keyCode === 229) return;
 			if (step && !event.ctrlKey && !event.metaKey && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
 				event.preventDefault();
-				const base = stepBase ?? (Number(value) || 0);
+				const base = stepBase ?? fieldBase(value);
 				const current = fieldNumber(shown, base);
+				if (!Number.isFinite(current) && !Number.isFinite(base)) return;
 				const delta = step * (event.shiftKey ? 10 : event.altKey ? 0.1 : 1) * (event.key === "ArrowUp" ? 1 : -1);
 				const next = String(Number(((Number.isFinite(current) ? current : base) + delta).toFixed(6)));
 				if (isValidLayerPatch(patch(next))) preview(next);
@@ -64,20 +70,20 @@ export const control = "flex h-8 min-w-0 items-center gap-1.5 rounded-md border 
 const inputClass = "h-full min-w-0 flex-1 select-text bg-transparent text-xs text-foreground tabular-nums outline-none aria-invalid:text-destructive";
 
 export function ToolButton({ name, active, onClick, children, disabled }: {
-	name: string; active?: boolean; onClick(): void; children: ReactNode; disabled?: boolean;
+	name: string; active?: boolean | "mixed"; onClick(): void; children: ReactNode; disabled?: boolean;
 }) {
 	const { t } = useTranslation();
 	const label = t(`layer.${name}`);
 	return (
-		<button type="button" title={label} aria-label={label} aria-pressed={active} onClick={onClick} disabled={disabled}
-			className={`inline-flex size-6 shrink-0 items-center justify-center rounded-[5px] focus-visible:outline-[var(--vetd-selected)] disabled:opacity-40 ${active ? "bg-selection text-selection-foreground" : "text-muted-foreground hover:bg-accent hover:text-foreground"}`}>
+		<button type="button" title={active === "mixed" ? `${label} · ${t("layer.mixed")}` : label} aria-label={label} aria-pressed={active} onClick={onClick} disabled={disabled}
+			className={`inline-flex size-6 shrink-0 items-center justify-center rounded-[5px] focus-visible:outline-[var(--vetd-selected)] disabled:opacity-40 aria-[pressed=mixed]:border aria-[pressed=mixed]:border-dashed aria-[pressed=mixed]:border-border ${active === true ? "bg-selection text-selection-foreground" : "text-muted-foreground hover:bg-accent hover:text-foreground"}`}>
 			{children}
 		</button>
 	);
 }
 
 export function LayerText({ value, actions, inline, onFinish }: {
-	value: string; actions: LayerActions; inline?: React.CSSProperties; onFinish?(): void;
+	value: string | null; actions: LayerActions; inline?: React.CSSProperties; onFinish?(): void;
 }) {
 	const { t } = useTranslation();
 	const ref = useRef<HTMLTextAreaElement>(null);
@@ -90,7 +96,7 @@ export function LayerText({ value, actions, inline, onFinish }: {
 	}, [isInline]);
 	return (
 		<textarea
-			{...field} ref={ref} aria-label={t("layer.text")} maxLength={8192} rows={2}
+			{...field} ref={ref} aria-label={t("layer.text")} maxLength={8192} rows={2} placeholder={value === null ? t("layer.mixed") : undefined}
 			className={inline
 				? "absolute z-10 select-text resize-none bg-popover text-foreground outline-2 outline-[var(--vetd-selected)]"
 				: "w-full select-text resize-y rounded-md border border-transparent bg-muted/65 px-2 py-1.5 text-xs outline-none focus:border-[var(--vetd-selected)]"}
@@ -102,7 +108,7 @@ export function LayerText({ value, actions, inline, onFinish }: {
 
 interface FieldProps {
 	name: string;
-	value: string | number;
+	value: string | number | null;
 	actions: LayerActions;
 	patch(value: string): LayerPatch;
 	short?: ReactNode;
@@ -114,7 +120,7 @@ interface FieldProps {
 
 export function Field({ name, value, actions, patch, short, unit, step, stepBase, color }: FieldProps) {
 	const { t } = useTranslation();
-	const field = useDraft(String(value), patch, actions, { step, stepBase });
+	const field = useDraft(value === null ? null : String(value), patch, actions, { step, stepBase });
 	const picker = useRef<HTMLInputElement>(null);
 	const [picked, setPicked] = useState<string | null>(null);
 	const rgb = color ? pickerColor(field.value) : null;
@@ -145,17 +151,19 @@ export function Field({ name, value, actions, patch, short, unit, step, stepBase
 						className="absolute inset-0 h-full w-full cursor-pointer opacity-0" />
 				</span>
 			) : null}
-			<input {...field} aria-label={label} className={inputClass} inputMode={step ? "decimal" : "text"} placeholder="—" />
+			<input {...field} aria-label={label} className={inputClass} inputMode={step ? "decimal" : "text"} placeholder={value === null ? t("layer.mixed") : "—"} />
 			{unit ? <span className="text-[10px] text-muted-foreground">{unit}</span> : null}
 		</div>
 	);
 }
 
 export function NumberField({ value, patch, step = 1, ...props }: Omit<FieldProps, "patch" | "color"> & { patch(next: number): LayerPatch }) {
-	return <Field {...props} value={value} step={step} patch={(raw) => patch(fieldNumber(raw, Number(value) || 0))} />;
+	return <Field {...props} value={value} step={step} patch={(raw) => patch(fieldNumber(raw, fieldBase(value)))} />;
 }
 
-export function ColorField({ name, value, actions, patch, children }: Pick<FieldProps, "name" | "actions" | "patch"> & { value: string; children?: ReactNode }) {
+export function ColorField({ name, value, actions, patch, children }: Pick<FieldProps, "name" | "actions" | "patch"> & { value: string | null; children?: ReactNode }) {
+	// A shared alpha-only edit would also replace every layer's RGB with the primary's.
+	if (value === null) return <Field name={name} short="" color value={null} actions={actions} patch={(raw) => patch(raw.trim())} />;
 	const rgb = pickerColor(value);
 	const alpha = <NumberField name="alpha" short={children ? <Contrast size={13} /> : ""} value={Number((colorAlpha(value) * 100).toFixed(2))}
 		actions={actions} unit="%" patch={(n) => patch(withAlpha(rgb ?? "#000000", n / 100))} />;

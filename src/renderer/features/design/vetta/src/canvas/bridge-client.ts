@@ -342,7 +342,7 @@ export class BridgeHub {
 		this.post(frameId, { type: "clear-selection" });
 	}
 
-	previewLayer(frameId: string, draft: LayerPreview | null): void {
+	previewLayer(frameId: string, draft: LayerPreview | readonly LayerPreview[] | null): void {
 		this.post(frameId, { type: "layer-preview", draft });
 	}
 

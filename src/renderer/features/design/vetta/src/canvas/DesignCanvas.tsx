@@ -393,7 +393,6 @@ export function DesignCanvas({
 	const editingLayers = canEditLayers && tool === "layers";
 	const [references, setReferences] = useState(false);
 	const [layerDock, setLayerDock] = useState<HTMLDivElement | null>(null);
-	const [clearLayerSelection, setClearLayerSelection] = useState(0);
 	useEffect(() => { setReferences(false); }, [session, editingLayers]);
 	useEffect(() => {
 		setMoonvyUpdateOpen(false);
@@ -1088,10 +1087,7 @@ export function DesignCanvas({
 			return;
 		}
 		if (editingLayers) {
-			if (editedFrame) {
-				setClearLayerSelection((value) => value + 1);
-				return;
-			}
+			if (editedFrame) return; // LayerSurface owns clicks and marquee starts outside its frame.
 			// A single click chooses a board. Dragging it here must never move the entire frame.
 			const id = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-vetd-frame]")?.dataset.vetdFrame : null;
 			setSelection(id ? { kind: "frames", ids: [id] } : null);
@@ -1991,7 +1987,7 @@ export function DesignCanvas({
 				<Suspense fallback={null}>
 					<LayerEditor key={`${port}:${editedFrame.id}`} frame={manifest.frames.find((f) => f.id === editedFrame.id) ?? editedFrame}
 						dock={layerDock} importImage={frameAssets.disabled ? undefined : frameAssets.importLayerImage}
-						frames={manifest.frames} onFrame={(id) => selectFrame(id, false)} references={references} onReferences={setReferences} clearSelection={clearLayerSelection}
+						frames={manifest.frames} onFrame={(id) => selectFrame(id, false)} references={references} onReferences={setReferences}
 						session={session} bridge={bridge} view={view} revision={layerRevision} panActive={panActive} onClose={() => setTool("select")} />
 				</Suspense>
 			) : (

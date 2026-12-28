@@ -2,24 +2,40 @@ import { useTranslation } from "@vetta-org/plugin-sdk";
 import { AlignCenter, AlignJustify, AlignLeft, AlignRight, Italic, Link2, Scan, Strikethrough, Underline, Unlink2 } from "lucide-react";
 import { useState } from "react";
 import type { EditableLayer } from "../vetd/layer-source";
-import { ColorField, control, Field, type LayerActions, LayerText, NumberField, ToolButton } from "./LayerFields";
+import { validStyle } from "../vetd/layer-style";
+import type { LayerAlignment } from "./layer-align";
+import { LayerAlignmentTools } from "./LayerAlignmentTools";
+import { ColorField, control, Field, fieldBase, type LayerActions, LayerText, NumberField, ToolButton } from "./LayerFields";
 import { FillFields, ShadowFields } from "./LayerPaintFields";
 import { cornerRadii, fieldNumber } from "./layer-values";
 
 type Props = { layer: EditableLayer; actions: LayerActions };
+type SelectionProps = { layers: readonly EditableLayer[]; actions: LayerActions };
 
-function Corners({ layer: { style }, actions }: Props) {
-	const radius = style.borderRadius ?? 0;
-	const corners = cornerRadii(radius, Number(style.width), Number(style.height));
-	const mixed = typeof radius === "string" && radius !== "50%" && !!corners;
-	const [split, setSplit] = useState(mixed);
+/** null is a display-only mixed value, distinct from an empty string or a CSS default. */
+function common<T>(layers: readonly EditableLayer[], read: (layer: EditableLayer) => T): T | null {
+	const value = read(layers[0]);
+	return layers.every((item, index) => !index || read(item) === value) ? value : null;
+}
+
+function sharedStyle(layers: readonly EditableLayer[], name: string, fallback: string | number = "") {
+	return common(layers, ({ style }) => style[name] ?? fallback);
+}
+
+function Corners({ layers, actions }: SelectionProps) {
+	const radius = sharedStyle(layers, "borderRadius", 0);
+	const edge = common(layers, ({ style }) => Math.min(Number(style.width), Number(style.height)));
+	const corners = radius === null || (radius === "50%" && edge === null) ? null : cornerRadii(radius, Number(edge), Number(edge));
+	const individual = typeof radius === "string" && radius !== "50%" && !!corners;
+	const [split, setSplit] = useState(individual);
+	const base = corners?.[0] ?? NaN;
 	return (
 		<>
 			<div className="flex items-center gap-1">
-				<Field name="borderRadius" value={mixed ? "" : radius} actions={actions} step={1} stepBase={corners?.[0]} patch={(raw) => ({ style: {
-					borderRadius: raw.trim() === "50%" || raw.includes("px ") ? raw.trim() : fieldNumber(raw, corners?.[0]),
+				<Field name="borderRadius" value={individual ? null : radius} actions={actions} step={1} stepBase={base} patch={(raw) => ({ style: {
+					borderRadius: raw.trim() === "50%" || raw.includes("px ") ? raw.trim() : fieldNumber(raw, base),
 				} })} />
-				<ToolButton name="splitCorners" active={split} disabled={!corners} onClick={() => setSplit(!split)}><Scan size={15} /></ToolButton>
+				<ToolButton name="splitCorners" active={split && !!corners} disabled={!corners} onClick={() => setSplit(!split)}><Scan size={15} /></ToolButton>
 			</div>
 			{split && corners && (
 				<div className="col-span-2 grid grid-cols-2 gap-1.5">
@@ -34,15 +50,18 @@ function Corners({ layer: { style }, actions }: Props) {
 	);
 }
 
-function Geometry({ layer, actions }: Props) {
+function Geometry({ layers, actions, allowCorners }: SelectionProps & { allowCorners: boolean }) {
 	const { t } = useTranslation();
-	const { style } = layer;
-	const [linked, setLinked] = useState(false);
+	const size = { width: sharedStyle(layers, "width"), height: sharedStyle(layers, "height") };
+	const opacity = sharedStyle(layers, "opacity", 1);
+	const canLink = size.width !== null && size.height !== null;
+	const [linkSize, setLinked] = useState(false);
+	const linked = canLink && linkSize;
 	const dimension = (axis: "width" | "height", short: string) => {
 		const other = axis === "width" ? "height" : "width";
-		return <NumberField name={axis} short={short} value={style[axis]} actions={actions} patch={(next) => ({ style: {
+		return <NumberField name={axis} short={short} value={size[axis]} actions={actions} patch={(next) => ({ style: {
 			[axis]: next,
-			...(linked ? { [other]: Number((Number(style[other]) * next / Number(style[axis])).toFixed(6)) } : {}),
+			...(linked ? { [other]: Number((Number(size[other]) * next / Number(size[axis])).toFixed(6)) } : {}),
 		} })} />;
 	};
 	return (
@@ -50,17 +69,17 @@ function Geometry({ layer, actions }: Props) {
 			<h4 className="col-span-2 flex items-center justify-between font-medium">
 				{t("layer.geometry")}
 				<span className="flex items-center gap-2 text-[11px] font-normal text-muted-foreground">px
-					<ToolButton name="linkSize" active={linked} onClick={() => setLinked(!linked)}>
+					<ToolButton name="linkSize" active={linked} disabled={!canLink} onClick={() => setLinked(!linked)}>
 						{linked ? <Link2 size={15} /> : <Unlink2 size={15} />}
 					</ToolButton>
 				</span>
 			</h4>
-			<NumberField name="left" short="X" value={style.left} actions={actions} patch={(left) => ({ style: { left } })} />
-			<NumberField name="top" short="Y" value={style.top} actions={actions} patch={(top) => ({ style: { top } })} />
+			<NumberField name="left" short="X" value={sharedStyle(layers, "left")} actions={actions} patch={(left) => ({ style: { left } })} />
+			<NumberField name="top" short="Y" value={sharedStyle(layers, "top")} actions={actions} patch={(top) => ({ style: { top } })} />
 			{dimension("width", "W")}{dimension("height", "H")}
-			<NumberField name="opacity" value={Number((Number(style.opacity ?? 1) * 100).toFixed(2))} unit="%" actions={actions}
+			<NumberField name="opacity" value={opacity === null ? null : Number((Number(opacity) * 100).toFixed(2))} unit="%" actions={actions}
 				patch={(percent) => ({ style: { opacity: percent / 100 } })} />
-			{layer.kind !== "group" && <Corners layer={layer} actions={actions} />}
+			{allowCorners && <Corners layers={layers} actions={actions} />}
 		</section>
 	);
 }
@@ -70,42 +89,52 @@ const alignments = [
 	["right", "alignRight", AlignRight], ["justify", "alignJustify", AlignJustify],
 ] as const;
 
-function Typography({ layer: { text, style }, actions }: Props) {
-	const { t } = useTranslation();
+function lineHeightPx({ style }: EditableLayer) {
 	const line = style.lineHeight;
 	// React numbers are multipliers, not pixel values. Show their effective size in the px field
 	// without ever rewriting the unitless CSS merely because the user selected a layer.
-	const linePx = typeof line === "number" ? Number((line * Number(style.fontSize ?? 16)).toFixed(4))
+	return typeof line === "number" ? String(Number((line * Number(style.fontSize ?? 16)).toFixed(4)))
 		: typeof line === "string" && line.endsWith("px") ? line.slice(0, -2) : line ?? "";
+}
+
+function Typography({ layers, actions }: SelectionProps) {
+	const { t } = useTranslation();
+	const linePx = common(layers, lineHeightPx);
+	const textCase = sharedStyle(layers, "textTransform", "none");
+	const pressed = (key: string, value: string, fallback = ""): boolean | "mixed" =>
+		common(layers, ({ style }) => (style[key] ?? fallback) === value) ?? "mixed";
+	const italic = pressed("fontStyle", "italic");
 	return (
 		<section className="flex flex-col gap-2">
 			<h4 className="font-medium">{t("layer.text")}</h4>
-			<LayerText value={text ?? ""} actions={actions} />
-			<Field name="fontFamily" value={style.fontFamily ?? ""} actions={actions} patch={(raw) => ({ style: { fontFamily: raw.trim() } })} />
+			<LayerText value={common(layers, ({ text }) => text ?? "")} actions={actions} />
+			<Field name="fontFamily" value={sharedStyle(layers, "fontFamily")} actions={actions} patch={(raw) => ({ style: { fontFamily: raw.trim() } })} />
 			<div className="grid grid-cols-2 gap-2">
-				<NumberField name="fontSize" value={style.fontSize ?? ""} actions={actions} patch={(fontSize) => ({ style: { fontSize } })} />
-				<NumberField name="fontWeight" value={style.fontWeight ?? 400} step={100} actions={actions} patch={(fontWeight) => ({ style: { fontWeight } })} />
+				<NumberField name="fontSize" value={sharedStyle(layers, "fontSize")} actions={actions} patch={(fontSize) => ({ style: { fontSize } })} />
+				<NumberField name="fontWeight" value={sharedStyle(layers, "fontWeight", 400)} step={100} actions={actions} patch={(fontWeight) => ({ style: { fontWeight } })} />
 				<Field name="lineHeight" value={linePx} step={1} unit="px" actions={actions} patch={(raw) => ({ style: {
-					lineHeight: raw.trim() === "normal" ? "normal" : `${fieldNumber(raw.trim().replace(/px$/, ""), Number(linePx) || 0)}px`,
+					lineHeight: raw.trim() === "normal" ? "normal" : `${fieldNumber(raw.trim().replace(/px$/, ""), fieldBase(linePx))}px`,
 				} })} />
-				<NumberField name="letterSpacing" value={style.letterSpacing ?? 0} step={0.1} actions={actions} unit="px" patch={(letterSpacing) => ({ style: { letterSpacing } })} />
+				<NumberField name="letterSpacing" value={sharedStyle(layers, "letterSpacing", 0)} step={0.1} actions={actions} unit="px" patch={(letterSpacing) => ({ style: { letterSpacing } })} />
 			</div>
 			<div className="flex items-center justify-between gap-1">
 				{alignments.map(([align, name, Icon]) => (
-					<ToolButton key={name} name={name} active={(style.textAlign ?? "left") === align}
+					<ToolButton key={name} name={name} active={pressed("textAlign", align, "left")}
 						onClick={() => actions.commit({ style: { textAlign: align } })}><Icon size={15} /></ToolButton>
 				))}
 				<span className="h-4 w-px bg-border" />
-				<ToolButton name="italic" active={style.fontStyle === "italic"} onClick={() => actions.commit({ style: { fontStyle: style.fontStyle === "italic" ? "normal" : "italic" } })}><Italic size={14} /></ToolButton>
-				{([["underline", "underline", Underline], ["line-through", "strike", Strikethrough]] as const).map(([value, name, Icon]) => (
-					<ToolButton key={value} name={name} active={style.textDecoration === value} onClick={() => actions.commit({ style: { textDecoration: style.textDecoration === value ? "none" : value } })}><Icon size={14} /></ToolButton>
-				))}
+				<ToolButton name="italic" active={italic} onClick={() => actions.commit({ style: { fontStyle: italic === true ? "normal" : "italic" } })}><Italic size={14} /></ToolButton>
+				{([["underline", "underline", Underline], ["line-through", "strike", Strikethrough]] as const).map(([value, name, Icon]) => {
+					const active = pressed("textDecoration", value);
+					return <ToolButton key={value} name={name} active={active} onClick={() => actions.commit({ style: { textDecoration: active === true ? "none" : value } })}><Icon size={14} /></ToolButton>;
+				})}
 			</div>
-			<select className={`${control} w-full text-xs`} aria-label={t("layer.textCase")} value={style.textTransform ?? "none"}
+			<select className={`${control} w-full text-xs`} aria-label={t("layer.textCase")} value={textCase ?? ""}
 				onChange={(event) => actions.commit({ style: { textTransform: event.currentTarget.value } })}>
+				{textCase === null && <option value="" disabled>{t("layer.mixed")}</option>}
 				{["none", "uppercase", "lowercase", "capitalize"].map((mode) => <option key={mode} value={mode}>{t(`layer.case.${mode}`)}</option>)}
 			</select>
-			<ColorField name="color" value={String(style.color ?? "")} actions={actions} patch={(color) => ({ style: { color } })} />
+			<ColorField name="color" value={common(layers, ({ style }) => String(style.color ?? ""))} actions={actions} patch={(color) => ({ style: { color } })} />
 		</section>
 	);
 }
@@ -141,16 +170,51 @@ function StrokeFields({ layer, actions }: Props) {
 	);
 }
 
-export function LayerProperties({ layer, actions }: Props) {
+function MixedPaint({ name }: { name: "fill" | "stroke" | "shadow" }) {
 	const { t } = useTranslation();
-	const { kind, style } = layer;
 	return (
-		<div className="flex flex-col gap-4 p-3">
-			<Geometry layer={layer} actions={actions} />
-			{layer.text !== undefined && <Typography layer={layer} actions={actions} />}
-			{(kind === "shape" || kind === "text") && <FillFields css={String(style.background ?? "none")} actions={actions} />}
-			{kind !== "group" && <StrokeFields layer={layer} actions={actions} />}
-			{kind !== "group" && <ShadowFields css={String(style.boxShadow ?? "none")} actions={actions} />}
+		<section className="flex items-center justify-between gap-2">
+			<h4 className="font-medium">{t(`layer.${name}`)}</h4>
+			<span className="text-muted-foreground">{t("layer.mixed")}</span>
+		</section>
+	);
+}
+
+function SelectionFill({ layers, actions }: SelectionProps) {
+	const { t } = useTranslation();
+	const css = common(layers, ({ style }) => String(style.background ?? "none"));
+	if (css !== null) return <FillFields css={css} actions={actions} />;
+	// Rebuilding a stack from any one layer would silently replace the other layers' stops.
+	if (!layers.every(({ style }) => style.background == null || style.background === "none" || validStyle("color", style.background))) {
+		return <MixedPaint name="fill" />;
+	}
+	return (
+		<section className="flex flex-col gap-2">
+			<h4 className="font-medium">{t("layer.fill")}</h4>
+			<ColorField name="background" value={null} actions={actions} patch={(background) => ({ style: { background } })} />
+		</section>
+	);
+}
+
+export function LayerProperties({ layer, layers: selection, actions, onAlign }: Props & {
+	layers?: readonly EditableLayer[]; onAlign?(mode: LayerAlignment): void;
+}) {
+	const { t } = useTranslation();
+	const layers = selection?.length ? selection : [layer];
+	const canPaint = layers.every(({ kind }) => kind !== "group");
+	const canFill = layers.every(({ kind }) => kind === "shape" || kind === "text");
+	const canEditText = layers.every(({ kind, text }) => kind === "text" && text !== undefined);
+	const stroke = sharedStyle(layers, "border", "none") !== null && sharedStyle(layers, "outline", "none") !== null;
+	const shadow = common(layers, ({ style }) => String(style.boxShadow ?? "none"));
+	const kind = common(layers, (item) => item.kind);
+	return (
+		<div key={layers.map((item) => item.index).join(",")} className="flex flex-col gap-4 px-3 pb-3">
+			<LayerAlignmentTools count={layers.length} onAlign={onAlign} />
+			<Geometry layers={layers} actions={actions} allowCorners={canPaint} />
+			{canEditText && <Typography layers={layers} actions={actions} />}
+			{canFill && <SelectionFill layers={layers} actions={actions} />}
+			{canPaint && (stroke ? <StrokeFields layer={layer} actions={actions} /> : <MixedPaint name="stroke" />)}
+			{canPaint && (shadow === null ? <MixedPaint name="shadow" /> : <ShadowFields css={shadow} actions={actions} />)}
 			{(kind === "group" || kind === "image") && <p className="text-xs leading-relaxed text-muted-foreground">{t(`layer.${kind}Hint`)}</p>}
 		</div>
 	);

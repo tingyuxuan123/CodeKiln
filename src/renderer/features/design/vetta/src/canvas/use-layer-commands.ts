@@ -1,7 +1,7 @@
 import { useTranslation } from "@vetta-org/plugin-sdk";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { notify } from "../plugin-context";
-import { deleteLayers, duplicateLayers, insertLayer, pasteLayers, reorderLayer, type EditableLayer, type LayerPatch } from "../vetd/layer-source";
+import { deleteLayers, duplicateLayers, insertLayer, pasteLayers, reorderLayer, type EditableLayer, type IndexedPatch } from "../vetd/layer-source";
 import { layerTransition, type LayerTransition } from "../vetd/layer-remap";
 import type { LayerEditorProps } from "./LayerEditor";
 import { commandForKey, reorderIndices, type DrawTool, type LayerCommand, type LayerTool } from "./layer-commands";
@@ -21,11 +21,11 @@ interface Commands {
 	setLocked(next: ReadonlySet<number>): void;
 	clearDraft(): void;
 	replace(after: string | null, transition?: LayerTransition): void;
-	save(layer: EditableLayer, patch: LayerPatch): void;
+	commitMany(patches: readonly IndexedPatch[]): void;
 	pick(index: number | null): void;
 }
 
-export function useLayerCommands({ props, source, layers, ordered, structural, selectedIndices, locked, setLocked, clearDraft, replace, save, pick }: Commands) {
+export function useLayerCommands({ props, source, layers, ordered, structural, selectedIndices, locked, setLocked, clearDraft, replace, commitMany, pick }: Commands) {
 	const { t } = useTranslation();
 	const { frame, session, view: { containerRef }, panActive, importImage } = props;
 	const [tool, setTool] = useState<LayerTool>("select");
@@ -67,7 +67,11 @@ export function useLayerCommands({ props, source, layers, ordered, structural, s
 		const slot = ordered.findIndex((item) => item.index === index);
 		const layer = ordered[slot];
 		if (!layer) return;
-		if (command === "visibility") { save(layer, { style: { visibility: layer.style.visibility === "hidden" ? "visible" : "hidden" } }); return; }
+		if (command === "visibility") {
+			const visibility = layer.style.visibility === "hidden" ? "visible" : "hidden";
+			commitMany(indices.map((index) => ({ index, patch: { style: { visibility } } })));
+			return;
+		}
 		if (!structural) return;
 		switch (command) {
 			case "copy": clipboard.set(session, { source, indices }); break;

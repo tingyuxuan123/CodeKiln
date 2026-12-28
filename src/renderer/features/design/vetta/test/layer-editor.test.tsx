@@ -81,6 +81,30 @@ async function command(el: HTMLElement, key: string, init: KeyboardEventInit = {
 	await act(async () => { el.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...init })); });
 }
 
+it("Shift selects a layer range, previews mixed values together and saves a single atomic edit", async () => {
+	const { host, row, read, saveLayerEdit, previewLayer, replay } = await mount();
+	act(() => row(0).click());
+	act(() => { row(1).dispatchEvent(new MouseEvent("click", { shiftKey: true, bubbles: true })); });
+	expect(host.querySelectorAll('[data-layer-row][aria-pressed="true"]')).toHaveLength(2);
+	const input = fieldOf(host, "width");
+	expect(input.value).toBe("");
+	expect(input.placeholder).toBe("layer.mixed");
+	type(input, "200");
+	expect(previewLayer).toHaveBeenLastCalledWith("home", [
+		expect.objectContaining({ index: 0, style: { width: 200 } }), expect.objectContaining({ index: 1, style: { width: 200 } }),
+	]);
+	expect(saveLayerEdit).not.toHaveBeenCalled();
+	await command(input, "Enter");
+	expect(saveLayerEdit).toHaveBeenCalledOnce();
+	expect(parseLayers(read()).map(({ style }) => style.width)).toEqual([200, 200]);
+	replay(source);
+	expect(fieldOf(host, "width").placeholder).toBe("layer.mixed");
+	await command(host, "d", { ctrlKey: true });
+	expect(parseLayers(read())).toHaveLength(4);
+	expect(host.querySelectorAll('[data-layer-row][aria-pressed="true"]')).toHaveLength(2);
+	expect(saveLayerEdit).toHaveBeenCalledTimes(2);
+});
+
 it("keeps a locked layer attached to its content when reordering, undoing and deleting", async () => {
 	const { host, row, read, saveLayerEdit, replay } = await mount();
 	act(() => row(0).click());

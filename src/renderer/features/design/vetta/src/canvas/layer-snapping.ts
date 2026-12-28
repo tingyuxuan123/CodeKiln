@@ -9,10 +9,10 @@ function rect({ left, top, width, height }: LayerBox): SnapRect {
 }
 
 /** Snapshot once on pointer-down. Locked layers are still visible alignment references. */
-export function layerTargets(layers: readonly EditableLayer[], index: number, frame: { width: number; height: number }): SnapRect[] {
+export function layerTargets(layers: readonly EditableLayer[], excluded: ReadonlySet<number>, frame: { width: number; height: number }): SnapRect[] {
 	return [
 		{ x: 0, y: 0, width: frame.width, height: frame.height },
-		...layers.filter((layer) => layer.index !== index && layerVisible(layer.style)).map((layer) => rect(layerBox(layer.style))),
+		...layers.filter((layer) => !excluded.has(layer.index) && layerVisible(layer.style)).map((layer) => rect(layerBox(layer.style))),
 	];
 }
 

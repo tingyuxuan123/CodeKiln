@@ -11,32 +11,43 @@ export interface LayerPreview {
 }
 
 export function createLayerPreview(getFrameId: () => string | null) {
-	let restore: (() => void) | null = null;
-	return (draft: LayerPreview | null): void => {
-		restore?.();
-		restore = null;
+	let restore: (() => void)[] = [];
+	return (input: LayerPreview | readonly LayerPreview[] | null): void => {
+		for (const undo of restore) undo();
+		restore = [];
 		const id = getFrameId();
-		if (!draft || !id || !Number.isSafeInteger(draft.index) || !Number.isSafeInteger(draft.line)) return;
+		if (!input || !id) return;
 		const root = document.querySelector("#root > :only-child");
-		const node = root?.children.item(draft.index);
-		if (!(node instanceof HTMLElement) || node.dataset.vetdSource !== `frames/${id}.tsx:${draft.line}`) return;
-		const previousStyle = node.getAttribute("style");
-		const previousText = node.textContent;
-		const editText = typeof draft.text === "string" && !node.childElementCount;
-		if (editText) node.textContent = draft.text ?? "";
-		for (const [name, value] of Object.entries(draft.style ?? {})) {
-			if (!validStyle(name, value)) continue;
-			const css = typeof value === "number" && pixels.has(name) ? `${value}px` : String(value);
-			Object.assign(node.style, { [name]: css });
+		const drafts: readonly LayerPreview[] = Array.isArray(input) ? input : [input];
+		if (!root || drafts.length > root.childElementCount) return;
+		const targets = new Map<HTMLElement, LayerPreview>();
+		for (const draft of drafts) {
+			if (!draft || !Number.isSafeInteger(draft.index) || draft.index < 0 || draft.index >= root.childElementCount || !Number.isSafeInteger(draft.line)) return;
+			const node = root.children.item(draft.index);
+			if (!(node instanceof HTMLElement) || targets.has(node) || node.dataset.vetdSource !== `frames/${id}.tsx:${draft.line}`) return;
+			if (draft.text !== undefined && (typeof draft.text !== "string" || node.childElementCount)) return;
+			if (draft.style && Object.entries(draft.style).some(([key, value]) => !validStyle(key, value))) return;
+			targets.set(node, draft);
 		}
-		const appliedStyle = node.getAttribute("style");
-		restore = () => {
-			if (!node.isConnected) return;
-			if (node.getAttribute("style") === appliedStyle) {
-				if (previousStyle === null) node.removeAttribute("style");
-				else node.setAttribute("style", previousStyle);
-			}
-			if (editText && node.textContent === draft.text) node.textContent = previousText;
-		};
+		for (const [node, draft] of targets) restore.push(applyPreview(node, draft));
+	};
+}
+
+function applyPreview(node: HTMLElement, draft: LayerPreview) {
+	const previousStyle = node.getAttribute("style");
+	const previousText = draft.text === undefined ? null : node.textContent;
+	if (draft.text !== undefined) node.textContent = draft.text;
+	for (const [name, value] of Object.entries(draft.style ?? {})) {
+		const css = typeof value === "number" && pixels.has(name) ? `${value}px` : String(value);
+		Object.assign(node.style, { [name]: css });
+	}
+	const appliedStyle = node.getAttribute("style");
+	return () => {
+		if (!node.isConnected) return;
+		if (node.getAttribute("style") === appliedStyle) {
+			if (previousStyle === null) node.removeAttribute("style");
+			else node.setAttribute("style", previousStyle);
+		}
+		if (draft.text !== undefined && !node.childElementCount && node.textContent === draft.text) node.textContent = previousText;
 	};
 }

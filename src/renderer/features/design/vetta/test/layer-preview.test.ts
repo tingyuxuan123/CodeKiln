@@ -9,6 +9,28 @@ function fixture() {
 	return { element, show: preview.createLayerPreview(() => "a") };
 }
 
+it("previews a batch without ever restoring over a newer HMR write; stale or duplicate targets cancel the whole preview", () => {
+	const { element, show } = fixture();
+	const other = element.nextElementSibling as HTMLElement;
+	const a = { index: 0, line: 7, style: { left: 45, opacity: 0.6 } };
+	const b = { index: 1, line: 8, style: { left: 70, width: 220 } };
+	show([a, b]);
+	expect(element.style.left).toBe("45px");
+	expect(other.style.width).toBe("220px");
+	other.style.left = "105px";
+	show(null);
+	expect(element.style.left).toBe("1px");
+	expect(other.style.left).toBe("105px");
+	show([a, { ...b, line: 1 }]);
+	expect(element.style.left).toBe("1px");
+	show([a, a]);
+	expect(element.style.left).toBe("1px");
+	show([a, b]);
+	show(b);
+	expect(element.style.left).toBe("1px");
+	expect(other.style.left).toBe("70px");
+});
+
 it("previews text metrics, flex anchors, corner radii, shadows and restores the original style", () => {
 	const { element, show } = fixture();
 	const original = element.getAttribute("style");

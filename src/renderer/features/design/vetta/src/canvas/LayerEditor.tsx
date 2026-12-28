@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { notify } from "../plugin-context";
 import type { DesignSession } from "../vetd/design-session";
-import { canEditLayerStructure, isValidLayerPatch, layerOrder, normalizeLayerPatch, parseLayers, patchLayer, renameLayer, type EditableLayer, type LayerPatch } from "../vetd/layer-source";
+import { acceptsPatch, layerOrder, normalizeLayerPatch, inspectLayerSource, patchLayers, renameLayer, type EditableLayer, type IndexedPatch, type LayerPatch } from "../vetd/layer-source";
 import { remapLocks, type LayerRemap, type LayerTransition } from "../vetd/layer-remap";
 import { LayerList } from "./LayerList";
 import { useLayerCommands } from "./use-layer-commands";
@@ -15,6 +15,7 @@ import { LayerProperties } from "./LayerProperties";
 import type { LayerActions } from "./LayerFields";
 import { LayerSurface } from "./LayerSurface";
 import { layerBox } from "./layer-gestures";
+import { alignLayers, selectRange } from "./layer-align";
 import { useWidthLevel } from "./responsive";
 import { compactLayout, fitLayerViewport } from "./layer-focus";
 import type { ViewportController } from "./use-viewport";
@@ -26,7 +27,6 @@ export interface LayerEditorProps {
 	onFrame?(id: string): void;
 	references?: boolean;
 	onReferences?(visible: boolean): void;
-	clearSelection?: number;
 	dock?: HTMLDivElement | null;
 	importImage?(id: string, file: File, valid: () => boolean): Promise<string | null>;
 	session: Pick<DesignSession, "readFrameSource" | "saveLayerEdit" | "onLayerReplay">;
@@ -50,31 +50,31 @@ function Panel({ children, position }: { children: ReactNode; position: string }
 }
 
 export function LayerEditor(props: LayerEditorProps) {
-	const { frame, frames = [frame], onFrame, references = false, onReferences, clearSelection, session, bridge, view, panActive, revision, onClose, dock } = props;
+	const { frame, frames = [frame], onFrame, references = false, onReferences, session, bridge, view, panActive, revision, onClose, dock } = props;
 	const { t } = useTranslation();
 	const [source, setSource] = useState<string | null>(null);
 	const [failed, setFailed] = useState(false);
 	const [reload, setReload] = useState(0);
-	const [active, setActive] = useState<number | null>(null);
-	const selectedIndices = active === null ? [] : [active];
+	const [selectedIndices, setSelectedIndices] = useState<readonly number[]>([]);
 	const [locked, setLocked] = useState<ReadonlySet<number>>(() => new Set());
-	const [draft, setDraft] = useState<LayerPatch | null>(null);
+	const [drafts, setDrafts] = useState<ReadonlyMap<number, LayerPatch>>(() => new Map());
 	const [pending, setPending] = useState(0);
 	const [replayVersion, setReplayVersion] = useState(0);
 	const [left, setLeft] = useState(true);
 	const [right, setRight] = useState(true);
 	const [compactTab, setCompactTab] = useState<"layers" | "properties" | null>("layers");
 	const compact = useWidthLevel(view.containerRef, compactLayout, false);
-	const layers = useMemo(() => source === null ? [] : parseLayers(source), [source]);
-	const structural = useMemo(() => source !== null && canEditLayerStructure(source), [source]);
+	const { layers, structural } = useMemo(() => inspectLayerSource(source), [source]);
 	const ordered = useMemo(() => layerOrder(layers), [layers]);
-	const selected = layers.find(({ index }) => index === active);
+	const byIndex = useMemo(() => new Map(layers.map((layer) => [layer.index, layer])), [layers]);
+	const selection = useMemo(() => selectedIndices.flatMap((index) => byIndex.get(index) ?? []), [selectedIndices, byIndex]);
+	const selected = selection.at(-1);
 	const latest = useRef<string | null>(null);
 	const mounted = useRef(false);
 	const latestRead = useRef(0);
 	const { id } = frame;
 	const remap = (mapping: LayerRemap) => {
-		setActive(mapping.select.at(-1) ?? null);
+		setSelectedIndices(mapping.select);
 		setLocked((current) => remapLocks(current, mapping));
 	};
 	useEffect(() => {
@@ -88,7 +88,7 @@ export function LayerEditor(props: LayerEditorProps) {
 			latestRead.current++;
 			latest.current = after;
 			setSource(after);
-			setDraft(null);
+			setDrafts(new Map());
 			setReplayVersion((value) => value + 1);
 			bridge.previewLayer(id, null);
 		});
@@ -105,8 +105,8 @@ export function LayerEditor(props: LayerEditorProps) {
 			setFailed(false);
 			setSource(file);
 			setLocked(new Set());
-			setActive(null);
-			setDraft(null);
+			setSelectedIndices([]);
+			setDrafts(new Map());
 			bridge.previewLayer(id, null);
 		}).catch(() => {
 			if (!mounted.current || token !== latestRead.current) return;
@@ -116,13 +116,15 @@ export function LayerEditor(props: LayerEditorProps) {
 		});
 	}, [session, id, bridge, revision, reload]);
 
-	const clearDraft = () => { bridge.previewLayer(id, null); setDraft(null); };
-	const pick = (index: number | null) => {
-		if (active !== index) clearDraft();
+	const clearDraft = () => { bridge.previewLayer(id, null); setDrafts((current) => current.size ? new Map() : current); };
+	const pickMany = (indices: readonly number[]) => {
+		if (indices.length === selectedIndices.length && indices.every((index, i) => selectedIndices[i] === index)) return;
+		clearDraft();
 		// Swapping panels here would move the frame under the pointer on compact canvases,
 		// and unmount a list row between the two clicks of a rename.
-		setActive(index);
+		setSelectedIndices(indices);
 	};
+	const pick = (index: number | null) => pickMany(index === null ? [] : [index]);
 	const replace = (after: string | null, transition?: LayerTransition) => {
 		clearDraft();
 		const before = latest.current;
@@ -150,18 +152,29 @@ export function LayerEditor(props: LayerEditorProps) {
 			setReload((n) => n + 1);
 		}
 	};
-	const save = (layer: EditableLayer, patch: LayerPatch) => {
-		if (source !== null && !locked.has(layer.index)) replace(patchLayer(source, layer.index, patch));
+	const commitMany = (patches: readonly IndexedPatch[]) => {
+		if (!source || !patches.length || patches.some(({ index }) => locked.has(index))) { clearDraft(); return; }
+		replace(patchLayers(source, patches));
 	};
-	const commands = useLayerCommands({ props, source, layers, ordered, structural, selectedIndices, locked, setLocked, clearDraft, replace, save, pick });
+	const previewMany = (patches: readonly IndexedPatch[] | null) => {
+		if (!patches?.length || source !== latest.current) { clearDraft(); return; }
+		const next = new Map<number, LayerPatch>();
+		const previews = [];
+		for (const { index, patch } of patches) {
+			const layer = byIndex.get(index);
+			if (!layer || locked.has(index) || next.has(index) || !acceptsPatch(layer, patch)) { clearDraft(); return; }
+			const normalized = normalizeLayerPatch(layer, patch);
+			next.set(index, normalized);
+			previews.push({ ...normalized, index, line: layer.line });
+		}
+		setDrafts(next);
+		bridge.previewLayer(id, previews.length === 1 ? previews[0] : previews);
+	};
+	const commands = useLayerCommands({ props, source, layers, ordered, structural, selectedIndices, locked, setLocked, clearDraft, replace, commitMany, pick });
+	const all = (patch: LayerPatch) => selectedIndices.map((index) => ({ index, patch }));
 	const actions: LayerActions = {
-		preview(patch) {
-			if (!patch || !selected || locked.has(selected.index) || !isValidLayerPatch(patch)) { clearDraft(); return; }
-			const proposed = normalizeLayerPatch(selected, patch);
-			setDraft(proposed);
-			bridge.previewLayer(id, { ...proposed, index: selected.index, line: selected.line });
-		},
-		commit(patch) { if (selected) save(selected, patch); },
+		preview: (patch) => previewMany(patch && all(patch)),
+		commit: (patch) => commitMany(all(patch)),
 	};
 
 	const showLeft = compact ? compactTab === "layers" : left;
@@ -186,14 +199,10 @@ export function LayerEditor(props: LayerEditorProps) {
 		observer.observe(containerRef.current);
 		return () => observer.disconnect();
 	}, [containerRef, sizeRef, commitViewport, x, y, width, height, showLeft, showRight]);
-	useEffect(() => {
-		setActive(null);
-		setDraft(null);
-		bridge.previewLayer(id, null);
-	}, [clearSelection, bridge, id]);
-	const locate = (layer: EditableLayer) => {
+	const locate = (layer: EditableLayer, shift: boolean) => {
 		commands.choose("select");
-		pick(layer.index);
+		if (shift) pickMany(selectRange(ordered, selectedIndices[0], layer.index, locked));
+		else pick(layer.index);
 		const { zoom, x, y } = view.viewportRef.current;
 		const width = containerRef.current?.clientWidth || sizeRef.current.width;
 		const height = containerRef.current?.clientHeight || sizeRef.current.height;
@@ -212,8 +221,9 @@ export function LayerEditor(props: LayerEditorProps) {
 			{dock && createPortal(<LayerTools tool={commands.tool} structural={structural} choose={commands.choose} onFile={props.importImage && commands.loadImage} />, dock)}
 			{(layers.length > 0 || structural) && view.worldRef.current && createPortal(
 				<LayerSurface frame={frame} layers={layers} panActive={panActive} locked={locked} selected={selected}
+					containerRef={containerRef} selectedIndices={selectedIndices} pickMany={pickMany} drafts={drafts} previewMany={previewMany} commitMany={commitMany}
 					tool={commands.tool} onDraw={commands.draw} onDuplicate={(offset) => commands.execute("duplicate", selectedIndices, offset)}
-					getZoom={() => view.viewportRef.current.zoom} draft={draft} actions={actions} pick={pick} onClose={onClose} />,
+					getZoom={() => view.viewportRef.current.zoom} draft={selected ? drafts.get(selected.index) ?? null : null} actions={actions} pick={pick} onClose={onClose} />,
 				view.worldRef.current,
 			)}
 			{showLeft ? (
@@ -246,9 +256,10 @@ export function LayerEditor(props: LayerEditorProps) {
 						{t("layer.properties")}
 						<span className="ml-auto text-[11px] font-normal text-muted-foreground" role="status">{t(pending ? "layer.saving" : "layer.autosave")}</span>{close}
 					</header>
-					<div className="min-h-0 overflow-y-auto overscroll-contain" key={active}>
-						{selected && !locked.has(selected.index) ? (
-							<LayerProperties key={replayVersion} layer={selected} actions={actions} />
+					<div className="min-h-0 overflow-y-auto overscroll-contain" key={selectedIndices.join(",")}>
+						{selected && !selectedIndices.some((index) => locked.has(index)) ? (
+							<LayerProperties key={replayVersion} layer={selected} layers={selection} actions={actions}
+								onAlign={(mode) => commitMany(alignLayers(selection, frame, mode))} />
 						) : <div className="space-y-2 p-3 leading-relaxed text-muted-foreground">
 							<p>{t(selected ? "layer.locked" : "layer.pick")}</p>
 							{!selected && <p>{t("layer.gestures")}</p>}

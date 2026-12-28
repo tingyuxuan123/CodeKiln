@@ -1,9 +1,10 @@
 import { useTranslation } from "@vetta-org/plugin-sdk";
-import { useEffect, useEffectEvent, useRef, useState, type CSSProperties, type PointerEvent } from "react";
+import { useEffect, useEffectEvent, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { measureGuides } from "../../../mounts/ps-inspect";
-import type { EditableLayer, LayerPatch } from "../vetd/layer-source";
+import type { EditableLayer, IndexedPatch, LayerPatch } from "../vetd/layer-source";
 import type { VetdFrameEntry } from "../vetd/manifest-types";
-import { handles, hitLayer, layerAxes, layerBox, layerVisible, type LayerBox, type LayerEdge, type LayerKeys } from "./layer-gestures";
+import { selectionBounds, transformSelection } from "./layer-align";
+import { handles, hitLayer, layerAxes, layerBox, layerVisible, marqueeLayers, type LayerBox, type LayerEdge, type LayerKeys } from "./layer-gestures";
 import { layerTargets, solveLayerDrag } from "./layer-snapping";
 import { LayerText, type LayerActions } from "./LayerFields";
 import { useFrameInput } from "./frame-input";
@@ -17,6 +18,12 @@ interface LayerSurfaceProps {
 	locked: ReadonlySet<number>;
 	selected: EditableLayer | undefined;
 	draft: LayerPatch | null;
+	selectedIndices?: readonly number[];
+	drafts?: ReadonlyMap<number, LayerPatch>;
+	containerRef?: RefObject<HTMLDivElement | null>;
+	pickMany?(indices: readonly number[]): void;
+	previewMany?(patches: IndexedPatch[] | null): void;
+	commitMany?(patches: IndexedPatch[], kind?: "nudge"): void;
 	panActive: boolean;
 	getZoom(): number;
 	pick(index: number | null): void;
@@ -28,11 +35,24 @@ interface LayerSurfaceProps {
 }
 
 type Point = { clientX: number; clientY: number };
-type Drag = Point & {
-	id: number; zoom: number; edge: LayerEdge; layer: EditableLayer; targets: SnapRect[];
-	duplicate?: boolean;
+type Input = Point & LayerKeys & { pointerId: number };
+type Start = Point & { id: number; zoom: number; source: readonly EditableLayer[]; capture: HTMLDivElement };
+type Drag = Start & {
+	kind: "drag"; edge: LayerEdge; members: EditableLayer[]; box: LayerBox; targets: SnapRect[];
+	duplicate: boolean; click?: number[];
 	axisLock?: ReturnType<typeof layerAxes>;
 };
+type Area = Start & { kind: "area"; tool: LayerTool; x: number; y: number; keep: readonly number[] };
+
+function areaBox(start: Area, point: Point): LayerBox | null {
+	const dx = point.clientX - start.clientX;
+	const dy = point.clientY - start.clientY;
+	const click = Math.hypot(dx, dy) < 3;
+	const x = start.x + (click ? 0 : dx / start.zoom);
+	const y = start.y + (click ? 0 : dy / start.zoom);
+	if (start.tool !== "select") return drawBox(start.tool, start.x, start.y, x, y);
+	return click ? null : { left: Math.min(start.x, x), top: Math.min(start.y, y), width: Math.abs(dx / start.zoom), height: Math.abs(dy / start.zoom) };
+}
 
 const scale = "var(--vetd-lscale, 1)";
 const outline = `calc(1.5px * ${scale}) solid var(--vetd-selected)`;
@@ -63,35 +83,51 @@ function LayerMeasure({ box, target, frame }: { box: LayerBox; target?: Editable
 }
 
 /** This surface lives in the transformed canvas world, not inside the untrusted design iframe. */
-export function LayerSurface({ frame, layers, locked, selected, draft, panActive, getZoom, pick, actions, onClose, tool = "select", onDraw, onDuplicate }: LayerSurfaceProps) {
+export function LayerSurface({
+	frame, layers, locked, selected, draft, panActive, getZoom, pick, actions, onClose, tool = "select", onDraw, onDuplicate,
+	selectedIndices, drafts, containerRef, pickMany, previewMany, commitMany,
+}: LayerSurfaceProps) {
 	const { t } = useTranslation();
-	const drag = useRef<Drag | null>(null);
-	const drawing = useRef<(Point & { id: number; tool: DrawTool; x: number; y: number; zoom: number }) | null>(null);
-	const [creation, setCreation] = useState<LayerBox | null>(null);
-	const creationBox = (point: Point) => {
-		const start = drawing.current!;
-		const dx = point.clientX - start.clientX;
-		const dy = point.clientY - start.clientY;
-		const click = Math.hypot(dx, dy) < 3;
-		return drawBox(start.tool, start.x, start.y, start.x + (click ? 0 : dx / start.zoom), start.y + (click ? 0 : dy / start.zoom));
-	};
+	const gesture = useRef<Drag | Area | null>(null);
+	const [area, setArea] = useState<LayerBox | null>(null);
 	const pointer = useRef<Point | null>(null);
 	const surface = useRef<HTMLDivElement>(null);
 	const [hover, setHover] = useState<number | null>(null);
 	const [measuring, setMeasuring] = useState(false);
 	const [snap, setSnap] = useState<SnapDecoration | null>(null);
 	const [typing, setTyping] = useState<number | null>(null);
-	const hoverLayer = layers.find((layer) => layer.index === hover && layer.index !== selected?.index);
-	const box = selected && layerVisible(selected.style) ? layerBox({ ...selected.style, ...draft?.style }) : null;
-	const hit = (x: number, y: number, includeLocked = false) => {
-		const rect = surface.current!.getBoundingClientRect();
-		return hitLayer(layers, (x - rect.left) / getZoom(), (y - rect.top) / getZoom(), includeLocked ? unlocked : locked);
+	const indices = selectedIndices ?? (selected ? [selected.index] : []);
+	const ids = new Set(indices);
+	const members = layers.filter((layer) => ids.has(layer.index) && layerVisible(layer.style));
+	const editable = members.length === ids.size && members.every(({ index }) => !locked.has(index));
+	const shown = members.map((layer) => {
+		const patch = drafts?.get(layer.index) ?? (selected?.index === layer.index ? draft : null);
+		return patch?.style ? { ...layer, style: { ...layer.style, ...patch.style } } : layer;
+	});
+	const hoverLayer = hover === null || ids.has(hover) ? undefined : layers.find((layer) => layer.index === hover);
+	const box = shown.length ? selectionBounds(shown) : null;
+	const marquee = tool === "select" ? area : null;
+	const select = (next: readonly number[]) => {
+		// List selections can include hidden or locked layers. Never carry them into a canvas
+		// selection, including Shift additions and locks changed while a marquee was active.
+		const wanted = new Set(next);
+		for (const { index, style } of layers) if (locked.has(index) || !layerVisible(style)) wanted.delete(index);
+		if (pickMany) pickMany([...wanted]);
+		else pick([...wanted].at(-1) ?? null);
 	};
+	const hit = (x: number, y: number, includeLocked = false, after?: number) => {
+		const rect = surface.current!.getBoundingClientRect();
+		return hitLayer(layers, (x - rect.left) / getZoom(), (y - rect.top) / getZoom(), includeLocked ? unlocked : locked, after);
+	};
+	const valid = (start: Drag | Area) => start.source === layers && !panActive && (start.kind === "area"
+		? start.tool === tool
+		: tool === "select" && editable && ids.size === start.members.length && start.members.every((layer) => ids.has(layer.index)));
 	const resolve = (start: Drag, input: Point & LayerKeys) => {
 		let dx = input.clientX - start.clientX;
 		let dy = input.clientY - start.clientY;
 		if (!input.shiftKey) start.axisLock = undefined;
-		if (Math.hypot(dx, dy) < 2 || start.layer !== selected || locked.has(start.layer.index) || panActive) return null;
+		if (Math.hypot(dx, dy) < 2) return null;
+		start.click = undefined;
 		if (start.edge === "move" && input.shiftKey) {
 			// Latch until Shift is released so a diagonal wobble cannot flip the entire drag.
 			start.axisLock ??= layerAxes(start.edge, dx, dy, input);
@@ -99,19 +135,25 @@ export function LayerSurface({ frame, layers, locked, selected, draft, panActive
 			dy *= start.axisLock.y;
 			if (!dx && !dy) return null;
 		}
-		return solveLayerDrag(layerBox(start.layer.style), start.edge, dx, dy, start.zoom, input, start.targets);
+		return solveLayerDrag(start.box, start.edge, dx, dy, start.zoom, input, start.targets);
+	};
+	const preview = (start: Drag, box: LayerBox | null) => {
+		if (start.members.length > 1) previewMany?.(box ? transformSelection(start.members, box) : null);
+		else actions.preview(box ? { style: box } : null);
 	};
 	const apply = (input: Point & LayerKeys) => {
-		if (drawing.current) { setCreation(creationBox(input)); return; }
-		const start = drag.current;
+		const start = gesture.current;
 		if (!start) {
+			if (tool !== "select") return;
 			setHover(hit(input.clientX, input.clientY, input.altKey));
 			setMeasuring(Boolean(input.altKey));
 			return;
 		}
+		if (!valid(start)) return;
+		if (start.kind === "area") { setArea(areaBox(start, input)); return; }
 		const result = resolve(start, input);
 		setSnap(result?.snap ?? null);
-		actions.preview(result ? { style: result.box } : null);
+		preview(start, result?.box ?? null);
 	};
 	const sample = useFrameInput(apply);
 	const clearInput = () => {
@@ -120,29 +162,24 @@ export function LayerSurface({ frame, layers, locked, selected, draft, panActive
 		setHover(null);
 		setMeasuring(false);
 		setSnap(null);
+		setArea(null);
 	};
 	const cancelDrag = () => {
 		clearInput();
-		if (drawing.current) {
-			const { id } = drawing.current;
-			drawing.current = null;
-			setCreation(null);
-			if (surface.current?.hasPointerCapture(id)) surface.current.releasePointerCapture(id);
-		}
-		const start = drag.current;
+		const start = gesture.current;
 		if (!start) return;
-		drag.current = null;
-		if (surface.current?.hasPointerCapture(start.id)) surface.current.releasePointerCapture(start.id);
-		actions.preview(null);
+		gesture.current = null;
+		if (start.capture.hasPointerCapture(start.id)) start.capture.releasePointerCapture(start.id);
+		if (start.kind === "drag") preview(start, null);
 	};
 	useEffect(() => {
-		if (panActive || typing !== null || (drawing.current && drawing.current.tool !== tool) || (drag.current && (tool !== "select" || drag.current.layer !== selected || locked.has(drag.current.layer.index)))) cancelDrag();
-		if (typing !== null && typing !== selected?.index) setTyping(null);
-	}, [panActive, selected, locked, typing, tool]);
+		if (panActive || typing !== null || (gesture.current && !valid(gesture.current))) cancelDrag();
+		if (typing !== null && (typing !== selected?.index || ids.size !== 1)) setTyping(null);
+	}, [panActive, layers, selected, selectedIndices, locked, typing, tool]);
 	// A modifier can change without any pointer movement. Drop queued samples with old flags.
 	const modifier = useEffectEvent((event: KeyboardEvent) => {
 		if (!pointer.current || event.repeat || panActive || typing !== null) return;
-		if (!["Alt", "Control", "Meta", "Shift"].includes(event.key) || (!drag.current && event.key !== "Alt")) return;
+		if (!["Alt", "Control", "Meta", "Shift"].includes(event.key) || (!gesture.current && event.key !== "Alt")) return;
 		const { shiftKey, altKey, ctrlKey, metaKey } = event;
 		sample.cancel();
 		apply({ ...pointer.current, shiftKey, altKey, ctrlKey, metaKey });
@@ -158,69 +195,114 @@ export function LayerSurface({ frame, layers, locked, selected, draft, panActive
 			window.removeEventListener("blur", blur);
 		};
 	}, []);
-	const begin = (event: PointerEvent<HTMLDivElement>) => {
-		event.stopPropagation();
-		if (event.button !== 0 || drawing.current || drag.current || panActive) return;
-		if (tool !== "select") {
-			event.currentTarget.focus({ preventScroll: true });
-			clearInput();
-			const rect = event.currentTarget.getBoundingClientRect();
-			const { clientX, clientY, pointerId: id } = event;
-			const zoom = getZoom();
-			drawing.current = { id, clientX, clientY, zoom, tool, x: (clientX - rect.left) / zoom, y: (clientY - rect.top) / zoom };
-			event.currentTarget.setPointerCapture(id);
-			return;
-		}
-		const edge = handles.find((edge) => event.target instanceof HTMLElement && event.target.dataset.layerHandle === edge) ?? "move";
-		const index = edge !== "move" ? selected?.index ?? null : hit(event.clientX, event.clientY);
-		event.currentTarget.focus({ preventScroll: true });
+	const begin = (event: Input & { target: EventTarget | null }, capture: HTMLDivElement) => {
+		const { clientX, clientY, pointerId: id } = event;
+		const zoom = getZoom();
+		const start = { clientX, clientY, id, zoom, source: layers, capture };
+		const root = surface.current!;
+		root.focus({ preventScroll: true });
 		setTyping(null);
 		clearInput();
-		pick(index);
-		const layer = layers.find((item) => item.index === index);
-		if (!layer || locked.has(layer.index)) return;
-		event.currentTarget.setPointerCapture(event.pointerId);
-		drag.current = { id: event.pointerId, edge, layer, clientX: event.clientX, clientY: event.clientY, zoom: getZoom(), targets: layerTargets(layers, layer.index, frame), duplicate: edge === "move" && event.altKey };
-	};
-	const finish = (event: PointerEvent<HTMLDivElement>) => {
-		if (drawing.current?.id === event.pointerId) {
-			const next = creationBox(event);
-			const kind = drawing.current.tool;
-			drawing.current = null;
-			setCreation(null);
-			clearInput();
-			onDraw?.(kind, next);
+		const edge = handles.find((edge) => event.target instanceof HTMLElement && event.target.dataset.layerHandle === edge) ?? "move";
+		const through = event.ctrlKey || event.metaKey;
+		const index = edge !== "move" ? indices.at(-1) : capture === root && tool === "select" ? hit(clientX, clientY) : null;
+		if (index == null) {
+			const rect = root.getBoundingClientRect();
+			gesture.current = { ...start, kind: "area", tool, x: (clientX - rect.left) / zoom, y: (clientY - rect.top) / zoom, keep: event.shiftKey ? indices : [] };
+			capture.setPointerCapture(id);
 			return;
 		}
-		const start = drag.current;
-		if (start?.id !== event.pointerId) return;
-		clearInput();
-		pointer.current = { clientX: event.clientX, clientY: event.clientY };
-		drag.current = null;
-		const result = resolve(start, event);
-		if (result && start.duplicate && onDuplicate) {
-			const original = layerBox(start.layer.style);
-			actions.preview(null);
-			onDuplicate({ x: result.box.left - original.left, y: result.box.top - original.top });
-		} else if (result) actions.commit({ style: result.box });
-		else actions.preview(null);
+		let moving = members;
+		let click: number[] | undefined;
+		if (edge === "move") {
+			// Defer click-only changes until release: Shift-drag still locks the axis, Ctrl-drag
+			// still bypasses snapping, and pressing a selected member can move the whole group.
+			const next = through ? hit(clientX, clientY, false, indices.at(-1)) ?? index : index;
+			if (event.shiftKey && pickMany) click = ids.has(next) ? indices.filter((i) => i !== next) : [...indices, next];
+			else if (through || ids.size > 1) click = [next];
+			if (!ids.has(index) || !editable) {
+				moving = layers.filter((item) => item.index === index);
+				pick(index);
+			}
+		}
+		if (!moving.length || moving.some((layer) => locked.has(layer.index))) return;
+		const targets = layerTargets(layers, new Set(moving.map((layer) => layer.index)), frame);
+		gesture.current = { ...start, kind: "drag", edge, members: moving, box: selectionBounds(moving), targets, click, duplicate: edge === "move" && !!event.altKey };
+		capture.setPointerCapture(id);
 	};
+	const move = ({ clientX, clientY, pointerId, shiftKey, altKey, ctrlKey, metaKey }: Input) => {
+		if (panActive || typing !== null || (gesture.current && gesture.current.id !== pointerId)) return;
+		pointer.current = { clientX, clientY };
+		sample.push({ clientX, clientY, shiftKey, altKey, ctrlKey, metaKey });
+	};
+	const finish = (event: Input) => {
+		const start = gesture.current;
+		if (start?.id !== event.pointerId) return;
+		if (!valid(start)) { cancelDrag(); return; }
+		clearInput();
+		gesture.current = null;
+		if (start.kind === "area") {
+			const next = areaBox(start, event);
+			if (start.tool === "select") {
+				const hits = next ? marqueeLayers(layers, next, frame, locked) : [];
+				select([...start.keep, ...hits.map(({ index }) => index)]);
+			} else if (next) onDraw?.(start.tool, next);
+			return;
+		}
+		pointer.current = { clientX: event.clientX, clientY: event.clientY };
+		const result = resolve(start, event);
+		if (!result) {
+			preview(start, null);
+			if (start.click) select(start.click);
+		} else if (start.duplicate && onDuplicate) {
+			preview(start, null);
+			onDuplicate({ x: result.box.left - start.box.left, y: result.box.top - start.box.top });
+		} else if (start.members.length > 1) commitMany?.(transformSelection(start.members, result.box));
+		else actions.commit({ style: result.box });
+	};
+	// The surface is a portal in the world. Only the bare canvas, world and frame backdrops
+	// outside it can start a marquee; don't steal pointer capture from floating controls.
+	const outside = useEffectEvent((event: PointerEvent) => {
+		const container = containerRef?.current;
+		const target = event.target;
+		if (!container || !(target instanceof Element) || surface.current?.contains(target)) return;
+		if (event.type === "pointerdown") {
+			if (tool !== "select" || panActive || gesture.current || event.button !== 0) return;
+			if (target !== container && target !== surface.current?.parentElement && !target.closest("[data-vetd-frame]")) return;
+			if (target.closest("button,input,textarea,select,a,[contenteditable=true],[role=toolbar],[data-layer-panel],[data-layer-menu]")) return;
+			event.stopPropagation();
+			event.preventDefault();
+			begin(event, container);
+		} else if (gesture.current?.capture === container && gesture.current.id === event.pointerId) {
+			if (event.type === "pointermove") move(event);
+			else if (event.type === "pointerup") finish(event);
+			else cancelDrag();
+		}
+	});
+	useEffect(() => {
+		const container = containerRef?.current;
+		if (!container) return;
+		const events = ["pointerdown", "pointermove", "pointerup", "pointercancel", "lostpointercapture"] as const;
+		for (const type of events) container.addEventListener(type, outside);
+		return () => { for (const type of events) container.removeEventListener(type, outside); };
+	}, [containerRef]);
 	return (
 		<div ref={surface} data-layer-surface="" role="application" tabIndex={0} aria-label={t("layer.edit")}
 			className="absolute z-20 touch-none outline-none"
 			style={{ left: frame.x, top: frame.y, width: frame.width, height: frame.height, pointerEvents: panActive ? "none" : "auto", cursor: tool !== "select" ? "crosshair" : hover !== null ? "move" : "default" }}
-			onPointerDown={begin}
-			onPointerMove={({ clientX, clientY, pointerId, shiftKey, altKey, ctrlKey, metaKey }) => {
-				if (panActive || typing !== null || (drag.current && drag.current.id !== pointerId) || (drawing.current && drawing.current.id !== pointerId)) return;
-				pointer.current = { clientX, clientY };
-				sample.push({ clientX, clientY, shiftKey, altKey, ctrlKey, metaKey });
+			onPointerDown={(event) => {
+				if (panActive) return;
+				event.stopPropagation();
+				if (event.button === 0 && !gesture.current) begin(event, event.currentTarget);
 			}}
-			onPointerLeave={() => { if (!drag.current && !drawing.current) clearInput(); }}
+			onPointerMove={move}
+			onPointerLeave={() => { if (!gesture.current) clearInput(); }}
 			onBlur={(e) => { if (e.target === e.currentTarget) cancelDrag(); }}
 			onPointerUp={finish}
-			onPointerCancel={(e) => { if (!drag.current || e.pointerId === drag.current.id) cancelDrag(); }}
-			onLostPointerCapture={(e) => { if (e.pointerId === drag.current?.id || e.pointerId === drawing.current?.id) cancelDrag(); }}
+			onPointerCancel={(e) => { if (!gesture.current || e.pointerId === gesture.current.id) cancelDrag(); }}
+			onLostPointerCapture={(e) => { if (e.pointerId === gesture.current?.id) cancelDrag(); }}
 			onDoubleClick={(event) => {
+				if (event.ctrlKey || event.metaKey || event.shiftKey || panActive || tool !== "select") return;
 				const index = hit(event.clientX, event.clientY);
 				if (index === null || !layers.some((layer) => layer.index === index && layer.text !== undefined)) return;
 				pick(index);
@@ -229,26 +311,32 @@ export function LayerSurface({ frame, layers, locked, selected, draft, panActive
 			onKeyDown={(event) => {
 				if (event.target !== event.currentTarget) return;
 				if (event.key === "Escape") {
-					if (drag.current || drawing.current) cancelDrag();
-					else if (selected) pick(null);
+					if (gesture.current) cancelDrag();
+					else if (ids.size) select([]);
 					else onClose();
 					return;
 				}
-				if (!selected || !box || locked.has(selected.index) || drag.current || event.ctrlKey || event.metaKey || event.altKey) return;
-				if (event.key === "Enter" && selected.text !== undefined) setTyping(selected.index);
+				if (!box || !editable || gesture.current || tool !== "select" || panActive || event.ctrlKey || event.metaKey || event.altKey) return;
+				if (event.key === "Enter" && ids.size === 1 && selected?.text !== undefined) setTyping(selected.index);
 				const step = event.shiftKey ? 10 : 1;
 				const dx = event.key === "ArrowLeft" ? -step : event.key === "ArrowRight" ? step : 0;
 				const dy = event.key === "ArrowUp" ? -step : event.key === "ArrowDown" ? step : 0;
 				if (dx || dy) {
 					event.preventDefault();
-					actions.commit({ style: { left: box.left + dx, top: box.top + dy } });
+					const nudges = members.map(({ index, style }) => ({ index, patch: { style: { left: Number(style.left) + dx, top: Number(style.top) + dy } } }));
+					if (commitMany) commitMany(nudges, "nudge");
+					else actions.commit(nudges.find(({ index }) => index === selected?.index)?.patch ?? nudges[0].patch);
 				}
 			}}
 		>
-			{creation && <div data-layer-creation="" className="pointer-events-none absolute bg-[var(--selection)]" style={{ ...creation, outline, borderRadius: tool === "ellipse" ? "50%" : 0 }} />}
+			{area && tool !== "select" && <div data-layer-creation="" className="pointer-events-none absolute bg-[var(--selection)]" style={{ ...area, outline, borderRadius: tool === "ellipse" ? "50%" : 0 }} />}
+			{marquee && <div data-layer-marquee="" className="pointer-events-none absolute vetd-marquee-fill" style={{ ...marquee, outline }} />}
+			{!panActive && (marquee ? marqueeLayers(layers, marquee, frame, locked) : shown.length > 1 ? shown : []).map((layer) => (
+				<div key={layer.index} data-layer-member={layer.index} className="pointer-events-none absolute opacity-70" style={{ ...layerBox(layer.style), outline }} />
+			))}
 			{tool === "select" && !panActive && hoverLayer && <div data-layer-hover={hoverLayer.index} className="pointer-events-none absolute opacity-70" style={{ ...layerBox(hoverLayer.style), outline }} />}
-			{!panActive && selected && box && !locked.has(selected.index) ? (
-				<div data-layer-selection={selected.index} className="pointer-events-none absolute" style={{ ...box, outline }}>
+			{!panActive && !marquee && editable && box && tool === "select" ? (
+				<div data-layer-selection={indices.join(" ")} className="pointer-events-none absolute" style={{ ...box, outline }}>
 					{handles.map((edge) => (
 						<div key={edge} data-layer-handle={edge} className="pointer-events-auto absolute size-2 border border-[var(--vetd-selected)] bg-popover"
 							style={{
@@ -266,8 +354,8 @@ export function LayerSurface({ frame, layers, locked, selected, draft, panActive
 			{!panActive && snap && <div data-layer-snap={snap.guides.map(({ axis }) => axis).join(" ")}>
 				<SnapGuides {...snap} scale={1 / getZoom()} />
 			</div>}
-			{!panActive && measuring && box && typing === null && <LayerMeasure box={box} target={hoverLayer} frame={frame} />}
-			{selected && selected.index === typing && selected.text !== undefined && box ? (
+			{tool === "select" && !panActive && measuring && box && typing === null && <LayerMeasure box={box} target={hoverLayer} frame={frame} />}
+			{ids.size === 1 && selected && selected.index === typing && selected.text !== undefined && box ? (
 				<LayerText value={selected.text} actions={actions} onFinish={() => { setTyping(null); }}
 					inline={{ ...box, minHeight: `calc(28px * ${scale})`, minWidth: `calc(68px * ${scale})`,
 						fontSize: `max(${Number(selected.style.fontSize) || 16}px, calc(13px * ${scale}))`,

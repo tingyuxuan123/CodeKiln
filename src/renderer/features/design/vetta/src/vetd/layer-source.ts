@@ -27,6 +27,7 @@ export interface EditableLayer {
 }
 
 export type LayerPatch = { style?: LayerStyle; text?: string };
+export type IndexedPatch = { index: number; patch: LayerPatch };
 
 const GEOMETRY = ["left", "top", "width", "height"];
 const GROUP_KEYS = new Set([...GEOMETRY, "opacity", "visibility"]);
@@ -240,6 +241,12 @@ export function parseLayers(source: string): EditableLayer[] {
 	return scan(source).map(({ layer }) => layer);
 }
 
+/** Keep ASTs out of React state. Collect capabilities and the displayed list in one scan. */
+export function inspectLayerSource(source: string | null) {
+	const frame = source === null ? null : scanFrame(source);
+	return { layers: frame?.layers.map(({ layer }) => layer) ?? [], structural: !!asStructure(frame) };
+}
+
 export function normalizeLayerPatch(layer: EditableLayer, patch: LayerPatch): LayerPatch {
 	if (!patch.style) return patch;
 	const style = { ...patch.style };
@@ -264,15 +271,20 @@ export function normalizeLayerPatch(layer: EditableLayer, patch: LayerPatch): La
 }
 
 export function patchLayer(source: string, index: number, patch: LayerPatch): string | null {
-	if (!Number.isInteger(index) || index < 0 || !isValidLayerPatch(patch)) return null;
-	const target = scan(source).find(({ layer }) => layer.index === index);
-	if (!target) return null;
+	return patchLayers(source, [{ index, patch }]);
+}
+
+export function acceptsPatch(layer: EditableLayer, patch: LayerPatch): boolean {
+	return isValidLayerPatch(patch) && (patch.text === undefined || layer.text !== undefined) &&
+		(layer.kind !== "group" || Object.keys(patch.style ?? {}).every((key) => GROUP_KEYS.has(key)));
+}
+
+function editsFor(target: LayerSource, patch: LayerPatch) {
 	const { layer, css, text } = target;
 	patch = normalizeLayerPatch(layer, patch);
 	const edits: (Range & { value: string })[] = [];
 	const additions: string[] = [];
 	for (const [key, value] of Object.entries(patch.style ?? {})) {
-		if (layer.kind === "group" && !GROUP_KEYS.has(key)) return null;
 		if (layer.style[key] === value) continue;
 		const range = css.values.get(key);
 		if (range) edits.push({ ...range, value: literal(value) });
@@ -284,11 +296,33 @@ export function patchLayer(source: string, index: number, patch: LayerPatch): st
 		const value = literal(patch.text);
 		edits.push({ ...text, value: text.raw ? `{${value}}` : value });
 	}
-	// 后向应用，原始 AST 区间不受其他替换的长度影响。没有编辑时完整保留原串。
-	for (const { start, end, value } of edits.sort((a, b) => b.start - a.start)) {
-		source = source.slice(0, start) + value + source.slice(end);
+	return edits;
+}
+
+/** Validate the whole selection against one AST. DOM indices can have holes. */
+export function patchLayers(source: string, patches: readonly IndexedPatch[]): string | null {
+	if (!Array.isArray(patches)) return null;
+	if (!patches.length) return source;
+	const targets = new Map(scan(source).map((item) => [item.layer.index, item]));
+	const edits: (Range & { value: string })[] = [];
+	for (const entry of patches) {
+		if (!entry || !Number.isInteger(entry.index)) return null;
+		const target = targets.get(entry.index);
+		if (!target || !acceptsPatch(target.layer, entry.patch)) return null;
+		targets.delete(entry.index);
+		const changes = editsFor(target, entry.patch);
+		if (!changes) return null;
+		edits.push(...changes);
 	}
-	return source;
+	// Assemble backwards so no range depends on the length of an earlier replacement.
+	let end = source.length;
+	const parts: string[] = [];
+	for (const edit of edits.sort((a, b) => b.start - a.start)) {
+		parts.push(source.slice(edit.end, end), edit.value);
+		end = edit.start;
+	}
+	parts.push(source.slice(0, end));
+	return parts.reverse().join("");
 }
 
 export function canEditLayerStructure(source: string): boolean {

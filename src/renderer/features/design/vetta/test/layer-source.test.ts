@@ -6,6 +6,7 @@ import {
 	normalizeLayerPatch,
 	parseLayers,
 	patchLayer,
+	patchLayers,
 } from "../src/vetd/layer-source";
 import { formatFills, formatShadows, parseFills, parseShadows } from "../src/vetd/layer-style";
 
@@ -14,6 +15,21 @@ const shape = `<div style={{${box}}} />`;
 const root = (body: string, style = `position:'relative',width:750,height:1547`) =>
 	`<div style={{${style}}}>${body}</div>`;
 const frame = (body: string) => `export default function Frame() { return (${root(body)}); }`;
+
+it("批量属性按同一份 DOM 下标反向改写，同一行未知占位不丢，任一非法则整批拒绝", () => {
+	const text = `<div style={{${box},whiteSpace:'pre',lineHeight:'40px'}}>ok</div>`;
+	const source = frame(shape + "<header />" + text);
+	const a = { index: 0, patch: { style: { left: 3000, width: 27, opacity: 0.55 } } };
+	const b = { index: 2, patch: { style: { height: 80 }, text: "<标题>" } };
+	const after = patchLayers(source, [b, a])!;
+	expect(after).toBe(patchLayer(patchLayer(source, 0, a.patch)!, 2, b.patch));
+	expect(after).toContain("<header />");
+	expect(parseLayers(after)[1]).toMatchObject({ text: "<标题>", style: { height: 80, lineHeight: "80px" } });
+	for (const bad of [a, { ...b, index: 1 }, { ...b, index: -1 }, { index: 2, patch: { style: { background: "url(x)" } } }]) {
+		expect(patchLayers(source, [a, bad])).toBeNull();
+	}
+	expect(patchLayers(source, [])).toBe(source);
+});
 
 function convert(...children: unknown[]) {
 	return moonvyFrame({
