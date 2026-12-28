@@ -121,6 +121,24 @@ it("does not save when dismissing an unchanged or fully reverted draft", () => {
 	expect(commit).not.toHaveBeenCalled();
 });
 
+it("settles the mounted picker when Fast Refresh gives the surface a newer module instance", async () => {
+	const { open, commit, preview } = inspect({ background: "#ff0000" });
+	const dialog = open();
+	slide(dialog, "hue", 120);
+	vi.resetModules();
+	const refreshed = await import("../src/canvas/LayerColorSwatch");
+	expect(refreshed.settleLayerPicker).not.toBe(settleLayerPicker);
+	act(() => refreshed.settleLayerPicker(true));
+	expect(dialog.isConnected).toBe(false);
+	expect(commit.mock.calls).toEqual([[{ style: { background: "#00ff00" } }]]);
+	const second = open();
+	slide(second, "hue", 240);
+	act(() => { refreshed.settleLayerPicker(false); settleLayerPicker(true); });
+	expect(second.isConnected).toBe(false);
+	expect(preview).toHaveBeenLastCalledWith(null);
+	expect(commit).toHaveBeenCalledOnce();
+});
+
 it("cancels on a layer row or frame selector before their click and change handlers switch the selection", () => {
 	const { rootNode, open, commit, preview, select } = inspect({ background: "#ff0000" });
 	const row = document.createElement("button"), frame = document.createElement("select");

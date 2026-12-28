@@ -9,11 +9,12 @@ import { withAlpha } from "./layer-values";
 import type { LayerActions } from "./LayerFields";
 
 const FrameLayers = createContext<readonly EditableLayer[]>([]);
-const openPicker = new WeakMap<Document, (apply: boolean) => void>();
+const settleEvent = "vetd:layer-picker-settle";
 
-/** Surface presses can only be classified after the layer hit test or marquee gesture. */
+/** The hit test settles the draft synchronously, before React unmounts it on selection change.
+ * Fast Refresh can leave the surface and the mounted picker using different module instances. */
 export function settleLayerPicker(apply: boolean) {
-	openPicker.get(document)?.(apply);
+	document.dispatchEvent(new CustomEvent(settleEvent, { detail: apply }));
 }
 
 export function LayerPaletteProvider({ layers, children }: { layers: readonly EditableLayer[]; children: ReactNode }) {
@@ -104,8 +105,10 @@ function Picker({ value, label, actions, patch, anchor, close }: Props & { ancho
 	useLayoutEffect(() => {
 		const el = panel.current!;
 		const owner = anchor.ownerDocument;
-		const settle = (apply: boolean) => dismiss(apply);
-		openPicker.set(owner, settle);
+		const settle = (event: Event) => {
+			if (event.target === owner && event instanceof CustomEvent && typeof event.detail === "boolean") dismiss(event.detail);
+		};
+		owner.addEventListener(settleEvent, settle);
 		const position = () => {
 			const bounds = anchor.getBoundingClientRect();
 			const side = anchor.closest("[data-layer-panel]")?.getBoundingClientRect() ?? bounds;
@@ -137,7 +140,7 @@ function Picker({ value, label, actions, patch, anchor, close }: Props & { ancho
 		window.addEventListener("resize", position);
 		window.addEventListener("scroll", position, true);
 		return () => {
-			if (openPicker.get(owner) === settle) openPicker.delete(owner);
+			owner.removeEventListener(settleEvent, settle);
 			window.removeEventListener("keydown", escape, true);
 			window.removeEventListener("pointerdown", outside, true);
 			window.removeEventListener("resize", position);
