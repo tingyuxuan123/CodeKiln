@@ -115,6 +115,7 @@ import { SelectionAskBadge } from "./SelectionAskBadge";
 import { SnapGuides } from "./SnapGuides";
 import { useFrameAssets } from "./use-frame-assets";
 import { useLayerFocus } from "./layer-focus";
+import { LayerLocks } from "./layer-locks";
 
 // Do not load a TSX parser just to pan a design or ask about an element.
 const LayerEditor = lazy(() => import("./LayerEditor").then(({ LayerEditor }) => ({ default: LayerEditor })));
@@ -603,6 +604,13 @@ export function DesignCanvas({
 	const inspectFrameId = tool === "select" && !panActive && !suspended ? activeFrameId : null;
 	const editedFrame = editingLayers ? storedManifest.frames.find((frame) => frame.id === activeFrameId) : undefined;
 	const fitLayerFrame = useRef<(() => void) | null>(null);
+	// Editors remount on frame change. Keep the locks here to follow undo on inactive frames too.
+	const layerLocks = useMemo(() => new LayerLocks(), [session]);
+	useEffect(() => {
+		const handle = session.onLayerReplay((...args) => layerLocks.replay(...args));
+		return () => handle.dispose();
+	}, [session, layerLocks]);
+	useEffect(() => { layerLocks.prune(storedManifest.frames.map(({ id }) => id)); }, [layerLocks, storedManifest.frames]);
 	useLayerFocus(session.vetdPath, !!editedFrame, view);
 	const changeTool = useCallback((next: CanvasTool) => {
 		if (next === "layers") {
@@ -1990,7 +1998,8 @@ export function DesignCanvas({
 			/>
 			{editingLayers && (editedFrame ? (
 				<Suspense fallback={null}>
-					<LayerEditor key={`${port}:${editedFrame.id}`} frame={manifest.frames.find((f) => f.id === editedFrame.id) ?? editedFrame}
+					<LayerEditor key={`${session.vetdPath}:${port}:${editedFrame.id}`} locks={layerLocks} frame={manifest.frames.find((f) => f.id === editedFrame.id) ?? editedFrame}
+						paintTick={paintTicks.get(editedFrame.id) ?? 0}
 						dock={layerDock} importImage={frameAssets.canImportAsset ? frameAssets.importLayerImage : undefined} fitRef={fitLayerFrame}
 						frames={manifest.frames} onFrame={(id) => selectFrame(id, false)} references={references} onReferences={setReferences}
 						session={session} bridge={bridge} view={view} revision={layerRevision} panActive={panActive} onClose={() => setTool("select")} />

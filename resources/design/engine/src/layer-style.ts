@@ -194,6 +194,14 @@ export const parseShadows = (css: string): LayerShadow[] | null => parseList(css
 export const formatFills = (fills: Fill[]): string => formatList(fills, printFill);
 export const formatShadows = (shadows: LayerShadow[]): string => formatList(shadows, printShadow);
 
+/** A missing or explicitly cleared stroke has no editable components. */
+export function parseStroke(value: unknown) {
+	if (typeof value !== "string" || value.length > 256) return null;
+	const line = /^(\d+|\d*\.\d+)px +(solid|dashed|dotted) +(.+)$/.exec(value);
+	return line && Number(line[1]) <= LIMIT && color(line[3])
+		? { width: Number(line[1]), kind: line[2], color: line[3] } : null;
+}
+
 export function validStyle(key: string, value: unknown): boolean {
 	if (typeof value === "number" && Math.abs(value) <= LIMIT) {
 		switch (key) {
@@ -253,11 +261,8 @@ export function validStyle(key: string, value: unknown): boolean {
 		case "color":
 			return color(value);
 		case "border":
-		case "outline": {
-			if (value === "none") return true;
-			const line = /^(\d+|\d*\.\d+)px +(?:solid|dashed|dotted) +(.+)$/.exec(value);
-			return !!line && Number(line[1]) <= LIMIT && color(line[2]);
-		}
+		case "outline":
+			return value === "none" || parseStroke(value) !== null;
 		default:
 			return false;
 	}

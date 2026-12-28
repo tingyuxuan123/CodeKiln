@@ -107,23 +107,29 @@ Open Vetta 的业务代码保留在 `src/renderer/features/design/vetta/`，宿�
   撤销重做串行，已有 `design.fs` 的 `replaceFrameSource` 在 Main 按规范路径排队，核对整份源码后再替换，
   冲突不回退到普通写入。切稿和历史恢复先等待已提交编辑。回归：`layer-editor.test.tsx`、`layer-source.test.ts`、
   `layer-preview.test.ts`、`undo-redo.test.ts`、`src/main/services/design/fs.test.ts`。
-- 图层吸附在画框局部坐标按 `4 / zoom` 求解，移动与缩放的预览、提交共用 `layer-snapping.ts`；
+- 图层吸附在画框局部坐标按 `4 / zoom` 求解，绘制、移动与缩放的预览和提交共用 `layer-snapping.ts`；
   Shift 锁轴或保比例，Alt 悬停测距或从中心缩放，Ctrl / Cmd 临时关闭吸附。红线复用 PS 原稿的 `measureGuides`，
   传入的是设计像素，不再乘画布缩放比例。只有本地撤销/重做写回成功且操作前源码完全匹配时，才保留或重映射选区和临时锁；
   外部更新不能凭同一子节点下标认定还是同一层。`resources/design/engine/src/layer-style.ts` 是预览与写回共用的
   样式白名单，新增字段也需检查 `normalizeLayerPatch` 的联动和 `layer-preview.ts` 的数字单位。回归：
   `layer-gestures.test.ts`、`layer-surface.test.tsx`、`layer-style.test.ts`、`layer-values.test.ts`。
-- 专注图层时，视口快照归画布而不是按 frame 重建的编辑器所有。进入和切画框按实际展开的面板适配，退出仅恢复同一文档的视口。
+- 专注图层时，视口快照归画布而不是按 frame 重建的编辑器所有。进入和切画框按首个有效尺寸和实际面板适配一次；
+  收放面板、换窄屏档位或调整分栏不能再改视口。百分比复位和 Ctrl/Cmd+1 只适配当前画框，退出仅恢复同一文档的视口。
   后台 Electron 窗口可能已有布局但首次 ResizeObserver 尚未通知，应优先读取容器实测尺寸。参照画框保留原位图调度和 bridge 生命周期，
   仅调整透明度、`inert` 和指针响应，不从挂载集合硬删。回归：`layer-focus.test.tsx`、`layer-editor.test.tsx`。
 - `layer-mutations.ts` 结构编辑要求所有根子节点都能可靠对应静态 DOM。列表按绘制顺序逆序显示，显式 zIndex 的层重排后同步规范化；
   新增槽位不继承锁。`layer-remap.ts` 用双向下标映射处理结构回放，不能靠层数是否变化判断同一性。多选 `patchLayers` 只解析一次，
   校验整批后逆向拼接，一次保存、一条历史。仅同画框、同选区且源码连续的方向键微调在 400ms 内合并。Ctrl/Cmd+D 原位复制，
-  剪贴板限同一设计会话。回归：`layer-mutations.test.ts`、`layer-remap.test.ts`、`layer-marquee.test.tsx`、`layer-align.test.ts`。
-- 图片导入沿用会话归属和位图校验，向 `assets/` 写入内容寻址素材；真正的放置或替换仍通过图层源码比对，不覆盖素材。
+  剪贴板限同一设计会话；同画框连续粘贴相对原始快照逐次偏移 16px。回归：`layer-mutations.test.ts`、`layer-order.test.ts`、
+  `layer-remap.test.ts`、`layer-marquee.test.tsx`、`layer-draw.test.tsx`、`layer-align.test.ts`。
+- `layer-locks.ts` 在画布会话内按画框缓存非空临时锁；后台画框撤销重排时也要映射。切回画框后，第一次读源码与新 iframe
+  建好 bridge 之间的外部写入可能没有 `hmr-updated`，此时 iframe 文案已新、图层列表和锁却仍旧。用该画框 `paintTick` 提醒宿主
+  串行重读并全文比较；相同源码不打断输入，不同则废弃选区和临时锁。回归：`layer-locks.test.ts`、`layer-editor.test.tsx`。
+- 本地图层插图和换图只受设计归属、可写状态、上传互斥与位图校验约束；仅发起聊天的素材操作才看对话闸口。向 `assets/`
+  写入内容寻址素材，真正的放置或替换仍通过图层源码比对，不覆盖素材。回归：`use-frame-assets.test.tsx`。
   月维裁剪层默认只改外框，显式适配/换图才将内图偏移归零、尺寸改为随框。变换只允许中心旋转和固定顺序翻转；所有效果、色板和样式粘贴
   均走共享白名单，批量预览先核对所有目标的下标和行号，撤回不覆盖 HMR 新内容。回归：`layer-images.test.ts`、
-  `layer-rotation.test.tsx`、`layer-inspector-controls.test.tsx`、`layer-preview.test.ts`。
+  `layer-rotation.test.tsx`、`layer-inspector-controls.test.tsx`、`layer-inspector-selection.test.tsx`、`layer-preview.test.ts`。
 - 连续改图层、马上撤销时若宿主选框和磁盘已恢复但画面还是上一版，检查 Vite 的 `vite:invalidate` 和 iframe 导航。
   `export const frame` 是宿主从源码读取的画板元数据，原地改 JSX 也会重建这个对象。开发引擎只对 `.vetd/frames/*.tsx`
   忽略该元数据的 Fast Refresh 身份变化，避免整页重载期间丢掉后一次更新；布局与其它组件仍按原规则处理。验证需对比

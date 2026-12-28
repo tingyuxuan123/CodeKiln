@@ -21,10 +21,12 @@ export function fieldBase(value: string | number | null) {
 	return value === null ? NaN : Number(value) || 0;
 }
 
+type DraftEnd = "Enter" | "Escape" | "blur";
+
 /** Only complete, valid values cross the preview bridge. Escape cancels even when it causes a blur. */
 function useDraft(value: string | null, patch: (raw: string) => LayerPatch, actions: LayerActions, {
 	onFinish, step, stepBase,
-}: { onFinish?(): void; step?: number; stepBase?: number }) {
+}: { onFinish?(reason: DraftEnd): void; step?: number; stepBase?: number }) {
 	const [draft, setDraft] = useState<string | null>(null);
 	const settled = useRef(false);
 	const shown = draft ?? value ?? "";
@@ -35,13 +37,13 @@ function useDraft(value: string | null, patch: (raw: string) => LayerPatch, acti
 		const proposed = patch(next);
 		actions.preview(isValidLayerPatch(proposed) ? proposed : null);
 	};
-	const finish = (commit: boolean) => {
+	const finish = (reason: DraftEnd) => {
 		if (settled.current) return;
 		settled.current = true;
-		if (commit && !invalid && draft !== null && draft !== value) actions.commit(patch(draft));
+		if (reason !== "Escape" && !invalid && draft !== null && draft !== value) actions.commit(patch(draft));
 		else actions.preview(null);
 		setDraft(null);
-		onFinish?.();
+		onFinish?.(reason);
 	};
 	return {
 		value: shown,
@@ -64,10 +66,10 @@ function useDraft(value: string | null, patch: (raw: string) => LayerPatch, acti
 			}
 			if (event.key !== "Escape" && (event.key !== "Enter" || event.shiftKey)) return;
 			event.preventDefault();
-			finish(event.key === "Enter");
+			finish(event.key);
 			event.currentTarget.blur();
 		},
-		onBlur: () => finish(true),
+		onBlur: () => finish("blur"),
 	};
 }
 
@@ -88,7 +90,7 @@ export function ToolButton({ name, active, onClick, children, disabled }: {
 }
 
 export function LayerText({ value, actions, inline, onFinish }: {
-	value: string | null; actions: LayerActions; inline?: React.CSSProperties; onFinish?(): void;
+	value: string | null; actions: LayerActions; inline?: React.CSSProperties; onFinish?(reason: DraftEnd): void;
 }) {
 	const { t } = useTranslation();
 	const ref = useRef<HTMLTextAreaElement>(null);

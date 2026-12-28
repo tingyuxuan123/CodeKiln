@@ -1,6 +1,6 @@
 import { useTranslation } from "@vetta-org/plugin-sdk";
 import { ChevronDown, Frame, Layers, PanelLeft, PanelRight, X, PanelsTopLeft } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { notify } from "../plugin-context";
 import type { DesignSession } from "../vetd/design-session";
@@ -15,13 +15,15 @@ import type { BridgeHub } from "./bridge-client";
 import { LayerProperties } from "./LayerProperties";
 import { type LayerActions, LayerPaletteProvider } from "./LayerFields";
 import { LayerSurface } from "./LayerSurface";
-import { layerBox } from "./layer-gestures";
-import { alignLayers, selectRange } from "./layer-align";
+import { layerAngle, layerBox, rotatedBounds } from "./layer-gestures";
+import { alignLayers, selectRange, selectionBounds } from "./layer-align";
+import type { LayerLocks } from "./layer-locks";
+import type { LayerZoom } from "./layer-commands";
 import { useWidthLevel } from "./responsive";
 import { compactLayout, useLayerFit } from "./layer-focus";
 import type { ViewportController } from "./use-viewport";
 
-type EditorView = Pick<ViewportController, "worldRef" | "containerRef" | "viewportRef" | "sizeRef" | "commitViewport">;
+type EditorView = Pick<ViewportController, "worldRef" | "containerRef" | "viewportRef" | "sizeRef" | "commitViewport" | "zoomBy">;
 export interface LayerEditorProps {
 	frame: VetdFrameEntry;
 	frames?: readonly VetdFrameEntry[];
@@ -30,12 +32,14 @@ export interface LayerEditorProps {
 	onReferences?(visible: boolean): void;
 	dock?: HTMLDivElement | null;
 	fitRef?: RefObject<(() => void) | null>;
+	locks: LayerLocks;
 	importImage?(id: string, file: File, valid: () => boolean): Promise<string | null>;
 	session: Pick<DesignSession, "readFrameSource" | "saveLayerEdit" | "onLayerReplay">;
 	bridge: Pick<BridgeHub, "previewLayer">;
 	view: EditorView;
 	panActive: boolean;
 	revision: number;
+	paintTick?: number;
 	onClose(): void;
 }
 
@@ -52,7 +56,7 @@ function Panel({ children, position }: { children: ReactNode; position: string }
 }
 
 export function LayerEditor(props: LayerEditorProps) {
-	const { frame, frames = [frame], onFrame, references = false, onReferences, session, bridge, view, panActive, revision, onClose, dock } = props;
+	const { frame, frames = [frame], onFrame, references = false, onReferences, session, bridge, view, panActive, revision, paintTick, onClose, dock, locks } = props;
 	const { t } = useTranslation();
 	const [source, setSource] = useState<string | null>(null);
 	const [failed, setFailed] = useState(false);
@@ -77,6 +81,9 @@ export function LayerEditor(props: LayerEditorProps) {
 	const mounted = useRef(false);
 	const latestRead = useRef(0);
 	const { id } = frame;
+	useLayoutEffect(() => {
+		if (source !== null) locks.save(id, source, locked);
+	}, [id, source, locks, locked]);
 	const remap = (mapping: LayerRemap) => {
 		setSelectedIndices(mapping.select);
 		setLocked((current) => remapLocks(current, mapping));
@@ -101,6 +108,8 @@ export function LayerEditor(props: LayerEditorProps) {
 
 	// Serialize reads with session writes. A delayed HMR echo of our own edit must not tear down
 	// the next input or change the active layer. An unrelated replacement invalidates every index.
+	// A new iframe can miss an update between this first read and bridge startup. Its painted
+	// signal only prompts a fresh host read; never infer identity or accept edits from the iframe.
 	useEffect(() => {
 		const token = ++latestRead.current;
 		void session.readFrameSource(id).then((file) => {
@@ -108,17 +117,20 @@ export function LayerEditor(props: LayerEditorProps) {
 			latest.current = file;
 			setFailed(false);
 			setSource(file);
-			setLocked(new Set());
+			setLocked(locks.read(id, file));
 			setSelectedIndices([]);
 			setDrafts(new Map());
 			bridge.previewLayer(id, null);
 		}).catch(() => {
 			if (!mounted.current || token !== latestRead.current) return;
 			latest.current = null;
+			locks.drop(id);
+			setLocked(new Set());
+			setSelectedIndices([]);
 			setSource(null);
 			setFailed(true);
 		});
-	}, [session, id, bridge, revision, reload]);
+	}, [session, id, bridge, revision, paintTick, reload, locks]);
 
 	const clearDraft = () => { bridge.previewLayer(id, null); setDrafts((current) => current.size ? new Map() : current); };
 	const pickMany = (indices: readonly number[]) => {
@@ -151,6 +163,7 @@ export function LayerEditor(props: LayerEditorProps) {
 			if (latest.current === null) return;
 			notify({ variant: "warning", message: t(message) });
 			latest.current = null;
+			locks.drop(id);
 			if (!mounted.current) return;
 			setSource(null);
 			setReload((n) => n + 1);
@@ -174,7 +187,15 @@ export function LayerEditor(props: LayerEditorProps) {
 		setDrafts(next);
 		bridge.previewLayer(id, previews.length === 1 ? previews[0] : previews);
 	};
-	const commands = useLayerCommands({ props, source, layers, ordered, structural, selectedIndices, locked, setLocked, clearDraft, replace, commitMany, pick });
+	const fit = useLayerFit(frame, view, { left, right, compactTab }, props.fitRef);
+	const zoom = (command: LayerZoom) => {
+		if (command === "zoomIn" || command === "zoomOut") return view.zoomBy(command === "zoomIn" ? 1 : -1);
+		if (command !== "fitSelection") { fit(undefined, command === "actual"); return; }
+		if (!selected) return;
+		const box = selection.length === 1 ? rotatedBounds(layerBox(selected.style), layerAngle(selected.style)) : selectionBounds(selection);
+		fit({ x: frame.x + box.left, y: frame.y + box.top, width: box.width, height: box.height });
+	};
+	const commands = useLayerCommands({ props, source, layers, ordered, structural, selectedIndices, locked, setLocked, clearDraft, replace, commitMany, pickMany, zoom });
 	const closeMenu = useCallback(() => setMenu(null), []);
 	useEffect(() => { setMenu(null); setRenaming(null); }, [layers, panActive]);
 	const openMenu: OpenLayerMenu = (index, event) => {
@@ -195,7 +216,6 @@ export function LayerEditor(props: LayerEditorProps) {
 	const showLeft = compact ? compactTab === "layers" : left;
 	const showRight = compact ? compactTab === "properties" : right;
 	const { containerRef, sizeRef } = view;
-	useLayerFit(frame, view, { left, right, compactTab }, props.fitRef);
 	const locate = (layer: EditableLayer, shift: boolean) => {
 		commands.choose("select");
 		if (shift) pickMany(selectRange(ordered, selectedIndices[0], layer.index, locked));
@@ -213,6 +233,8 @@ export function LayerEditor(props: LayerEditorProps) {
 		}
 	};
 	const close = <button type="button" className={button} title={t("layer.close")} aria-label={t("layer.close")} onClick={onClose}><X size={15} /></button>;
+	const referenceToggle = <button type="button" className={`${button} aria-pressed:bg-accent aria-pressed:text-foreground`} aria-pressed={references}
+		aria-label={t("layer.references")} title={t("layer.references")} onClick={() => onReferences?.(!references)}><PanelsTopLeft size={15} /></button>;
 	return (
 		<>
 			{menu && menu.layers === layers && menu.indices === selectedIndices && <LayerContextMenu anchor={menu} structural={structural} locked={locked}
@@ -235,7 +257,7 @@ export function LayerEditor(props: LayerEditorProps) {
 				<Panel position={`left-3 top-14 max-h-[calc(100%-136px)] ${compact ? "w-[192px]" : "w-[208px]"}`}>
 					<header className="flex h-10 shrink-0 items-center gap-2 border-b border-border/60 px-3 font-medium">
 						<Layers size={15} />{t("layer.layers")}<span className="mr-auto tabular-nums text-muted-foreground">{layers.length}</span>
-						<button type="button" className={`${button} aria-pressed:bg-accent aria-pressed:text-foreground`} aria-pressed={references} aria-label={t("layer.references")} title={t("layer.references")} onClick={() => onReferences?.(!references)}><PanelsTopLeft size={15} /></button>
+						{referenceToggle}
 						<button type="button" className={button} aria-label={t("layer.collapse")} onClick={() => compact ? setCompactTab(null) : setLeft(false)}><PanelLeft size={15} /></button>
 					</header>
 					<label className="relative mx-2 mt-1 flex h-8 shrink-0 items-center rounded-md px-1.5 font-medium hover:bg-accent">
@@ -252,8 +274,11 @@ export function LayerEditor(props: LayerEditorProps) {
 						onRename={(index, name) => { if (source && !locked.has(index)) replace(renameLayer(source, index, name)); }} />}
 				</Panel>
 			) : (
-				<Panel position="left-3 top-14"><button type="button" className="flex h-8 items-center gap-2 px-2 hover:bg-accent" aria-label={t("layer.layers")}
-					onClick={() => compact ? setCompactTab("layers") : setLeft(true)}><Layers size={15} />{!compact && t("layer.layers")}</button></Panel>
+				<Panel position="left-3 top-14"><div className="flex items-center gap-0.5 pr-1">
+					<button type="button" className="flex h-8 items-center gap-2 px-2 hover:bg-accent" aria-label={t("layer.layers")}
+						onClick={() => compact ? setCompactTab("layers") : setLeft(true)}><Layers size={15} />{!compact && t("layer.layers")}</button>
+					{referenceToggle}
+				</div></Panel>
 			)}
 			{showRight ? (
 				<Panel position="right-3 top-14 max-h-[calc(100%-136px)] w-[268px]">

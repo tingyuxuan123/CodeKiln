@@ -5,7 +5,8 @@ import type { LayerBox } from "./layer-gestures";
 export type DrawTool = LayerSpec["kind"];
 export type LayerTool = "select" | DrawTool;
 export type LayerCommand = "delete" | "duplicate" | "copy" | "paste" | "copyStyle" | "pasteStyle" | "raise" | "lower" | "front" | "back" | "visibility" | "lock";
-export type LayerShortcut = LayerTool | LayerCommand;
+export type LayerZoom = "actual" | "fitFrame" | "fitSelection" | "zoomIn" | "zoomOut";
+export type LayerShortcut = LayerTool | LayerCommand | LayerZoom | "selectAll";
 
 export function nudgeLayers(layers: readonly EditableLayer[], key: string, shift: boolean): IndexedPatch[] {
 	const step = shift ? 10 : 1;
@@ -26,10 +27,23 @@ export function commandForKey(event: KeyboardEvent): LayerShortcut | null {
 		if (key === "v" || event.code === "KeyV") return "pasteStyle";
 		return null;
 	}
+	if (mod && (key === "+" || key === "=")) return "zoomIn";
 	if (event.shiftKey) return mod && key === "h" ? "visibility" : mod && key === "l" ? "lock" : null;
 	if (key === "[") return mod ? "back" : "lower";
 	if (key === "]") return mod ? "front" : "raise";
-	if (mod) return key === "d" ? "duplicate" : key === "c" ? "copy" : key === "v" ? "paste" : null;
+	if (mod) {
+		switch (key) {
+			case "a": return "selectAll";
+			case "d": return "duplicate";
+			case "c": return "copy";
+			case "v": return "paste";
+			case "0": return "actual";
+			case "1": return "fitFrame";
+			case "2": return "fitSelection";
+			case "-": return "zoomOut";
+			default: return null;
+		}
+	}
 	switch (key) {
 		case "backspace": case "delete": return "delete";
 		case "v": return "select";

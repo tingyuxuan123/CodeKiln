@@ -91,6 +91,16 @@ const barProps = {
 	onDesignSystems: () => {},
 };
 
+it("labels the active layers button as exit even in the compact dock", () => {
+	const onToolChange = vi.fn();
+	const view = mount(<ControlBar {...barProps} allowLayers tool="layers" onToolChange={onToolChange} density="compact" layerDock={() => {}} />);
+	const exit = view.host.querySelector<HTMLButtonElement>('button[aria-label="layer.close"]');
+	expect(exit?.title).toBe("layer.close");
+	act(() => exit?.click());
+	expect(onToolChange).toHaveBeenCalledWith("select");
+	view.cleanup();
+});
+
 it("toolbar drops zoom in/out when compact but keeps the zoom readout, and never exceeds the viewport", () => {
 	const full = mount(<ControlBar {...barProps} density="full" />);
 	expect(full.host.querySelector("button[aria-label='controlbar.zoomIn']")).not.toBeNull();

@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { moonvyFrame } from "@shared/design/moonvyLayers";
 import { LayerEditor, type LayerEditorProps } from "../src/canvas/LayerEditor";
+import { LayerLocks } from "../src/canvas/layer-locks";
 import { parseLayers } from "../src/vetd/layer-source";
 import type { LayerRemap, LayerTransition } from "../src/vetd/layer-remap";
 
@@ -51,17 +52,17 @@ async function mount(initial = source, slowSave?: Promise<boolean>, unmeasured: 
 			return { dispose: () => { onReplay = undefined; } };
 		} },
 		bridge: { previewLayer },
-		view: { worldRef: { current: world }, containerRef: { current: host }, viewportRef: { current: { x: 0, y: 0, zoom: 0.5 } }, sizeRef: { current: { width: 1280, height: 900 } }, commitViewport: vi.fn() },
-		panActive: false, revision: 0, onClose: vi.fn(), dock: host, importImage, fitRef: { current: null },
+		view: { worldRef: { current: world }, containerRef: { current: host }, viewportRef: { current: { x: 0, y: 0, zoom: 0.5 } }, sizeRef: { current: { width: 1280, height: 900 } }, commitViewport: vi.fn(), zoomBy: vi.fn() },
+		panActive: false, revision: 0, onClose: vi.fn(), onReferences: vi.fn(), dock: host, importImage, fitRef: { current: null }, locks: new LayerLocks(),
 	};
 	if (unmeasured) {
 		props.view.sizeRef.current = { width: 0, height: 0 };
 		if (unmeasured !== "hidden") Object.defineProperties(host, { clientWidth: { value: 1200 }, clientHeight: { value: 900 } });
 	}
-	const render = (revision: number) => act(async () => { root.render(<LayerEditor {...props} revision={revision} />); });
+	const render = (revision: number, id = "home") => act(async () => { root.render(<LayerEditor key={id} {...props} frame={{ ...props.frame, id }} revision={revision} />); });
 	await render(0);
 	const row = (index: number) => host.querySelector<HTMLButtonElement>(`[data-layer-row="${index}"]`)!;
-	return { host, world, row, saveLayerEdit, previewLayer, view: props.view, fit: () => props.fitRef?.current?.(), read: () => file, replay, external: (value: string) => { file = value; }, render, close: () => act(() => root.render(null)) };
+	return { host, world, props, row, saveLayerEdit, previewLayer, view: props.view, fit: () => props.fitRef?.current?.(), read: () => file, replay, external: (value: string) => { file = value; }, render, close: () => act(() => root.render(null)) };
 }
 
 it("fits a background canvas before its first ResizeObserver notification", async () => {
@@ -217,6 +218,147 @@ function type(input: HTMLInputElement | HTMLTextAreaElement, value: string) {
 async function command(el: HTMLElement, key: string, init: KeyboardEventInit = {}) {
 	await act(async () => { el.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...init })); });
 }
+
+it("selects only visible unlocked layers and leaves text input alone", async () => {
+	const extra = ["opacity:0", "visibility:'hidden'", "display:'none'", "opacity:0.4", "opacity:1"].map((v) =>
+		`<div style={{position:'absolute',left:10,top:20,width:30,height:40,${v}}} />`).join("\n");
+	const end = source.lastIndexOf("</div>");
+	const frame = `${source.slice(0, end)}${extra}\n${source.slice(end)}`;
+	expect(parseLayers(frame)).toHaveLength(7);
+	const { host, row, saveLayerEdit } = await mount(frame);
+	act(() => row(1).click());
+	await command(host, "l", { ctrlKey: true, shiftKey: true });
+	const selected = () => Array.from(host.querySelectorAll<HTMLElement>('[data-layer-row][aria-pressed="true"]'), (el) => el.dataset.layerRow);
+	await command(fieldOf(host, "search"), "a", { metaKey: true });
+	expect(selected()).toEqual(["1"]);
+	await command(host, "a", { metaKey: true });
+	expect(selected()).toEqual(["6", "5", "0"]);
+	expect(saveLayerEdit).not.toHaveBeenCalled();
+});
+
+it("pastes at successive 16px offsets and resets on copy or a different frame", async () => {
+	const { host, row, read, render, external, saveLayerEdit } = await mount();
+	act(() => row(1).click());
+	const mod = { metaKey: true };
+	await command(host, "c", mod);
+	for (const n of [1, 2, 3]) {
+		await command(host, "v", mod);
+		const added = parseLayers(read()).at(-1)!;
+		expect(added.style).toMatchObject({ left: 300 + n * 16, top: 420 + n * 16 });
+		expect(added.text).toBe("立即查询");
+	}
+	expect(saveLayerEdit).toHaveBeenCalledTimes(3);
+	external(source);
+	await render(1, "routes");
+	await command(host, "v", mod);
+	expect(parseLayers(read()).at(-1)?.style).toMatchObject({ left: 316, top: 436 });
+	act(() => row(0).click());
+	await command(host, "c", mod);
+	await command(host, "v", mod);
+	expect(parseLayers(read()).at(-1)?.style).toMatchObject({ left: 226, top: 417 });
+});
+
+it("centers actual, frame and selection zoom inside panels, and keeps references accessible", async () => {
+	const { host, row, props, view, render, saveLayerEdit } = await mount();
+	props.frame.x = 800; props.frame.y = -170;
+	await render(1);
+	const commit = vi.mocked(view.commitViewport);
+	commit.mockClear();
+	const mod = { ctrlKey: true };
+	await command(host, "2", mod);
+	await command(fieldOf(host, "search"), "0", mod);
+	expect(commit).not.toHaveBeenCalled();
+	await command(host, "0", mod);
+	expect(commit.mock.lastCall?.[0]).toEqual({ zoom: 1, x: 612 - 800 - 375, y: 446 + 170 - 1547 / 2 });
+	await command(host, "1", mod);
+	expect(commit.mock.lastCall?.[0].zoom).toBeCloseTo(732 / 1547);
+	act(() => row(1).click());
+	await command(host, "2", mod);
+	expect(commit.mock.lastCall?.[0]).toEqual({ zoom: 4, x: 612 - 4 * (800 + 375), y: 446 - 4 * (-170 + 435) });
+	await command(host, "=", mod);
+	await command(host, "-", mod);
+	expect(vi.mocked(view.zoomBy).mock.calls).toEqual([[1], [-1]]);
+	await pressButton(host, "collapse");
+	await pressButton(host, "references");
+	expect(props.onReferences).toHaveBeenCalledWith(true);
+	expect(saveLayerEdit).not.toHaveBeenCalled();
+});
+
+it("retains locks by frame, following local edits but dropping external edits even while away", async () => {
+	const { host, row, render, external, read, props } = await mount();
+	const locked = () => !!row(0).parentElement?.querySelector('[aria-label="layer.unlock"]');
+	act(() => row(0).click());
+	await command(host, "l", { ctrlKey: true, shiftKey: true });
+	act(() => row(1).click());
+	await command(row(1), "ArrowLeft");
+	const edited = read();
+	await render(1, "other");
+	expect(locked()).toBe(false);
+	await render(2);
+	expect(locked()).toBe(true);
+	await render(3, "other");
+	external(edited.replace("立即查询", "外部更新"));
+	await render(4);
+	expect(locked()).toBe(false);
+	external(edited);
+	await render(5);
+	expect(locked()).toBe(false);
+	act(() => row(0).click());
+	await command(host, "l", { ctrlKey: true, shiftKey: true });
+	props.locks = new LayerLocks();
+	await render(6, "other"); await render(7);
+	expect(locked()).toBe(false);
+});
+
+it("rechecks disk after the newly mounted iframe paints, even when its HMR event was missed", async () => {
+	const { props, host, row, external, render, saveLayerEdit } = await mount();
+	const locked = () => !!row(0).parentElement?.querySelector('[aria-label="layer.unlock"]');
+	act(() => row(0).click());
+	await command(host, "l", { ctrlKey: true, shiftKey: true });
+	props.paintTick = 1;
+	await render(0);
+	expect(locked()).toBe(true);
+	expect(row(0).getAttribute("aria-pressed")).toBe("true");
+	external(source.replace("立即查询", "首帧期间改稿"));
+	props.paintTick = 2;
+	await render(0);
+	expect(row(1).textContent).toContain("首帧期间改稿");
+	expect(locked()).toBe(false);
+	expect(row(0).getAttribute("aria-pressed")).toBe("false");
+	expect(saveLayerEdit).not.toHaveBeenCalled();
+});
+
+it.each([false, true])("starts typing in a new text layer and never reopens it on replay (drag=%s)", async (drag) => {
+	const empty = `export default () => <div style={{position:'relative'}}></div>`;
+	const { host, world, row, read, saveLayerEdit, replay, previewLayer } = await mount(empty);
+	const surface = world.querySelector<HTMLElement>("[data-layer-surface]")!;
+	surface.setPointerCapture = vi.fn();
+	const point = (type: string, x: number, y: number) => act(async () => {
+		surface.dispatchEvent(new PointerEvent(type, { clientX: x, clientY: y, button: 0, pointerId: 5, bubbles: true }));
+	});
+	await command(host, "t");
+	await point("pointerdown", 41, 53);
+	await point("pointerup", drag ? 260 : 41, drag ? 124 : 53);
+	const created = read();
+	const input = surface.querySelector("textarea")!;
+	expect(input).not.toBeNull();
+	expect(document.activeElement).toBe(input);
+	expect([input.selectionStart, input.selectionEnd]).toEqual([0, input.value.length]);
+	expect(row(0).getAttribute("aria-pressed")).toBe("true");
+	act(() => {
+		Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(input, "新文案");
+		input.dispatchEvent(new Event("input", { bubbles: true }));
+	});
+	expect(previewLayer).toHaveBeenLastCalledWith("home", expect.objectContaining({ text: "新文案", index: 0 }));
+	expect(read()).toBe(created);
+	await command(input, "Enter");
+	expect(parseLayers(read())[0].text).toBe("新文案");
+	expect(document.activeElement).toBe(surface);
+	const mapping = saveLayerEdit.mock.calls[0][3]!.transition!;
+	replay(created); replay(empty, created, mapping.backward); replay(created, empty, mapping.forward);
+	expect(surface.querySelector("textarea")).toBeNull();
+	expect(saveLayerEdit).toHaveBeenCalledTimes(2);
+});
 
 it("keeps mixed stacks intact unless an explicit validated replacement is submitted", async () => {
 	const stacked = source.replace("rgb(0,123,255)", "linear-gradient(90deg,#111,#333)")

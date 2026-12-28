@@ -1,5 +1,5 @@
 import type { EditableLayer } from "../vetd/layer-source";
-import { parseFills, parseShadows, validStyle } from "../vetd/layer-style";
+import { parseFills, parseShadows, parseStroke } from "../vetd/layer-style";
 import { pickerColor } from "./layer-gestures";
 import { colorAlpha, withPickerColor } from "./layer-values";
 
@@ -23,10 +23,7 @@ export function framePalette(layers: readonly EditableLayer[]): string[] {
 	};
 	for (const { style } of layers) {
 		add(style.color);
-		for (const key of ["border", "outline"]) {
-			const stroke = style[key];
-			if (typeof stroke === "string" && validStyle(key, stroke)) add(stroke.split(/ +(?:solid|dashed|dotted) +/)[1]);
-		}
+		for (const key of ["border", "outline"]) add(parseStroke(style[key])?.color);
 		if (typeof style.background === "string") {
 			for (const fill of parseFills(style.background) ?? []) {
 				if (fill.kind === "solid") add(fill.color);

@@ -175,6 +175,32 @@ it("多选八个手柄共用包围盒，缩放改变各成员间距与尺寸，A
 	expect(preview).toHaveBeenLastCalledWith(null);
 });
 
+it("Alt 拖复制保留所有原始位置的旋转虚线轮廓和复制光标，松手或取消清理", () => {
+	const source = layers.map((layer) => layer.index === 0 ? { ...layer, style: { ...layer.style, transform: "rotate(30deg)" } } : layer);
+	const { get, pointer, key, duplicate, preview } = mount([0, 2], source);
+	const surface = get("[data-layer-surface]");
+	const keys = { altKey: true, ctrlKey: true };
+	for (const cancel of [true, false]) {
+		pointer("pointerdown", 40, 30, keys);
+		expect(get("[data-layer-copy-origin]")).toBeNull();
+		pointer("pointermove", 88, 42, keys);
+		expect(surface.style.cursor).toBe("copy");
+		expect(surface.querySelectorAll("[data-layer-copy-origin]")).toHaveLength(2);
+		const first = get('[data-layer-copy-origin="0"]');
+		expect(first.style.left).toBe("20px");
+		expect(first.style.transform).toBe("rotate(30deg)");
+		expect(first.style.outlineStyle).toBe("dashed");
+		expect(get('[data-layer-copy-origin="2"]').style.left).toBe("80px");
+		expect(get('[data-layer-member="2"]').style.left).toBe("128px");
+		if (cancel) key("Escape");
+		pointer("pointerup", 88, 42, keys);
+		expect(get("[data-layer-copy-origin]")).toBeNull();
+		expect(surface.style.cursor).not.toBe("copy");
+		expect(preview).toHaveBeenLastCalledWith(null);
+	}
+	expect(duplicate).toHaveBeenCalledExactlyOnceWith([0, 2], { x: 48, y: 12 });
+});
+
 it("单选和多选方向键交给 nudge 批量通道，Shift 一次移动 10px", () => {
 	const { click, key, commit, single } = mount([0, 2]);
 	key("ArrowLeft", true);

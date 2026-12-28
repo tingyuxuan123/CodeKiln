@@ -21,14 +21,15 @@ function inspect(...layers: EditableLayer[]) {
 	const root = createRoot(host);
 	dispose = () => { act(() => root.unmount()); host.remove(); };
 	const actions = { preview: vi.fn(), commit: vi.fn() };
+	const batch = { preview: vi.fn(), commit: vi.fn() };
 	const onAlign = vi.fn();
 	const select = (...selection: EditableLayer[]) => act(() => {
-		root.render(<LayerProperties layer={selection[0]} layers={selection} actions={actions} onAlign={onAlign} />);
+		root.render(<LayerProperties layer={selection[0]} layers={selection} actions={actions} batch={batch} onAlign={onAlign} />);
 	});
 	select(...layers);
 	const field = (name: string) => host.querySelector<HTMLInputElement>(`input[aria-label="layer.${name}"]`)!;
 	const button = (name: string) => host.querySelector<HTMLButtonElement>(`button[aria-label="layer.${name}"]`)!;
-	return { ...actions, onAlign, select, host, field, button };
+	return { ...actions, batch, onAlign, select, host, field, button };
 }
 
 function type(input: HTMLInputElement, value: string) {
@@ -142,6 +143,59 @@ it("allows an explicit replacement of different solid colors without copying the
 	expect(commit.mock.calls).toEqual([[{ style: { background: "#778899" } }]]);
 });
 
+it("overrides only the chosen stroke component, including outside strokes, with preview matching commit", () => {
+	const { field, button, batch, commit, select } = inspect(shape(4, { border: "2px dashed #abc" }), shape(7, { outline: "3px dotted #101010" }));
+	const width = field("strokeWidth");
+	expect(width?.placeholder).toBe("layer.mixed");
+	type(width, "5");
+	const expected = [{ index: 4, patch: { style: { border: "5px dashed #abc" } } }, { index: 7, patch: { style: { outline: "5px dotted #101010" } } }];
+	expect(batch.preview).toHaveBeenLastCalledWith(expected);
+	press(width, "Enter");
+	expect(batch.commit).toHaveBeenCalledExactlyOnceWith(expected);
+	type(field("strokeColor"), "#edf");
+	press(field("strokeColor"), "Enter");
+	expect(batch.commit).toHaveBeenLastCalledWith([{ index: 4, patch: { style: { border: "2px dashed #edf" } } }, { index: 7, patch: { style: { outline: "3px dotted #edf" } } }]);
+	act(() => button("clearStroke").click());
+	expect(commit).toHaveBeenCalledExactlyOnceWith({ style: { border: "none", outline: "none" } });
+	select(shape(1), shape(2, { border: "3px solid #fff" }));
+	type(field("strokeColor"), "url(bad)");
+	press(field("strokeColor"), "Enter");
+	expect(batch.commit).toHaveBeenCalledTimes(2);
+	type(field("strokeWidth"), "2");
+	press(field("strokeWidth"), "Enter");
+	expect(batch.commit).toHaveBeenLastCalledWith([{ index: 1, patch: { style: { border: "2px solid #000000" } } }, { index: 2, patch: { style: { border: "2px solid #fff" } } }]);
+});
+
+it("keeps both strokes when recoloring a mixed selection with a double-stroked layer", () => {
+	const { field, batch } = inspect(shape(4, { border: "2px dashed #abc", outline: "4px solid #fed" }), shape(7, { border: "3px dotted #101010" }));
+	type(field("strokeColor"), "#abcdef");
+	press(field("strokeColor"), "Enter");
+	expect(batch.commit).toHaveBeenLastCalledWith([
+		{ index: 4, patch: { style: { border: "2px dashed #abcdef", outline: "4px solid #abcdef" } } },
+		{ index: 7, patch: { style: { border: "3px dotted #abcdef" } } },
+	]);
+	type(field("strokeWidth"), "6");
+	press(field("strokeWidth"), "Enter");
+	expect(batch.commit).toHaveBeenLastCalledWith([
+		{ index: 4, patch: { style: { border: "6px dashed #abc", outline: "6px solid #fed" } } },
+		{ index: 7, patch: { style: { border: "6px dotted #101010" } } },
+	]);
+});
+
+it("recolors each shadow without overwriting inset, offset, blur, spread or stack order; clear applies once", () => {
+	const { field, button, batch, commit } = inspect(shape(2, { boxShadow: "inset 1px 2px 3px -1px #123,0 4px #f00" }), shape(5, { boxShadow: "2px 3px 6px #fff" }));
+	expect(field("shadow")).not.toBeNull();
+	expect(field("shadowColor")?.placeholder).toBe("layer.mixed");
+	type(field("shadowColor"), "#ccbbaa");
+	press(field("shadowColor"), "Enter");
+	expect(batch.commit).toHaveBeenCalledExactlyOnceWith([
+		{ index: 2, patch: { style: { boxShadow: "inset 1px 2px 3px -1px #ccbbaa,0px 4px 0px 0px #ccbbaa" } } },
+		{ index: 5, patch: { style: { boxShadow: "2px 3px 6px 0px #ccbbaa" } } },
+	]);
+	act(() => button("clearShadow").click());
+	expect(commit).toHaveBeenCalledExactlyOnceWith({ style: { boxShadow: "none" } });
+});
+
 it("does not expose destructive edits of different paint stacks, but keeps identical gradients editable", () => {
 	const paint = { background: "linear-gradient(90deg,#000 0%,#fff 100%)", boxShadow: "1px 2px 3px #123", border: "1px solid #fff" };
 	const { host, select, button, field, commit } = inspect(shape(1, paint), shape(2, { background: "#abc" }));
@@ -150,7 +204,7 @@ it("does not expose destructive edits of different paint stacks, but keeps ident
 	expect(button("addShadow")).toBeNull();
 	expect(field("stopColor")).toBeNull();
 	expect(field("blur")).toBeNull();
-	expect(field("strokeWidth")?.disabled).not.toBe(false);
+	expect(field("strokeWidth")?.placeholder).toBe("layer.mixed");
 	select(shape(1, paint), shape(2, paint));
 	expect(field("stopColor").value).toBe("#000000");
 	expect(field("blur").value).toBe("3");

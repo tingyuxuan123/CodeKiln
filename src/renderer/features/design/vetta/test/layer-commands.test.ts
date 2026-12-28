@@ -17,6 +17,19 @@ it("interprets shortcuts only when modifiers match, including macOS option chara
 	expect(key("v", { altKey: true })).toBeNull();
 });
 
+it("limits selection and viewport keys to platform modifiers and leaves composition alone", () => {
+	for (const [key, command] of [["a", "selectAll"], ["0", "actual"], ["1", "fitFrame"], ["2", "fitSelection"], ["=", "zoomIn"], ["+", "zoomIn"], ["-", "zoomOut"]]) {
+		for (const mod of [{ ctrlKey: true }, { metaKey: true }]) {
+			expect(commandForKey(new KeyboardEvent("keydown", { key, ...mod }))).toBe(command);
+			expect(commandForKey(new KeyboardEvent("keydown", { key, ...mod, altKey: true }))).toBeNull();
+			expect(commandForKey(new KeyboardEvent("keydown", { key, ...mod, isComposing: true }))).toBeNull();
+		}
+		expect(commandForKey(new KeyboardEvent("keydown", { key }))).toBeNull();
+	}
+	expect(commandForKey(new KeyboardEvent("keydown", { key: "+", shiftKey: true, metaKey: true }))).toBe("zoomIn");
+	expect(commandForKey(new KeyboardEvent("keydown", { key: "A", shiftKey: true, metaKey: true }))).toBeNull();
+});
+
 it("copies only approved appearance fields applicable to the destination, not layout, visibility or source expressions", () => {
 	const source = { position: "absolute", left: 9, width: 20, visibility: "hidden", opacity: 0.8, fontSize: 16, color: "#000", background: "#fff", borderRadius: 3,
 		filter: "url(bad)", transform: "rotate(30deg)", objectFit: "cover", transformOrigin: "left", zIndex: 8, border: "2px solid #aaa" };

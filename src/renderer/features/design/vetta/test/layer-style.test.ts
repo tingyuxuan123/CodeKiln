@@ -1,6 +1,16 @@
 import { describe, expect, it } from "vitest";
 import { ENGINE_FILES } from "../src/engine/engine-files";
-import { formatFills, formatShadows, parseFills, parseShadows, formatTransform, parseTransform, validStyle } from "../src/vetd/layer-style";
+import { formatFills, formatShadows, parseFills, parseShadows, parseStroke, formatTransform, parseTransform, validStyle } from "../src/vetd/layer-style";
+
+it("parses editable strokes with exactly the border and outline whitelist, except explicit removal", () => {
+	const css = ".5px  dotted rgba(1, 2, 3, .25)";
+	expect(parseStroke(css)).toEqual({ width: 0.5, kind: "dotted", color: "rgba(1, 2, 3, .25)" });
+	for (const input of [css, "0px solid #fff", "4px dashed #1234", "5px hidden #aaa", "100001px solid #fff", "2px solid url(a)", "1px solid var(--x)", "1px dotted expression(0)", "-1px solid #123", 4, undefined]) {
+		for (const key of ["outline", "border"]) expect(validStyle(key, input)).toBe(parseStroke(input) !== null);
+	}
+	expect(validStyle("border", "none")).toBe(true);
+	expect(parseStroke("none")).toBeNull();
+});
 
 it("只接受规范顺序的旋转和翻转，不执行未知函数、重复参数或单位换算", () => {
 	for (const css of ["none", "scaleX(-1)", "scaleY(-1)", "rotate(-18.25deg)", "rotate(45deg) scaleX(-1) scaleY(-1)", "scaleX(-1) scaleY(-1)"]) {

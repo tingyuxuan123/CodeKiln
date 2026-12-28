@@ -9,6 +9,7 @@ export {
 	parseFills,
 	formatFills,
 	parseShadows,
+	parseStroke,
 	formatShadows,
 	validStyle,
 } from "@design-engine/src/layer-style";

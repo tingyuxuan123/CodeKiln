@@ -1,8 +1,8 @@
 import { useTranslation } from "@vetta-org/plugin-sdk";
 import { AlignCenter, AlignJustify, AlignLeft, AlignRight, Italic, Link2, Scan, Strikethrough, Underline, Unlink2 } from "lucide-react";
 import { useState } from "react";
-import type { EditableLayer } from "../vetd/layer-source";
-import { validStyle } from "../vetd/layer-style";
+import type { EditableLayer, LayerStyle } from "../vetd/layer-source";
+import { formatShadows, parseShadows, parseStroke, validStyle } from "../vetd/layer-style";
 import type { LayerAlignment } from "./layer-align";
 import { LayerAlignmentTools } from "./LayerAlignmentTools";
 import { ImageFields, LayerEffects, LayerOrientation, type LayerBatchActions } from "./LayerEffects";
@@ -141,19 +141,22 @@ function Typography({ layers, actions }: SelectionProps) {
 	);
 }
 
-function StrokeFields({ layer, actions }: Props) {
-	const { t } = useTranslation();
+function layerStroke(layer: EditableLayer) {
 	const property = layer.style.outline && layer.style.outline !== "none" ? "outline" : "border";
-	const stroke = /^([\d.]+)px\s+(solid|dashed|dotted)\s+(.+)$/.exec(String(layer.style[property]));
-	const width = Number(stroke?.[1] ?? 0);
-	const kind = stroke?.[2] ?? "solid";
-	const color = stroke?.[3] ?? "#000000";
+	const stroke = parseStroke(layer.style[property]);
+	const { width, kind, color } = stroke ?? { width: 0, kind: "solid", color: "#000000" };
 	const line = (w: number, k: string, c: string, target: "border" | "outline" = property) => {
 		const other = target === "border" ? "outline" : "border";
 		const clearOther = target !== property || (layer.style[other] && layer.style[other] !== "none");
 		// normalizeLayerPatch supplies border-box for both the preview and the saved border.
 		return { style: { [target]: w === 0 ? "none" : `${w}px ${k} ${c}`, ...(clearOther ? { [other]: "none" } : {}) } };
 	};
+	return { property, width, kind, color, line };
+}
+
+function StrokeFields({ layer, actions }: Props) {
+	const { t } = useTranslation();
+	const { property, width, kind, color, line } = layerStroke(layer);
 	return (
 		<section className="grid grid-cols-2 gap-2">
 			<h4 className="self-center font-medium">{t("layer.stroke")}</h4>
@@ -172,14 +175,68 @@ function StrokeFields({ layer, actions }: Props) {
 	);
 }
 
-function MixedPaint({ name, actions }: { name: "fill" | "stroke" | "shadow"; actions: LayerActions }) {
+function strokeParts({ style }: EditableLayer) {
+	const parts = (["border", "outline"] as const).flatMap((key) => {
+		const stroke = parseStroke(style[key]);
+		return stroke ? [{ key, ...stroke }] : [];
+	});
+	return parts.length ? parts : [{ key: "border", width: 0, kind: "solid", color: "#000000" }];
+}
+
+function MixedComponents({ name, layers, batch }: { name: "stroke" | "shadow"; layers: readonly EditableLayer[]; batch: LayerBatchActions }) {
+	// A partial override keeps every member's own position, dash pattern and shadow geometry.
+	// Field drafts are validated as usual; only the expanded per-layer patches reach the bridge.
+	const patches = (change: LayerStyle) => layers.map((layer) => {
+		if (name === "stroke") {
+			const style: LayerStyle = {};
+			const override = parseStroke(change.border);
+			for (const stroke of strokeParts(layer)) {
+				const width = override?.width ?? (stroke.width || 1);
+				style[stroke.key] = width === 0 ? "none" : `${width}px ${stroke.kind} ${change.color ?? stroke.color}`;
+			}
+			return { index: layer.index, patch: { style } };
+		}
+		const stack = parseShadows(String(layer.style.boxShadow ?? "none"));
+		const shadows = stack?.length ? stack : [{ inset: false, x: 0, y: 4, blur: 12, spread: 0 }];
+		const boxShadow = formatShadows(shadows.map((item) => ({ ...item, color: String(change.color) })));
+		return { index: layer.index, patch: { style: { boxShadow } } };
+	});
+	const actions: LayerActions = {
+		preview: (patch) => batch.preview(patch?.style ? patches(patch.style) : null),
+		commit: (patch) => { if (patch.style) batch.commit(patches(patch.style)); },
+	};
+	const keys = name === "shadow" ? ["boxShadow"] : ["border", "outline"];
+	if (layers.some(({ style }) => keys.some((key) => !validStyle(key, style[key] ?? "none")))) return null;
+	const color = common(layers, (layer) => {
+		if (name === "stroke") {
+			const strokes = strokeParts(layer);
+			return strokes.every((s) => s.width && s.color === strokes[0].color) ? strokes[0].color : null;
+		}
+		const stack = parseShadows(String(layer.style.boxShadow ?? "none"));
+		return stack?.length && stack.every((item) => item.color === stack[0].color) ? stack[0].color : null;
+	});
+	return <>
+		<ColorField name={name === "stroke" ? "strokeColor" : "shadowColor"} actions={actions} value={color} patch={(color) => ({ style: { color } })} />
+		{name === "stroke" && <NumberField name="strokeWidth" value={common(layers, (layer) => {
+			const strokes = strokeParts(layer);
+			return strokes.every((s) => s.width === strokes[0].width) ? strokes[0].width : null;
+		})} actions={actions} unit="px"
+			patch={(width) => ({ style: { border: `${width}px solid #000000` } })} />}
+	</>;
+}
+
+function MixedPaint({ name, actions, layers, batch }: SelectionProps & { name: "fill" | "stroke" | "shadow"; batch?: LayerBatchActions }) {
 	const { t } = useTranslation();
+	const clear = name === "stroke" ? "layer.clearStroke" : "layer.clearShadow";
 	return (
 		<section className="flex flex-col gap-2">
-			<h4 className="flex items-center justify-between font-medium">{t(`layer.${name}`)}
-				<span className="font-normal text-muted-foreground">{t("layer.mixed")}</span>
+			<h4 className="flex items-center gap-2 font-medium">{t(`layer.${name}`)}
+				<span className="mr-auto font-normal text-muted-foreground">{t("layer.mixed")}</span>
+				{name !== "fill" && <button type="button" aria-label={t(clear)} className="rounded px-1.5 py-1 text-muted-foreground hover:bg-accent hover:text-foreground"
+					onClick={() => actions.commit(name === "stroke" ? { style: { border: "none", outline: "none" } } : { style: { boxShadow: "none" } })}>{t("layer.clear")}</button>}
 			</h4>
-			<Field name={name} value={null} short="" actions={actions} patch={(raw) => {
+			{name !== "fill" && batch && <MixedComponents name={name} layers={layers} batch={batch} />}
+			<Field name={name} value={null} short="CSS" actions={actions} patch={(raw) => {
 				const value = raw.trim();
 				if (name === "stroke") return { style: { border: value, outline: "none" } };
 				return { style: { [name === "fill" ? "background" : "boxShadow"]: value } };
@@ -194,7 +251,7 @@ function SelectionFill({ layers, actions }: SelectionProps) {
 	if (css !== null) return <FillFields css={css} actions={actions} />;
 	// Rebuilding a stack from any one layer would silently replace the other layers' stops.
 	if (!layers.every(({ style }) => style.background == null || style.background === "none" || validStyle("color", style.background))) {
-		return <MixedPaint name="fill" actions={actions} />;
+		return <MixedPaint name="fill" layers={layers} actions={actions} />;
 	}
 	return (
 		<section className="flex flex-col gap-2">
@@ -223,8 +280,8 @@ export function LayerProperties({ layer, layers: selection, actions, onAlign, on
 			{kind === "image" && <ImageFields layers={layers} actions={actions} onReplace={onReplace} />}
 			{canEditText && <Typography layers={layers} actions={actions} />}
 			{canFill && <SelectionFill layers={layers} actions={actions} />}
-			{canPaint && (stroke ? <StrokeFields layer={layer} actions={actions} /> : <MixedPaint name="stroke" actions={actions} />)}
-			{canPaint && (shadow === null ? <MixedPaint name="shadow" actions={actions} /> : <ShadowFields css={shadow} actions={actions} />)}
+			{canPaint && (stroke ? <StrokeFields layer={layer} actions={actions} /> : <MixedPaint name="stroke" layers={layers} actions={actions} batch={batch} />)}
+			{canPaint && (shadow === null ? <MixedPaint name="shadow" layers={layers} actions={actions} batch={batch} /> : <ShadowFields css={shadow} actions={actions} />)}
 			{canPaint && <LayerEffects layers={layers} actions={actions} />}
 			{kind === "group" && <p className="text-xs leading-relaxed text-muted-foreground">{t("layer.groupHint")}</p>}
 		</div>

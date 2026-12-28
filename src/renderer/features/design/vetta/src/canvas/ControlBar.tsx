@@ -205,7 +205,7 @@ export function ControlBar({
 			...(allowLayers ? [{
 				type: "item" as const,
 				key: "layers",
-				label: t("layer.edit"),
+				label: t(tool === "layers" ? "layer.close" : "layer.edit"),
 				active: tool === "layers",
 				onClick: () => onToolChange(tool === "layers" ? "select" : "layers"),
 				content: <Layers className="size-4" aria-hidden />,
