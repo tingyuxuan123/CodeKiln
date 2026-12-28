@@ -16,7 +16,7 @@ function Corners({ layer: { style }, actions }: Props) {
 	return (
 		<>
 			<div className="flex items-center gap-1">
-				<Field name="borderRadius" value={mixed ? "" : radius} actions={actions} step={1} patch={(raw) => ({ style: {
+				<Field name="borderRadius" value={mixed ? "" : radius} actions={actions} step={1} stepBase={corners?.[0]} patch={(raw) => ({ style: {
 					borderRadius: raw.trim() === "50%" || raw.includes("px ") ? raw.trim() : fieldNumber(raw, corners?.[0]),
 				} })} />
 				<ToolButton name="splitCorners" active={split} disabled={!corners} onClick={() => setSplit(!split)}><Scan size={15} /></ToolButton>
@@ -117,10 +117,20 @@ function StrokeFields({ layer, actions }: Props) {
 	const width = Number(stroke?.[1] ?? 0);
 	const kind = stroke?.[2] ?? "solid";
 	const color = stroke?.[3] ?? "#000000";
-	const line = (w: number, k: string, c: string) => ({ style: { [property]: w === 0 ? "none" : `${w}px ${k} ${c}` } });
+	const line = (w: number, k: string, c: string, target: "border" | "outline" = property) => {
+		const other = target === "border" ? "outline" : "border";
+		const clearOther = target !== property || (layer.style[other] && layer.style[other] !== "none");
+		// normalizeLayerPatch supplies border-box for both the preview and the saved border.
+		return { style: { [target]: w === 0 ? "none" : `${w}px ${k} ${c}`, ...(clearOther ? { [other]: "none" } : {}) } };
+	};
 	return (
 		<section className="grid grid-cols-2 gap-2">
-			<h4 className="col-span-2 font-medium">{t("layer.stroke")}</h4>
+			<h4 className="self-center font-medium">{t("layer.stroke")}</h4>
+			<select className={`${control} text-xs`} aria-label={t("layer.strokePosition")} value={property === "border" ? "inside" : "outside"}
+				onChange={(e) => actions.commit(line(width || 1, kind, color, e.currentTarget.value === "inside" ? "border" : "outline"))}>
+				<option value="inside">{t("layer.strokeInside")}</option>
+				<option value="outside">{t("layer.strokeOutside")}</option>
+			</select>
 			<NumberField name="strokeWidth" value={width} actions={actions} patch={(next) => line(next, kind, color)} unit="px" />
 			<select className={`${control} text-xs`} aria-label={t("layer.strokeStyle")} value={kind}
 				onChange={(e) => actions.commit(line(width || 1, e.currentTarget.value, color))}>

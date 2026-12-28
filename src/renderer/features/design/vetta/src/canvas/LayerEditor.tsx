@@ -1,5 +1,5 @@
 import { useTranslation } from "@vetta-org/plugin-sdk";
-import { ChevronDown, ChevronRight, Eye, EyeOff, Frame, Group, Image, Layers, Lock, LockOpen, PanelLeft, PanelRight, Square, Type, X } from "lucide-react";
+import { ChevronDown, Eye, EyeOff, Frame, Group, Image, Layers, Lock, LockOpen, PanelLeft, PanelRight, Square, Type, X, PanelsTopLeft } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { notify } from "../plugin-context";
@@ -12,11 +12,17 @@ import type { LayerActions } from "./LayerFields";
 import { LayerSurface } from "./LayerSurface";
 import { layerBox } from "./layer-gestures";
 import { useWidthLevel } from "./responsive";
+import { compactLayout, fitLayerViewport } from "./layer-focus";
 import type { ViewportController } from "./use-viewport";
 
 type EditorView = Pick<ViewportController, "worldRef" | "containerRef" | "viewportRef" | "sizeRef" | "commitViewport">;
 export interface LayerEditorProps {
 	frame: VetdFrameEntry;
+	frames?: readonly VetdFrameEntry[];
+	onFrame?(id: string): void;
+	references?: boolean;
+	onReferences?(visible: boolean): void;
+	clearSelection?: number;
 	session: Pick<DesignSession, "readFrameSource" | "saveLayerEdit" | "onLayerReplay">;
 	bridge: Pick<BridgeHub, "previewLayer">;
 	view: EditorView;
@@ -26,7 +32,6 @@ export interface LayerEditorProps {
 }
 
 const icons = { text: Type, shape: Square, group: Group, image: Image };
-const compactLayout = (width: number) => width < 860;
 const button = "inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-[var(--vetd-selected)]";
 const surface = "absolute z-40 overflow-hidden rounded-xl border border-border/80 bg-popover text-xs text-foreground shadow-md";
 
@@ -43,26 +48,20 @@ function nameOf(layer: EditableLayer, t: ReturnType<typeof useTranslation>["t"])
 	return layer.text?.trim() || `${t(`layer.${layer.kind}`)} ${layer.index + 1}`;
 }
 
-function LayerList({ frame, layers, selected, locked, onPick, onLock, onVisibility }: {
-	frame: VetdFrameEntry; layers: readonly EditableLayer[]; selected?: number; locked: ReadonlySet<number>;
+function LayerList({ layers, selected, locked, onPick, onLock, onVisibility }: {
+	layers: readonly EditableLayer[]; selected?: number; locked: ReadonlySet<number>;
 	onPick(layer: EditableLayer): void;
 	onLock(index: number): void;
 	onVisibility(layer: EditableLayer): void;
 }) {
 	const { t } = useTranslation();
-	const [expanded, setExpanded] = useState(true);
 	const list = useRef<HTMLDivElement>(null);
 	useEffect(() => {
 		if (selected !== undefined) list.current?.querySelector(`[data-layer-row="${selected}"]`)?.scrollIntoView({ block: "nearest" });
-	}, [selected, expanded]);
+	}, [selected]);
 	return (
 		<div className="min-h-0 overflow-y-auto overscroll-contain p-1.5" ref={list}>
-			<button type="button" onClick={() => setExpanded(!expanded)} aria-expanded={expanded}
-				className="flex h-8 w-full items-center gap-1.5 rounded-md px-1 text-left font-medium hover:bg-accent">
-				{expanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-				<Frame size={14} className="shrink-0" /><span className="min-w-0 truncate">{frame.title || frame.id}</span>
-			</button>
-			{expanded && [...layers].reverse().map((layer) => {
+			{[...layers].reverse().map((layer) => {
 				const { index, kind, style } = layer;
 				const hidden = style.visibility === "hidden";
 				const frozen = locked.has(index);
@@ -91,7 +90,7 @@ function LayerList({ frame, layers, selected, locked, onPick, onLock, onVisibili
 	);
 }
 
-export function LayerEditor({ frame, session, bridge, view, panActive, revision, onClose }: LayerEditorProps) {
+export function LayerEditor({ frame, frames = [frame], onFrame, references = false, onReferences, clearSelection, session, bridge, view, panActive, revision, onClose }: LayerEditorProps) {
 	const { t } = useTranslation();
 	const [source, setSource] = useState<string | null>(null);
 	const [failed, setFailed] = useState(false);
@@ -196,6 +195,31 @@ export function LayerEditor({ frame, session, bridge, view, panActive, revision,
 
 	const showLeft = compact ? compactTab === "layers" : left;
 	const showRight = compact ? compactTab === "properties" : right;
+	const { containerRef, sizeRef, commitViewport } = view;
+	const { x, y, width, height } = frame;
+	useEffect(() => {
+		let previous = "";
+		const fit = () => {
+			// A background Electron window can have layout before the observer's first callback.
+			const element = containerRef.current;
+			const size = element?.clientWidth && element.clientHeight ? { width: element.clientWidth, height: element.clientHeight } : sizeRef.current;
+			const key = `${size.width}:${size.height}`;
+			if (key === previous) return;
+			previous = key;
+			const next = fitLayerViewport({ x, y, width, height }, size, showLeft, showRight);
+			if (next) commitViewport(next);
+		};
+		fit();
+		if (!containerRef.current || typeof ResizeObserver === "undefined") return;
+		const observer = new ResizeObserver(fit);
+		observer.observe(containerRef.current);
+		return () => observer.disconnect();
+	}, [containerRef, sizeRef, commitViewport, x, y, width, height, showLeft, showRight]);
+	useEffect(() => {
+		setActive(null);
+		setDraft(null);
+		bridge.previewLayer(id, null);
+	}, [clearSelection, bridge, id]);
 	const locate = (layer: EditableLayer) => {
 		pick(layer.index);
 		const { zoom, x, y } = view.viewportRef.current;
@@ -210,15 +234,9 @@ export function LayerEditor({ frame, session, bridge, view, panActive, revision,
 		}
 	};
 	const close = <button type="button" className={button} title={t("layer.close")} aria-label={t("layer.close")} onClick={onClose}><X size={15} /></button>;
-	if (!layers.length) return (
-		<Panel position="right-3 top-14 w-[264px]">
-			<header className="flex items-center justify-between px-3 pt-2 font-medium">{t("layer.edit")}{close}</header>
-			<p className="px-3 pb-3 pt-1 leading-relaxed text-muted-foreground">{t(failed ? "layer.readFailed" : source === null ? "layer.loading" : "layer.unsupported")}</p>
-		</Panel>
-	);
 	return (
 		<>
-			{view.worldRef.current && createPortal(
+			{layers.length > 0 && view.worldRef.current && createPortal(
 				<LayerSurface frame={frame} layers={layers} panActive={panActive} locked={locked} selected={selected}
 					getZoom={() => view.viewportRef.current.zoom} draft={draft} actions={actions} pick={pick} onClose={onClose} />,
 				view.worldRef.current,
@@ -227,9 +245,18 @@ export function LayerEditor({ frame, session, bridge, view, panActive, revision,
 				<Panel position={`left-3 top-14 max-h-[calc(100%-136px)] ${compact ? "w-[192px]" : "w-[208px]"}`}>
 					<header className="flex h-10 shrink-0 items-center gap-2 border-b border-border/60 px-3 font-medium">
 						<Layers size={15} />{t("layer.layers")}<span className="mr-auto tabular-nums text-muted-foreground">{layers.length}</span>
+						<button type="button" className={`${button} aria-pressed:bg-accent aria-pressed:text-foreground`} aria-pressed={references} aria-label={t("layer.references")} title={t("layer.references")} onClick={() => onReferences?.(!references)}><PanelsTopLeft size={15} /></button>
 						<button type="button" className={button} aria-label={t("layer.collapse")} onClick={() => compact ? setCompactTab(null) : setLeft(false)}><PanelLeft size={15} /></button>
 					</header>
-					<LayerList layers={layers} selected={selected?.index} locked={locked} frame={frame} onPick={locate}
+					<label className="relative mx-2 mt-1 flex h-8 shrink-0 items-center rounded-md px-1.5 font-medium hover:bg-accent">
+						<Frame size={14} className="shrink-0" />
+						<select aria-label={t("layer.switchFrame")} value={frame.id} onChange={(e) => onFrame?.(e.target.value)} className="h-full min-w-0 flex-1 cursor-pointer appearance-none truncate bg-transparent pl-2 pr-5">
+							{frames.map((item) => <option key={item.id} value={item.id}>{item.title || item.id}</option>)}
+						</select>
+						<ChevronDown size={13} className="pointer-events-none absolute right-1.5" />
+					</label>
+					{!layers.length && <p className="px-3 pb-3 pt-1 leading-relaxed text-muted-foreground">{t(failed ? "layer.readFailed" : source === null ? "layer.loading" : "layer.unsupported")}</p>}
+					<LayerList layers={layers} selected={selected?.index} locked={locked} onPick={locate}
 						onLock={(index) => {
 							const next = new Set(locked);
 							if (next.has(index)) next.delete(index); else next.add(index);

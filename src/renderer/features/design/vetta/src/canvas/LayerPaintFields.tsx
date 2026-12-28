@@ -1,5 +1,5 @@
 import { useTranslation } from "@vetta-org/plugin-sdk";
-import { Minus, Plus } from "lucide-react";
+import { Minus, MoveHorizontal, Plus } from "lucide-react";
 import { useMemo } from "react";
 import { type Fill, type LayerShadow, formatFills, formatShadows, parseFills, parseShadows } from "../vetd/layer-style";
 import { ColorField, control, Field, type LayerActions, NumberField, ToolButton } from "./LayerFields";
@@ -47,13 +47,12 @@ function GradientFields({ fill, actions, patch }: {
 			{fill.stops.map((stop, index) => {
 				const update = (change: Partial<typeof stop>) => patch({ ...fill, stops: replace(fill.stops, index, { ...stop, ...change }) });
 				return (
-					<div key={index} className="grid grid-cols-[minmax(0,1fr)_56px_24px] items-center gap-1">
-						<ColorField name="stopColor" value={stop.color} actions={actions} patch={(color) => update({ color })} />
-						<NumberField name="stopPosition" short="" unit="%" value={stop.position} actions={actions} patch={(position) => update({ position })} />
+					<ColorField key={index} name="stopColor" value={stop.color} actions={actions} patch={(color) => update({ color })}>
+						<NumberField name="stopPosition" short={<MoveHorizontal size={13} />} unit="%" value={stop.position} actions={actions} patch={(position) => update({ position })} />
 						<ToolButton name="removeStop" disabled={fill.stops.length <= 2} onClick={() => actions.commit(patch({ ...fill, stops: fill.stops.filter((_, i) => index !== i) }))}>
 							<Minus size={13} />
 						</ToolButton>
-					</div>
+					</ColorField>
 				);
 			})}
 		</>

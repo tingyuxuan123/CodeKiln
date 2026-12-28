@@ -24,6 +24,7 @@ export type FrameDragEdge = ResizeEdge | "move";
  */
 interface FrameViewProps {
 	frame: VetdFrameEntry;
+	referenceOpacity?: 0 | 0.2;
 	port: number;
 	/**
 	 * 读当前缩放。改尺寸/移动要把指针位移换算成世界位移，需要 zoom；但不能作为 prop
@@ -130,6 +131,7 @@ function tileImages(layer: RasterLayer | null, indices?: readonly number[]): Til
 
 export const FrameView = memo(function FrameView({
 	frame,
+	referenceOpacity,
 	port,
 	getZoom,
 	bridge,
@@ -379,7 +381,10 @@ export const FrameView = memo(function FrameView({
 		// 导致 DOM 顺序在后的相邻画框盖住左侧菜单）；layout/style 隔离放在内层画面容器上。
 		<div
 			className="absolute"
+			inert={referenceOpacity !== undefined}
 			style={{ left: resizeRect?.x ?? placement?.x ?? frame.x, top: resizeRect?.y ?? placement?.y ?? frame.y,
+				opacity: referenceOpacity, pointerEvents: referenceOpacity !== undefined ? "none" : undefined,
+				zIndex: referenceOpacity !== undefined ? -1 : undefined,
 				width: rect.width, height: rect.height,
 				transform: moveDelta && !resizeRect ? `translate(${moveDelta.dx}px, ${moveDelta.dy}px)` : undefined }}
 			data-vetd-frame={frame.id}

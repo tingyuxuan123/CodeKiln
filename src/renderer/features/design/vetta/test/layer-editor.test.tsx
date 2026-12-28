@@ -24,7 +24,7 @@ afterEach(() => {
 	notify.mockClear();
 });
 
-async function mount(initial = source, slowSave?: Promise<boolean>) {
+async function mount(initial = source, slowSave?: Promise<boolean>, unmeasured = false) {
 	let file = initial;
 	const host = document.createElement("div");
 	const world = document.createElement("div");
@@ -53,11 +53,20 @@ async function mount(initial = source, slowSave?: Promise<boolean>) {
 		view: { worldRef: { current: world }, containerRef: { current: host }, viewportRef: { current: { x: 0, y: 0, zoom: 0.5 } }, sizeRef: { current: { width: 1280, height: 900 } }, commitViewport: vi.fn() },
 		panActive: false, revision: 0, onClose: vi.fn(),
 	};
+	if (unmeasured) {
+		props.view.sizeRef.current = { width: 0, height: 0 };
+		Object.defineProperties(host, { clientWidth: { value: 1200 }, clientHeight: { value: 900 } });
+	}
 	const render = (revision: number) => act(async () => { root.render(<LayerEditor {...props} revision={revision} />); });
 	await render(0);
 	const row = (index: number) => host.querySelector<HTMLButtonElement>(`[data-layer-row="${index}"]`)!;
-	return { host, world, row, saveLayerEdit, previewLayer, read: () => file, replay, external: (value: string) => { file = value; }, render, close: () => act(() => root.render(null)) };
+	return { host, world, row, saveLayerEdit, previewLayer, view: props.view, read: () => file, replay, external: (value: string) => { file = value; }, render, close: () => act(() => root.render(null)) };
 }
+
+it("fits a background canvas before its first ResizeObserver notification", async () => {
+	const { view } = await mount(source, undefined, true);
+	expect(view.commitViewport).toHaveBeenCalledWith(expect.objectContaining({ zoom: 732 / 1547, y: 80 }));
+});
 
 function type(input: HTMLInputElement | HTMLTextAreaElement, value: string) {
 	act(() => {

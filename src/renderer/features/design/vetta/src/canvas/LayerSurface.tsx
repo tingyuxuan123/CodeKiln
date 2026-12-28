@@ -155,6 +155,7 @@ export function LayerSurface({ frame, layers, locked, selected, draft, panActive
 		const start = drag.current;
 		if (start?.id !== event.pointerId) return;
 		clearInput();
+		pointer.current = { clientX: event.clientX, clientY: event.clientY };
 		drag.current = null;
 		const result = resolve(start, event);
 		if (result) actions.commit({ style: result.box });
@@ -220,7 +221,7 @@ export function LayerSurface({ frame, layers, locked, selected, draft, panActive
 			{!panActive && snap && <div data-layer-snap={snap.guides.map(({ axis }) => axis).join(" ")}>
 				<SnapGuides {...snap} scale={1 / getZoom()} />
 			</div>}
-			{!panActive && measuring && box && hover !== selected?.index && typing === null && <LayerMeasure box={box} target={hoverLayer} frame={frame} />}
+			{!panActive && measuring && box && typing === null && <LayerMeasure box={box} target={hoverLayer} frame={frame} />}
 			{selected && selected.index === typing && selected.text !== undefined && box ? (
 				<LayerText value={selected.text} actions={actions} onFinish={() => { setTyping(null); }}
 					inline={{ ...box, minHeight: `calc(28px * ${scale})`, minWidth: `calc(68px * ${scale})`,

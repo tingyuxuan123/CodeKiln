@@ -112,6 +112,15 @@ it("Shift 拖角只显示最终对齐的线，Alt+Shift 拖边吸附时保留中
 	expect(commit).toHaveBeenCalledExactlyOnceWith({ style: { left: -20, top: 15, width: 140, height: 70 } });
 });
 
+it("selects on a click and measures all four frame insets on Alt without any pointer movement", () => {
+	const { pointer, key, measure } = mount();
+	pointer("pointerdown", 40, 50);
+	pointer("pointerup", 40, 50);
+	key("keydown", "Alt", { altKey: true });
+	expect(measure()?.getAttribute("data-layer-measure")).toBe("frame");
+	expect(Array.from(measure()!.querySelectorAll("[data-layer-distance]"), (node) => node.textContent)).toEqual(["30", "330", "40", "240"]);
+});
+
 it("Alt 悬停图层量间隙、空白量画板内距，抬键、失焦、拖动和切工具都清除", async () => {
 	const { pointer, key, measure, render } = mount(0.5);
 	pointer("pointermove", 130, 90);

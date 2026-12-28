@@ -1,4 +1,5 @@
 import { useTranslation } from "@vetta-org/plugin-sdk";
+import { Contrast } from "lucide-react";
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { isValidLayerPatch, type LayerPatch } from "../vetd/layer-source";
 import { validStyle } from "../vetd/layer-style";
@@ -11,7 +12,9 @@ export interface LayerActions {
 }
 
 /** Only complete, valid values cross the preview bridge. Escape cancels even when it causes a blur. */
-function useDraft(value: string, patch: (raw: string) => LayerPatch, actions: LayerActions, onFinish?: () => void, step?: number) {
+function useDraft(value: string, patch: (raw: string) => LayerPatch, actions: LayerActions, {
+	onFinish, step, stepBase,
+}: { onFinish?(): void; step?: number; stepBase?: number }) {
 	const [draft, setDraft] = useState<string | null>(null);
 	const settled = useRef(false);
 	const shown = draft ?? value;
@@ -41,7 +44,7 @@ function useDraft(value: string, patch: (raw: string) => LayerPatch, actions: La
 			if (event.nativeEvent.isComposing || event.keyCode === 229) return;
 			if (step && !event.ctrlKey && !event.metaKey && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
 				event.preventDefault();
-				const base = Number(value) || 0;
+				const base = stepBase ?? (Number(value) || 0);
 				const current = fieldNumber(shown, base);
 				const delta = step * (event.shiftKey ? 10 : event.altKey ? 0.1 : 1) * (event.key === "ArrowUp" ? 1 : -1);
 				const next = String(Number(((Number.isFinite(current) ? current : base) + delta).toFixed(6)));
@@ -78,7 +81,7 @@ export function LayerText({ value, actions, inline, onFinish }: {
 }) {
 	const { t } = useTranslation();
 	const ref = useRef<HTMLTextAreaElement>(null);
-	const field = useDraft(value, (text) => ({ text }), actions, onFinish);
+	const field = useDraft(value, (text) => ({ text }), actions, { onFinish });
 	const isInline = Boolean(inline);
 	useEffect(() => {
 		if (!isInline) return;
@@ -102,15 +105,16 @@ interface FieldProps {
 	value: string | number;
 	actions: LayerActions;
 	patch(value: string): LayerPatch;
-	short?: string;
+	short?: ReactNode;
 	unit?: string;
 	step?: number;
+	stepBase?: number;
 	color?: boolean;
 }
 
-export function Field({ name, value, actions, patch, short, unit, step, color }: FieldProps) {
+export function Field({ name, value, actions, patch, short, unit, step, stepBase, color }: FieldProps) {
 	const { t } = useTranslation();
-	const field = useDraft(String(value), patch, actions, undefined, step);
+	const field = useDraft(String(value), patch, actions, { step, stepBase });
 	const picker = useRef<HTMLInputElement>(null);
 	const [picked, setPicked] = useState<string | null>(null);
 	const rgb = color ? pickerColor(field.value) : null;
@@ -151,10 +155,12 @@ export function NumberField({ value, patch, step = 1, ...props }: Omit<FieldProp
 	return <Field {...props} value={value} step={step} patch={(raw) => patch(fieldNumber(raw, Number(value) || 0))} />;
 }
 
-export function ColorField({ name, value, actions, patch }: Pick<FieldProps, "name" | "actions" | "patch"> & { value: string }) {
+export function ColorField({ name, value, actions, patch, children }: Pick<FieldProps, "name" | "actions" | "patch"> & { value: string; children?: ReactNode }) {
 	const rgb = pickerColor(value);
+	const alpha = <NumberField name="alpha" short={children ? <Contrast size={13} /> : ""} value={Number((colorAlpha(value) * 100).toFixed(2))}
+		actions={actions} unit="%" patch={(n) => patch(withAlpha(rgb ?? "#000000", n / 100))} />;
 	return (
-		<div className="grid min-w-0 grid-cols-[minmax(0,1fr)_58px] gap-1">
+		<div className={children ? "grid min-w-0 grid-cols-1 gap-1" : "grid min-w-0 grid-cols-[minmax(0,1fr)_58px] gap-1"}>
 			<Field name={name} short="" color value={rgb ?? value} actions={actions} patch={(raw) => {
 				const next = raw.trim();
 				// Only an explicit alpha (#rgba, #rrggbbaa, rgba) replaces the separate percent field.
@@ -162,8 +168,11 @@ export function ColorField({ name, value, actions, patch }: Pick<FieldProps, "na
 				const replacement = plain ? pickerColor(next) : null;
 				return patch(replacement ? withPickerColor(value, replacement) : next);
 			}} />
-			<NumberField name="alpha" short="" value={Number((colorAlpha(value) * 100).toFixed(2))} actions={actions} unit="%"
-				patch={(n) => patch(withAlpha(rgb ?? "#000000", n / 100))} />
+			{children ? (
+				<div className="grid min-w-0 grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-center gap-1">
+					{alpha}{children}
+				</div>
+			) : alpha}
 		</div>
 	);
 }

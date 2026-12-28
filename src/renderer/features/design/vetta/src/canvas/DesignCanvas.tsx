@@ -114,6 +114,7 @@ import {
 import { SelectionAskBadge } from "./SelectionAskBadge";
 import { SnapGuides } from "./SnapGuides";
 import { useFrameAssets } from "./use-frame-assets";
+import { useLayerFocus } from "./layer-focus";
 
 // Do not load a TSX parser just to pan a design or ask about an element.
 const LayerEditor = lazy(() => import("./LayerEditor").then(({ LayerEditor }) => ({ default: LayerEditor })));
@@ -390,6 +391,9 @@ export function DesignCanvas({
 	const [layerRevision, setLayerRevision] = useState(0);
 	const canEditLayers = !peek && !peekBusy && !suspended && !moonvyUpdateOpen && !historyOpen;
 	const editingLayers = canEditLayers && tool === "layers";
+	const [references, setReferences] = useState(false);
+	const [clearLayerSelection, setClearLayerSelection] = useState(0);
+	useEffect(() => { setReferences(false); }, [session, editingLayers]);
 	useEffect(() => {
 		setMoonvyUpdateOpen(false);
 		if (!canMoonvyUpdate) {
@@ -526,7 +530,7 @@ export function DesignCanvas({
 	const rasterDemandRef = useRef<(vp: Viewport, size: { width: number; height: number }, moving: boolean) => void>(() => {});
 	const view = useViewport({
 		initial: { ...session.manifest.canvas },
-		onCommit: (next) => session.saveViewport(next),
+		onCommit: (next) => { if (!editingLayers) session.saveViewport(next); },
 		onPaint: (vp, size, moving) => {
 			syncCullRect(vp, size);
 			rasterDemandRef.current(vp, size, moving || dragRef.current !== null || marqueeRef.current !== null);
@@ -598,6 +602,7 @@ export function DesignCanvas({
 	 */
 	const inspectFrameId = tool === "select" && !panActive && !suspended ? activeFrameId : null;
 	const editedFrame = editingLayers ? storedManifest.frames.find((frame) => frame.id === activeFrameId) : undefined;
+	useLayerFocus(session.vetdPath, !!editedFrame, view);
 	const changeTool = useCallback((next: CanvasTool) => {
 		if (next === "layers") {
 			const id = activeFrameId ?? (storedManifest.frames.length === 1 ? storedManifest.frames[0].id : null);
@@ -933,12 +938,14 @@ export function DesignCanvas({
 	const bridgeEvents = useMemo<BridgeHubEvents>(
 		() => ({
 			onSelected: (frameId, payload) => {
+				if (toolRef.current === "layers") return;
 				setSelection(payload ? { kind: "dom", frameId, payload } : { kind: "frames", ids: [frameId] });
 			},
 			// 引擎侧 Esc 走到顶：还选着元素就只清元素（frame 仍选中，可以接着点下一个），
 			// 已经什么都没选了才真的退出这个 frame。焦点在 iframe 里时画布层收不到
 			// keydown，这两级都只能从引擎过来。
 			onExitInspect: (frameId, hadSelection) => {
+				if (toolRef.current === "layers") return;
 				setSelection(hadSelection ? { kind: "frames", ids: [frameId] } : null);
 			},
 			onHmrUpdated: (frameId) => {
@@ -1080,6 +1087,10 @@ export function DesignCanvas({
 			return;
 		}
 		if (editingLayers) {
+			if (editedFrame) {
+				setClearLayerSelection((value) => value + 1);
+				return;
+			}
 			// A single click chooses a board. Dragging it here must never move the entire frame.
 			const id = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-vetd-frame]")?.dataset.vetdFrame : null;
 			setSelection(id ? { kind: "frames", ids: [id] } : null);
@@ -1862,6 +1873,7 @@ export function DesignCanvas({
 						getZoom={getZoom}
 						bridge={bridge}
 						selected={selectedIds.includes(frame.id)}
+						referenceOpacity={editedFrame && editedFrame.id !== frame.id ? references ? 0.2 : 0 : undefined}
 						entered={inspectFrameId === frame.id}
 						interactive={tool === "select" && !panActive}
 						resizable={selectedIds.length === 1 && !editingLayers}
@@ -1901,7 +1913,7 @@ export function DesignCanvas({
 					store={notes}
 					frames={manifest.frames}
 					interactive={(tool === "select" || tool === "note") && !panActive && !suspended}
-					visible={notesVisible}
+					visible={notesVisible && !editedFrame}
 					draft={noteDraft}
 					blockedReason={blockedReason}
 					onDraftClose={closeNoteDraft}
@@ -1977,6 +1989,7 @@ export function DesignCanvas({
 			{editingLayers && (editedFrame ? (
 				<Suspense fallback={null}>
 					<LayerEditor key={`${port}:${editedFrame.id}`} frame={manifest.frames.find((f) => f.id === editedFrame.id) ?? editedFrame}
+						frames={manifest.frames} onFrame={(id) => selectFrame(id, false)} references={references} onReferences={setReferences} clearSelection={clearLayerSelection}
 						session={session} bridge={bridge} view={view} revision={layerRevision} panActive={panActive} onClose={() => setTool("select")} />
 				</Suspense>
 			) : (
