@@ -155,6 +155,25 @@ it("保存和撤销重做以宿主条件写的结果为准，读盘后另一窗�
 	expect(fs.writeFile).not.toHaveBeenCalled();
 });
 
+it("仅在图层历史真正写回后通知编辑器，先于排队的回读；冲突不通知", async () => {
+	const { session, files } = await openSession();
+	const seen: string[] = [];
+	const handle = session.onLayerReplay((id, before, after) => {
+		expect(id).toBe("home");
+		expect(files.get(homePath)).toBe(after);
+		expect(before).toBe(after === original ? edited : original);
+		seen.push(after === original ? "undo" : "redo");
+	});
+	await session.saveLayerEdit("home", original, edited);
+	expect(seen).toEqual([]);
+	await Promise.all([session.undo(), session.readFrameSource("home").then(() => seen.push("read")), session.redo()]);
+	expect(seen).toEqual(["undo", "read", "redo"]);
+	files.set(homePath, "different");
+	expect((await session.undo()).status).toBe("conflict");
+	expect(seen).toHaveLength(3);
+	handle.dispose();
+});
+
 it("宿主未提供条件替换时不能回退到直接覆盖", async () => {
 	const { session, files, fs } = await openSession();
 	Reflect.deleteProperty(fs, "replaceFrameSource");

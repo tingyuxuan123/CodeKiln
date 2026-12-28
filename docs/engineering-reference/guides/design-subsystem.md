@@ -107,6 +107,12 @@ Open Vetta 的业务代码保留在 `src/renderer/features/design/vetta/`，宿�
   撤销重做串行，已有 `design.fs` 的 `replaceFrameSource` 在 Main 按规范路径排队，核对整份源码后再替换，
   冲突不回退到普通写入。切稿和历史恢复先等待已提交编辑。回归：`layer-editor.test.tsx`、`layer-source.test.ts`、
   `layer-preview.test.ts`、`undo-redo.test.ts`、`src/main/services/design/fs.test.ts`。
+- 图层吸附在画框局部坐标按 `4 / zoom` 求解，移动与缩放的预览、提交共用 `layer-snapping.ts`；
+  Shift 锁轴或保比例，Alt 悬停测距或从中心缩放，Ctrl / Cmd 临时关闭吸附。红线复用 PS 原稿的 `measureGuides`，
+  传入的是设计像素，不再乘画布缩放比例。只有本地属性撤销/重做写回成功且操作前源码完全匹配时，才保留选区和临时锁；
+  外部更新不能凭同一子节点下标认定还是同一层。`resources/design/engine/src/layer-style.ts` 是预览与写回共用的
+  样式白名单，新增字段也需检查 `normalizeLayerPatch` 的联动和 `layer-preview.ts` 的数字单位。回归：
+  `layer-gestures.test.ts`、`layer-surface.test.tsx`、`layer-style.test.ts`、`layer-values.test.ts`。
 - 画廊「从 PS 导入」支持 Photoshop 2022+ UXP 插件（`packages/ps-uxp-plugin/`）推送或本地拖入 `.psvet`
   移交包。`src/shared/design/psHandoff.ts` 复用 `decodeDesignArchive` 与魔数校验，仅放行 `manifest.json`、
   `boards/*/spec.json` 与 PNG/JPEG/WebP 位图，拒绝可执行源码与 SVG（渐变允许 `linear-gradient` 与 `radial-gradient`）。

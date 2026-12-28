@@ -9,6 +9,54 @@ function fixture() {
 	return { element, show: preview.createLayerPreview(() => "a") };
 }
 
+it("previews text metrics, flex anchors, corner radii, shadows and restores the original style", () => {
+	const { element, show } = fixture();
+	const original = element.getAttribute("style");
+	const style = {
+		borderRadius: "1px 2px 3px 4px",
+		boxSizing: "border-box",
+		boxShadow: "inset 0px 1px 2px 0px #1234",
+		textAlign: "right",
+		justifyContent: "flex-end",
+		lineHeight: "24px",
+		textTransform: "uppercase",
+		textDecoration: "underline",
+		fontStyle: "italic",
+	};
+	show({ index: 0, line: 7, style: { ...style, letterSpacing: -0.25 } });
+	expect(element.style).toMatchObject({ ...style, letterSpacing: "-0.25px" });
+	show({ index: 0, line: 7, style: { lineHeight: 1.2, borderRadius: "50%" } });
+	expect(element.style.lineHeight).toBe("1.2");
+	expect(element.style.borderRadius).toBe("50%");
+	show(null);
+	expect(element.getAttribute("style")).toBe(original);
+});
+
+it("does not preview CSS variables or external images embedded in paint layers", () => {
+	const { element, show } = fixture();
+	for (const value of [
+		"var(--asset)",
+		"image-set('x' 1x)",
+		"linear-gradient(var(--a),#fff)",
+		"url(example)",
+		"env(test)",
+	]) {
+		show({ index: 0, line: 7, style: { background: value, boxShadow: value, lineHeight: value } });
+		expect(element.style.background).toBe("");
+		expect(element.style.boxShadow).toBe("");
+		expect(element.style.lineHeight).toBe("");
+	}
+});
+
+it("previews and clears both linear and radial paint layers", () => {
+	const { element, show } = fixture();
+	const background = "linear-gradient(45deg,#abc,#fff),radial-gradient(circle,#abc,#fff)";
+	show({ index: 0, line: 7, style: { background } });
+	expect(element.style.backgroundImage.replaceAll(" ", "")).toBe(background);
+	show(null);
+	expect(element.style.backgroundImage).toBe("");
+});
+
 it("previews the exact layer, replaces the draft and restores its original inline style", () => {
 	const { show, element } = fixture();
 	show({ index: 0, line: 7, style: { left: -3, opacity: 0.5 }, text: "<b>你好</b>" });

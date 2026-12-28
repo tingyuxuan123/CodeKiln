@@ -1,6 +1,7 @@
+import { validStyle } from "./layer-style";
+
 /** Only the parent may request a transient draft. Nothing here can author an edit or send one back. */
-const pixels = new Set(["left", "top", "width", "height", "borderRadius", "fontSize"]);
-const labels = new Set(["fontFamily", "color", "background", "border", "outline", "visibility"]);
+const pixels = new Set(["left", "top", "width", "height", "borderRadius", "fontSize", "letterSpacing"]);
 
 export interface LayerPreview {
 	index: number;
@@ -24,12 +25,9 @@ export function createLayerPreview(getFrameId: () => string | null) {
 		const editText = typeof draft.text === "string" && !node.childElementCount;
 		if (editText) node.textContent = draft.text ?? "";
 		for (const [name, value] of Object.entries(draft.style ?? {})) {
-			if (typeof value === "number" && Number.isFinite(value)) {
-				if (pixels.has(name)) Object.assign(node.style, { [name]: `${value}px` });
-				if (name === "opacity" || name === "fontWeight") node.style[name] = String(value);
-			} else if (typeof value === "string" && labels.has(name) && !/[\\;{}]|url\s*\(|image-set\s*\(/i.test(value)) {
-				Object.assign(node.style, { [name]: value });
-			}
+			if (!validStyle(name, value)) continue;
+			const css = typeof value === "number" && pixels.has(name) ? `${value}px` : String(value);
+			Object.assign(node.style, { [name]: css });
 		}
 		const appliedStyle = node.getAttribute("style");
 		restore = () => {

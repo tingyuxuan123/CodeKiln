@@ -1,10 +1,14 @@
 import { useTranslation } from "@vetta-org/plugin-sdk";
-import { useEffect, useRef, useState, type CSSProperties, type PointerEvent } from "react";
+import { useEffect, useEffectEvent, useRef, useState, type CSSProperties, type PointerEvent } from "react";
+import { measureGuides } from "../../../mounts/ps-inspect";
 import type { EditableLayer, LayerPatch } from "../vetd/layer-source";
 import type { VetdFrameEntry } from "../vetd/manifest-types";
-import { dragLayer, handles, hitLayer, layerBox, type LayerEdge } from "./layer-gestures";
-import { LayerText, type LayerActions } from "./LayerProperties";
+import { handles, hitLayer, layerAxes, layerBox, layerVisible, type LayerBox, type LayerEdge, type LayerKeys } from "./layer-gestures";
+import { layerTargets, solveLayerDrag } from "./layer-snapping";
+import { LayerText, type LayerActions } from "./LayerFields";
 import { useFrameInput } from "./frame-input";
+import type { SnapDecoration, SnapRect } from "./snap";
+import { SnapGuides } from "./SnapGuides";
 
 interface LayerSurfaceProps {
 	frame: VetdFrameEntry;
@@ -19,75 +23,158 @@ interface LayerSurfaceProps {
 	onClose(): void;
 }
 
-type Drag = { id: number; x: number; y: number; zoom: number; edge: LayerEdge; layer: EditableLayer };
+type Point = { clientX: number; clientY: number };
+type Drag = Point & {
+	id: number; zoom: number; edge: LayerEdge; layer: EditableLayer; targets: SnapRect[];
+	axisLock?: ReturnType<typeof layerAxes>;
+};
 
 const scale = "var(--vetd-lscale, 1)";
 const outline = `calc(1.5px * ${scale}) solid var(--vetd-selected)`;
+const unlocked = new Set<number>();
+
+function LayerMeasure({ box, target, frame }: { box: LayerBox; target?: EditableLayer; frame: VetdFrameEntry }) {
+	const rect = ({ left, top, width, height }: LayerBox) => ({ x: left, y: top, w: width, h: height });
+	const other = target ? rect(layerBox(target.style)) : { x: 0, y: 0, w: frame.width, h: frame.height };
+	const guides = measureGuides(rect(box), other, 1);
+	if (!guides.length) return null;
+	return (
+		<div data-layer-measure={target?.index ?? "frame"} aria-hidden="true" className="pointer-events-none absolute inset-0">
+			<svg className="absolute inset-0 size-full overflow-visible text-[var(--destructive)]">
+				{guides.map(({ axis, x1, y1, x2, y2, ext }) => (
+					<g key={`${axis}-${x1}-${y1}`} stroke="currentColor">
+						{ext && <line {...ext} strokeOpacity={0.55} strokeDasharray="3 3" strokeWidth={`calc(1px * ${scale})`} />}
+						<line x1={x1} y1={y1} x2={x2} y2={y2} strokeWidth={`calc(1.25px * ${scale})`} />
+					</g>
+				))}
+			</svg>
+			{guides.map(({ axis, x1, y1, x2, y2, label }) => (
+				<span key={`${axis}-${x1}-${y1}`} data-layer-distance={axis}
+					className="absolute whitespace-nowrap rounded-sm bg-[var(--destructive)] px-1 py-px text-[10px] font-medium leading-tight text-[var(--destructive-foreground)] tabular-nums shadow-xs"
+					style={{ left: (x1 + x2) / 2, top: (y1 + y2) / 2, transform: `translate(-50%, -50%) scale(${scale})` }}>{label}</span>
+			))}
+		</div>
+	);
+}
 
 /** This surface lives in the transformed canvas world, not inside the untrusted design iframe. */
 export function LayerSurface({ frame, layers, locked, selected, draft, panActive, getZoom, pick, actions, onClose }: LayerSurfaceProps) {
 	const { t } = useTranslation();
 	const drag = useRef<Drag | null>(null);
+	const pointer = useRef<Point | null>(null);
 	const surface = useRef<HTMLDivElement>(null);
 	const [hover, setHover] = useState<number | null>(null);
+	const [measuring, setMeasuring] = useState(false);
+	const [snap, setSnap] = useState<SnapDecoration | null>(null);
 	const [typing, setTyping] = useState<number | null>(null);
 	const hoverLayer = layers.find((layer) => layer.index === hover && layer.index !== selected?.index);
-	const box = selected && selected.style.visibility !== "hidden" ? layerBox({ ...selected.style, ...draft?.style }) : null;
-	const hit = (x: number, y: number) => {
+	const box = selected && layerVisible(selected.style) ? layerBox({ ...selected.style, ...draft?.style }) : null;
+	const hit = (x: number, y: number, includeLocked = false) => {
 		const rect = surface.current!.getBoundingClientRect();
-		return hitLayer(layers, (x - rect.left) / getZoom(), (y - rect.top) / getZoom(), locked);
+		return hitLayer(layers, (x - rect.left) / getZoom(), (y - rect.top) / getZoom(), includeLocked ? unlocked : locked);
 	};
-	const sample = useFrameInput(({ x, y }: { x: number; y: number }) => {
+	const resolve = (start: Drag, input: Point & LayerKeys) => {
+		let dx = input.clientX - start.clientX;
+		let dy = input.clientY - start.clientY;
+		if (!input.shiftKey) start.axisLock = undefined;
+		if (Math.hypot(dx, dy) < 2 || start.layer !== selected || locked.has(start.layer.index) || panActive) return null;
+		if (start.edge === "move" && input.shiftKey) {
+			// Latch until Shift is released so a diagonal wobble cannot flip the entire drag.
+			start.axisLock ??= layerAxes(start.edge, dx, dy, input);
+			dx *= start.axisLock.x;
+			dy *= start.axisLock.y;
+			if (!dx && !dy) return null;
+		}
+		return solveLayerDrag(layerBox(start.layer.style), start.edge, dx, dy, start.zoom, input, start.targets);
+	};
+	const apply = (input: Point & LayerKeys) => {
 		const start = drag.current;
-		if (!start) { setHover(hit(x, y)); return; }
-		if (Math.hypot(x - start.x, y - start.y) < 2) { actions.preview(null); return; }
-		actions.preview({ style: dragLayer(layerBox(start.layer.style), start.edge, x - start.x, y - start.y, start.zoom) });
-	});
-	const cancelDrag = () => {
+		if (!start) {
+			setHover(hit(input.clientX, input.clientY, input.altKey));
+			setMeasuring(Boolean(input.altKey));
+			return;
+		}
+		const result = resolve(start, input);
+		setSnap(result?.snap ?? null);
+		actions.preview(result ? { style: result.box } : null);
+	};
+	const sample = useFrameInput(apply);
+	const clearInput = () => {
 		sample.cancel();
-		if (!drag.current) return;
+		pointer.current = null;
+		setHover(null);
+		setMeasuring(false);
+		setSnap(null);
+	};
+	const cancelDrag = () => {
+		clearInput();
+		const start = drag.current;
+		if (!start) return;
 		drag.current = null;
+		if (surface.current?.hasPointerCapture(start.id)) surface.current.releasePointerCapture(start.id);
 		actions.preview(null);
 	};
 	useEffect(() => {
-		if (panActive) cancelDrag();
-	}, [panActive]);
+		if (panActive || typing !== null || (drag.current && (drag.current.layer !== selected || locked.has(drag.current.layer.index)))) cancelDrag();
+		if (typing !== null && typing !== selected?.index) setTyping(null);
+	}, [panActive, selected, locked, typing]);
+	// A modifier can change without any pointer movement. Drop queued samples with old flags.
+	const modifier = useEffectEvent((event: KeyboardEvent) => {
+		if (!pointer.current || event.repeat || panActive || typing !== null) return;
+		if (!["Alt", "Control", "Meta", "Shift"].includes(event.key) || (!drag.current && event.key !== "Alt")) return;
+		const { shiftKey, altKey, ctrlKey, metaKey } = event;
+		sample.cancel();
+		apply({ ...pointer.current, shiftKey, altKey, ctrlKey, metaKey });
+	});
+	const blur = useEffectEvent(cancelDrag);
+	useEffect(() => {
+		window.addEventListener("keydown", modifier);
+		window.addEventListener("keyup", modifier);
+		window.addEventListener("blur", blur);
+		return () => {
+			window.removeEventListener("keydown", modifier);
+			window.removeEventListener("keyup", modifier);
+			window.removeEventListener("blur", blur);
+		};
+	}, []);
 	const begin = (event: PointerEvent<HTMLDivElement>) => {
 		event.stopPropagation();
-		if (event.button !== 0 || drag.current) return;
+		if (event.button !== 0 || drag.current || panActive) return;
 		const edge = handles.find((edge) => event.target instanceof HTMLElement && event.target.dataset.layerHandle === edge) ?? "move";
 		const index = edge !== "move" ? selected?.index ?? null : hit(event.clientX, event.clientY);
 		event.currentTarget.focus({ preventScroll: true });
 		setTyping(null);
-		sample.cancel();
-		setHover(null);
+		clearInput();
 		pick(index);
 		const layer = layers.find((item) => item.index === index);
 		if (!layer || locked.has(layer.index)) return;
 		event.currentTarget.setPointerCapture(event.pointerId);
-		drag.current = { id: event.pointerId, edge, layer, x: event.clientX, y: event.clientY, zoom: getZoom() };
+		drag.current = { id: event.pointerId, edge, layer, clientX: event.clientX, clientY: event.clientY, zoom: getZoom(), targets: layerTargets(layers, layer.index, frame) };
 	};
 	const finish = (event: PointerEvent<HTMLDivElement>) => {
 		const start = drag.current;
 		if (start?.id !== event.pointerId) return;
-		sample.cancel();
+		clearInput();
 		drag.current = null;
-		const dx = event.clientX - start.x;
-		const dy = event.clientY - start.y;
-		if (Math.hypot(dx, dy) < 2 || start.layer !== selected) { actions.preview(null); return; }
-		actions.commit({ style: dragLayer(layerBox(start.layer.style), start.edge, dx, dy, start.zoom) });
+		const result = resolve(start, event);
+		if (result) actions.commit({ style: result.box });
+		else actions.preview(null);
 	};
 	return (
 		<div ref={surface} data-layer-surface="" role="application" tabIndex={0} aria-label={t("layer.edit")}
 			className="absolute z-20 touch-none outline-none"
 			style={{ left: frame.x, top: frame.y, width: frame.width, height: frame.height, pointerEvents: panActive ? "none" : "auto", cursor: hover !== null ? "move" : "default" }}
 			onPointerDown={begin}
-			onPointerMove={(e) => {
-				if (typing !== null || (drag.current && drag.current.id !== e.pointerId)) return;
-				sample.push({ x: e.clientX, y: e.clientY });
+			onPointerMove={({ clientX, clientY, pointerId, shiftKey, altKey, ctrlKey, metaKey }) => {
+				if (panActive || typing !== null || (drag.current && drag.current.id !== pointerId)) return;
+				pointer.current = { clientX, clientY };
+				sample.push({ clientX, clientY, shiftKey, altKey, ctrlKey, metaKey });
 			}}
-			onPointerLeave={() => { if (!drag.current) { sample.cancel(); setHover(null); } }}
-			onPointerUp={finish} onPointerCancel={cancelDrag} onLostPointerCapture={cancelDrag}
+			onPointerLeave={() => { if (!drag.current) clearInput(); }}
+			onBlur={(e) => { if (e.target === e.currentTarget) cancelDrag(); }}
+			onPointerUp={finish}
+			onPointerCancel={(e) => { if (!drag.current || e.pointerId === drag.current.id) cancelDrag(); }}
+			onLostPointerCapture={(e) => { if (e.pointerId === drag.current?.id) cancelDrag(); }}
 			onDoubleClick={(event) => {
 				const index = hit(event.clientX, event.clientY);
 				if (index === null || !layers.some((layer) => layer.index === index && layer.text !== undefined)) return;
@@ -113,9 +200,9 @@ export function LayerSurface({ frame, layers, locked, selected, draft, panActive
 				}
 			}}
 		>
-			{!panActive && hoverLayer && <div className="pointer-events-none absolute opacity-70" style={{ ...layerBox(hoverLayer.style), outline }} />}
+			{!panActive && hoverLayer && <div data-layer-hover={hoverLayer.index} className="pointer-events-none absolute opacity-70" style={{ ...layerBox(hoverLayer.style), outline }} />}
 			{!panActive && selected && box && !locked.has(selected.index) ? (
-				<div className="pointer-events-none absolute" style={{ ...box, outline }}>
+				<div data-layer-selection={selected.index} className="pointer-events-none absolute" style={{ ...box, outline }}>
 					{handles.map((edge) => (
 						<div key={edge} data-layer-handle={edge} className="pointer-events-auto absolute size-2 border border-[var(--vetd-selected)] bg-popover"
 							style={{
@@ -130,6 +217,10 @@ export function LayerSurface({ frame, layers, locked, selected, draft, panActive
 					</span>
 				</div>
 			) : null}
+			{!panActive && snap && <div data-layer-snap={snap.guides.map(({ axis }) => axis).join(" ")}>
+				<SnapGuides {...snap} scale={1 / getZoom()} />
+			</div>}
+			{!panActive && measuring && box && hover !== selected?.index && typing === null && <LayerMeasure box={box} target={hoverLayer} frame={frame} />}
 			{selected && selected.index === typing && selected.text !== undefined && box ? (
 				<LayerText value={selected.text} actions={actions} onFinish={() => { setTyping(null); }}
 					inline={{ ...box, minHeight: `calc(28px * ${scale})`, minWidth: `calc(68px * ${scale})`,

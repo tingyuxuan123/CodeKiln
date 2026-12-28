@@ -81,6 +81,7 @@ function recoverFrameEntry(value: unknown): RecoveredFrameEntry | null {
 }
 
 export type DesignChange = "frames" | "theme" | "history";
+type LayerReplay = (id: string, before: string, after: string) => void;
 
 /** 撤销 / 重做的结果：done 带上受影响且仍存在的 frame（画布据此选中）；conflict = 这一步已被改动过，无法执行。 */
 export type UndoOutcome =
@@ -105,6 +106,7 @@ export class DesignSession {
 
 	private readonly ctx: PluginContext;
 	private readonly listeners = new Set<(change: DesignChange) => void>();
+	private readonly layerReplays = new Set<LayerReplay>();
 	private readonly watchHandles: Disposable[] = [];
 	private readonly pendingPlacements = new Map<string, { x: number; y: number }>();
 	private reconcileTimer: number | null = null;
@@ -133,6 +135,12 @@ export class DesignSession {
 	on(listener: (change: DesignChange) => void): Disposable {
 		this.listeners.add(listener);
 		return { dispose: () => this.listeners.delete(listener) };
+	}
+
+	/** 只通知已落盘的非结构化图层属性回放。普通 HMR 不能证明子节点下标仍对应同一图层。 */
+	onLayerReplay(listener: LayerReplay): Disposable {
+		this.layerReplays.add(listener);
+		return { dispose: () => this.layerReplays.delete(listener) };
 	}
 
 	private emit(change: DesignChange): void {
@@ -209,6 +217,7 @@ export class DesignSession {
 		if (this.reconcileTimer !== null) window.clearTimeout(this.reconcileTimer);
 		if (this.viewportTimer !== null) window.clearTimeout(this.viewportTimer);
 		this.listeners.clear();
+		this.layerReplays.clear();
 	}
 
 	/**
@@ -712,6 +721,12 @@ export class DesignSession {
 		}
 		if (direction === "undo") history.markUndone();
 		else history.markRedone();
+		if (entry.type === "layer") {
+			const undo = direction === "undo";
+			for (const replay of this.layerReplays) {
+				replay(entry.id, undo ? entry.after : entry.before, undo ? entry.before : entry.after);
+			}
+		}
 		this.emit("history");
 		return { status: "done", kind, ids: ids.filter((id) => this.manifest.frames.some((frame) => frame.id === id)) };
 	}

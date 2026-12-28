@@ -1,4 +1,5 @@
 import { parse } from "@babel/parser";
+import { validStyle } from "./layer-style";
 
 export type LayerStyle = Record<string, string | number>;
 
@@ -14,63 +15,8 @@ export interface EditableLayer {
 
 export type LayerPatch = { style?: LayerStyle; text?: string };
 
-const LIMIT = 100_000; // 与月维转换器的坐标范围一致
 const GEOMETRY = ["left", "top", "width", "height"];
 const GROUP_KEYS = new Set([...GEOMETRY, "opacity", "visibility"]);
-
-function color(value: string): boolean {
-	if (/^#(?:[\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})$/i.test(value)) return true;
-	const match = /^(rgba?)\(([^()]*)\)$/i.exec(value);
-	if (!match) return false;
-	const parts = match[2].split(",").map((part) => part.trim());
-	if (parts.length !== (match[1].length === 4 ? 4 : 3)) return false;
-	return parts.every((part, i) =>
-		i === 3 ? /^(?:\d+|\d*\.\d+)$/.test(part) && Number(part) <= 1 : /^\d{1,3}$/.test(part) && Number(part) <= 255,
-	);
-}
-
-function validStyle(key: string, value: unknown): boolean {
-	if (typeof value === "number" && Math.abs(value) <= LIMIT) {
-		switch (key) {
-			case "left":
-			case "top":
-				return true;
-			case "width":
-			case "height":
-			case "fontSize":
-				return value > 0;
-			case "borderRadius":
-				return value >= 0;
-			case "opacity":
-				return value >= 0 && value <= 1;
-			case "fontWeight":
-				return value >= 1 && value <= 1000;
-		}
-	}
-	if (typeof value !== "string" || value.length > 256) return false;
-	switch (key) {
-		case "visibility":
-			return value === "hidden" || value === "visible";
-		case "textAlign":
-			return ["left", "center", "right", "justify"].includes(value);
-		case "fontFamily":
-			return value.split(",").every((part) => {
-				const name = /^(["']?)([\p{L}\p{N} ._-]+)\1$/u.exec(part.trim());
-				return Boolean(name?.[2].trim());
-			});
-		case "color":
-		case "background":
-			return color(value);
-		case "border":
-		case "outline": {
-			if (value === "none") return true;
-			const line = /^(\d+|\d*\.\d+)px +(?:solid|dashed|dotted) +(.+)$/.exec(value);
-			return !!line && Number(line[1]) <= LIMIT && color(line[2]);
-		}
-		default:
-			return false;
-	}
-}
 
 function validFields(value: unknown, accept: (key: string, field: unknown) => boolean): boolean {
 	if (!value || typeof value !== "object") return false;
@@ -259,6 +205,29 @@ export function parseLayers(source: string): EditableLayer[] {
 	return scan(source).map(({ layer }) => layer);
 }
 
+export function normalizeLayerPatch(layer: EditableLayer, patch: LayerPatch): LayerPatch {
+	if (!patch.style) return patch;
+	const style = { ...patch.style };
+	if (layer.kind === "text") {
+		if (layer.style.display === "flex" && style.textAlign !== undefined) {
+			style.justifyContent =
+				style.textAlign === "center" ? "center" : style.textAlign === "right" ? "flex-end" : "flex-start";
+		}
+		// 插入换行后仍由 flex 控制对齐，但只有单行文字的贴框行高跟随高度。
+		if (
+			style.height !== undefined &&
+			style.lineHeight === undefined &&
+			(layer.style.display === "flex" || layer.style.whiteSpace === "pre") &&
+			!/[\r\n]/.test(patch.text ?? layer.text ?? "") &&
+			layer.style.lineHeight === `${layer.style.height}px`
+		) {
+			style.lineHeight = `${style.height}px`;
+		}
+	}
+	if (style.border !== undefined) style.boxSizing = "border-box";
+	return { ...patch, style };
+}
+
 // 替换后仍是单行 JS 字面量，不能让文本拼成 JSX 或改变后续月维图层行号。
 function literal(value: string | number): string {
 	return JSON.stringify(value)
@@ -272,6 +241,7 @@ export function patchLayer(source: string, index: number, patch: LayerPatch): st
 	const target = scan(source).find(({ layer }) => layer.index === index);
 	if (!target) return null;
 	const { layer, css, text } = target;
+	patch = normalizeLayerPatch(layer, patch);
 	const edits: (Range & { value: string })[] = [];
 	const additions: string[] = [];
 	for (const [key, value] of Object.entries(patch.style ?? {})) {

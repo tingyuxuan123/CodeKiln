@@ -6,6 +6,7 @@ import enginePackageJson from "@design-engine/package.json?raw";
 import enginePackageLockJson from "@design-engine/package-lock.json?raw";
 import engineBridge from "@design-engine/src/bridge.ts?raw";
 import engineLayerPreview from "@design-engine/src/layer-preview.ts?raw";
+import engineLayerStyle from "@design-engine/src/layer-style.ts?raw";
 import engineCrossDrive from "@design-engine/src/cross-drive.ts?raw";
 import engineIosStatusBar from "@design-engine/src/ios/StatusBar.tsx?raw";
 import engineMain from "@design-engine/src/main.tsx?raw";
@@ -35,6 +36,7 @@ export const ENGINE_FILES: Record<string, string> = {
 	"src/preloadable.tsx": enginePreloadable,
 	"src/bridge.ts": engineBridge,
 	"src/layer-preview.ts": engineLayerPreview,
+	"src/layer-style.ts": engineLayerStyle,
 	"src/cross-drive.ts": engineCrossDrive,
 	"src/round-frame.ts": engineRoundFrame,
 	"src/routes.ts": engineRoutes,

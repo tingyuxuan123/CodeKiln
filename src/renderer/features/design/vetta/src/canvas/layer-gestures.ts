@@ -3,9 +3,14 @@ import type { EditableLayer, LayerStyle } from "../vetd/layer-source";
 export type LayerBox = { left: number; top: number; width: number; height: number };
 export const handles = ["nw", "n", "ne", "e", "se", "s", "sw", "w"] as const;
 export type LayerEdge = (typeof handles)[number] | "move";
+export type LayerKeys = Partial<Pick<MouseEvent, "shiftKey" | "altKey" | "ctrlKey" | "metaKey">>;
 
 export function layerBox(style: LayerStyle): LayerBox {
 	return { left: Number(style.left), top: Number(style.top), width: Number(style.width), height: Number(style.height) };
+}
+
+export function layerVisible(style: LayerStyle): boolean {
+	return style.visibility !== "hidden" && style.visibility !== "collapse" && style.display !== "none" && Number(style.opacity) !== 0;
 }
 
 /** Absolute siblings paint by z-index, then source order. Never change their original DOM indices. */
@@ -14,7 +19,7 @@ export function hitLayer(layers: readonly EditableLayer[], x: number, y: number,
 	let highest = -Infinity;
 	for (let i = layers.length - 1; i >= 0; i--) {
 		const { index, style } = layers[i];
-		if (style.visibility === "hidden" || style.visibility === "collapse" || style.display === "none" || Number(style.opacity) === 0 || locked.has(index)) continue;
+		if (!layerVisible(style) || locked.has(index)) continue;
 		const box = layerBox(style);
 		if (x < box.left || x >= box.left + box.width || y < box.top || y >= box.top + box.height) continue;
 		const order = !style.zIndex || style.zIndex === "auto" ? 0 : Number(style.zIndex);
@@ -26,17 +31,42 @@ export function hitLayer(layers: readonly EditableLayer[], x: number, y: number,
 	return best;
 }
 
-export function dragLayer(start: LayerBox, edge: LayerEdge, dx: number, dy: number, zoom: number): LayerBox {
-	const x = Math.round(dx / zoom);
-	const y = Math.round(dy / zoom);
-	if (edge === "move") return { ...start, left: start.left + x, top: start.top + y };
-	const width = Math.max(1, start.width + (edge.includes("w") ? -x : edge.includes("e") ? x : 0));
-	const height = Math.max(1, start.height + (edge.includes("n") ? -y : edge.includes("s") ? y : 0));
+/** 0 excludes an axis from both pointer deltas and snapping. Negative means the start edge. */
+export function layerAxes(edge: LayerEdge, dx: number, dy: number, keys: LayerKeys) {
+	if (edge !== "move") return {
+		x: edge.includes("w") ? -1 : edge.includes("e") ? 1 : 0,
+		y: edge.includes("n") ? -1 : edge.includes("s") ? 1 : 0,
+	};
+	if (!keys.shiftKey) return { x: 1, y: 1 };
+	return Math.abs(dx) >= Math.abs(dy) ? { x: 1, y: 0 } : { x: 0, y: 1 };
+}
+
+/** Keep the opposite corner / side midpoint fixed, or the center for Option-resize. */
+export function anchoredResize(start: LayerBox, axes: { x: number; y: number }, width: number, height: number, centered = false): LayerBox {
 	return {
-		left: edge.includes("w") ? start.left + start.width - width : start.left,
-		top: edge.includes("n") ? start.top + start.height - height : start.top,
+		left: start.left + (start.width - width) * (centered ? 0.5 : (1 - axes.x) / 2),
+		top: start.top + (start.height - height) * (centered ? 0.5 : (1 - axes.y) / 2),
 		width, height,
 	};
+}
+
+export function dragLayer(start: LayerBox, edge: LayerEdge, dx: number, dy: number, zoom: number, keys: LayerKeys = {}, precise = false): LayerBox {
+	const axes = layerAxes(edge, dx, dy, keys);
+	const x = axes.x * (precise ? dx / zoom : Math.round(dx / zoom));
+	const y = axes.y * (precise ? dy / zoom : Math.round(dy / zoom));
+	if (edge === "move") return { ...start, left: start.left + x, top: start.top + y };
+	const factor = keys.altKey ? 2 : 1;
+	let width = start.width + x * factor;
+	let height = start.height + y * factor;
+	if (keys.shiftKey) {
+		// Project onto the original diagonal; don't alternate between drivers near a corner.
+		const w = axes.x ? start.width : 0;
+		const h = axes.y ? start.height : 0;
+		const scale = Math.max(1 / start.width, 1 / start.height, (width * w + height * h) / (w * w + h * h));
+		width = start.width * scale;
+		height = start.height * scale;
+	}
+	return anchoredResize(start, axes, Math.max(1, width), Math.max(1, height), keys.altKey);
 }
 
 /** A picker is RGB only. Never replace the actual CSS value just by opening it. */

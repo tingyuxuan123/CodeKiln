@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { moonvyFrame } from "@shared/design/moonvyLayers";
 import { LayerEditor, type LayerEditorProps } from "../src/canvas/LayerEditor";
+import { parseLayers } from "../src/vetd/layer-source";
 
 vi.mock("@vetta-org/plugin-sdk", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 const { notify } = vi.hoisted(() => ({ notify: vi.fn() }));
@@ -37,9 +38,17 @@ async function mount(initial = source, slowSave?: Promise<boolean>) {
 		return true;
 	});
 	const previewLayer = vi.fn();
+	let onReplay: ((id: string, before: string, after: string) => void) | undefined;
+	const replay = (next: string, before = file) => act(() => {
+		file = next;
+		onReplay?.("home", before, next);
+	});
 	const props: LayerEditorProps = {
 		frame: { id: "home", file: "frames/home.tsx", title: "找车", x: 0, y: 0, width: 750, height: 1547, meta: { title: "找车", width: 750, height: 1547 } },
-		session: { readFrameSource: async () => file, saveLayerEdit },
+		session: { readFrameSource: async () => file, saveLayerEdit, onLayerReplay: (listener) => {
+			onReplay = listener;
+			return { dispose: () => { onReplay = undefined; } };
+		} },
 		bridge: { previewLayer },
 		view: { worldRef: { current: world }, containerRef: { current: host }, viewportRef: { current: { x: 0, y: 0, zoom: 0.5 } }, sizeRef: { current: { width: 1280, height: 900 } }, commitViewport: vi.fn() },
 		panActive: false, revision: 0, onClose: vi.fn(),
@@ -47,7 +56,7 @@ async function mount(initial = source, slowSave?: Promise<boolean>) {
 	const render = (revision: number) => act(async () => { root.render(<LayerEditor {...props} revision={revision} />); });
 	await render(0);
 	const row = (index: number) => host.querySelector<HTMLButtonElement>(`[data-layer-row="${index}"]`)!;
-	return { host, world, row, saveLayerEdit, previewLayer, read: () => file, external: (value: string) => { file = value; }, render, close: () => act(() => root.render(null)) };
+	return { host, world, row, saveLayerEdit, previewLayer, read: () => file, replay, external: (value: string) => { file = value; }, render, close: () => act(() => root.render(null)) };
 }
 
 function type(input: HTMLInputElement | HTMLTextAreaElement, value: string) {
@@ -99,6 +108,30 @@ it("drags at the current zoom, saves once on release, and double-clicks to edit 
 	type(field, "重新找车");
 	await act(async () => field.blur());
 	expect(read()).toContain("重新找车");
+});
+
+it("keeps selection and locks through local undo/redo and HMR, but distrusts stale replay after external edits", async () => {
+	const { host, row, read, replay, render } = await mount();
+	act(() => row(1).click());
+	act(() => row(0).parentElement!.querySelector<HTMLButtonElement>('[aria-label="layer.lock"]')!.click());
+	const field = () => host.querySelector<HTMLTextAreaElement>('textarea[aria-label="layer.text"]');
+	type(field()!, "查找车辆");
+	await act(async () => { field()!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+	const changed = read();
+	expect(changed).not.toBe(source);
+	replay(source);
+	await render(1);
+	expect(field()?.value).toBe("立即查询");
+	expect(row(1).getAttribute("aria-pressed")).toBe("true");
+	expect(row(0).parentElement!.querySelector('[aria-label="layer.unlock"]')).not.toBeNull();
+	replay(changed);
+	await render(2);
+	expect(field()?.value).toBe("查找车辆");
+	replay(source.replace("立即查询", "外部改稿"), "not our baseline");
+	await render(3);
+	expect(field()).toBeNull();
+	expect(row(1).textContent).toContain("外部改稿");
+	expect(row(0).parentElement!.querySelector('[aria-label="layer.unlock"]')).toBeNull();
 });
 
 it("protects locked layers, supports visibility and refuses a stale edit without overwriting external text", async () => {
@@ -166,4 +199,155 @@ it("keeps the system color picker draft across renders and commits only its fina
 	await act(async () => { picker.dispatchEvent(new Event("change", { bubbles: true })); });
 	expect(saveLayerEdit).toHaveBeenCalledOnce();
 	expect(read()).toContain("#cc3355");
+});
+
+function fieldOf(host: HTMLElement, name: string, index = 0) {
+	const input = host.querySelectorAll<HTMLInputElement>(`input[aria-label="layer.${name}"]`)[index];
+	expect(input, `editable field ${name}`).toBeDefined();
+	return input;
+}
+
+async function enterField(input: HTMLInputElement, value: string) {
+	act(() => input.focus());
+	type(input, value);
+	await act(async () => { input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+}
+
+async function pressButton(host: HTMLElement, name: string, index = 0) {
+	const button = host.querySelectorAll<HTMLButtonElement>(`button[aria-label="layer.${name}"]`)[index];
+	expect(button, `button ${name}`).toBeDefined();
+	await act(async () => button.click());
+}
+
+it.each([
+	["rgba(0,123,255,0.375)", "rgba(204,51,85,0.375)"],
+	["#0128", "#cc335588"],
+	["#00000000", "#cc335500"],
+])("preserves imported alpha when a native picker replaces %s", async (oldColor, expected) => {
+	const { host, read, row, previewLayer } = await mount(source.replace("rgb(0,123,255)", oldColor));
+	act(() => row(0).click());
+	const picker = host.querySelector<HTMLInputElement>('input[type="color"]')!;
+	type(picker, "#cc3355");
+	expect(previewLayer).toHaveBeenLastCalledWith("home", expect.objectContaining({ style: { background: expected } }));
+	await act(async () => { picker.dispatchEvent(new Event("change", { bubbles: true })); });
+	expect(parseLayers(read())[0].style.background).toBe(expected);
+	await enterField(fieldOf(host, "alpha"), "25");
+	expect(parseLayers(read())[0].style.background).toBe("rgba(204,51,85,0.25)");
+});
+
+it("exposes single-line flex alignment and typography, preserving explicit line heights", async () => {
+	const { host, row, read, previewLayer } = await mount();
+	act(() => row(1).click());
+	const style = () => parseLayers(read())[1].style;
+	await pressButton(host, "alignRight");
+	expect(style()).toMatchObject({ textAlign: "right", justifyContent: "flex-end" });
+	await enterField(fieldOf(host, "height"), "42");
+	expect(previewLayer).toHaveBeenCalledWith("home", expect.objectContaining({ style: expect.objectContaining({ height: 42, lineHeight: "42px" }) }));
+	expect(style()).toMatchObject({ height: 42, lineHeight: "42px" });
+	await enterField(fieldOf(host, "lineHeight"), "35");
+	await enterField(fieldOf(host, "height"), "48");
+	await enterField(fieldOf(host, "letterSpacing"), "-0.45");
+	await pressButton(host, "italic");
+	await pressButton(host, "underline");
+	expect(style()).toMatchObject({ fontStyle: "italic", textDecoration: "underline", lineHeight: "35px", letterSpacing: -0.45, height: 48 });
+	await pressButton(host, "strike");
+	expect(style().textDecoration).toBe("line-through");
+});
+
+it("retains alpha for typed short hex and RGB, but respects an explicit alpha replacement", async () => {
+	const { host, row, read } = await mount(source.replace("rgb(0,123,255)", "rgba(0,123,255,0.375)"));
+	act(() => row(0).click());
+	const fill = () => parseLayers(read())[0].style.background;
+	await enterField(fieldOf(host, "background"), "#fff");
+	expect(fill()).toBe("rgba(255,255,255,0.375)");
+	await enterField(fieldOf(host, "background"), "rgb(20, 30, 40)");
+	expect(fill()).toBe("rgba(20,30,40,0.375)");
+	await enterField(fieldOf(host, "background"), "#abcd");
+	expect(fill()).toBe("#abcd");
+	await enterField(fieldOf(host, "background"), "rgba(80,85,90,0)");
+	expect(fill()).toBe("rgba(80,85,90,0)");
+	await enterField(fieldOf(host, "background"), "rgb(500,0,0)");
+	expect(fill()).toBe("rgba(80,85,90,0)");
+});
+
+it("edits a single imported corner, switches to ellipse, and adds a non-expanding stroke", async () => {
+	const { host, row, read, previewLayer } = await mount(source.replace('"borderRadius":34', '"borderRadius":"8px 9px 0px 4px"'));
+	act(() => row(0).click());
+	const style = () => parseLayers(read())[0].style;
+	await enterField(fieldOf(host, "bottomRight"), "3.5");
+	expect(style().borderRadius).toBe("8px 9px 3.5px 4px");
+	await enterField(fieldOf(host, "borderRadius"), "50%");
+	expect(style().borderRadius).toBe("50%");
+	await enterField(fieldOf(host, "strokeWidth"), "3");
+	expect(previewLayer).toHaveBeenCalledWith("home", expect.objectContaining({ style: { border: "3px solid #000000", boxSizing: "border-box" } }));
+	expect(style()).toMatchObject({ border: "3px solid #000000", boxSizing: "border-box", width: 330 });
+});
+
+it("steps and calculates dimensions in the draft, then applies a linked resize in a single edit", async () => {
+	const { host, row, read, saveLayerEdit } = await mount();
+	act(() => row(0).click());
+	await pressButton(host, "linkSize");
+	await enterField(fieldOf(host, "width"), "330/2");
+	expect(parseLayers(read())[0].style).toMatchObject({ width: 165, height: 34 });
+	expect(saveLayerEdit).toHaveBeenCalledOnce();
+	const x = fieldOf(host, "left");
+	await enterField(x, "+16");
+	expect(x.value).toBe("226");
+	act(() => { x.focus(); x.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", shiftKey: true, bubbles: true })); });
+	expect(x.value).toBe("236");
+	act(() => { x.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+	expect(x.value).toBe("226");
+	await enterField(fieldOf(host, "height"), "100/0");
+	expect(saveLayerEdit).toHaveBeenCalledTimes(2);
+});
+
+it("edits a gradient stop and one shadow from a real Moonvy stack without flattening other paints", async () => {
+	const dark = { r: 12, g: 24, b: 36 };
+	const light = { r: 235, g: 242, b: 251 };
+	const raw = moonvyFrame({ title: "test", width: 300, height: 200, original: "original.png", slices: new Map(), genome: { pages: [{ isFrame: true, children: [{
+		type: "layer", rect: { x: 30, y: 20, w: 150, h: 80 },
+		fills: [{ type: "color", color: dark }, { type: "gradient", opacity: 0.5, gradient: { type: "linear", angle: 30, stops: [{ color: dark, position: 0 }, { color: light, position: 1 }] } }],
+		effects: [{ type: "shadow", offsetX: 1, offsetY: 2, blur: 3, spread: 4, color: dark }, { type: "shadow", inset: true, offsetX: 0, offsetY: 2, blur: 6, spread: 0, color: light }],
+	}] }] } }).source;
+	const { host, row, read, saveLayerEdit } = await mount(raw);
+	act(() => row(0).click());
+	const style = () => parseLayers(read())[0].style;
+	await enterField(fieldOf(host, "angle"), "-45");
+	await enterField(fieldOf(host, "stopPosition", 1), "85");
+	expect(style().background).toMatch(/linear-gradient\(-45deg,.*rgba\(235,242,251,0.5\) 85%\),\s*rgb\(12,24,36\)/);
+	await enterField(fieldOf(host, "blur", 1), "8");
+	expect(style().boxShadow).toMatch(/1px 2px 3px 4px rgb\(12,24,36\),\s*inset 0px 2px 8px 0px rgb\(235,242,251\)/);
+	await pressButton(host, "removeShadow", 0);
+	expect(style().boxShadow).toMatch(/^inset /);
+	expect(saveLayerEdit).toHaveBeenCalledTimes(4);
+});
+
+it("creates and switches gradient types, preserves stops and removes only the requested paint", async () => {
+	const { host, row, read } = await mount();
+	act(() => row(0).click());
+	const style = () => parseLayers(read())[0].style;
+	const select = async (name: string, value: string) => {
+		const el = host.querySelector<HTMLSelectElement>(`select[aria-label="layer.${name}"]`);
+		expect(el, name).not.toBeNull();
+		await act(async () => { el!.value = value; el!.dispatchEvent(new Event("change", { bubbles: true })); });
+	};
+	await select("fillType", "linear");
+	expect(style().background).toMatch(/^linear-gradient\(.*rgb\(0,123,255\) 0%/);
+	await pressButton(host, "addStop");
+	expect(style().background).toContain("50%");
+	await select("fillType", "radial");
+	expect(style().background).toMatch(/^radial-gradient\(circle,.*50%/);
+	await pressButton(host, "removeStop", 1);
+	const original = style().background;
+	expect(original).not.toContain("50%");
+	await pressButton(host, "addFill");
+	expect(style().background).toContain(original);
+	await pressButton(host, "removeFill", 0);
+	expect(style().background).toBe(original);
+	await pressButton(host, "addShadow");
+	expect(style().boxShadow).toContain("px");
+	await select("shadowType", "inset");
+	expect(style().boxShadow).toMatch(/^inset /);
+	await pressButton(host, "removeShadow");
+	expect(style().boxShadow).toBe("none");
 });

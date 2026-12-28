@@ -4,10 +4,11 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { notify } from "../plugin-context";
 import type { DesignSession } from "../vetd/design-session";
-import { isValidLayerPatch, parseLayers, patchLayer, type EditableLayer, type LayerPatch } from "../vetd/layer-source";
+import { isValidLayerPatch, normalizeLayerPatch, parseLayers, patchLayer, type EditableLayer, type LayerPatch } from "../vetd/layer-source";
 import type { VetdFrameEntry } from "../vetd/manifest-types";
 import type { BridgeHub } from "./bridge-client";
-import { LayerProperties, type LayerActions } from "./LayerProperties";
+import { LayerProperties } from "./LayerProperties";
+import type { LayerActions } from "./LayerFields";
 import { LayerSurface } from "./LayerSurface";
 import { layerBox } from "./layer-gestures";
 import { useWidthLevel } from "./responsive";
@@ -16,7 +17,7 @@ import type { ViewportController } from "./use-viewport";
 type EditorView = Pick<ViewportController, "worldRef" | "containerRef" | "viewportRef" | "sizeRef" | "commitViewport">;
 export interface LayerEditorProps {
 	frame: VetdFrameEntry;
-	session: Pick<DesignSession, "readFrameSource" | "saveLayerEdit">;
+	session: Pick<DesignSession, "readFrameSource" | "saveLayerEdit" | "onLayerReplay">;
 	bridge: Pick<BridgeHub, "previewLayer">;
 	view: EditorView;
 	panActive: boolean;
@@ -99,6 +100,7 @@ export function LayerEditor({ frame, session, bridge, view, panActive, revision,
 	const [locked, setLocked] = useState<ReadonlySet<number>>(() => new Set());
 	const [draft, setDraft] = useState<LayerPatch | null>(null);
 	const [pending, setPending] = useState(0);
+	const [replayVersion, setReplayVersion] = useState(0);
 	const [left, setLeft] = useState(true);
 	const [right, setRight] = useState(true);
 	const [compactTab, setCompactTab] = useState<"layers" | "properties" | null>("layers");
@@ -113,6 +115,20 @@ export function LayerEditor({ frame, session, bridge, view, panActive, revision,
 		mounted.current = true;
 		return () => { mounted.current = false; bridge.previewLayer(id, null); };
 	}, [bridge, id]);
+	useEffect(() => {
+		const handle = session.onLayerReplay((frameId, before, after) => {
+			if (frameId !== id || latest.current !== before) return;
+			// A successful local property edit cannot reorder children. Adopt both sides of the
+			// verified transition before the watcher re-reads the file, keeping selection and locks.
+			latestRead.current++;
+			latest.current = after;
+			setSource(after);
+			setDraft(null);
+			setReplayVersion((value) => value + 1);
+			bridge.previewLayer(id, null);
+		});
+		return () => handle.dispose();
+	}, [session, id, bridge]);
 
 	// Serialize reads with session writes. A delayed HMR echo of our own edit must not tear down
 	// the next input or change the active layer. An unrelated replacement invalidates every index.
@@ -171,8 +187,9 @@ export function LayerEditor({ frame, session, bridge, view, panActive, revision,
 	const actions: LayerActions = {
 		preview(patch) {
 			if (!patch || !selected || locked.has(selected.index) || !isValidLayerPatch(patch)) { clearDraft(); return; }
-			setDraft(patch);
-			bridge.previewLayer(id, { ...patch, index: selected.index, line: selected.line });
+			const proposed = normalizeLayerPatch(selected, patch);
+			setDraft(proposed);
+			bridge.previewLayer(id, { ...proposed, index: selected.index, line: selected.line });
 		},
 		commit(patch) { if (selected) save(selected, patch); },
 	};
@@ -233,8 +250,11 @@ export function LayerEditor({ frame, session, bridge, view, panActive, revision,
 					</header>
 					<div className="min-h-0 overflow-y-auto overscroll-contain" key={active}>
 						{selected && !locked.has(selected.index) ? (
-							<LayerProperties layer={selected} actions={actions} />
-						) : <p className="p-3 leading-relaxed text-muted-foreground">{t(selected ? "layer.locked" : "layer.pick")}</p>}
+							<LayerProperties key={replayVersion} layer={selected} actions={actions} />
+						) : <div className="space-y-2 p-3 leading-relaxed text-muted-foreground">
+							<p>{t(selected ? "layer.locked" : "layer.pick")}</p>
+							{!selected && <p>{t("layer.gestures")}</p>}
+						</div>}
 					</div>
 				</Panel>
 			) : (

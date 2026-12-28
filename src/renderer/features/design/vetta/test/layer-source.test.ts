@@ -1,6 +1,13 @@
 import { moonvyFrame } from "@shared/design/moonvyLayers";
 import { describe, expect, it } from "vitest";
-import { isValidLayerPatch, type LayerStyle, parseLayers, patchLayer } from "../src/vetd/layer-source";
+import {
+	isValidLayerPatch,
+	type LayerStyle,
+	normalizeLayerPatch,
+	parseLayers,
+	patchLayer,
+} from "../src/vetd/layer-source";
+import { formatFills, formatShadows, parseFills, parseShadows } from "../src/vetd/layer-style";
 
 const box = `position:'absolute',left:-1.5,top:2,width:100,height:40`;
 const shape = `<div style={{${box}}} />`;
@@ -20,6 +27,35 @@ function convert(...children: unknown[]) {
 }
 
 describe("月维画框", () => {
+	it("月维转换出的多层叠色、径向渐变、内外阴影和四角能无损往返", () => {
+		const color = { r: 35, g: 40, b: 50, alpha: 67 };
+		const stops = [
+			{ color, position: 0 },
+			{ color, position: 0.755 },
+		];
+		const source = convert({
+			type: "layer",
+			rect: { x: 2, y: 3, w: 200, h: 100 },
+			borderRadius: [1, 3, 5, 9],
+			fills: [
+				{ type: "gradient", gradient: { type: "linear", angle: -1.5, stops } },
+				{ type: "gradient", gradient: { type: "radial", stops } },
+				{ type: "color", color },
+			],
+			effects: [
+				{ type: "shadow", color, spread: -3, blur: 2 },
+				{ type: "shadow", color, inset: true },
+			],
+		});
+		const { background, boxShadow, borderRadius } = parseLayers(source)[0].style;
+		const fills = parseFills(String(background))!;
+		const shadows = parseShadows(String(boxShadow))!;
+		expect(fills.map((f) => f.kind)).toEqual(["solid", "radial", "linear"]);
+		expect(shadows.map((s) => s.inset)).toEqual([false, true]);
+		const style = { background: formatFills(fills), boxShadow: formatShadows(shadows), borderRadius };
+		expect(patchLayer(source, 0, { style })).toBe(source);
+	});
+
 	it("按新转换器的真实层次读写文字、描边、切图和原图裁剪，裁剪只改外框", () => {
 		const rect = { x: 306, y: 103, w: 139, h: 35 };
 		const ink = { type: "color", color: { r: 51, g: 51, b: 51 } };
@@ -189,6 +225,117 @@ describe("静态 JSX 读写边界", () => {
 });
 
 describe("预览和写回使用同一套字段约束", () => {
+	it("月维单行文字按 flex 锚点对齐，高度仅联动原本贴合文本框的行高；写回幂等", () => {
+		const source = convert({
+			type: "text",
+			rect: { x: 1, y: 2, w: 140, h: 40 },
+			textbox: { text: "文字", autoResizeBox: "all" },
+		});
+		const layer = parseLayers(source)[0];
+		const patch = { style: { textAlign: "right", height: 54 }, text: "新文字" };
+		const expected = {
+			style: { ...patch.style, justifyContent: "flex-end", lineHeight: "54px" },
+			text: patch.text,
+		};
+		expect(normalizeLayerPatch(layer, patch)).toEqual(expected);
+		expect(normalizeLayerPatch(layer, expected)).toEqual(expected);
+		expect(patch.style).toEqual({ textAlign: "right", height: 54 });
+		const changed = patchLayer(source, 0, patch)!;
+		expect(parseLayers(changed)[0]).toMatchObject(expected);
+		expect(patchLayer(changed, 0, patch)).toBe(changed);
+		for (const lineHeight of [1, "normal", "36px"]) {
+			const custom = patchLayer(source, 0, { style: { height: 60, lineHeight } })!;
+			expect(parseLayers(patchLayer(custom, 0, patch)!)[0].style.lineHeight).toBe(lineHeight);
+		}
+	});
+
+	it.each(["本次插入", "先前已插入"])("月维 flex 文字%s换行后仍联动对齐，不联动行高", (when) => {
+		const original = convert({
+			type: "text",
+			rect: { x: 1, y: 2, w: 140, h: 40 },
+			textbox: { text: "文字", autoResizeBox: "all" },
+		});
+		const text = "文\n字";
+		const source = when === "本次插入" ? original : patchLayer(original, 0, { text })!;
+		const style = { textAlign: "right", height: 80 };
+		const patch = when === "本次插入" ? { style, text } : { style };
+		const aligned = { ...style, justifyContent: "flex-end" };
+		expect(normalizeLayerPatch(parseLayers(source)[0], patch).style).toEqual(aligned);
+		expect(parseLayers(patchLayer(source, 0, patch)!)[0]).toMatchObject({
+			text,
+			style: { ...aligned, lineHeight: "40px" },
+		});
+	});
+
+	it("边框补 border-box，外描边不补；旧版单行 pre 文本改对齐不加 flex 属性", () => {
+		const source = frame(`<div style={{${box},whiteSpace:'pre',lineHeight:'40px'}}>{"Hi"}</div>`);
+		const patch = { style: { border: "1px solid #345", height: 52, textAlign: "center" } };
+		const edited = patchLayer(source, 0, patch)!;
+		expect(parseLayers(edited)[0].style).toMatchObject({
+			...patch.style,
+			lineHeight: "52px",
+			boxSizing: "border-box",
+		});
+		expect(edited).not.toContain("justifyContent");
+		expect(patchLayer(source, 0, { style: { outline: "none" } })).not.toContain("boxSizing");
+	});
+
+	it("不联动普通文本和多行文本的行高", () => {
+		for (const body of [
+			`<div style={{${box},lineHeight:'40px'}}>{"Hi"}</div>`,
+			`<div style={{${box},lineHeight:'40px',whiteSpace:'pre-wrap'}}>{"Hi"}</div>`,
+			`<div style={{${box},lineHeight:'40px',whiteSpace:'pre'}}>{"Hi\\nthere"}</div>`,
+		]) {
+			const patch = { style: { height: 52, textAlign: "center" } };
+			expect(normalizeLayerPatch(parseLayers(frame(body))[0], patch)).toEqual(patch);
+		}
+	});
+
+	it("可写回渐变、阴影、四角和字体属性，不放宽其他 CSS 语法", () => {
+		const source = frame(shape);
+		const style = {
+			background: `linear-gradient(-90deg,${Array(24).fill("rgba(12, 34, 56, .75)").join(",")}),radial-gradient(circle,#fff,#000)`,
+			boxShadow: "inset 0px 1px 6px -2px rgba(12,14,20,.2),-2px 1px 0px 0px #1234",
+			borderRadius: "4px 0px 8.5px 3px",
+			letterSpacing: -0.4,
+			fontStyle: "italic",
+			textTransform: "uppercase",
+			textDecoration: "line-through",
+			lineHeight: 1.25,
+		};
+		expect(isValidLayerPatch({ style })).toBe(true);
+		expect(parseLayers(patchLayer(source, 0, { style })!)[0].style).toMatchObject(style);
+		expect(
+			isValidLayerPatch({
+				style: {
+					borderRadius: "50%",
+					lineHeight: "normal",
+					textTransform: "capitalize",
+					textDecoration: "none",
+					fontStyle: "normal",
+				},
+			}),
+		).toBe(true);
+		const invalid: LayerStyle[] = [
+			{ background: "linear-gradient(#eef,url(test))" },
+			{ boxShadow: "0 0 var(--color)" },
+			{ boxShadow: "0 0 -1px #fff" },
+			{ borderRadius: "4px -1px 2px 3px" },
+			{ borderRadius: "55%" },
+			{ letterSpacing: "3px" },
+			{ lineHeight: -1 },
+			{ lineHeight: "-1px" },
+			{ lineHeight: "1.2" },
+			{ fontStyle: "oblique" },
+			{ boxSizing: "content-box" },
+			{ textDecoration: "blink" },
+			{ textTransform: "inherit" },
+			{ justifyContent: "space-evenly" },
+			{ backgroundImage: "linear-gradient(#fff,#000)" },
+		];
+		for (const bad of invalid) expect(patchLayer(source, 0, { style: bad }), JSON.stringify(bad)).toBeNull();
+	});
+
 	it("不能借隐藏属性或取值器绕过样式校验", () => {
 		const hidden = Object.defineProperty({}, "style", { value: { position: "fixed" } });
 		const dynamic = {
