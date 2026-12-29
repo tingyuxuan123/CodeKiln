@@ -135,7 +135,7 @@ const icons = {
 };
 
 /**
- * 画布底部居中固定的工具栏（选择 / 托手 / 画框 / 备注 / 设计体系 / 缩放）。
+ * 画布底部居中固定的工具栏（选择 / 拖手 / 编辑图层 / 画框 / 备注 / 设计体系 / 缩放）。
  * 导出渲染图不在这里：它不依赖选中集，入口在顶栏。
  * 视觉与动效对齐 content-creation 画布的 dock：图标方块 + 光标处放大 + 峰值项浮标签。
  */
@@ -202,14 +202,6 @@ export function ControlBar({
 				onClick: () => onToolChange("select"),
 				content: icons.select,
 			},
-			...(allowLayers ? [{
-				type: "item" as const,
-				key: "layers",
-				label: t(tool === "layers" ? "layer.close" : "layer.edit"),
-				active: tool === "layers",
-				onClick: () => onToolChange(tool === "layers" ? "select" : "layers"),
-				content: <Layers className="size-4" aria-hidden />,
-			}] : []),
 			{
 				type: "item",
 				key: "hand",
@@ -218,6 +210,14 @@ export function ControlBar({
 				onClick: () => onToolChange("hand"),
 				content: icons.hand,
 			},
+			...(allowLayers ? [{
+				type: "item" as const,
+				key: "layers",
+				label: t(tool === "layers" ? "layer.close" : "layer.edit"),
+				active: tool === "layers",
+				onClick: () => onToolChange(tool === "layers" ? "select" : "layers"),
+				content: <Layers className="size-4" aria-hidden />,
+			}] : []),
 			{
 				type: "item",
 				key: "frame",

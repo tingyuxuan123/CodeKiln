@@ -76,10 +76,16 @@ it("hides the group when no history is wired", () => {
 	view.cleanup();
 });
 
-it("offers a separate layer tool in writable designs", () => {
+it("可编辑画布中拖手紧跟选择，编辑图层紧跟拖手", () => {
 	const onToolChange = vi.fn();
 	const view = render({ canUndo: false, canRedo: false, undoLabel: null, redoLabel: null, onUndo: vi.fn(), onRedo: vi.fn() }, onToolChange);
-	act(() => view.button("layer.edit")?.click());
-	expect(onToolChange).toHaveBeenCalledWith("layers");
+	const tools = [...view.host.querySelectorAll("button")];
+	const start = tools.findIndex((button) => button.getAttribute("aria-label") === "controlbar.select");
+	expect(tools.slice(start, start + 4).map((button) => button.getAttribute("aria-label"))).toEqual([
+		"controlbar.select", "controlbar.hand", "layer.edit", "controlbar.frame",
+	]);
+	act(() => tools[start + 1].click());
+	act(() => tools[start + 2].click());
+	expect(onToolChange.mock.calls).toEqual([["hand"], ["layers"]]);
 	view.cleanup();
 });
