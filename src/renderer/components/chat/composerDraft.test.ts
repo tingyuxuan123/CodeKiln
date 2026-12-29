@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createComposerDrafts } from './composerDraft';
 
 function storage() {
@@ -20,12 +20,15 @@ describe('composer drafts (not session history)', () => {
       slash: null,
       swarmRecipient: { swarmId: 'A', name: 'alice' },
     };
-    createComposerDrafts(() => disk).set('a', draft);
+    const drafts = createComposerDrafts(() => disk);
+    drafts.set('a', draft);
+    drafts.flush();
     expect(createComposerDrafts(() => disk).get('a')).toEqual(draft);
-    createComposerDrafts(() => disk).set('b', {
+    drafts.set('b', {
       ...draft,
       swarmRecipient: { swarmId: 'A', name: 'all' },
     });
+    drafts.flush();
     expect(createComposerDrafts(() => disk).get('b')?.swarmRecipient).toBeUndefined();
   });
   it('旧版string草稿仍可读，多技能只持久化命令不保存技能正文', () => {
@@ -35,7 +38,9 @@ describe('composer drafts (not session history)', () => {
       images: [],
       slash: '/skill:a /skill:b',
     };
-    createComposerDrafts(() => disk).set('a', draft);
+    const drafts = createComposerDrafts(() => disk);
+    drafts.set('a', draft);
+    drafts.flush();
     expect(createComposerDrafts(() => disk).get('a')).toEqual(draft);
     expect([...disk.values.values()].join('')).not.toContain('<skill');
   });
@@ -53,6 +58,7 @@ describe('composer drafts (not session history)', () => {
     };
     drafts.set('a', draft);
     drafts.set('b', { segments: [{ type: 'text', text: 'other' }], images: [], slash: null });
+    drafts.flush();
     expect(createComposerDrafts(() => disk).get('a')).toEqual(draft);
     expect(createComposerDrafts(() => disk).get('b')?.segments).not.toEqual(draft.segments);
   });
@@ -64,6 +70,7 @@ describe('composer drafts (not session history)', () => {
     drafts.set('a', { ...draft, designStyleId: 'linear' });
     drafts.set('b', { ...draft, designStyleId: '../other' });
     drafts.set('c', { ...draft, slash: '/skill:review', designStyleId: 'linear' });
+    drafts.flush();
     const restored = createComposerDrafts(() => disk);
     expect(restored.get('a')?.designStyleId).toBe('linear');
     expect(restored.get('b')?.designStyleId).toBeUndefined();
@@ -87,6 +94,7 @@ describe('composer drafts (not session history)', () => {
       images: [{ data: 'SECRET_BASE64', mimeType: 'image/png', id: 'img' }],
       slash: null,
     });
+    drafts.flush();
     expect(drafts.get('a')?.images).toHaveLength(1);
     expect([...disk.values.values()].join('')).not.toContain('SECRET_BASE64');
     expect(createComposerDrafts(() => disk).get('a')).toMatchObject({
@@ -140,6 +148,87 @@ describe('composer drafts (not session history)', () => {
       throw new Error('disabled');
     });
     expect(() => unavailable.set('c', draft)).not.toThrow();
+    expect(() => unavailable.flush()).not.toThrow();
     expect(unavailable.get('c')).toEqual(draft);
+  });
+});
+
+describe('草稿延迟写盘', () => {
+  const draft = (text: string) => ({
+    segments: [{ type: 'text' as const, text }],
+    slash: null,
+    images: [],
+  });
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it.each([0, 50])(
+    '连续输入 50 字（间隔 %ims）内存立即可见，最后一次输入后 200ms 才写一次',
+    (interval) => {
+      const disk = storage();
+      const writes = vi.spyOn(disk, 'setItem');
+      const drafts = createComposerDrafts(() => disk);
+      for (let i = 1; i <= 50; i++) {
+        vi.advanceTimersByTime(interval);
+        drafts.set('a', draft('字'.repeat(i)));
+        expect(drafts.get('a')).toEqual(draft('字'.repeat(i)));
+      }
+      vi.advanceTimersByTime(199);
+      expect(writes).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1);
+      expect(writes).toHaveBeenCalledOnce();
+      expect(createComposerDrafts(() => disk).get('a')).toEqual(draft('字'.repeat(50)));
+      drafts.set('a', draft('字'.repeat(50)));
+      vi.advanceTimersByTime(200);
+      expect(writes).toHaveBeenCalledOnce();
+    }
+  );
+
+  it.each(['delete', 'empty'])('删除或清空后待写内容不会复活（%s）', (mode) => {
+    const disk = storage();
+    const writes = vi.spyOn(disk, 'setItem');
+    const remove = vi.spyOn(disk, 'removeItem');
+    const drafts = createComposerDrafts(() => disk);
+    drafts.set('a', draft('old'));
+    vi.advanceTimersByTime(50);
+    if (mode === 'delete') drafts.delete('a');
+    else drafts.set('a', draft(''));
+    expect(remove).toHaveBeenCalledWith('enso-composer-draft:a');
+    vi.advanceTimersByTime(1000);
+    expect(writes).not.toHaveBeenCalled();
+    expect(drafts.get('a')).toBeUndefined();
+    expect(disk.values.size).toBe(0);
+  });
+
+  it('按会话 flush，卸载与隐藏时同步写完，dispose 后不再监听', () => {
+    const win = new EventTarget();
+    const doc = Object.assign(new EventTarget(), { visibilityState: 'visible' });
+    vi.stubGlobal('window', win);
+    vi.stubGlobal('document', doc);
+    const disk = storage();
+    const drafts = createComposerDrafts(() => disk);
+    drafts.set('a', draft('A'));
+    drafts.set('b', draft('B'));
+    drafts.flush('a');
+    expect([...disk.values.keys()]).toEqual(['enso-composer-draft:a']);
+    doc.dispatchEvent(new Event('visibilitychange'));
+    expect(disk.values.size).toBe(1);
+    doc.visibilityState = 'hidden';
+    doc.dispatchEvent(new Event('visibilitychange'));
+    expect(disk.values.size).toBe(2);
+    drafts.set('c', draft('C'));
+    win.dispatchEvent(new Event('beforeunload'));
+    expect(disk.values.size).toBe(3);
+    drafts.dispose();
+    drafts.set('d', draft('D'));
+    win.dispatchEvent(new Event('beforeunload'));
+    doc.dispatchEvent(new Event('visibilitychange'));
+    expect(disk.values.size).toBe(3);
+    drafts.flush();
   });
 });

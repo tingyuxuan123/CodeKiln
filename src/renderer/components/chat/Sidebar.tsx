@@ -50,7 +50,16 @@ import {
   Trash2,
 } from 'lucide-react';
 import type * as React from 'react';
-import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import {
+  createContext,
+  memo,
+  use,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 import { createPortal } from 'react-dom';
 import { ExtensionsIcon } from '@/components/app/NavIcons';
 import type { PanelDrag } from '@/components/app/usePanelDrag';
@@ -172,6 +181,64 @@ interface SidebarProps {
   extensionsActive: boolean;
   onToggleExtensions: () => void;
   onOpenChat: () => void;
+}
+
+const ModHeld = createContext(false);
+
+// children 由 Sidebar 构造，按键时保持引用稳定，只有具备快捷键的角标订阅。
+function SwitchHints({
+  children,
+  slots,
+  selectConversation,
+}: {
+  children: React.ReactNode;
+  slots: React.RefObject<string[]>;
+  selectConversation(id: string): void;
+}) {
+  const [modHeld, setModHeld] = useState(false);
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const mod = IS_MAC ? e.metaKey : e.ctrlKey;
+      const switchMode = mod && !e.shiftKey && !e.altKey;
+      setModHeld(switchMode);
+      if (!switchMode || e.repeat) return;
+      const n = Number(e.key);
+      if (n < 1 || n > 9) return;
+      const id = slots.current[n - 1];
+      if (!id) return;
+      e.preventDefault();
+      selectConversation(id);
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      const mod = IS_MAC ? e.metaKey : e.ctrlKey;
+      setModHeld(mod && !e.shiftKey && !e.altKey);
+    };
+    const clear = () => setModHeld(false);
+    const onVis = () => {
+      if (document.hidden) clear();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', clear);
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', clear);
+      document.removeEventListener('visibilitychange', onVis);
+    };
+  }, [selectConversation, slots]);
+
+  return <ModHeld value={modHeld}>{children}</ModHeld>;
+}
+
+function ShortcutBadge({ hint, children }: { hint?: string; children: React.ReactNode }) {
+  if (!hint || !use(ModHeld)) return children;
+  return (
+    <span className="shrink-0 text-[calc(11rem/14)] tabular-nums text-muted-foreground">
+      {hint}
+    </span>
+  );
 }
 
 export function Sidebar({
@@ -526,7 +593,6 @@ export function Sidebar({
   // 项目已额外露出的条数(会话级状态,重启回到折叠上限)
   const [revealedExtras, setRevealedExtras] = useState<Record<string, number>>({});
   const [listQuery, setListQuery] = useState('');
-  const [modHeld, setModHeld] = useState(false);
 
   const activeIds = activeConversationIds(order, conversations, archivedProjectIds);
   const pinnedIds = pinnedConversationIds(order, conversations, pinnedOrderIds, archivedProjectIds);
@@ -573,7 +639,7 @@ export function Sidebar({
   const visiblePinnedSet = new Set(visiblePinnedIds);
   const visibleActiveSet = new Set(visibleActiveIds);
   const switchHintFor = (id: string, surface: 'active' | 'pinned' | 'project') => {
-    if (collapsed || !modHeld) return undefined;
+    if (collapsed) return undefined;
     const index = switchSlots.indexOf(id);
     if (index < 0) return undefined;
     const owner: 'active' | 'pinned' | 'project' = visibleActiveSet.has(id)
@@ -640,39 +706,6 @@ export function Sidebar({
     setSelectedGroupId(ALL_GROUP_ID);
     localStorage.setItem('enso-selected-project-group', ALL_GROUP_ID);
   }, [resolvedGroupId, selectedGroupId]);
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      const mod = IS_MAC ? e.metaKey : e.ctrlKey;
-      const switchMode = mod && !e.shiftKey && !e.altKey;
-      setModHeld(switchMode);
-      if (!switchMode || e.repeat) return;
-      const n = Number(e.key);
-      if (n < 1 || n > 9) return;
-      const id = switchSlotsRef.current[n - 1];
-      if (!id) return;
-      e.preventDefault();
-      selectConversation(id);
-    };
-    const onKeyUp = (e: KeyboardEvent) => {
-      const mod = IS_MAC ? e.metaKey : e.ctrlKey;
-      setModHeld(mod && !e.shiftKey && !e.altKey);
-    };
-    const clear = () => setModHeld(false);
-    const onVis = () => {
-      if (document.hidden) clear();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    window.addEventListener('keyup', onKeyUp);
-    window.addEventListener('blur', clear);
-    document.addEventListener('visibilitychange', onVis);
-    return () => {
-      window.removeEventListener('keydown', onKeyDown);
-      window.removeEventListener('keyup', onKeyUp);
-      window.removeEventListener('blur', clear);
-      document.removeEventListener('visibilitychange', onVis);
-    };
-  }, [selectConversation]);
-
   // worktree 徽标状态：挂载 + 窗口聚焦 + 30s 轻量轮询（只查隔离会话，不每帧跑 git）
   useEffect(() => {
     void refreshWorktreeStatuses();
@@ -863,7 +896,7 @@ export function Sidebar({
     </div>
   );
 
-  return (
+  const sidebar = (
     <motion.aside
       initial={false}
       animate={{ width: collapsed ? 0 : width }}
@@ -1850,6 +1883,11 @@ export function Sidebar({
       )}
     </motion.aside>
   );
+  return (
+    <SwitchHints slots={switchSlotsRef} selectConversation={selectConversation}>
+      {sidebar}
+    </SwitchHints>
+  );
 }
 
 /** 项目块的 sortable 包装:render prop 把 ref/transform/监听器交给现有 JSX,不重排结构 */
@@ -2404,69 +2442,64 @@ const ConversationRow = memo(function ConversationRow({
             onRetry={() => useSessionsStore.getState().retryTitleSummary(id)}
           />
         )}
-        {!renaming &&
-          (switchHint ? (
-            <span className="shrink-0 text-[calc(11rem/14)] tabular-nums text-muted-foreground">
-              {switchHint}
+        {!renaming && (
+          <ShortcutBadge hint={switchHint}>
+            {pinned && !archived && (
+              <Pin
+                className="h-3 w-3 shrink-0 text-muted-foreground/70 group-hover:hidden"
+                aria-hidden
+              />
+            )}
+            <span className="shrink-0 text-[calc(11rem/14)] text-muted-foreground/80 tabular-nums group-hover:hidden">
+              {formatRelativeTime(
+                conversation.lastActiveAt ?? conversation.createdAt,
+                locale,
+                nowTick
+              )}
             </span>
-          ) : (
-            <>
-              {pinned && !archived && (
-                <Pin
-                  className="h-3 w-3 shrink-0 text-muted-foreground/70 group-hover:hidden"
-                  aria-hidden
-                />
-              )}
-              <span className="shrink-0 text-[calc(11rem/14)] text-muted-foreground/80 tabular-nums group-hover:hidden">
-                {formatRelativeTime(
-                  conversation.lastActiveAt ?? conversation.createdAt,
-                  locale,
-                  nowTick
-                )}
-              </span>
-              {!archived && (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onTogglePin(id);
-                  }}
-                  className="hidden shrink-0 rounded p-0.5 text-muted-foreground group-hover:block hover:text-foreground"
-                  title={pinned ? t('Unpin') : t('Pin')}
-                >
-                  <PinIcon className="h-3.5 w-3.5" />
-                </button>
-              )}
+            {!archived && (
               <button
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation();
-                  onToggleArchive(id);
+                  onTogglePin(id);
                 }}
                 className="hidden shrink-0 rounded p-0.5 text-muted-foreground group-hover:block hover:text-foreground"
-                title={archived ? t('Unarchive') : t('Archive')}
+                title={pinned ? t('Unpin') : t('Pin')}
               >
-                {archived ? (
-                  <ArchiveRestore className="h-3.5 w-3.5" />
-                ) : (
-                  <Archive className="h-3.5 w-3.5" />
-                )}
+                <PinIcon className="h-3.5 w-3.5" />
               </button>
-              {archived && (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onRemove(id);
-                  }}
-                  className="hidden shrink-0 rounded p-0.5 text-muted-foreground group-hover:block hover:text-destructive"
-                  title={t('Delete')}
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </button>
+            )}
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onToggleArchive(id);
+              }}
+              className="hidden shrink-0 rounded p-0.5 text-muted-foreground group-hover:block hover:text-foreground"
+              title={archived ? t('Unarchive') : t('Archive')}
+            >
+              {archived ? (
+                <ArchiveRestore className="h-3.5 w-3.5" />
+              ) : (
+                <Archive className="h-3.5 w-3.5" />
               )}
-            </>
-          ))}
+            </button>
+            {archived && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onRemove(id);
+                }}
+                className="hidden shrink-0 rounded p-0.5 text-muted-foreground group-hover:block hover:text-destructive"
+                title={t('Delete')}
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </ShortcutBadge>
+        )}
       </div>
       {isolated && worktree ? (
         <div

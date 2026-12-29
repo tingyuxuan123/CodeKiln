@@ -3893,7 +3893,7 @@ export function registerAgentHandlers(): void {
     }
   );
 
-  ipcMain.handle(IPC_CHANNELS.FILES_SEARCH, (_event, root: unknown, query: unknown) => {
+  ipcMain.handle(IPC_CHANNELS.FILES_SEARCH, async (_event, root: unknown, query: unknown) => {
     if (!isNonEmptyString(root) || typeof query !== 'string') return [];
     return searchFiles(root, query);
   });

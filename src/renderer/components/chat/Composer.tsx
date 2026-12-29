@@ -6,7 +6,6 @@ import {
   pastedTextFileContent,
 } from '@shared/pastedText';
 import { parseLeadingSkillCommands } from '@shared/skillCommands';
-import { filterSlashSubcommands, slashSubcommandQuery } from '@shared/slashSubcommands';
 import type { AttachedImage } from '@shared/types/agent';
 import type {
   AgentTypeMentionCandidate,
@@ -14,8 +13,9 @@ import type {
   MentionCandidate,
   UiElementMentionCandidate,
 } from '@shared/types/mentions';
-import { ArrowUp, CircleStop, Paperclip, Plus, Slash, Square, X } from 'lucide-react';
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { ArrowUp, CircleStop, Paperclip, Plus, Square, X } from 'lucide-react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useStore } from 'zustand';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -25,38 +25,23 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { addToast } from '@/components/ui/toast';
-import {
-  flattenMentionRoot,
-  type MentionFolderId,
-  useMentionSearch,
-} from '@/hooks/useMentionSearch';
 import { useI18n } from '@/i18n';
 import { effectiveKeybindings, eventToBinding, formatBinding } from '@/lib/keybindings';
 import { cn } from '@/lib/utils';
-import {
-  pluginCommandFor,
-  pluginCommands,
-  runPluginCommand,
-  usePluginSlashCommands,
-} from '@/plugins/commands';
+import { pluginCommands, runPluginCommand } from '@/plugins/commands';
 import { resolvePluginKeybindings } from '@/plugins/keybindings';
 import { PluginStatusItems } from '@/plugins/statusItems';
 import { hasPendingDeviceAccess, usePendingDeviceAccess } from '@/stores/deviceAccess';
 import { useSettingsStore } from '@/stores/settings';
 import { registerDraftTarget } from '../../plugins/draftBridge';
 import { PluginComposerSlots } from '../../plugins/slots';
-import {
-  type PluginCandidate,
-  pickPluginCandidate,
-  usePluginTriggerCandidates,
-} from '../../plugins/triggers';
+import { type PluginCandidate, pickPluginCandidate } from '../../plugins/triggers';
 import { ComposerCommandIcon } from './ComposerCommandIcon';
-import { ComposerCommandTray, commandLabel } from './ComposerCommandTray';
+import { commandLabel } from './ComposerCommandTray';
 import {
   COMMAND_PROMPTS,
   type ComposerCommand,
   type ComposerCommandPrompt,
-  desktopComposerCommands,
 } from './composerCommands';
 import { DESIGN_STYLE_SKILL, composerDrafts as drafts } from './composerDraft';
 import {
@@ -68,33 +53,30 @@ import {
   registerComposerInsertUiElement,
   registerComposerInsertUiElements,
 } from './composerMentionBridge';
+import {
+  ComposerSuggestions,
+  createEditorState,
+  type EditorState,
+  emptyQueries,
+  type SuggestionHandle,
+  type SuggestionStatus,
+} from './composerSuggestions';
 import { COMPOSER_DROP_ID } from './dragDrop';
 import { applyInjectedDraft } from './injectedDraft';
 import { MentionChip } from './MentionChip';
-import { MentionEditor, type MentionEditorHandle, type MentionEditorState } from './MentionEditor';
-import { MentionPicker, type SwarmWorkerMentionOption } from './MentionPicker';
+import {
+  type EditorQueries,
+  MentionEditor,
+  type MentionEditorHandle,
+  type MentionEditorState,
+} from './MentionEditor';
+import type { SwarmWorkerMentionOption } from './MentionPicker';
 import { requestOpenChatModelPicker } from './ModelPicker';
 import type { ComposerPayload, MentionSegment, SwarmRecipient } from './mentionComposer';
-import {
-  createEditorPayload,
-  mentionPopupLayout,
-  mentionPopupMaxHeight,
-  resolvePopupKeyAction,
-} from './mentionComposer';
+import { createEditorPayload } from './mentionComposer';
 import type { ChatMentionMeta } from './mentionPickerDisplay';
 import { SlashChip } from './SlashChip';
-import { filterComposerCommands } from './skillCompletion';
-import { appendSlash, foldLeadingSkills, removeSlash, slashChain } from './slashChain';
-
-// 弹窗挂在输入框上方、向上长：mb-2 的 8px 间隙 + 窗口顶部留一点呼吸空间。
-const MENTION_POPUP_MARGIN = 16;
-/** 与 CSS max-h-72 对齐的默认上限；屏幕再高也不做无限长的菜单。 */
-const MENTION_POPUP_CAP = 288;
-/** 一级与二级之间的 1px 分隔线宽度。 */
-const MENTION_FLYOUT_GAP = 1;
-/** 二级列的目标宽度；聊天栏窄时按需要收窄，但不低于最小可读宽度。 */
-const MENTION_FLYOUT_WIDTH = 316;
-const MENTION_FLYOUT_MIN_WIDTH = 180;
+import { foldLeadingSkills, removeSlash, slashChain } from './slashChain';
 
 interface DraftDesignStyle {
   canSend?: boolean;
@@ -106,7 +88,7 @@ interface DraftDesignStyle {
   prepare(id: string, isCurrent: () => boolean): Promise<string>;
 }
 
-interface ComposerProps {
+export interface ComposerProps {
   /** Phone keeps the shared draft/command pipeline, with a separate round send action. */
   appearance?: 'default' | 'phone';
   cwd?: string;
@@ -229,8 +211,6 @@ export function Composer({
   }, [isolated, editBlocked]);
   const keybindings = useSettingsStore((s) => s.keybindings);
   const sendBinding = effectiveKeybindings(keybindings)['send-message'];
-  const mentionPickerId = useId();
-  const commandPickerId = useId();
   const [images, setImages] = useState<AttachedImage[]>([]);
   // Restoring a draft must restore this pair together. A post-render cleanup
   // based on the initial empty slash would erase the restored selection.
@@ -355,52 +335,19 @@ export function Composer({
         ),
     });
   }, [isolated, focusKey, deviceAccessSessionId]);
-  const [popupLayout, setPopupLayout] = useState<{ left: number; flyoutWidth: number }>({
-    left: 0,
-    flyoutWidth: MENTION_FLYOUT_WIDTH,
-  });
-  const [mentionMaxHeight, setMentionMaxHeight] = useState<number | undefined>(undefined);
-  // 编辑器的纯文本投影与卡片存在性（DOM 是事实源，这里只存渲染需要的派生态）
-  const [editorPlain, setEditorPlain] = useState('');
-  const [editorHasMentions, setEditorHasMentions] = useState(false);
-  const [mentionQuery, setMentionQuery] = useState<string | null>(null);
-  const mentionGroups = useMentionSearch(cwd, mentionQuery, chatCandidates);
-  // 直发只接受开头的 @worker；正文中的 @、命令和已有代理收件人不提供误导性候选。
-  const matchingSwarmWorkers = useMemo(() => {
-    if (
-      !swarmWorkers ||
-      recipient ||
-      slash ||
-      mentionQuery === null ||
-      editorPlain.trimStart() !== `@${mentionQuery}`
-    )
-      return [];
-    const q = mentionQuery.trim().toLocaleLowerCase();
-    return swarmWorkers.filter(
-      (w) =>
-        w.name.toLocaleLowerCase().includes(q) || (w.title ?? '').toLocaleLowerCase().includes(q)
-    );
-  }, [swarmWorkers, recipient, slash, mentionQuery, editorPlain]);
-  const mentionItems = useMemo(
-    () => [
-      ...matchingSwarmWorkers.map((worker) => ({ type: 'swarm' as const, worker })),
-      ...flattenMentionRoot(mentionGroups, mentionQuery ?? ''),
-    ],
-    [matchingSwarmWorkers, mentionGroups, mentionQuery]
-  );
-  const [slashQuery, setSlashQuery] = useState<string | null>(null);
-  const [skillQuery, setSkillQuery] = useState<string | null>(null);
-  const [manualCommandDraft, setManualCommandDraft] = useState<string | null>(null);
-  const [subcommandsDismissed, setSubcommandsDismissed] = useState(false);
-  const [commandMaxHeight, setCommandMaxHeight] = useState<number>();
-  const [pluginQuery, setPluginQuery] = useState<string | null>(null);
-  const pluginItems = usePluginTriggerCandidates(isolated ? null : pluginQuery, focusKey ?? null);
-  const [activeIndex, setActiveIndex] = useState(0);
-  const [openFolderId, setOpenFolderId] = useState<MentionFolderId | null>(null);
-  const [folderIndex, setFolderIndex] = useState(0);
-  const slashListRef = useRef<HTMLDivElement>(null);
 
-  /** 编辑器每次输入/光标变化回流：同步 query 与派生态，重置弹窗选中 */
+  const [editorState] = useState(createEditorState);
+  const editorHasContent = useStore(editorState, (state) => state.hasContent);
+  const suggestions = useRef<SuggestionHandle>(null);
+  const [popup, setPopup] = useState<SuggestionStatus>({ expanded: false, command: 'closed' });
+  const commandTrayOpen = popup.command !== 'closed';
+  const handleQueries = useCallback(
+    (queries: EditorQueries) => {
+      editorState.setState({ queries });
+    },
+    [editorState]
+  );
+
   const handleEditorState = useCallback(
     (state: MentionEditorState) => {
       pluginEditRevision.current++;
@@ -454,8 +401,10 @@ export function Composer({
         });
       }
       if (state.plainText.trim() || state.hasMentions) onActivate?.();
-      setEditorPlain(state.plainText);
-      setEditorHasMentions(state.hasMentions);
+      editorState.setState({
+        plainText: state.plainText,
+        hasContent: state.hasMentions || Boolean(state.plainText.replaceAll('\uFFFC', '').trim()),
+      });
       const nextBound = new Set(
         state.segments
           .filter((segment) => segment.type === 'ui-element' && segment.imageId)
@@ -467,20 +416,8 @@ export function Composer({
         setImages((current) => unbindImages(current, dropped));
         setPreview((current) => (current && dropped.includes(current.imageId) ? null : current));
       }
-      setMentionQuery((previous) => {
-        if (previous !== state.mentionQuery) {
-          setActiveIndex(0);
-          setOpenFolderId(null);
-          setFolderIndex(0);
-        }
-        return state.mentionQuery;
-      });
-      setSlashQuery(state.slashQuery);
-      setSkillQuery(state.skillQuery);
-      setPluginQuery(state.pluginQuery);
-      setManualCommandDraft((snapshot) => (snapshot === state.plainText ? snapshot : null));
     },
-    [onActivate, focusKey, setSlash]
+    [editorState, onActivate, focusKey, setSlash]
   );
 
   // Metadata changes also write through; text is saved synchronously by handleEditorState.
@@ -514,15 +451,12 @@ export function Composer({
       setImages(draft?.images ?? []);
       setDraftCommand({ slash: draft?.slash ?? null, styleId: draft?.designStyleId ?? null });
       setRecipient(draft?.recipient);
-      setMentionQuery(null);
-      setSlashQuery(null);
-      setSkillQuery(null);
-      setManualCommandDraft(null);
-      setActiveIndex(0);
-      setOpenFolderId(null);
-      setFolderIndex(0);
+      editorState.setState({ queries: emptyQueries });
     }
     if (autoFocus) editorRef.current?.focus();
+    return () => {
+      if (focusKey) drafts.flush(focusKey);
+    };
   }, [focusKey]);
 
   useEffect(() => {
@@ -550,23 +484,6 @@ export function Composer({
     window.setTimeout(() => editorRef.current?.focus(), 0);
   }, [injectedDraft, injectedImages, injectedDraftAppend, editBlocked, onDraftConsumed, setSlash]);
 
-  const subQuery = slashSubcommandQuery(slash, editorPlain.replaceAll('\uFFFC', ''));
-  const pluginSlash = usePluginSlashCommands();
-  const commandQuery = skillQuery ?? slashQuery ?? (manualCommandDraft !== null ? '' : null);
-  const slashResults: ComposerCommand[] =
-    useCommandTray && commandQuery !== null
-      ? desktopComposerCommands(
-          [...commands, ...pluginSlash],
-          commandPrompts,
-          commandQuery,
-          skillQuery !== null,
-          (command) => commandLabel(command, t)
-        )
-      : filterComposerCommands(
-          isolated ? commands : [...commands, ...pluginSlash],
-          slashQuery,
-          skillQuery
-        );
   useEffect(() => {
     if (isolated) return;
     const onKey = (event: KeyboardEvent) => {
@@ -590,54 +507,37 @@ export function Composer({
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [isolated, busy, editBlocked, focusKey]);
-  const subResults =
-    commandQuery === null && subQuery !== null && !subcommandsDismissed
-      ? filterSlashSubcommands(slash, subQuery)
-      : [];
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: changing the draft or session starts a fresh subcommand picker
-  useEffect(() => {
-    setSubcommandsDismissed(false);
-  }, [slash, subQuery, focusKey]);
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: reset highlight when the filter token changes
-  useEffect(() => {
-    setActiveIndex(0);
-  }, [slashQuery, skillQuery, subQuery, pluginQuery, manualCommandDraft]);
-
-  useEffect(() => {
-    const item = slashListRef.current?.children[activeIndex] as HTMLElement | undefined;
-    item?.scrollIntoView({ block: 'nearest' });
-  }, [activeIndex]);
-
   const pickSwarmWorker = useCallback(
     ({ swarmId, name }: SwarmRecipient) => {
       if (editBlocked() || sendingRef.current) return;
       editorRef.current?.consumeToken('@');
       swarmRecipient.current = { swarmId, name };
       editorRef.current?.insertText(`@${name} `);
-      setMentionQuery(null);
+      editorState.setState({ queries: emptyQueries });
     },
-    [editBlocked]
+    [editBlocked, editorState]
   );
 
-  const pickMention = useCallback((candidate: MentionCandidate) => {
-    if (candidate.kind === 'agent-type') {
-      editorRef.current?.consumeToken('@');
-      setRecipient(candidate);
-      setMentionQuery(null);
-      return;
-    }
-    // 文件/会话都是内联原子卡片：替换当前 @token，位置/顺序语义天然保留
-    editorRef.current?.insertMention(candidate);
-    setMentionQuery(null);
-  }, []);
+  const pickMention = useCallback(
+    (candidate: MentionCandidate) => {
+      if (candidate.kind === 'agent-type') {
+        editorRef.current?.consumeToken('@');
+        setRecipient(candidate);
+        editorState.setState({ queries: emptyQueries });
+        return;
+      }
+      // 文件/会话都是内联原子卡片：替换当前 @token，位置/顺序语义天然保留
+      editorRef.current?.insertMention(candidate);
+      editorState.setState({ queries: emptyQueries });
+    },
+    [editorState]
+  );
 
   const pickPlugin = useCallback(
     (candidate: PluginCandidate) => {
       const revision = pluginEditRevision.current;
       const sessionId = focusKey;
-      setPluginQuery(null);
+      editorState.setState({ queries: emptyQueries });
       void pickPluginCandidate(candidate, sessionId ?? null).then((text) => {
         const state = pluginStateRef.current;
         const editor = editorRef.current;
@@ -645,6 +545,8 @@ export function Composer({
           text === null ||
           !editor ||
           revision !== pluginEditRevision.current ||
+          // 等待插件返回时若光标已离开原 token，不在新位置插入。
+          editorState.getState().queries !== emptyQueries ||
           sessionId !== state.focusKey ||
           state.busy ||
           state.locked ||
@@ -657,117 +559,11 @@ export function Composer({
           return;
         editor.consumeToken('#');
         editor.insertText(text, true);
-        setPluginQuery(null);
-        setSlashQuery(null);
+        editorState.setState({ queries: emptyQueries });
       });
     },
-    [focusKey]
+    [focusKey, editorState]
   );
-
-  const popupKind =
-    locked && useCommandTray
-      ? null
-      : mentionQuery !== null && mentionItems.length > 0
-        ? 'mention'
-        : pluginQuery !== null && pluginItems.length > 0
-          ? 'plugin'
-          : slashResults.length > 0 || (useCommandTray && commandQuery !== null)
-            ? 'slash'
-            : subResults.length > 0
-              ? 'slash-sub'
-              : null;
-  const commandTrayOpen = useCommandTray && (popupKind === 'slash' || popupKind === 'slash-sub');
-
-  useLayoutEffect(() => {
-    if (!commandTrayOpen) return;
-    const composer = composerRef.current;
-    if (!composer) return;
-    const measure = () => {
-      const top = Math.floor(composer.getBoundingClientRect().top);
-      setCommandMaxHeight(top > 0 ? Math.max(64, top - 12) : undefined);
-    };
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(composer);
-    if (composer.parentElement) observer.observe(composer.parentElement);
-    window.addEventListener('resize', measure);
-    return () => {
-      observer.disconnect();
-      window.removeEventListener('resize', measure);
-    };
-  }, [commandTrayOpen]);
-
-  const closeCommandTray = () => {
-    setSlashQuery(null);
-    setSkillQuery(null);
-    setManualCommandDraft(null);
-    if (popupKind === 'slash-sub') setSubcommandsDismissed(true);
-  };
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: 光标移动、picker 挂载、flyout 打开都要重测宽高
-  useLayoutEffect(() => {
-    if (popupKind !== 'mention') {
-      setMentionMaxHeight(undefined);
-      return;
-    }
-    const container = composerRef.current;
-    if (!container) return;
-    const sync = () => {
-      const containerRect = container.getBoundingClientRect();
-      // 弹窗向上长；窗口矮或条目多时只给输入框上方真实可用的高度，否则会顶出窗口被截断
-      setMentionMaxHeight(
-        mentionPopupMaxHeight({
-          composerTop: containerRect.top,
-          margin: MENTION_POPUP_MARGIN,
-          cap: MENTION_POPUP_CAP,
-        })
-      );
-      // 卡片可以铺满聊天栏（含内边距），但不能压到侧栏：按聊天栏而非输入框量宽度。
-      const column = container.parentElement ?? container;
-      const columnRect = column.getBoundingClientRect();
-      const picker = container.querySelector('[data-slot="mention-picker"]');
-      const listbox = picker?.querySelector('[role="listbox"]');
-      const anchor = editorRef.current?.getMentionAnchorRect();
-      const listWidth = listbox instanceof HTMLElement ? listbox.offsetWidth : 320;
-      // 二级只在打开文件夹时出现；聊天栏窄时收窄二级列，让整张卡片仍留在聊天栏内。
-      const folderOpen = Boolean(picker?.querySelector('[data-slot="mention-flyout"]'));
-      const flyoutWidth = folderOpen
-        ? Math.min(
-            MENTION_FLYOUT_WIDTH,
-            Math.max(
-              MENTION_FLYOUT_MIN_WIDTH,
-              // 卡片左右各 1px 描边，留出来才不会顶出聊天栏
-              Math.floor(columnRect.width - listWidth - MENTION_FLYOUT_GAP - 2)
-            )
-          )
-        : MENTION_FLYOUT_WIDTH;
-      const cardWidth = listWidth + (folderOpen ? MENTION_FLYOUT_GAP + flyoutWidth : 0);
-      const next = mentionPopupLayout({
-        anchorLeft: anchor ? anchor.left - columnRect.left : 0,
-        containerWidth: columnRect.width,
-        cardWidth,
-      });
-      // 布局按聊天栏坐标算；picker 的定位父级是输入框容器，换算回它的坐标，且不越过聊天栏左缘。
-      const offset = containerRect.left - columnRect.left;
-      const left = Math.max(next.left - offset, -offset);
-      setPopupLayout((previous) =>
-        previous.left === left && previous.flyoutWidth === flyoutWidth
-          ? previous
-          : { left, flyoutWidth }
-      );
-    };
-    sync();
-    window.addEventListener('resize', sync);
-    return () => window.removeEventListener('resize', sync);
-  }, [mentionQuery, editorPlain, openFolderId, popupKind]);
-  const popupLength =
-    popupKind === 'mention'
-      ? mentionItems.length
-      : popupKind === 'plugin'
-        ? pluginItems.length
-        : popupKind === 'slash-sub'
-          ? subResults.length
-          : slashResults.length;
 
   const applySlashSubcommand = useCallback(
     async (name: string, sendNow: boolean) => {
@@ -799,95 +595,25 @@ export function Composer({
       setImages([]);
       setSlash(null);
       setRecipient(undefined);
-      setMentionQuery(null);
-      setSlashQuery(null);
-      setSkillQuery(null);
+      editorState.setState({ queries: emptyQueries });
     },
-    [editBlocked, images, onSend, recipient, slash, focusKey, setSlash]
+    [editorState, editBlocked, images, onSend, recipient, slash, focusKey, setSlash]
   );
 
-  const pickActive = useCallback(
-    (submitSubcommand = false, index = activeIndex) => {
-      if (editBlocked()) return;
-      if (popupKind === 'mention') {
-        if (openFolderId) {
-          const candidate = mentionGroups[openFolderId][folderIndex];
-          if (candidate) pickMention(candidate);
-          return;
-        }
-        const item = mentionItems[activeIndex];
-        if (item?.type === 'swarm') pickSwarmWorker(item.worker);
-        if (item?.type === 'item') pickMention(item.candidate);
-      } else if (popupKind === 'plugin') {
-        const item = pluginItems[activeIndex];
-        if (item) pickPlugin(item);
-      } else if (popupKind === 'slash') {
-        const item = slashResults[index];
-        if (!item) return;
-        const trigger = skillQuery !== null ? '$' : slashQuery !== null ? '/' : null;
-        if (item.prompt) {
-          if (trigger) editorRef.current?.consumeToken(trigger);
-          setSlashQuery(null);
-          setSkillQuery(null);
-          setManualCommandDraft(null);
-          setSlash((current) => appendSlash(current, item.name));
-          return;
-        }
-        const command = !isolated && pluginCommandFor(item.name);
-        if (command) {
-          if (trigger) editorRef.current?.consumeToken(trigger);
-          setSlashQuery(null);
-          setManualCommandDraft(null);
-          void runPluginCommand(command, focusKey ?? null).then((error) => {
-            if (error) addToast({ title: error });
-          });
-          return;
-        }
-        if (trigger) editorRef.current?.consumeToken(trigger);
-        setSlashQuery(null);
-        setSkillQuery(null);
-        setManualCommandDraft(null);
-        setSlash((current) => appendSlash(current, item.name));
-      } else if (popupKind === 'slash-sub') {
-        const item = subResults[index];
-        if (!item) return;
-        applySlashSubcommand(item.name, submitSubcommand);
-      }
-    },
-    [
-      activeIndex,
-      folderIndex,
-      openFolderId,
-      mentionGroups,
-      mentionItems,
-      pickMention,
-      pickSwarmWorker,
-      pickPlugin,
-      pluginItems,
-      popupKind,
-      slashResults,
-      slashQuery,
-      skillQuery,
-      subResults,
-      applySlashSubcommand,
-      editBlocked,
-      focusKey,
-      isolated,
-      setSlash,
-    ]
-  );
-
-  const content = editorPlain.replaceAll('\uFFFC', '').trim();
-  const hasContent = Boolean(content || slash || images.length > 0 || editorHasMentions);
+  const hasExtras = Boolean(slash || images.length);
+  const hasContent = editorHasContent || hasExtras;
+  // input 和 Enter 可能先于下一次渲染连续到达，队首路由也要看同步投影。
+  const hasContentNow = () => editorState.getState().hasContent || hasExtras;
   const agentRecipient = recipient !== undefined;
   const effectiveBusy = busy && !agentRecipient;
   // 仅快捷键触发，无绑定时不提示
   const steerAvailable =
     running && queuedCount > 0 && onSteerQueued !== undefined && enterToSend && !!sendBinding;
-  const steerableNow = () => steerAvailable && !hasContent && !agentRecipient && !editBlocked();
+  const steerableNow = () =>
+    steerAvailable && !hasContentNow() && !agentRecipient && !editBlocked();
 
   const handleSend = async () => {
-    if (!hasContent || editBlocked() || sendingRef.current) return;
+    if (!hasContentNow() || editBlocked() || sendingRef.current) return;
     // 能力 chip（如 /image）发送时还原成原来的提示词模板，后端协议不变。
     const promptKey = (Object.keys(COMMAND_PROMPTS) as ComposerCommandPrompt[]).find(
       (key) => COMMAND_PROMPTS[key].name === slash
@@ -968,9 +694,7 @@ export function Composer({
     setImages([]);
     setSlash(null);
     setRecipient(undefined);
-    setMentionQuery(null);
-    setSlashQuery(null);
-    setSkillQuery(null);
+    editorState.setState({ queries: emptyQueries });
   };
 
   const ingestFiles = useCallback(
@@ -1003,66 +727,8 @@ export function Composer({
       event.preventDefault();
       return;
     }
-    if (commandTrayOpen && !isComposing && event.key === 'Escape') {
-      event.preventDefault();
-      closeCommandTray();
-      return;
-    }
-    if (popupKind) {
-      const activeItem = popupKind === 'mention' ? mentionItems[activeIndex] : undefined;
-      const action = resolvePopupKeyAction({
-        key: event.key,
-        shiftKey: event.shiftKey,
-        isComposing,
-        activeIndex: commandTrayOpen
-          ? Math.min(activeIndex, Math.max(0, popupLength - 1))
-          : activeIndex,
-        itemCount: popupLength,
-        folderOpen: popupKind === 'mention' && openFolderId !== null,
-        activeIsFolder: popupKind === 'mention' && activeItem?.type === 'folder',
-        folderIndex,
-        folderItemCount: openFolderId ? mentionGroups[openFolderId].length : 0,
-      });
-      if (action.type === 'move') {
-        event.preventDefault();
-        setActiveIndex(action.index);
-        setOpenFolderId(null);
-        return;
-      }
-      if (action.type === 'move-folder') {
-        event.preventDefault();
-        setFolderIndex(action.index);
-        return;
-      }
-      if (action.type === 'open-folder') {
-        event.preventDefault();
-        if (activeItem?.type === 'folder') setOpenFolderId(activeItem.id);
-        setFolderIndex(0);
-        return;
-      }
-      if (action.type === 'close-folder') {
-        event.preventDefault();
-        setOpenFolderId(null);
-        return;
-      }
-      if (action.type === 'pick') {
-        event.preventDefault();
-        pickActive(
-          popupKind === 'slash-sub' && event.key === 'Enter',
-          commandTrayOpen ? Math.min(activeIndex, popupLength - 1) : activeIndex
-        );
-        return;
-      }
-      if (action.type === 'close') {
-        event.preventDefault();
-        setMentionQuery(null);
-        setSlashQuery(null);
-        setSkillQuery(null);
-        setPluginQuery(null);
-        setOpenFolderId(null);
-        return;
-      }
-    }
+    suggestions.current?.handleKeyDown(event, isComposing);
+    if (event.defaultPrevented) return;
     if (isComposing) return;
     const pressed = eventToBinding(event);
     if (
@@ -1074,7 +740,7 @@ export function Composer({
       requestOpenChatModelPicker();
       return;
     }
-    if (event.key === 'Backspace' && slash && content.length === 0 && !editorHasMentions) {
+    if (event.key === 'Backspace' && slash && !editorState.getState().hasContent) {
       event.preventDefault();
       setSlash(removeSlash(slash, slashChain(slash).length - 1));
       return;
@@ -1086,7 +752,7 @@ export function Composer({
       setRecipient(undefined);
       return;
     }
-    if (enterToSend && !popupKind) {
+    if (enterToSend && !popup.expanded) {
       const pressedSend = eventToBinding(event, { allowBare: true });
       if (pressedSend === sendBinding) {
         event.preventDefault();
@@ -1103,113 +769,35 @@ export function Composer({
       className="relative"
       onBlur={(event) => {
         if (commandTrayOpen && !event.currentTarget.contains(event.relatedTarget))
-          closeCommandTray();
+          suggestions.current?.closeCommandTray();
       }}
     >
-      {popupKind === 'mention' && (
-        <MentionPicker
-          id={mentionPickerId}
-          groups={mentionGroups}
-          query={mentionQuery ?? ''}
-          activeIndex={activeIndex}
-          onActiveIndexChange={setActiveIndex}
-          openFolderId={openFolderId}
-          folderIndex={folderIndex}
-          onOpenFolderIdChange={setOpenFolderId}
-          onFolderIndexChange={setFolderIndex}
-          onSelect={pickMention}
-          swarmWorkers={matchingSwarmWorkers}
-          onSelectSwarmWorker={pickSwarmWorker}
-          chatMeta={chatMeta}
-          left={popupLayout.left}
-          flyoutWidth={popupLayout.flyoutWidth}
-          maxHeight={mentionMaxHeight}
-        />
-      )}
-      {popupKind === 'plugin' && (
-        <div
-          ref={slashListRef}
-          role="listbox"
-          aria-label={t('Plugin suggestions')}
-          className="absolute bottom-full left-0 z-10 mb-1.5 max-h-64 w-full overflow-y-auto rounded-[6px] border bg-popover p-1 shadow-md"
-        >
-          {pluginItems.map((candidate, index) => (
-            <button
-              key={candidate.key}
-              type="button"
-              role="option"
-              aria-selected={index === activeIndex}
-              onMouseDown={(event) => event.preventDefault()}
-              onClick={() => pickPlugin(candidate)}
-              onMouseMove={() => setActiveIndex(index)}
-              className={cn(
-                'flex w-full items-center gap-2 rounded-[6px] px-2 py-1.5 text-left text-[calc(12rem/14)]',
-                index === activeIndex && 'bg-foreground/10'
-              )}
-            >
-              <span className="font-medium">#{candidate.item.label}</span>
-              <span className="min-w-0 truncate text-muted-foreground">
-                {candidate.item.detail}
-              </span>
-            </button>
-          ))}
-        </div>
-      )}
-      {commandTrayOpen && (
-        <ComposerCommandTray
-          id={commandPickerId}
-          items={popupKind === 'slash-sub' ? subResults : slashResults}
-          activeIndex={Math.min(activeIndex, popupLength - 1)}
-          maxHeight={commandMaxHeight}
-          skillOnly={skillQuery !== null}
-          parentCommand={popupKind === 'slash-sub' ? slash : null}
-          onPreview={setActiveIndex}
-          onConfirm={(index) => pickActive(false, index)}
-          onClose={closeCommandTray}
-        />
-      )}
-      {!useCommandTray && (popupKind === 'slash' || popupKind === 'slash-sub') && (
-        <div
-          ref={slashListRef}
-          role="listbox"
-          aria-label={t('Command suggestions')}
-          className="absolute bottom-full left-0 z-10 mb-1.5 max-h-64 w-full overflow-y-auto rounded-lg border bg-popover p-1 shadow-md"
-        >
-          {(popupKind === 'slash' ? slashResults : subResults).map((item, index) => (
-            <button
-              key={item.name}
-              type="button"
-              role="option"
-              aria-selected={index === activeIndex}
-              onClick={() => {
-                setActiveIndex(index);
-                if (popupKind === 'slash') {
-                  editorRef.current?.consumeToken(skillQuery !== null ? '$' : '/');
-                  setSlashQuery(null);
-                  setSkillQuery(null);
-                  setSlash((current) => appendSlash(current, item.name));
-                } else {
-                  applySlashSubcommand(item.name, false);
-                }
-              }}
-              onMouseMove={() => setActiveIndex(index)}
-              className={cn(
-                'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[calc(11rem/14)]',
-                // 同 MentionPicker：浅色主题下 bg-muted 在纯白 popover 上不可见
-                index === activeIndex && 'bg-foreground/10'
-              )}
-            >
-              <Slash strokeWidth={1.75} className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-              <span className="shrink-0 font-mono font-medium">
-                {skillQuery !== null ? `$${item.name.slice('/skill:'.length)}` : item.name}
-              </span>
-              <span className="min-w-0 flex-1 truncate text-muted-foreground">
-                {t(item.description)}
-              </span>
-            </button>
-          ))}
-        </div>
-      )}
+      <ComposerSuggestions
+        key={focusKey}
+        ref={suggestions}
+        editorState={editorState}
+        editorRef={editorRef}
+        composerRef={composerRef}
+        onStatus={setPopup}
+        cwd={cwd}
+        commands={commands}
+        commandPrompts={commandPrompts}
+        chatCandidates={chatCandidates}
+        chatMeta={chatMeta}
+        swarmWorkers={swarmWorkers}
+        focusKey={focusKey}
+        isolated={isolated}
+        recipient={recipient}
+        slash={slash}
+        locked={locked}
+        useCommandTray={useCommandTray}
+        editBlocked={editBlocked}
+        pickMention={pickMention}
+        pickSwarmWorker={pickSwarmWorker}
+        pickPlugin={pickPlugin}
+        applySlashSubcommand={applySlashSubcommand}
+        setSlash={setSlash}
+      />
 
       <div
         ref={setDropRef}
@@ -1383,6 +971,7 @@ export function Composer({
             }
             disabled={locked || sending}
             onStateChange={handleEditorState}
+            onQueryChange={handleQueries}
             onChipActivate={(segment) => {
               if (segment.type === 'ui-element') {
                 setPreview({
@@ -1426,21 +1015,9 @@ export function Composer({
             ariaProps={{
               role: 'combobox',
               'aria-autocomplete': 'list',
-              'aria-expanded': popupKind !== null,
-              'aria-controls':
-                popupKind === 'mention'
-                  ? mentionPickerId
-                  : commandTrayOpen
-                    ? commandPickerId
-                    : undefined,
-              'aria-activedescendant':
-                popupKind === 'mention'
-                  ? openFolderId
-                    ? `${mentionPickerId}-sub-${folderIndex}`
-                    : `${mentionPickerId}-option-${activeIndex}`
-                  : commandTrayOpen && popupLength
-                    ? `${commandPickerId}-${Math.min(activeIndex, popupLength - 1)}`
-                    : undefined,
+              'aria-expanded': popup.expanded,
+              'aria-controls': popup.controls,
+              'aria-activedescendant': popup.active,
             }}
           />
         </div>
@@ -1482,21 +1059,21 @@ export function Composer({
             {toolbar}
             {!isolated && <PluginStatusItems sessionId={focusKey ?? null} />}
             {!isolated && (
-              <PluginComposerSlots
+              <DraftPluginSlots
                 side="left"
                 sessionId={focusKey ?? null}
                 presetId={presetId}
-                draft={editorPlain.replaceAll('\uFFFC', '')}
+                editorState={editorState}
                 busy={busy || locked}
               />
             )}
           </div>
           {!isolated && (
-            <PluginComposerSlots
+            <DraftPluginSlots
               side="right"
               sessionId={focusKey ?? null}
               presetId={presetId}
-              draft={editorPlain.replaceAll('\uFFFC', '')}
+              editorState={editorState}
               busy={busy || locked}
             />
           )}
@@ -1525,10 +1102,12 @@ export function Composer({
                 if (commandTrayOpen) event.preventDefault();
               }}
               onClick={() => {
-                if (commandTrayOpen) pickActive(false, Math.min(activeIndex, popupLength - 1));
+                if (commandTrayOpen) suggestions.current?.confirm();
                 else void handleSend();
               }}
-              disabled={(commandTrayOpen ? popupLength === 0 : !hasContent) || locked || sending}
+              disabled={
+                (commandTrayOpen ? popup.command === 'empty' : !hasContent) || locked || sending
+              }
               aria-label={
                 commandTrayOpen
                   ? t('Insert command')
@@ -1618,4 +1197,12 @@ export function Composer({
       </Dialog>
     </div>
   );
+}
+
+function DraftPluginSlots({
+  editorState,
+  ...props
+}: Omit<React.ComponentProps<typeof PluginComposerSlots>, 'draft'> & { editorState: EditorState }) {
+  const draft = useStore(editorState, (state) => state.plainText.replaceAll('\uFFFC', ''));
+  return <PluginComposerSlots {...props} draft={draft} />;
 }

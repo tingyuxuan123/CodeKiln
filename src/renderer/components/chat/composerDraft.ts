@@ -87,10 +87,73 @@ function persistentDraft(value: unknown): ComposerDraft | undefined {
   };
 }
 
-/** Synchronous write-through: reload/normal exit cannot race a debounce or IPC flush. */
+/** 编辑时同步更新内存，停顿后才投影持久化字段、序列化并写入。 */
 export function createComposerDrafts(storage: () => DraftStorage) {
   const memory = new Map<string, ComposerDraft>();
+  const pending = new Map<string, ComposerDraft>();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  function cancel(focusKey: string) {
+    pending.delete(focusKey);
+    if (!pending.size) {
+      clearTimeout(timer);
+      timer = undefined;
+    }
+  }
+
+  function remove(focusKey: string) {
+    cancel(focusKey);
+    memory.delete(focusKey);
+    try {
+      storage().removeItem(key(focusKey));
+    } catch {
+      /* Best effort. */
+    }
+  }
+
+  function flush(focusKey?: string) {
+    for (const [id, draft] of pending) {
+      if (focusKey !== undefined && id !== focusKey) continue;
+      cancel(id);
+      try {
+        const saved = persistentDraft({ ...draft, version: 1 });
+        const disk = storage();
+        const name = key(id);
+        if (!saved || (!saved.segments.length && !saved.slash && !saved.recipient)) {
+          disk.removeItem(name);
+          continue;
+        }
+        const value = JSON.stringify({
+          version: 1,
+          segments: saved.segments,
+          slash: saved.slash,
+          recipient: saved.recipient,
+          swarmRecipient: saved.swarmRecipient,
+          designStyleId: saved.designStyleId,
+        });
+        if (disk.getItem(name) !== value) disk.setItem(name, value);
+      } catch {
+        /* Storage quota/disabled: input and in-memory drafts still work. */
+      }
+    }
+  }
+
+  const flushAll = () => flush();
+  const onVisibility = () => {
+    if (document.hidden || document.visibilityState === 'hidden') flush();
+  };
+  if (typeof window !== 'undefined') window.addEventListener('beforeunload', flushAll);
+  if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisibility);
+
   return {
+    flush,
+    delete: remove,
+    dispose() {
+      flush();
+      if (typeof window !== 'undefined') window.removeEventListener('beforeunload', flushAll);
+      if (typeof document !== 'undefined')
+        document.removeEventListener('visibilitychange', onVisibility);
+    },
     get(focusKey: string): ComposerDraft | undefined {
       const current = memory.get(focusKey);
       if (current) return current;
@@ -111,42 +174,11 @@ export function createComposerDrafts(storage: () => DraftStorage) {
         !draft.images.length &&
         !draft.slash &&
         !draft.recipient;
-      if (empty) memory.delete(focusKey);
-      else memory.set(focusKey, draft);
-      try {
-        const saved = persistentDraft({
-          version: 1,
-          segments: draft.segments,
-          slash: draft.slash,
-          recipient: draft.recipient,
-          swarmRecipient: draft.swarmRecipient,
-          designStyleId,
-        });
-        if (!saved || (!saved.segments.length && !saved.slash && !saved.recipient))
-          storage().removeItem(key(focusKey));
-        else
-          storage().setItem(
-            key(focusKey),
-            JSON.stringify({
-              version: 1,
-              segments: saved.segments,
-              slash: saved.slash,
-              recipient: saved.recipient,
-              swarmRecipient: saved.swarmRecipient,
-              designStyleId: saved.designStyleId,
-            })
-          );
-      } catch {
-        /* Storage quota/disabled: input and in-memory drafts still work. */
-      }
-    },
-    delete(focusKey: string) {
-      memory.delete(focusKey);
-      try {
-        storage().removeItem(key(focusKey));
-      } catch {
-        /* Best effort. */
-      }
+      if (empty) return remove(focusKey);
+      memory.set(focusKey, draft);
+      pending.set(focusKey, draft);
+      clearTimeout(timer);
+      timer = setTimeout(flushAll, 200);
     },
   };
 }

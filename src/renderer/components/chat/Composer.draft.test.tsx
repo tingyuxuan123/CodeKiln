@@ -25,10 +25,15 @@ vi.mock('@/stores/settings', () => {
     }),
   };
 });
+// 该 hook 每次执行 Composer 函数调用一次，不包含子组件自己的渲染。
+const composerRender = vi.hoisted(() => vi.fn());
 // Mutate this set without notifying React to exercise handlers from the last unlocked render.
 const pending = vi.hoisted(() => new Set<string>());
 vi.mock('@/stores/deviceAccess', () => ({
-  usePendingDeviceAccess: (id: string) => pending.has(id),
+  usePendingDeviceAccess: (id: string) => {
+    composerRender();
+    return pending.has(id);
+  },
   hasPendingDeviceAccess: (id: string) => pending.has(id),
 }));
 vi.mock('@/hooks/useMentionSearch', () => ({
@@ -41,6 +46,13 @@ vi.mock('../../plugins/triggers', () => ({
   extractTriggerQuery: () => null,
 }));
 vi.mock('./ModelPicker', () => ({ requestOpenChatModelPicker: vi.fn() }));
+
+function readDisk(id: string) {
+  const drafts = createComposerDrafts(() => localStorage);
+  const draft = drafts.get(id);
+  drafts.dispose();
+  return draft;
+}
 
 let root: Root;
 let container: HTMLDivElement;
@@ -56,6 +68,8 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   container.remove();
+  vi.restoreAllMocks();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   for (const key of ['draft-a', 'draft-b', 'draft-send']) composerDrafts.delete(key);
 });
@@ -675,9 +689,8 @@ describe('Composer draft lifecycle', () => {
         container.querySelector<HTMLButtonElement>('[aria-label="Send"]')!.click()
       );
       expect(onSend.mock.calls[0]?.[0]).toMatchObject({ text: '/skill:a /skill:b 任务' });
-      expect(createComposerDrafts(() => localStorage).get('draft-send')?.slash).toBe(
-        '/skill:a /skill:b'
-      );
+      composerDrafts.flush();
+      expect(readDisk('draft-send')?.slash).toBe('/skill:a /skill:b');
       await act(async () =>
         container.querySelector<HTMLButtonElement>('[data-slot="composer-command-chip"]')!.click()
       );
@@ -697,10 +710,8 @@ describe('Composer draft lifecycle', () => {
     await render('draft-a');
     expect(container.textContent).toContain('原草稿😀');
     await type('中文 👩‍💻');
-    expect(createComposerDrafts(() => localStorage).get('draft-a')?.segments).toEqual([
-      { type: 'text', text: '中文 👩‍💻' },
-    ]);
     await render('draft-b');
+    expect(readDisk('draft-a')?.segments).toEqual([{ type: 'text', text: '中文 👩‍💻' }]);
     expect(container.textContent).not.toContain('中文 👩‍💻');
     await type('另一个');
     await render('draft-a');
@@ -741,13 +752,12 @@ describe('Composer draft lifecycle', () => {
     expect(onSend).toHaveBeenCalledTimes(1);
     expect(container.textContent).toContain('不要丢失😀');
     await act(async () => finish(false));
-    expect(createComposerDrafts(() => localStorage).get('draft-send')?.segments).toEqual([
-      { type: 'text', text: '不要丢失😀' },
-    ]);
+    composerDrafts.flush();
+    expect(readDisk('draft-send')?.segments).toEqual([{ type: 'text', text: '不要丢失😀' }]);
     await act(async () => send());
     await act(async () => finish(true));
     expect(container.querySelector('[contenteditable]')?.textContent).toBe('');
-    expect(createComposerDrafts(() => localStorage).get('draft-send')).toBeUndefined();
+    expect(readDisk('draft-send')).toBeUndefined();
   });
 
   it('does not recreate a deleted session draft while switching away', async () => {
@@ -755,7 +765,7 @@ describe('Composer draft lifecycle', () => {
     await type('deleted draft');
     composerDrafts.delete('draft-a');
     await render('draft-b');
-    expect(createComposerDrafts(() => localStorage).get('draft-a')).toBeUndefined();
+    expect(readDisk('draft-a')).toBeUndefined();
   });
 
   it('keeps the bottom toolbar single-row so narrow panes collapse controls instead of wrapping', async () => {
@@ -765,5 +775,151 @@ describe('Composer draft lifecycle', () => {
     expect(toolbar?.classList.contains('items-center')).toBe(true);
     expect(tools?.classList.contains('flex-nowrap')).toBe(true);
     expect(tools?.classList.contains('flex-wrap')).toBe(false);
+  });
+});
+
+describe('正文、选区和候选独立更新', () => {
+  const editor = () => container.querySelector<HTMLElement>('[contenteditable]')!;
+  const key = (key: string, event = 'keyup') =>
+    editor().dispatchEvent(new KeyboardEvent(event, { key, bubbles: true, cancelable: true }));
+
+  it('已非空时连续输入不执行 Composer，Enter 发送最后一个字符并取消待写', async () => {
+    vi.useFakeTimers();
+    const onSend = vi.fn(() => true);
+    await render('draft-a', onSend);
+    await type('x', true);
+    composerRender.mockClear();
+    const text = 'abcdefghijklmnopqrst';
+    for (let i = 1; i <= text.length; i++) {
+      await type(text.slice(0, i), true);
+      await act(async () => {
+        key(text[i - 1]);
+      });
+    }
+    expect(composerRender).not.toHaveBeenCalled();
+    expect(composerDrafts.get('draft-a')?.segments).toEqual([{ type: 'text', text }]);
+    vi.advanceTimersByTime(200);
+    expect(JSON.parse(localStorage.getItem('enso-composer-draft:draft-a')!).segments).toEqual([
+      { type: 'text', text },
+    ]);
+    await act(async () => {
+      key('Enter', 'keydown');
+    });
+    expect(onSend).toHaveBeenCalledWith(expect.objectContaining({ text }));
+    expect(editor().textContent).toBe('');
+    expect(container.querySelector<HTMLButtonElement>('[aria-label="Send"]')?.disabled).toBe(true);
+    vi.advanceTimersByTime(500);
+    expect(composerDrafts.get('draft-a')).toBeUndefined();
+  });
+
+  it('运行时同一轮输入和 Enter 使用最新内容，不误发送队首或复活草稿', async () => {
+    vi.useFakeTimers();
+    const onSend = vi.fn(() => true);
+    const onSteerQueued = vi.fn();
+    await render('draft-a', onSend, { running: true, busy: true, queuedCount: 1, onSteerQueued });
+    await act(async () => {
+      editor().textContent = 'latest';
+      editor().dispatchEvent(new InputEvent('input', { bubbles: true }));
+      key('Enter', 'keydown');
+    });
+    expect(onSteerQueued).not.toHaveBeenCalled();
+    expect(onSend).toHaveBeenCalledWith(expect.objectContaining({ text: 'latest' }));
+    vi.advanceTimersByTime(1000);
+    expect(readDisk('draft-a')).toBeUndefined();
+    await act(async () => {
+      key('Enter', 'keydown');
+    });
+    expect(onSteerQueued).toHaveBeenCalledOnce();
+  });
+
+  it('连续筛选 @ 工蜂仅刷新已有候选弹层', async () => {
+    const swarmWorkers = [{ swarmId: 'A', name: 'alice', colorIndex: 0, activity: 'working' }];
+    await render('draft-a', undefined, { swarmWorkers });
+    await type('@a', true);
+    expect(editor().getAttribute('aria-expanded')).toBe('true');
+    composerRender.mockClear();
+    await type('@al', true);
+    await type('@ali', true);
+    expect(composerRender).not.toHaveBeenCalled();
+    expect(editor().getAttribute('aria-expanded')).toBe('true');
+  });
+
+  it('input 与 keyup 只保存一次，光标移动更新 @ 候选但不保存正文', async () => {
+    const swarmWorkers = [{ swarmId: 'A', name: 'alice', colorIndex: 0, activity: 'working' }];
+    const onActivate = vi.fn();
+    await render('draft-a', undefined, { swarmWorkers, onActivate });
+    const writes = vi.spyOn(composerDrafts, 'set');
+    await type('@al', true);
+    await act(async () => {
+      key('l');
+    });
+    expect(writes).toHaveBeenCalledOnce();
+    expect(editor().getAttribute('aria-expanded')).toBe('true');
+    writes.mockClear();
+    onActivate.mockClear();
+    await act(async () => {
+      window.getSelection()?.collapse(editor().firstChild, 2);
+      key('ArrowLeft');
+    });
+    expect(editor().getAttribute('aria-expanded')).toBe('false');
+    await act(async () => {
+      window.getSelection()?.collapse(editor().firstChild, 3);
+      key('ArrowRight');
+    });
+    expect(editor().getAttribute('aria-expanded')).toBe('true');
+    await act(async () => {
+      window.getSelection()?.collapse(editor().firstChild, 0);
+      document.dispatchEvent(new Event('selectionchange'));
+    });
+    expect(editor().getAttribute('aria-expanded')).toBe('false');
+    await act(async () => {
+      editor().dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+    });
+    expect(writes).not.toHaveBeenCalled();
+    expect(onActivate).not.toHaveBeenCalled();
+  });
+
+  it('拼音组合中不发送或保存中间值，compositionend 和尾随 input 只提交一次', async () => {
+    const onSend = vi.fn(() => true);
+    await render('draft-a', onSend);
+    const writes = vi.spyOn(composerDrafts, 'set');
+    const compose = (name: string, data: string) =>
+      editor().dispatchEvent(new CompositionEvent(name, { bubbles: true, data }));
+    await act(async () => {
+      compose('compositionstart', '');
+      compose('compositionupdate', 'zhong');
+    });
+    await type('zhong', true);
+    await act(async () => {
+      key('Enter', 'keydown');
+    });
+    expect(onSend).not.toHaveBeenCalled();
+    expect(writes).not.toHaveBeenCalled();
+    await type('中', true);
+    await act(async () => {
+      compose('compositionend', '中');
+      editor().dispatchEvent(new InputEvent('input', { bubbles: true }));
+      key('Enter');
+    });
+    expect(writes).toHaveBeenCalledOnce();
+    expect(composerDrafts.get('draft-a')?.segments).toEqual([{ type: 'text', text: '中' }]);
+    expect(editor().textContent).toBe('中');
+  });
+
+  it('提及 chip 可整块退格删除，撤回追加的正文切会话仍可恢复', async () => {
+    await render('draft-a');
+    await type('first', true);
+    await act(async () => {
+      insertComposerMention({ kind: 'file', id: 'a', relativePath: 'a.ts', label: 'a.ts' });
+    });
+    expect(editor().querySelector('[data-mention-kind="file"]')).not.toBeNull();
+    await act(async () => {
+      key('Backspace', 'keydown');
+    });
+    expect(editor().querySelector('[data-mention-kind="file"]')).toBeNull();
+    await render('draft-a', undefined, { injectedDraft: 'withdrawn', injectedDraftAppend: true });
+    await render('draft-b');
+    await render('draft-a');
+    expect(editor().textContent).toBe('first\n\nwithdrawn');
   });
 });
