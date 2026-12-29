@@ -5,7 +5,11 @@ import { ConfirmDialog } from '@/components/chat/ConfirmDialog';
 import { Button } from '@/components/ui/button';
 import { addToast } from '@/components/ui/toast';
 import { useI18n } from '@/i18n';
-import { type FileCitationPanelParams, registerFileCitationCloser } from '@/lib/sidePanelDock';
+import {
+  type FileCitationPanelParams,
+  pinSidePanelDock,
+  registerFileCitationCloser,
+} from '@/lib/sidePanelDock';
 
 const forEditor = (body: string) => body.replace(/\r\n?/g, '\n');
 
@@ -21,6 +25,10 @@ export function FileCitationView({ api, params }: IDockviewPanelProps<FileCitati
   const [saving, setSaving] = useState(false);
   const [confirmClose, setConfirmClose] = useState(false);
   const dirty = doc.draft !== forEditor(doc.base);
+  useLayoutEffect(
+    () => (dirty ? pinSidePanelDock(params.conversationId) : undefined),
+    [dirty, params.conversationId]
+  );
   const binding = doc.revision && {
     conversationId: params.conversationId,
     projectId: params.projectId,

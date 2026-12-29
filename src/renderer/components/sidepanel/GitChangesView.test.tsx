@@ -1,11 +1,12 @@
 // @vitest-environment happy-dom
 import type { GitFile, GitStatusResult } from '@shared/types/git';
-import { act } from 'react';
+import { act, StrictMode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GitChangesView } from './GitChangesView';
 
 const h = vi.hoisted(() => ({
+  pin: vi.fn(),
   status: vi.fn(),
   pull: vi.fn(),
   fetch: vi.fn(),
@@ -21,6 +22,7 @@ const h = vi.hoisted(() => ({
   refreshWorktreeStatuses: vi.fn(),
 }));
 
+vi.mock('@/lib/sidePanelDock', () => ({ pinSidePanelDock: h.pin }));
 vi.mock('@/i18n', () => ({
   useI18n: () => ({
     locale: 'en',
@@ -163,6 +165,45 @@ async function confirmAction(label: string) {
 }
 
 describe('Git changes panel', () => {
+  it('StrictMode 挂载回放只给最终可见的 Changes 发一次立即刷新', async () => {
+    await act(async () =>
+      root.render(
+        <StrictMode>
+          <GitChangesView
+            conversationId="c"
+            projectId="p"
+            disabled={false}
+            unavailable={false}
+            editWriteKey=""
+            workspaceRevision={0}
+          />
+        </StrictMode>
+      )
+    );
+    expect(h.status).toHaveBeenCalledOnce();
+    expect(container.textContent).toContain('alpha.ts');
+  });
+
+  it('提交草稿和 amend 分别保护所属会话，隐藏不解除，清空或取消后才解除', async () => {
+    const release = vi.fn();
+    h.pin.mockReturnValue(release);
+    await render();
+    const message = container.querySelector<HTMLTextAreaElement>('textarea')!;
+    expect(h.pin).not.toHaveBeenCalled();
+    setText(message, 'not committed');
+    expect(h.pin).toHaveBeenCalledExactlyOnceWith('c');
+    await render({ visible: false });
+    expect(release).not.toHaveBeenCalled();
+    await render();
+    setText(message, '');
+    expect(release).toHaveBeenCalledOnce();
+    await click('label input[type="checkbox"]');
+    setText(message, 'amended');
+    expect(h.pin).toHaveBeenCalledTimes(2);
+    await click('label input[type="checkbox"]');
+    expect(release).toHaveBeenCalledTimes(2);
+  });
+
   it('隐藏挂载、工作区变化和 Git 事件都不读状态，恢复后立即同步', async () => {
     await render({ visible: false });
     await render({ visible: false, workspaceRevision: 1 });

@@ -28,6 +28,7 @@ it('零尺寸终端不排动画帧；有尺寸时只创建一次，后续仅按�
   const terminal = { create: vi.fn(), resize: vi.fn() };
   const instance = {
     opened: true,
+    onTitle: undefined as ((title: string) => void) | undefined,
     fit: { fit: vi.fn() },
     term: { cols: 80, rows: 24, focus: vi.fn() },
   };
@@ -72,6 +73,7 @@ it('零尺寸终端不排动画帧；有尺寸时只创建一次，后续仅按�
     resize();
     expect(terminal.create).toHaveBeenCalledOnce();
     expect(h.attach).toHaveBeenCalledOnce();
+    expect(instance.onTitle).toBeTypeOf('function');
     expect(instance.term.focus).toHaveBeenCalledOnce();
     expect(terminal.resize).toHaveBeenCalledTimes(2);
     Object.defineProperty(wrapper, 'clientHeight', { value: 0 });
@@ -85,4 +87,5 @@ it('零尺寸终端不排动画帧；有尺寸时只创建一次，后续仅按�
   }
   expect(disconnect).toHaveBeenCalled();
   expect(h.detach).toHaveBeenCalledWith('t');
+  expect(instance.onTitle).toBeUndefined();
 });

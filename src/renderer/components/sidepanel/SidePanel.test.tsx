@@ -2,6 +2,7 @@
 import { act, type ComponentType } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { pinSidePanelDock } from '@/lib/sidePanelDock';
 import { useSessionsStore } from '@/stores/sessions';
 import { SidePanel } from './SidePanel';
 
@@ -13,6 +14,8 @@ const h = vi.hoisted(() => {
   };
   return {
     events,
+    cleanup: vi.fn(),
+    remove: vi.fn(),
     renderDock: vi.fn(),
     api: {
       isActive: true,
@@ -23,50 +26,77 @@ const h = vi.hoisted(() => {
   };
 });
 
-vi.mock('dockview-react', () => ({
-  themeLight: 'light',
-  themeDark: 'dark',
-  DockviewReact: ({
-    components,
-    theme,
-    rightHeaderActionsComponent: Header,
-  }: {
-    components: Record<
-      string,
-      ComponentType<{ api: typeof h.api; params: { conversationId: string; projectId: string } }>
-    >;
-    theme: string;
-    rightHeaderActionsComponent: ComponentType;
-  }) => {
-    h.renderDock();
-    const params = { conversationId: 'a', projectId: 'p' };
-    return (
-      <div data-theme={theme}>
-        <Header />
-        <components.changes api={h.api} params={params} />
-        <components.browser api={h.api} params={params} />
-      </div>
-    );
-  },
-}));
+vi.mock('dockview-react', async () => {
+  const { useEffect, useRef } = await import('react');
+  return {
+    themeLight: 'light',
+    themeDark: 'dark',
+    DockviewReact: ({
+      components,
+      theme,
+      onReady,
+      rightHeaderActionsComponent: Header,
+    }: {
+      components: Record<
+        string,
+        ComponentType<{ api: typeof h.api; params: { conversationId: string; projectId: string } }>
+      >;
+      theme: string;
+      onReady: (event: { api: object }) => void;
+      rightHeaderActionsComponent: ComponentType;
+    }) => {
+      const ready = useRef(onReady);
+      useEffect(() => {
+        let remove: ((panel: { id: string }) => void) | undefined;
+        const api = {
+          panels: [],
+          onDidLayoutChange: () => ({ dispose: vi.fn() }),
+          onDidRemovePanel: (fn: typeof remove) => {
+            remove = fn;
+            return { dispose: vi.fn() };
+          },
+        };
+        ready.current({ api });
+        return () => {
+          h.cleanup();
+          for (const id of ['terminal', 'browser:one', 'btw:two']) remove?.({ id });
+        };
+      }, []);
+      h.renderDock();
+      const params = { conversationId: 'a', projectId: 'p' };
+      return (
+        <div data-theme={theme}>
+          <Header />
+          <components.changes api={h.api} params={params} />
+          <components.browser api={h.api} params={params} />
+        </div>
+      );
+    },
+  };
+});
 vi.mock('@/stores/sessions', async () => {
   const { create } = await import('zustand');
   return {
     useSessionsStore: create(() => ({
       activeId: 'a',
-      conversations: { a: { projectId: 'p' }, b: { projectId: 'p' } },
+      conversations: Object.fromEntries(Array.from('abcdefg', (id) => [id, { projectId: 'p' }])),
+      disposeBtwConversation: h.remove,
     })),
   };
 });
 vi.mock('@/stores/settings', () => ({}));
 vi.mock('@/stores/sidePanel', () => {
   const state = {
-    uiByConversation: { a: { open: true, expanded: true }, b: { open: true } },
+    uiByConversation: Object.fromEntries(
+      Array.from('abcdefg', (id) => [id, { open: id !== 'g', expanded: id === 'a' }])
+    ),
     layouts: {},
     fullscreen: false,
   };
   return {
-    useSidePanelStore: (select: (value: typeof state) => unknown) => select(state),
+    useSidePanelStore: Object.assign((select: (value: typeof state) => unknown) => select(state), {
+      getState: () => state,
+    }),
     isSidePanelExpanded: (ui: { expanded?: boolean }) => Boolean(ui.expanded),
   };
 });
@@ -80,8 +110,7 @@ vi.mock('@/components/extensions/PluginAuthoringPane', () => ({}));
 vi.mock('@/components/swarm/SwarmSidePanel', () => ({}));
 vi.mock('@/plugins/PluginView', () => ({}));
 vi.mock('@/plugins/viewBridge', () => ({ usePluginViews: () => [] }));
-vi.mock('@/lib/sidePanelDock', () => ({}));
-vi.mock('@/lib/terminalRegistry', () => ({}));
+vi.mock('@/lib/terminalRegistry', () => ({ releaseTerminal: h.remove }));
 vi.mock('./GitWorkbench', () => ({ GitWorkbench: () => null, useOpenGitTab: () => undefined }));
 vi.mock('./ChangesView', () => ({
   ChangesView: ({ visible }: { visible: boolean }) => <div data-changes={visible} />,
@@ -102,8 +131,16 @@ let root: Root;
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('electronAPI', {
-    browser: { onReveal: () => () => {}, onTabClosed: () => () => {}, restoreTabs: vi.fn() },
+    browser: {
+      onReveal: () => () => {},
+      onTabClosed: () => () => {},
+      restoreTabs: vi.fn(),
+      closeTab: h.remove,
+    },
+    terminal: { dispose: h.remove },
   });
+  h.remove.mockClear();
+  h.cleanup.mockClear();
   useSessionsStore.setState({ activeId: 'a' });
   h.api.isActive = true;
   h.api.isVisible = true;
@@ -116,6 +153,23 @@ afterEach(() => {
   document.documentElement.classList.remove('dark');
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+it('关闭时不挂载，打开六个会话只留下五个；卸载先解绑，不能模拟用户关标签', async () => {
+  act(() => useSessionsStore.setState({ activeId: 'g' }));
+  await act(async () => root.render(<SidePanel width={450} />));
+  expect(container.querySelectorAll('[data-theme]')).toHaveLength(0);
+  let release!: () => void;
+  act(() => {
+    release = pinSidePanelDock('a');
+  });
+  for (const activeId of 'abcdef') act(() => useSessionsStore.setState({ activeId }));
+  expect(container.querySelectorAll('[data-theme]')).toHaveLength(5);
+  expect(h.cleanup).toHaveBeenCalledOnce();
+  expect(h.remove).not.toHaveBeenCalled();
+  act(() => useSessionsStore.setState({ activeId: 'a' }));
+  expect(h.cleanup).toHaveBeenCalledOnce();
+  act(() => release());
 });
 
 it('工作区、会话及 dockview 标签可见且激活时才启动浏览器和 Git', () => {

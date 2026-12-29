@@ -18,6 +18,7 @@ const harness = vi.hoisted(() => ({
   read: vi.fn(),
   readImage: vi.fn(),
   write: vi.fn(),
+  pinDock: vi.fn(),
   listDir: vi.fn(),
   reveal: vi.fn(),
   absPath: vi.fn(),
@@ -80,6 +81,7 @@ vi.mock('@/stores/sessions/timeline', () => ({
 }));
 vi.mock('@/stores/sessions/messageCache', () => ({ hasAuthoritativeMessages: () => false }));
 vi.mock('@/lib/sidePanelDock', () => ({
+  pinSidePanelDock: harness.pinDock,
   addSidePanelBrowser: harness.addSidePanelBrowser,
   registerFilesTabCloser: () => vi.fn(),
   registerFilesOpener: (_owner: string, opener: NonNullable<typeof harness.opener>) => {
@@ -293,6 +295,38 @@ afterEach(async () => {
 });
 
 describe('FilesView 文件链接预览', () => {
+  it('回收时文件读取仍在途，迟到结果不得再启动 watcher', async () => {
+    const deferred = Promise.withResolvers<{ ok: true; content: string }>();
+    harness.read.mockReturnValueOnce(deferred.promise);
+    await mount();
+    await open(1, 'text');
+    await act(async () => root.render(null));
+    await act(async () => deferred.resolve({ ok: true, content: 'late' }));
+    expect(window.electronAPI.workspaceFiles.watchStart).not.toHaveBeenCalled();
+  });
+
+  it('编辑后保护所属 Dock，失败不解除，保存成功后解除', async () => {
+    const unpin = vi.fn();
+    harness.pinDock.mockReset().mockReturnValue(unpin);
+    await mount();
+    await open(1, 'text');
+    const editor = harness.fileRenders.at(-1)?.editorOptions as {
+      onChange(file: { contents: string }): void;
+    };
+    expect(harness.pinDock).not.toHaveBeenCalled();
+    await act(async () => editor.onChange({ contents: 'changed' }));
+    expect(harness.pinDock).toHaveBeenCalledExactlyOnceWith('owner');
+    const save = Array.from(container.querySelectorAll('button')).find(
+      (button) => button.textContent === 'Save'
+    );
+    expect(save).toBeDefined();
+    harness.write.mockResolvedValueOnce({ ok: false, error: 'failed' });
+    await act(async () => save?.click());
+    expect(unpin).not.toHaveBeenCalled();
+    await act(async () => save?.click());
+    expect(unpin).toHaveBeenCalledOnce();
+  });
+
   it.each(['share.vetdz', 'legacy-share.vetd'])(
     '本地 %s 在文本读取之前分发到绑定owner的设计预览',
     async (rel) => {

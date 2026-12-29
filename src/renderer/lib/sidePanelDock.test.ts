@@ -5,10 +5,17 @@ import {
   addSidePanelDesign,
   addSidePanelMobileDevices,
   bindSidePanelDock,
+  closeSidePanelBrowser,
   disposeConversationResources,
   focusExistingBrowserTab,
+  getPinnedDockIds,
+  hasPendingReveal,
+  observeSidePanelDock,
   openSidePanelBrowserUrl,
   openSidePanelTurnDiff,
+  pinSidePanelDock,
+  setSidePanelDesignVisible,
+  unbindSidePanelDock,
 } from './sidePanelDock';
 import { resolveSidePanelDockConversationId } from './sidePanelDockId';
 
@@ -17,10 +24,17 @@ const harness = vi.hoisted(() => ({
   ensureOpen: vi.fn(),
   maximize: vi.fn(),
   navigate: vi.fn(),
+  saveLayout: vi.fn(),
+  disposeBtwConversation: vi.fn(),
+  layouts: {} as Record<string, unknown>,
 }));
 vi.mock('@/stores/sessions', () => ({
   useSessionsStore: {
-    getState: () => ({ activeId: 'other', conversations: harness.conversations }),
+    getState: () => ({
+      activeId: 'other',
+      conversations: harness.conversations,
+      disposeBtwConversation: harness.disposeBtwConversation,
+    }),
   },
 }));
 vi.mock('@/stores/settings', () => ({
@@ -32,6 +46,8 @@ vi.mock('@/stores/sidePanel', () => ({
       ensureOpen: harness.ensureOpen,
       maximize: harness.maximize,
       forgetConversation: vi.fn(),
+      saveLayout: harness.saveLayout,
+      layouts: harness.layouts,
     }),
   },
 }));
@@ -49,6 +65,7 @@ function fakeDock(hasPanels = false) {
 
 beforeEach(() => {
   vi.stubGlobal('window', { electronAPI: { browser: { navigate: harness.navigate } } });
+  harness.layouts = {};
   for (const id of ['parent', 'btw', 'cold', 'missing']) disposeConversationResources(id);
   harness.conversations = {
     parent: { projectId: 'p' },
@@ -57,6 +74,118 @@ beforeEach(() => {
   };
   vi.clearAllMocks();
   harness.navigate.mockResolvedValue({ ok: true, result: {} });
+});
+
+it('同一 Dock 内多份草稿独立保护，重复清理与删除后迟到的清理不影响新草稿', () => {
+  const release = pinSidePanelDock('parent');
+  const releaseOther = pinSidePanelDock('parent');
+  release();
+  release();
+  expect(getPinnedDockIds().has('parent')).toBe(true);
+  disposeConversationResources('parent');
+  expect(getPinnedDockIds().has('parent')).toBe(false);
+  const releaseNew = pinSidePanelDock('parent');
+  releaseOther();
+  expect(getPinnedDockIds().has('parent')).toBe(true);
+  releaseNew();
+  expect(getPinnedDockIds().has('parent')).toBe(false);
+});
+
+it('LRU 解绑只移除同一个 api，待展示项交给新实例且只消费一次', async () => {
+  const first = fakeDock();
+  const next = fakeDock();
+  bindSidePanelDock('cold', first.api);
+  unbindSidePanelDock('cold', first.api);
+  addSidePanelMobileDevices('cold');
+  expect(hasPendingReveal('cold')).toBe(true);
+  bindSidePanelDock('cold', next.api);
+  unbindSidePanelDock('cold', first.api);
+  await Promise.resolve();
+  expect(hasPendingReveal('cold')).toBe(false);
+  expect(first.addPanel).not.toHaveBeenCalled();
+  expect(next.addPanel).toHaveBeenCalledOnce();
+});
+
+it('LRU 卸载后 Dockview 的移除、布局回调无副作用；用户关闭和真正删除仍释放资源', () => {
+  const dispose = vi.fn();
+  const closeTab = vi.fn();
+  vi.stubGlobal('window', { electronAPI: { terminal: { dispose }, browser: { closeTab } } });
+  const { api } = fakeDock();
+  const panels = [{ id: 'term' }, { id: 'browser:tab' }, { id: 'btw:thread' }];
+  const saved = { panels: { term: { id: 'term', contentComponent: 'terminal' } } };
+  harness.layouts.parent = saved;
+  let remove!: (panel: { id: string }) => void;
+  let change!: () => void;
+  Object.assign(api, {
+    panels,
+    toJSON: () => structuredClone(harness.layouts.parent),
+    onDidRemovePanel: (fn: typeof remove) => {
+      remove = fn;
+      return { dispose: vi.fn() };
+    },
+    onDidLayoutChange: (fn: typeof change) => {
+      change = fn;
+      return { dispose: vi.fn() };
+    },
+  });
+  bindSidePanelDock('parent', api);
+  const cleanup = observeSidePanelDock('parent', api, false);
+  change();
+  change();
+  expect(harness.saveLayout).not.toHaveBeenCalled();
+  remove({ id: 'user-terminal' });
+  remove({ id: 'browser:user' });
+  remove({ id: 'btw:user' });
+  cleanup();
+  for (const panel of panels) remove(panel);
+  Object.assign(api, { toJSON: () => ({ panels: {} }) });
+  change();
+  expect(dispose.mock.calls).toEqual([['user-terminal']]);
+  expect(closeTab.mock.calls).toEqual([['browser:user']]);
+  expect(harness.disposeBtwConversation.mock.calls).toEqual([['user']]);
+  expect(harness.saveLayout).not.toHaveBeenCalled();
+  disposeConversationResources('parent');
+  expect(dispose.mock.calls).toEqual([['user-terminal'], ['term']]);
+});
+
+it('已回收的设计页失效后，重挂不应再次打开它', () => {
+  const panels = {
+    design: { id: 'design', contentComponent: 'design' },
+    files: { id: 'files', contentComponent: 'files' },
+  };
+  const data = { id: 'g', views: Object.keys(panels), activeView: 'design' };
+  harness.layouts.cold = { panels, grid: { root: { type: 'leaf', data } } };
+  setSidePanelDesignVisible('cold', false);
+  expect(harness.saveLayout).toHaveBeenCalledWith(
+    'cold',
+    expect.objectContaining({ panels: { files: panels.files } })
+  );
+});
+
+it('已回收的浏览器在后台被关闭，保留其它标签并修复激活项', () => {
+  const panels = {
+    term: { id: 'term', contentComponent: 'terminal' },
+    'browser:gone': { id: 'browser:gone', contentComponent: 'browser' },
+  };
+  const data = { id: 'g', views: Object.keys(panels), activeView: 'browser:gone' };
+  harness.layouts.cold = { panels, grid: { root: { type: 'leaf', data } } };
+  closeSidePanelBrowser('cold', 'browser:gone');
+  expect(harness.saveLayout).toHaveBeenCalledExactlyOnceWith(
+    'cold',
+    expect.objectContaining({
+      panels: { term: panels.term },
+      grid: { root: { type: 'leaf', data: { ...data, views: ['term'], activeView: 'term' } } },
+    })
+  );
+});
+
+it('已回收的浏览器在后台被关闭，冷挂载不复活已关闭的标签', async () => {
+  addSidePanelBrowser({ conversationId: 'cold', tabId: 'browser:g' });
+  closeSidePanelBrowser('cold', 'browser:g');
+  const { api, addPanel } = fakeDock();
+  bindSidePanelDock('cold', api);
+  await Promise.resolve();
+  expect(addPanel).not.toHaveBeenCalled();
 });
 
 it('回收会话时不会把移动设备或本轮改动标签当作终端销毁', () => {

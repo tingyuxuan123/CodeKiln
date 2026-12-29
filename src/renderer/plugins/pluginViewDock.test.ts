@@ -7,10 +7,16 @@ import { beforeEach, expect, it, vi } from 'vitest';
  * - 用户原本就开着的右侧栏不能被插件收起。
  */
 const side: {
+  layouts: Record<string, unknown>;
+  saveLayout(id: string, layout: unknown): void;
   uiByConversation: Record<string, { open: boolean; width: number }>;
   lastWidth: number;
   ensureOpen(id?: string): void;
 } = {
+  layouts: {},
+  saveLayout(id, layout) {
+    side.layouts[id] = layout;
+  },
   uiByConversation: {},
   lastWidth: 320,
   ensureOpen(id?: string) {
@@ -50,6 +56,7 @@ import {
   bindSidePanelDock,
   closeSidePanelPluginView,
   openSidePanelPluginView,
+  unbindSidePanelDock,
 } from '@/lib/sidePanelDock';
 
 function fakeDock() {
@@ -99,6 +106,27 @@ const reveal = (conversationId: string, viewId = 'runs') => ({
 
 beforeEach(() => {
   side.uiByConversation = {};
+  side.layouts = {};
+});
+
+it.each([true, false])('已淘汰的插件视图仍能后台关闭；只在它仍激活时收栏：%s', (active) => {
+  const dock = fakeDock();
+  const target = 'plugin:enso.better:runs';
+  bindSidePanelDock('a', dock.api);
+  openSidePanelPluginView(reveal('a'));
+  const data = { id: 'group', views: ['files', target], activeView: active ? target : 'files' };
+  side.layouts.a = {
+    activeGroup: 'group',
+    grid: { root: { type: 'leaf', data } },
+    panels: { [target]: { contentComponent: 'plugin' }, files: { contentComponent: 'files' } },
+  };
+  unbindSidePanelDock('a', dock.api);
+  closeSidePanelPluginView(reveal('a'));
+  expect(side.uiByConversation.a.open).toBe(!active);
+  expect(side.layouts.a).toMatchObject({
+    grid: { root: { data: { views: ['files'], activeView: 'files' } } },
+  });
+  expect(side.layouts.a).not.toHaveProperty(['panels', target]);
 });
 
 it('插件自己打开侧栏时，关闭该视图会一并收起侧栏', () => {

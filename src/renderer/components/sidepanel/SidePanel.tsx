@@ -34,6 +34,7 @@ import {
   type ReactElement,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -65,12 +66,16 @@ import {
   bindSidePanelDock,
   closeSidePanelBrowser,
   disposeConversationResources,
+  getPinnedDockIds,
+  hasPendingReveal,
+  observeSidePanelDock,
   type PluginAuthoringPanelParams,
+  pinSidePanelDock,
   requestSidePanelTabClose,
   revealMobileDevicesPanel,
+  subscribeDockPins,
 } from '@/lib/sidePanelDock';
 import { toggleSidePanelExpand } from '@/lib/sidePanelExpand';
-import { releaseTerminal } from '@/lib/terminalRegistry';
 import { cn } from '@/lib/utils';
 import { PluginIcon } from '@/plugins/PluginIcon';
 import { PluginView } from '@/plugins/PluginView';
@@ -105,6 +110,7 @@ import { GitWorkbench, useOpenGitTab } from './GitWorkbench';
 import { MemorySideView } from './MemorySideView';
 import { pluginViewLabel } from './pluginViewLabel';
 import { SubagentSessionView } from './SubagentSessionView';
+import { updateSidePanelMountPool } from './sidePanelMountPool';
 import { shouldSkipSidePanelWidthAnim, sidePanelWidthTransition } from './sidePanelWidthAnim';
 import { TerminalView } from './TerminalView';
 import { TurnDiffPanel } from './TurnDiffView';
@@ -483,6 +489,10 @@ function PluginViewPanel(
 
 function PluginAuthoringPanel({ api, params }: IDockviewPanelProps<PluginAuthoringPanelParams>) {
   const { conversationId, visible } = useContext(PanelContext);
+  useLayoutEffect(
+    () => (conversationId ? pinSidePanelDock(conversationId) : undefined),
+    [conversationId]
+  );
   const { t } = useI18n();
   const projectPath = useSettingsStore(
     (s) => s.projects.find((project) => project.id === params.projectId)?.path
@@ -507,9 +517,14 @@ function PluginAuthoringPanel({ api, params }: IDockviewPanelProps<PluginAuthori
       activation.dispose();
     };
   }, [api]);
-  if (!visible || !active || params.sessionId !== conversationId) return null;
+  const [openedId, setOpenedId] = useState<string>();
+  const showing = visible && active && params.sessionId === conversationId;
+  if (showing && openedId !== params.id) setOpenedId(params.id);
+  if (params.sessionId !== conversationId || (!showing && openedId !== params.id)) return null;
   return current ? (
-    <PluginAuthoringPane key={params.id} {...params} />
+    <div className="h-full" hidden={!showing}>
+      <PluginAuthoringPane key={params.id} {...params} />
+    </div>
   ) : (
     <p role="status" className="p-5 text-muted-foreground text-sm">
       {t(
@@ -1007,6 +1022,15 @@ const ConversationDock = memo(function ConversationDock({
     [conversationId, designSessionId, projectId, visible]
   );
   const [dockApi, setDockApi] = useState<DockviewApi | null>(null);
+  const cleanupDock = useRef<(() => void) | null>(null);
+  // DockviewReact 在 passive cleanup 中 dispose；必须更早屏蔽它触发的 remove/layout。
+  useLayoutEffect(
+    () => () => {
+      cleanupDock.current?.();
+      cleanupDock.current = null;
+    },
+    []
+  );
   const pluginViews = usePluginViews();
   // Updating a plugin's location also removes its previously persisted right-hand tabs.
   useEffect(() => {
@@ -1016,6 +1040,7 @@ const ConversationDock = memo(function ConversationDock({
   }, [dockApi, pluginViews]);
 
   const onReady = (event: DockviewReadyEvent) => {
+    cleanupDock.current?.();
     bindSidePanelDock(conversationId, event.api);
     if (import.meta.env.DEV) {
       (window as unknown as Record<string, unknown>).__dockviewApi = event.api;
@@ -1031,44 +1056,14 @@ const ConversationDock = memo(function ConversationDock({
         ignoreEmptySave = true;
       }
     }
-    event.api.onDidLayoutChange(() => {
-      const json = event.api.toJSON();
-      if (ignoreEmptySave && Object.keys(json.panels ?? {}).length === 0) return;
-      ignoreEmptySave = false;
-      useSidePanelStore.getState().saveLayout(conversationId, json);
-    });
-    // 只有用户关 tab 才回收;dock 本身不随切会话卸载
-    event.api.onDidRemovePanel((panel) => {
-      if (
-        isSubagentPanel(panel.id) ||
-        isFileCitationPanel(panel.id) ||
-        panel.id === TURN_DIFF_PANEL ||
-        panel.id === SWARM_PANEL ||
-        panel.id === PLUGIN_AUTHORING_PANEL
-      )
-        return;
-      if (
-        panel.id === 'changes' ||
-        panel.id.startsWith('git:') ||
-        panel.id === 'files' ||
-        panel.id === 'context' ||
-        panel.id === 'memory' ||
-        panel.id === 'mobile-devices' ||
-        panel.id === 'design' ||
-        panel.id.startsWith('plugin:')
-      )
-        return;
-      if (panel.id === 'browser' || panel.id.startsWith('browser:')) {
-        void window.electronAPI.browser.closeTab(panel.id);
-        return;
+    const stop = observeSidePanelDock(conversationId, event.api, ignoreEmptySave);
+    cleanupDock.current = () => {
+      stop();
+      if (import.meta.env.DEV) {
+        const debug = window as unknown as Record<string, unknown>;
+        if (debug.__dockviewApi === event.api) delete debug.__dockviewApi;
       }
-      if (panel.id.startsWith('btw:')) {
-        void useSessionsStore.getState().disposeBtwConversation(panel.id.slice(4));
-        return;
-      }
-      releaseTerminal(panel.id);
-      void window.electronAPI.terminal.dispose(panel.id);
-    });
+    };
     setDockApi(event.api);
   };
 
@@ -1132,6 +1127,7 @@ export function SidePanel({
   useEffect(
     () =>
       useSessionsStore.subscribe((state, prev) => {
+        if (state.conversations === prev.conversations) return;
         for (const id of Object.keys(prev.conversations)) {
           if (!state.conversations[id]) disposeConversationResources(id);
         }
@@ -1139,9 +1135,8 @@ export function SidePanel({
     []
   );
   const [mountedIds, setMountedIds] = useState<string[]>([]);
-  const visibleKey = useSessionsStore((s) =>
-    mountedIds.filter((id) => Boolean(s.conversations[id])).join('\n')
-  );
+  const pins = useSyncExternalStore(subscribeDockPins, getPinnedDockIds);
+  const missing = useSessionsStore((s) => mountedIds.some((id) => !s.conversations[id]));
   const [cover, setCover] = useState(fullscreen);
   const [workspaceW, setWorkspaceW] = useState(0);
   const width = resolveSidePanelWidth(preferredWidth, workspaceW);
@@ -1182,10 +1177,16 @@ export function SidePanel({
     previousConversationId: widthAnim.from ?? undefined,
   });
   const targetW = fullscreen ? workspaceW || width : open ? width : 0;
-  if (activeId && !mountedIds.includes(activeId)) {
-    setMountedIds((ids) => (ids.includes(activeId) ? ids : [...ids, activeId]));
-  }
-  const visibleIds = visibleKey === '' ? [] : visibleKey.split('\n');
+  const live = missing
+    ? mountedIds.filter((id) => useSessionsStore.getState().conversations[id])
+    : mountedIds;
+  const visibleIds = updateSidePanelMountPool(live, {
+    activeId: activeId && useSessionsStore.getState().conversations[activeId] ? activeId : null,
+    open,
+    pending: !!activeId && !open && hasPendingReveal(activeId),
+    pinnedIds: pins,
+  });
+  if (visibleIds !== mountedIds) setMountedIds(visibleIds);
 
   return (
     <>

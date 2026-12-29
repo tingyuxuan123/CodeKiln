@@ -48,6 +48,7 @@ import { useI18n } from '@/i18n';
 import { fileLanguage } from '@/lib/fileLanguage';
 import {
   addSidePanelBrowser,
+  pinSidePanelDock,
   registerFilesOpener,
   registerFilesTabCloser,
 } from '@/lib/sidePanelDock';
@@ -226,6 +227,18 @@ export function FilesView({ conversationId, projectId }: FilesViewProps) {
   const [highlighterReady, setHighlighterReady] = useState(false);
   const ready = workerWorking || highlighterReady;
   const [openDocs, setOpenDocs] = useState<OpenDoc[]>([]);
+  const dirty = openDocs.some((doc) => doc.dirty);
+  useLayoutEffect(
+    () => (dirty ? pinSidePanelDock(conversationId) : undefined),
+    [conversationId, dirty]
+  );
+  const mounted = useRef(false);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const [activeRel, setActiveRel] = useState<string | null>(null);
   const [treeGen, setTreeGen] = useState(0);
   const [expandedDirs, setExpandedDirs] = useState<Set<string>>(() => new Set());
@@ -462,7 +475,7 @@ export function FilesView({ conversationId, projectId }: FilesViewProps) {
               ]
         );
         setActiveRel(rel);
-        void window.electronAPI.workspaceFiles.watchStart({ ...req, rel });
+        if (mounted.current) void window.electronAPI.workspaceFiles.watchStart({ ...req, rel });
         return;
       }
       const defaultPluginViewer =
@@ -493,7 +506,7 @@ export function FilesView({ conversationId, projectId }: FilesViewProps) {
                 ]
           );
           setActiveRel(rel);
-          void window.electronAPI.workspaceFiles.watchStart({ ...req, rel });
+          if (mounted.current) void window.electronAPI.workspaceFiles.watchStart({ ...req, rel });
           return;
         }
         if (imgResult.error === 'too-large') {
@@ -573,7 +586,7 @@ export function FilesView({ conversationId, projectId }: FilesViewProps) {
             ]
       );
       setActiveRel(rel);
-      void window.electronAPI.workspaceFiles.watchStart({ ...req, rel });
+      if (mounted.current) void window.electronAPI.workspaceFiles.watchStart({ ...req, rel });
     },
     [designAvailable, failToast, loadSvgSource, pluginViewers, readFile, readImageFile, req]
   );
@@ -1304,7 +1317,7 @@ export function FilesView({ conversationId, projectId }: FilesViewProps) {
       }
       setRenaming(null);
       const toRel = result.rel;
-      if (toRel) {
+      if (toRel && mounted.current) {
         recordMutation(rel);
         for (const doc of openDocsRef.current) {
           if (doc.preview || doc.designPreview || doc.tooLarge) continue;

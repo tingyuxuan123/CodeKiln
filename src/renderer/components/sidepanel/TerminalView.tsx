@@ -121,6 +121,8 @@ export function TerminalView({ termId, conversationId, projectId, onTitle }: Ter
     return () => {
       cancelled = true;
       observer.disconnect();
+      // registry 跨 Dock 生命周期存活；不能让标题回调继续引用已销毁的 panel api。
+      if (attached) attached.onTitle = undefined;
       wrapper.removeEventListener('keydown', onKey, true);
       termRef.current = null;
       detachTerminal(termId);

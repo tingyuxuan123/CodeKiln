@@ -6,6 +6,7 @@ import type { TurnFileChange } from '@/components/chat/turnFileChanges';
 import { releaseTerminal } from '@/lib/terminalRegistry';
 import { useSessionsStore } from '@/stores/sessions';
 import { useSidePanelStore } from '@/stores/sidePanel';
+import { filterSidePanelLayout } from '@/stores/sidePanel/layoutSanitize';
 import {
   FILE_CITATION_PANEL,
   isFileCitationPanel,
@@ -18,6 +19,40 @@ import { resolveSidePanelDockConversationId } from './sidePanelDockId';
 import { resolveSubagentTarget } from './subagentTargets';
 
 const docks = new Map<string, DockviewApi>();
+const draftOwners = new Map<string, Set<symbol>>();
+const pinListeners = new Set<() => void>();
+let pinnedDockIds: ReadonlySet<string> = new Set();
+
+export function getPinnedDockIds(): ReadonlySet<string> {
+  return pinnedDockIds;
+}
+
+export function subscribeDockPins(notify: () => void) {
+  pinListeners.add(notify);
+  return () => {
+    pinListeners.delete(notify);
+  };
+}
+
+function publishDockPins() {
+  pinnedDockIds = new Set(draftOwners.keys());
+  for (const notify of pinListeners) notify();
+}
+
+/** 一个 Dock 可以有多份独立的本地草稿；旧实例的迟到 cleanup 不能解锁新实例。 */
+export function pinSidePanelDock(conversationId: string): () => void {
+  const owners = draftOwners.get(conversationId) ?? new Set<symbol>();
+  const token = Symbol();
+  owners.add(token);
+  draftOwners.set(conversationId, owners);
+  if (owners.size === 1) publishDockPins();
+  return () => {
+    if (!owners.delete(token) || owners.size || draftOwners.get(conversationId) !== owners) return;
+    draftOwners.delete(conversationId);
+    publishDockPins();
+  };
+}
+
 const filesTabClosers = new Map<string, () => boolean>();
 type FileTarget = [rel: string, line?: number, viewer?: 'text' | 'markdown'];
 const filesOpeners = new Map<string, (...target: FileTarget) => void>();
@@ -91,6 +126,22 @@ type PendingPanelOpen = {
 };
 const pendingPanelOpens = new Map<string, PendingPanelOpen[]>();
 
+export function hasPendingReveal(id: string): boolean {
+  return (
+    pendingPanelOpens.has(id) ||
+    pendingFilesReveal.has(id) ||
+    pendingFileCitations.has(id) ||
+    pendingTurnDiffs.has(id) ||
+    pendingMobileDevices.has(id) ||
+    pendingSwarmReveal.has(id) ||
+    pendingPluginAuthoring.has(id) ||
+    pendingDesignReveal.has(id) ||
+    pendingPluginViews.has(id) ||
+    Boolean(pendingSubagentReveal.get(id)?.size) ||
+    pendingBrowserReveal.some((item) => item.conversationId === id)
+  );
+}
+
 function queuePanelOpen(conversationId: string, item: PendingPanelOpen): void {
   const list = pendingPanelOpens.get(conversationId) ?? [];
   if (
@@ -139,6 +190,10 @@ export function bindSidePanelDock(conversationId: string, api: DockviewApi): voi
   // onReady restores the saved layout synchronously; reveal only after fromJSON completes.
   queueMicrotask(() => {
     if (docks.get(conversationId) !== api) return;
+    if (pendingFilesReveal.delete(conversationId)) {
+      const projectId = useSessionsStore.getState().conversations[conversationId]?.projectId;
+      if (projectId) revealFilesPanel(api, conversationId, projectId);
+    }
     const turn = pendingTurnDiffs.get(conversationId);
     pendingTurnDiffs.delete(conversationId);
     if (turn) openSidePanelTurnDiff(turn.conversationId, turn.files, turn.selectedPath);
@@ -201,15 +256,50 @@ export function bindSidePanelDock(conversationId: string, api: DockviewApi): voi
       }
     }
   });
-  if (pendingFilesReveal.delete(conversationId)) {
-    // 等 onReady 里的布局恢复完再建，免得被 fromJSON 覆盖
-    queueMicrotask(() => {
-      const projectId = useSessionsStore.getState().conversations[conversationId]?.projectId;
-      if (projectId && docks.get(conversationId) === api) {
-        revealFilesPanel(api, conversationId, projectId);
-      }
-    });
-  }
+}
+
+export function unbindSidePanelDock(conversationId: string, api: DockviewApi): void {
+  if (docks.get(conversationId) === api) docks.delete(conversationId);
+}
+
+/** fromJSON 后接入。先停监听再让 Dockview dispose，视图回收不等同于用户关 tab。 */
+export function observeSidePanelDock(
+  conversationId: string,
+  api: DockviewApi,
+  ignoreEmptySave: boolean
+) {
+  let disposing = false;
+  // fromJSON 的布局通知可能延后且不止一次；比较 Dockview 自己规范化后的输出。
+  let restored =
+    !ignoreEmptySave && useSidePanelStore.getState().layouts[conversationId]
+      ? JSON.stringify(api.toJSON())
+      : undefined;
+  const layout = api.onDidLayoutChange(() => {
+    if (disposing || docks.get(conversationId) !== api) return;
+    const json = api.toJSON();
+    if (ignoreEmptySave && Object.keys(json.panels ?? {}).length === 0) return;
+    ignoreEmptySave = false;
+    if (restored !== undefined && restored === JSON.stringify(json)) return;
+    restored = undefined;
+    useSidePanelStore.getState().saveLayout(conversationId, json);
+  });
+  const removed = api.onDidRemovePanel(({ id }) => {
+    if (disposing || docks.get(conversationId) !== api) return;
+    if (id === 'browser' || id.startsWith('browser:')) {
+      void window.electronAPI.browser.closeTab(id);
+    } else if (id.startsWith('btw:')) {
+      void useSessionsStore.getState().disposeBtwConversation(id.slice(4));
+    } else if (isTerminalPanel({ id })) {
+      releaseTerminal(id);
+      void window.electronAPI.terminal.dispose(id);
+    }
+  });
+  return () => {
+    disposing = true;
+    unbindSidePanelDock(conversationId, api);
+    layout.dispose();
+    removed.dispose();
+  };
 }
 
 function activeConversation(): { conversationId: string; projectId: string } | null {
@@ -235,6 +325,9 @@ function isTerminalPanel(panel: { id: string }): boolean {
     !isFileCitationPanel(panel.id) &&
     panel.id !== TURN_DIFF_PANEL &&
     panel.id !== PLUGIN_AUTHORING_PANEL &&
+    panel.id !== SWARM_PANEL &&
+    panel.id !== 'context' &&
+    panel.id !== 'memory' &&
     panel.id !== 'changes' &&
     !panel.id.startsWith('git:') &&
     panel.id !== 'files' &&
@@ -730,7 +823,7 @@ export function setSidePanelDesignVisible(conversationId: string, visible: boole
     conversationId
   );
   pendingDesignReveal.delete(dockId);
-  docks.get(dockId)?.getPanel('design')?.api.close();
+  closeDockTab(dockId, 'design');
 }
 /** 「右侧栏是插件 open 时才打开的」记录：只有这类侧栏才允许关页面时一并收起 */
 const pluginOpenedPanel = new Set<string>();
@@ -789,15 +882,11 @@ export function closeSidePanelPluginView(opts: {
   const id = `plugin:${opts.pluginId}:${opts.viewId}`;
   const restore = pluginOpenedPanel.delete(`${dockId}\n${id}`);
   const pending = pendingPluginViews.get(dockId);
-  if (pending?.delete(id) && pending.size === 0) pendingPluginViews.delete(dockId);
-  const api = docks.get(dockId);
-  const panel = api?.getPanel(id);
-  // 关之前先记下它是不是当前标签：close() 之后 activePanel 就变了
-  const active = api?.activePanel?.id === id;
-  panel?.api.close();
-  if (!restore) return;
-  // dock 还没挂载：侧栏里只可能有这个挂起的视图，可以直接收
-  if (api && (!panel || !active)) return;
+  const cancelled = pending?.delete(id);
+  if (cancelled && pending?.size === 0) pendingPluginViews.delete(dockId);
+  const active = closeDockTab(dockId, id);
+  // 未挂载时区分「尚未兑现的打开请求」和「已淘汰的真实布局」。
+  if (!restore || !(active ?? cancelled)) return;
   useSidePanelStore.setState((state) => {
     const ui = state.uiByConversation[dockId] ?? { open: true, width: state.lastWidth };
     return ui.open
@@ -866,10 +955,54 @@ export function closeSidePanelBrowser(conversationId: string, tabId: string): vo
     useSessionsStore.getState().conversations,
     conversationId
   );
-  docks.get(dockId)?.getPanel(tabId)?.api.close();
+  for (let i = pendingBrowserReveal.length - 1; i >= 0; i--) {
+    const item = pendingBrowserReveal[i];
+    if (item.conversationId === dockId && item.tabId === tabId) pendingBrowserReveal.splice(i, 1);
+  }
+  closeDockTab(dockId, tabId);
+}
+
+/** 返回关闭前是否为激活标签。若尚无 Dock 或布局，调用方再检查待展示队列。 */
+function closeDockTab(dockId: string, tabId: string): boolean | undefined {
+  const dock = docks.get(dockId);
+  if (dock) {
+    const panel = dock.getPanel(tabId);
+    const active = !!panel && dock.activePanel?.id === tabId;
+    panel?.api.close();
+    return active;
+  }
+  const side = useSidePanelStore.getState();
+  const layout = side.layouts?.[dockId];
+  if (!layout) return undefined;
+  if (!layout.panels[tabId]) return false;
+  const activeInGrid = (node: unknown): boolean => {
+    if (!node || typeof node !== 'object' || !('data' in node)) return false;
+    const { data } = node;
+    if (Array.isArray(data)) return data.some(activeInGrid);
+    return (
+      !!data &&
+      typeof data === 'object' &&
+      'activeView' in data &&
+      data.activeView === tabId &&
+      (!layout.activeGroup || ('id' in data && data.id === layout.activeGroup))
+    );
+  };
+  const active = activeInGrid(layout.grid.root);
+  const keep = new Set(Object.keys(layout.panels));
+  keep.delete(tabId);
+  const next = filterSidePanelLayout(layout, keep);
+  if (next) side.saveLayout(dockId, next);
+  else
+    useSidePanelStore.setState((state) => ({ layouts: { ...state.layouts, [dockId]: undefined } }));
+  return active;
 }
 
 export function disposeConversationResources(conversationId: string): void {
+  if (draftOwners.delete(conversationId)) publishDockPins();
+  pendingPluginViews.delete(conversationId);
+  for (const key of pluginOpenedPanel) {
+    if (key.startsWith(`${conversationId}\n`)) pluginOpenedPanel.delete(key);
+  }
   pendingPluginAuthoring.delete(conversationId);
   pendingMobileDevices.delete(conversationId);
   pendingSwarmReveal.delete(conversationId);
@@ -919,20 +1052,15 @@ export function disposeConversationResources(conversationId: string): void {
     pendingBrowserReveal.length,
     ...pendingBrowserReveal.filter((item) => item.conversationId !== conversationId)
   );
-  if (api) {
-    for (const panel of [...api.panels]) {
-      if (isSubagentPanel(panel.id) || isFileCitationPanel(panel.id) || panel.id.startsWith('git:'))
-        continue;
-      if (
-        ['changes', 'files', 'design', 'mobile-devices', TURN_DIFF_PANEL, SWARM_PANEL].includes(
-          panel.id
-        )
-      )
-        continue;
-      if (panel.id === 'browser' || panel.id.startsWith('browser:')) continue;
-      releaseTerminal(panel.id);
-      void window.electronAPI?.terminal?.dispose(panel.id);
-    }
+  // LRU 只解绑视图；真正删除会话仍须回收留在 registry / Main 的终端。
+  const terminalIds = api
+    ? api.panels.filter(isTerminalPanel).map((panel) => panel.id)
+    : Object.entries(useSidePanelStore.getState().layouts?.[conversationId]?.panels ?? {})
+        .filter(([, panel]) => panel.contentComponent === 'terminal')
+        .map(([id]) => id);
+  for (const id of terminalIds) {
+    releaseTerminal(id);
+    void window.electronAPI?.terminal?.dispose(id);
   }
   void window.electronAPI?.browser?.closeSession?.(conversationId);
   useSidePanelStore.getState().forgetConversation(conversationId);

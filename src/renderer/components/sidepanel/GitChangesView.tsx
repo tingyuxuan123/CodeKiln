@@ -42,6 +42,7 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/in
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from '@/components/ui/menu';
 import { Textarea } from '@/components/ui/textarea';
 import { useI18n } from '@/i18n';
+import { pinSidePanelDock } from '@/lib/sidePanelDock';
 import { cn } from '@/lib/utils';
 import { useSessionsStore } from '@/stores/sessions';
 import { GitBranchPicker } from './GitBranchPicker';
@@ -119,6 +120,11 @@ export function GitChangesView({
     message: string;
   } | null>(null);
   const [confirmAmend, setConfirmAmend] = useState(false);
+  const hasDraft = message.length > 0 || amend !== null;
+  useLayoutEffect(
+    () => (hasDraft ? pinSidePanelDock(conversationId) : undefined),
+    [conversationId, hasDraft]
+  );
   const [confirmPushSnapshot, setConfirmPushSnapshot] = useState<string | null>(null);
   const [missingHandlers, setMissingHandlers] = useState<Partial<Record<CommitExtra, true>>>({});
   const [generating, setGenerating] = useState(false);
@@ -229,7 +235,15 @@ export function GitChangesView({
   useEffect(() => {
     void editWriteKey;
     void workspaceRevision;
-    if (canRead) void refresh(true);
+    if (!canRead) return;
+    // Dock 恢复和 StrictMode 都可能在同一轮里撤销挂载；只刷新最终可见的那一份。
+    let active = true;
+    queueMicrotask(() => {
+      if (active) void refresh(true);
+    });
+    return () => {
+      active = false;
+    };
   }, [refresh, editWriteKey, workspaceRevision, canRead]);
 
   const closePreview = useCallback(() => {
