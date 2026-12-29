@@ -19,7 +19,7 @@ export const MAX_FOLD_COLLAPSE_PX = 360;
 export function diffFoldMotion(
   prev: FoldMotionState,
   folded: TimelineItem[],
-  measure: (from: string, to: string) => number
+  measure: (from: string, to: string, key: string) => number
 ) {
   const collapses: Array<{ key: string; height: number }> = [];
   const expands: string[] = [];
@@ -47,7 +47,7 @@ export function diffFoldMotion(
     const fromKey = newlyGrouped ? prevChildren[0].key : item.key;
     const toKey = prevChildren.at(-1)?.key ?? last;
     if (!fromKey || !toKey) continue;
-    const rawHeight = measure(fromKey, toKey);
+    const rawHeight = measure(fromKey, toKey, item.key);
     const height = Math.min(rawHeight, MAX_FOLD_COLLAPSE_PX);
     if (height > 0) collapses.push({ key: item.key, height });
   }

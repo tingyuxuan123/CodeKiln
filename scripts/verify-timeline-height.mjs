@@ -63,14 +63,27 @@ const expression = `(async () => {
       const lastRow = rows?.[rows.length - 1];
       let lastMessageInViewport = false;
       if (lastRow && viewport) {
-        const walker = document.createTreeWalker(lastRow, NodeFilter.SHOW_TEXT);
-        while (walker.nextNode()) {
-          if (!walker.currentNode.textContent.includes('Conversation text.')) continue;
+        // 流式 Markdown 按词包 span，短语可能跨三个文本节点。只量最后一句正文，不能把
+        // 整行（含撑高用的 padding）、操作按钮、或视口外的文本算成正文可见。
+        const phrase = 'Conversation text.';
+        const start = lastRow.textContent.lastIndexOf(phrase);
+        if (start >= 0) {
+          const walker = document.createTreeWalker(lastRow, NodeFilter.SHOW_TEXT);
           const range = document.createRange();
-          range.selectNodeContents(walker.currentNode);
-          lastMessageInViewport ||= [...range.getClientRects()].some(rect =>
-            rect.width > 0 && rect.height > 0 && rect.bottom > viewport.top && rect.top < viewport.bottom &&
-            rect.right > viewport.left && rect.left < viewport.right);
+          let offset = 0;
+          while (walker.nextNode()) {
+            const node = walker.currentNode;
+            const end = offset + node.length;
+            if (offset <= start && start < end) range.setStart(node, start - offset);
+            if (end >= start + phrase.length) {
+              range.setEnd(node, start + phrase.length - offset);
+              lastMessageInViewport = [...range.getClientRects()].some(rect =>
+                rect.width > 0 && rect.height > 0 && rect.bottom > viewport.top && rect.top < viewport.bottom &&
+                rect.right > viewport.left && rect.left < viewport.right);
+              break;
+            }
+            offset = end;
+          }
         }
       }
       results.push({

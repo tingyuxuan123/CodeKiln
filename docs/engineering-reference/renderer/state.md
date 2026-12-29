@@ -175,7 +175,16 @@ renderer 随 prompt/steer 下发 `deliveryId`，worker 按 pi 投递顺序配对
 耗时瀑布使用 worker 实测时间。并行工具的 `toolResult.timestamp` 是 Pi 批次结果的投影时刻，
 不等于各自实际结束时刻；只用 `toolCompletedAt` 与 `toolDurationMs` 画区间，旧投影缺端点时不猜。
 
-侧栏 Files 按会话常驻（`mountedIds` 只增不减）。`evictColdMessages` 会把隐藏会话的
+切回热会话时可以用 `ifSynced` 校验 worker 的 generation 和 seq。`lastSeq` 只保证去重，
+不保证正文完整：漏序、越界、冷驱逐、尾窗或局部重读后不能免发，乐观尾巴也不能充当权威正文。
+定向完整快照的 `snapshotSeq` 恢复桌面水位，Main 转发给手机前剥离。worker 有节流待发内容、
+后台任务或压缩等尚不能证明同步时仍回全量；会话已回收仍回带目标 ID 的空快照。
+
+侧栏按需挂载，默认保留最近使用的五个 Dock。文件与引用编辑器的脏草稿、插件创作草稿
+通过 `pinSidePanelDock` 独立保护，全部受保护时允许临时超限。回收前先解绑 Dockview 监听，
+只卸载 React 视图；用户关标签和删除会话才回收底层终端、浏览器或 Btw 会话。
+
+Files 可能随 Dock 重挂。`evictColdMessages` 会把隐藏会话的
 `messages` 置空；此时对时间线做「已见 write」占位，会把空数组当成权威历史。
 之后 snapshot / tail 回填会把每一条历史 write 当成新文件，整树展开。
 这类 seen-set / 时间线 diff **必须等权威正文再占位**，冷清空时把 seen 重置为

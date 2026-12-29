@@ -1,4 +1,5 @@
 import { Globe, SquareTerminal } from 'lucide-react';
+import { useMemo } from 'react';
 import { useI18n } from '@/i18n';
 import { useSidePanelStore } from '@/stores/sidePanel';
 import { countSidePanelTabs } from '@/stores/sidePanel/tabCounts';
@@ -11,12 +12,8 @@ export function SessionTabCounts({
   row?: boolean;
 }) {
   const { t } = useI18n();
-  const browsers = useSidePanelStore(
-    (state) => countSidePanelTabs(state.layouts[conversationId]).browsers
-  );
-  const terminals = useSidePanelStore(
-    (state) => countSidePanelTabs(state.layouts[conversationId]).terminals
-  );
+  const layout = useSidePanelStore((state) => state.layouts[conversationId]);
+  const { browsers, terminals } = useMemo(() => countSidePanelTabs(layout), [layout]);
   if (browsers === 0 && terminals === 0) return null;
   const counts = (
     <span

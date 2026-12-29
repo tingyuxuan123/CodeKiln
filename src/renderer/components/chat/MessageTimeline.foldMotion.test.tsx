@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TimelineItem } from '@/stores/sessions/timeline';
 import { MessageTimeline } from './MessageTimeline';
 
-const geometry = vi.hoisted(() => ({ bottom: 220, measured: [] as string[] }));
+const geometry = vi.hoisted(() => ({ bottom: 220, measured: [] as string[], compact: true }));
 
 vi.mock('@/i18n', () => ({
   useI18n: () => ({ t: (key: string) => key, locale: 'en' as const }),
@@ -15,7 +15,7 @@ vi.mock('@/stores/settings', () => ({
     select({
       autoCollapseTurns: false,
       collapseCompletedActivity: false,
-      compactReadOnlyTools: true,
+      compactReadOnlyTools: geometry.compact,
     }),
 }));
 vi.mock('./NavRail', () => ({ NavRail: () => null }));
@@ -75,6 +75,7 @@ async function clickRow(key: string) {
 }
 
 beforeEach(async () => {
+  geometry.compact = true;
   geometry.bottom = 220;
   geometry.measured = [];
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -120,6 +121,40 @@ afterEach(async () => {
 });
 
 describe('MessageTimeline 折叠前测量', () => {
+  const render = (running: boolean) =>
+    act(async () =>
+      root.render(
+        createElement(MessageTimeline, {
+          items: [...items],
+          busy: false,
+          running,
+          virtualize: false,
+          emptyTitle: 'CodeKiln',
+        })
+      )
+    );
+
+  it('挂载和普通正文重投影不读取任何折叠行的布局', async () => {
+    await render(false);
+    await render(false);
+    expect(geometry.measured).toEqual([]);
+  });
+
+  it('自动成组仅按需测量仍在旧 DOM 中的跨度，采用最新高度', async () => {
+    geometry.compact = false;
+    await render(true);
+    expect(container.querySelector('[data-nav-key="t-2"]')).not.toBeNull();
+    geometry.measured = [];
+    geometry.bottom = 340;
+    geometry.compact = true;
+    await render(false);
+    const group = container.querySelector<HTMLElement>('[data-nav-key="group-t-1"]');
+    expect(group?.getAttribute('data-fold-collapse')).toBe('toggle');
+    expect(group?.style.getPropertyValue('--fold-from')).toBe('240px');
+    expect(geometry.measured).not.toContain('u');
+    expect(geometry.measured).toContain('t-2');
+  });
+
   it('行高变化后再收起工具组，使用点击时的新跨度而非上次 commit 的缓存', async () => {
     await clickRow('group-t-1');
     expect(container.querySelector('[data-nav-key="t-2"]')).not.toBeNull();

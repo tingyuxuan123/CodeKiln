@@ -1,5 +1,5 @@
 import { ArrowDown, ChevronRight, FolderOpen, LoaderCircle } from 'lucide-react';
-import type { CSSProperties, ReactNode, Ref } from 'react';
+import type { CSSProperties, ReactNode, Ref, RefObject } from 'react';
 import {
   Component,
   createContext,
@@ -27,7 +27,7 @@ import { useSettingsStore } from '@/stores/settings';
 import { type BusyPhase, busyPhaseFor } from './busyStatus';
 import { type ReadImageZoom, ReadImageZoomContext, useChatHost } from './chatHost';
 import { EnsoMark } from './EnsoMark';
-import { diffFoldMotion, EMPTY_FOLD_MOTION } from './foldMotion';
+import { diffFoldMotion, EMPTY_FOLD_MOTION, MAX_FOLD_COLLAPSE_PX } from './foldMotion';
 import { ChatSearchHighlightContext } from './highlightQuery';
 import { NavRail } from './NavRail';
 import { collectLiveEnteredKeys, processRowGap, shouldShowProcessRail } from './processTrail';
@@ -66,6 +66,46 @@ const REPLY_ROW_KINDS: ReadonlySet<TimelineItem['kind']> = new Set([
 
 /** 折叠组动效窗口（与 260ms 收拢动画对齐，避免虚拟化重挂时误重播） */
 const FOLD_MOTION_MS = 350;
+
+type FoldSpan = { key: string; from: string; to: string };
+type FoldHeight = { key: string; height: number };
+interface AutoFoldProps {
+  scroller: RefObject<HTMLElement | null>;
+  spans: FoldSpan[];
+  onMeasure: (heights: FoldHeight[]) => void;
+}
+
+// 自动收拢没有点击回调。只在确认成组的 commit、且旧行还未移除时读取端点，
+// 不在 render 中读布局，也不在每次流式更新后扫描 DOM。
+class AutoFoldMeasurement extends Component<AutoFoldProps> {
+  getSnapshotBeforeUpdate(prev: AutoFoldProps): FoldHeight[] | null {
+    const { scroller, spans } = this.props;
+    if (!spans.length || prev.spans === spans || !scroller.current) return null;
+    const rows = new Map<string, HTMLElement>();
+    for (const row of scroller.current.querySelectorAll<HTMLElement>('[data-nav-key]')) {
+      if (row.dataset.navKey) rows.set(row.dataset.navKey, row);
+    }
+    const heights: FoldHeight[] = [];
+    for (const { key, from, to } of spans) {
+      const first = rows.get(from);
+      const last = rows.get(to);
+      if (!first || !last) continue;
+      const start = first.getBoundingClientRect();
+      const end = first === last ? start : last.getBoundingClientRect();
+      const height = Math.min(end.bottom - start.top, MAX_FOLD_COLLAPSE_PX);
+      if (height > 0) heights.push({ key, height });
+    }
+    return heights.length ? heights : null;
+  }
+
+  componentDidUpdate(_prev: AutoFoldProps, _state: unknown, heights: FoldHeight[] | null) {
+    if (heights) this.props.onMeasure(heights);
+  }
+
+  render() {
+    return null;
+  }
+}
 
 /** 空状态容器：挂载后播放错峰入场（texts-reveal，rAF 后加 is-shown 触发过渡） */
 function EmptyReveal({ className, children }: { className?: string; children: ReactNode }) {
@@ -339,8 +379,8 @@ function MessageTimelineBody({
   }, []);
   useEffect(() => () => cancelAnimationFrame(navFrameRef.current), []);
 
-  // 只在交互回调 / layout effect 中读布局，render 始终只读缓存。
-  const rowRectsRef = useRef<Map<string, { top: number; bottom: number }>>(new Map());
+  // 点击前一次性采样；不要让旧高度污染下次自动成组。
+  const rowRectsRef = useRef<Map<string, { top: number; bottom: number }> | null>(null);
   const measureRowRects = useCallback(() => {
     const scroller = scrollerRef.current;
     if (!scroller) return;
@@ -392,16 +432,28 @@ function MessageTimelineBody({
       turnOverrides,
     ]
   );
-  // 折叠动效：从交互前或上一次 commit 后缓存的行位置读取跨度，不在 render 期触发布局回流
+  // 折叠动效：手动收拢读取点击时的跨度，自动成组只生成需要测量的端点。
   const foldMotionRef = useRef({
     state: EMPTY_FOLD_MOTION,
     collapse: new Map<string, { at: number; height: number }>(),
     reveal: new Map<string, number>(),
   });
-  const foldChildren = useMemo(() => {
+  const [, refreshFold] = useState(0);
+  const applyAutoFold = useCallback((heights: FoldHeight[]) => {
+    const at = Date.now();
+    for (const { key, height } of heights) foldMotionRef.current.collapse.set(key, { at, height });
+    refreshFold((version) => version + 1);
+  }, []);
+  const { foldChildren, spans } = useMemo(() => {
     const motion = foldMotionRef.current;
     const rects = rowRectsRef.current;
-    const diff = diffFoldMotion(motion.state, folded, (from, to) => {
+    rowRectsRef.current = null;
+    const spans: FoldSpan[] = [];
+    const diff = diffFoldMotion(motion.state, folded, (from, to, key) => {
+      if (!rects) {
+        spans.push({ key, from, to });
+        return 0;
+      }
       const top = rects.get(from)?.top;
       const bottom = rects.get(to)?.bottom;
       return top === undefined || bottom === undefined ? 0 : bottom - top;
@@ -410,10 +462,8 @@ function MessageTimelineBody({
     motion.state = diff.next;
     for (const { key, ...rest } of diff.collapses) motion.collapse.set(key, { at: now, ...rest });
     for (const key of diff.expands) motion.reveal.set(key, now);
-    return diff.children;
+    return { foldChildren: diff.children, spans };
   }, [folded]);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: folded 变化后同步可见行位置供下次折叠测量
-  useLayoutEffect(measureRowRects, [folded, measureRowRects]);
   // 原点必须用折叠后的行。未折叠的 key 还在，但 Virtuoso 的 data 已经把它们收进组里。
   const rowAnchor = useRef<TimelineRowAnchor | null>(null);
   const rowEpoch = useRef(0);
@@ -1078,6 +1128,7 @@ function MessageTimelineBody({
     <ChatSearchHighlightContext.Provider value={searchHighlight}>
       <TimelineChromeContext.Provider value={chromeValue}>
         <div data-enso="timeline" className="@container relative min-h-0 flex-1">
+          <AutoFoldMeasurement scroller={scrollerRef} spans={spans} onMeasure={applyAutoFold} />
           <NavRail items={navItems} activeKey={activeNavKey} onJump={jumpTo} />
           {items.length === 0 && !busy ? (
             <EmptyReveal className="h-full overflow-y-auto">

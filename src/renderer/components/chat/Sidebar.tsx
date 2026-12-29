@@ -50,7 +50,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import type * as React from 'react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ExtensionsIcon } from '@/components/app/NavIcons';
 import type { PanelDrag } from '@/components/app/usePanelDrag';
@@ -112,7 +112,7 @@ import { addToast } from '@/components/ui/toast';
 import { Tooltip, TooltipPopup, TooltipTrigger } from '@/components/ui/tooltip';
 import { useI18n } from '@/i18n';
 import { effectiveKeybindings, formatBinding, IS_MAC } from '@/lib/keybindings';
-import { heightVariants, springStandard } from '@/lib/motion';
+import { heightVariants } from '@/lib/motion';
 import { formatRelativeTime } from '@/lib/time';
 import { cn } from '@/lib/utils';
 import { Z_INDEX } from '@/lib/z-index';
@@ -220,13 +220,10 @@ export function Sidebar({
     },
     [newConversationAction, onOpenChat]
   );
-  const selectConversation = useCallback(
-    (conversationId: string) => {
-      onOpenChat();
-      return selectConversationAction(conversationId);
-    },
-    [onOpenChat, selectConversationAction]
-  );
+  const selectConversation = useRowAction((conversationId) => {
+    onOpenChat();
+    return selectConversationAction(conversationId);
+  });
   const removeConversation = useSessionsStore((state) => state.removeConversation);
   const togglePinConversation = useSessionsStore((state) => state.togglePinConversation);
   const toggleArchiveConversation = useSessionsStore((state) => state.toggleArchiveConversation);
@@ -517,7 +514,7 @@ export function Sidebar({
     | null
   >(null);
   // 删除隔离会话前先查 worktree 有无未落地成果，确认文案里告知
-  const openRemoveConversation = async (id: string) => {
+  const openRemoveConversation = useRowAction(async (id) => {
     const conversation = conversations[id];
     let worktreeWarning: string | undefined;
     if (conversation?.worktree) {
@@ -525,7 +522,7 @@ export function Sidebar({
       if (worktreeHasPendingWork(status)) worktreeWarning = worktreeWarningText(status);
     }
     setPendingRemove({ kind: 'conversation', id, worktreeWarning });
-  };
+  });
   // 项目已额外露出的条数(会话级状态,重启回到折叠上限)
   const [revealedExtras, setRevealedExtras] = useState<Record<string, number>>({});
   const [listQuery, setListQuery] = useState('');
@@ -712,16 +709,16 @@ export function Sidebar({
     void refreshWorktreeStatuses();
   };
 
-  const handleCleanupWorktree = async (id: string) => {
+  const handleCleanupWorktree = useRowAction(async (id) => {
     const status = await freshWorktreeStatus(id);
     if (worktreeHasPendingWork(status)) {
       setPendingWorktreeAction({ kind: 'cleanup', id, status });
       return;
     }
     await runCleanup(id, false);
-  };
+  });
 
-  const handleToggleArchive = async (id: string) => {
+  const handleToggleArchive = useRowAction(async (id) => {
     const conversation = conversations[id];
     if (!conversation) return;
     // 只有「归档隔离会话」需要拦截；取消归档/本地会话直接走
@@ -735,7 +732,7 @@ export function Sidebar({
       return;
     }
     await runCleanup(id, true);
-  };
+  });
 
   // 批量归档：顺序执行，复用单条归档的 worktree 处理逻辑
   const handleArchiveMany = async (ids: string[]) => {
@@ -757,6 +754,12 @@ export function Sidebar({
     }
     void refreshWorktreeStatuses();
   };
+
+  const moveRowToWorktree = useRowAction((id) => handleMoveToWorktree(id));
+  const selectArchived = useRowAction((id) => {
+    selectConversation(id);
+    setArchiveOpen(false);
+  });
 
   const worktreeWarningText = (status?: WorktreeStatus): string => {
     const parts: string[] = [];
@@ -1012,14 +1015,10 @@ export function Sidebar({
                       isolated={Boolean(conversations[id].worktree)}
                       onSelect={selectConversation}
                       onTogglePin={togglePinConversation}
-                      onToggleArchive={(conversationId) => void handleToggleArchive(conversationId)}
-                      onCleanupWorktree={(conversationId) =>
-                        void handleCleanupWorktree(conversationId)
-                      }
-                      onMoveToWorktree={(conversationId) =>
-                        void handleMoveToWorktree(conversationId)
-                      }
-                      onRemove={(conversationId) => void openRemoveConversation(conversationId)}
+                      onToggleArchive={handleToggleArchive}
+                      onCleanupWorktree={handleCleanupWorktree}
+                      onMoveToWorktree={moveRowToWorktree}
+                      onRemove={openRemoveConversation}
                     />
                   </DraggableChat>
                 ))}
@@ -1059,16 +1058,10 @@ export function Sidebar({
                         isolated={Boolean(conversations[id].worktree)}
                         onSelect={selectConversation}
                         onTogglePin={togglePinConversation}
-                        onToggleArchive={(conversationId) =>
-                          void handleToggleArchive(conversationId)
-                        }
-                        onCleanupWorktree={(conversationId) =>
-                          void handleCleanupWorktree(conversationId)
-                        }
-                        onMoveToWorktree={(conversationId) =>
-                          void handleMoveToWorktree(conversationId)
-                        }
-                        onRemove={(conversationId) => void openRemoveConversation(conversationId)}
+                        onToggleArchive={handleToggleArchive}
+                        onCleanupWorktree={handleCleanupWorktree}
+                        onMoveToWorktree={moveRowToWorktree}
+                        onRemove={openRemoveConversation}
                       />
                     </SortablePinnedChat>
                   ))}
@@ -1113,8 +1106,8 @@ export function Sidebar({
                       hoverTitle={t('Temporary chats')}
                       onSelect={selectConversation}
                       onTogglePin={togglePinConversation}
-                      onToggleArchive={(conversationId) => void handleToggleArchive(conversationId)}
-                      onRemove={(conversationId) => void openRemoveConversation(conversationId)}
+                      onToggleArchive={handleToggleArchive}
+                      onRemove={openRemoveConversation}
                     />
                   ))}
               </div>
@@ -1343,44 +1336,32 @@ export function Sidebar({
                                     >
                                       <div className="mt-0.5 flex flex-col gap-y-0.5 pb-1">
                                         {visibleConversations.slice(0, shownCount).map((id) => (
-                                          <motion.div
+                                          <DraggableChat
                                             key={id}
-                                            layout={
-                                              dragPayload?.type === 'project' ? false : 'position'
-                                            }
-                                            transition={springStandard}
+                                            id={id}
+                                            conversation={conversations[id]}
                                           >
-                                            <DraggableChat id={id} conversation={conversations[id]}>
-                                              <ConversationRow
-                                                id={id}
-                                                conversation={conversations[id]}
-                                                active={activeId === id}
-                                                switchHint={switchHintFor(id, 'project')}
-                                                locale={locale}
-                                                nowTick={nowTick}
-                                                worktreeStatus={
-                                                  conversations[id].worktree
-                                                    ? worktreeStatuses[id]
-                                                    : undefined
-                                                }
-                                                isolated={Boolean(conversations[id].worktree)}
-                                                onSelect={selectConversation}
-                                                onTogglePin={togglePinConversation}
-                                                onToggleArchive={(conversationId) =>
-                                                  void handleToggleArchive(conversationId)
-                                                }
-                                                onCleanupWorktree={(conversationId) =>
-                                                  void handleCleanupWorktree(conversationId)
-                                                }
-                                                onMoveToWorktree={(conversationId) =>
-                                                  void handleMoveToWorktree(conversationId)
-                                                }
-                                                onRemove={(conversationId) =>
-                                                  void openRemoveConversation(conversationId)
-                                                }
-                                              />
-                                            </DraggableChat>
-                                          </motion.div>
+                                            <ConversationRow
+                                              id={id}
+                                              conversation={conversations[id]}
+                                              active={activeId === id}
+                                              switchHint={switchHintFor(id, 'project')}
+                                              locale={locale}
+                                              nowTick={nowTick}
+                                              worktreeStatus={
+                                                conversations[id].worktree
+                                                  ? worktreeStatuses[id]
+                                                  : undefined
+                                              }
+                                              isolated={Boolean(conversations[id].worktree)}
+                                              onSelect={selectConversation}
+                                              onTogglePin={togglePinConversation}
+                                              onToggleArchive={handleToggleArchive}
+                                              onCleanupWorktree={handleCleanupWorktree}
+                                              onMoveToWorktree={moveRowToWorktree}
+                                              onRemove={openRemoveConversation}
+                                            />
+                                          </DraggableChat>
                                         ))}
                                         {!searching &&
                                           projectConversations.length > COLLAPSED_SESSION_LIMIT && (
@@ -1659,35 +1640,25 @@ export function Sidebar({
                   </div>
                   <div className="flex flex-col gap-y-0.5">
                     {group.ids.map((id) => (
-                      <motion.div key={id} layout="position" transition={springStandard}>
-                        <ConversationRow
-                          id={id}
-                          conversation={conversations[id]}
-                          active={activeId === id}
-                          locale={locale}
-                          nowTick={nowTick}
-                          worktreeStatus={
-                            conversations[id].worktree ? worktreeStatuses[id] : undefined
-                          }
-                          isolated={Boolean(conversations[id].worktree)}
-                          menuZIndex={Z_INDEX.DROPDOWN_IN_MODAL}
-                          onSelect={(conversationId) => {
-                            selectConversation(conversationId);
-                            setArchiveOpen(false);
-                          }}
-                          onTogglePin={togglePinConversation}
-                          onToggleArchive={(conversationId) =>
-                            void handleToggleArchive(conversationId)
-                          }
-                          onCleanupWorktree={(conversationId) =>
-                            void handleCleanupWorktree(conversationId)
-                          }
-                          onMoveToWorktree={(conversationId) =>
-                            void handleMoveToWorktree(conversationId)
-                          }
-                          onRemove={(conversationId) => void openRemoveConversation(conversationId)}
-                        />
-                      </motion.div>
+                      <ConversationRow
+                        key={id}
+                        id={id}
+                        conversation={conversations[id]}
+                        active={activeId === id}
+                        locale={locale}
+                        nowTick={nowTick}
+                        worktreeStatus={
+                          conversations[id].worktree ? worktreeStatuses[id] : undefined
+                        }
+                        isolated={Boolean(conversations[id].worktree)}
+                        menuZIndex={Z_INDEX.DROPDOWN_IN_MODAL}
+                        onSelect={selectArchived}
+                        onTogglePin={togglePinConversation}
+                        onToggleArchive={handleToggleArchive}
+                        onCleanupWorktree={handleCleanupWorktree}
+                        onMoveToWorktree={moveRowToWorktree}
+                        onRemove={openRemoveConversation}
+                      />
                     ))}
                   </div>
                 </div>
@@ -2228,6 +2199,15 @@ function PinnedDropZone({
   );
 }
 
+/** 各行共用稳定回调；执行时始终使用最新已提交的目录、项目和对话框状态。 */
+function useRowAction<T>(action: (id: string) => T): (id: string) => T {
+  const latest = useRef(action);
+  useLayoutEffect(() => {
+    latest.current = action;
+  }, [action]);
+  return useCallback((id: string) => latest.current(id), []);
+}
+
 interface ConversationRowProps {
   id: string;
   conversation: {
@@ -2278,7 +2258,7 @@ interface ConversationRowProps {
  * 常规行 hover 只露置顶/归档，删除只在右键菜单里；
  * 归档行是删除前的暂存区，hover 露还原 + 删除。
  */
-function ConversationRow({
+const ConversationRow = memo(function ConversationRow({
   id,
   conversation,
   active,
@@ -2349,9 +2329,11 @@ function ConversationRow({
   const PinIcon = pinned ? PinOff : Pin;
   const MuteIcon = muted ? Bell : BellOff;
   const displayTitle = conversation.title || t('New conversation');
-  const sourceTitle = conversation.forkedFromConversationId
-    ? useSessionsStore.getState().conversations[conversation.forkedFromConversationId]?.title
-    : undefined;
+  const sourceTitle = useSessionsStore((state) =>
+    conversation.forkedFromConversationId
+      ? state.conversations[conversation.forkedFromConversationId]?.title
+      : undefined
+  );
   const row = (
     <div
       data-slot="conversation-row"
@@ -2597,7 +2579,7 @@ function ConversationRow({
       <WorktreeRenameDialog entity={renameEntity} onClose={() => setRenameEntity(null)} />
     </>
   );
-}
+});
 
 /**
  * 标题后的总结状态槽：在飞转圈 → 失败红叹号（点击重试） → 无。pending 优先：点重试后叹号立刻变转圈。

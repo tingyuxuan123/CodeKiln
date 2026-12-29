@@ -6,7 +6,6 @@ import {
   useCallback,
   useEffect,
   useMemo,
-  useRef,
   useState,
 } from 'react';
 import { SwarmSummaryCard } from '@/components/swarm/SwarmSummaryCard';
@@ -19,23 +18,17 @@ import { eventToBinding } from '@/lib/keybindings';
 import { openSidePanelSwarm } from '@/lib/sidePanelDock';
 import { useSessionsStore } from '@/stores/sessions';
 import { chatTimelineActivity } from '@/stores/sessions/messageCache';
-import {
-  buildTimeline,
-  completedEditWriteFingerprint,
-  patchStreamingTimeline,
-  type TimelineItem,
-  terminalErrorText,
-} from '@/stores/sessions/timeline';
+import { terminalErrorText } from '@/stores/sessions/timeline';
 import { ensureSwarmEventSubscription, useSwarmStore } from '@/stores/swarm';
 import { ChatFindBar, consumePendingFindQuery, OPEN_CHAT_FIND_EVENT } from './ChatFindBar';
 import { ChatSessionContext } from './chatHost';
 import { timelineSearchHits } from './chatSearch';
+import { createChatTimelineCache } from './chatTimelineCache';
 import { MarkdownLinkContext } from './Markdown';
 import { MessageTimeline, type MessageTimelineHandle } from './MessageTimeline';
 import { runUsage } from './runUsage';
 import { useDelegationMemory } from './SubagentDelegation';
 import { TurnFilesContext } from './TurnFilesCard';
-import { turnFileChanges } from './turnFileChanges';
 
 const EMPTY_MESSAGES: ProjectedMessage[] = [];
 const EMPTY_CUSTOM: AgentSessionCustomEntry[] = [];
@@ -144,45 +137,20 @@ export function ChatSessionTimeline({
     );
   }, [afterReply, conversationId, swarmReplies, swarmView]);
 
-  const cache = useRef<{ conversationId: string; items: TimelineItem[] }>({
-    conversationId: '',
-    items: [],
-  });
-  const timeline = useMemo(() => {
-    if (cache.current.conversationId !== conversationId) {
-      cache.current = { conversationId, items: [] };
-    }
-    const patched = patchStreamingTimeline(
-      cache.current.items,
-      messages,
-      running,
-      historyBaseIndex
-    );
-    const items =
-      patched ??
-      buildTimeline(messages, running, customEntries, cwd, {
-        compaction,
-        compactionNoticeAt,
-        historyBaseIndex,
-        toolOutputs,
-        toolStartedAt,
-        pendingApprovals,
-      });
-    cache.current.items = items;
-    return items;
-  }, [
+  const [readTimeline] = useState(createChatTimelineCache);
+  const { items: timeline, turnFiles } = readTimeline({
+    conversationId,
+    messages,
+    running,
+    customEntries,
+    cwd,
     compaction,
     compactionNoticeAt,
-    conversationId,
-    cwd,
-    customEntries,
     historyBaseIndex,
-    messages,
-    pendingApprovals,
-    running,
     toolOutputs,
     toolStartedAt,
-  ]);
+    pendingApprovals,
+  });
   useOpenChangesOnEdit(timeline, conversationId);
   const delegationMemory = useDelegationMemory(
     conversationId,
@@ -198,25 +166,6 @@ export function ChatSessionTimeline({
       .map((item) => item.value as PluginCardRendererContribution);
     return applyPendingDesignCards(timeline, renderers);
   }, [running, canvasContributions, timeline]);
-  // 流式吐字期间已完成工具指纹与轮末状态不变：跳过重算，避免所有历史 TurnFilesFooter 跟着重渲染
-  const editWriteSignature = useMemo(() => {
-    const turnEnds = timeline.reduce(
-      (acc, item) =>
-        item.kind === 'text' && item.turnEnd && !item.streaming ? `${acc},${item.key}` : acc,
-      ''
-    );
-    return `${completedEditWriteFingerprint(messages)}|${turnEnds}`;
-  }, [messages, timeline]);
-  const timelineRefForFiles = useRef(timeline);
-  timelineRefForFiles.current = timeline;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: 仅在已完成写盘指纹或轮末集合变化时重算文件汇总
-  const turnFiles = useMemo(
-    () => ({
-      conversationId,
-      summaries: turnFileChanges(timelineRefForFiles.current, cwd, historyBaseIndex),
-    }),
-    [conversationId, cwd, editWriteSignature, historyBaseIndex]
-  );
 
   const timelineActivity = chatTimelineActivity({
     started,
