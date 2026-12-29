@@ -1,5 +1,6 @@
 import path from 'node:path';
 import type { ToolDefinition } from '@earendil-works/pi-coding-agent';
+import { normalizeClaimPath } from '@shared/swarm/claims';
 import { getApplyPatchPaths } from './applyPatch';
 /** 极简 glob → RegExp：`**` 任意层级（含空）、`*` 段内任意、`?` 单字符；匹配整段 posix 相对路径 */
 export function globToRegExp(glob: string): RegExp {
@@ -88,6 +89,43 @@ export function withWriteScope<T extends ToolDefinition>(
         if (!isPathInWriteScope(target, cwd, scope)) {
           throw new Error(
             `write scope: "${target}" is outside [${scope.join(', ')}] — this agent type may only write files matching those globs`
+          );
+        }
+      }
+      return def.execute(id, params, ...rest);
+    },
+  } as T;
+}
+
+/**
+ * 动态写入声明守卫（用于 Swarm shared / use-claims 模式）：
+ * 按当前已声明的相对路径前缀集合实时校验 edit/write/apply_patch 目标。
+ */
+export function withDynamicWriteClaims<T extends ToolDefinition>(
+  def: T,
+  cwd: string,
+  getClaims: () => readonly string[]
+): T {
+  const win = /^[A-Za-z]:[\\/]/.test(cwd);
+  const P = win ? path.win32 : path.posix;
+  return {
+    ...def,
+    execute: async (id, params, ...rest) => {
+      const targets = extractWriteTargetPaths(def.name, params);
+      if (targets.length === 0) {
+        throw new Error('write claims: cannot determine a valid target path');
+      }
+      const claims = getClaims();
+      for (const target of targets) {
+        const normalizedTarget = win ? target : target.replace(/\\/g, '/');
+        const rel = P.relative(cwd, P.resolve(cwd, normalizedTarget)).split(P.sep).join('/');
+        const clean = normalizeClaimPath(rel);
+        const allowed =
+          clean !== null &&
+          claims.some((claim) => claim === '.' || clean === claim || clean.startsWith(`${claim}/`));
+        if (!allowed) {
+          throw new Error(
+            `write claims: "${target}" is not inside your claimed paths [${claims.join(', ')}] — call swarm_claim first.`
           );
         }
       }

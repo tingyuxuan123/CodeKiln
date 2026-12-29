@@ -1,4 +1,5 @@
 import { statSync } from 'node:fs';
+import path from 'node:path';
 import { createRedactor } from '@shared/log/redact';
 import type { GitDiffResult } from '@shared/types';
 import { IPC_CHANNELS } from '@shared/types';
@@ -24,7 +25,7 @@ import {
   gitInspectSchema,
   gitLogSchema,
 } from '@shared/types/gitTools';
-import { ipcMain } from 'electron';
+import { app, ipcMain } from 'electron';
 import { Value } from 'typebox/value';
 import { completeText, readSettingsState } from '../services/agentHost';
 import { diffHead, localGitDiffHost } from '../services/gitDiff';
@@ -34,6 +35,7 @@ import {
   GitPreviewUnavailable,
   GitRepository,
   isGitCommitHash,
+  setHiddenWorktreeRoots,
 } from '../services/gitVersionControl';
 import { remoteCandidates } from '../services/remoteModels';
 import { pickSessionCwd } from '../services/terminalService';
@@ -320,6 +322,7 @@ const completed = async (operation: Promise<unknown>): Promise<GitOperationResul
 };
 
 export function registerGitHandlers(): void {
+  setHiddenWorktreeRoots([path.join(app.getPath('userData'), 'swarm', 'working-copies')]);
   register(IPC_CHANNELS.GIT_REFS, toGitRequest, false, (git) => new GitTools(git).refs());
   register(
     IPC_CHANNELS.GIT_LOG,

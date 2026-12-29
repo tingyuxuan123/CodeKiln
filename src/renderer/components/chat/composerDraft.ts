@@ -1,6 +1,7 @@
+import { parseMemberName } from '@shared/swarm/names';
 import type { AttachedImage } from '@shared/types/agent';
 import { type AgentTypeMentionCandidate, parseMentionCandidate } from '@shared/types/mentions';
-import type { MentionSegment } from './mentionComposer';
+import type { MentionSegment, SwarmRecipient } from './mentionComposer';
 import { slashChain } from './slashChain';
 
 export const DESIGN_STYLE_SKILL = '/skill:vetta-ui-design';
@@ -11,6 +12,7 @@ export interface ComposerDraft {
   /** Existing v1 string wire: one command or ordered space-separated /skill: commands, never bodies. */
   slash: string | null;
   recipient?: AgentTypeMentionCandidate;
+  swarmRecipient?: SwarmRecipient;
   designStyleId?: string;
 }
 
@@ -65,6 +67,14 @@ function persistentDraft(value: unknown): ComposerDraft | undefined {
     .map(segment)
     .filter((item): item is MentionSegment => item !== null);
   const recipient = parseMentionCandidate(value.recipient);
+  const picked = value.swarmRecipient;
+  const swarmRecipient =
+    record(picked) &&
+    nonempty(picked.swarmId) &&
+    nonempty(picked.name) &&
+    parseMemberName(picked.name).ok
+      ? { swarmId: picked.swarmId, name: picked.name }
+      : undefined;
   const slash = nonempty(value.slash) ? value.slash : null;
   const designStyleId = styleId(slash, value.designStyleId);
   return {
@@ -72,6 +82,7 @@ function persistentDraft(value: unknown): ComposerDraft | undefined {
     images: [],
     slash,
     ...(recipient?.kind === 'agent-type' ? { recipient } : {}),
+    ...(swarmRecipient ? { swarmRecipient } : {}),
     ...(designStyleId ? { designStyleId } : {}),
   };
 }
@@ -108,6 +119,7 @@ export function createComposerDrafts(storage: () => DraftStorage) {
           segments: draft.segments,
           slash: draft.slash,
           recipient: draft.recipient,
+          swarmRecipient: draft.swarmRecipient,
           designStyleId,
         });
         if (!saved || (!saved.segments.length && !saved.slash && !saved.recipient))
@@ -120,6 +132,7 @@ export function createComposerDrafts(storage: () => DraftStorage) {
               segments: saved.segments,
               slash: saved.slash,
               recipient: saved.recipient,
+              swarmRecipient: saved.swarmRecipient,
               designStyleId: saved.designStyleId,
             })
           );

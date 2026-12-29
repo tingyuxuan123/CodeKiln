@@ -12,6 +12,22 @@ function storage() {
 }
 
 describe('composer drafts (not session history)', () => {
+  it('重载草稿保留所选工蜂和所属轮次，不接受无效工蜂名', () => {
+    const disk = storage();
+    const draft = {
+      segments: [{ type: 'text' as const, text: '@alice hello' }],
+      images: [],
+      slash: null,
+      swarmRecipient: { swarmId: 'A', name: 'alice' },
+    };
+    createComposerDrafts(() => disk).set('a', draft);
+    expect(createComposerDrafts(() => disk).get('a')).toEqual(draft);
+    createComposerDrafts(() => disk).set('b', {
+      ...draft,
+      swarmRecipient: { swarmId: 'A', name: 'all' },
+    });
+    expect(createComposerDrafts(() => disk).get('b')?.swarmRecipient).toBeUndefined();
+  });
   it('旧版string草稿仍可读，多技能只持久化命令不保存技能正文', () => {
     const disk = storage();
     const draft = {

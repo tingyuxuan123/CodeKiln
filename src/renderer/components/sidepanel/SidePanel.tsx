@@ -31,6 +31,9 @@ import {
 import { createContext, type ReactElement, useContext, useEffect, useRef, useState } from 'react';
 import type { PanelDrag } from '@/components/app/usePanelDrag';
 import { PluginAuthoringPane } from '@/components/extensions/PluginAuthoringPane';
+import { PixelBee } from '@/components/swarm/PixelBee';
+import { SWARM_COORDINATOR_COLOR } from '@/components/swarm/pixelBeeData';
+import { SwarmSidePanel } from '@/components/swarm/SwarmSidePanel';
 import {
   ContextMenu,
   ContextMenuItem,
@@ -73,6 +76,7 @@ import {
   isFileCitationPanel,
   isSubagentPanel,
   PLUGIN_AUTHORING_PANEL,
+  SWARM_PANEL,
   TURN_DIFF_PANEL,
 } from '@/stores/sidePanel/transientPanels';
 import {
@@ -122,6 +126,26 @@ function SubagentPanel(
     };
   }, [props.api]);
   return <SubagentSessionView {...props.params} visible={Boolean(dockVisible && panelVisible)} />;
+}
+
+function SwarmPanel(props: IDockviewPanelProps<{ conversationId?: string }>) {
+  const { visible: dockVisible, conversationId: fallbackId } = useContext(PanelContext);
+  const [panelVisible, setPanelVisible] = useState(props.api.isActive && props.api.isVisible);
+  useEffect(() => {
+    const update = () => setPanelVisible(props.api.isActive && props.api.isVisible);
+    update();
+    const active = props.api.onDidActiveChange(update);
+    const visibility = props.api.onDidVisibilityChange(update);
+    return () => {
+      active.dispose();
+      visibility.dispose();
+    };
+  }, [props.api]);
+  const targetId = props.params.conversationId ?? fallbackId;
+  if (!targetId) return null;
+  return (
+    <SwarmSidePanel conversationId={targetId} visible={Boolean(dockVisible && panelVisible)} />
+  );
 }
 
 function nextTerminalTitle(api: DockviewApi, label: string): string {
@@ -525,6 +549,8 @@ function SidePanelTab(
         <BookOpen className="h-3 w-3 shrink-0" />
       ) : isSubagentPanel(props.api.id) ? (
         <Bot className="h-3 w-3 shrink-0" />
+      ) : props.api.id === SWARM_PANEL ? (
+        <PixelBee kind="queen" color={SWARM_COORDINATOR_COLOR} staticIcon size={14} />
       ) : props.api.id === 'design' ? (
         <PanelsTopLeft className="h-3 w-3 shrink-0" />
       ) : props.api.id.startsWith('plugin:') && props.params.pluginId ? (
@@ -554,7 +580,9 @@ function SidePanelTab(
             ? t('Mobile devices')
             : props.api.id === TURN_DIFF_PANEL
               ? t('Turn Diff')
-              : title}
+              : props.api.id === SWARM_PANEL
+                ? t('Swarm')
+                : title}
       </span>
       {props.api.id === 'design' && (
         <DesignPopOutButton
@@ -871,6 +899,7 @@ const DOCK_COMPONENTS = {
   files: FilesPanel,
   [FILE_CITATION_PANEL]: FileCitationView,
   [TURN_DIFF_PANEL]: TurnDiffPanel,
+  [SWARM_PANEL]: SwarmPanel,
   [PLUGIN_AUTHORING_PANEL]: PluginAuthoringPanel,
   'mobile-devices': MobileDevicesPanel,
   browser: BrowserPanel,
@@ -963,6 +992,7 @@ function ConversationDock({
         isSubagentPanel(panel.id) ||
         isFileCitationPanel(panel.id) ||
         panel.id === TURN_DIFF_PANEL ||
+        panel.id === SWARM_PANEL ||
         panel.id === PLUGIN_AUTHORING_PANEL
       )
         return;

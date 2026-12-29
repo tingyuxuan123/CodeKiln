@@ -7,11 +7,19 @@ import {
 import type { AttachedImage } from '@shared/types/agent';
 import type { AgentTypeMentionCandidate, MentionCandidate } from '@shared/types/mentions';
 
+export interface SwarmRecipient {
+  readonly swarmId: string;
+  readonly name: string;
+}
+
 export interface ComposerPayload {
   text: string;
   images: AttachedImage[];
   mentions: MentionCandidate[];
   recipient?: AgentTypeMentionCandidate;
+  swarmRecipient?: SwarmRecipient;
+  /** 文件卡片和手输的 @名字 在线上文本里可能完全相同。 */
+  leadingFile?: boolean;
 }
 
 export function extractMentionQuery(text: string, cursor: number): string | null {
@@ -397,7 +405,9 @@ export function createEditorPayload(input: {
   slash: string | null;
   images: AttachedImage[];
   recipient?: AgentTypeMentionCandidate;
+  swarmRecipient?: SwarmRecipient;
 }): ComposerPayload {
+  const first = input.segments.find((segment) => segment.type !== 'text' || segment.text.trim());
   const content = serializeSegments(input.segments).trim();
   const mentions: MentionCandidate[] = input.segments
     .filter((segment) => segment.type !== 'text')
@@ -433,5 +443,7 @@ export function createEditorPayload(input: {
     images: input.images.map(({ data, mimeType }) => ({ data, mimeType })),
     mentions,
     ...(input.recipient ? { recipient: input.recipient } : {}),
+    ...(input.swarmRecipient ? { swarmRecipient: input.swarmRecipient } : {}),
+    ...(first?.type === 'file' ? { leadingFile: true } : {}),
   };
 }

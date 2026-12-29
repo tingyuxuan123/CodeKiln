@@ -1,10 +1,13 @@
 import type { AgentSessionCustomEntry, ProjectedMessage } from '@shared/types/agent';
 import { type Ref, type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { SwarmSummaryCard } from '@/components/swarm/SwarmSummaryCard';
+import { SwarmWorkerReplyCard } from '@/components/swarm/SwarmWorkerReplyCard';
 import { applyPendingDesignCards } from '@/features/design/host/cards';
 import { useDesignRegistry } from '@/features/design/host/registry';
 import type { PluginCardRendererContribution } from '@/features/design/vetta/sdk/ui';
 import { useOpenChangesOnEdit } from '@/hooks/useOpenChangesOnEdit';
 import { eventToBinding } from '@/lib/keybindings';
+import { openSidePanelSwarm } from '@/lib/sidePanelDock';
 import { useSessionsStore } from '@/stores/sessions';
 import { chatTimelineActivity } from '@/stores/sessions/messageCache';
 import {
@@ -14,6 +17,7 @@ import {
   type TimelineItem,
   terminalErrorText,
 } from '@/stores/sessions/timeline';
+import { ensureSwarmEventSubscription, useSwarmStore } from '@/stores/swarm';
 import { ChatFindBar, consumePendingFindQuery, OPEN_CHAT_FIND_EVENT } from './ChatFindBar';
 import { ChatSessionContext } from './chatHost';
 import { timelineSearchHits } from './chatSearch';
@@ -91,6 +95,42 @@ export function ChatSessionTimeline({
   const historyLoading = useSessionsStore((state) =>
     Boolean(state.conversations[conversationId]?.historyLoading)
   );
+  const isRootConversation = !conversationId.includes('::cw-');
+  const swarmView = useSwarmStore((state) =>
+    isRootConversation ? (state.viewByConversation[conversationId] ?? null) : null
+  );
+  const swarmReplies = useSwarmStore((state) =>
+    isRootConversation ? state.workerRepliesByConversation[conversationId] : undefined
+  );
+  useEffect(() => {
+    if (!isRootConversation) return;
+    ensureSwarmEventSubscription();
+    void useSwarmStore.getState().loadConversation(conversationId);
+  }, [conversationId, isRootConversation]);
+
+  const swarmFooterSlot = useMemo(() => {
+    if (!swarmView && (!swarmReplies || swarmReplies.length === 0)) return undefined;
+    const colorIndexByWorker = new Map(
+      (swarmView?.workers ?? []).map((worker) => [worker.name, worker.colorIndex])
+    );
+    return (
+      <>
+        {swarmReplies?.map((reply) => (
+          <SwarmWorkerReplyCard
+            key={reply.id}
+            reply={reply}
+            colorIndex={colorIndexByWorker.get(reply.worker) ?? 0}
+          />
+        ))}
+        {swarmView && (
+          <SwarmSummaryCard
+            view={swarmView}
+            onOpenPanel={() => openSidePanelSwarm(conversationId)}
+          />
+        )}
+      </>
+    );
+  }, [conversationId, swarmReplies, swarmView]);
 
   const cache = useRef<{ conversationId: string; items: TimelineItem[] }>({
     conversationId: '',
@@ -306,6 +346,7 @@ export function ChatSessionTimeline({
             }
             searchQuery={findOpen ? findQuery : ''}
             activeHit={findOpen ? (findHits[findIndex] ?? null) : null}
+            footerSlot={swarmFooterSlot}
           />
         </TurnFilesContext.Provider>
       </MarkdownLinkContext.Provider>

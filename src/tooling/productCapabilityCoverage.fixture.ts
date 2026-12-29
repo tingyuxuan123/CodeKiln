@@ -168,6 +168,7 @@ export const SETTINGS_DATA_COVERAGE = {
   backgroundSizeMode: excluded('Appearance-only background decoration.'),
   backgroundRefreshNonce: excluded('Internal repaint nonce; not user-facing state.'),
   dreamModel: excluded('Local desktop dreaming model reference; metadata only.'),
+  swarm: excluded('Local desktop Swarm multi-agent settings; metadata only.'),
 } satisfies Record<SettingsDataKey, CoverageDisposition>;
 
 /** SettingsState 新增 action 时，此 Record 会在编译期要求登记或明确排除。 */
@@ -358,6 +359,7 @@ export const SETTINGS_ACTION_COVERAGE = {
     'Microcompaction context clearing is a device-local desktop session preference.'
   ),
   setDreamModel: excluded('Local desktop dreaming model reference; metadata only.'),
+  updateSwarmSettings: excluded('Local desktop Swarm multi-agent settings mutation.'),
 } satisfies Record<SettingsActionKey, CoverageDisposition>;
 
 export const BUILTIN_TOOL_COVERAGE: Readonly<Record<string, CoverageDisposition>> = {
@@ -967,6 +969,19 @@ export const IPC_PRODUCT_COVERAGE = {
   DREAM_BRANCHES: excluded('Local git branch candidate discovery for dreaming UI.'),
   DREAM_RUN: excluded('Manual trigger for local project dreaming runner.'),
   DREAM_CHANGED: excluded('Local project dreaming status change push notification.'),
+  SWARM_GET_VIEW: excluded('Local desktop Swarm view projection query for main window.'),
+  SWARM_READ_POSTS: excluded('Local desktop Swarm message board query for main window.'),
+  SWARM_READ_EARLIER: excluded('Local desktop Swarm archived run query for main window.'),
+  SWARM_PAUSE: excluded('Local desktop Swarm pause action for main window.'),
+  SWARM_RESUME: excluded('Local desktop Swarm resume action for main window.'),
+  SWARM_END: excluded('Local desktop Swarm end/landing action for main window.'),
+  SWARM_DIRECT_MESSAGE: excluded(
+    'Local desktop Swarm worker direct message action for main window.'
+  ),
+  SWARM_LAND_UNDO: excluded('Local desktop Swarm landing undo action for main window.'),
+  SWARM_DISCARD_RESTORE: excluded('Local desktop Swarm discard restore action for main window.'),
+  SWARM_LANDING_DIFF: excluded('Local desktop Swarm landing file diff query for main window.'),
+  SWARM_EVENT: excluded('Local desktop Swarm state/board push notification.'),
 } satisfies Record<keyof typeof IPC_CHANNELS, CoverageDisposition>;
 
 export const AUTHORITATIVE_COVERAGE_SOURCES = {

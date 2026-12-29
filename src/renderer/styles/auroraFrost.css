@@ -583,7 +583,11 @@ html[data-builtin-theme^='aurora-frost']:not([data-plugin-theme-active='true'])
 }
 
 html[data-builtin-theme^='aurora-frost']:not([data-plugin-theme-active='true'])
-  [data-slot='plan-mode-toggle'][aria-pressed='true'] {
+  [data-slot='plan-mode-toggle'][aria-pressed='true'],
+html[data-builtin-theme^='aurora-frost']:not([data-plugin-theme-active='true'])
+  [data-slot='execution-mode-trigger'][data-execution-mode='plan'],
+html[data-builtin-theme^='aurora-frost']:not([data-plugin-theme-active='true'])
+  [data-slot='execution-mode-trigger'][data-execution-mode='swarm'] {
   border-radius: 9999px;
   border: 1px solid var(--aurora-plan-border);
   background-color: var(--aurora-plan-bg);

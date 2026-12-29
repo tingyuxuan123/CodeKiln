@@ -259,3 +259,12 @@ Copyright 2026 Jackson Coxson；许可全文见 `helpers/LICENSE-MIT-idevice.txt
 （源文件 `resources/device-helpers/LICENSE-MIT-idevice.txt`，取自
 <https://github.com/jkcoxson/idevice/blob/master/LICENSE.txt>）。该依赖的其它传递依赖
 仍按各自许可随 Rust 构建使用，其许可文本不随二进制再分发。
+
+## Open-Vetta Swarm modules and pixel bee sprites
+
+CodeKiln's Swarm subsystem (`src/shared/swarm/`, `src/main/services/workingCopy/`,
+and the pixel-bee / hexagonal hive UI assets in `src/renderer/components/swarm/`)
+adapts architectural patterns, working-copy landing logic, domain kernel rules,
+and the 18×18 pixel bee sprite data from Open-Vetta under the Apache License,
+Version 2.0. Modified and integrated into CodeKiln's multi-process Electron
+architecture and theme system.

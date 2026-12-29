@@ -11,6 +11,7 @@ import {
   isFileCitationPanel,
   isSubagentPanel,
   PLUGIN_AUTHORING_PANEL,
+  SWARM_PANEL,
   TURN_DIFF_PANEL,
 } from '@/stores/sidePanel/transientPanels';
 import { resolveSidePanelDockConversationId } from './sidePanelDockId';
@@ -61,6 +62,7 @@ export function requestSidePanelTabClose(panel: DockviewPanelApi): void {
 type DesignReveal = { conversationId: string; title?: string; width?: number | 'max' };
 const pendingDesignReveal = new Map<string, DesignReveal>();
 const pendingMobileDevices = new Set<string>();
+const pendingSwarmReveal = new Set<string>();
 export type PluginAuthoringPanelParams = PluginAuthoringDraft & {
   sessionId: string;
   projectId: string;
@@ -146,6 +148,7 @@ export function bindSidePanelDock(conversationId: string, api: DockviewApi): voi
       openSidePanelFileCitation(conversationId, citationId, file);
     }
     if (pendingMobileDevices.delete(conversationId)) addSidePanelMobileDevices(conversationId);
+    if (pendingSwarmReveal.delete(conversationId)) openSidePanelSwarm(conversationId);
     const authoring = pendingPluginAuthoring.get(conversationId);
     pendingPluginAuthoring.delete(conversationId);
     if (authoring) addSidePanelPluginAuthoring(authoring);
@@ -504,6 +507,31 @@ export function openSidePanelTurnDiff(
   dock.addPanel({ id: TURN_DIFF_PANEL, component: TURN_DIFF_PANEL, title: 'Turn Diff', params });
 }
 
+export function openSidePanelSwarm(conversationId: string): void {
+  const { conversations } = useSessionsStore.getState();
+  const dockId = resolveSidePanelDockConversationId(conversations, conversationId);
+  if (!conversations[dockId]) return;
+  useSidePanelStore.getState().ensureOpen(dockId);
+  const dock = docks.get(dockId);
+  if (!dock) {
+    pendingSwarmReveal.add(dockId);
+    return;
+  }
+  pendingSwarmReveal.delete(dockId);
+  const existing = dock.getPanel(SWARM_PANEL);
+  if (existing) {
+    existing.api.updateParameters({ conversationId: dockId });
+    existing.focus();
+    return;
+  }
+  dock.addPanel({
+    id: SWARM_PANEL,
+    component: SWARM_PANEL,
+    title: 'Swarm',
+    params: { conversationId: dockId },
+  });
+}
+
 /** Open only bytes returned from the clicked citation, independently of the Files workspace editor. */
 export function openSidePanelFileCitation(
   conversationId: string,
@@ -844,6 +872,7 @@ export function closeSidePanelBrowser(conversationId: string, tabId: string): vo
 export function disposeConversationResources(conversationId: string): void {
   pendingPluginAuthoring.delete(conversationId);
   pendingMobileDevices.delete(conversationId);
+  pendingSwarmReveal.delete(conversationId);
   const api = docks.get(conversationId);
   docks.delete(conversationId);
   // A btw parent may own observers inside another dock. Close only its transient views.
@@ -894,7 +923,11 @@ export function disposeConversationResources(conversationId: string): void {
     for (const panel of [...api.panels]) {
       if (isSubagentPanel(panel.id) || isFileCitationPanel(panel.id) || panel.id.startsWith('git:'))
         continue;
-      if (['changes', 'files', 'design', 'mobile-devices', TURN_DIFF_PANEL].includes(panel.id))
+      if (
+        ['changes', 'files', 'design', 'mobile-devices', TURN_DIFF_PANEL, SWARM_PANEL].includes(
+          panel.id
+        )
+      )
         continue;
       if (panel.id === 'browser' || panel.id.startsWith('browser:')) continue;
       releaseTerminal(panel.id);

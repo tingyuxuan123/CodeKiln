@@ -1,0 +1,190 @@
+/* CodeKiln-adapted Swarm surface & honeycomb tokens (Apache-2.0 geometry from Open-Vetta).
+ * Uses neutral CodeKiln structural walls and var(--card) occupied cells, keeping honey gold
+ * strictly as the queen's accent and glow so Swarm blends seamlessly into Kiln Light,
+ * Kiln Dark, Aurora Frost, and wallpaper mode. */
+
+.swarm-surface {
+  --swarm-honey: #f5b82e;
+  --swarm-mask-solid: #000;
+  --swarm-surface: var(--panel, var(--background));
+  --swarm-comb-wall: color-mix(in srgb, var(--border) 78%, var(--swarm-surface));
+  --swarm-comb-cell: color-mix(in srgb, var(--foreground) 3%, var(--swarm-surface));
+  --swarm-comb-occupied: var(--card);
+  --swarm-comb-bevel: color-mix(in srgb, var(--foreground) 7%, transparent);
+  --swarm-comb-glow: 0.18;
+  --swarm-goal-bg: color-mix(in oklab, var(--swarm-honey) 8%, var(--card));
+  --swarm-goal-watermark: color-mix(in oklab, var(--swarm-honey) 16%, transparent);
+  --swarm-cell-tile-bg: color-mix(in srgb, var(--foreground) 6%, var(--card));
+}
+
+html.dark .swarm-surface,
+.dark .swarm-surface {
+  --swarm-comb-wall: color-mix(in srgb, var(--border) 72%, var(--swarm-surface));
+  --swarm-comb-cell: color-mix(in srgb, var(--foreground) 3.5%, var(--swarm-surface));
+  --swarm-comb-occupied: var(--card);
+  --swarm-comb-bevel: color-mix(in srgb, var(--foreground) 10%, transparent);
+  --swarm-comb-glow: 0.13;
+  --swarm-goal-bg: color-mix(in oklab, var(--swarm-honey) 10%, var(--card));
+  --swarm-goal-watermark: color-mix(in oklab, var(--swarm-honey) 14%, transparent);
+}
+
+.swarm-goal-card {
+  background: var(--swarm-goal-bg);
+  border-color: var(--border);
+  border-left: 2.5px solid var(--swarm-honey);
+  border-radius: var(--radius-xl);
+}
+
+.swarm-goal-card .pixel-bee {
+  --pixel-bee-badge-bg: var(--swarm-goal-bg);
+}
+
+.swarm-summary-card {
+  border-radius: var(--radius-xl);
+}
+
+.swarm-summary-card .pixel-bee {
+  --pixel-bee-badge-bg: var(--card);
+}
+
+.swarm-bee-tile {
+  background: var(--swarm-cell-tile-bg);
+}
+
+.swarm-bee-tile .pixel-bee {
+  --pixel-bee-badge-bg: var(--swarm-cell-tile-bg);
+}
+
+.swarm-hive-comb {
+  mask-image: radial-gradient(
+    ellipse closest-side at 50% 50%,
+    var(--swarm-mask-solid) 35%,
+    transparent 100%
+  );
+}
+
+.swarm-hive-cell {
+  transition: transform 0.2s ease-out;
+}
+.swarm-hive-cell:hover {
+  transform: scale(1.06);
+}
+.swarm-hive-cell .pixel-bee {
+  --pixel-bee-badge-bg: var(--swarm-comb-occupied);
+}
+
+.swarm-hive-callout-ring--live {
+  animation: swarm-blink 0.88s steps(1, end) infinite;
+}
+
+.swarm-hive-link-dot {
+  animation: swarm-link-dot 1.1s steps(1, end) infinite;
+}
+
+@keyframes swarm-link-dot {
+  0% {
+    transform: translate(0, 0);
+  }
+  10% {
+    transform: translate(
+      calc(var(--swarm-link-length) * 0.1),
+      calc(var(--swarm-link-length) * 0.0504)
+    );
+  }
+  20% {
+    transform: translate(
+      calc(var(--swarm-link-length) * 0.2),
+      calc(var(--swarm-link-length) * 0.0896)
+    );
+  }
+  30% {
+    transform: translate(
+      calc(var(--swarm-link-length) * 0.3),
+      calc(var(--swarm-link-length) * 0.1176)
+    );
+  }
+  40% {
+    transform: translate(
+      calc(var(--swarm-link-length) * 0.4),
+      calc(var(--swarm-link-length) * 0.1344)
+    );
+  }
+  50% {
+    transform: translate(
+      calc(var(--swarm-link-length) * 0.5),
+      calc(var(--swarm-link-length) * 0.14)
+    );
+  }
+  60% {
+    transform: translate(
+      calc(var(--swarm-link-length) * 0.6),
+      calc(var(--swarm-link-length) * 0.1344)
+    );
+  }
+  70% {
+    transform: translate(
+      calc(var(--swarm-link-length) * 0.7),
+      calc(var(--swarm-link-length) * 0.1176)
+    );
+  }
+  80% {
+    transform: translate(
+      calc(var(--swarm-link-length) * 0.8),
+      calc(var(--swarm-link-length) * 0.0896)
+    );
+  }
+  90%,
+  100% {
+    transform: translate(
+      calc(var(--swarm-link-length) * 0.9),
+      calc(var(--swarm-link-length) * 0.0504)
+    );
+  }
+}
+
+.swarm-hive-bubble {
+  transform: translate(-50%, -100%);
+  transition: opacity 0.3s ease-out;
+  animation: swarm-bubble-in 0.25s ease-out;
+}
+.swarm-hive-bubble[data-leaving] {
+  opacity: 0;
+}
+
+@keyframes swarm-bubble-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -80%);
+  }
+}
+
+@keyframes swarm-blink {
+  50% {
+    opacity: 0.25;
+  }
+}
+
+.swarm-markdown--folded {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 6;
+  max-height: calc(8 * 1.6em);
+  overflow: hidden;
+}
+
+.swarm-motion-paused .swarm-hive-callout-ring--live,
+.swarm-motion-paused .swarm-hive-link-dot {
+  animation-play-state: paused !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .swarm-hive-callout-ring--live,
+  .swarm-hive-link-dot,
+  .swarm-hive-bubble {
+    animation: none !important;
+    transition: none !important;
+  }
+  .swarm-hive-cell:hover {
+    transform: none;
+  }
+}

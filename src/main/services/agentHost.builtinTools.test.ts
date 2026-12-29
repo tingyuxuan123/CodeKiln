@@ -552,7 +552,11 @@ it('插件资源只给本机普通父会话，插件预设附角色和指令，�
   ).toBe(true);
   expect(worker.posted.findLast((c) => c.type === 'spawn-parent')).toMatchObject({
     pluginTools: [descriptor],
-    skillPaths: ['/fixture/plugin-skill', join('/tmp', 'resources', 'design', 'skills')],
+    skillPaths: [
+      '/fixture/plugin-skill',
+      join('/tmp', 'resources', 'design', 'skills'),
+      join('/tmp', 'resources', 'skills'),
+    ],
     systemPrompt: 'plugin persona',
     instruction: { content: 'plugin instruction' },
   });
@@ -619,7 +623,10 @@ it('design switch controls bundled skills and hot tool loadout even over project
   worker.emit('spawn');
   spawnSession(identity, request, new Set(), undefined, 'project');
   expect(worker.posted.findLast((c) => c.type === 'spawn-parent')).toMatchObject({
-    skillPaths: [join('/tmp', 'resources', 'design', 'skills')],
+    skillPaths: [
+      join('/tmp', 'resources', 'design', 'skills'),
+      join('/tmp', 'resources', 'skills'),
+    ],
   });
   settings.state.designEnabled = false;
   settings.state.projects = [{ id: 'project', disabledBuiltinTools: [] }];
@@ -631,8 +638,10 @@ it('design switch controls bundled skills and hot tool loadout even over project
   const cold = { ...identity, sessionId: 'design-off' };
   spawnSession(cold, { ...request, sessionId: cold.sessionId }, new Set());
   const command = worker.posted.findLast((c) => c.type === 'spawn-parent');
-  expect(command).not.toHaveProperty('skillPaths');
-  expect(command).toMatchObject({ disabledTools: expect.arrayContaining(['design']) });
+  expect(command).toMatchObject({
+    skillPaths: [join('/tmp', 'resources', 'skills')],
+    disabledTools: expect.arrayContaining(['design']),
+  });
   settings.state.designEnabled = true;
   pushBuiltinTools();
   expect(worker.posted.at(-1)).toMatchObject({ type: 'set-builtin-tools' });

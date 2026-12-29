@@ -12,6 +12,7 @@ import {
   insertUiElementMention,
   insertUiElementMentions,
 } from './composerMentionBridge';
+import { routeComposerPayload } from './composerRouting';
 import { requestOpenChatModelPicker } from './ModelPicker';
 import type { ComposerPayload } from './mentionComposer';
 
@@ -31,7 +32,7 @@ vi.mock('@/stores/deviceAccess', () => ({
   hasPendingDeviceAccess: (id: string) => pending.has(id),
 }));
 vi.mock('@/hooks/useMentionSearch', () => ({
-  useMentionSearch: () => ({}),
+  useMentionSearch: () => ({ agents: [], chats: [], files: [] }),
   flattenMentionRoot: () => [],
 }));
 vi.mock('../../plugins/slots', () => ({ PluginComposerSlots: () => null }));
@@ -90,6 +91,113 @@ async function type(text: string, placeCaret = false) {
     editor.dispatchEvent(new InputEvent('input', { bubbles: true }));
   });
 }
+
+describe('工蜂收件人选择与草稿', () => {
+  const swarmWorkers = [{ swarmId: 'A', name: 'alice', colorIndex: 0, activity: 'working' }];
+  const editor = () => container.querySelector<HTMLElement>('[contenteditable]')!;
+
+  it.each([true, false])(
+    '选中的工蜂不能跨轮投递（新轮同名：%s），编辑收件人解除绑定',
+    async (sameName) => {
+      await render('draft-a', undefined, { swarmWorkers });
+      await type('@al', true);
+      await act(async () =>
+        container.querySelector<HTMLButtonElement>('[aria-label="Swarm workers"] button')?.click()
+      );
+      await act(async () => {
+        insertComposerText('hello');
+      });
+      await render('draft-b');
+      const swarm = {
+        swarmId: 'B',
+        phase: 'running' as const,
+        workers: [{ name: sameName ? 'alice' : 'bob', retired: false }],
+        directMessage: vi.fn(),
+        reject: vi.fn(),
+      };
+      const sendCoding = vi.fn();
+      const send = () =>
+        act(async () =>
+          container
+            .querySelector<HTMLButtonElement>('[data-composer-action-button="send"]')
+            ?.click()
+        );
+      await render(
+        'draft-a',
+        (payload) =>
+          routeComposerPayload(payload, { swarm, sendCoding, dispatchAgent: vi.fn() }) !==
+          'blocked',
+        {
+          swarmWorkers: [{ ...swarmWorkers[0], swarmId: 'B', name: swarm.workers[0].name }],
+        }
+      );
+      await type('@alice edited');
+      await send();
+      expect(sendCoding).not.toHaveBeenCalled();
+      expect(swarm.directMessage).not.toHaveBeenCalled();
+      expect(swarm.reject).toHaveBeenCalledWith('unavailable');
+      expect(editor().textContent).toBe('@alice edited');
+      await type(sameName ? 'edited' : '@bob edited');
+      await send();
+      if (sameName) expect(sendCoding).toHaveBeenCalledWith('edited', []);
+      else expect(swarm.directMessage).toHaveBeenCalledWith('bob', 'edited');
+      expect(editor().textContent).toBe('');
+    }
+  );
+
+  it('只在开头提供直发候选，键盘选中后补全收件人而不发送', async () => {
+    const onSend = vi.fn(() => true);
+    await render('draft-a', onSend, { swarmWorkers });
+    await type('@al', true);
+    await act(async () => {
+      editor().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+    expect(editor().textContent).toBe('@alice ');
+    expect(onSend).not.toHaveBeenCalled();
+    await type('ask @al', true);
+    expect(container.querySelector('[aria-label="Swarm workers"]')).toBeNull();
+  });
+
+  it.each(['running', 'paused'] as const)(
+    '%s 时选中工蜂，发送受限仍保留原文和图片',
+    async (phase) => {
+      const swarm = {
+        swarmId: 'A',
+        phase,
+        workers: [{ name: 'alice', retired: false }],
+        directMessage: vi.fn(),
+        reject: vi.fn(),
+      };
+      const sendCoding = vi.fn();
+      await render(
+        'draft-a',
+        (payload) =>
+          routeComposerPayload(payload, { swarm, sendCoding, dispatchAgent: vi.fn() }) !==
+          'blocked',
+        { swarmWorkers }
+      );
+      await type('@al', true);
+      const option = container.querySelector<HTMLButtonElement>(
+        '[aria-label="Swarm workers"] button'
+      );
+      await act(async () => option?.click());
+      expect(editor().textContent).toBe('@alice ');
+      const image = { data: 'YQ==', mimeType: 'image/png' };
+      await act(async () => {
+        insertComposerText('hello');
+        if (phase === 'running') insertComposerImage(image);
+      });
+      await act(async () =>
+        container.querySelector<HTMLButtonElement>('[data-composer-action-button="send"]')?.click()
+      );
+      expect(sendCoding).not.toHaveBeenCalled();
+      expect(swarm.directMessage).not.toHaveBeenCalled();
+      expect(swarm.reject).toHaveBeenCalledWith(phase === 'running' ? 'images' : 'paused');
+      expect(editor().textContent).toBe('@alice hello');
+      expect(composerDrafts.get('draft-a')?.images).toEqual(phase === 'running' ? [image] : []);
+    }
+  );
+});
 
 describe('design style on the first prompt', () => {
   type Style = NonNullable<ComponentProps<typeof Composer>['designStyle']>;

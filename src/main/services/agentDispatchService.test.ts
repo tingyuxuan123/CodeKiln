@@ -8,6 +8,11 @@ import type {
   RendererAgentEvent,
   ResolvedAgentTypeSpawnConfig,
 } from '@shared/types/agent';
+import {
+  parseAgentCommand,
+  parseAgentWorkerEvent,
+  parseChildConversationMetadata,
+} from '@shared/types/agent';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ActiveConversationRegistry } from './activeConversationRegistry';
 import { AgentDispatchService, selectHiredAgentType } from './agentDispatchService';
@@ -71,6 +76,8 @@ interface SetupOptions {
   /** 覆盖 resolveAgentType（模拟类型已删） */
   resolveAgentTypeError?: string;
   allowsModelOverride?: boolean;
+  modelMode?: 'fixed' | 'agent_pick' | 'follow';
+  brokenBinding?: boolean;
   unavailableProvider?: string;
   readCredentials?: () => Promise<ReadonlySet<string>>;
   /** 跳过写入 draft selection，模拟新对话尚未选过模型 */
@@ -172,6 +179,7 @@ async function setup(
     cwd: string;
     providerId: string;
     modelId: string;
+    thinkingLevel?: string;
     resumeFile?: string;
   }> = [];
   const resumeCoworkerCalls: Array<{
@@ -238,21 +246,47 @@ async function setup(
         ],
       }),
       resolveModel,
-      resolveSubagentModel: (name) =>
-        name === 'review-preset' ? resolveModel('picked-provider', 'picked-model') : { ok: false },
-      resolveAgentType: (typeKey) =>
-        options.resolveAgentTypeError
-          ? { ok: false, error: options.resolveAgentTypeError }
-          : {
-              ok: true,
-              config:
-                typeKey === 'agent:enso'
-                  ? config
-                  : { ...config, typeKey, tools: 'readonly', lockedProfileId: undefined },
-              expectedModel: { providerId: 'provider', modelId: 'model' },
-              expectedToolIds: toolsFor(typeKey),
-              allowsModelOverride: options.allowsModelOverride,
-            },
+      resolveSubagentModel: (name) => {
+        if (name === 'review-preset') return resolveModel('picked-provider', 'picked-model');
+        if (name !== 'Human Name/family/model') return { ok: false };
+        const picked = resolveModel('canonical-id', 'family/model');
+        return {
+          ...picked,
+          selection: {
+            ...picked.selection,
+            config: { ...picked.selection.config, thinkingLevel: 'high' },
+          },
+        };
+      },
+      resolveAgentType: (typeKey, parentModel, _keys, _parent, swarmModel) => {
+        if (options.resolveAgentTypeError)
+          return { ok: false, error: options.resolveAgentTypeError };
+        if (options.brokenBinding && !swarmModel)
+          return { ok: false, error: 'Fixed model unavailable' };
+        const selected =
+          swarmModel ??
+          (options.modelMode === 'fixed'
+            ? resolveModel('bound', 'reviewer').selection
+            : parentModel);
+        if (!selected) return { ok: false, error: 'No model available' };
+        return {
+          ok: true,
+          config:
+            typeKey === 'agent:enso'
+              ? config
+              : {
+                  ...config,
+                  model: selected.config,
+                  typeKey,
+                  tools: 'readonly',
+                  lockedProfileId: undefined,
+                },
+          expectedModel: selected.ref,
+          modelMode: options.modelMode ?? 'follow',
+          expectedToolIds: toolsFor(typeKey),
+          allowsModelOverride: options.allowsModelOverride,
+        };
+      },
       spawnParent: (identity, request) => {
         spawnParentCalls.push({ sessionId: identity.sessionId, cwd: request.cwd });
         queueMicrotask(() =>
@@ -266,12 +300,21 @@ async function setup(
         );
         return { ok: true };
       },
-      spawnChild: (identity, cwd, spawnConfig, resumeFile) => {
+      spawnChild: (identity, cwd, spawnConfig, resumeFile, swarm) => {
+        if (
+          swarm &&
+          !parseAgentCommand({ type: 'spawn-child', identity, cwd, config: spawnConfig, swarm })
+        ) {
+          return { ok: false, error: 'Worker rejected spawn-child protocol' };
+        }
         spawnChildCalls.push({
           identity,
           cwd,
           providerId: spawnConfig.model.settingsProviderId,
           modelId: spawnConfig.model.modelId,
+          ...(spawnConfig.model.thinkingLevel
+            ? { thinkingLevel: spawnConfig.model.thinkingLevel }
+            : {}),
           ...(resumeFile ? { resumeFile } : {}),
         });
         if (options.rejectChild) {
@@ -282,8 +325,8 @@ async function setup(
           return { ok: true };
         }
         const altered = proofOverride?.(config) ?? {};
-        queueMicrotask(() =>
-          service.observe({
+        queueMicrotask(() => {
+          const ready = {
             type: 'child-ready',
             identity,
             seq: 1,
@@ -292,16 +335,17 @@ async function setup(
               spawnSpecId: altered.spawnSpecId ?? config.spawnSpecId,
               typeKey: spawnConfig.typeKey,
               model: {
-                providerId: spawnConfig.model.settingsProviderId,
-                modelId: spawnConfig.model.modelId,
+                providerId: (altered.model ?? spawnConfig.model).settingsProviderId,
+                modelId: (altered.model ?? spawnConfig.model).modelId,
               },
               toolIds: toolsFor(spawnConfig.typeKey),
               loadedSkillBindingIds: config.skillBindingIds,
               loadedMcpBindingIds: config.mcpBindingIds,
               systemPromptHash: altered.systemPromptHash ?? config.systemPromptHash,
             },
-          })
-        );
+          } as const;
+          service.observe(swarm ? parseAgentWorkerEvent(ready)! : ready);
+        });
         return { ok: true };
       },
       promptChild: (_identity, _requestId, task) => {
@@ -732,6 +776,152 @@ describe('parent-ready 级联恢复 child（§7.3）', () => {
     await settle();
     return identity;
   }
+
+  describe('Swarm model selection', () => {
+    async function prepare(options: SetupOptions, wrongModel = false) {
+      const fixture = await setup(
+        wrongModel
+          ? (config) => ({ model: { ...config.model, modelId: 'unexpected' } })
+          : undefined,
+        options
+      );
+      const parent = await ready(fixture, crypto.randomUUID());
+      const swarmChild = { swarmId: 'swarm-pick', memberName: 'qa', kind: 'verifier' } as const;
+      const spawn = (input: { model?: string; preferredModel?: string; defaultModel?: string }) =>
+        fixture.service.spawnSwarmWorker({
+          parentConversationId: parent.sessionId,
+          cwd: fixture.projectPath,
+          ...swarmChild,
+          swarmChild,
+          ...input,
+        });
+      return { ...fixture, spawn };
+    }
+
+    it.each([
+      ['fixed', 'picked/ref', 'previous/model', 'role/ref', 'picked/ref', 'explicit'],
+      ['fixed', 'review-preset', undefined, 'role/ref', 'picked-provider/picked-model', 'explicit'],
+      [
+        'fixed',
+        undefined,
+        'previous/family/model',
+        'role/ref',
+        'previous/family/model',
+        'restored',
+      ],
+      ['fixed', undefined, 'missing/old', 'role/ref', 'bound/reviewer', 'agent-type'],
+      ['fixed', undefined, undefined, 'role/ref', 'bound/reviewer', 'agent-type'],
+      ['agent_pick', undefined, 'missing/old', 'role/ref', 'role/ref', 'role-default'],
+      ['follow', undefined, undefined, 'role/family/ref', 'role/family/ref', 'role-default'],
+      ['agent_pick', undefined, 'missing/old', 'missing/default', 'provider/model', 'coordinator'],
+      ['follow', undefined, undefined, undefined, 'provider/model', 'coordinator'],
+    ] as const)(
+      '%s explicit=%s preferred=%s default=%s selects %s (%s)',
+      async (modelMode, model, preferredModel, defaultModel, expected, modelSource) => {
+        const f = await prepare({ modelMode, unavailableProvider: 'missing' });
+        const result = await f.spawn({ model, preferredModel, defaultModel });
+        expect(result).toMatchObject({ model: expected, modelSource });
+        const actual = f.spawnChildCalls[0];
+        expect(`${actual.providerId}/${actual.modelId}`).toBe(expected);
+      }
+    );
+
+    it.each([
+      ['fixed', undefined, 'bound/reviewer', 'agent-type'],
+      ['follow', 'role/ref', 'role/ref', 'role-default'],
+    ] as const)(
+      'can use %s even if the running coordinator model has since been removed',
+      async (modelMode, defaultModel, model, modelSource) => {
+        const f = await prepare({ modelMode, unavailableProvider: 'provider' });
+        expect(await f.spawn({ defaultModel })).toMatchObject({ model, modelSource });
+      }
+    );
+
+    it('resolves a pool display name with slashes before treating it as a raw id, preserving the preset', async () => {
+      const f = await prepare({ modelMode: 'fixed', brokenBinding: true });
+      expect(await f.spawn({ model: 'Human Name/family/model' })).toMatchObject({
+        model: 'canonical-id/family/model',
+        modelSource: 'explicit',
+      });
+      expect(f.spawnChildCalls[0].thinkingLevel).toBe('high');
+    });
+
+    it('a usable restored reference can supersede a lost binding, a missing one cannot escape fixed', async () => {
+      const f = await prepare({
+        modelMode: 'fixed',
+        brokenBinding: true,
+        unavailableProvider: 'missing',
+      });
+      await expect(
+        f.spawn({ preferredModel: 'missing/a', defaultModel: 'role/ref' })
+      ).rejects.toThrow();
+      expect(f.spawnChildCalls).toHaveLength(0);
+      expect(await f.spawn({ preferredModel: 'prev/available' })).toMatchObject({
+        model: 'prev/available',
+        modelSource: 'restored',
+      });
+    });
+
+    it.each(['missing/bad', 'bad-name', '', '   ', 'p/', '/unbound'])(
+      'rejects invalid explicit model %j before reserving a worker',
+      async (model) => {
+        const f = await prepare({ modelMode: 'fixed', unavailableProvider: 'missing' });
+        await expect(f.spawn({ model, defaultModel: 'role/default' })).rejects.toThrow();
+        expect(f.spawnChildCalls).toHaveLength(0);
+        expect(f.rendererEvents.some((e) => e.type === 'child-reserved')).toBe(false);
+      }
+    );
+
+    it('dismisses a worker whose child-ready proof disagrees with the selected model', async () => {
+      const f = await prepare({}, true);
+      const observed = vi.spyOn(f.service, 'observe');
+      await expect(f.spawn({ model: 'picked/model' })).rejects.toThrow(/model/i);
+      expect(observed).toHaveReturnedWith(false);
+      expect(f.dismissedChildren).toEqual([f.spawnChildCalls[0].identity]);
+      expect(f.index.currentIdentity(f.spawnChildCalls[0].identity.sessionId)).toBeUndefined();
+    });
+  });
+
+  it('Swarm 预约身份能穿过真实 spawn/ready/prompt 协议，冷启动不当成普通 coworker 恢复', async () => {
+    const fixture = await setup();
+    const parent = await ready(fixture, crypto.randomUUID());
+    const swarmChild = { swarmId: 'swarm-review', memberName: 'qa', kind: 'verifier' } as const;
+    const { identity } = await fixture.service.spawnSwarmWorker({
+      parentConversationId: parent.sessionId,
+      cwd: fixture.projectPath,
+      ...swarmChild,
+      swarmChild,
+    });
+    expect(identity.sessionId).toBe(`${parent.sessionId}::cw-${identity.instanceId}`);
+    expect(
+      parseAgentCommand({
+        type: 'prompt-child',
+        identity,
+        requestId: 'r',
+        task: { text: 'check', images: [], fileMentions: [] },
+      })
+    ).not.toBeNull();
+    const metadata = fixture.index.childMetadata(identity);
+    expect(parseChildConversationMetadata(metadata)).toMatchObject({
+      swarmId: swarmChild.swarmId,
+      agentInstanceId: identity.instanceId,
+    });
+    expect(parseChildConversationMetadata({ ...metadata, swarmId: 1 })).toBeNull();
+    const cold = await setup(undefined, {
+      persistedState: (id) => {
+        const childId = `${id}::cw-${identity.instanceId}`;
+        return {
+          conversations: {
+            [id]: { coworkerIds: [childId] },
+            [childId]: { sessionFile: 'qa.jsonl', child: { ...metadata, parentId: id } },
+          },
+        };
+      },
+    });
+    await ready(cold, crypto.randomUUID());
+    expect(cold.spawnChildCalls).toEqual([]);
+    expect(cold.resumeCoworkerCalls).toEqual([]);
+  });
 
   it.each([
     ['coworker', 'review-preset'],

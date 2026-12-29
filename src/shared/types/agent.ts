@@ -103,6 +103,13 @@ import { parseRequestBodyUsage, type RequestBodyUsage } from '../requestBodyUsag
 import { parseSmartCompactMode, type SmartCompactMode } from '../smartCompactMode';
 import { parseSshTimeoutSeconds } from '../sshTimeout';
 import {
+  parseSwarmToolRequest,
+  type SwarmChildConfig,
+  type SwarmEvent,
+  type SwarmToolRequest,
+  type SwarmToolResponse,
+} from '../swarm';
+import {
   isWebSearchChainEntry,
   WEB_SEARCH_CHAIN_MAX,
   type WebSearchChainEntry,
@@ -1121,6 +1128,8 @@ export interface ChildConversationMetadata {
   agentInstanceName: string;
   dispatchOrigin: 'typed-mention' | 'manual' | 'agent-tool';
   mode?: AgentMode;
+  /** Swarm 独立计数和恢复，不改变 typed child 的 UUID 或会话 ID。 */
+  swarmId?: string;
   lockedProfileId?: typeof ENSO_LOCKED_PROFILE_ID;
 }
 
@@ -1325,6 +1334,8 @@ export type AgentCommand =
       protectedActions?: boolean;
       /** 期望的 Plan 模式；与会话 jsonl 折叠结果不同时由 worker 追加切换条目 */
       planMode?: boolean;
+      /** 本地桌面会话是否暴露 Swarm 蜂群工具（创建时固化）。 */
+      swarmEnabled?: boolean;
       /** 做梦后台会话：硬锁 writeScope 到 candidate/*.md，禁用 bash/memory_write/subagent，改用 publish_wiki。 */
       dream?: {
         runId: string;
@@ -1341,6 +1352,8 @@ export type AgentCommand =
       /** Main-resolved active worker rules; omitted on resume when the child already has this hash. */
       systemPromptAppend?: string;
       memoryRulesHash?: string;
+      /** Swarm 工蜂上下文：存在时允许子会话运行在隔离副本 cwd 并装配 Swarm 专属工具与闸门。 */
+      swarm?: SwarmChildConfig;
     }
   | {
       type: 'prompt-child';
@@ -1355,6 +1368,24 @@ export type AgentCommand =
       identity: SessionIdentity | ChildSessionIdentity;
       requestId: string;
       response: AgentControlToolResponse;
+    }
+  | {
+      type: 'swarm-control-result';
+      identity: SessionIdentity | ChildSessionIdentity;
+      requestId: string;
+      response: SwarmToolResponse;
+    }
+  | {
+      type: 'swarm-sync-gates';
+      identity: SessionIdentity | ChildSessionIdentity;
+      coordinatorReadOnly?: boolean;
+      writeClaims?: readonly string[];
+      allowedCopyPaths?: readonly string[];
+    }
+  | {
+      type: 'append-swarm-events';
+      identity: SessionIdentity;
+      events: readonly SwarmEvent[];
     }
   | {
       type: 'dismiss-child';
@@ -1978,6 +2009,7 @@ export type RendererAgentEvent =
             type:
               | 'agent-control-invoke'
               | 'agent-control-cancel'
+              | 'swarm-control-invoke'
               | 'computer-invoke'
               | 'computer-cancel'
               | 'device-tool-invoke'
@@ -2270,6 +2302,13 @@ export type AgentWorkerEvent =
       seq: number;
       requestId: string;
       request: AgentControlToolRequest;
+    }
+  | {
+      type: 'swarm-control-invoke';
+      identity: SessionIdentity | ChildSessionIdentity;
+      seq: number;
+      requestId: string;
+      request: SwarmToolRequest;
     }
   | {
       type: 'agent-control-cancel';
@@ -3392,6 +3431,7 @@ export function parseChildConversationMetadata(value: unknown): ChildConversatio
       'agentInstanceName',
       'dispatchOrigin',
       'mode',
+      'swarmId',
       'lockedProfileId',
     ]) ||
     Object.keys(value).length < 6
@@ -3409,6 +3449,7 @@ export function parseChildConversationMetadata(value: unknown): ChildConversatio
       value.dispatchOrigin !== 'manual' &&
       value.dispatchOrigin !== 'agent-tool') ||
     (value.mode !== undefined && value.mode !== 'task' && value.mode !== 'coworker') ||
+    (value.swarmId !== undefined && (!isNonEmptyString(value.swarmId) || value.mode !== 'task')) ||
     (typeKey === 'agent:enso' && value.lockedProfileId !== ENSO_LOCKED_PROFILE_ID) ||
     (typeKey !== 'agent:enso' && value.lockedProfileId !== undefined)
   ) {
@@ -3900,6 +3941,7 @@ export function parseAgentCommand(value: unknown): AgentCommand | null {
           'refusalRetryPrompt',
           'protectedActions',
           'planMode',
+          'swarmEnabled',
           'dream',
         ]) ||
         !parseSessionIdentity(value.identity) ||
@@ -3988,13 +4030,16 @@ export function parseAgentCommand(value: unknown): AgentCommand | null {
         'resumeFile',
         'systemPromptAppend',
         'memoryRulesHash',
+        'swarm',
       ]) &&
         parseChildSessionIdentity(value.identity) &&
         typeof value.cwd === 'string' &&
         parseResolvedAgentTypeSpawnConfig(value.config) &&
         (value.resumeFile === undefined || isNonEmptyString(value.resumeFile)) &&
         (value.systemPromptAppend === undefined || isNonEmptyString(value.systemPromptAppend)) &&
-        (value.memoryRulesHash === undefined || isNonEmptyString(value.memoryRulesHash))
+        (value.memoryRulesHash === undefined || isNonEmptyString(value.memoryRulesHash)) &&
+        (value.swarm === undefined ||
+          (isRecord(value.swarm) && isNonEmptyString(value.swarm.memberName)))
         ? (value as unknown as AgentCommand)
         : null;
     case 'prompt-child':
@@ -4010,6 +4055,30 @@ export function parseAgentCommand(value: unknown): AgentCommand | null {
         parseAnySessionIdentity(value.identity) &&
         isNonEmptyString(value.requestId) &&
         parseAgentControlToolResponse(value.response)
+        ? (value as unknown as AgentCommand)
+        : null;
+    case 'swarm-control-result':
+      return hasExactKeys(value, ['type', 'identity', 'requestId', 'response']) &&
+        parseAnySessionIdentity(value.identity) &&
+        isNonEmptyString(value.requestId) &&
+        isRecord(value.response) &&
+        typeof value.response.ok === 'boolean'
+        ? (value as unknown as AgentCommand)
+        : null;
+    case 'swarm-sync-gates':
+      return hasOnlyKeys(value, [
+        'type',
+        'identity',
+        'coordinatorReadOnly',
+        'writeClaims',
+        'allowedCopyPaths',
+      ]) && parseAnySessionIdentity(value.identity)
+        ? (value as unknown as AgentCommand)
+        : null;
+    case 'append-swarm-events':
+      return hasExactKeys(value, ['type', 'identity', 'events']) &&
+        parseSessionIdentity(value.identity) &&
+        Array.isArray(value.events)
         ? (value as unknown as AgentCommand)
         : null;
     case 'dismiss-child': {
@@ -4770,6 +4839,12 @@ export function parseAgentWorkerEvent(value: unknown): AgentWorkerEvent | null {
       return hasExactKeys(value, ['type', 'identity', 'seq', 'requestId', 'request']) &&
         isNonEmptyString(value.requestId) &&
         parseAgentControlToolRequest(value.request)
+        ? (value as unknown as AgentWorkerEvent)
+        : null;
+    case 'swarm-control-invoke':
+      return hasExactKeys(value, ['type', 'identity', 'seq', 'requestId', 'request']) &&
+        isNonEmptyString(value.requestId) &&
+        parseSwarmToolRequest(value.request)
         ? (value as unknown as AgentWorkerEvent)
         : null;
     case 'agent-control-cancel':

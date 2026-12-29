@@ -32,6 +32,7 @@ import {
 import { listMcpOccupancyTools } from '../services/mcpOccupancy';
 import { getMcpToolCatalog } from '../services/mcpToolCatalog';
 import { settingsSecrets } from '../services/settingsSecrets';
+import { bundledSwarmSkillPaths } from '../services/swarmSkillPaths';
 import { getSourceAuthorityRegistry } from './agent';
 import { readSettings } from './settings';
 
@@ -82,7 +83,7 @@ function skillScanOptions(state: Record<string, unknown> | undefined, projectId?
     trustedProjectCode: projectId ? projectTrustedCode(state?.projects, projectId) : [],
     includeLocal: state?.loadLocalSkills !== false,
     includeHarness: !!projectId && state?.loadHarnessAssets === true,
-    additionalSkillPaths: bundledDesignSkillPaths(state),
+    additionalSkillPaths: [...bundledDesignSkillPaths(state), ...bundledSwarmSkillPaths(state)],
     pluginSkillPaths: menuPluginSkillPaths(),
     registered: registeredSkills(state),
   };

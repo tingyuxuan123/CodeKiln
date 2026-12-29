@@ -28,6 +28,14 @@ import type {
   GitWorktreeInfo,
 } from '@shared/types/git';
 import type { GitOperation } from '@shared/types/gitTools';
+import { isSwarmWorkingCopyPath } from './workingCopy/service';
+
+let hiddenWorktreeRoots: readonly string[] = [];
+
+/** 配置 Git 面板隐藏的内部工作副本根目录（如 Swarm 工作副本目录）。 */
+export function setHiddenWorktreeRoots(roots: readonly string[]): void {
+  hiddenWorktreeRoots = roots.filter((root) => root.length > 0);
+}
 
 const MAX_TEXT_BYTES = 2_000_000;
 const MAX_OUTPUT_BYTES = 8_000_000;
@@ -386,13 +394,22 @@ async function readSizedTextFile(target: string, size: number): Promise<string |
 export class GitRepository {
   private constructor(
     readonly cwd: string,
-    private readonly authorize: () => void
+    private readonly authorize: () => void,
+    private readonly excludedWorktreeRoots: readonly string[] = hiddenWorktreeRoots
   ) {}
 
-  static async open(cwd: string, authorize: () => void = () => {}): Promise<GitRepository> {
+  static async open(
+    cwd: string,
+    authorize: () => void = () => {},
+    options?: { readonly excludeWorktreeRoots?: readonly string[] }
+  ): Promise<GitRepository> {
     const root = withoutNewline(await text(cwd, ['rev-parse', '--show-toplevel']));
     authorize();
-    return new GitRepository(realpathSync(root), authorize);
+    return new GitRepository(
+      realpathSync(root),
+      authorize,
+      options?.excludeWorktreeRoots ?? hiddenWorktreeRoots
+    );
   }
 
   write(args: string[], privateIndex?: string, input?: string): Promise<Buffer> {
@@ -536,6 +553,12 @@ export class GitRepository {
       const [location, ...fields] = record.split('\0');
       if (!location.startsWith('worktree ') || fields.includes('bare')) return [];
       const target = path.normalize(location.slice(9));
+      if (
+        index > 0 &&
+        this.excludedWorktreeRoots.some((root) => isSwarmWorkingCopyPath(target, root))
+      ) {
+        return [];
+      }
       const branch = fields.find((field) => field.startsWith('branch refs/heads/'))?.slice(18);
       const oid = fields.find((field) => field.startsWith('HEAD '))?.slice(5);
       return [

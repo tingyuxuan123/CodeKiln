@@ -126,6 +126,102 @@ describe('settings sync from another window', () => {
   });
 });
 
+describe('Swarm role model hydration', () => {
+  async function hydrate(swarm: unknown) {
+    const store = settingsModule.useSettingsStore;
+    const hydration = store.persist.rehydrate();
+    resolveRead({
+      'enso-settings': { version: SETTINGS_VERSION, state: { ...store.getState(), swarm } },
+    });
+    await hydration;
+    return store.getState().swarm;
+  }
+
+  it('旧模型只迁移一次，连续局部修改角色与数量不覆盖其他角色，跟随可落盘再恢复', async () => {
+    const store = settingsModule.useSettingsStore;
+    const old = {
+      enabled: true,
+      maxActiveWorkers: 3,
+      maxWorkersPerSwarm: 6,
+      workerDefaultModel: 'old/model',
+    };
+    const migrated = await hydrate(old);
+    expect(migrated.roleDefaultModels).toEqual({
+      general: 'old/model',
+      readonly: 'old/model',
+      verifier: 'old/model',
+    });
+    const update = store.getState().updateSwarmSettings;
+    update({ roleDefaultModels: { readonly: null } });
+    update({ roleDefaultModels: { verifier: ' alt/verify ' } });
+    update({ maxActiveWorkers: 2 });
+    await flush();
+    const saved = {
+      ...old,
+      maxActiveWorkers: 2,
+      workerDefaultModel: null,
+      roleDefaultModels: { general: 'old/model', readonly: null, verifier: 'alt/verify' },
+    };
+    expect(store.getState().swarm).toEqual(saved);
+    expect(writeKey).toHaveBeenLastCalledWith(
+      'enso-settings',
+      expect.objectContaining({ state: expect.objectContaining({ swarm: saved }) })
+    );
+    expect(await hydrate({ ...saved, workerDefaultModel: 'stale/model' })).toEqual(saved);
+  });
+
+  it.each(['general', 'readonly', 'verifier'] as const)(
+    '即使只有 %s 需要规范化，重新水合也会修正',
+    async (role) => {
+      const roles = { general: 'p/g', readonly: 'p/r', verifier: 'p/v' };
+      const current = {
+        enabled: true,
+        maxActiveWorkers: 3,
+        maxWorkersPerSwarm: 5,
+        workerDefaultModel: null,
+      };
+      const hydrated = await hydrate({ ...current, roleDefaultModels: { ...roles, [role]: '  ' } });
+      expect(hydrated.roleDefaultModels).toEqual({ ...roles, [role]: null });
+    }
+  );
+
+  it('水合中其他设置先触发补写时，不能把旧模型或未修正的槽位写回磁盘', async () => {
+    const store = settingsModule.useSettingsStore;
+    const hydration = store.persist.rehydrate();
+    const before = writeKey.mock.calls.length;
+    resolveRead({
+      'enso-settings': {
+        version: SETTINGS_VERSION,
+        state: {
+          ...store.getState(),
+          terminalShell: 'invalid-shell',
+          swarm: {
+            workerDefaultModel: 'stale/model',
+            roleDefaultModels: { general: null, verifier: ' p/v ' },
+          },
+        },
+      },
+    });
+    await hydration;
+    await flush();
+    const writes = writeKey.mock.calls.slice(before);
+    expect(writes.length).toBeGreaterThan(0);
+    for (const write of writes) {
+      expect(write).toMatchObject([
+        'enso-settings',
+        {
+          state: {
+            swarm: {
+              workerDefaultModel: null,
+              roleDefaultModels: { general: null, readonly: null, verifier: 'p/v' },
+            },
+          },
+        },
+      ]);
+    }
+  });
+});
+
 describe('settings subagent model availability', () => {
   it('协作开关保留限制与用户偏好，坏配置只回退异常字段', async () => {
     const store = settingsModule.useSettingsStore;

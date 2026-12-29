@@ -75,6 +75,7 @@ describe('persistent selection colour contract', () => {
     ['ImportSessionDialog.tsx', /selected\?\.path === session\.path\s*\?\s*'([^']+)'/],
     ['GroupChips.tsx', /selected\s*\?\s*'([^']+)'/],
     ['PlanModeToggle.tsx', /active\s*\?\s*'([^']+)'/],
+    ['ExecutionModePicker.tsx', /selected\s*\?\s*'([^']+)'/],
     ['AskUserResult.tsx', /selected\s*\?\s*'([^']+)'/],
   ])('%s persistent choices compile to the shared selection surface', async (file, expression) => {
     let source = readFileSync(new URL(`../components/chat/${file}`, import.meta.url), 'utf8');

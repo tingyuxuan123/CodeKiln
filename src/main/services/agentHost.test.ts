@@ -845,6 +845,7 @@ describe('resolveAgentTypeSpawnConfig 类型级选模和推理预设', () => {
         ok: true,
         expectedModel: { providerId: 'p1', modelId: expected },
         config: { model: { settingsProviderId: 'p1', modelId: expected } },
+        modelMode: modelMode ?? 'fixed',
         allowsModelOverride: allows,
       });
     }
@@ -860,6 +861,38 @@ describe('resolveAgentTypeSpawnConfig 类型级选模和推理预设', () => {
       ok: true,
       expectedModel: parent.selection.ref,
     });
+  });
+
+  it('Swarm model selection: only an already resolved higher-priority pick supersedes a broken fixed model', () => {
+    setTypeSettings({ modelMode: 'fixed', modelId: 'deleted' });
+    const parent = resolveModelSelection('p1', 'parent', new Set());
+    const pick = resolveModelSelection('p1', 'strong', new Set());
+    if (!parent.ok || !pick.ok) throw new Error('missing fixture');
+    expect(resolveAgentTypeSpawnConfig(`custom:${TYPE_ID}`, parent.selection, new Set()).ok).toBe(
+      false
+    );
+    expect(
+      resolveAgentTypeSpawnConfig(`custom:${TYPE_ID}`, parent.selection, new Set(), {
+        swarmModel: pick.selection,
+      })
+    ).toMatchObject({
+      ok: true,
+      modelMode: 'fixed',
+      allowsModelOverride: false,
+      expectedModel: pick.selection.ref,
+      config: { model: pick.selection.config, tools: 'readonly' },
+    });
+  });
+
+  it('Swarm model selection: a fixed agent type does not need an available fallback model', () => {
+    setTypeSettings({ modelMode: 'fixed' });
+    expect(resolveAgentTypeSpawnConfig(`custom:${TYPE_ID}`, undefined, new Set())).toMatchObject({
+      ok: true,
+      modelMode: 'fixed',
+      expectedModel: { providerId: 'p1', modelId: 'strong' },
+    });
+    setTypeSettings({ modelMode: 'follow' });
+    expect(resolveAgentTypeSpawnConfig(`custom:${TYPE_ID}`, undefined, new Set()).ok).toBe(false);
   });
 
   it('显式 fixed 缺少绑定时拒绝启动，不回退父会话', () => {

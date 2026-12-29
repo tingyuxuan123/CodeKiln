@@ -51,6 +51,7 @@
 | [virtuoso-scrolltoindex-index-space.md](virtuoso-scrolltoindex-index-space.md) | 导航条/搜索跳转点哪条都跳到最新一条：scrollToIndex 误叠 firstItemIndex 原点被钳到末行 |
 | [scrollbar-gutter-streaming-jitter.md](scrollbar-gutter-streaming-jitter.md) | 会话执行中聊天区上下抖：自定义定宽滚动条出现/消失让内容重新折行 |
 | [coworker-restart-adopt.md](coworker-restart-adopt.md) | 重启后 coworker 的 tab 还在，subagent list 却是空的，给原 agentId 发消息报 not-found |
+| [swarm-delivery.md](swarm-delivery.md) | 工蜂显示工作中却没收到直发，旧结果串到新蜂群，或暂停后仍重试 |
 | [pi-project-trust-default.md](pi-project-trust-default.md) | 无报错；打开带 `.pi/extensions` 或项目包的仓库，其代码即在 worker 里运行、缺包还会自动安装 |
 | [mermaid-png-root-html-labels.md](mermaid-png-root-html-labels.md) | PNG 单测通过，真机点击却总下载 SVG；Mermaid 根级 htmlLabels 优先于 flowchart 配置 |
 | [koffi-view-electron-sandbox.md](koffi-view-electron-sandbox.md) | Windows `ax()`/`getState` 报 AX_WORKER_EXITED；单测和 Node 探针全绿，只在 Electron 里崩 |

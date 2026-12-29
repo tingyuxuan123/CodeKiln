@@ -49,6 +49,7 @@ import {
   normalizeStatusLineSegments,
   type StatusLineSegmentId,
 } from '@shared/statusLine';
+import { DEFAULT_SWARM_SETTINGS, normalizeSwarmSettings } from '@shared/swarm';
 import { parseTerminalShell } from '@shared/terminalShell';
 import { DEFAULT_DISABLED_BUILTIN_TOOLS } from '@shared/types';
 import type { AgentMode, SourceAuthorityProjection } from '@shared/types/agent';
@@ -222,6 +223,7 @@ const initialState = {
   notifyMainAgentOnly: true,
   maxActiveCoworkers: DEFAULT_MAX_ACTIVE_COWORKERS,
   collaboration: DEFAULT_COLLABORATION,
+  swarm: DEFAULT_SWARM_SETTINGS,
   autoRetryLimit: DEFAULT_AUTO_RETRY_LIMIT,
   sshTimeoutSeconds: DEFAULT_SSH_TIMEOUT_SECONDS,
   generationStallTimeoutMin: 0,
@@ -419,6 +421,17 @@ export const useSettingsStore = create<SettingsState>()(
         set((state) => ({
           collaboration: normalizeCollaboration({ ...state.collaboration, ...patch }),
         })),
+      updateSwarmSettings: (patch) =>
+        set((state) => {
+          const current = normalizeSwarmSettings(state.swarm);
+          return {
+            swarm: normalizeSwarmSettings({
+              ...current,
+              ...patch,
+              roleDefaultModels: { ...current.roleDefaultModels, ...patch.roleDefaultModels },
+            }),
+          };
+        }),
       setAutoRetryLimit: (value) => set({ autoRetryLimit: normalizeAutoRetryLimit(value) }),
       setSshTimeoutSeconds: (value) =>
         set({ sshTimeoutSeconds: normalizeSshTimeoutSeconds(value) }),
@@ -1102,6 +1115,8 @@ export const useSettingsStore = create<SettingsState>()(
       merge: (persisted, current) => mergeSettingsState(persisted, current),
       partialize: (state) => ({
         ...state,
+        // 水合守卫可能先为其他字段补写，任何快照都不能带回旧工蜂模型。
+        swarm: normalizeSwarmSettings(state.swarm),
         uiFontSize: normalizeUiFontSize(state.uiFontSize),
         chatTypography: normalizeDesktopChatTypography(state.chatTypography),
         fileOpenRules: normalizeFileOpenRules(state.fileOpenRules),
@@ -1155,6 +1170,19 @@ export const useSettingsStore = create<SettingsState>()(
         const maxActiveCoworkers = normalizeMaxActiveCoworkers(s.maxActiveCoworkers);
         if (!validCollaboration(s.collaboration)) {
           useSettingsStore.setState({ collaboration: normalizeCollaboration(s.collaboration) });
+        }
+        const normalizedSwarm = normalizeSwarmSettings(s.swarm);
+        if (
+          !s.swarm ||
+          s.swarm.enabled !== normalizedSwarm.enabled ||
+          s.swarm.maxActiveWorkers !== normalizedSwarm.maxActiveWorkers ||
+          s.swarm.maxWorkersPerSwarm !== normalizedSwarm.maxWorkersPerSwarm ||
+          s.swarm.workerDefaultModel !== normalizedSwarm.workerDefaultModel ||
+          s.swarm.roleDefaultModels?.general !== normalizedSwarm.roleDefaultModels.general ||
+          s.swarm.roleDefaultModels?.readonly !== normalizedSwarm.roleDefaultModels.readonly ||
+          s.swarm.roleDefaultModels?.verifier !== normalizedSwarm.roleDefaultModels.verifier
+        ) {
+          useSettingsStore.setState({ swarm: normalizedSwarm });
         }
         if (maxActiveCoworkers !== s.maxActiveCoworkers) {
           useSettingsStore.setState({ maxActiveCoworkers });

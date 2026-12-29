@@ -91,6 +91,7 @@ const mocks = vi.hoisted(() => ({
   isReady: vi.fn((_identity: SessionIdentity) => true),
   workspaceTreeRunning: vi.fn(() => false),
   sendComputerResult: vi.fn(),
+  sendSwarmControlResult: vi.fn(),
   sendAgentCommand: vi.fn(() => ({ ok: true })),
   computerInvoke: vi.fn(),
   computerCloseAll: vi.fn(),
@@ -180,6 +181,7 @@ vi.mock('../services/oauthProviders', () => ({
   readStoredOauthCredentialKeys: mocks.credentials,
 }));
 vi.mock('../services/agentHost', () => ({
+  appendSwarmEvents: vi.fn(() => ({ ok: true })),
   abortSession: mocks.abortSession,
   compactSession: mocks.compactSession,
   forgetParentToolProfile: vi.fn(),
@@ -236,6 +238,7 @@ vi.mock('../services/agentHost', () => ({
   sendBrowserResultToSession: mocks.sendBrowserResult,
   sendDesignResultToSession: mocks.sendDesignResult,
   sendComputerResultToSession: mocks.sendComputerResult,
+  sendSwarmControlResult: mocks.sendSwarmControlResult,
   sendAgentCommand: mocks.sendAgentCommand,
   registerPluginSessionBridge: mocks.registerPluginSessionBridge,
   releaseParentSession: mocks.releaseParentSession,
@@ -326,6 +329,7 @@ vi.mock('./capabilities', () => ({
     isDetached: mocks.isDetached,
     workspaceTreeRunning: mocks.workspaceTreeRunning,
     childProof: mocks.childProof,
+    childMetadata: vi.fn(),
     prepareParent: mocks.prepareParent,
     observe: mocks.observeIndex,
     forgetUnpublishedParent: mocks.forgetUnpublishedParent,
@@ -370,10 +374,12 @@ vi.mock('./worktree', () => ({
   removeRegisteredWorktree: mocks.removeRegisteredWorktree,
 }));
 
+import { AgentDispatchService } from '../services/agentDispatchService';
 import { resolveSubagentModelSelection, rewindSession } from '../services/agentHost';
 import { AgentSessionIndex } from '../services/agentSessionIndex';
 import { getPairCatalog, updateRemoteCatalog } from '../services/remoteHost/catalog';
 import { dispatchRemoteRequest } from '../services/remoteHost/rpc';
+import { SwarmService } from '../services/swarmService';
 import { disposeDeviceRequests, getSourceAuthorityRegistry, registerAgentHandlers } from './agent';
 import { registerDeviceHostHandlers } from './deviceHost';
 
@@ -384,6 +390,108 @@ const sender = {
 const event = { sender };
 
 describe('agent IPC Main identity boundary', () => {
+  it('Main 按同代父会话的 Plan 状态限制 Swarm 协调者和工蜂，未启用 Plan 的普通会话不误拦', async () => {
+    const emit = mocks.setAgentEventListener.mock.calls.at(-1)![0];
+    const parent = { sessionId: 'swarm-parent', generation: crypto.randomUUID() };
+    const instanceId = crypto.randomUUID();
+    const child = {
+      sessionId: `${parent.sessionId}::cw-${instanceId}`,
+      generation: crypto.randomUUID(),
+      parent,
+      instanceId,
+      instanceName: 'worker',
+      typeKey: 'builtin:worker',
+    };
+    const invoke = vi
+      .spyOn(SwarmService.prototype, 'handleToolInvoke')
+      .mockResolvedValue({ ok: true, text: 'allowed' });
+    let seq = 0;
+    const call = async (
+      identity: SessionIdentity,
+      request: Record<string, unknown>,
+      allowed: boolean
+    ) => {
+      const requestId = crypto.randomUUID();
+      invoke.mockClear();
+      emit({ type: 'swarm-control-invoke', identity, requestId, seq: ++seq, request });
+      await Promise.resolve();
+      expect(invoke).toHaveBeenCalledTimes(allowed ? 1 : 0);
+      expect(mocks.sendSwarmControlResult).toHaveBeenLastCalledWith(
+        identity,
+        requestId,
+        expect.objectContaining({ ok: allowed })
+      );
+    };
+    const post = { op: 'board_post', to: ['coordinator'], text: 'ping', intent: 'question' };
+    const spawn = {
+      op: 'spawn',
+      toolCallId: 'c',
+      workers: [{ name: 'dev', kind: 'general', brief: 'work' }],
+    };
+    try {
+      emit({ type: 'parent-ready', identity: parent, seq: ++seq, sessionFile: '/tmp/swarm.jsonl' });
+      await call(parent, spawn, true);
+      await call(child, post, true);
+      for (const pending of [undefined, { planId: 'p', title: 'Plan', text: 'steps' }]) {
+        emit({
+          type: 'plan-state',
+          identity: parent,
+          seq: ++seq,
+          state: { active: true, pending, resolutions: {} },
+        });
+        await call(parent, spawn, false);
+        await call(child, post, false);
+        await call(child, { op: 'board_read' }, true);
+      }
+      emit({
+        type: 'plan-state',
+        identity: parent,
+        seq: ++seq,
+        state: { active: false, resolutions: {} },
+      });
+      await call(child, post, true);
+      await call({ ...parent, generation: crypto.randomUUID() }, spawn, false);
+    } finally {
+      invoke.mockRestore();
+    }
+  });
+
+  it('Swarm model selection: a refused child-ready is not published to the renderer or Swarm', () => {
+    const emit = mocks.setAgentEventListener.mock.calls.at(-1)![0];
+    const parent = { sessionId: 'parent', generation: crypto.randomUUID() };
+    const instanceId = crypto.randomUUID();
+    const identity = {
+      sessionId: `parent::cw-${instanceId}`,
+      parent,
+      instanceId,
+      generation: crypto.randomUUID(),
+      typeKey: 'builtin:worker',
+      instanceName: 'dev',
+    };
+    const ready = {
+      type: 'child-ready',
+      identity,
+      seq: 1,
+      sessionFile: 'child.jsonl',
+      proof: { model: { providerId: 'other', modelId: 'wrong' } },
+    };
+    const observe = vi.spyOn(AgentDispatchService.prototype, 'observe').mockReturnValueOnce(false);
+    const swarm = vi.spyOn(SwarmService.prototype, 'observeWorkerEvent');
+    try {
+      mocks.broadcast.mockClear();
+      emit(ready);
+      expect(observe).toHaveBeenCalledWith(ready);
+      expect(mocks.broadcast).not.toHaveBeenCalledWith(
+        IPC_CHANNELS.AGENT_EVENT,
+        expect.objectContaining({ type: 'child-ready' })
+      );
+      expect(swarm).not.toHaveBeenCalledWith(ready);
+    } finally {
+      observe.mockRestore();
+      swarm.mockRestore();
+    }
+  });
+
   it('转发 worker 的 child-reserved 时不采信仅 Main 可指定的 modelOverride', () => {
     const emit = mocks.setAgentEventListener.mock.calls.at(-1)![0];
     const parent = { sessionId: 'parent', generation: crypto.randomUUID() };

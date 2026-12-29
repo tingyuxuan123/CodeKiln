@@ -935,4 +935,25 @@ describe('AI 提交草稿的 Git 上下文', () => {
       })
     ).rejects.toMatchObject({ code: 'invalid-path' });
   });
+
+  it('过滤内部 Swarm 工作副本 worktree，保留普通 linked worktree', async () => {
+    writeFileSync(join(repo, 'seed.txt'), 'seed\n');
+    git(repo, 'add', '.');
+    git(repo, 'commit', '-qm', 'seed');
+    const swarmRoot = join(root, 'swarm-copies');
+    const swarmCopy = join(swarmRoot, 'w1', 'repo');
+    const userWorktree = join(root, 'user-wt');
+    mkdirSync(join(swarmRoot, 'w1'), { recursive: true });
+    git(repo, 'worktree', 'add', '--detach', swarmCopy, 'HEAD');
+    git(repo, 'worktree', 'add', '-b', 'feat-user', userWorktree, 'HEAD');
+
+    const repository = await GitRepository.open(repo, () => {}, {
+      excludeWorktreeRoots: [swarmRoot],
+    });
+    const status = await repository.panelStatus();
+    const paths = status.worktrees?.map((wt) => realpathSync(wt.path)) ?? [];
+    expect(paths).toContain(realpathSync(repo));
+    expect(paths).toContain(realpathSync(userWorktree));
+    expect(paths).not.toContain(realpathSync(swarmCopy));
+  });
 });

@@ -41,6 +41,7 @@ import { DetailRows, PickList, setFilteredIds } from './AssetPickList';
 import { CollaborationSettings } from './CollaborationSettings';
 import { NewSessionBadge } from './NewSessionBadge';
 import { SETTINGS_CARD_CLASS, SettingsPageHeader, SettingsRow } from './SettingsLayout';
+import { SwarmSettings } from './SwarmSettings';
 
 export function AgentTypesSettings() {
   const { t } = useI18n();
@@ -64,6 +65,7 @@ export function AgentTypesSettings() {
         )}
       />
       <CollaborationSettings />
+      <SwarmSettings />
       {hasSubagentModels && (
         <Button
           variant="outline"

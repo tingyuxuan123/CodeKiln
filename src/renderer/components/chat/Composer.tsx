@@ -72,9 +72,9 @@ import { COMPOSER_DROP_ID } from './dragDrop';
 import { applyInjectedDraft } from './injectedDraft';
 import { MentionChip } from './MentionChip';
 import { MentionEditor, type MentionEditorHandle, type MentionEditorState } from './MentionEditor';
-import { MentionPicker } from './MentionPicker';
+import { MentionPicker, type SwarmWorkerMentionOption } from './MentionPicker';
 import { requestOpenChatModelPicker } from './ModelPicker';
-import type { ComposerPayload, MentionSegment } from './mentionComposer';
+import type { ComposerPayload, MentionSegment, SwarmRecipient } from './mentionComposer';
 import {
   createEditorPayload,
   mentionPopupLayout,
@@ -142,6 +142,8 @@ interface ComposerProps {
   chatCandidates?: ChatMentionCandidate[];
   /** 过去会话辅助元信息（相对时间与跨项目归属，供 @ 弹窗展示） */
   chatMeta?: ReadonlyMap<string, ChatMentionMeta>;
+  /** 当前运行中 Swarm 的活跃工蜂列表，展示在 @ 弹窗顶部以供直发 */
+  swarmWorkers?: readonly SwarmWorkerMentionOption[];
   /** 浏览不自动 spawn：用户开始打字/聚焦输入框时再拉 worker */
   onActivate?: () => void;
   onSend: (payload: ComposerPayload) => boolean | undefined | Promise<boolean | undefined>;
@@ -186,6 +188,7 @@ export function Composer({
   onInitialRecipientConsumed,
   chatCandidates,
   chatMeta,
+  swarmWorkers,
   onActivate,
   onSend,
   onAbort,
@@ -253,6 +256,7 @@ export function Composer({
   const draftStateRef = useRef({ images, slash });
   draftStateRef.current = { images, slash };
   const [recipient, setRecipient] = useState<AgentTypeMentionCandidate>();
+  const swarmRecipient = useRef<SwarmRecipient | undefined>(undefined);
   const prevFocusKeyRef = useRef<string | undefined>(undefined);
   const restoringDraft = useRef(false);
   const sendingRef = useRef(false);
@@ -361,9 +365,28 @@ export function Composer({
   const [editorHasMentions, setEditorHasMentions] = useState(false);
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
   const mentionGroups = useMentionSearch(cwd, mentionQuery, chatCandidates);
+  // 直发只接受开头的 @worker；正文中的 @、命令和已有代理收件人不提供误导性候选。
+  const matchingSwarmWorkers = useMemo(() => {
+    if (
+      !swarmWorkers ||
+      recipient ||
+      slash ||
+      mentionQuery === null ||
+      editorPlain.trimStart() !== `@${mentionQuery}`
+    )
+      return [];
+    const q = mentionQuery.trim().toLocaleLowerCase();
+    return swarmWorkers.filter(
+      (w) =>
+        w.name.toLocaleLowerCase().includes(q) || (w.title ?? '').toLocaleLowerCase().includes(q)
+    );
+  }, [swarmWorkers, recipient, slash, mentionQuery, editorPlain]);
   const mentionItems = useMemo(
-    () => flattenMentionRoot(mentionGroups, mentionQuery ?? ''),
-    [mentionGroups, mentionQuery]
+    () => [
+      ...matchingSwarmWorkers.map((worker) => ({ type: 'swarm' as const, worker })),
+      ...flattenMentionRoot(mentionGroups, mentionQuery ?? ''),
+    ],
+    [matchingSwarmWorkers, mentionGroups, mentionQuery]
   );
   const [slashQuery, setSlashQuery] = useState<string | null>(null);
   const [skillQuery, setSkillQuery] = useState<string | null>(null);
@@ -381,6 +404,13 @@ export function Composer({
   const handleEditorState = useCallback(
     (state: MentionEditorState) => {
       pluginEditRevision.current++;
+      // 明确点选的收件人绑定当时的轮次。只改正文保留绑定，删改开头的 @名字 则解除。
+      if (
+        swarmRecipient.current &&
+        /^\s*@(\S+)/.exec(state.plainText)?.[1] !== swarmRecipient.current.name
+      ) {
+        swarmRecipient.current = undefined;
+      }
       const first = state.segments[0];
       const folded =
         !restoringDraft.current && !composingRef.current && first?.type === 'text'
@@ -419,6 +449,7 @@ export function Composer({
           images: current.images,
           slash: current.slash,
           recipient: current.recipient,
+          swarmRecipient: swarmRecipient.current,
           designStyleId: current.styleId ?? undefined,
         });
       }
@@ -460,6 +491,7 @@ export function Composer({
       images,
       slash,
       recipient,
+      swarmRecipient: swarmRecipient.current,
       designStyleId: styleId ?? undefined,
     });
   }, [images, slash, recipient, focusKey, styleId]);
@@ -471,6 +503,7 @@ export function Composer({
       const draft = focusKey ? drafts.get(focusKey) : undefined;
       restoringDraft.current = true;
       prevFocusKeyRef.current = focusKey;
+      swarmRecipient.current = draft?.swarmRecipient;
       editorRef.current?.setSegments(draft?.segments ?? []);
       restoringDraft.current = false;
       boundIds.current = new Set(
@@ -576,6 +609,17 @@ export function Composer({
     const item = slashListRef.current?.children[activeIndex] as HTMLElement | undefined;
     item?.scrollIntoView({ block: 'nearest' });
   }, [activeIndex]);
+
+  const pickSwarmWorker = useCallback(
+    ({ swarmId, name }: SwarmRecipient) => {
+      if (editBlocked() || sendingRef.current) return;
+      editorRef.current?.consumeToken('@');
+      swarmRecipient.current = { swarmId, name };
+      editorRef.current?.insertText(`@${name} `);
+      setMentionQuery(null);
+    },
+    [editBlocked]
+  );
 
   const pickMention = useCallback((candidate: MentionCandidate) => {
     if (candidate.kind === 'agent-type') {
@@ -772,6 +816,7 @@ export function Composer({
           return;
         }
         const item = mentionItems[activeIndex];
+        if (item?.type === 'swarm') pickSwarmWorker(item.worker);
         if (item?.type === 'item') pickMention(item.candidate);
       } else if (popupKind === 'plugin') {
         const item = pluginItems[activeIndex];
@@ -816,6 +861,7 @@ export function Composer({
       mentionGroups,
       mentionItems,
       pickMention,
+      pickSwarmWorker,
       pickPlugin,
       pluginItems,
       popupKind,
@@ -854,6 +900,7 @@ export function Composer({
       slash: promptKey ? null : slash,
       images,
       recipient,
+      swarmRecipient: swarmRecipient.current,
     });
     // A draft for this session must not leak into an explicit @agent dispatch or local command.
     const attached =
@@ -1071,6 +1118,8 @@ export function Composer({
           onOpenFolderIdChange={setOpenFolderId}
           onFolderIndexChange={setFolderIndex}
           onSelect={pickMention}
+          swarmWorkers={matchingSwarmWorkers}
+          onSelectSwarmWorker={pickSwarmWorker}
           chatMeta={chatMeta}
           left={popupLayout.left}
           flyoutWidth={popupLayout.flyoutWidth}

@@ -4,6 +4,7 @@ import { chatBodyTypographyStyle } from '@shared/chatTypography';
 import { type PlanNoteKind, parsePlanMessage, splitPlanPrefix } from '@shared/planMode';
 import { SHELL_FAILURE_DISPLAY } from '@shared/shellFailure';
 import { parseSkillInvocation } from '@shared/skillCommands';
+import { parseCoordinatorSwarmDelivery, parseWorkerSwarmDelivery } from '@shared/swarm';
 import type {
   AgentRunProgress,
   AgentSessionCustomEntry,
@@ -60,6 +61,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import { SwarmDeliveryRow } from '@/components/swarm/SwarmDeliveryRow';
 import {
   Dialog,
   DialogContent,
@@ -416,10 +418,17 @@ function PlanNoteBanner({ note }: { note: PlanNoteKind }) {
 const MAIN_AGENT_BLOCK =
   /^<message-from-main-agent>\n?([\s\S]*?)\n?<\/message-from-main-agent>\s*$/;
 
-/** 是否为主 agent 发来的消息(决定气泡靠左与配色;role 前缀在前时也识别) */
-function isFromMainAgent(text: string): boolean {
-  const role = ROLE_PREFIX.exec(text);
-  return MAIN_AGENT_BLOCK.test(role ? text.slice(role[0].length) : text);
+/** 工蜂首条消息也会带角色说明。只剥离首个角色前缀，布局、操作栏和正文共用解析结果。 */
+function parseUserEnvelope(text: string) {
+  const prefix = ROLE_PREFIX.exec(text);
+  const rest = prefix ? text.slice(prefix[0].length) : text;
+  const fromMain = MAIN_AGENT_BLOCK.exec(rest);
+  const block = SYNTHETIC_BLOCK.exec(rest);
+  const swarmDelivery =
+    block?.[1] === 'agent-notification'
+      ? parseCoordinatorSwarmDelivery(block[2])
+      : parseWorkerSwarmDelivery(rest);
+  return { role: prefix?.[1], rest, fromMain, block, swarmDelivery };
 }
 
 /** 气泡里的 chip 与输入框同款：正文字号、24/14 行高、bg-info/10 */
@@ -920,14 +929,33 @@ function SubagentNotification({ notices }: { notices: SubagentNotice[] }) {
 /** 用户气泡：识别合成标记,渲染成系统事件行 / 角色块 / 来源徽章而非原始 XML */
 function UserText({
   text,
+  envelope = parseUserEnvelope(text),
   searchQuery = '',
   activeNth = -1,
 }: {
   text: string;
+  envelope?: ReturnType<typeof parseUserEnvelope>;
   searchQuery?: string;
   activeNth?: number;
 }) {
   const { t } = useI18n();
+  const host = useChatHost();
+  const hostSessionId = useContext(ChatSessionContext) ?? host?.sessionId;
+  const { role, rest, fromMain, block, swarmDelivery } = envelope;
+  const directive = role && !isBtwIsolationPrompt(role) && <RoleDirectiveBlock text={role} />;
+  if (swarmDelivery) {
+    return (
+      <>
+        {directive}
+        <SwarmDeliveryRow
+          conversationId={hostSessionId}
+          delivery={swarmDelivery}
+          searchQuery={searchQuery}
+          activeNth={activeNth}
+        />
+      </>
+    );
+  }
   const planPrefix = splitPlanPrefix(text);
   if (planPrefix.note) {
     const remainder = planPrefix.rest.trim();
@@ -1023,11 +1051,11 @@ function UserText({
       </div>
     );
   }
-  const block = SYNTHETIC_BLOCK.exec(text);
   if (block) {
     const notices = block[1] === 'agent-notification' ? parseAgentNotification(block[2]) : null;
-    if (notices) return <SubagentNotification notices={notices} />;
-    return (
+    const notification = notices ? (
+      <SubagentNotification notices={notices} />
+    ) : (
       <div className="flex w-full items-start gap-2 rounded-lg border border-dashed border-border/60 px-3 py-2 text-[calc(11rem/14)] text-muted-foreground">
         {block[1].startsWith('coworker-') || block[1] === 'agent-notification' ? (
           <Bot className="mt-0.5 h-3.5 w-3.5 shrink-0" />
@@ -1041,10 +1069,13 @@ function UserText({
         </span>
       </div>
     );
+    return (
+      <>
+        {directive}
+        {notification}
+      </>
+    );
   }
-  const role = ROLE_PREFIX.exec(text);
-  const rest = role ? text.slice(role[0].length) : text;
-  const fromMain = MAIN_AGENT_BLOCK.exec(rest);
   const body = fromMain ? fromMain[1] : rest;
   return (
     <div
@@ -1061,7 +1092,7 @@ function UserText({
           {t('From main agent')}
         </p>
       )}
-      {role?.[1] && !isBtwIsolationPrompt(role[1]) && <RoleDirectiveBlock text={role[1]} />}
+      {directive}
       {fromMain ? (
         <CollapsibleUserText text={body}>
           <Markdown text={body} searchQuery={searchQuery} activeNth={activeNth} />
@@ -1196,16 +1227,26 @@ export const TimelineRow = memo(function TimelineRow({
   const activeNth = search.activeKey === item.key ? search.activeNth : -1;
   switch (item.kind) {
     case 'user': {
-      const fromMain = item.text ? isFromMainAgent(item.text) : false;
+      const envelope = parseUserEnvelope(item.text);
+      const fromMain = Boolean(envelope.fromMain);
+      const { swarmDelivery } = envelope;
       const isCollapsed = item.collapsed === true;
       return (
         <div
           data-enso="message-user"
-          className={cn('group/user flex flex-col gap-1.5', fromMain ? 'items-start' : 'items-end')}
+          className={cn(
+            'group/user flex flex-col gap-1.5',
+            fromMain || swarmDelivery ? 'items-start' : 'items-end'
+          )}
         >
           <UserMessageImages images={item.images} fromMain={fromMain} />
           {item.text && (
-            <UserText text={item.text} searchQuery={searchQuery} activeNth={activeNth} />
+            <UserText
+              text={item.text}
+              envelope={envelope}
+              searchQuery={searchQuery}
+              activeNth={activeNth}
+            />
           )}
           {isCollapsed ? (
             <CollapsedTurnBar
@@ -1214,7 +1255,7 @@ export const TimelineRow = memo(function TimelineRow({
               turnDurationMs={item.turnDurationMs}
               onToggle={onToggleTurn}
             />
-          ) : (
+          ) : swarmDelivery && item.images.length === 0 ? null : (
             <UserMeta
               turnKey={item.key}
               messageIndex={Number(item.key)}

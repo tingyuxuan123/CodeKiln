@@ -50,6 +50,12 @@ import { providerKeyFor } from '@shared/providers/providerKey';
 import { proxyEnvPatchFromEnv } from '@shared/proxy';
 import { parseSmartCompactMode } from '@shared/smartCompactMode';
 import {
+  normalizeSwarmSettings,
+  type SwarmChildConfig,
+  type SwarmEvent,
+  type SwarmToolResponse,
+} from '@shared/swarm';
+import {
   projectDisabledBuiltinTools,
   projectTrustedCode,
   resolveDisabledBuiltinTools,
@@ -83,6 +89,7 @@ import { parseAgentWorkerEvent, THINKING_LEVELS } from '@shared/types/agent';
 import type { SubagentModelEntry } from '@shared/types/assets';
 import {
   type AgentTypeEntry,
+  type AgentTypeModelMode,
   BUILTIN_AGENT_TYPES,
   DEFAULT_PRESET_ID,
   DESIGNER_AGENT_NAME,
@@ -160,6 +167,7 @@ import {
 } from './pluginRuntime';
 import { killAndWaitExit } from './processExit';
 import { pickSubagentModelPresets, pickSubagentModelRefs } from './subagentModels';
+import { bundledSwarmSkillPaths } from './swarmSkillPaths';
 import { readStoredSystemPrompt } from './systemPromptStore';
 import { titleModelCandidates } from './titleSummary';
 import { workspaceCommandBlocked } from './workspaceCommandGate';
@@ -180,6 +188,7 @@ export type AgentTypeResolution =
       ok: true;
       config: ResolvedAgentTypeSpawnConfig;
       expectedModel: ModelRef;
+      modelMode: AgentTypeModelMode;
       expectedToolIds: readonly string[];
       allowsModelOverride?: boolean;
     }
@@ -1283,6 +1292,8 @@ const parentPluginScopes = new Map<
 const builtinToolScopes = new BuiltinToolScopes();
 
 export interface AgentTypeProfileContext {
+  /** Main-resolved explicit or restored Swarm selection; never a raw tool argument. */
+  swarmModel?: ResolvedModelSelection;
   parentSessionId?: string;
   projectId?: string;
   remote?: boolean;
@@ -1315,7 +1326,7 @@ export function expectedAgentTypeToolIds(
 
 export function resolveAgentTypeSpawnConfig(
   typeKey: AgentTypeKey,
-  parentModel: ResolvedModelSelection,
+  parentModel: ResolvedModelSelection | undefined,
   authenticatedAccountKeys: ReadonlySet<string>,
   context?: AgentTypeProfileContext
 ): AgentTypeResolution {
@@ -1324,6 +1335,7 @@ export function resolveAgentTypeSpawnConfig(
   if (!candidate) return { ok: false, error: 'Agent type is unavailable.' };
 
   if (typeKey === ENSO_AGENT_TYPE_KEY) {
+    if (!parentModel) return { ok: false, error: 'Parent model is unavailable.' };
     return {
       ok: true,
       config: {
@@ -1342,6 +1354,7 @@ export function resolveAgentTypeSpawnConfig(
         lockedProfileId: ENSO_LOCKED_PROFILE.profileId,
       },
       expectedModel: parentModel.ref,
+      modelMode: 'follow',
       expectedToolIds: ENSO_LOCKED_PROFILE.toolIds,
       allowsModelOverride: false,
     };
@@ -1379,8 +1392,8 @@ export function resolveAgentTypeSpawnConfig(
       : typeKey.startsWith('builtin:')
         ? 'agent_pick'
         : 'follow');
-  let selectedModel = parentModel;
-  if (modelMode === 'fixed') {
+  let selectedModel = context?.swarmModel ?? parentModel;
+  if (modelMode === 'fixed' && !context?.swarmModel) {
     if (!definition.providerId || !definition.modelId) {
       return { ok: false, error: 'Agent type model binding is incomplete.' };
     }
@@ -1392,6 +1405,7 @@ export function resolveAgentTypeSpawnConfig(
     if (!resolved.ok) return { ok: false, error: resolved.error };
     selectedModel = resolved.selection;
   }
+  if (!selectedModel) return { ok: false, error: 'Parent model is unavailable.' };
 
   const resources = resolveAgentTypeResources(definition);
   if (!resources.ok) return resources;
@@ -1460,6 +1474,7 @@ export function resolveAgentTypeSpawnConfig(
       systemPromptHash: createHash('sha256').update(definition.systemPrompt).digest('hex'),
     },
     expectedModel: selectedModel.ref,
+    modelMode,
     expectedToolIds,
     allowsModelOverride:
       modelMode === 'agent_pick' && configuredSubagentModels(authenticatedAccountKeys).length > 0,
@@ -1541,6 +1556,7 @@ export function spawnSession(
     ...plugins.skillPaths,
     ...(extensionPlugins?.skillPathsForSpawn(activePluginPreset) ?? native?.skillPaths ?? []),
     ...(remote ? [] : bundledDesignSkillPaths(state)),
+    ...(remote ? [] : bundledSwarmSkillPaths(state)),
   ];
   const mcpServers = enabledMcpServers(preset);
   const mcpNames = new Set(mcpServers.map((server) => server.name));
@@ -1650,6 +1666,7 @@ export function spawnSession(
     ...(pluginEvents ? { pluginEvents } : {}),
     ...(presetApplied.approvalMode ? { approvalMode: presetApplied.approvalMode } : {}),
     ...(request.planMode !== undefined ? { planMode: request.planMode } : {}),
+    ...(!remote && normalizeSwarmSettings(state?.swarm).enabled ? { swarmEnabled: true } : {}),
     ...approvalReviewerSpawnFields(approvalReviewerSource),
     ...(agentTypes.length > 0 ? { agentTypes } : {}),
     ...(subagentModels.length > 0 ? { subagentModels } : {}),
@@ -1905,7 +1922,8 @@ export function spawnChildSession(
   identity: ChildSessionIdentity,
   cwd: string,
   config: ResolvedAgentTypeSpawnConfig,
-  resumeFile?: string
+  resumeFile?: string,
+  swarm?: SwarmChildConfig
 ): { ok: boolean; error?: string } {
   if (resumeFile && !existsSync(resumeFile)) {
     return { ok: false, error: 'coworker 会话文件已丢失，无法恢复' };
@@ -1916,10 +1934,47 @@ export function spawnChildSession(
     cwd,
     config,
     ...(resumeFile ? { resumeFile } : {}),
+    ...(swarm ? { swarm } : {}),
   };
   if (workspaceCommandBlocked(command, (id) => workspaceBusy(id, command.type)))
     return { ok: false, error: 'Workspace operation in progress.' };
   return scheduleChildSpawn(identity.sessionId, identity.parent, resumeFile, command);
+}
+
+export function sendSwarmControlResult(
+  identity: SessionIdentity | ChildSessionIdentity,
+  requestId: string,
+  response: SwarmToolResponse
+): { ok: boolean; error?: string } {
+  return sendAgentCommand({ type: 'swarm-control-result', identity, requestId, response });
+}
+
+export function syncSwarmGates(
+  identity: SessionIdentity | ChildSessionIdentity,
+  patch: {
+    readonly coordinatorReadOnly?: boolean;
+    readonly writeClaims?: readonly string[];
+    readonly allowedCopyPaths?: readonly string[];
+  }
+): { ok: boolean; error?: string } {
+  return sendAgentCommand({
+    type: 'swarm-sync-gates',
+    identity,
+    ...(patch.coordinatorReadOnly !== undefined
+      ? { coordinatorReadOnly: patch.coordinatorReadOnly }
+      : {}),
+    ...(patch.writeClaims !== undefined ? { writeClaims: [...patch.writeClaims] } : {}),
+    ...(patch.allowedCopyPaths !== undefined
+      ? { allowedCopyPaths: [...patch.allowedCopyPaths] }
+      : {}),
+  });
+}
+
+export function appendSwarmEvents(
+  identity: SessionIdentity,
+  events: readonly SwarmEvent[]
+): { ok: boolean; error?: string } {
+  return sendAgentCommand({ type: 'append-swarm-events', identity, events });
 }
 
 export function promptChildSession(

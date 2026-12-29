@@ -10,6 +10,7 @@ import type { Locale } from '@shared/i18n';
 import type { ImageGenerationSettings } from '@shared/imageGeneration';
 import type { ProxyMode } from '@shared/proxy';
 import type { StatusLineSegmentId } from '@shared/statusLine';
+import type { SwarmSettings } from '@shared/swarm';
 import type { TerminalShell } from '@shared/terminalShell';
 import type {
   AgentTypeEntry,
@@ -219,6 +220,7 @@ export interface SettingsState {
   /** 同一父会话同时在编 coworker 上限；缺省 5，范围 1–20 */
   maxActiveCoworkers: number;
   collaboration: CollaborationPolicy;
+  swarm: SwarmSettings;
   /** 瞬态错误自动重试次数；0 关闭，-1 无限；缺省 3 */
   autoRetryLimit: number;
   /** SSH 远端单次命令超时（秒）；缺省 30，范围 5–300 */
@@ -548,4 +550,9 @@ export interface SettingsState {
   /** 非法条目不写入，返回 false */
   setUsageModelPricing: (modelId: string, pricing: ModelPricing) => boolean;
   removeUsageModelPricing: (modelId: string) => void;
+  updateSwarmSettings: (
+    patch: Omit<Partial<SwarmSettings>, 'roleDefaultModels'> & {
+      roleDefaultModels?: Partial<SwarmSettings['roleDefaultModels']>;
+    }
+  ) => void;
 }

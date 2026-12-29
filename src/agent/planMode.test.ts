@@ -89,6 +89,13 @@ describe('withPlanGate', () => {
     'memory_write',
     'generate_image',
     'edit_image',
+    'swarm_spawn',
+    'swarm_tasks',
+    'swarm_land',
+    'swarm_remove',
+    'swarm_end',
+    'swarm_claim',
+    'board_post',
   ])('规划与待审期间拒绝 %s', async (name) => {
     for (const state of [planning, reviewing]) {
       const { run } = setup(state);

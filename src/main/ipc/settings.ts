@@ -85,6 +85,7 @@ export const SETTINGS_STATE_FIELDS = [
   'smartCompactModel',
   'smartCompactMode',
   'dreamModel',
+  'swarm',
   'autoUpdate',
   'autoRestartWhenIdle',
   'proxyMode',
@@ -176,6 +177,7 @@ export type SettingsStateField = (typeof SETTINGS_STATE_FIELDS)[number];
 const CONFIG_SYNC_EXCLUDED_STATE_FIELDS = new Set<SettingsStateField>([
   'disabledSkillKeys',
   'collaboration',
+  'swarm',
   'pluginTheme',
   'pluginAutoUpdate',
   'designEnabled',

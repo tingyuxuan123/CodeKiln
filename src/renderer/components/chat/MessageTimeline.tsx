@@ -119,6 +119,7 @@ interface TimelineChromeValue {
   usage?: RunUsage;
   error?: string;
   onRetryResume?: () => void;
+  footerSlot?: ReactNode;
 }
 
 const TimelineChromeContext = createContext<TimelineChromeValue | null>(null);
@@ -133,10 +134,21 @@ function TimelineFooter() {
   const chrome = useContext(TimelineChromeContext);
   const { t } = useI18n();
   if (!chrome) return null;
-  const { busy, loading, phase, cue, compacting, waitingForApproval, since, error, onRetryResume } =
-    chrome;
+  const {
+    busy,
+    loading,
+    phase,
+    cue,
+    compacting,
+    waitingForApproval,
+    since,
+    error,
+    onRetryResume,
+    footerSlot,
+  } = chrome;
   return (
     <div data-timeline-footer="" className={cn(CHAT_COL, 'pb-6 [overflow-wrap:anywhere]')}>
+      {footerSlot}
       {busy && (
         <WorkingStatus
           loading={loading}
@@ -228,6 +240,7 @@ interface MessageTimelineProps {
   olderCursor?: number;
   searchQuery?: string;
   activeHit?: { key: string; nth: number } | null;
+  footerSlot?: ReactNode;
 }
 
 /** 用未折叠的调用定位原图：行合并、虚拟化不打断预览，调用消失或资源换代则关闭。 */
@@ -282,6 +295,7 @@ function MessageTimelineBody({
   olderCursor,
   searchQuery = '',
   activeHit = null,
+  footerSlot,
 }: MessageTimelineProps) {
   const { t } = useI18n();
   const virtuosoRef = useRef<VirtuosoHandle>(null);
@@ -1041,6 +1055,7 @@ function MessageTimelineBody({
       usage,
       error,
       onRetryResume,
+      footerSlot,
     }),
     [
       pageChrome,
@@ -1055,6 +1070,7 @@ function MessageTimelineBody({
       usage,
       error,
       onRetryResume,
+      footerSlot,
     ]
   );
 

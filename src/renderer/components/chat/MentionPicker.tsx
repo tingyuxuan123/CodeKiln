@@ -2,6 +2,8 @@ import type { MentionCandidate } from '@shared/types/mentions';
 import { Bot, ChevronRight, History } from 'lucide-react';
 import { useEffect, useMemo, useRef } from 'react';
 import { FileTypeIcon } from '@/components/sidepanel/fileIcons';
+import { PixelBee } from '@/components/swarm/PixelBee';
+import { beeTextColor, swarmWorkerColor } from '@/components/swarm/pixelBeeData';
 import { Badge } from '@/components/ui/badge';
 import {
   flattenMentionRoot,
@@ -10,6 +12,7 @@ import {
 } from '@/hooks/useMentionSearch';
 import { useI18n } from '@/i18n';
 import { cn } from '@/lib/utils';
+import type { SwarmRecipient } from './mentionComposer';
 import { distinguishingPathLabels } from './mentionPathLabel';
 import {
   type ChatMentionMeta,
@@ -18,6 +21,12 @@ import {
 } from './mentionPickerDisplay';
 
 type FolderId = MentionFolderId;
+
+export interface SwarmWorkerMentionOption extends SwarmRecipient {
+  readonly colorIndex: number;
+  readonly activity: string;
+  readonly title?: string | null;
+}
 
 interface MentionPickerProps {
   groups: MentionSearchGroups;
@@ -29,6 +38,8 @@ interface MentionPickerProps {
   onOpenFolderIdChange: (id: FolderId | null) => void;
   onFolderIndexChange: (index: number) => void;
   onSelect: (candidate: MentionCandidate) => void;
+  swarmWorkers?: readonly SwarmWorkerMentionOption[];
+  onSelectSwarmWorker?: (worker: SwarmRecipient) => void;
   chatMeta?: ReadonlyMap<string, ChatMentionMeta>;
   id?: string;
   /** 整张卡片相对输入框容器的 left */
@@ -52,6 +63,8 @@ export function MentionPicker({
   onOpenFolderIdChange,
   onFolderIndexChange,
   onSelect,
+  swarmWorkers = [],
+  onSelectSwarmWorker,
   chatMeta,
   maxHeight,
   id = 'composer-mention-picker',
@@ -77,7 +90,7 @@ export function MentionPicker({
     subRefs.current.get(folderIndex)?.scrollIntoView({ block: 'nearest' });
   }, [openFolderId, folderIndex]);
 
-  if (items.length === 0) return null;
+  if (items.length === 0 && swarmWorkers.length === 0) return null;
   const folderLabels: Record<FolderId, string> = {
     agents: t('Agents'),
     chats: t('Chats'),
@@ -145,6 +158,58 @@ export function MentionPicker({
           nested ? 'w-64' : 'w-[344px]'
         )}
       >
+        {swarmWorkers.length > 0 && onSelectSwarmWorker && (
+          <div
+            role="group"
+            aria-label={t('Swarm workers')}
+            className={cn(items.length > 0 && 'mb-1.5 border-b border-border/50 pb-1.5')}
+          >
+            <p className="px-2.5 pt-1 pb-1 font-medium text-[calc(11rem/14)] text-muted-foreground/80">
+              {t('Swarm workers')}
+            </p>
+            {swarmWorkers.map((worker) => {
+              const index = flatIndex++;
+              const color = swarmWorkerColor(worker.colorIndex);
+              return (
+                <button
+                  key={`swarm:${worker.name}`}
+                  ref={(node) => {
+                    if (node) optionRefs.current.set(index, node);
+                    else optionRefs.current.delete(index);
+                  }}
+                  id={`${id}-option-${index}`}
+                  type="button"
+                  role="option"
+                  aria-selected={index === activeIndex}
+                  onMouseDown={(event) => event.preventDefault()}
+                  onMouseMove={() => {
+                    onActiveIndexChange(index);
+                    if (nested) onOpenFolderIdChange(null);
+                  }}
+                  onClick={() => onSelectSwarmWorker(worker)}
+                  className={cn(
+                    OPTION_ROW_CLASS,
+                    'items-center gap-2.5',
+                    index === activeIndex && 'bg-foreground/[0.075]'
+                  )}
+                >
+                  <PixelBee kind="worker" color={color} staticIcon size={16} />
+                  <span className="min-w-0 flex-1 truncate font-mono font-medium text-[calc(13rem/14)]">
+                    <span style={{ color: beeTextColor(color) }}>@{worker.name}</span>
+                    {worker.title && (
+                      <span className="ml-1.5 font-sans font-normal text-[calc(11rem/14)] text-muted-foreground">
+                        {worker.title}
+                      </span>
+                    )}
+                  </span>
+                  <span className="shrink-0 text-[calc(11rem/14)] text-muted-foreground">
+                    {worker.activity}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
         {nested ? (
           <>
             {items

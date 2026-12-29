@@ -16,6 +16,11 @@ import { DEVICE_TOOLS_BUILTIN_ID, type DeviceToolAnswer } from '@shared/device-t
 import type { PluginBrowserBridgeInput } from '@shared/extensionPlugins/browserBridge';
 import { resolveSshTarget } from '@shared/ssh';
 import {
+  normalizeSwarmSettings,
+  resolveSwarmRoleDefaultModel,
+  swarmLimitsFromSettings,
+} from '@shared/swarm';
+import {
   IPC_CHANNELS,
   projectDisabledBuiltinTools,
   resolveDisabledBuiltinTools,
@@ -70,6 +75,7 @@ import {
   abortSession,
   agentTypeRegistrySnapshot,
   appendSessionCustomEntry,
+  appendSwarmEvents,
   backgroundForegroundTool,
   compactSession,
   completeText,
@@ -107,6 +113,7 @@ import {
   sendPluginInterceptResultToSession,
   sendPluginToolProgressToSession,
   sendPluginToolResultToSession,
+  sendSwarmControlResult,
   setAgentEventListener,
   setBrowserCancellationListener,
   setDesignSettingsListener,
@@ -121,6 +128,7 @@ import {
   stopBackgroundTask,
   stopSubagent,
   summarizeConversationTitle,
+  syncSwarmGates,
   withdrawSteer,
 } from '../services/agentHost';
 import { validateAgentRun } from '../services/agentRunValidation';
@@ -210,15 +218,19 @@ import { setSpeechCorrector } from '../services/speech/service';
 import { buildCorrectionRequest } from '../services/speech/text';
 import { getSshConnectionStore } from '../services/sshConnectionStore';
 import { SubagentProgressPush } from '../services/subagentProgressPush';
+import { SwarmService } from '../services/swarmService';
+import { readSwarmEventsFromJsonl } from '../services/swarmSessionReader';
 import { titleModelCandidates } from '../services/titleSummary';
 import { parseTurnDiffRequest, readTurnDiff } from '../services/turnDiff';
 import { ingestSessionJsonl } from '../services/usage/ledgerStore';
+import { resolveSystemGit, WorkingCopyService } from '../services/workingCopy';
 import { sendToAllWindows } from '../windows/createAppWindow';
 import { isMainWebContents } from '../windows/MainWindow';
 import { agentSessionIndex, capabilityGateway, handleCapabilityInvoke } from './capabilities';
 import { isDeviceSender, registerDeviceAccessHandlers } from './deviceHost';
 import { requestRemoteRendererAction } from './remoteRenderer';
 import { patchConversationsState, readSettings, readSshTimeoutSeconds } from './settings';
+import { bindSwarmService, broadcastSwarmEvent } from './swarm';
 import {
   removeRegisteredWorktree,
   sessionWorktree,
@@ -261,6 +273,7 @@ const isValidMessageInput = (sessionId: unknown, text: unknown, images: unknown)
 
 let dispatchService: AgentDispatchService | null = null;
 let agentService: AgentService | null = null;
+let swarmService: SwarmService | null = null;
 const pendingAgentControl = new Map<string, AbortController>();
 const pendingComputer = new Map<string, AbortController>();
 const pendingDeviceTools = new Map<
@@ -1835,6 +1848,7 @@ async function pluginInvocationPolicy(target: McpTarget) {
     return blocked;
   if (!agentSessionIndex.isReady(identity)) return blocked;
   if (!pluginPlanStates.allows(identity)) return blocked;
+  if (swarmService?.isCoordinatorReadOnly(identity.sessionId)) return blocked;
   return { allowWrite: true, allowMcpCall: true };
 }
 
@@ -2144,7 +2158,7 @@ export function registerAgentHandlers(): void {
       // 派发继承父会话模型：父会话是虚拟模型时子会话同样按虚拟模型路由
       resolveModel: (providerId, modelId, credentialKeys) =>
         resolveModelSelection(providerId, modelId, credentialKeys, { allowVirtual: true }),
-      resolveAgentType: (typeKey, parentModel, credentialKeys, parentConversationId) =>
+      resolveAgentType: (typeKey, parentModel, credentialKeys, parentConversationId, swarmModel) =>
         resolveAgentTypeSpawnConfig(
           typeKey,
           parentModel,
@@ -2152,6 +2166,7 @@ export function registerAgentHandlers(): void {
           parentConversationId
             ? {
                 parentSessionId: parentConversationId,
+                ...(swarmModel ? { swarmModel } : {}),
                 projectId: projectIdFor(parentConversationId),
                 remote: remoteConfigFor(parentConversationId) !== undefined,
               }
@@ -2255,6 +2270,108 @@ export function registerAgentHandlers(): void {
       },
     },
   });
+
+  const swarmWorkingCopy = new WorkingCopyService({
+    root: path.join(app.getPath('userData'), 'swarm', 'working-copies'),
+    resolveGit: resolveSystemGit,
+  });
+  swarmService = new SwarmService({
+    workingCopy: swarmWorkingCopy,
+    runtime: {
+      resolveCoordinatorCwd: (conversationId) => authoritativeSpawnCwd(conversationId) ?? undefined,
+      resolveParentIdentity: (conversationId) => {
+        const parent = rootIdentity(conversationId);
+        return parent && agentSessionIndex.isReady(parent) && !agentSessionIndex.isDetached(parent)
+          ? parent
+          : undefined;
+      },
+      isWorkerReady: (identity) =>
+        agentSessionIndex.isReady(identity) && !agentSessionIndex.isDetached(identity),
+      isSwarmAllowedForConversation: (conversationId) => {
+        const parent = rootIdentity(conversationId);
+        if (!parent || !pluginPlanStates.allows(parent)) return false;
+        if (!normalizeSwarmSettings(readSettingsState()?.swarm).enabled) return false;
+        if (remoteConfigFor(conversationId) !== undefined) return false;
+        const pid = projectIdFor(conversationId);
+        const project = pid ? sourceAuthority?.project(pid) : undefined;
+        return project?.kind !== 'ssh';
+      },
+      getLimits: () => swarmLimitsFromSettings(normalizeSwarmSettings(readSettingsState()?.swarm)),
+      appendSwarmEvents,
+      readPersistedSwarmEvents: (conversationId) => {
+        const sessionDir = path.join(app.getPath('userData'), 'agent', 'sessions');
+        const fromAuthority = sourceAuthority?.conversation(conversationId)?.sessionFile;
+        const persisted = agentSessionIndex.persistedConversation(conversationId);
+        const fromIndex =
+          typeof persisted?.sessionFile === 'string' ? persisted.sessionFile : undefined;
+        const file = fromAuthority ?? fromIndex;
+        return file ? readSwarmEventsFromJsonl(file, sessionDir) : [];
+      },
+      spawnWorker: (input) => {
+        const settings = normalizeSwarmSettings(readSettingsState()?.swarm);
+        return dispatchService!.spawnSwarmWorker({
+          parentConversationId: input.parentConversationId,
+          memberName: input.memberName,
+          kind: input.kind,
+          cwd: input.cwd,
+          ...(input.agentType ? { agentType: input.agentType } : {}),
+          ...(input.model !== undefined ? { model: input.model } : {}),
+          ...(input.preferredModel ? { preferredModel: input.preferredModel } : {}),
+          defaultModel: resolveSwarmRoleDefaultModel(settings, input.kind),
+          ...(input.thinking
+            ? {
+                thinking: input.thinking as
+                  | 'off'
+                  | 'minimal'
+                  | 'low'
+                  | 'medium'
+                  | 'high'
+                  | 'xhigh'
+                  | 'max',
+              }
+            : {}),
+          swarmChild: input.swarmChild,
+          ...(input.resumeFile ? { resumeFile: input.resumeFile } : {}),
+        });
+      },
+      promptCoordinator: (parentIdentity, text) =>
+        sendAgentCommand({ type: 'agent-notify', identity: parentIdentity, text, urgent: true }),
+      promptWorker: (child, text, turnId) =>
+        promptChildSession(child, turnId, {
+          text,
+          images: [],
+          fileMentions: [],
+        }),
+      steerWorker: (child, text, deliveryId) => steerSession(child, text, undefined, deliveryId),
+      withdrawSteer,
+      abortSession: (identity) => {
+        abortSession(identity);
+      },
+      dismissWorker: (parent, child) => {
+        dismissChildSession(parent, child, false);
+      },
+      syncSwarmGates: (identity, patch) => {
+        syncSwarmGates(identity, patch);
+      },
+      emitRendererEvent: (event) => {
+        broadcastSwarmEvent(event);
+      },
+    },
+  });
+  bindSwarmService(swarmService);
+  setInterval(() => {
+    void swarmService?.checkStuckAll().catch(() => {});
+  }, 60_000).unref();
+  const SWARM_COPY_RETENTION_MS = 14 * 24 * 60 * 60 * 1000;
+  setTimeout(() => {
+    void swarmWorkingCopy.prune(SWARM_COPY_RETENTION_MS).catch(() => {});
+  }, 30_000).unref();
+  setInterval(
+    () => {
+      void swarmWorkingCopy.prune(SWARM_COPY_RETENTION_MS).catch(() => {});
+    },
+    6 * 60 * 60 * 1000
+  ).unref();
 
   const humanTimeouts = new HumanRequestTimeouts({
     now: Date.now,
@@ -2366,9 +2483,10 @@ export function registerAgentHandlers(): void {
     )
       return;
     if (!companion) {
+      if (dispatchService?.observe(workerEvent) === false) return;
       observePluginPlanEvent(pluginPlanStates, workerEvent);
-      dispatchService?.observe(workerEvent);
       agentService?.observe(workerEvent);
+      swarmService?.observeWorkerEvent(workerEvent);
     }
     humanTimeouts.observe(workerEvent);
     if (workerEvent.type === 'design-hook') {
@@ -2951,6 +3069,35 @@ export function registerAgentHandlers(): void {
       pendingAgentControl.get(workerEvent.requestId)?.abort(workerEvent.kind);
       return;
     }
+    if (workerEvent.type === 'swarm-control-invoke') {
+      const { identity, requestId, request } = workerEvent;
+      // 工蜂沿用父代的 Plan 门。未启用 Plan 的父会话由 parent-ready 登记为可写。
+      const owner = 'parent' in identity ? identity.parent : identity;
+      if (request.op !== 'board_read' && !pluginPlanStates.allows(owner)) {
+        sendSwarmControlResult(identity, requestId, {
+          ok: false,
+          error: 'Swarm changes require a current session outside Plan mode.',
+        });
+        return;
+      }
+      if (!swarmService) {
+        sendSwarmControlResult(identity, requestId, {
+          ok: false,
+          error: 'Swarm service is unavailable.',
+        });
+        return;
+      }
+      void swarmService
+        .handleToolInvoke(identity, request)
+        .then((response) => sendSwarmControlResult(identity, requestId, response))
+        .catch((error: unknown) =>
+          sendSwarmControlResult(identity, requestId, {
+            ok: false,
+            error: error instanceof Error ? error.message : String(error),
+          })
+        );
+      return;
+    }
     if (workerEvent.type === 'agent-control-invoke') {
       const controller = new AbortController();
       pendingAgentControl.set(workerEvent.requestId, controller);
@@ -3039,6 +3186,7 @@ export function registerAgentHandlers(): void {
     const result = sourceAuthority!.removeConversation(parsed);
     if (result.accepted) {
       destroyDeviceSession(parsed.conversationId);
+      void swarmService?.onConversationDeleted(parsed.conversationId).catch(() => {});
       sendAgentCommand({ type: 'forget-notifications', conversationId: parsed.conversationId });
       sourceBindings!.invalidateConversation(parsed.conversationId);
       removeConversationSessionFiles({
@@ -3302,6 +3450,9 @@ export function registerAgentHandlers(): void {
       }
       if (agentSessionIndex.isDetached(identity))
         return { ok: false, error: DETACHED_SESSION_ERROR };
+      if (!identity.sessionId.includes('::cw-')) {
+        void swarmService?.onCoordinatorUserMessage(identity.sessionId).catch(() => {});
+      }
       return promptSession(
         identity,
         text as string,
@@ -3330,6 +3481,9 @@ export function registerAgentHandlers(): void {
       }
       if (agentSessionIndex.isDetached(identity))
         return { ok: false, error: DETACHED_SESSION_ERROR };
+      if (!identity.sessionId.includes('::cw-')) {
+        void swarmService?.onCoordinatorUserMessage(identity.sessionId).catch(() => {});
+      }
       return steerSession(
         identity,
         text as string,
@@ -3351,6 +3505,13 @@ export function registerAgentHandlers(): void {
 
   ipcMain.handle(IPC_CHANNELS.AGENT_ABORT, (_event, sessionId: unknown): AgentActionResult => {
     const identity = exactIdentity(sessionId);
+    if (
+      identity &&
+      !identity.sessionId.includes('::cw-') &&
+      swarmService?.hasActiveSwarm(identity.sessionId)
+    ) {
+      void swarmService.pause(identity.sessionId, 'user-stop').catch(() => {});
+    }
     return identity
       ? abortSession(identity)
       : { ok: false, error: 'invalid abort or stale session generation' };

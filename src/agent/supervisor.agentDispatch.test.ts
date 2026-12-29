@@ -16,7 +16,7 @@ import { parseAgentWorkerEvent } from '@shared/types/agent';
 import { BUILTIN_AGENT_TYPES } from '@shared/types/assets';
 import { BROWSER_TOOL_NAMES } from '@shared/types/browser';
 import { DESIGN_TOOL_NAMES } from '@shared/types/design';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   sessions: [] as Array<Record<string, unknown>>,
@@ -106,6 +106,7 @@ vi.mock('@earendil-works/pi-coding-agent', async (importOriginal) => {
 
 import type { BackgroundTaskManager } from './backgroundTasks';
 import { PendingNotificationStore } from './pendingNotifications';
+import * as sessionShell from './sessionShell';
 import * as ssh from './ssh/executor';
 import { SessionSupervisor } from './supervisor';
 
@@ -1236,6 +1237,289 @@ describe('SessionSupervisor deterministic child lifecycle', () => {
       await supervisor.shutdown();
       rmSync(root, { recursive: true, force: true });
     }
+  });
+
+  describe('Swarm 工具与工蜂生命周期', () => {
+    let root: string;
+    let events: AgentWorkerEvent[];
+    let supervisor: SessionSupervisor;
+
+    beforeEach(async () => {
+      root = mkdtempSync(path.join(tmpdir(), 'enso-swarm-worker-'));
+      events = [];
+      supervisor = new SessionSupervisor({
+        agentDir: root,
+        sessionDir: root,
+        emit: (event) => {
+          events.push(event);
+          if (event.type === 'swarm-control-invoke') {
+            supervisor.handleCommand({
+              type: 'swarm-control-result',
+              identity: event.identity,
+              requestId: event.requestId,
+              response: { ok: true, text: 'ok' },
+            });
+          }
+        },
+      });
+      supervisor.handleCommand({
+        type: 'spawn-parent',
+        identity: parent,
+        cwd: root,
+        model,
+        swarmEnabled: true,
+        subagentModels: [{ name: 'Pool/check', config: model }],
+        agentTypes: [
+          {
+            name: 'auditor',
+            description: 'Audit patches',
+            tools: 'readonly',
+            systemPrompt: 'private-prompt',
+          },
+        ],
+        approvalMode: 'full',
+      });
+      await waitFor(events, 'parent-ready');
+    });
+
+    afterEach(async () => {
+      vi.useRealTimers();
+      await supervisor.shutdown();
+      await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 30 });
+    });
+
+    const spawn = async (kind: 'general' | 'verifier' | 'ordinary', name = 'worker') => {
+      const instanceId = crypto.randomUUID();
+      const identity = {
+        sessionId: `${parent.sessionId}::cw-${instanceId}`,
+        generation: crypto.randomUUID(),
+        parent,
+        instanceId,
+        instanceName: name,
+        typeKey: 'builtin:worker' as const,
+      };
+      supervisor.handleCommand({
+        type: 'spawn-child',
+        identity,
+        cwd: root,
+        config: {
+          typeKey: identity.typeKey,
+          displayName: name,
+          description: '',
+          spawnSpecId: name,
+          systemPrompt: 'role',
+          model,
+          tools: 'all',
+          skillPaths: [],
+          skillBindingIds: [],
+          mcpServers: [],
+          mcpBindingIds: [],
+          systemPromptHash: 'hash',
+        },
+        ...(kind === 'ordinary'
+          ? {}
+          : { swarm: { swarmId: 'swarm-1', memberName: name, kind, writeClaims: ['src'] } }),
+      });
+      await settleUntil(() =>
+        events.some(
+          (e) =>
+            (e.type === 'child-ready' || e.type === 'child-rejected') &&
+            e.identity.sessionId === identity.sessionId
+        )
+      );
+      return identity;
+    };
+
+    const run = (index: number, name: string, params: Record<string, unknown>) => {
+      const tools = mocks.createAgentSession.mock.calls[index][0].customTools as ToolDefinition[];
+      return tools
+        .find((tool) => tool.name === name)!
+        .execute('call', params, undefined, undefined, undefined as never);
+    };
+
+    it('协调者使用会话模型池和类型说明，工蜂不获得派发工具', async () => {
+      await spawn('general');
+      const tools = (index: number) =>
+        mocks.createAgentSession.mock.calls[index][0].customTools as ToolDefinition[];
+      const spawnTool = tools(0).find((tool) => tool.name === 'swarm_spawn')!;
+      expect(spawnTool.description).toContain('Pool/check');
+      expect(JSON.stringify(spawnTool.parameters)).toContain('Audit patches');
+      expect(JSON.stringify(spawnTool)).not.toMatch(/secret|private-prompt|example\.test/);
+      expect(tools(1).some((tool) => tool.name === 'swarm_spawn')).toBe(false);
+    });
+
+    it('进入 Plan 后，协调者和已存在工蜂只可读板，退出后恢复调用', async () => {
+      await spawn('general');
+      supervisor.handleCommand({ type: 'set-plan-mode', identity: parent, active: true });
+      await settle();
+      const params = { workers: [{ name: 'dev', kind: 'general', brief: 'work' }] };
+      await expect(run(0, 'swarm_spawn', params)).rejects.toThrow(/Plan mode/);
+      await expect(run(1, 'swarm_claim', { paths: ['other'] })).rejects.toThrow(/Plan mode/);
+      await run(0, 'submit_plan', { title: 'Plan', plan: 'steps' });
+      await expect(
+        run(1, 'board_post', { to: ['coordinator'], intent: 'question', text: 'ping' })
+      ).rejects.toThrow(/Plan mode/);
+      await run(1, 'board_read', {});
+      supervisor.handleCommand({ type: 'set-plan-mode', identity: parent, active: false });
+      await settle();
+      await run(0, 'swarm_spawn', params);
+      expect(
+        events.filter((e) => e.type === 'swarm-control-invoke').map((e) => e.request.op)
+      ).toEqual(['board_read', 'spawn']);
+    });
+
+    it('工蜂直发的 prompt 在 user 消息上回传投递 ID；没有在跑的回合不接收插话', async () => {
+      const identity = await spawn('general');
+      const current = mocks.sessions[1] as ReturnType<typeof session>;
+      const requestId = 'swarm-direct-task';
+      supervisor.handleCommand({
+        type: 'steer',
+        identity,
+        text: 'late',
+        deliveryId: 'swarm-direct-late',
+      });
+      await settle();
+      expect(current.steer).not.toHaveBeenCalled();
+      expect(events).toContainEqual(
+        expect.objectContaining({ type: 'delivery-rejected', deliveryId: 'swarm-direct-late' })
+      );
+      const gate = Promise.withResolvers<void>();
+      current.prompt.mockImplementationOnce(async () => {
+        await gate.promise;
+      });
+      supervisor.handleCommand({
+        type: 'prompt-child',
+        identity,
+        requestId,
+        task: { text: 'next', images: [], fileMentions: [] },
+      });
+      await settle();
+      current.emit({
+        type: 'message_start',
+        message: { role: 'user', content: [{ type: 'text', text: 'next' }], timestamp: Date.now() },
+      });
+      gate.resolve();
+      await settle();
+      expect(events).toContainEqual(
+        expect.objectContaining({ type: 'message-upsert', identity, deliveryId: requestId })
+      );
+    });
+
+    it('工蜂标记为 task 且不占普通 Agent 名额，第二个普通 Agent 仍受限', async () => {
+      supervisor.handleCommand({ type: 'set-max-active-coworkers', limit: 1 });
+      const worker = await spawn('general');
+      const first = await spawn('ordinary', 'first');
+      const second = await spawn('ordinary', 'second');
+      expect(events).toContainEqual(
+        expect.objectContaining({ type: 'child-ready', identity: first })
+      );
+      expect(events).toContainEqual(
+        expect.objectContaining({ type: 'child-rejected', identity: second })
+      );
+      expect(
+        events.find((e) => e.type === 'coworker-update' && e.coworker.id === worker.sessionId)
+      ).toMatchObject({
+        coworker: { child: { swarmId: 'swarm-1', mode: 'task', dispatchOrigin: 'typed-mention' } },
+      });
+    });
+
+    it.each(['general', 'verifier', 'ordinary'] as const)(
+      '%s 的显式后台任务事件只发给正确的会话',
+      async (kind) => {
+        const worker = await spawn(kind);
+        const owner = kind === 'ordinary' ? parent : worker;
+        const shell = childProfileShell({ platform: process.platform });
+        await run(1, shell, { command: 'echo swarm-result', background: true });
+        await vi.waitFor(() => expect(events.some((e) => e.type === 'task-ended')).toBe(true));
+        const edges = events.filter((e) => e.type === 'task-started' || e.type === 'task-ended');
+        expect(edges.map((e) => e.identity)).toEqual([owner, owner]);
+        expect(edges.every((e) => parseAgentWorkerEvent(e))).toBe(true);
+        expect(
+          events.filter((e) => e.type === 'background-tasks-level').map((e) => e.identity)
+        ).toEqual([owner, owner]);
+      }
+    );
+
+    it('工蜂前台转后台后，只随 Main 唤醒交付一次结果，不单独唤醒父或子会话', async () => {
+      const done = Promise.withResolvers<{ exitCode: number }>();
+      const makeTool = sessionShell.createSessionCommandTool;
+      const shell = vi.spyOn(sessionShell, 'createSessionCommandTool').mockImplementation((input) =>
+        makeTool({
+          ...input,
+          platform: 'linux',
+          operations: {
+            exec: async (_command, _cwd, opts) => {
+              opts.onData(Buffer.from('adopted-result'));
+              return done.promise;
+            },
+          },
+        })
+      );
+      try {
+        const worker = await spawn('verifier');
+        const current = mocks.sessions[1] as ReturnType<typeof session>;
+        current.emit({ type: 'agent_start' });
+        const pending = run(1, 'bash', { command: 'echo test' });
+        await settle();
+        supervisor.handleCommand({ type: 'tool-background', identity: worker, toolCallId: 'call' });
+        await pending;
+        current.emit({ type: 'agent_end' });
+        current.emit({ type: 'agent_settled' });
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        done.resolve({ exitCode: 0 });
+        await vi.advanceTimersByTimeAsync(1001);
+        expect(events.find((e) => e.type === 'task-ended')).toMatchObject({ identity: worker });
+        expect(mocks.sessions[0].prompt).not.toHaveBeenCalled();
+        expect(current.prompt).not.toHaveBeenCalled();
+        supervisor.handleCommand({
+          type: 'prompt-child',
+          identity: worker,
+          requestId: 'wake',
+          task: { text: 'Continue', images: [], fileMentions: [] },
+        });
+        await settle();
+        await vi.advanceTimersByTimeAsync(1001);
+        expect(current.prompt).toHaveBeenCalledOnce();
+        expect(current.prompt.mock.calls[0][0]).toContain('adopted-result');
+        expect(current.prompt.mock.calls[0][0]).toContain('Continue');
+        expect(JSON.stringify((await run(1, 'board_read', {})).content)).not.toContain(
+          'adopted-result'
+        );
+      } finally {
+        done.resolve({ exitCode: 0 });
+        shell.mockRestore();
+      }
+    });
+
+    it.each([true, false])(
+      '工蜂轮内后台结束（有后续工具：%s）交付结果后才结算',
+      async (nextTool) => {
+        await spawn('general');
+        const current = mocks.sessions[1] as ReturnType<typeof session>;
+        current.emit({ type: 'agent_start' });
+        await run(1, childProfileShell({ platform: process.platform }), {
+          command: 'echo swarm-result',
+          background: true,
+        });
+        await vi.waitFor(() => expect(events.some((e) => e.type === 'task-ended')).toBe(true));
+        if (nextTool)
+          expect(JSON.stringify((await run(1, 'board_read', {})).content)).toContain(
+            'Background task'
+          );
+        current.emit({ type: 'agent_end' });
+        current.emit({ type: 'agent_settled' });
+        await settle();
+        if (!nextTool) {
+          expect(events.some((e) => e.type === 'turn-completed')).toBe(false);
+          expect(current.prompt.mock.calls[0][0]).toContain('swarm-result');
+          current.emit({ type: 'agent_start' });
+          current.emit({ type: 'agent_end' });
+          current.emit({ type: 'agent_settled' });
+        }
+        expect(current.prompt).toHaveBeenCalledTimes(nextTool ? 0 : 1);
+        expect(events.filter((e) => e.type === 'turn-completed')).toHaveLength(1);
+      }
+    );
   });
 
   it('会话正忙或不在内存时，任务完成通知先持久化且不丢失', async () => {

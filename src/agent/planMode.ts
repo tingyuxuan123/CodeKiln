@@ -224,6 +224,8 @@ export function withPlanGate(
       // including nested calls which share this wrapper; installation is not plan approval.
       if (name.startsWith('plugin_'))
         throw denied('native plugin tools are disabled while planning');
+      if (name.startsWith('swarm_') || (name.startsWith('board_') && name !== 'board_read'))
+        throw denied(`${name} is disabled while planning; only board_read is allowed`);
       if (DENIED_TOOLS.has(name) || name === 'generate_image' || name === 'edit_image')
         throw denied(`${name} is disabled while planning`);
       if (name === 'computer' && normalizeComputerParams(params)?.readOnly !== true) {

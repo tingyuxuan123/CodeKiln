@@ -15,6 +15,7 @@ import type {
   CapabilityReceipt,
   ReceiptLifecycleEvent,
 } from '@shared/capabilities/types';
+import type { SwarmChildConfig, SwarmModelSource, WorkerKind } from '@shared/swarm';
 import {
   type AgentSessionCustomEntry,
   type AgentSpawnRequest,
@@ -32,6 +33,7 @@ import {
   type ResolvedAgentTypeSpawnConfig,
   type SpawnModelConfig,
 } from '@shared/types/agent';
+import type { AgentTypeModelMode } from '@shared/types/assets';
 import type {
   AgentDispatchRequest,
   AgentDispatchResult,
@@ -74,6 +76,7 @@ interface AgentTypeResolution {
   ok: boolean;
   config?: ResolvedAgentTypeSpawnConfig;
   expectedModel?: ModelRef;
+  modelMode?: AgentTypeModelMode;
   expectedToolIds?: readonly string[];
   allowsModelOverride?: boolean;
   error?: string;
@@ -88,9 +91,10 @@ interface DispatchHost {
   ): ModelResolution;
   resolveAgentType(
     typeKey: AgentTypeKey,
-    parentModel: ModelSelection,
+    parentModel: ModelSelection | undefined,
     authenticatedAccountKeys: ReadonlySet<string>,
-    parentConversationId?: string
+    parentConversationId?: string,
+    swarmModel?: ModelSelection
   ): AgentTypeResolution;
   resolveSubagentModel?(
     name: string,
@@ -105,7 +109,8 @@ interface DispatchHost {
     identity: ChildSessionIdentity,
     cwd: string,
     config: ResolvedAgentTypeSpawnConfig,
-    resumeFile?: string
+    resumeFile?: string,
+    swarm?: SwarmChildConfig
   ): { ok: boolean; error?: string };
   promptChild(
     identity: ChildSessionIdentity,
@@ -175,6 +180,10 @@ const MAX_FILE_MENTION_BYTES = 256 * 1024;
 function isSameGeneration(left: SessionIdentity, right: SessionIdentity): boolean {
   return left.sessionId === right.sessionId && left.generation === right.generation;
 }
+
+function sameModel(actual: ModelRef, expected: ModelRef): boolean {
+  return actual.providerId === expected.providerId && actual.modelId === expected.modelId;
+}
 const MAX_FILE_MENTION_TOTAL_BYTES = 512 * 1024;
 
 export class AgentDispatchService {
@@ -185,6 +194,7 @@ export class AgentDispatchService {
   private readonly parentReady = new Map<string, Promise<void>>();
   private readonly prompted = new Set<string>();
   private readonly teamGuards = new Map<string, TeamExecutionGuard>();
+  private readonly pendingSwarmModels = new Map<string, ModelRef>();
   /** 已级联恢复过的父代（sessionId\0generation）：parent-ready 重放不重复 spawn */
   private readonly restoredParents = new Set<string>();
   private readonly randomUuid: () => string;
@@ -431,6 +441,160 @@ export class AgentDispatchService {
     return identity;
   }
 
+  /**
+   * 派出 Swarm 工蜂子会话：沿用 CodeKiln 完整的类型/模型/代际校验与能力隔离，
+   * 并允许 Main 传入独立的 Working Copy cwd 与 Swarm 角色配置。
+   */
+  async spawnSwarmWorker(input: {
+    parentConversationId: string;
+    memberName: string;
+    kind: WorkerKind;
+    cwd: string;
+    agentType?: string;
+    model?: string;
+    preferredModel?: string;
+    defaultModel?: string | null;
+    thinking?: 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+    swarmChild: SwarmChildConfig;
+    resumeFile?: string;
+  }): Promise<{
+    identity: ChildSessionIdentity;
+    sessionFile?: string;
+    model: string;
+    modelSource: SwarmModelSource;
+  }> {
+    const target = this.options.sessionIndex.resolveTeamTarget(input.parentConversationId);
+    if (!target.ok) throw new Error(target.error);
+    const source = this.options.sourceRegistry.resolveParentSource(input.parentConversationId);
+    if (!source) throw new Error('Parent conversation workspace is unavailable.');
+    const credentialKeys = await this.options.readStoredOauthCredentialKeys();
+    const defaultTypeName =
+      input.kind === 'readonly' ? 'scout' : input.kind === 'verifier' ? 'reviewer' : 'worker';
+    const snapshot = this.options.host.registrySnapshot();
+    const candidate = selectHiredAgentType(snapshot.candidates, input.agentType ?? defaultTypeName);
+    if (!candidate) {
+      throw new Error(`Agent type is unavailable: ${input.agentType ?? defaultTypeName}`);
+    }
+    const byRef = (spec: string) => {
+      const slash = spec.indexOf('/');
+      if (slash < 1 || slash === spec.length - 1) return undefined;
+      const result = this.options.host.resolveModel(
+        spec.slice(0, slash),
+        spec.slice(slash + 1),
+        credentialKeys
+      );
+      return result.ok ? result.selection : undefined;
+    };
+    const byName = (spec: string) => {
+      const result = this.options.host.resolveSubagentModel?.(spec, credentialKeys);
+      return result?.ok ? result.selection : undefined;
+    };
+    // Pool labels also contain '/'. Preserve a preset's reasoning settings on exact name matches.
+    let preferred: ModelSelection | undefined;
+    if (input.model !== undefined) {
+      const spec = input.model.trim();
+      preferred = spec ? (byName(spec) ?? byRef(spec)) : undefined;
+      if (!preferred) throw new Error(`Worker model is unavailable: "${spec}".`);
+    } else if (input.preferredModel) {
+      preferred = byRef(input.preferredModel) ?? byName(input.preferredModel);
+    }
+    // A role default supplies a fallback, not an override. The type resolver may still
+    // select a fixed binding even when there is no usable fallback at all.
+    const roleModel = !preferred && input.defaultModel ? byRef(input.defaultModel) : undefined;
+    let fallback = preferred ?? roleModel;
+    if (!fallback) {
+      const parentModel = this.options.host.resolveModel(
+        source.selectedModel.providerId,
+        source.selectedModel.modelId,
+        credentialKeys
+      );
+      if (parentModel.ok) fallback = parentModel.selection;
+    }
+    const resolved = this.options.host.resolveAgentType(
+      candidate.typeKey,
+      fallback,
+      credentialKeys,
+      input.parentConversationId,
+      preferred
+    );
+    if (!resolved.ok || !resolved.config || !resolved.expectedModel) {
+      throw new Error(resolved.error ?? 'Agent type resolution failed.');
+    }
+    const fixed = resolved.modelMode === 'fixed';
+    const picked = preferred ?? (fixed ? undefined : roleModel);
+    const modelSource: SwarmModelSource =
+      input.model !== undefined
+        ? 'explicit'
+        : preferred
+          ? 'restored'
+          : fixed
+            ? 'agent-type'
+            : roleModel
+              ? 'role-default'
+              : 'coordinator';
+    const expectedModel = picked?.ref ?? resolved.expectedModel;
+    let spawnConfig = picked ? { ...resolved.config, model: picked.config } : resolved.config;
+    if (input.thinking) {
+      spawnConfig = {
+        ...spawnConfig,
+        model: {
+          ...spawnConfig.model,
+          reasoning: input.thinking === 'off' ? 'off' : 'on',
+          ...(input.thinking === 'off' ? {} : { thinkingLevel: input.thinking }),
+        },
+      };
+    }
+    const reserved = this.options.sessionIndex.reserveChild(
+      target.identity,
+      candidate.typeKey,
+      input.memberName,
+      `swarm-${this.randomUuid()}`,
+      undefined,
+      'agent-tool',
+      'task',
+      input.swarmChild.swarmId
+    );
+    if (!reserved.ok) throw new Error(reserved.error);
+    const child = reserved.reservation.child;
+    this.options.emitRendererEvent({
+      type: 'child-reserved',
+      identity: child,
+      seq: 0,
+      requestId: reserved.reservation.requestId,
+      metadata: reserved.reservation.metadata,
+      ...(picked ? { modelOverride: expectedModel } : {}),
+    });
+    this.pendingSwarmModels.set(child.generation, expectedModel);
+    try {
+      const spawned = this.options.host.spawnChild(
+        child,
+        input.cwd,
+        spawnConfig,
+        input.resumeFile,
+        input.swarmChild
+      );
+      if (!spawned.ok) throw new Error(spawned.error ?? 'Failed to spawn swarm worker.');
+      const ready = await this.waitForChild(child);
+      // Swarm has a role-specific tool profile; the ordinary coworker tool list does not apply.
+      const actual = ready.proof.model;
+      if (!sameModel(actual, expectedModel)) {
+        throw new Error('Swarm worker model proof mismatch.');
+      }
+      return {
+        identity: child,
+        sessionFile: ready.sessionFile,
+        model: `${actual.providerId}/${actual.modelId}`,
+        modelSource,
+      };
+    } catch (error) {
+      this.options.sessionIndex.releaseChild(child);
+      this.options.host.dismissChild(target.identity, child, false);
+      throw error;
+    } finally {
+      this.pendingSwarmModels.delete(child.generation);
+    }
+  }
+
   async dismissCoworker(
     parentConversationId: string,
     coworkerId: string,
@@ -487,10 +651,19 @@ export class AgentDispatchService {
     }
   }
 
-  observe(event: AgentWorkerEvent | { type: 'worker-exited' }): void {
+  /** False suppresses an unverified Swarm ready event for all downstream consumers. */
+  observe(event: AgentWorkerEvent | { type: 'worker-exited' }): boolean {
+    // The index consumes a reservation at child-ready. A wrong proof must only reach
+    // the waiter, which rejects the spawn and releases the still-pending reservation.
     const readyGuard =
       event.type === 'child-ready' ? this.teamGuards.get(event.identity.generation) : undefined;
-    if (!readyGuard || this.guardCurrent(readyGuard)) {
+    const expected =
+      event.type === 'child-ready'
+        ? this.pendingSwarmModels.get(event.identity.generation)
+        : undefined;
+    const rejected =
+      event.type === 'child-ready' && expected && !sameModel(event.proof.model, expected);
+    if (!rejected && this.guardCurrent(readyGuard)) {
       this.options.sessionIndex.observe(event);
     }
     // 级联恢复在 sessionIndex.observe 之后：resolveParentSource 要读 ready 后的 parent 模型
@@ -505,15 +678,16 @@ export class AgentDispatchService {
         this.waiters.delete(waiter);
       }
     }
+    if (rejected) return false;
     if (event.type === 'worker-exited') {
       for (const dispatch of this.active.values()) {
         dispatch.turnTerminal = 'cancelled';
         this.trySettle(dispatch);
         this.options.terminateGeneration?.(dispatch.child);
       }
-      return;
+      return true;
     }
-    if (event.type === 'snapshot') return;
+    if (event.type === 'snapshot') return true;
     if (event.type === 'child-rejected' || event.type === 'child-ended') {
       const dispatch = this.active.get(event.identity.generation);
       if (dispatch) {
@@ -521,19 +695,20 @@ export class AgentDispatchService {
         this.trySettle(dispatch);
       }
       this.options.terminateGeneration?.(event.identity);
-      return;
+      return true;
     }
-    if (event.type !== 'turn-completed' && event.type !== 'turn-failed') return;
+    if (event.type !== 'turn-completed' && event.type !== 'turn-failed') return true;
     const dispatch = this.active.get(event.identity.generation);
     if (
       !dispatch ||
       dispatch.turnId !== event.turnId ||
       !isSameGeneration(dispatch.child, event.identity)
     ) {
-      return;
+      return true;
     }
     dispatch.turnTerminal = event.type === 'turn-completed' ? 'completed' : 'failed';
     this.trySettle(dispatch);
+    return true;
   }
 
   observeReceipt(event: ReceiptLifecycleEvent): void {
@@ -821,6 +996,8 @@ export class AgentDispatchService {
     if (!source) return;
     const credentialKeys = await this.options.readStoredOauthCredentialKeys();
     for (const coworkerId of coworkerIds) {
+      // Swarm 工蜂重启后统一由 SwarmService 进入 paused(app-restart)，等用户点「继续」再按需唤醒
+      if (coworkerId.includes('::cw-swarm-')) continue;
       const child = this.options.sessionIndex.persistedConversation(coworkerId);
       if (!child || child.ended === true) continue;
       const resumeFile = typeof child.sessionFile === 'string' ? child.sessionFile : undefined;
@@ -829,6 +1006,7 @@ export class AgentDispatchService {
       const existing = this.options.sessionIndex.currentIdentity(coworkerId);
       if (existing && this.options.sessionIndex.isReady(existing)) continue;
       const metadata = parseChildConversationMetadata(child.child);
+      if (metadata?.swarmId) continue;
       if (metadata) {
         // typed child：registry 重新解析，类型已删/禁用 → 不恢复不降级（只读回放兑底）；
         // 先解析角色的正常配置，再覆盖该会话显式选择的模型，不改角色资源或权限。
@@ -1093,10 +1271,7 @@ export class AgentDispatchService {
     }
     if (ready.identity.profileId !== config.lockedProfileId) mismatches.push('profile');
     if (proof.spawnSpecId !== config.spawnSpecId) mismatches.push('spawnSpec');
-    if (
-      proof.model.providerId !== expectedModel.providerId ||
-      proof.model.modelId !== expectedModel.modelId
-    ) {
+    if (!sameModel(proof.model, expectedModel)) {
       mismatches.push('model');
     }
     if (proof.systemPromptHash !== config.systemPromptHash) mismatches.push('prompt');

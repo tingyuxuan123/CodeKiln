@@ -82,6 +82,16 @@ import type {
 import type { BrowserSearchTab } from '@shared/searchAnything';
 import type { SettingsDeepLink } from '@shared/settingsDeepLink';
 import type {
+  ResumeMode,
+  SwarmActionResult,
+  SwarmConflictChoice,
+  SwarmGetViewResult,
+  SwarmLandingDiffResult,
+  SwarmReadEarlierResult,
+  SwarmReadPostsResult,
+  SwarmRendererEvent,
+} from '@shared/swarm';
+import type {
   AssetOccupancyRow,
   CollectedAsset,
   CollectedProvider,
@@ -1005,6 +1015,71 @@ const electronAPI = {
       const listener = (_: unknown, event: RendererAgentEvent) => callback(event);
       ipcRenderer.on(IPC_CHANNELS.AGENT_EVENT, listener);
       return () => ipcRenderer.removeListener(IPC_CHANNELS.AGENT_EVENT, listener);
+    },
+  },
+
+  swarm: {
+    getView: (conversationId: string): Promise<SwarmGetViewResult> =>
+      ipcRenderer.invoke(IPC_CHANNELS.SWARM_GET_VIEW, conversationId),
+    readPosts: (request: {
+      conversationId: string;
+      swarmId?: string;
+      afterSeq?: number;
+      beforeSeq?: number;
+      limit?: number;
+    }): Promise<SwarmReadPostsResult> => ipcRenderer.invoke(IPC_CHANNELS.SWARM_READ_POSTS, request),
+    readEarlier: (conversationId: string, swarmId: string): Promise<SwarmReadEarlierResult> =>
+      ipcRenderer.invoke(IPC_CHANNELS.SWARM_READ_EARLIER, { conversationId, swarmId }),
+    pause: (conversationId: string): Promise<SwarmActionResult> =>
+      ipcRenderer.invoke(IPC_CHANNELS.SWARM_PAUSE, conversationId),
+    resume: (conversationId: string, mode: ResumeMode = 'continue'): Promise<SwarmActionResult> =>
+      ipcRenderer.invoke(IPC_CHANNELS.SWARM_RESUME, { conversationId, mode }),
+    end: (
+      conversationId: string,
+      decision?:
+        | { action: 'land-all' }
+        | { action: 'discard-all' }
+        | {
+            action: 'resolve-one';
+            worker: string;
+            choice: 'land' | 'discard';
+            keep?: SwarmConflictChoice;
+          }
+    ): Promise<SwarmActionResult> =>
+      ipcRenderer.invoke(IPC_CHANNELS.SWARM_END, {
+        conversationId,
+        ...(decision ? { decision } : {}),
+      }),
+    directMessage: (
+      conversationId: string,
+      worker: string,
+      text: string,
+      swarmId: string
+    ): Promise<SwarmActionResult> =>
+      ipcRenderer.invoke(IPC_CHANNELS.SWARM_DIRECT_MESSAGE, {
+        conversationId,
+        worker,
+        text,
+        swarmId,
+      }),
+    undoLanding: (
+      conversationId: string,
+      landingId: string,
+      force = false
+    ): Promise<SwarmActionResult> =>
+      ipcRenderer.invoke(IPC_CHANNELS.SWARM_LAND_UNDO, { conversationId, landingId, force }),
+    restoreDiscard: (conversationId: string, landingId: string): Promise<SwarmActionResult> =>
+      ipcRenderer.invoke(IPC_CHANNELS.SWARM_DISCARD_RESTORE, { conversationId, landingId }),
+    readLandingDiff: (
+      conversationId: string,
+      landingId: string,
+      relPath: string
+    ): Promise<SwarmLandingDiffResult> =>
+      ipcRenderer.invoke(IPC_CHANNELS.SWARM_LANDING_DIFF, { conversationId, landingId, relPath }),
+    onEvent: (callback: (event: SwarmRendererEvent) => void): (() => void) => {
+      const listener = (_: unknown, event: SwarmRendererEvent) => callback(event);
+      ipcRenderer.on(IPC_CHANNELS.SWARM_EVENT, listener);
+      return () => ipcRenderer.removeListener(IPC_CHANNELS.SWARM_EVENT, listener);
     },
   },
 

@@ -18,6 +18,7 @@ import { getSshConnectionStore } from '../services/sshConnectionStore';
 import { sshProbeDirectory } from '../services/sshProbe';
 import { isMainWebContents } from '../windows/MainWindow';
 import { getSourceAuthorityRegistry } from './agent';
+import { getSwarmService } from './swarm';
 import { sessionWorktree } from './worktree';
 
 function parseRevealRequest(
@@ -190,6 +191,9 @@ export function registerProjectHandlers(): void {
           type: 'forget-notifications',
           conversationId: conversation.conversationId,
         });
+        void getSwarmService()
+          ?.onConversationDeleted(conversation.conversationId)
+          .catch(() => {});
         removeConversationSessionFiles({
           sessionDir,
           conversationId: conversation.conversationId,

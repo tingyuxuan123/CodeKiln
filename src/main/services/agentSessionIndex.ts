@@ -280,6 +280,13 @@ export class AgentSessionIndex {
     return current && isSameGeneration(current.identity, identity) ? current.model : undefined;
   }
 
+  private ordinaryOccupancy(parent: SessionIdentity, session: IndexedSession): number {
+    return (
+      [...session.coworkers.values()].filter((c) => !c.child?.swarmId).length +
+      this.parentReservations(parent).filter((r) => !r.metadata.swarmId).length
+    );
+  }
+
   reserveChild(
     parent: SessionIdentity,
     typeKey: AgentTypeKey,
@@ -287,15 +294,14 @@ export class AgentSessionIndex {
     requestId: string,
     profileId?: ChildSessionIdentity['profileId'],
     dispatchOrigin: ChildConversationMetadata['dispatchOrigin'] = 'typed-mention',
-    mode: ChildConversationMetadata['mode'] = 'coworker'
+    mode: ChildConversationMetadata['mode'] = 'coworker',
+    swarmId?: string
   ): ChildReservationResult {
     const session = this.sessions.get(parent.sessionId);
     if (!session || !isSameGeneration(session.identity, parent)) {
       return { ok: false, code: 'stale-parent', error: 'Parent generation is no longer current.' };
     }
-    const occupied = session.coworkers.size + this.parentReservations(parent).length;
-    const limit = this.originCoworkerLimit();
-    if (occupied >= limit) {
+    if (!swarmId && this.ordinaryOccupancy(parent, session) >= this.originCoworkerLimit()) {
       return {
         ok: false,
         code: 'capacity-reached',
@@ -330,6 +336,7 @@ export class AgentSessionIndex {
         agentInstanceName: child.instanceName,
         dispatchOrigin,
         mode,
+        ...(swarmId ? { swarmId } : {}),
         ...(profileId ? { lockedProfileId: profileId } : {}),
       },
     };
@@ -351,7 +358,7 @@ export class AgentSessionIndex {
     if (!session || !isSameGeneration(session.identity, parent)) {
       return { ok: false, code: 'stale-parent', error: 'Parent generation is no longer current.' };
     }
-    const occupied = session.coworkers.size + this.parentReservations(parent).length;
+    const occupied = this.ordinaryOccupancy(parent, session);
     if (occupied >= this.originCoworkerLimit()) {
       return {
         ok: false,

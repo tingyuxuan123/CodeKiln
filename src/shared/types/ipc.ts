@@ -508,6 +508,19 @@ export const IPC_CHANNELS = {
   BTW_ABORT: 'btw:abort',
   BTW_SPAWN: 'btw:spawn',
   BTW_DISPOSE: 'btw:dispose',
+
+  // Swarm multi-worker board & working-copy orchestration
+  SWARM_GET_VIEW: 'swarm:get-view',
+  SWARM_READ_POSTS: 'swarm:read-posts',
+  SWARM_READ_EARLIER: 'swarm:read-earlier',
+  SWARM_PAUSE: 'swarm:pause',
+  SWARM_RESUME: 'swarm:resume',
+  SWARM_END: 'swarm:end',
+  SWARM_DIRECT_MESSAGE: 'swarm:direct-message',
+  SWARM_LAND_UNDO: 'swarm:land-undo',
+  SWARM_DISCARD_RESTORE: 'swarm:discard-restore',
+  SWARM_LANDING_DIFF: 'swarm:landing-diff',
+  SWARM_EVENT: 'swarm:event',
 } as const;
 
 export type IpcChannel = (typeof IPC_CHANNELS)[keyof typeof IPC_CHANNELS];
