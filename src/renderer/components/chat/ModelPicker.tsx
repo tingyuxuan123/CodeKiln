@@ -1164,10 +1164,8 @@ export function ModelPicker({
           aria-pressed={fastMode}
           title={`${t(fastMode ? 'Turn off Fast mode' : 'Turn on Fast mode')}\n${fastHint}`}
           className={cn(
-            'inline-flex size-[calc(28rem/14)] shrink-0 items-center justify-center rounded-[8px] transition-colors focus-visible:outline-2 focus-visible:outline-ring',
-            fastMode
-              ? 'bg-brand/[0.14] text-brand'
-              : 'text-muted-foreground hover:bg-accent hover:text-foreground'
+            'inline-flex size-[calc(28rem/14)] shrink-0 items-center justify-center rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-ring',
+            fastMode ? 'text-brand' : 'text-muted-foreground hover:text-foreground'
           )}
           onClick={() => onFastModeChange(!fastMode)}
         >
