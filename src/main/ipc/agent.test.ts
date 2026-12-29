@@ -31,6 +31,7 @@ const mocks = vi.hoisted(() => ({
   resolveModelSelection: vi.fn(),
   readSettings: vi.fn((): unknown => null),
   setAgentEventListener: vi.fn(),
+  requestSnapshot: vi.fn(() => ({ ok: true })),
   readChildHistory: vi.fn(async () => ({ ok: true, source: 'tail', messages: [], baseIndex: 0 })),
   existsSync: vi.fn(() => true),
   persistedConversation: vi.fn(),
@@ -205,7 +206,7 @@ vi.mock('../services/agentHost', () => ({
   resumeCoworkerSession: vi.fn(() => ({ ok: true })),
   promptChildSession: vi.fn(),
   promptSession: mocks.promptSession,
-  requestSnapshot: vi.fn(),
+  requestSnapshot: mocks.requestSnapshot,
   resolveAgentTypeSpawnConfig: vi.fn(),
   resolveModelSelection: mocks.resolveModelSelection,
   resolveSubagentModelSelection: vi.fn(),
@@ -826,6 +827,52 @@ describe('agent IPC Main identity boundary', () => {
 
   it('派发 host 接上子代理模型解析，模型覆盖才不会被当成档案禁止', () => {
     expect(mocks.dispatchHost.resolveSubagentModel).toBe(resolveSubagentModelSelection);
+  });
+
+  it('snapshot 仅透传已就绪会话的合法水位；Main 仍需恢复时退回无条件请求', () => {
+    const invoke = mocks.handlers.get(IPC_CHANNELS.AGENT_SNAPSHOT)!;
+    const guard = { generation: '11111111-1111-4111-8111-111111111111', lastSeq: 8 };
+    mocks.requestSnapshot.mockClear();
+    mocks.isReady.mockReturnValueOnce(true).mockReturnValueOnce(false);
+    expect(invoke(event, 's', guard)).toEqual({ ok: true });
+    expect(mocks.requestSnapshot).toHaveBeenLastCalledWith('s', guard);
+    expect(invoke(event, 's', guard)).toEqual({ ok: true });
+    expect(mocks.requestSnapshot.mock.calls.at(-1)).toEqual(['s']);
+    expect(invoke(event)).toEqual({ ok: true });
+    expect(mocks.requestSnapshot.mock.calls.at(-1)).toEqual([]);
+  });
+
+  it('单会话快照水位只广播到桌面，手机订阅仍收到原协议', () => {
+    const emit = mocks.setAgentEventListener.mock.calls.at(-1)![0];
+    const identity = { sessionId: 'desktop', generation: '11111111-1111-4111-8111-111111111111' };
+    const snapshot = {
+      type: 'snapshot',
+      partial: true,
+      sessionId: identity.sessionId,
+      sessions: [{ identity, status: 'idle', messages: [], commands: [] }],
+    };
+    const desktop = { ...snapshot, snapshotSeq: 8 };
+    emit(desktop);
+    expect(mocks.broadcast).toHaveBeenCalledWith(IPC_CHANNELS.AGENT_EVENT, desktop);
+    expect(mocks.forwardPair).toHaveBeenLastCalledWith(snapshot);
+  });
+
+  it('snapshot 不转发坏条件或无目标的条件请求', () => {
+    const invoke = mocks.handlers.get(IPC_CHANNELS.AGENT_SNAPSHOT)!;
+    const guard = { generation: '11111111-1111-4111-8111-111111111111', lastSeq: 8 };
+    mocks.requestSnapshot.mockClear();
+    for (const args of [
+      [null],
+      [''],
+      [12],
+      [undefined, guard],
+      ['s', null],
+      ['s', []],
+      ['s', { ...guard, lastSeq: '8' }],
+      ['s', { ...guard, sessionFile: '/bad' }],
+    ])
+      expect(invoke(event, ...args)).toMatchObject({ ok: false });
+    expect(mocks.requestSnapshot).not.toHaveBeenCalled();
   });
 
   it('静音通道只接受本机主窗口顶层 frame 的已知根会话与 boolean', () => {

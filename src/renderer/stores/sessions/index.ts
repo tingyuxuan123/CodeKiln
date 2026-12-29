@@ -117,6 +117,7 @@ import {
   needsWorkerSnapshot,
   nextColdEvictDelay,
   pruneSessionClocks,
+  snapshotSyncGuard,
   stampViewDeparture,
   viewedConversationId,
 } from './messageCache';
@@ -165,8 +166,16 @@ const childHistoryInFlight = new Map<string, symbol>();
 /** 观察引用只影响正文缓存，不注册 worker、不改变当前聊天或 child 生命周期。 */
 const observationPins = new Map<string, Set<symbol>>();
 
-function hotSessionIds(conversations: Record<string, Conversation>): Set<string> {
-  return new Set([...btwHotSessionIds(conversations), ...observationPins.keys()]);
+// 旁路成员随会话表引用更新；观察 pin 可独立增删，不并入缓存。
+const btwIdsBySource = new WeakMap<Record<string, Conversation>, ReadonlySet<string>>();
+
+function hotSessionIds(conversations: Record<string, Conversation>): ReadonlySet<string> {
+  let btw = btwIdsBySource.get(conversations);
+  if (!btw) {
+    btw = btwHotSessionIds(conversations);
+    btwIdsBySource.set(conversations, btw);
+  }
+  return observationPins.size ? new Set([...btw, ...observationPins.keys()]) : btw;
 }
 /** 冷缓存清掉的 child 再被看到时补历史。实现在 store 创建后赋值。 */
 let loadViewedChildHistory: (conversationId: string) => void = () => {};
@@ -1304,11 +1313,14 @@ export const useSessionsStore = create<SessionsState>()(
                   ...conversation,
                   ...next,
                   title,
+                  compaction: snapshot.compaction,
+                  compactionNoticeAt: snapshot.compactionNoticeAt,
                   ...(keepBody
                     ? {}
                     : {
                         messages: [],
                         customEntries: [],
+                        snapshotOutOfSync: true,
                         lastActiveAt: bodyLastActiveAt(
                           next.messages,
                           bodyLastActiveAt(conversation.messages, conversation.lastActiveAt)
@@ -1324,6 +1336,7 @@ export const useSessionsStore = create<SessionsState>()(
                         messages: conversation.messages,
                         historyBaseIndex: conversation.historyBaseIndex,
                         customEntries: conversation.customEntries,
+                        snapshotOutOfSync: true,
                       }
                     : {}),
                   ...(snapshot.child
@@ -3894,6 +3907,8 @@ export const useSessionsStore = create<SessionsState>()(
                   ? state
                   : patch(state, id, {
                       ...next,
+                      // 手动重读只替换正文等部分字段，不能代替自动快照恢复全部投影。
+                      snapshotOutOfSync: true,
                       historyLoadAttempted: true,
                       historyError: undefined,
                       historyPartial:
@@ -4123,7 +4138,7 @@ export const useSessionsStore = create<SessionsState>()(
             return;
           }
           const planState = { ...(previous ?? EMPTY_PLAN_STATE), active };
-          set((state) => patch(state, id, { planState, swarmMode }));
+          set((state) => patch(state, id, { planState, swarmMode, snapshotOutOfSync: true }));
           if (!conversation.started) return;
           void window.electronAPI.agent.setPlanMode(id, active).then((result) => {
             if (!result || result.ok) return;
@@ -4712,6 +4727,7 @@ async function hydrateParentHistoryTail(conversationId: string): Promise<void> {
         [conversationId]: {
           ...latest,
           messages: optimistic.length > 0 ? [...result.messages, ...optimistic] : result.messages,
+          snapshotOutOfSync: true,
           historyBaseIndex: result.baseIndex > 0 ? result.baseIndex : undefined,
         },
       },
@@ -4792,7 +4808,13 @@ useSessionsStore.subscribe((state) => {
     if (conversation.parentId) loadViewedChildHistory(viewed);
     else if (needsHistoryHydration(conversation)) void hydrateParentHistoryTail(viewed);
     // worker 若还持有，快照比尾窗完整（审批 / 进行中轮次）；回空则由 sessionId 路由收回 started
-    if (needsWorkerSnapshot(conversation)) void window.electronAPI.agent.requestSnapshot(viewed);
+    if (needsWorkerSnapshot(conversation)) {
+      const guard = isMessageCacheHot(viewed, previousViewedId, lastViewedAt, Date.now())
+        ? snapshotSyncGuard(conversation)
+        : undefined;
+      if (guard) void window.electronAPI.agent.requestSnapshot(viewed, guard);
+      else void window.electronAPI.agent.requestSnapshot(viewed);
+    }
   }
   // 切 tab 不能把更早离开、已经过 TTL 的正文再留一个满 TTL。
   // 没盖过章的不在这次清：同一次 set 可能刚写入，留给定时全量清。

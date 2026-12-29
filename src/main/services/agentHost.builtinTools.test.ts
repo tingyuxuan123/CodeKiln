@@ -54,6 +54,7 @@ import {
   pushBuiltinTools,
   pushCompactRoute,
   registerPluginSessionBridge,
+  requestSnapshot,
   resolveAgentTypeSpawnConfig,
   resolveModelSelection,
   sendPluginInterceptResultToSession,
@@ -75,6 +76,38 @@ import {
 
 const identity = { sessionId: 'hot-parent', generation: '11111111-1111-4111-8111-111111111111' };
 const request = { sessionId: identity.sessionId, cwd: '/tmp', providerId: 'p', modelId: 'm' };
+
+it('worker 就绪前同一水位可合并，条件冲突或另一请求要恢复时优先无条件快照', () => {
+  const { generation, sessionId } = identity;
+  const guard = { generation, lastSeq: 7 };
+  const target = { type: 'snapshot', sessionId };
+  const all = { type: 'snapshot' };
+  const guarded = () => requestSnapshot(sessionId, guard);
+  const plain = () => requestSnapshot(sessionId);
+  const global = () => requestSnapshot();
+  for (const [first, second, expected] of [
+    [guarded, guarded, { ...target, ifSynced: guard }],
+    [guarded, plain, target],
+    [plain, guarded, target],
+    [guarded, () => requestSnapshot(sessionId, { generation, lastSeq: 6 }), target],
+    [guarded, () => requestSnapshot('other', guard), all],
+    [guarded, global, all],
+    [global, guarded, all],
+  ] as const) {
+    first();
+    startAgentWorker();
+    const worker = workers.at(-1)!;
+    try {
+      second();
+      worker.emit('spawn');
+      expect(worker.posted.filter((command) => command.type === 'snapshot')).toEqual([expected]);
+      guarded();
+      expect(worker.posted.at(-1)).toEqual({ ...target, ifSynced: guard });
+    } finally {
+      stopAgentWorker();
+    }
+  }
+});
 
 it('旧偏好不再向 worker 下发探后折叠和 RTK，也不改变子代理工具档', () => {
   settings.state.exploreFoldEnabled = true;

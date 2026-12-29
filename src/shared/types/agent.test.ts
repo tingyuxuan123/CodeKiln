@@ -34,6 +34,67 @@ const DISPATCH_ID = '66666666-6666-4666-8666-666666666666';
 
 const parent = { sessionId: 'conversation-1', generation: PARENT_GENERATION } as const;
 
+it('snapshot 只接受单会话的完整条件水位，坏条件不能退化成全量请求', () => {
+  const all = { type: 'snapshot' };
+  const target = { ...all, sessionId: parent.sessionId };
+  const guard = { generation: parent.generation, lastSeq: 7 };
+  for (const request of [all, target, { ...target, ifSynced: guard }]) {
+    expect(parseAgentCommand(request)).toEqual(request);
+  }
+  expect(parseAgentCommand({ ...all, ifSynced: guard })).toBeNull();
+  expect(parseAgentCommand({ ...target, ifSynced: guard, extra: true })).toBeNull();
+  for (const ifSynced of [
+    null,
+    [],
+    {},
+    { generation: parent.generation },
+    { lastSeq: 7 },
+    { ...guard, extra: true },
+    ...['', ' ', 'not-a-generation', 1].map((generation) => ({ ...guard, generation })),
+    ...['7', -1, 0, 1.5, NaN, Infinity, 2 ** 53].map((lastSeq) => ({ ...guard, lastSeq })),
+  ]) {
+    expect(parseAgentCommand({ ...target, ifSynced })).toBeNull();
+  }
+});
+
+it('会话快照只接受压缩进度枚举和非负安全整数锚点', () => {
+  const snapshot = { identity: parent, status: 'idle', messages: [], commands: [] };
+  for (const patch of [
+    {},
+    { compaction: 'queued', compactionNoticeAt: 0 },
+    { compaction: 'running', compactionNoticeAt: 3 },
+  ]) {
+    const valid = { ...snapshot, ...patch };
+    expect(parseSessionSnapshot(valid)).toEqual(valid);
+  }
+  for (const compaction of [null, {}, true, 'start', 'end', 'idle', 1]) {
+    expect(parseSessionSnapshot({ ...snapshot, compaction })).toBeNull();
+  }
+  for (const compactionNoticeAt of [null, false, '0', -1, 2.5, NaN, Infinity, 2 ** 53]) {
+    expect(parseSessionSnapshot({ ...snapshot, compactionNoticeAt })).toBeNull();
+  }
+});
+
+it('snapshotSeq 只绑定到唯一匹配的定向回包', () => {
+  const snapshot = {
+    type: 'snapshot',
+    partial: true,
+    sessionId: parent.sessionId,
+    snapshotSeq: 7,
+    sessions: [{ identity: parent, status: 'idle', messages: [], commands: [] }],
+  };
+  expect(parseAgentWorkerEvent(snapshot)).toEqual(snapshot);
+  for (const patch of [
+    { partial: false },
+    { sessionId: 'other' },
+    { sessions: [] },
+    { snapshotSeq: -1 },
+    { snapshotSeq: 2 ** 53 },
+    { snapshotSeq: '7' },
+  ])
+    expect(parseAgentWorkerEvent({ ...snapshot, ...patch })).toBeNull();
+});
+
 it('浏览器协议保留内置操作，不再接受旧的目标切换请求', () => {
   const invoke = {
     type: 'browser-invoke',

@@ -23,6 +23,17 @@ vi.mock('electron', () => ({
 
 const electronAPI = mocks.exposeInMainWorld.mock.calls[0]?.[1] as ElectronAPI;
 
+it('定向快照把同步水位透传至专用通道', async () => {
+  const guard = { generation: '11111111-1111-4111-8111-111111111111', lastSeq: 9 };
+  mocks.invoke.mockClear().mockResolvedValueOnce({ ok: true });
+  await electronAPI.agent.requestSnapshot('session', guard);
+  expect(mocks.invoke).toHaveBeenCalledExactlyOnceWith(
+    IPC_CHANNELS.AGENT_SNAPSHOT,
+    'session',
+    guard
+  );
+});
+
 it('resolves a dropped plugin file inside preload before staging it', async () => {
   const file = new File(['zip'], 'plugin.zip', { type: 'application/zip' });
   vi.mocked(webUtils.getPathForFile).mockReturnValue('/tmp/plugin.zip');

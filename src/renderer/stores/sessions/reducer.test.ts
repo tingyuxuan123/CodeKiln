@@ -77,6 +77,43 @@ describe('applyHistoryPage', () => {
 });
 
 describe('applyAgentEvent', () => {
+  it('越界或漏序后即使追平 seq 也不能免快照，定向全量补齐后可再次同步', () => {
+    const initial = { ...base, generation: 'g1', lastSeq: 1, messages: [assistant('a')] };
+    const missing = applyAgentEvent(initial, 's1', {
+      type: 'message-upsert',
+      identity: identity(),
+      seq: 2,
+      index: 2,
+      message: assistant('c'),
+    });
+    expect(missing.snapshotOutOfSync).toBe(true);
+    const gap = applyAgentEvent(initial, 's1', status(3, 'idle'));
+    expect(gap.snapshotOutOfSync).toBe(true);
+    expect(
+      applyAgentEvent(initial, 's1', {
+        type: 'messages-truncated',
+        identity: identity(),
+        seq: 2,
+        length: 3,
+      }).snapshotOutOfSync
+    ).toBe(true);
+    expect(applyAgentEvent(missing, 's1', status(3, 'idle')).snapshotOutOfSync).toBe(true);
+    const repaired = applyAgentEvent(gap, 's1', {
+      type: 'snapshot',
+      partial: true,
+      sessionId: 's1',
+      snapshotSeq: 4,
+      sessions: [{ ...snapshot(), messages: [assistant('a'), assistant('b')] }],
+    });
+    expect(repaired.lastSeq).toBe(4);
+    expect(repaired.snapshotOutOfSync).toBeFalsy();
+    expect(applyAgentEvent(repaired, 's1', status(5, 'idle')).snapshotOutOfSync).toBeFalsy();
+    expect(
+      applyAgentEvent(repaired, 's1', { type: 'rewind-done', identity: identity(), seq: 5 })
+        .snapshotOutOfSync
+    ).toBe(true);
+  });
+
   it('成功交付标记只属于本轮本代，不能跨失败、回退、运行、换代或断连', () => {
     const deliveryReview = { turnId: 'turn', revision: 2 };
     const state = { ...base, generation: 'g1', lastSeq: 3, deliveryReview };

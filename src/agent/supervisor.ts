@@ -1579,32 +1579,51 @@ export class SessionSupervisor {
     if (command.type === 'reload-session') {
       // 只读旁路：不得进入执行门、更新活动时间或触发模型调用。
       const managed = this.sessions.get(command.sessionId);
-      const snapshot = managed
-        ? this.snapshotSessions().find(
-            (session) => session.identity.sessionId === command.sessionId
-          )
-        : undefined;
       this.options.emit({
         type: 'session-reloaded',
         requestId: command.requestId,
-        result:
-          managed && snapshot
-            ? { ok: true, snapshot, seq: managed.seq }
-            : { ok: false, error: 'Session is no longer active.' },
+        result: managed
+          ? { ok: true, snapshot: this.snapshotSession(managed), seq: managed.seq }
+          : { ok: false, error: 'Session is no longer active.' },
       });
       return;
     }
     if (command.type === 'snapshot') {
       // Desktop hydration must not include private Chrome roots; direct reload remains available.
-      const sessions = this.snapshotSessions().filter(
-        (session) =>
-          (!command.sessionId || session.identity.sessionId === command.sessionId) &&
-          !this.sessions.get(session.identity.sessionId)?.chromeCompanion
-      );
+      const { sessionId, ifSynced } = command;
+      if (sessionId) {
+        const managed = this.sessions.get(sessionId);
+        if (!managed || managed.chromeCompanion) {
+          this.options.emit({ type: 'snapshot', sessionId, partial: true, sessions: [] });
+          return;
+        }
+        // 流式正文与任务尾巴先变更后节流发事件；手动压缩也会在 SDK start 之前置位。
+        // 这些窗口内 seq 一致不代表投影一致，不能免发。
+        const backgroundTasks = this.bgTasks.snapshot(sessionId);
+        if (
+          ifSynced?.generation === managed.identity.generation &&
+          ifSynced.lastSeq === managed.seq &&
+          managed.upsertPending === undefined &&
+          !managed.compaction &&
+          // 热禁用 Plan 会移除 controller；inactive 时没有对应的状态事件。
+          !managed.builtinDisabledTools?.includes('plan') &&
+          !backgroundTasks.length
+        )
+          return;
+        this.options.emit({
+          type: 'snapshot',
+          sessionId,
+          partial: true,
+          snapshotSeq: managed.seq,
+          sessions: [this.snapshotSession(managed, backgroundTasks)],
+        });
+        return;
+      }
       this.options.emit({
         type: 'snapshot',
-        sessions,
-        ...(command.sessionId ? { partial: true, sessionId: command.sessionId } : {}),
+        sessions: [...this.sessions.values()]
+          .filter((managed) => !managed.chromeCompanion)
+          .map((managed) => this.snapshotSession(managed)),
       });
       return;
     }
@@ -5961,7 +5980,7 @@ export class SessionSupervisor {
       type: 'snapshot',
       partial: true,
       sessionId: managed.identity.sessionId,
-      sessions: this.snapshotSessions().filter((session) => session.identity === managed.identity),
+      sessions: [this.snapshotSession(managed)],
     });
   }
 
@@ -6433,32 +6452,32 @@ export class SessionSupervisor {
     });
   }
 
-  private snapshotSessions(): SessionSnapshot[] {
-    return Array.from(this.sessions.values()).map((managed) => {
-      const backgroundTasks = this.bgTasks.snapshot(managed.identity.sessionId);
-      const designToolActivity = [...managed.designToolCalls.values()].flat().slice(0, 128);
-      return {
-        identity: managed.identity,
-        status: managed.status,
-        messages: managed.messages,
-        commands: managed.commands,
-        ...(designToolActivity.length ? { designToolActivity } : {}),
-        ...(managed.requestBody ? { requestBody: managed.requestBody } : {}),
-        ...(managed.gate.snapshot().length > 0
-          ? { pendingApprovals: managed.gate.snapshot() }
-          : {}),
-        ...(managed.asks.snapshot().length > 0 ? { pendingAsks: managed.asks.snapshot() } : {}),
-        // 切会话/重连靠快照整段重建 TaskBar；不带它会把还在跑的后台任务条清空，等下一次 update 才回来
-        ...(backgroundTasks.length > 0 ? { backgroundTasks } : {}),
-        ...(managed.childMetadata ? { child: managed.childMetadata } : {}),
-        ...(managed.customEntries.length > 0 ? { customEntries: managed.customEntries } : {}),
-        ...(managed.compaction ? { compaction: managed.compaction } : {}),
-        ...(managed.compactionNoticeAt !== undefined
-          ? { compactionNoticeAt: managed.compactionNoticeAt }
-          : {}),
-        ...(managed.plan ? { planState: managed.plan.state() } : {}),
-      };
-    });
+  private snapshotSession(
+    managed: ManagedSession,
+    backgroundTasks = this.bgTasks.snapshot(managed.identity.sessionId)
+  ): SessionSnapshot {
+    const pendingApprovals = managed.gate.snapshot();
+    const pendingAsks = managed.asks.snapshot();
+    const designToolActivity = [...managed.designToolCalls.values()].flat().slice(0, 128);
+    return {
+      identity: managed.identity,
+      status: managed.status,
+      messages: managed.messages,
+      commands: managed.commands,
+      ...(designToolActivity.length ? { designToolActivity } : {}),
+      ...(managed.requestBody ? { requestBody: managed.requestBody } : {}),
+      ...(pendingApprovals.length ? { pendingApprovals } : {}),
+      ...(pendingAsks.length ? { pendingAsks } : {}),
+      // 切会话/重连靠快照整段重建 TaskBar；不带它会把还在跑的后台任务条清空，等下一次 update 才回来
+      ...(backgroundTasks.length > 0 ? { backgroundTasks } : {}),
+      ...(managed.childMetadata ? { child: managed.childMetadata } : {}),
+      ...(managed.customEntries.length > 0 ? { customEntries: managed.customEntries } : {}),
+      ...(managed.compaction ? { compaction: managed.compaction } : {}),
+      ...(managed.compactionNoticeAt !== undefined
+        ? { compactionNoticeAt: managed.compactionNoticeAt }
+        : {}),
+      ...(managed.plan ? { planState: managed.plan.state() } : {}),
+    };
   }
 
   private must(identity: SessionIdentity): ManagedSession {

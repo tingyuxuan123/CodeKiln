@@ -2808,6 +2808,91 @@ describe('SessionSupervisor deterministic child lifecycle', () => {
     expect(snapshot).not.toHaveProperty('sessionId');
   });
 
+  it('定向快照只投影目标：当前代精确命中免发，前后错位、换代和无条件请求仍有完整回复', async () => {
+    const events: AgentWorkerEvent[] = [];
+    const supervisor = new SessionSupervisor({
+      emit: (event) => events.push(event),
+      agentDir: '/tmp/agent',
+      sessionDir: mkdtempSync(path.join(tmpdir(), 'enso-dispatch-')),
+    });
+    const other = { sessionId: 'other', generation: child.generation };
+    for (const identity of [parent, other]) {
+      supervisor.handleCommand({ type: 'spawn-parent', identity, cwd: '/workspace', model });
+      await settleUntil(() =>
+        events.some((e) => e.type === 'parent-ready' && e.identity === identity)
+      );
+    }
+    const sessions = (
+      supervisor as unknown as {
+        sessions: Map<string, { gate: { snapshot(): unknown[] }; seq: number }>;
+      }
+    ).sessions;
+    const current = sessions.get(parent.sessionId)!;
+    const own = vi.spyOn(current.gate, 'snapshot');
+    const unrelated = vi.spyOn(sessions.get(other.sessionId)!.gate, 'snapshot');
+    const target = { type: 'snapshot' as const, sessionId: parent.sessionId };
+    const guard = { generation: parent.generation, lastSeq: current.seq };
+    events.length = 0;
+    supervisor.handleCommand({ ...target, ifSynced: guard });
+    expect(events).toEqual([]);
+    expect(own).not.toHaveBeenCalled();
+    for (const request of [
+      target,
+      { ...target, ifSynced: { ...guard, generation: other.generation } },
+      { ...target, ifSynced: { ...guard, lastSeq: current.seq - 1 } },
+      { ...target, ifSynced: { ...guard, lastSeq: current.seq + 1 } },
+    ]) {
+      events.length = 0;
+      supervisor.handleCommand(request);
+      expect(events).toMatchObject([
+        {
+          ...target,
+          partial: true,
+          snapshotSeq: current.seq,
+          sessions: [{ identity: parent }],
+        },
+      ]);
+    }
+    supervisor.handleCommand({
+      type: 'reload-session',
+      requestId: 'manual',
+      sessionId: parent.sessionId,
+    });
+    expect(events.at(-1)).toMatchObject({ type: 'session-reloaded', result: { ok: true } });
+    expect(unrelated).not.toHaveBeenCalled();
+    supervisor.handleCommand({ type: 'snapshot' });
+    expect(events.at(-1)).toMatchObject({
+      type: 'snapshot',
+      sessions: [{ identity: parent }, { identity: other }],
+    });
+  });
+
+  it('节流区间内消息已更新但 seq 未推进时仍补新正文', async () => {
+    const events: AgentWorkerEvent[] = [];
+    const supervisor = new SessionSupervisor({
+      emit: (event) => events.push(event),
+      agentDir: '/tmp/agent',
+      sessionDir: mkdtempSync(path.join(tmpdir(), 'enso-dispatch-')),
+    });
+    supervisor.handleCommand({ type: 'spawn-parent', identity: parent, cwd: '/workspace', model });
+    await waitFor(events, 'parent-ready');
+    const live = mocks.sessions[0] as ReturnType<typeof session>;
+    const message = (text: string) => ({ role: 'assistant', content: [{ type: 'text', text }] });
+    live.emit({ type: 'message_start', message: message('a') });
+    live.emit({ type: 'message_update', message: message('ab') });
+    live.emit({ type: 'message_update', message: message('abc') });
+    const lastSeq = events.findLast((e) => e.type === 'message-upsert')!.seq;
+    supervisor.handleCommand({
+      type: 'snapshot',
+      sessionId: parent.sessionId,
+      ifSynced: { generation: parent.generation, lastSeq },
+    });
+    expect(events.at(-1)).toMatchObject({
+      type: 'snapshot',
+      sessions: [{ messages: [message('abc')] }],
+    });
+  });
+
   it('snapshot 带回 backgroundTasks，切会话不会清空 TaskBar', async () => {
     const events: AgentWorkerEvent[] = [];
     const supervisor = new SessionSupervisor({
@@ -2823,7 +2908,12 @@ describe('SessionSupervisor deterministic child lifecycle', () => {
     const task = { taskId: 't1', command: 'pnpm test', status: 'running', startedAt: 1, tail: '' };
     internals.bgTasks.snapshot = (sessionId) => (sessionId === parent.sessionId ? [task] : []);
 
-    supervisor.handleCommand({ type: 'snapshot', sessionId: parent.sessionId });
+    const lastSeq = events.findLast((e) => e.type === 'parent-ready')!.seq;
+    supervisor.handleCommand({
+      type: 'snapshot',
+      sessionId: parent.sessionId,
+      ifSynced: { generation: parent.generation, lastSeq },
+    });
     expect(events.at(-1)).toMatchObject({
       type: 'snapshot',
       sessions: [expect.objectContaining({ backgroundTasks: [task] })],
@@ -2837,7 +2927,11 @@ describe('SessionSupervisor deterministic child lifecycle', () => {
       agentDir: '/tmp/agent',
       sessionDir: mkdtempSync(path.join(tmpdir(), 'enso-dispatch-')),
     });
-    supervisor.handleCommand({ type: 'snapshot', sessionId: 'evicted' });
+    supervisor.handleCommand({
+      type: 'snapshot',
+      sessionId: 'evicted',
+      ifSynced: { generation: parent.generation, lastSeq: 10 },
+    });
     expect(events.at(-1)).toEqual({
       type: 'snapshot',
       sessions: [],

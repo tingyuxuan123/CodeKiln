@@ -11,10 +11,39 @@ import {
   needsHistoryHydration,
   nextColdEvictDelay,
   pruneSessionClocks,
+  snapshotSyncGuard,
   viewedConversationId,
 } from './messageCache';
 
 describe('messageCache', () => {
+  it('只有热切换的完整权威正文且无待恢复状态时才带同步条件', () => {
+    const guard = { generation: '11111111-1111-4111-8111-111111111111', lastSeq: 9 };
+    const live = { ...guard, started: true, messages: [{}] };
+    expect(snapshotSyncGuard(live)).toEqual(guard);
+    for (const patch of [
+      { started: false },
+      { spawning: true },
+      { rewinding: true },
+      { reloading: true },
+      { messages: [] },
+      { messages: [{ optimistic: true }] },
+      { messages: [{}, { optimistic: true }] },
+      { historyBaseIndex: 1 },
+      { historyOnly: true },
+      { historyPartial: true },
+      { generation: '' },
+      { lastSeq: 0 },
+      { lastSeq: -1 },
+      { lastSeq: 1.1 },
+      { snapshotOutOfSync: true },
+      { queuedMessages: [{}] },
+      { goal: { status: 'active' } },
+      { compaction: 'running' },
+      { abortRequested: true },
+    ])
+      expect(snapshotSyncGuard({ ...live, ...patch })).toBeUndefined();
+  });
+
   it('viewed id prefers an existing tab over the parent', () => {
     expect(viewedConversationId('parent', 'child', (id) => id === 'child')).toBe('child');
     expect(viewedConversationId('parent', 'missing', (id) => id === 'parent')).toBe('parent');
@@ -65,6 +94,7 @@ describe('messageCache', () => {
     expect(next.stale).toEqual({
       messages: [],
       customEntries: [],
+      snapshotOutOfSync: true,
       lastActiveAt: 3,
       historyBaseIndex: undefined,
       historyLoading: undefined,
@@ -94,6 +124,34 @@ describe('messageCache', () => {
     expect(next.noTimestamp.lastActiveAt).toBe(700);
   });
 
+  it('切换时没有过期正文，不枚举或读取会话表，返回原对象', () => {
+    const visits: PropertyKey[] = [];
+    const conversations = new Proxy(
+      {
+        fresh: { messages: [{}], customEntries: [] },
+        warm: { messages: [{}], customEntries: [] },
+      },
+      {
+        ownKeys(target) {
+          visits.push('enumerate');
+          return Reflect.ownKeys(target);
+        },
+        get(target, id) {
+          visits.push(id);
+          return Reflect.get(target, id);
+        },
+      }
+    );
+    const next = evictStampedColdMessages(
+      conversations,
+      'fresh',
+      { warm: 1 },
+      MESSAGE_CACHE_TTL_MS
+    );
+    expect(next).toBe(conversations);
+    expect(visits).toEqual([]);
+  });
+
   it('requireStamp 不碰从未离开过、因而没有盖章的正文', () => {
     const conversations = {
       fresh: { messages: [{}], customEntries: [] },
@@ -102,7 +160,7 @@ describe('messageCache', () => {
     const next = evictStampedColdMessages(
       conversations,
       'hot',
-      { expired: 0 },
+      { expired: 0, removed: 0 },
       MESSAGE_CACHE_TTL_MS
     );
     expect(next.fresh).toBe(conversations.fresh);

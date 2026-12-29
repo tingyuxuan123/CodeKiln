@@ -245,6 +245,15 @@ describe('cachedPartializeSessions', () => {
     }
   );
 
+  it('快照脱节标记只属于当前 worker 投影，不能落盘', () => {
+    const persisted = cachedPartializeSessions({
+      conversations: { a: { ...conv('a'), snapshotOutOfSync: true } },
+      order: ['a'],
+      activeId: 'a',
+    });
+    expect(persisted.conversations.a).not.toHaveProperty('snapshotOutOfSync');
+  });
+
   it('uses null when no listed root remains', () => {
     const persisted = cachedPartializeSessions({
       conversations: { child: { ...conv('child'), parentId: 'missing' } },

@@ -187,6 +187,7 @@ import type {
   RendererAgentEvent,
   SelectProjectAuthorityRequest,
   SessionModelReasoning,
+  SnapshotSyncGuard,
   SourceAuthorityProjection,
   ThinkingLevel,
   TitleSummaryInput,
@@ -899,9 +900,12 @@ const electronAPI = {
       notify?: boolean
     ): Promise<AgentActionResult> =>
       ipcRenderer.invoke(IPC_CHANNELS.AGENT_DISMISS_COWORKER, parentSessionId, coworkerId, notify),
-    /** 请求 worker 投影快照（结果经 onEvent 回来）。传 sessionId 只补这一路。 */
-    requestSnapshot: (sessionId?: string): Promise<AgentActionResult> =>
-      ipcRenderer.invoke(IPC_CHANNELS.AGENT_SNAPSHOT, sessionId),
+    /** 请求 worker 投影快照（结果经 onEvent 回来）。单会话条件命中时无回包。 */
+    requestSnapshot: (
+      sessionId?: string,
+      ifSynced?: SnapshotSyncGuard
+    ): Promise<AgentActionResult> =>
+      ipcRenderer.invoke(IPC_CHANNELS.AGENT_SNAPSHOT, sessionId, ifSynced),
     /** 已结束 child 的只读历史；只传 conversationId，路径由 Main 推导 */
     readChildHistory: (conversationId: string, beforeIndex?: number): Promise<ChildHistoryResult> =>
       ipcRenderer.invoke(IPC_CHANNELS.AGENT_CHILD_HISTORY_READ, { conversationId, beforeIndex }),

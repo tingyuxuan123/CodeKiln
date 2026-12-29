@@ -1767,6 +1767,66 @@ describe('typed Agent child projection', () => {
       expect(agentRelease.mock.calls.length).toBe(releases);
     });
 
+    it('热切换不反复枚举会话表，旁路和观察保热，释放最后一个观察后可驱逐', async () => {
+      const { sessionId } = seedObserved();
+      const store = sessionsModule.useSessionsStore;
+      reloadConversation.mockResolvedValue({ ok: false, error: 'not available' });
+      const release = store.getState().acquireObservation(sessionId);
+      try {
+        await vi.waitFor(() =>
+          expect(store.getState().conversations[sessionId].reloading).toBeFalsy()
+        );
+        vi.useFakeTimers({ toFake: ['Date'] });
+        const current = store.getState().conversations;
+        const body = [
+          { role: 'assistant' as const, content: [{ type: 'text' as const, text: 'hot' }] },
+        ];
+        const parent = { ...current.parent, messages: body, activeTabId: undefined };
+        let scans = 0;
+        const conversations = new Proxy(
+          {
+            parent,
+            other: { ...parent, id: 'other' },
+            btw: { ...parent, id: 'btw', btwParentId: 'parent' },
+            [sessionId]: { ...current[sessionId], messages: body },
+          },
+          {
+            ownKeys(target) {
+              scans++;
+              return Reflect.ownKeys(target);
+            },
+          }
+        );
+        store.setState({ conversations, activeId: sessionId });
+        store.setState({ activeId: 'btw' });
+        store.setState({ activeId: 'parent' });
+        // 只统计切换订阅中的 sweep 和定时器重排，不计 setState 返回前的持久化。
+        let switchScans = 0;
+        const unsubscribe = store.subscribe(() => {
+          switchScans = scans;
+        });
+        try {
+          scans = 0;
+          store.setState({ activeId: 'other' });
+          expect(switchScans).toBe(0);
+        } finally {
+          unsubscribe();
+        }
+        vi.setSystemTime(Date.now() + MESSAGE_CACHE_TTL_MS + 1);
+        store.setState({ activeId: 'parent' });
+        expect(store.getState().conversations[sessionId].messages).toBe(body);
+        expect(store.getState().conversations.btw.messages).toBe(body);
+        release();
+        vi.setSystemTime(Date.now() + MESSAGE_CACHE_TTL_MS + 1);
+        store.setState({ activeId: 'other' });
+        expect(store.getState().conversations[sessionId].messages).toEqual([]);
+        expect(store.getState().conversations.btw.messages).toBe(body);
+      } finally {
+        release();
+        vi.useRealTimers();
+      }
+    });
+
     it('已结束普通 child 从尾窗回放，分页仍走 child 安全入口', async () => {
       const identity = seedObserved(false);
       const store = sessionsModule.useSessionsStore;
@@ -4475,6 +4535,108 @@ describe('parent history tail hydrate', () => {
       .getState()
       .send('go', { providerId: 'p', modelId: 'm', cwd: '/workspace' });
     expect(agentSpawn).toHaveBeenCalledTimes(1);
+  });
+
+  it('只在切回完整热会话时带条件；越界修复和有待发队列必须无条件拿快照', () => {
+    const store = sessionsModule.useSessionsStore;
+    const id = 'guarded';
+    const generation = '11111111-1111-4111-8111-111111111111';
+    const identity = { sessionId: id, generation };
+    const message = {
+      role: 'assistant' as const,
+      content: [{ type: 'text' as const, text: 'hot' }],
+    };
+    store.setState((state) => ({
+      conversations: {
+        ...state.conversations,
+        [id]: {
+          ...state.conversations.parent,
+          id,
+          started: true,
+          spawning: false,
+          generation,
+          activeTabId: undefined,
+          historyBaseIndex: undefined,
+          messages: [message],
+          lastSeq: 5,
+          snapshotOutOfSync: undefined,
+        },
+      },
+      order: ['parent', id],
+      activeId: id,
+    }));
+    const switchBack = () => {
+      store.getState().selectConversation('parent');
+      requestSnapshot.mockClear();
+      store.getState().selectConversation(id);
+    };
+    switchBack();
+    expect(requestSnapshot).toHaveBeenCalledExactlyOnceWith(id, { generation, lastSeq: 5 });
+    requestSnapshot.mockClear();
+    onAgentEvent?.({ type: 'message-upsert', identity, seq: 6, index: 3, message });
+    expect(requestSnapshot).toHaveBeenCalledExactlyOnceWith(id);
+    switchBack();
+    expect(requestSnapshot).toHaveBeenCalledExactlyOnceWith(id);
+    onAgentEvent?.({
+      type: 'snapshot',
+      sessionId: id,
+      partial: true,
+      snapshotSeq: 8,
+      sessions: [{ identity, status: 'idle', messages: [message], commands: [] }],
+    });
+    switchBack();
+    expect(requestSnapshot).toHaveBeenCalledExactlyOnceWith(id, { generation, lastSeq: 8 });
+    store.setState((state) => ({
+      conversations: {
+        ...state.conversations,
+        [id]: { ...state.conversations[id], queuedMessages: [{ id: 'q', text: 'go' }] },
+      },
+    }));
+    switchBack();
+    expect(requestSnapshot).toHaveBeenCalledExactlyOnceWith(id);
+    store.getState().selectConversation('parent');
+  });
+
+  it('定向快照补齐错过的压缩进度与锚点，结束后的快照清除进度', () => {
+    const store = sessionsModule.useSessionsStore;
+    const identity = {
+      sessionId: 'compacting',
+      generation: '11111111-1111-4111-8111-111111111111',
+    };
+    store.setState((state) => ({
+      conversations: {
+        ...state.conversations,
+        compacting: { ...state.conversations.parent, id: 'compacting' },
+      },
+      activeId: 'compacting',
+    }));
+    const snapshot = {
+      identity,
+      status: 'idle' as const,
+      messages: [],
+      commands: [],
+      compactionNoticeAt: 4,
+    };
+    onAgentEvent?.({
+      type: 'snapshot',
+      sessionId: 'compacting',
+      partial: true,
+      snapshotSeq: 10,
+      sessions: [{ ...snapshot, compaction: 'running' }],
+    });
+    expect(store.getState().conversations.compacting).toMatchObject({
+      compaction: 'running',
+      compactionNoticeAt: 4,
+    });
+    onAgentEvent?.({
+      type: 'snapshot',
+      sessionId: 'compacting',
+      partial: true,
+      snapshotSeq: 11,
+      sessions: [snapshot],
+    });
+    expect(store.getState().conversations.compacting.compaction).toBeUndefined();
+    store.getState().selectConversation('parent');
   });
 
   it('切到已有半截权威正文的会话仍要 snapshot，不打尾窗', () => {

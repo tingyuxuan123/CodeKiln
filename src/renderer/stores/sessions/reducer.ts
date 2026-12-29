@@ -260,6 +260,8 @@ export interface SessionProjection {
   customEntries: AgentSessionCustomEntry[];
   commands: SlashCommand[];
   lastSeq: number;
+  /** seq 是去重水位；漏序或丢弃正文后，不能据此推断本地投影完整。 */
+  snapshotOutOfSync?: boolean;
   /** 独立Main派发流；worker seq不能修改或覆盖。 */
   dispatchMainEvents: Record<string, DispatchMainEvent>;
   /** 累计 running 时长（统计条的吞吐分母，含工具执行时间） */
@@ -421,7 +423,8 @@ export function applyAgentEvent(
       commands: snapshot.commands,
       requestBody: snapshot.requestBody,
       dispatchMainEvents: {},
-      lastSeq: 0,
+      lastSeq: event.snapshotSeq ?? 0,
+      snapshotOutOfSync: snapBase > 0 || undefined,
       activeMs: sameGeneration ? (running ? state.activeMs : settleTiming(state, now).activeMs) : 0,
       // 快照正文不是新输出；同轮保留时钟，首次恢复从接收时开始监控。显式 undefined 供 store 浅合并清理旧值。
       runStartedAt: running ? (continuingRun ? (state.runStartedAt ?? now) : now) : undefined,
@@ -500,7 +503,16 @@ export function applyAgentEvent(
   ) {
     return state;
   }
-  const current = state.generation ? state : { ...state, generation: identity.generation };
+  // 有的序号只到 Main（如 design-hook）。宁可下次切换补一次，再以定向快照水位为准。
+  const gap = event.seq !== state.lastSeq + 1;
+  const current =
+    state.generation && !gap
+      ? state
+      : {
+          ...state,
+          generation: identity.generation,
+          snapshotOutOfSync: gap || state.snapshotOutOfSync,
+        };
 
   switch (event.type) {
     case 'request-body':
@@ -532,7 +544,7 @@ export function applyAgentEvent(
         lastSeq: 0,
       };
     case 'workspace-branch-context-consumed':
-      return { ...state, generation: state.generation ?? identity.generation, lastSeq: event.seq };
+      return { ...current, lastSeq: event.seq };
     case 'delivery-steer-queued':
       return {
         ...current,
@@ -633,7 +645,7 @@ export function applyAgentEvent(
       // 留下稀疏空洞（.role/.optimistic 读 undefined 崩溃）。丢掉正文、只推进 seq，等 snapshot 整体被覆。
       if (localIndex < 0 || localIndex > authoritative.length) {
         // 丢正文只推 seq：不能续 lastOutputAt，否则 stall watchdog 把脱节心跳当成输出
-        return { ...current, lastSeq: event.seq };
+        return { ...current, lastSeq: event.seq, snapshotOutOfSync: true };
       }
       const hasOutput = isVisibleGenerationOutput(event.message, authoritative[localIndex]);
       authoritative[localIndex] = event.message;
@@ -794,12 +806,18 @@ export function applyAgentEvent(
         lastSeq: event.seq,
       };
     case 'rewind-done':
-      return { ...current, deliveryReview: undefined, lastSeq: event.seq };
+      // worker 回退后重新投影前缀，但不会把保留的每条消息逐条 upsert 回来。
+      return { ...current, deliveryReview: undefined, lastSeq: event.seq, snapshotOutOfSync: true };
     case 'messages-truncated': {
       const base = current.historyBaseIndex ?? 0;
       const localKeep = event.length - base;
       if (localKeep >= current.messages.length) {
-        return { ...current, deliveryReview: undefined, lastSeq: event.seq };
+        return {
+          ...current,
+          deliveryReview: undefined,
+          lastSeq: event.seq,
+          snapshotOutOfSync: localKeep > current.messages.length || current.snapshotOutOfSync,
+        };
       }
       if (localKeep > 0) {
         return {
@@ -814,6 +832,7 @@ export function applyAgentEvent(
         deliveryReview: undefined,
         messages: current.messages.filter((message) => message.optimistic),
         historyBaseIndex: undefined,
+        snapshotOutOfSync: localKeep < 0 || current.snapshotOutOfSync,
         lastSeq: event.seq,
       };
     }

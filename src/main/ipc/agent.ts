@@ -647,6 +647,10 @@ function broadcastAgentEvent(event: RendererAgentEvent): void {
     // renderer 已崩但 webContents 对象还在：Render frame was disposed
   }
   maybeNotify(event);
+  if (event.type === 'snapshot' && event.snapshotSeq !== undefined) {
+    const { snapshotSeq: _, ...remote } = event;
+    event = remote;
+  }
   // 手机第二屏：按订阅过滤后加密下发（host 在 main，不依赖窗口焦点）
   forwardAgentEvent(event);
   handlePairHeadlessAgentEvent(event);
@@ -3548,8 +3552,26 @@ export function registerAgentHandlers(): void {
 
   ipcMain.handle(
     IPC_CHANNELS.AGENT_SNAPSHOT,
-    (_event, sessionId: unknown): AgentActionResult =>
-      requestSnapshot(typeof sessionId === 'string' && sessionId.length > 0 ? sessionId : undefined)
+    (_event, sessionId: unknown, ifSynced: unknown): AgentActionResult => {
+      if (sessionId === undefined && ifSynced === undefined) return requestSnapshot();
+      const command = parseAgentCommand({
+        type: 'snapshot',
+        sessionId,
+        ...(ifSynced === undefined ? {} : { ifSynced }),
+      });
+      if (command?.type !== 'snapshot' || !command.sessionId)
+        return { ok: false, error: 'invalid snapshot request' };
+      // Main 尚未接到同代 ready 时仍需通过 snapshot 恢复索引，不能由某个窗口免掉。
+      if (
+        command.ifSynced &&
+        agentSessionIndex.isReady({
+          sessionId: command.sessionId,
+          generation: command.ifSynced.generation,
+        })
+      )
+        return requestSnapshot(command.sessionId, command.ifSynced);
+      return requestSnapshot(command.sessionId);
+    }
   );
 
   ipcMain.handle(

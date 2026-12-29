@@ -25,6 +25,7 @@ function persistOne(conversation: PersistableConversation): PersistableConversat
     dispatchMainEvents: _dispatchMainEvents,
     generation: _generation,
     lastSeq: _lastSeq,
+    snapshotOutOfSync: _snapshotOutOfSync,
     error: _error,
     spawnRejection: _spawnRejection,
     started: _started,

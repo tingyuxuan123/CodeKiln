@@ -1,3 +1,6 @@
+import { isUuid } from '@shared/builtinAgents';
+import type { SnapshotSyncGuard } from '@shared/types/agent';
+
 /** 离开会话后，正文在 renderer 里再留这么久；worker/jsonl 仍是全文。 */
 export const MESSAGE_CACHE_TTL_MS = 5 * 60_000;
 
@@ -40,6 +43,49 @@ export function btwHotSessionIds(
  */
 export function hasAuthoritativeMessages(messages: readonly { optimistic?: boolean }[]): boolean {
   return messages.some((message) => !message.optimistic);
+}
+
+/** 只用于切回热缓存。队列和目标依赖快照回流唤醒，不能免发。 */
+export function snapshotSyncGuard(conversation: {
+  started: boolean;
+  spawning?: boolean;
+  rewinding?: boolean;
+  reloading?: boolean;
+  messages: readonly { optimistic?: boolean }[];
+  historyBaseIndex?: number;
+  historyOnly?: boolean;
+  historyPartial?: boolean;
+  snapshotOutOfSync?: boolean;
+  generation?: string;
+  lastSeq: number;
+  compaction?: string;
+  abortRequested?: boolean;
+  queuedMessages?: readonly unknown[];
+  goal?: { status: string };
+}): SnapshotSyncGuard | undefined {
+  const { messages, generation, lastSeq } = conversation;
+  if (
+    !conversation.started ||
+    conversation.spawning ||
+    conversation.rewinding ||
+    conversation.reloading ||
+    conversation.historyBaseIndex ||
+    conversation.historyOnly ||
+    conversation.historyPartial ||
+    conversation.snapshotOutOfSync ||
+    conversation.compaction ||
+    conversation.abortRequested ||
+    conversation.queuedMessages?.length ||
+    conversation.goal?.status === 'active' ||
+    !isUuid(generation) ||
+    !Number.isSafeInteger(lastSeq) ||
+    lastSeq <= 0 ||
+    // reducer 保证回显只在尾部；不为检测它遍历长会话。
+    messages.at(-1)?.optimistic ||
+    !hasAuthoritativeMessages(messages)
+  )
+    return undefined;
+  return { generation, lastSeq };
 }
 
 /**
@@ -188,24 +234,27 @@ function evictColdMessageBodies<T extends EvictableConversation>(
   extraHotIds: ReadonlySet<string> | undefined,
   requireStamp: boolean
 ): Record<string, T> {
-  let changed = false;
-  const next: Record<string, T> = { ...conversations };
-  for (const [id, conversation] of Object.entries(conversations)) {
+  let next: Record<string, T> | undefined;
+  // 切换只查离开时盖过章的候选；真正驱逐第一条正文时才复制会话表。
+  for (const id of Object.keys(requireStamp ? lastViewedAt : conversations)) {
     if (requireStamp && lastViewedAt[id] === undefined) continue;
     if (isMessageCacheHot(id, viewedId, lastViewedAt, now, ttl, extraHotIds)) continue;
+    if (requireStamp && !Object.hasOwn(conversations, id)) continue;
+    const conversation = conversations[id];
     if (conversation.messages.length === 0 && conversation.customEntries.length === 0) continue;
+    next ??= { ...conversations };
     next[id] = {
       ...conversation,
       messages: [],
       customEntries: [],
+      snapshotOutOfSync: true,
       lastActiveAt: bodyLastActiveAt(conversation.messages, conversation.lastActiveAt),
       historyBaseIndex: undefined,
       historyLoading: undefined,
       historyLoadAttempted: undefined,
     };
-    changed = true;
   }
-  return changed ? next : conversations;
+  return next ?? conversations;
 }
 
 /**

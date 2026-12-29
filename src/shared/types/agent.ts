@@ -1256,6 +1256,12 @@ export type DispatchMainEvent =
       receiptSummary?: string;
     };
 
+/** 仅用于单会话切换；匹配时允许 worker 不回复。 */
+export interface SnapshotSyncGuard {
+  generation: string;
+  lastSeq: number;
+}
+
 /** Main → worker。所有 session 控制均携 exact generation。 */
 export type AgentCommand =
   | MemoryResult
@@ -1589,7 +1595,7 @@ export type AgentCommand =
       identity: SessionIdentity;
       entry: AgentSessionCustomEntry;
     }
-  | { type: 'snapshot'; sessionId?: string }
+  | { type: 'snapshot'; sessionId?: string; ifSynced?: SnapshotSyncGuard }
   | { type: 'reload-session'; requestId: string; sessionId: string }
   /** 不可被闲置回收的会话全集（桌面正在查看 + 手机订阅中），每次全量覆盖 */
   | { type: 'pin-sessions'; sessionIds: string[] }
@@ -2409,7 +2415,14 @@ export type AgentWorkerEvent =
     }
   | McpWorkerEvent
   /** sessionId：targeted 快照回带请求目标；sessions 为空时 renderer 据此收回 started */
-  | { type: 'snapshot'; sessions: SessionSnapshot[]; partial?: boolean; sessionId?: string }
+  | {
+      type: 'snapshot';
+      sessions: SessionSnapshot[];
+      partial?: boolean;
+      sessionId?: string;
+      /** 仅单会话完整投影携带；Main 不把桌面同步水位转给手机。 */
+      snapshotSeq?: number;
+    }
   | { type: 'session-reloaded'; requestId: string; result: SessionReloadResult }
   | { type: 'plugin-agent-event'; requestId: string; event: PluginAgentRunEvent }
   | {
@@ -3810,6 +3823,11 @@ export function parseSessionSnapshot(value: unknown): SessionSnapshot | null {
         typeof command.description !== 'string'
     ) ||
     (value.child !== undefined && parseChildConversationMetadata(value.child) === null) ||
+    (value.compaction !== undefined &&
+      value.compaction !== 'queued' &&
+      value.compaction !== 'running') ||
+    (value.compactionNoticeAt !== undefined &&
+      (!isSequence(value.compactionNoticeAt) || !Number.isSafeInteger(value.compactionNoticeAt))) ||
     (value.planState !== undefined && parsePlanState(value.planState) === null) ||
     (value.requestBody !== undefined && parseRequestBodyUsage(value.requestBody) === null) ||
     (value.designToolActivity !== undefined &&
@@ -4477,11 +4495,27 @@ export function parseAgentCommand(value: unknown): AgentCommand | null {
         isNonEmptyString(value.sessionId)
         ? (value as unknown as AgentCommand)
         : null;
-    case 'snapshot':
+    case 'snapshot': {
       if (hasExactKeys(value, ['type'])) return { type: 'snapshot' };
-      return hasExactKeys(value, ['type', 'sessionId']) && isNonEmptyString(value.sessionId)
-        ? { type: 'snapshot', sessionId: value.sessionId }
-        : null;
+      const { sessionId, ifSynced } = value;
+      if (!isNonEmptyString(sessionId) || !sessionId.trim()) return null;
+      if (hasExactKeys(value, ['type', 'sessionId'])) return { type: 'snapshot', sessionId };
+      if (
+        !hasExactKeys(value, ['type', 'sessionId', 'ifSynced']) ||
+        !isRecord(ifSynced) ||
+        !hasExactKeys(ifSynced, ['generation', 'lastSeq']) ||
+        !isUuid(ifSynced.generation) ||
+        typeof ifSynced.lastSeq !== 'number' ||
+        !Number.isSafeInteger(ifSynced.lastSeq) ||
+        ifSynced.lastSeq <= 0
+      )
+        return null;
+      return {
+        type: 'snapshot',
+        sessionId,
+        ifSynced: { generation: ifSynced.generation, lastSeq: ifSynced.lastSeq },
+      };
+    }
     case 'pin-sessions':
       return hasExactKeys(value, ['type', 'sessionIds']) &&
         Array.isArray(value.sessionIds) &&
@@ -4744,10 +4778,20 @@ export function parseAgentWorkerEvent(value: unknown): AgentWorkerEvent | null {
     return valid ? (value as unknown as AgentWorkerEvent) : null;
   }
   if (value.type === 'snapshot') {
-    return Array.isArray(value.sessions) &&
-      value.sessions.every((session) => parseSessionSnapshot(session) !== null)
-      ? (value as unknown as AgentWorkerEvent)
-      : null;
+    if (!Array.isArray(value.sessions)) return null;
+    if (value.snapshotSeq !== undefined) {
+      if (
+        value.partial !== true ||
+        !isSequence(value.snapshotSeq) ||
+        !Number.isSafeInteger(value.snapshotSeq) ||
+        value.sessions.length !== 1 ||
+        !isNonEmptyString(value.sessionId) ||
+        parseSessionSnapshot(value.sessions[0])?.identity.sessionId !== value.sessionId
+      )
+        return null;
+    } else if (!value.sessions.every((session) => parseSessionSnapshot(session) !== null))
+      return null;
+    return value as unknown as AgentWorkerEvent;
   }
   if (value.type === 'capability-invoke') {
     return parseChildSessionIdentity(value.child) &&

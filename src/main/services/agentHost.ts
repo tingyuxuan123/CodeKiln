@@ -77,6 +77,7 @@ import type {
   ResolvedAgentTypeSpawnConfig,
   SessionModelReasoning,
   SessionReloadResult,
+  SnapshotSyncGuard,
   SpawnModelConfig,
   SubagentModelOption,
   ThinkingLevel,
@@ -627,8 +628,9 @@ export async function selectOauthPoolAccount(
 /** worker 已过 'spawn'：在此之前 postMessage 不保证送达（含已 fork 未 spawn 的窗口） */
 let workerReady = false;
 let onEvent: ((event: AgentWorkerEvent | { type: 'worker-exited' }) => void) | null = null;
-/** worker 就绪前到达的快照请求，spawn 后补发。true = 全量，string = 单会话。 */
-let snapshotPending: false | true | string = false;
+/** worker 就绪前到达的快照请求，spawn 后补发。 */
+type SnapshotCommand = Extract<AgentCommand, { type: 'snapshot' }>;
+let snapshotPending: SnapshotCommand | undefined;
 /** worker 已 fork 未 spawn 窗口内到达的命令：postMessage 不保证送达，spawn 后按序补发 */
 let commandsPending: AgentCommand[] = [];
 /** worker 曾启动后退出：spawn 时可按需重建（首次启动前不行，要等 env/PATH 探测） */
@@ -750,12 +752,9 @@ export function startAgentWorker(): void {
     } satisfies AgentCommand);
     pushMcpWarmup();
     pushPinnedSessions(true);
-    if (snapshotPending !== false) {
-      const command: AgentCommand =
-        snapshotPending === true
-          ? { type: 'snapshot' }
-          : { type: 'snapshot', sessionId: snapshotPending };
-      snapshotPending = false;
+    if (snapshotPending) {
+      const command = snapshotPending;
+      snapshotPending = undefined;
       child.postMessage(command);
     }
     const queued = commandsPending;
@@ -884,7 +883,7 @@ export function stopAgentWorker(): void {
   }
   worker = null;
   workerReady = false;
-  snapshotPending = false;
+  snapshotPending = undefined;
   commandsPending = [];
   workerExited = false;
 }
@@ -2577,18 +2576,30 @@ export function setSessionApprovalMode(
   return sendAgentCommand({ type: 'set-approval-mode', identity, mode });
 }
 
-export function requestSnapshot(sessionId?: string): { ok: boolean; error?: string } {
+export function requestSnapshot(
+  sessionId?: string,
+  ifSynced?: SnapshotSyncGuard
+): { ok: boolean; error?: string } {
+  const command: SnapshotCommand = sessionId
+    ? { type: 'snapshot', sessionId, ...(ifSynced ? { ifSynced } : {}) }
+    : { type: 'snapshot' };
   // renderer rehydrate 时就会要快照，而打包版 worker 要等 hydrateShellPath 才 fork；
   // 已 fork 未 spawn 的窗口里 postMessage 也不保证送达。直接拒绝或直发都会让
   // 请求丢失（调用方 void 掉返回值，无重试），会话消息接不回来。
   // 挂起等 spawn 后补发。注意：此处 ok:true 语义是「已入队」而非「已送达」。
   if (!worker || !workerReady) {
-    if (!sessionId) snapshotPending = true;
-    else if (snapshotPending === false) snapshotPending = sessionId;
-    else if (snapshotPending !== sessionId) snapshotPending = true;
+    // 不同目标合并为全量；同一目标仅在所有请求水位一致时才可免发。
+    if (!snapshotPending) snapshotPending = command;
+    else if (!sessionId || snapshotPending.sessionId !== sessionId)
+      snapshotPending = { type: 'snapshot' };
+    else if (
+      snapshotPending.ifSynced?.generation !== ifSynced?.generation ||
+      snapshotPending.ifSynced?.lastSeq !== ifSynced?.lastSeq
+    )
+      snapshotPending = { type: 'snapshot', sessionId };
     return { ok: true };
   }
-  return sendAgentCommand(sessionId ? { type: 'snapshot', sessionId } : { type: 'snapshot' });
+  return sendAgentCommand(command);
 }
 
 export function configuredAgentTypes(
