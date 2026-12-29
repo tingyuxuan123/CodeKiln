@@ -32,3 +32,20 @@ describe('聊天代码语言', () => {
     }
   );
 });
+
+it('refuses oversized input before highlighting', async () => {
+  expect((await codeToHtml('x'.repeat(60001), 'json'))?.length ?? 0).toBe(0);
+});
+
+it('shares aliases, keeps languages separate and evicts the oldest of 201 entries', async () => {
+  const { cachedSnippet } = await import('./snippetHighlighter');
+  const first = await codeToHtml('const cache = 0', 'ts');
+  expect(first).toContain('--shiki-dark');
+  expect(cachedSnippet('const cache = 0', 'typescript')).toBe(first);
+  expect(cachedSnippet('const cache = 0', 'js')).toBeUndefined();
+  await codeToHtml('const cache = 1', 'ts', false);
+  expect(cachedSnippet('const cache = 1', 'ts')).toBeUndefined();
+  for (let i = 2; i <= 201; i++) await codeToHtml(`const cache = ${i}`, 'ts');
+  expect(cachedSnippet('const cache = 0', 'ts')).toBeUndefined();
+  expect(cachedSnippet('const cache = 201', 'ts')).toContain('--shiki-dark');
+});

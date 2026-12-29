@@ -11,6 +11,7 @@ import type {
   TodoItem,
   TurnPerf,
 } from '@shared/types/agent';
+import type { ProjectedFileChange } from '@shared/types/fileChanges';
 import {
   ArrowDownToLine,
   ArrowUpRight,
@@ -75,7 +76,6 @@ import { DesignToolCards } from '@/features/design/mounts/DesignToolCards';
 import { useOauthAccountEmails } from '@/hooks/useOauthAccountEmails';
 import { useSubagentProcess } from '@/hooks/useSubagentProcess';
 import { type TFunction, useI18n } from '@/i18n';
-import { diffCacheKey } from '@/lib/diffCacheKey';
 import { parseMcpToolName } from '@/lib/mcpToolName';
 import { addSidePanelChanges } from '@/lib/sidePanelDock';
 import { stripAnsi } from '@/lib/terminalText';
@@ -162,7 +162,7 @@ import { ToolSummaryRow } from './ToolSummaryRow';
 import { TurnFilesFooter } from './TurnFilesCard';
 import { TurnWaterfallDetails } from './TurnWaterfallDetails';
 import { agentCardTitle } from './taskDock';
-import { toolLineDelta } from './toolLineDelta';
+import { lineDelta, toolLineDelta } from './toolLineDelta';
 import { shouldCollapseUserQuery, USER_QUERY_MAX_HEIGHT } from './userQueryCollapse';
 import { ZoomableImage } from './ZoomableImage';
 
@@ -2907,6 +2907,43 @@ export function ReadImagePreviewView({
   );
 }
 
+function PatchFile({
+  change,
+  initiallyOpen,
+  bordered,
+}: {
+  change: ProjectedFileChange;
+  initiallyOpen: boolean;
+  bordered: boolean;
+}) {
+  const { t } = useI18n();
+  const [open, setOpen] = useState(initiallyOpen);
+  const { added, removed } = change.stats ?? lineDelta(change.oldText, change.newText);
+  return (
+    <div>
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+        className={cn(
+          'flex w-full items-center gap-2 border-border/60 px-3 py-1 text-left font-mono text-[calc(11rem/14)] text-muted-foreground hover:bg-muted',
+          bordered && 'border-t'
+        )}
+      >
+        <ChevronRight className={cn('size-3 shrink-0', open && 'rotate-90')} />
+        <span className="uppercase">{change.type}</span>
+        <span className="min-w-0 flex-1 truncate" title={change.path}>
+          {change.path}
+        </span>
+        {change.truncated && <span>{t('Truncated preview')}</span>}
+        <span className="text-success">+{added}</span>
+        <span className="text-destructive">-{removed}</span>
+      </button>
+      {open && <EditDiff path={change.path} blocks={[change]} snapshot={change} />}
+    </div>
+  );
+}
+
 /** 单行工具摘要：状态点/图标 + 工具名 + 参数摘要；edit 展开为 diff,write 展开为写入内容,其余为输出 */
 function ToolRow({ item }: { item: Extract<TimelineItem, { kind: 'tool' }> }) {
   const { t } = useI18n();
@@ -3141,31 +3178,21 @@ function ToolRow({ item }: { item: Extract<TimelineItem, { kind: 'tool' }> }) {
               agentIds={item.subagentTitles ? Object.keys(item.subagentTitles) : undefined}
             />
           )}
-          {hasDiff && item.edits && (
+          {expanded && hasDiff && item.edits && (
             <ToolContentScroller follow={item.state === 'running'}>
-              <EditDiff path={item.summary} blocks={item.edits} />
+              <EditDiff path={item.summary} blocks={item.edits} snapshot={item.editDiff} />
             </ToolContentScroller>
           )}
-          {hasFileChanges && item.fileChanges && (
+          {expanded && hasFileChanges && item.fileChanges && (
             <ToolContentScroller follow={item.state === 'running'}>
-              {item.fileChanges.map((change, index) => (
-                <div
-                  key={`${change.type}:${diffCacheKey(change.path, change.oldText, change.newText)}`}
-                >
-                  <div
-                    className={cn(
-                      'flex items-center gap-2 border-border/60 px-3 py-1 font-mono text-[calc(11rem/14)] text-muted-foreground',
-                      (index > 0 || hasDiff) && 'border-t'
-                    )}
-                  >
-                    <span className="uppercase">{change.type}</span>
-                    <span className="min-w-0 flex-1 truncate" title={change.path}>
-                      {change.path}
-                    </span>
-                    {change.truncated && <span>{t('Truncated preview')}</span>}
-                  </div>
-                  <EditDiff path={change.path} blocks={[change]} snapshot={change} />
-                </div>
+              {item.fileChanges.map((change, index, files) => (
+                <PatchFile
+                  // biome-ignore lint/suspicious/noArrayIndexKey: 同名操作按投影中的物理序号区分，内容版本由 EditDiff 校验
+                  key={`${change.type}:${change.path}:${index}`}
+                  change={change}
+                  initiallyOpen={files.length <= 3}
+                  bordered={index > 0 || hasDiff}
+                />
               ))}
             </ToolContentScroller>
           )}

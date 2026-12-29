@@ -12,6 +12,7 @@ vi.mock('@/i18n', () => ({
   }),
 }));
 vi.mock('./snippetHighlighter', () => ({
+  cachedSnippet: () => undefined,
   codeToHtml: vi.fn(async () => '<pre><code><span>highlighted</span></code></pre>'),
 }));
 vi.mock('./CopyButton', () => ({ CopyButton: () => <button type="button">copy</button> }));
@@ -62,12 +63,12 @@ describe('代码块排版', () => {
   });
 
   it('流式纯文本与完成高亮共用字号字重，复制不受影响', async () => {
-    await act(async () => root.render(<CodeBlock code="const x = 1" streaming />));
+    await act(async () => root.render(<CodeBlock code="const x = 1" language="ts" streaming />));
     const streamingStyle = container.querySelector('[data-chat-code]')?.getAttribute('style');
     expect(streamingStyle).toContain('--chat-code-block-scale');
     expect(streamingStyle).toContain('--chat-code-block-weight');
     expect(container.querySelector('button')).toBeNull();
-    await act(async () => root.render(<CodeBlock code="const x = 1" />));
+    await act(async () => root.render(<CodeBlock code="const x = 1" language="ts" />));
     expect(container.textContent).toContain('highlighted');
     expect(container.querySelector('[data-chat-code]')?.getAttribute('style')).toBe(streamingStyle);
     expect(container.querySelector('button')).not.toBeNull();
