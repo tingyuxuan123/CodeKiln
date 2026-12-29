@@ -1,26 +1,24 @@
-version: 0.3.59
+version: 0.3.60
 files:
-  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.59/CodeKiln-0.3.59-arm64-mac.zip
-    sha512: oKSss9ne/4+LqFChDQ5qIbHqYZLHVGgN+1fklEg/OduJVc2h2tIme6UkV6XJBGQQHKmZBhTnmx+67hFdhhYM0w==
-    size: 185375121
-  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.59/CodeKiln-0.3.59-arm64.dmg
-    sha512: wTQfXtvYfdF9IZ+PTfMWLoZUeMjqTp++InA65pH0+jT6RplLwZCN3zmpms1n0a7LaQbqjNEVmFjuvLU2hAx3sg==
-    size: 179625744
-path: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.59/CodeKiln-0.3.59-arm64-mac.zip
-sha512: oKSss9ne/4+LqFChDQ5qIbHqYZLHVGgN+1fklEg/OduJVc2h2tIme6UkV6XJBGQQHKmZBhTnmx+67hFdhhYM0w==
-releaseDate: 2026-12-28T02:36:21.221Z
-releaseName: CodeKiln 0.3.59 — 个人测试
-releaseNotes: >
-  # CodeKiln 0.3.59
+  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.60/CodeKiln-0.3.60-arm64-mac.zip
+    sha512: lOG8gmmHRo/OKawzrT3MggfcRgnjc3xVzBh01ZoGh0xVbDuiqjrcHc7jB6Jj+RTgAG0raKyh/6PW0GO8O5xcVg==
+    size: 185596615
+  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.60/CodeKiln-0.3.60-arm64.dmg
+    sha512: PVZzzzTnwWUEi1Rsycq1BkM0SHXNnIzamjQQbbBMBc/jJvxK0MEov+0jfHB7UBtgJLNFORxLKXGMIt6VsGnlnw==
+    size: 179846793
+path: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.60/CodeKiln-0.3.60-arm64-mac.zip
+sha512: lOG8gmmHRo/OKawzrT3MggfcRgnjc3xVzBh01ZoGh0xVbDuiqjrcHc7jB6Jj+RTgAG0raKyh/6PW0GO8O5xcVg==
+releaseDate: 2026-12-29T00:38:06.341Z
+releaseName: CodeKiln 0.3.60 — 个人测试
+releaseNotes: |
+  # CodeKiln 0.3.60
 
-
-  - 修复 Moonvy 导入 PSD 时，填充透明但描边可见的形状丢失描边的问题；恢复的描边会继承父组透明度，且不影响含文字按钮的切图判定。
-
-  - Moonvy 图层转换器版本升至 3，已有同步设计可触发一次升级转换以应用该修复。
-
+  - 新增「蜂群（Swarm）」多代理协作：在聊天中切换执行模式或使用 `/skill:swarm`，协调者把任务拆分给多名工蜂，在独立工作副本中并行执行；支持暂停、继续、结束与重启后自动暂停恢复，并可在任务清单、消息板、蜂巢视图和落盘记录中查看进度与历史。
+  - 支持给工蜂直接发消息、按通用执行 / 只读调研 / 核实验证角色配置默认模型或由协调者指定模型；设置中可开关蜂群并调整同时活跃工蜂与单次蜂群上限。独立副本隔离文件工具，Shell 仍按当前审批模式在本机执行。
+  - 工蜂改动合入工作区前可逐个查看、处理冲突、保留工作区版本、放弃或全部合入，并支持撤销落盘；重启区分工蜂名与 child 会话，避免旧回合结果串入新蜂群。
+  - 桌面设计画布支持直接编辑月维静态图层：选框选与多选、对齐分布、移动/旋转/缩放、圆角、渐变、描边、效果、调色、文字和图片适配，支持图层增删、复制和排序，以及吸附测距、快捷键、跨画框临时锁定与保留选区的逐步撤销/重做。
+  - 修复设计画布切回画框时漏读外部改稿、宿主热更新后调色板草稿无法确认或取消，以及撤销回放后 iframe 仍显示旧值的问题；宿主热更新与文件写回之间会安全重放操作。
 
   ---
 
-
-  个人测试通道 0.3.59：仅供信任 EnsoCode Local Signing 证书的 Mac arm64
-  使用。不是正式发布（latest），未公证。安装与重启由用户操作。
+  个人测试通道 0.3.60：仅供信任 EnsoCode Local Signing 证书的 Mac arm64 使用。不是正式发布（latest），未公证。安装与重启由用户操作。
