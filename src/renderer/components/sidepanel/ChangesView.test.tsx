@@ -32,15 +32,14 @@ vi.mock('@/stores/settings', () => ({
 }));
 vi.mock('@/stores/sessions', () => {
   const state = {
-    conversations: { c: { id: 'c', projectId: 'p', messages: [], workspaceMigrating: false } },
+    conversations: {
+      c: { id: 'c', projectId: 'p', messages: [], fileMutationRev: 3, workspaceMigrating: false },
+    },
     worktreeStatuses: {},
     workspaceRevisionByConversation: { c: 7 },
   };
   return { useSessionsStore: (select: (s: typeof state) => unknown) => select(state) };
 });
-vi.mock('@/stores/sessions/timeline', () => ({
-  completedEditWriteFingerprint: () => 'fingerprint',
-}));
 vi.mock('@/stores/sessions/workspaceCwd', () => ({
   sessionWorkspaceCwd: () => '/repo',
 }));
@@ -89,7 +88,7 @@ describe('ChangesView', () => {
     expect(html).toContain('data-conversation="c"');
     expect(html).toContain('data-project="p"');
     expect(html).toContain('data-revision="7"');
-    expect(html).toContain('data-edit-key="fingerprint"');
+    expect(html).toContain('data-edit-key="3"');
     expect(html).toContain('data-disabled="false"');
   });
 });

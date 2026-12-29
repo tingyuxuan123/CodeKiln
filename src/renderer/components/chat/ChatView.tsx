@@ -159,7 +159,6 @@ export function ChatView({
     canPickDraftStyle(state.conversations[chrome?.id ?? ''])
   );
   const designAttachment = useDesignComposer((state) => state.bySession[chrome?.id ?? '']);
-  const pinnedTodos = usePinnedTodos(chrome?.id ?? '');
   const oauthSnapshot = useOauthCredentialStore((state) => state.snapshot);
   const enabledProviders = useUsableProviders();
   const candidateConversations = useSessionsStore((state) =>
@@ -616,13 +615,12 @@ export function ChatView({
                 ...(toolCwd ? { cwd: toolCwd } : {}),
               }}
             >
-              <TaskBar
+              <PinnedTodoHost
                 key={chrome.id}
                 agentsInTabs={!chrome.displayedParentId}
                 sessionId={chrome.id}
                 tasks={chrome.backgroundTasks ?? []}
                 subagents={chrome.subagents ?? []}
-                todos={pinnedTodos}
                 cwd={toolCwd}
               />
             </MarkdownLinkContext.Provider>
@@ -1002,6 +1000,12 @@ export function ChatView({
     </div>
   );
 }
+// 待办随消息更新，订阅留在任务条内，避免正文流穿透 selectChatChrome。
+function PinnedTodoHost(props: Omit<ComponentProps<typeof TaskBar>, 'todos'>) {
+  const todos = usePinnedTodos(props.sessionId);
+  return <TaskBar {...props} todos={todos} />;
+}
+
 function ChatInput({
   parentId,
   ...props

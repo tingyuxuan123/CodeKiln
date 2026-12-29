@@ -133,6 +133,7 @@ import {
   canWithdrawMessage,
   emptyProjection,
   isVisibleGenerationOutput,
+  nextFileMutationRev,
   rewindTruncatedNeedsSnapshotResync,
   type SessionProjection,
   type TimelineMessage,
@@ -815,7 +816,10 @@ export const useSessionsStore = create<SessionsState>()(
             conversationId,
             patch(state, conversationId, {
               ...(keep !== null && keep < current.messages.length
-                ? { messages: current.messages.slice(0, keep) }
+                ? {
+                    messages: current.messages.slice(0, keep),
+                    fileMutationRev: nextFileMutationRev(current),
+                  }
                 : {}),
               rewinding: true,
               historyLoadAttempted: true,
@@ -857,6 +861,7 @@ export const useSessionsStore = create<SessionsState>()(
             rewindKeepAbsolute.delete(conversationId);
             return patch(state, conversationId, {
               messages: before.messages,
+              fileMutationRev: nextFileMutationRev(current),
               historyBaseIndex: before.historyBaseIndex,
               rewinding: undefined,
               restoringFiles: undefined,
@@ -1056,6 +1061,7 @@ export const useSessionsStore = create<SessionsState>()(
           set((state) =>
             patch(state, conversationId, {
               messages: timeline.messages,
+              fileMutationRev: nextFileMutationRev(state.conversations[conversationId]),
               customEntries: timeline.customEntries,
               historyBaseIndex: result.source === 'tail' ? result.baseIndex : undefined,
               historyPartial: result.source === 'history' ? result.projection.partial : undefined,
@@ -1391,6 +1397,7 @@ export const useSessionsStore = create<SessionsState>()(
                     hasAuthoritativeMessages(conversation.messages)
                       ? {
                           messages: [],
+                          fileMutationRev: nextFileMutationRev(conversation),
                           customEntries: [],
                           lastActiveAt: bodyLastActiveAt(
                             conversation.messages,
@@ -1445,6 +1452,7 @@ export const useSessionsStore = create<SessionsState>()(
             if (existing?.generation === event.identity.generation) return state;
             let child: Conversation = {
               ...emptyProjection,
+              fileMutationRev: existing ? nextFileMutationRev(existing) : 0,
               generation: event.identity.generation,
               lastSeq: event.seq,
               id: childId,
@@ -1626,6 +1634,7 @@ export const useSessionsStore = create<SessionsState>()(
                   }
                 : {
                     ...emptyProjection,
+                    fileMutationRev: existing ? nextFileMutationRev(existing) : 0,
                     ...(metadata
                       ? {
                           generation: metadata.childGeneration,
@@ -1991,6 +2000,7 @@ export const useSessionsStore = create<SessionsState>()(
             (next.messages.length > 0 || next.customEntries.length > 0)
               ? {
                   messages: [],
+                  fileMutationRev: nextFileMutationRev(next),
                   customEntries: [],
                   lastActiveAt: bodyLastActiveAt(next.messages, conversation.lastActiveAt),
                   historyBaseIndex: undefined,
@@ -3409,6 +3419,7 @@ export const useSessionsStore = create<SessionsState>()(
               started: false,
               sessionFile: undefined,
               messages: [],
+              fileMutationRev: nextFileMutationRev(state.conversations[id] ?? conversation),
               queuedMessages: [],
               pendingApprovals: [],
               pendingAsks: [],
@@ -3907,6 +3918,7 @@ export const useSessionsStore = create<SessionsState>()(
                   ? state
                   : patch(state, id, {
                       ...next,
+                      fileMutationRev: nextFileMutationRev(next),
                       // 手动重读只替换正文等部分字段，不能代替自动快照恢复全部投影。
                       snapshotOutOfSync: true,
                       historyLoadAttempted: true,
@@ -4727,6 +4739,7 @@ async function hydrateParentHistoryTail(conversationId: string): Promise<void> {
         [conversationId]: {
           ...latest,
           messages: optimistic.length > 0 ? [...result.messages, ...optimistic] : result.messages,
+          fileMutationRev: nextFileMutationRev(latest),
           snapshotOutOfSync: true,
           historyBaseIndex: result.baseIndex > 0 ? result.baseIndex : undefined,
         },
@@ -4749,6 +4762,20 @@ function markParentHistoryAttempted(conversationId: string): void {
   });
 }
 
+function publishEvictedBodies(
+  previous: Record<string, Conversation>,
+  next: Record<string, Conversation>,
+  candidates: object = next
+): void {
+  if (next === previous) return;
+  // 驱逐函数只复制被清空的会话，发布前同步推进这些会话的文件版本。
+  for (const id of Object.keys(candidates)) {
+    if (next[id] !== previous[id])
+      next[id] = { ...next[id], fileMutationRev: nextFileMutationRev(previous[id]) };
+  }
+  useSessionsStore.setState({ conversations: next });
+}
+
 function sweepColdMessages(current = useSessionsStore.getState()): void {
   const next = evictColdMessages(
     current.conversations,
@@ -4758,7 +4785,7 @@ function sweepColdMessages(current = useSessionsStore.getState()): void {
     MESSAGE_CACHE_TTL_MS,
     hotSessionIds(current.conversations)
   );
-  if (next !== current.conversations) useSessionsStore.setState({ conversations: next });
+  publishEvictedBodies(current.conversations, next);
 }
 
 function sweepExpiredStamps(current = useSessionsStore.getState()): void {
@@ -4770,7 +4797,7 @@ function sweepExpiredStamps(current = useSessionsStore.getState()): void {
     MESSAGE_CACHE_TTL_MS,
     hotSessionIds(current.conversations)
   );
-  if (next !== current.conversations) useSessionsStore.setState({ conversations: next });
+  publishEvictedBodies(current.conversations, next, lastViewedAt);
 }
 
 /** 只等待最早到期的离开时间。已过期的由 sweep 立刻清，不排 0 延迟以免空转。 */

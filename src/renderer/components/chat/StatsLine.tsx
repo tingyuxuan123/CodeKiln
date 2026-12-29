@@ -6,7 +6,7 @@ import { Popover, PopoverPopup, PopoverTrigger } from '@/components/ui/popover';
 import { Tooltip, TooltipPopup, TooltipTrigger } from '@/components/ui/tooltip';
 import { useI18n } from '@/i18n';
 import { cn } from '@/lib/utils';
-import { useSessionsStore } from '@/stores/sessions';
+import { type Conversation, useSessionsStore } from '@/stores/sessions';
 import { computeStats, formatTokens } from '@/stores/sessions/stats';
 import { resolveSessionWorkspace } from '@/stores/sessions/workspaceCwd';
 import { useSettingsStore } from '@/stores/settings';
@@ -33,36 +33,70 @@ function Place({ icon: Icon, text }: { icon: LucideIcon; text: string }) {
   );
 }
 
+// 桌面按已加载历史统计，usageTotals 是完整记录，且不含输入拆分。
+function displayUsage(messages: Conversation['messages']) {
+  const stats = computeStats(messages);
+  let cacheRead = 0;
+  let cacheWrite = 0;
+  for (const msg of messages) {
+    if (msg.role !== 'assistant' || !msg.usage) continue;
+    cacheRead += msg.usage.cacheRead;
+    cacheWrite += msg.usage.cacheWrite;
+  }
+  return { stats, cacheRead, cacheWrite, uncached: stats.inputTokens - cacheRead - cacheWrite };
+}
+
+function createUsageSelector() {
+  let previous: Conversation['messages'] | undefined;
+  let usage: ReturnType<typeof displayUsage> | undefined;
+  return (messages: Conversation['messages']) => {
+    if (previous === messages && usage) return usage;
+    previous = messages;
+    const next = displayUsage(messages);
+    // 步数和总耗时不在托盘或 ContextInspector 中展示。
+    if (
+      !usage ||
+      usage.cacheRead !== next.cacheRead ||
+      usage.cacheWrite !== next.cacheWrite ||
+      usage.stats.inputTokens !== next.stats.inputTokens ||
+      usage.stats.outputTokens !== next.stats.outputTokens ||
+      usage.stats.ttftAvgMs !== next.stats.ttftAvgMs ||
+      usage.stats.tokensPerSecond !== next.stats.tokensPerSecond
+    ) {
+      usage = next;
+    }
+    return usage;
+  };
+}
+
 /** 左侧定位工作区，右侧固定显示会话用量。空会话也保留行高，避免输入框跳动。 */
 export function StatsLine({ conversationId }: { conversationId: string }) {
   const { t } = useI18n();
-  const conversation = useSessionsStore((state) => state.conversations[conversationId]);
+  const selectUsage = useMemo(createUsageSelector, []);
+  const conversation = useSessionsStore(
+    useShallow((state) => {
+      const current = state.conversations[conversationId];
+      if (!current) return undefined;
+      const { projectId, occupancy, contextWindow, contextWindowEstimated } = current;
+      return {
+        projectId,
+        occupancy,
+        contextWindow,
+        contextWindowEstimated,
+        usage: selectUsage(current.messages),
+      };
+    })
+  );
   const project = useSettingsStore((state) =>
     state.projects.find((p) => p.id === conversation?.projectId)
   );
   const workspace = useSessionsStore(
     useShallow((state) => resolveSessionWorkspace(project, conversationId, state.conversations))
   );
-  const messages = conversation?.messages;
-  const sessionStats = useMemo(() => (messages ? computeStats(messages) : undefined), [messages]);
-  const totals = useMemo(
-    () => (sessionStats ? toUsageTotals(sessionStats) : undefined),
-    [sessionStats]
-  );
-  const tokenBreakdown = useMemo(() => {
-    if (!messages) return null;
-    let uncached = 0;
-    let cacheRead = 0;
-    let cacheWrite = 0;
-    for (const msg of messages) {
-      if (msg.role !== 'assistant' || !msg.usage) continue;
-      uncached += msg.usage.input;
-      cacheRead += msg.usage.cacheRead;
-      cacheWrite += msg.usage.cacheWrite;
-    }
-    return { uncached, cacheRead, cacheWrite };
-  }, [messages]);
   if (!conversation) return null;
+  const tokenBreakdown = conversation.usage;
+  const sessionStats = tokenBreakdown.stats;
+  const totals = toUsageTotals(sessionStats);
 
   const { tokens, cache, context } = buildUsageSegmentValues(
     t,
@@ -125,19 +159,17 @@ export function StatsLine({ conversationId }: { conversationId: string }) {
                 <TooltipPopup side="top" className="max-w-72 space-y-1 tabular-nums">
                   <div className="font-medium">{t('Session total')}</div>
                   <div className="text-muted-foreground">{tokens.full}</div>
-                  {tokenBreakdown &&
-                    (tokenBreakdown.cacheRead > 0 || tokenBreakdown.cacheWrite > 0) && (
-                      <div className="text-muted-foreground">
-                        {t('Uncached input')} {formatTokens(tokenBreakdown.uncached)} ·{' '}
-                        {t('Cache read')} {formatTokens(tokenBreakdown.cacheRead)}
-                      </div>
-                    )}
-                  {sessionStats?.tokensPerSecond !== null &&
-                    sessionStats?.tokensPerSecond !== undefined && (
-                      <div className="text-muted-foreground">
-                        {t('Speed')} {sessionStats.tokensPerSecond} tok/s
-                      </div>
-                    )}
+                  {(tokenBreakdown.cacheRead > 0 || tokenBreakdown.cacheWrite > 0) && (
+                    <div className="text-muted-foreground">
+                      {t('Uncached input')} {formatTokens(tokenBreakdown.uncached)} ·{' '}
+                      {t('Cache read')} {formatTokens(tokenBreakdown.cacheRead)}
+                    </div>
+                  )}
+                  {sessionStats.tokensPerSecond !== null && (
+                    <div className="text-muted-foreground">
+                      {t('Speed')} {sessionStats.tokensPerSecond} tok/s
+                    </div>
+                  )}
                 </TooltipPopup>
               </Tooltip>
             </span>
@@ -151,14 +183,12 @@ export function StatsLine({ conversationId }: { conversationId: string }) {
                 </TooltipTrigger>
                 <TooltipPopup side="top" className="space-y-0.5 tabular-nums">
                   <div className="font-medium">{cache.full}</div>
-                  {tokenBreakdown && (
-                    <div className="text-muted-foreground">
-                      {t('Cache read')} {formatTokens(tokenBreakdown.cacheRead)}
-                      {tokenBreakdown.cacheWrite > 0
-                        ? ` · ${t('Cache write')} ${formatTokens(tokenBreakdown.cacheWrite)}`
-                        : ''}
-                    </div>
-                  )}
+                  <div className="text-muted-foreground">
+                    {t('Cache read')} {formatTokens(tokenBreakdown.cacheRead)}
+                    {tokenBreakdown.cacheWrite > 0
+                      ? ` · ${t('Cache write')} ${formatTokens(tokenBreakdown.cacheWrite)}`
+                      : ''}
+                  </div>
                 </TooltipPopup>
               </Tooltip>
             </span>
@@ -189,7 +219,7 @@ export function StatsLine({ conversationId }: { conversationId: string }) {
                 <PopoverPopup side="top" className="w-80 [&_[data-slot=popover-viewport]]:p-0">
                   <ContextInspector
                     occupancy={conversation.occupancy}
-                    conversationId={conversation.id}
+                    conversationId={conversationId}
                     estimatedWindow={conversation.contextWindowEstimated === true}
                     stats={sessionStats}
                   />

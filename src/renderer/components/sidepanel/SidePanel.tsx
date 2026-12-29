@@ -255,9 +255,10 @@ function addFilesPanel(
 }
 
 function FilesPanel(props: IDockviewPanelProps<{ conversationId?: string; projectId?: string }>) {
+  const visible = useDockPanelVisible(props.api);
   const { conversationId, projectId } = props.params;
   if (!conversationId || !projectId) return null;
-  return <FilesView conversationId={conversationId} projectId={projectId} />;
+  return <FilesView conversationId={conversationId} projectId={projectId} visible={visible} />;
 }
 
 /** 移动设备：设备标签 + 实时画面；面板可见且属于当前会话时才挂载（视频流不白跑）。 */

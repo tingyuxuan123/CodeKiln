@@ -1,16 +1,12 @@
-import type { ProjectedMessage } from '@shared/types/agent';
 import { WorktreePicker } from '@/components/chat/WorktreePicker';
 import { MenuItem } from '@/components/ui/menu';
 import { useI18n } from '@/i18n';
 import { addSidePanelChanges } from '@/lib/sidePanelDock';
 import { useSessionsStore } from '@/stores/sessions';
-import { completedEditWriteFingerprint } from '@/stores/sessions/timeline';
 import { sessionWorkspaceCwd } from '@/stores/sessions/workspaceCwd';
 import { useSettingsStore } from '@/stores/settings';
 import { GitChangesView } from './GitChangesView';
 import type { OpenGitTab } from './gitWorkspace';
-
-const EMPTY_MESSAGES: ProjectedMessage[] = [];
 
 function OtherProjects({ projectId }: { projectId: string }) {
   const { t } = useI18n();
@@ -57,10 +53,8 @@ export function ChangesView({
   visible?: boolean;
   onOpen?: OpenGitTab;
 }) {
-  const editWriteKey = useSessionsStore((s) =>
-    visible
-      ? completedEditWriteFingerprint(s.conversations[conversationId]?.messages ?? EMPTY_MESSAGES)
-      : ''
+  const fileMutationRev = useSessionsStore((s) =>
+    visible ? (s.conversations[conversationId]?.fileMutationRev ?? 0) : 0
   );
   const workspaceRevision = useSessionsStore(
     (s) => s.workspaceRevisionByConversation[conversationId] ?? 0
@@ -88,7 +82,7 @@ export function ChangesView({
         disabled={workspaceMigrating}
         unavailable={project?.kind === 'ssh'}
         workspaceRevision={workspaceRevision}
-        editWriteKey={editWriteKey}
+        editWriteKey={String(fileMutationRev)}
       />
     </div>
   );

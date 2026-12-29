@@ -1,5 +1,6 @@
 import { BookOpen, Layers } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from '@/components/ui/menu';
 import { addToast } from '@/components/ui/toast';
 import { viewedDesignSessionId } from '@/features/design/host/activity-route';
@@ -71,17 +72,23 @@ function RailBadge({ count, tone }: { count: number; tone: 'warning' | 'info' })
  */
 export function SidePanelRail() {
   const { t } = useI18n();
-  const activeId = useSessionsStore((state) => state.activeId);
+  const { activeId, projectId, status, runningTasks } = useSessionsStore(
+    useShallow((state) => {
+      const { activeId } = state;
+      const conversation = activeId ? state.conversations[activeId] : undefined;
+      return {
+        activeId,
+        projectId: conversation?.projectId,
+        status: conversation?.status,
+        runningTasks: countRunningTasks(conversation?.backgroundTasks),
+      };
+    })
+  );
   const sideOpen = useSidePanelStore((state) =>
     activeId ? Boolean(state.uiByConversation[activeId]?.open) : false
   );
-  const conversation = useSessionsStore((state) =>
-    activeId ? state.conversations[activeId] : undefined
-  );
   const project = useSettingsStore((state) =>
-    conversation?.projectId
-      ? state.projects.find((entry) => entry.id === conversation.projectId)
-      : undefined
+    projectId ? state.projects.find((entry) => entry.id === projectId) : undefined
   );
   const designEnabled = useSettingsStore((state) => state.designEnabled);
   const designSessionId = useSessionsStore((state) =>
@@ -94,7 +101,7 @@ export function SidePanelRail() {
   const canQueryGit = Boolean(
     visible &&
       activeId &&
-      conversation?.projectId &&
+      projectId &&
       project &&
       project.kind !== 'ssh' &&
       project.kind !== 'scratch'
@@ -105,7 +112,7 @@ export function SidePanelRail() {
   const reqSeqRef = useRef(0);
 
   const refreshGitCount = useCallback(async () => {
-    if (!canQueryGit || !activeId || !conversation?.projectId) {
+    if (!canQueryGit || !activeId || !projectId) {
       setGitChanges(0);
       return;
     }
@@ -113,14 +120,14 @@ export function SidePanelRail() {
     try {
       const result = await window.electronAPI?.git?.status({
         conversationId: activeId,
-        projectId: conversation.projectId,
+        projectId,
       });
       if (seq !== reqSeqRef.current) return;
       setGitChanges(countGitChangedFiles(result));
     } catch {
       if (seq === reqSeqRef.current) setGitChanges(0);
     }
-  }, [canQueryGit, activeId, conversation?.projectId]);
+  }, [canQueryGit, activeId, projectId]);
 
   useEffect(() => {
     if (!canQueryGit) {
@@ -141,16 +148,15 @@ export function SidePanelRail() {
   // Agent 刚跑完一轮（running → idle/error）立即同步一次 Git 变更角标
   useEffect(() => {
     const prev = prevStatusRef.current;
-    const next = conversation?.status;
+    const next = status;
     prevStatusRef.current = next;
     if (canQueryGit && prev === 'running' && next && next !== 'running') {
       void refreshGitCount();
     }
-  }, [canQueryGit, conversation?.status, refreshGitCount]);
+  }, [canQueryGit, status, refreshGitCount]);
 
   if (!visible || !activeId) return null;
 
-  const runningTasks = countRunningTasks(conversation?.backgroundTasks);
   const designs = relativeDesignPaths(designListing, designSessionId ?? undefined, designEnabled);
   const openDesign = (rel: string) => {
     if (!designListing) return;

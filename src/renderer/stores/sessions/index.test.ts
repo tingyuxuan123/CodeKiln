@@ -1820,6 +1820,9 @@ describe('typed Agent child projection', () => {
         vi.setSystemTime(Date.now() + MESSAGE_CACHE_TTL_MS + 1);
         store.setState({ activeId: 'other' });
         expect(store.getState().conversations[sessionId].messages).toEqual([]);
+        expect(store.getState().conversations[sessionId].fileMutationRev).toBe(
+          (current[sessionId].fileMutationRev ?? 0) + 1
+        );
         expect(store.getState().conversations.btw.messages).toBe(body);
       } finally {
         release();
@@ -5308,12 +5311,15 @@ describe('manual conversation reload', () => {
       .conversations[id].messages.map((message) => (message.content[0] as { text: string }).text);
 
   it('成功：权威正文替换，草稿与 started 保留，返回 null', async () => {
+    const before =
+      sessionsModule.useSessionsStore.getState().conversations.live.fileMutationRev ?? 0;
     reloadConversation.mockResolvedValue(liveResult(9, 'fresh'));
     const error = await sessionsModule.useSessionsStore.getState().reloadConversation('live');
     expect(error).toBeNull();
     expect(reloadConversation).toHaveBeenCalledWith('live');
     const live = sessionsModule.useSessionsStore.getState().conversations.live;
     expect(textsOf('live')).toEqual(['fresh']);
+    expect(live.fileMutationRev).toBe(before + 1);
     expect(live.draftText).toBe('unsent draft');
     expect(live.started).toBe(true);
     expect(live.lastSeq).toBe(9);
@@ -5684,13 +5690,14 @@ describe('rewind 在 failed 状态放行、running 仍拦截', () => {
           parent: { ...state.conversations.parent, started: true, spawning: false, status: 'idle' },
         },
       }));
-      const messages = store.getState().conversations.parent.messages;
+      const { messages, fileMutationRev } = store.getState().conversations.parent;
       if (error === 'rejected') agentRewind.mockResolvedValueOnce({ ok: false, error });
       else agentRewind.mockRejectedValueOnce(new Error(error));
       store.getState().rewind('parent', 0, true);
       await vi.waitFor(() => {
         const after = store.getState().conversations.parent;
         expect(after.messages).toEqual(messages);
+        expect(after.fileMutationRev).toBe((fileMutationRev ?? 0) + 2);
         expect(after.rewinding).toBeFalsy();
         expect(after.restoringFiles).toBeFalsy();
         expect(after.error).toBe(error);
