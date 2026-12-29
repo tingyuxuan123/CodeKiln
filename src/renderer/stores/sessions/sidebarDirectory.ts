@@ -133,13 +133,12 @@ function project(conversation: Source, hasRunningChild: boolean): SidebarDirecto
   };
 }
 
-function fingerprint(entry: SidebarDirectoryEntry): string {
-  return JSON.stringify(entry);
-}
+type DirectoryRow = { value: SidebarDirectoryEntry; print: string };
+const directoryRows = new WeakMap<Source, DirectoryRow>();
 
 let cached: {
   source: Record<string, Source | undefined>;
-  prints: string[];
+  rows: Map<string, DirectoryRow>;
   value: Record<string, SidebarDirectoryEntry>;
 } | null = null;
 
@@ -147,36 +146,34 @@ export function selectSidebarConversations(
   conversations: Record<string, Source | undefined>
 ): Record<string, SidebarDirectoryEntry> {
   if (cached?.source === conversations) return cached.value;
-  const next: Record<string, SidebarDirectoryEntry> = {};
-  const prints: string[] = [];
+  const rows = new Map<string, DirectoryRow>();
+  const previousIds = cached?.rows.keys();
+  let changed = !cached;
   for (const [id, conversation] of Object.entries(conversations)) {
     if (!conversation) continue;
     if (conversation.btwParentId || conversation.superAssistant) continue;
-    const entry = project(
-      conversation,
-      conversationHasRunningChild(
-        {
-          status: conversation.status ?? 'idle',
-          spawning: conversation.spawning,
-          subagents: conversation.subagents,
-          coworkerIds: conversation.coworkerIds,
-        },
-        conversations
-      )
-    );
-    next[id] = entry;
-    prints.push(`${id}:${fingerprint(entry)}`);
+    let row = directoryRows.get(conversation);
+    // 子孙活动来自其它会话，不能随父对象一起冻结。
+    const running =
+      row && !conversation.coworkerIds?.length
+        ? row.value.hasRunningChild
+        : conversationHasRunningChild(conversation, conversations);
+    const previous = cached?.rows.get(id);
+    if (!row || running !== row.value.hasRunningChild) {
+      const value = project(conversation, running === true);
+      const print = JSON.stringify(value);
+      row = previous?.print === print ? previous : { value, print };
+      directoryRows.set(conversation, row);
+    }
+    if (row !== previous || previousIds?.next().value !== id) changed = true;
+    rows.set(id, row);
   }
-  if (
-    cached &&
-    cached.prints.length === prints.length &&
-    cached.prints.every((item, i) => item === prints[i])
-  ) {
-    cached = { source: conversations, prints, value: cached.value };
-    return cached.value;
-  }
-  cached = { source: conversations, prints, value: next };
-  return next;
+  const value =
+    cached && !changed && cached.rows.size === rows.size
+      ? cached.value
+      : Object.fromEntries(Array.from(rows, ([id, row]) => [id, row.value]));
+  cached = { source: conversations, rows, value };
+  return value;
 }
 
 export interface ChatCandidateConversation {
@@ -188,9 +185,9 @@ export interface ChatCandidateConversation {
   createdAt: number;
 }
 
+const candidateRows = new WeakMap<Source, ChatCandidateConversation>();
 let cachedChatCandidates: {
   source: Record<string, Source | undefined>;
-  print: string;
   value: ChatCandidateConversation[];
 } | null = null;
 
@@ -209,17 +206,29 @@ export function selectChatCandidateConversations(
       !conversation.sessionFile
     )
       continue;
-    next.push({
-      id: conversation.id ?? id,
-      title: conversation.title,
-      projectId: conversation.projectId,
-      sessionFile: conversation.sessionFile,
-      createdAt: conversation.createdAt,
-    });
+    const candidateId = conversation.id ?? id;
+    let row = candidateRows.get(conversation);
+    if (!row || row.id !== candidateId) {
+      const { title, projectId, sessionFile, createdAt } = conversation;
+      const previous = cachedChatCandidates?.value[next.length];
+      row =
+        previous?.id === candidateId &&
+        previous.title === title &&
+        previous.projectId === projectId &&
+        previous.sessionFile === sessionFile &&
+        previous.createdAt === createdAt
+          ? previous
+          : { id: candidateId, title, projectId, sessionFile, createdAt };
+      candidateRows.set(conversation, row);
+    }
+    next.push(row);
   }
-  const print = JSON.stringify(next);
-  const value = cachedChatCandidates?.print === print ? cachedChatCandidates.value : next;
-  cachedChatCandidates = { source: conversations, print, value };
+  const previous = cachedChatCandidates?.value;
+  const value =
+    previous?.length === next.length && previous.every((row, i) => row === next[i])
+      ? previous
+      : next;
+  cachedChatCandidates = { source: conversations, value };
   return value;
 }
 

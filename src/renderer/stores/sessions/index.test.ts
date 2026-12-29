@@ -574,6 +574,22 @@ describe('typed Agent child projection', () => {
     });
   });
 
+  it('切到已读会话只切换 activeId；未读和待预填仍写回当前会话', () => {
+    const store = sessionsModule.useSessionsStore;
+    const parent = { ...store.getState().conversations.parent, unread: false };
+    const conversations = { parent, other: { ...parent, id: 'other', unread: true } };
+    store.setState({ conversations, activeId: 'other' });
+    store.getState().selectConversation('parent');
+    expect(store.getState().activeId).toBe('parent');
+    expect(store.getState().conversations).toBe(conversations);
+    store.getState().selectConversation('other');
+    expect(store.getState().conversations.other.unread).toBe(false);
+    store.setState({ pendingAgentPrefill: 'builtin:scout' });
+    store.getState().selectConversation('parent');
+    expect(store.getState().conversations.parent.prefillAgentTypeKey).toBe('builtin:scout');
+    expect(store.getState().pendingAgentPrefill).toBeUndefined();
+  });
+
   it('已归档的空会话不会被新建会话复用', async () => {
     nextConversationId = 'archived-empty';
     const archivedId = await sessionsModule.useSessionsStore.getState().newConversation('project');

@@ -19,6 +19,29 @@ const conv = (id: string, extra: Record<string, unknown> = {}) => ({
 });
 
 describe('selectSidebarConversations', () => {
+  it.each([
+    { name: '侧栏', select: selectSidebarConversations },
+    { name: '@chat', select: selectChatCandidateConversations },
+  ])('$name：其它会话流式变化不重读静止条目，重命名时复用其它行', ({ select }) => {
+    let reads = 0;
+    const stable = {
+      ...conv('stable', { sessionFile: '/s' }),
+      get title() {
+        reads++;
+        return 'stable';
+      },
+    };
+    const stream = conv('stream', { sessionFile: '/stream' });
+    const first = select({ stable, stream });
+    const initialReads = reads;
+    const messages = [{ timestamp: 10, content: 'abc' }];
+    expect(select({ stable, stream: { ...stream, messages } })).toBe(first);
+    const changed = select({ stable, stream: { ...stream, title: 'renamed' } });
+    expect(changed).not.toBe(first);
+    expect(Object.values(changed)[0]).toBe(Object.values(first)[0]);
+    expect(reads).toBe(initialReads);
+  });
+
   it('reuses the directory when only message text changes', () => {
     const first = selectSidebarConversations({ a: conv('a', { text: 'one' }) });
     const second = selectSidebarConversations({ a: conv('a', { text: 'two' }) });

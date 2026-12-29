@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   canAttachWorktree,
   existingProjectWorktrees,
+  selectProjectWorktrees,
   workspaceTriggerLabel,
   worktreeDisplayName,
 } from './worktreeUi';
@@ -70,6 +71,39 @@ const worktree = (path: string, name?: string): SessionWorktree => ({
 const conversation = (path: string) => ({ projectId: 'project', worktree: worktree(path) });
 
 describe('worktree UI identity', () => {
+  it('相同输入和无关会话更新不重读 worktree，状态、迁移和新增仍生效', () => {
+    let reads = 0;
+    const tree = worktree('/stable');
+    const stable = {
+      projectId: 'project',
+      get worktree() {
+        reads++;
+        return tree;
+      },
+    };
+    const source = { stable, other: { projectId: 'other' } };
+    const statuses = {};
+    const first = selectProjectWorktrees(source, 'project', statuses);
+    const initialReads = reads;
+    expect(selectProjectWorktrees(source, 'project', statuses)).toBe(first);
+    expect(
+      selectProjectWorktrees({ ...source, other: { ...source.other } }, 'project', statuses)
+    ).toBe(first);
+    expect(reads).toBe(initialReads);
+    expect(
+      selectProjectWorktrees(source, 'project', {
+        stable: { exists: false, dirty: false, ahead: 0 },
+      })
+    ).toEqual([]);
+    expect(
+      selectProjectWorktrees(
+        { stable: { ...stable, workspaceMigrating: true }, fresh: conversation('/new') },
+        'project',
+        statuses
+      ).map((entry) => entry.conversationId)
+    ).toEqual(['fresh']);
+  });
+
   it('uses the trimmed display name, falling back to the unchanged branch', () => {
     expect(worktreeDisplayName(worktree('/one', '  My task  '))).toBe('My task');
     expect(worktreeDisplayName(worktree('/one', '  '))).toBe('feature/example');

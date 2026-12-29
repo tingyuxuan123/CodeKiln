@@ -101,6 +101,8 @@ type PersistedEntry = { value: PersistableConversation; json: string };
 // 每次 set 都会 partialize：按会话对象身份缓存，流式时只有活跃会话重算，其余几百个直接复用
 const entries = new WeakMap<PersistableConversation, PersistedEntry>();
 let cached: {
+  source: SessionsPersistSlice['conversations'];
+  sourceOrder: string[];
   entries: Map<string, PersistedEntry>;
   order: string[];
   value: SessionsPersistSlice;
@@ -122,6 +124,17 @@ export function cachedPartializeSessions(state: SessionsPersistSlice): SessionsP
   const listed = (id: string): boolean =>
     keep(id) && !state.conversations[id]?.parentId && !state.conversations[id]?.superAssistant;
   const previous = cached;
+  const activeParent = state.activeId ? state.conversations[state.activeId]?.parentId : undefined;
+  const activeRoot =
+    typeof activeParent === 'string' && listed(activeParent) ? activeParent : state.activeId;
+  const sameDirectory =
+    previous?.source === state.conversations && previous.sourceOrder === state.order;
+  const order = sameDirectory ? previous.order : state.order.filter(listed);
+  const activeId = activeRoot && listed(activeRoot) ? activeRoot : (order[0] ?? null);
+  if (sameDirectory) {
+    if (previous.value.activeId !== activeId) previous.value = { ...previous.value, activeId };
+    return previous.value;
+  }
   const next = new Map<string, PersistedEntry>();
   let changed = !previous;
   for (const [id, conversation] of Object.entries(state.conversations)) {
@@ -135,11 +148,6 @@ export function cachedPartializeSessions(state: SessionsPersistSlice): SessionsP
     if (old !== entry) changed = true;
     next.set(id, entry);
   }
-  const order = state.order.filter(listed);
-  const activeParent = state.activeId ? state.conversations[state.activeId]?.parentId : undefined;
-  const activeRoot =
-    typeof activeParent === 'string' && listed(activeParent) ? activeParent : state.activeId;
-  const activeId = activeRoot && listed(activeRoot) ? activeRoot : (order[0] ?? null);
   if (
     previous &&
     !changed &&
@@ -148,6 +156,8 @@ export function cachedPartializeSessions(state: SessionsPersistSlice): SessionsP
     previous.order.length === order.length &&
     previous.order.every((id, index) => order[index] === id)
   ) {
+    previous.source = state.conversations;
+    previous.sourceOrder = state.order;
     return previous.value;
   }
   const value: SessionsPersistSlice = {
@@ -155,6 +165,6 @@ export function cachedPartializeSessions(state: SessionsPersistSlice): SessionsP
     order,
     activeId,
   };
-  cached = { entries: next, order, value };
+  cached = { source: state.conversations, sourceOrder: state.order, entries: next, order, value };
   return value;
 }

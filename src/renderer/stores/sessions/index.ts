@@ -2903,16 +2903,20 @@ export const useSessionsStore = create<SessionsState>()(
           if (!local || local.superAssistant) return;
           const pendingAgentPrefill = get().pendingAgentPrefill;
           const epoch = ++conversationSelectionEpoch;
-          set((state) => ({
-            activeId: id,
-            pendingAgentPrefill: undefined,
-            conversations: patch(state, id, {
-              unread: false,
-              ...(pendingAgentPrefill
-                ? { activeTabId: undefined, prefillAgentTypeKey: pendingAgentPrefill }
-                : {}),
-            }).conversations,
-          }));
+          if (!local.unread && !pendingAgentPrefill) {
+            if (get().activeId !== id) set({ activeId: id });
+          } else {
+            set((state) => ({
+              activeId: id,
+              pendingAgentPrefill: undefined,
+              ...patch(state, id, {
+                unread: false,
+                ...(pendingAgentPrefill
+                  ? { activeTabId: undefined, prefillAgentTypeKey: pendingAgentPrefill }
+                  : {}),
+              }),
+            }));
+          }
           void (async () => {
             if (local && !local.parentId) {
               await adoptMissingRootAuthority(id, local.projectId);

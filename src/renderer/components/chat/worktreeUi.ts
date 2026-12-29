@@ -52,41 +52,76 @@ type WorktreeConversation = {
   workspaceMigrating?: boolean;
 };
 
+type Candidate = { conversationId: string; worktree: SessionWorktree };
+type WorktreeIndex = Map<string, Candidate[]>;
+const eligible = new WeakMap<WorktreeConversation, SessionWorktree | null>();
+let index:
+  | {
+      conversations: Record<string, WorktreeConversation>;
+      statuses: Record<string, WorktreeStatus>;
+      projects: WorktreeIndex;
+    }
+  | undefined;
+
+function availableWorktree(conversation: WorktreeConversation) {
+  const cached = eligible.get(conversation);
+  if (cached !== undefined) return cached;
+  const worktree =
+    conversation.parentId ||
+    conversation.child ||
+    conversation.worktreeMissing ||
+    conversation.ended ||
+    conversation.historyOnly ||
+    conversation.workspaceMigrating
+      ? null
+      : (conversation.worktree ?? null);
+  eligible.set(conversation, worktree);
+  return worktree;
+}
+
+function indexWorktrees(
+  conversations: Record<string, WorktreeConversation>,
+  statuses: Record<string, WorktreeStatus>,
+  previous?: WorktreeIndex
+): WorktreeIndex {
+  const groups = new Map<string, Map<string, Candidate>>();
+  for (const [conversationId, conversation] of Object.entries(conversations)) {
+    const worktree = availableWorktree(conversation);
+    if (!worktree || statuses[conversationId]?.exists === false) continue;
+    const { projectId } = conversation;
+    let group = groups.get(projectId);
+    if (!group) {
+      group = new Map();
+      groups.set(projectId, group);
+    }
+    if (group.has(worktree.path)) continue;
+    const old = previous?.get(projectId)?.[group.size];
+    group.set(
+      worktree.path,
+      old?.conversationId === conversationId && old.worktree === worktree
+        ? old
+        : { conversationId, worktree }
+    );
+  }
+  const projects: WorktreeIndex = new Map();
+  for (const [id, group] of groups) {
+    const old = previous?.get(id);
+    const next = Array.from(group.values());
+    projects.set(
+      id,
+      old?.length === next.length && next.every((row, i) => row === old[i]) ? old : next
+    );
+  }
+  return projects;
+}
+
 export function existingProjectWorktrees(
   conversations: Record<string, WorktreeConversation>,
   projectId: string,
   statuses: Record<string, WorktreeStatus>
-): { conversationId: string; worktree: SessionWorktree }[] {
-  const seen = new Set<string>();
-  const result: { conversationId: string; worktree: SessionWorktree }[] = [];
-  for (const [conversationId, conversation] of Object.entries(conversations)) {
-    const { worktree } = conversation;
-    if (
-      conversation.projectId !== projectId ||
-      !worktree ||
-      conversation.parentId ||
-      conversation.child ||
-      conversation.worktreeMissing ||
-      conversation.ended ||
-      conversation.historyOnly ||
-      conversation.workspaceMigrating ||
-      statuses[conversationId]?.exists === false ||
-      seen.has(worktree.path)
-    )
-      continue;
-    seen.add(worktree.path);
-    result.push({ conversationId, worktree });
-  }
-  return result;
+): Candidate[] {
+  return indexWorktrees(conversations, statuses).get(projectId) ?? [];
 }
-
-const projectWorktreesCache = new Map<
-  string,
-  {
-    print: string;
-    value: { conversationId: string; worktree: SessionWorktree }[];
-  }
->();
 
 /** 稳定引用的项目 worktree 列表选择器：流式消息更新时不触发 WorktreePicker 重渲染 */
 export function selectProjectWorktrees(
@@ -95,17 +130,12 @@ export function selectProjectWorktrees(
   statuses: Record<string, WorktreeStatus>
 ): { conversationId: string; worktree: SessionWorktree }[] {
   if (!projectId) return EMPTY_WORKTREES;
-  const next = existingProjectWorktrees(conversations, projectId, statuses);
-  const print = next
-    .map(
-      (entry) =>
-        `${entry.conversationId}\0${entry.worktree.path}\0${entry.worktree.branch}\0${entry.worktree.name ?? ''}`
-    )
-    .join('\n');
-  const cached = projectWorktreesCache.get(projectId);
-  if (cached && cached.print === print) return cached.value;
-  projectWorktreesCache.set(projectId, { print, value: next });
-  return next;
+  if (index?.conversations !== conversations || index.statuses !== statuses) {
+    // 所有 picker 共用一次输入扫描。只有可用的 worktree 参与后续分组、去重。
+    const projects = indexWorktrees(conversations, statuses, index?.projects);
+    index = { conversations, statuses, projects };
+  }
+  return index.projects.get(projectId) ?? EMPTY_WORKTREES;
 }
 
 const EMPTY_WORKTREES: { conversationId: string; worktree: SessionWorktree }[] = [];

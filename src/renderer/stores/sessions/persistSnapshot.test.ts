@@ -21,6 +21,19 @@ const conv = (id: string, extra: { title?: string; text?: string } = {}) => ({
 });
 
 describe('cachedPartializeSessions', () => {
+  it('仅切换活跃会话复用已过滤目录和条目，子会话仍归到根会话', () => {
+    const source = {
+      conversations: { a: conv('a'), b: conv('b'), child: { ...conv('child'), parentId: 'b' } },
+      order: ['a', 'b', 'child'],
+    };
+    const first = cachedPartializeSessions({ ...source, activeId: 'a' });
+    const next = cachedPartializeSessions({ ...source, activeId: 'child' });
+    expect(next.activeId).toBe('b');
+    expect(next.order).toBe(first.order);
+    expect(next.conversations).toBe(first.conversations);
+    expect(cachedPartializeSessions({ ...source, activeId: 'b' })).toBe(next);
+  });
+
   it('设计帧活动只在内存中，不保存为下次启动的动画状态', () => {
     const persisted = cachedPartializeSessions({
       conversations: {

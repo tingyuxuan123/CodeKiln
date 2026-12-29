@@ -1687,8 +1687,12 @@ export function patchStreamingTimeline(
   return next;
 }
 
+const completedEditWrites = new WeakMap<readonly ProjectedMessage[], string>();
+
 /** 已完成的 edit/write 身份；思考/正文流式变长时保持不变，供 Files/Changes 跳过重渲染。 */
 export function completedEditWriteFingerprint(messages: readonly ProjectedMessage[]): string {
+  const cached = completedEditWrites.get(messages);
+  if (cached !== undefined) return cached;
   const failed = new Map<string, boolean>();
   const appliedPatches = new Map<string, ProjectedFileChange[]>();
   for (const message of messages) {
@@ -1725,7 +1729,9 @@ export function completedEditWriteFingerprint(messages: readonly ProjectedMessag
       parts.push(part.id, part.name, JSON.stringify(part.arguments));
     }
   }
-  return parts.join('\0');
+  const fingerprint = parts.join('\0');
+  completedEditWrites.set(messages, fingerprint);
+  return fingerprint;
 }
 
 export function buildTimeline(

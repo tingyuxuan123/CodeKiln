@@ -3510,6 +3510,25 @@ describe('apply_patch timeline', () => {
 });
 
 describe('completedEditWriteFingerprint', () => {
+  it('同一份正文的空指纹也不再读消息，替换数组后重新检查', () => {
+    let reads = 0;
+    const message: ProjectedMessage = {
+      get role() {
+        reads++;
+        return 'assistant' as const;
+      },
+      content: [],
+    };
+    const messages = [message];
+    expect(completedEditWriteFingerprint(messages)).toBe('');
+    const firstReads = reads;
+    completedEditWriteFingerprint([user('其它会话')]);
+    expect(completedEditWriteFingerprint(messages)).toBe('');
+    expect(reads).toBe(firstReads);
+    completedEditWriteFingerprint([...messages]);
+    expect(reads).toBeGreaterThan(firstReads);
+  });
+
   it('思考变长不改变指纹，完成的 edit 才会变', () => {
     const readCall: ProjectedMessage = {
       role: 'assistant',
