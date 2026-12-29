@@ -3,6 +3,7 @@ import {
   chmodSync,
   copyFileSync,
   existsSync,
+  promises as fs,
   readdirSync,
   readFileSync,
   renameSync,
@@ -297,27 +298,45 @@ export function readSettings(): Record<string, unknown> | null {
   return null;
 }
 
-// 原子写入：先写临时文件再重命名，避免崩溃导致文件损坏
+// 防抖写只保留一个在途任务。新数据直接合并到 cachedSettings，完成后再取最新引用。
+let writing: Promise<void> | null = null;
+let activeWrite: { path: string; renaming: boolean } | null = null;
+let writeSequence = 0;
+
+function tempPath(settingsPath: string): string {
+  return `${settingsPath}.tmp.${process.pid}.${++writeSequence}`;
+}
+
+// 只在最新引用成功落盘后回收。过时的成功写不能消费之后才入队的删除或误删重新引用的正文。
+function collectSystemPrompts(data: Record<string, unknown>): void {
+  if (!pendingSystemPromptDeletes.size) return;
+  const referenced = systemPromptIds(data);
+  for (const id of pendingSystemPromptDeletes) {
+    if (referenced.has(id) || deleteSystemPrompt(id).ok) pendingSystemPromptDeletes.delete(id);
+  }
+}
+
 function atomicWriteSettings(data: Record<string, unknown>): boolean {
+  const settingsPath = getSettingsPath();
+  const temp = tempPath(settingsPath);
   try {
-    const settingsPath = getSettingsPath();
-    const tempPath = `${settingsPath}.tmp`;
-    writeFileSync(tempPath, JSON.stringify(data, null, 2), 'utf-8');
-    renameSync(tempPath, settingsPath);
-    // 正文只能在引用成功落盘后回收；失败/防抖窗口内必须保留旧磁盘配置的正文。
-    if (pendingSystemPromptDeletes.size > 0) {
-      const referenced = systemPromptIds(data);
-      for (const id of pendingSystemPromptDeletes) {
-        if (referenced.has(id) || deleteSystemPrompt(id).ok) pendingSystemPromptDeletes.delete(id);
-      }
-    }
+    writeFileSync(temp, JSON.stringify(data, null, 2), 'utf-8');
+    // 同步 flush / 导入不能等待事件循环。撤销尚未提交的异步写；若 rename 已提交给
+    // 系统，先移除其唯一源文件：它要么已完成，要么只能失败，不能晚于本次替换。
+    if (activeWrite?.renaming) rmSync(activeWrite.path, { force: true });
+    activeWrite = null;
+    renameSync(temp, settingsPath);
+    collectSystemPrompts(data);
     return true;
   } catch {
+    try {
+      rmSync(temp, { force: true });
+    } catch {}
     return false;
   }
 }
 
-export function flushSettings(): boolean {
+function cancelWriteTimers(): void {
   if (pendingWrite) {
     clearTimeout(pendingWrite);
     pendingWrite = null;
@@ -326,7 +345,46 @@ export function flushSettings(): boolean {
     clearTimeout(maxWaitTimer);
     maxWaitTimer = null;
   }
+}
 
+async function drainSettings(): Promise<void> {
+  while (isDirty && cachedSettings) {
+    cancelWriteTimers();
+    const target = cachedSettings;
+    const settingsPath = getSettingsPath();
+    const job = { path: tempPath(settingsPath), renaming: false };
+    activeWrite = job;
+    try {
+      await fs.writeFile(job.path, JSON.stringify(target, null, 2), 'utf-8');
+      if (activeWrite === job) {
+        job.renaming = true;
+        await fs.rename(job.path, settingsPath);
+        if (activeWrite === job && cachedSettings === target) {
+          isDirty = false;
+          collectSystemPrompts(target);
+        }
+      } else {
+        await fs.rm(job.path, { force: true });
+      }
+    } catch {
+      await fs.rm(job.path, { force: true }).catch(() => {});
+    } finally {
+      activeWrite = null;
+    }
+    // 同一份数据写失败时保留 dirty，等下次写或 flush 重试，避免磁盘故障时忙循环。
+    if (cachedSettings === target) break;
+  }
+}
+
+function startWrite(): void {
+  cancelWriteTimers();
+  writing ??= drainSettings().finally(() => {
+    writing = null;
+  });
+}
+
+export function flushSettings(): boolean {
+  cancelWriteTimers();
   if (isDirty && cachedSettings !== null) {
     const written = atomicWriteSettings(cachedSettings);
     // Keep dirty state on failure so a later transaction/quit can retry the flush.
@@ -342,16 +400,24 @@ export type SettingsBroadcast = 'exclude-sender' | 'all-renderers';
 const PROTECTED_FIELDS = ['providers', 'skills', 'mcpServers', 'instructions'] as const;
 const MAX_BACKUPS = 5;
 
-function settingsState(data: Record<string, unknown> | null): Record<string, unknown> {
-  const store = data?.['enso-settings'];
-  const state =
-    store && typeof store === 'object' ? (store as Record<string, unknown>).state : null;
-  return state && typeof state === 'object' ? (state as Record<string, unknown>) : {};
+function sameSettingsStore(previous: unknown, next: unknown): boolean {
+  if (Object.is(previous, next)) return true;
+  const before = objectRecord(previous);
+  const after = objectRecord(next);
+  if (!before || !after || !Object.is(before.version, after.version)) return false;
+  const left = objectRecord(before.state);
+  const right = objectRecord(after.state);
+  if (!left || !right) return Object.is(before.state, after.state);
+  const keys = Object.keys(left);
+  return (
+    keys.length === Object.keys(right).length &&
+    keys.every((key) => Object.hasOwn(right, key) && Object.is(left[key], right[key]))
+  );
 }
 
 function destructiveFields(prev: Record<string, unknown> | null, next: Record<string, unknown>) {
-  const before = settingsState(prev);
-  const after = settingsState(next);
+  const before = settingsStateOf(prev);
+  const after = settingsStateOf(next);
   return PROTECTED_FIELDS.filter((field) => {
     const was = before[field];
     const now = after[field];
@@ -376,6 +442,44 @@ function snapshotBeforeDestructiveWrite(fields: string[]): void {
   } catch {}
 }
 
+function notifySettingsChanged(
+  data: Record<string, unknown>,
+  sender?: Electron.WebContents,
+  broadcast: SettingsBroadcast = 'all-renderers'
+): void {
+  notifyLocalModelSettings(data);
+  notifyTrayToggleShortcut(data);
+  notifySpeechSettings(data);
+  try {
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (win.isDestroyed()) continue;
+      if (broadcast === 'all-renderers' || !sender || getWindowWebContents(win) !== sender) {
+        sendToWindow(win, IPC_CHANNELS.SETTINGS_CHANGED);
+      }
+    }
+  } catch {
+    // 窗口关闭不能把已提交的配置导入判为失败，或阻断其它配置推送。
+  }
+  void import('../services/agentHost')
+    .then(async (host) => {
+      const keys = await readStoredOauthCredentialKeys();
+      host.pushApprovalReviewer(keys);
+      host.pushCompactRoute(keys);
+      host.pushMaxActiveCoworkers();
+      host.pushAutoRetryLimit();
+      host.pushBuiltinTools();
+      host.pushModelDirectory();
+      host.pushWebSearchConfig();
+      void host.pushCodeSearchConfig();
+      host.pushImageGenerationConfig();
+    })
+    .catch(() => {});
+  // 动态 import 避免 settings ↔ modelDirectory 静态环。
+  void import('../services/modelDirectory')
+    .then(({ notifyModelDirectorySettingsChanged }) => notifyModelDirectorySettingsChanged())
+    .catch(() => {});
+}
+
 /** 更新缓存、广播窗口、debounce 落盘（SETTINGS_WRITE / WRITE_KEY / Gateway 共用） */
 function scheduleWrite(
   data: Record<string, unknown>,
@@ -383,9 +487,12 @@ function scheduleWrite(
   broadcast: SettingsBroadcast = 'exclude-sender'
 ): boolean {
   try {
+    const previous = readSettings();
+    const previousStore = previous?.['enso-settings'];
     const store = objectRecord(data['enso-settings']);
     const state = objectRecord(store?.state);
-    if (state) {
+    // 按键合并其它 store 会原样沿用设置。重复规范化会重建数组，制造虚假的字段变更。
+    if (state && store !== previousStore) {
       let normalized = copyWithoutRetiredCompactionSettings(state);
       if ('chatTypography' in state) {
         const typography = parseChatTypography(state.chatTypography);
@@ -415,10 +522,10 @@ function scheduleWrite(
         };
       data = { ...data, 'enso-settings': { ...store, state: normalized } };
     }
-    const previous = readSettings();
-    const destructive = destructiveFields(previous, data);
+    const changed = !sameSettingsStore(previousStore, data['enso-settings']);
+    const destructive = changed ? destructiveFields(previous, data) : [];
     if (destructive.length > 0) {
-      flushSettings();
+      if (!flushSettings()) return false;
       snapshotBeforeDestructiveWrite(destructive);
     }
     if (settingsStateOf(previous).presets !== settingsStateOf(data).presets) {
@@ -429,74 +536,11 @@ function scheduleWrite(
     }
     cachedSettings = data;
     isDirty = true;
-    notifyLocalModelSettings(data);
-    notifyTrayToggleShortcut(data);
-    notifySpeechSettings(data);
-    // 普通 store 写排除 sender；Gateway 写显式选择 all-renderers。
-    for (const win of BrowserWindow.getAllWindows()) {
-      if (win.isDestroyed()) continue;
-      const ui = getWindowWebContents(win);
-      if (broadcast === 'all-renderers' || !sender || ui !== sender) {
-        sendToWindow(win, IPC_CHANNELS.SETTINGS_CHANGED);
-      }
-    }
+    if (pendingWrite) clearTimeout(pendingWrite);
+    maxWaitTimer ??= setTimeout(startWrite, MAX_WAIT_MS);
+    pendingWrite = setTimeout(startWrite, DEBOUNCE_MS);
 
-    if (pendingWrite) {
-      clearTimeout(pendingWrite);
-    }
-
-    if (!maxWaitTimer) {
-      maxWaitTimer = setTimeout(() => {
-        if (cachedSettings !== null) {
-          const written = atomicWriteSettings(cachedSettings);
-          if (written) isDirty = false;
-        }
-        maxWaitTimer = null;
-        pendingWrite = null;
-      }, MAX_WAIT_MS);
-    }
-
-    pendingWrite = setTimeout(() => {
-      if (maxWaitTimer) {
-        clearTimeout(maxWaitTimer);
-        maxWaitTimer = null;
-      }
-      if (cachedSettings !== null) {
-        const written = atomicWriteSettings(cachedSettings);
-        if (written) isDirty = false;
-      }
-      pendingWrite = null;
-    }, DEBOUNCE_MS);
-
-    void import('../services/agentHost')
-      .then(
-        async ({
-          pushApprovalReviewer,
-          pushCompactRoute,
-          pushMaxActiveCoworkers,
-          pushAutoRetryLimit,
-          pushBuiltinTools,
-          pushModelDirectory,
-          pushWebSearchConfig,
-          pushCodeSearchConfig,
-          pushImageGenerationConfig,
-        }) => {
-          pushApprovalReviewer(await readStoredOauthCredentialKeys());
-          pushCompactRoute(await readStoredOauthCredentialKeys());
-          pushMaxActiveCoworkers();
-          pushAutoRetryLimit();
-          pushBuiltinTools();
-          pushModelDirectory();
-          pushWebSearchConfig();
-          void pushCodeSearchConfig();
-          pushImageGenerationConfig();
-        }
-      )
-      .catch(() => {});
-    // 目录只重合成自定义分区；动态 import 避免 settings ↔ modelDirectory 静态环。
-    void import('../services/modelDirectory')
-      .then(({ notifyModelDirectorySettingsChanged }) => notifyModelDirectorySettingsChanged())
-      .catch(() => {});
+    if (changed) notifySettingsChanged(data, sender, broadcast);
     return true;
   } catch {
     return false;
@@ -589,42 +633,7 @@ export function commitSettingsTransaction(
 
   cachedSettings = next;
   isDirty = false;
-  notifyLocalModelSettings(next);
-  notifyTrayToggleShortcut(next);
-  notifySpeechSettings(next);
-  try {
-    for (const win of BrowserWindow.getAllWindows()) {
-      if (win.isDestroyed()) continue;
-      sendToWindow(win, IPC_CHANNELS.SETTINGS_CHANGED);
-    }
-  } catch {
-    // Durable write already succeeded; a dead renderer must not fail the import.
-  }
-  void import('../services/agentHost')
-    .then(
-      async ({
-        pushApprovalReviewer,
-        pushCompactRoute,
-        pushMaxActiveCoworkers,
-        pushAutoRetryLimit,
-        pushBuiltinTools,
-        pushModelDirectory,
-        pushWebSearchConfig,
-        pushCodeSearchConfig,
-        pushImageGenerationConfig,
-      }) => {
-        pushApprovalReviewer(await readStoredOauthCredentialKeys());
-        pushCompactRoute(await readStoredOauthCredentialKeys());
-        pushMaxActiveCoworkers();
-        pushAutoRetryLimit();
-        pushBuiltinTools();
-        pushModelDirectory();
-        pushWebSearchConfig();
-        void pushCodeSearchConfig();
-        pushImageGenerationConfig();
-      }
-    )
-    .catch(() => {});
+  notifySettingsChanged(next);
   return { ok: true, backupPath };
 }
 
@@ -689,6 +698,13 @@ export function patchSettingsState(
       ? (persisted.state as Record<string, unknown>)
       : {};
   const previous = state[targetField];
+  if (
+    Object.hasOwn(state, targetField) &&
+    isDeepStrictEqual(previous, targetValue) &&
+    !(targetField === 'editMode' && 'hashlineEditEnabled' in state)
+  ) {
+    return { ok: true, previous, value: targetValue };
+  }
   const nextState = { ...state, [targetField]: targetValue };
   if (targetField === 'editMode') delete nextState.hashlineEditEnabled;
   const next = {
@@ -924,7 +940,22 @@ export function registerSettingsHandlers(): void {
     }
   });
 
-  app.on('before-quit', () => {
-    flushSettings();
+  let waitingForQuit = false;
+  app.on('before-quit', (event) => {
+    if (!writing) {
+      flushSettings();
+      return;
+    }
+    event.preventDefault();
+    if (waitingForQuit) return;
+    waitingForQuit = true;
+    void writing.finally(() => {
+      // Electron 本次取消退出生效后再重入；同步兜底覆盖写失败和最后一刻的新数据。
+      setImmediate(() => {
+        waitingForQuit = false;
+        flushSettings();
+        app.quit();
+      });
+    });
   });
 }

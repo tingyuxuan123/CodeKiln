@@ -189,6 +189,7 @@ export function bodyLastActiveAt(
 }
 
 type EvictableConversation = {
+  status?: string;
   messages: { timestamp?: number }[];
   customEntries: unknown[];
   lastActiveAt?: number;
@@ -248,7 +249,10 @@ function evictColdMessageBodies<T extends EvictableConversation>(
       messages: [],
       customEntries: [],
       snapshotOutOfSync: true,
-      lastActiveAt: bodyLastActiveAt(conversation.messages, conversation.lastActiveAt),
+      lastActiveAt:
+        conversation.status === 'running'
+          ? (conversation.lastActiveAt ?? conversation.messages[0]?.timestamp)
+          : bodyLastActiveAt(conversation.messages, conversation.lastActiveAt),
       historyBaseIndex: undefined,
       historyLoading: undefined,
       historyLoadAttempted: undefined,
