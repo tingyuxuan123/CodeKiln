@@ -31,7 +31,6 @@ html.dark .swarm-surface,
 .swarm-goal-card {
   background: var(--swarm-goal-bg);
   border-color: var(--border);
-  border-left: 2.5px solid var(--swarm-honey);
   border-radius: var(--radius-xl);
 }
 

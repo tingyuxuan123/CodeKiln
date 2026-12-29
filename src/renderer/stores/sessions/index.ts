@@ -9,7 +9,6 @@ import {
   resolveChatReasoning,
   scopedDefaultModels,
 } from '@shared/defaultModel';
-import { normalizeLocale, translate } from '@shared/i18n';
 import { isSameModelRef } from '@shared/modelFavorites';
 import { clampProjectThinkingLevel } from '@shared/modelThinking';
 import {
@@ -52,7 +51,9 @@ import {
   cleanTitleSummarySource,
   extractRepresentativeTitle,
 } from '@/components/chat/mentionComposer';
+import { hasPendingDeviceAccess } from '@/stores/deviceAccess';
 import { useSubagentRunsStore } from '@/stores/subagentRuns';
+import { useSwarmStore } from '@/stores/swarm';
 
 /** 会话目标(pi-goal 式):active 时每次轮次收束自动续跑一次,直到终止信号或安全限制 */
 export interface SessionGoal {
@@ -97,6 +98,7 @@ import {
   shouldSendRewindCommand,
 } from './conversationRewind';
 import { canSelectCoworkerTab, coworkerModelControl } from './coworkerTabPolicy';
+import { deliveryContext, deliveryReviewForTurn, deliveryTodos } from './deliveryReview';
 import { GOAL_AUTO_TURN_LIMIT } from './goalSteps';
 import {
   hideRetiredCoordinator,
@@ -305,6 +307,8 @@ export interface Conversation extends SessionProjection {
   presetId?: string;
   /** 审批档位（per 会话记忆）；缺省 full（完全放行） */
   approvalMode?: ApprovalMode;
+  /** 仅由主会话执行模式选择器开启；运行快照和临时 /skill:swarm 不写入。 */
+  swarmMode?: true;
   /** coworker 会话专有：父会话 id（有值则不进 order/侧栏） */
   parentId?: string;
   /** 旁路会话：挂在主会话下，不进侧栏/持久化；关 tab 即销毁 */
@@ -451,7 +455,8 @@ interface SessionsState {
     text: string,
     target: SendTarget,
     images?: AttachedImage[],
-    conversationId?: string
+    conversationId?: string,
+    expectedReview?: Conversation['deliveryReview']
   ): Promise<string | null>;
   ensureBtwConversation(input: {
     id: string;
@@ -502,6 +507,7 @@ interface SessionsState {
   setCoworkerModel(id: string, providerId: string, modelId: string): Promise<void>;
   /** 设置审批档位；已 spawn 的会话即时下发 */
   setApprovalMode(id: string, mode: ApprovalMode): void;
+  setExecutionMode(id: string, mode: 'standard' | 'plan' | 'swarm'): void;
   /** 开关 Plan 模式；已 spawn 即时下发，否则随下次 spawn 生效 */
   setPlanMode(id: string, active: boolean): void;
   /** 审批条决策；状态以 worker 回流的 plan-state 为准 */
@@ -1886,6 +1892,16 @@ export const useSessionsStore = create<SessionsState>()(
           }
           return patch(state, id, {
             ...next,
+            ...(event.type === 'turn-completed' && next !== conversation
+              ? {
+                  deliveryReview: deliveryReviewForTurn(
+                    event,
+                    state.conversations,
+                    useSwarmStore.getState().viewByConversation[id]?.phase,
+                    Boolean(useSubagentRunsStore.getState().byConversation[id]?.length)
+                  ),
+                }
+              : {}),
             unread: nextUnread({
               prevStatus: conversation.status,
               nextStatus: (next as Conversation).status,
@@ -2008,45 +2024,6 @@ export const useSessionsStore = create<SessionsState>()(
             return;
           }
           if (event.type !== 'turn-completed') return;
-          // A reminder is presentation only: no extra turn, task mutation or transcript echo.
-          if (
-            !event.aborted &&
-            !event.requestBudgetStop &&
-            !currentConversation.parentId &&
-            viewedFromState(get()) === id &&
-            event.identity.generation === currentConversation.generation &&
-            event.seq > currentConversation.lastSeq &&
-            get().conversations[id]?.lastSeq === event.seq
-          ) {
-            const pending = currentConversation.occupancy?.autonomous?.working.todos.filter(
-              (todo) => todo.status === 'open' && todo.before_delivery
-            );
-            if (pending?.length) {
-              void import('@/components/ui/toast')
-                .then(({ addToast }) => {
-                  if (
-                    viewedFromState(get()) !== id ||
-                    get().conversations[id]?.generation !== event.identity.generation
-                  )
-                    return;
-                  addToast({
-                    type: 'warning',
-                    title: translate(
-                      normalizeLocale(useSettingsStore.getState().language),
-                      'Still pending before delivery ({{count}})',
-                      { count: pending.length }
-                    ),
-                    description: pending
-                      .slice(0, 3)
-                      .map((todo) =>
-                        todo.body.length > 100 ? `${todo.body.slice(0, 100)}…` : todo.body
-                      )
-                      .join(' · '),
-                  });
-                })
-                .catch(() => {});
-            }
-          }
           // 留下本轮摘要供侧栏红叹号的手动重试用；在发起滚动总结之前写，重试拿到的是最新一轮
           if (event.digest) {
             const digest = event.digest;
@@ -2136,6 +2113,7 @@ export const useSessionsStore = create<SessionsState>()(
           restore:
             | { kind: 'draft'; text: string }
             | { kind: 'queue'; item: QueuedMessage }
+            | { kind: 'delivery-review' }
             | { kind: 'goal' };
         }
       ): Promise<string | null> {
@@ -2762,6 +2740,9 @@ export const useSessionsStore = create<SessionsState>()(
                     !conversation.sessionFile &&
                     conversation.messages.length === 0 &&
                     !conversation.title &&
+                    // 已选非标准模式的草稿留给原会话，不能把偏好带进「新建」。
+                    conversation.swarmMode !== true &&
+                    !conversation.planState?.active &&
                     // 升级前已绑定显式预设的草稿保留原绑定，普通新建不隐式复用
                     (!conversation.presetId || conversation.presetId === DEFAULT_PRESET_ID)
                   );
@@ -3438,7 +3419,7 @@ export const useSessionsStore = create<SessionsState>()(
           });
         },
 
-        async send(text, target, images, conversationId) {
+        async send(text, target, images, conversationId, expectedReview) {
           const submittedText = text;
           const id =
             conversationId ??
@@ -3455,6 +3436,26 @@ export const useSessionsStore = create<SessionsState>()(
           }
           const conversation = get().conversations[id];
           if (!conversation) return 'no conversation';
+          // 换模等待期间可能切会话、回退或被另一处点击消费。校验后同步移除标记并回显，
+          // 绝不把旧的继续请求排到新回合，也不在投递失败时覆盖用户正在编辑的草稿。
+          if (expectedReview) {
+            const state = get();
+            const context = deliveryContext(
+              state.conversations,
+              id,
+              useSwarmStore.getState().viewByConversation[id]?.phase,
+              Boolean(useSubagentRunsStore.getState().byConversation[id]?.length)
+            );
+            if (
+              viewedFromState(state) !== id ||
+              conversation.deliveryReview !== expectedReview ||
+              !context ||
+              context.working.revision !== expectedReview.revision ||
+              !deliveryTodos(context).length ||
+              hasPendingDeviceAccess(id)
+            )
+              return 'the pending delivery changed';
+          }
           const project = useSettingsStore
             .getState()
             .projects.find((item) => item.id === conversation.projectId);
@@ -3574,6 +3575,7 @@ export const useSessionsStore = create<SessionsState>()(
             patch(state, id, {
               // 用户主动发新消息：上一次停止的抑制标记到此失效
               abortRequested: false,
+              deliveryReview: undefined,
               messages: [
                 ...state.conversations[id].messages,
                 optimisticUserMessage(
@@ -3682,7 +3684,12 @@ export const useSessionsStore = create<SessionsState>()(
             text,
             images,
             get().conversations[id]?.status === 'running' ? 'steer' : 'prompt',
-            { deliveryId, restore: { kind: 'draft', text: submittedText } }
+            {
+              deliveryId,
+              restore: expectedReview
+                ? { kind: 'delivery-review' }
+                : { kind: 'draft', text: submittedText },
+            }
           );
         },
 
@@ -4095,16 +4102,32 @@ export const useSessionsStore = create<SessionsState>()(
         },
 
         setPlanMode(id, active) {
+          if (!active && !get().conversations[id]?.planState?.active) return;
+          get().setExecutionMode(id, active ? 'plan' : 'standard');
+        },
+
+        setExecutionMode(id, mode) {
           const conversation = get().conversations[id];
           if (!conversation || conversation.parentId || conversation.btwParentId) return;
+          const active = mode === 'plan';
           if (active && !planToolEnabled(conversation.projectId)) return;
+          const swarmMode = mode === 'swarm' ? true : undefined;
           const previous = conversation.planState;
-          set((state) =>
-            patch(state, id, { planState: { ...(previous ?? EMPTY_PLAN_STATE), active } })
-          );
+          if (Boolean(previous?.active) === active) {
+            if (conversation.swarmMode !== swarmMode)
+              set((state) => patch(state, id, { swarmMode }));
+            return;
+          }
+          const planState = { ...(previous ?? EMPTY_PLAN_STATE), active };
+          set((state) => patch(state, id, { planState, swarmMode }));
           if (!conversation.started) return;
           void window.electronAPI.agent.setPlanMode(id, active).then((result) => {
-            if (result && !result.ok) set((state) => patch(state, id, { planState: previous }));
+            if (!result || result.ok) return;
+            const current = get().conversations[id];
+            if (current?.planState !== planState || current.swarmMode !== swarmMode) return;
+            set((state) =>
+              patch(state, id, { planState: previous, swarmMode: conversation.swarmMode })
+            );
           });
         },
 

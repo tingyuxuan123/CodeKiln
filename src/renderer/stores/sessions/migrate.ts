@@ -8,7 +8,7 @@
  */
 
 /** 当前持久化数据版本；改数据形状时 +1 并在 `migrateSessions` 里加一段 */
-export const SESSIONS_VERSION = 2;
+export const SESSIONS_VERSION = 3;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
@@ -66,6 +66,11 @@ export function migrateSessions(persisted: unknown, version: number): unknown {
       let conversation = entry;
       if (version < 1) conversation = migrateConversationV1(conversation);
       if (version < 2) conversation = migrateConversationV2(conversation);
+      // v2 只有一次性蜂群预选，不能据此推断用户选择了常驻模式。
+      if (version < 3 && 'swarmMode' in conversation) {
+        const { swarmMode: _discarded, ...rest } = conversation;
+        conversation = rest;
+      }
       return [id, conversation];
     })
   );

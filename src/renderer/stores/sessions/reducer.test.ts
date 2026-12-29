@@ -77,6 +77,29 @@ describe('applyHistoryPage', () => {
 });
 
 describe('applyAgentEvent', () => {
+  it('成功交付标记只属于本轮本代，不能跨失败、回退、运行、换代或断连', () => {
+    const deliveryReview = { turnId: 'turn', revision: 2 };
+    const state = { ...base, generation: 'g1', lastSeq: 3, deliveryReview };
+    expect(applyAgentEvent(state, 's1', status(2, 'running')).deliveryReview).toEqual(
+      deliveryReview
+    );
+    expect(applyAgentEvent(state, 's1', status(4, 'running', 'old')).deliveryReview).toEqual(
+      deliveryReview
+    );
+    expect(
+      applyAgentEvent(state, 's1', { type: 'snapshot', sessions: [snapshot()] }).deliveryReview
+    ).toEqual(deliveryReview);
+    const events: RendererAgentEvent[] = [
+      status(4, 'running'),
+      { type: 'turn-failed', identity: identity(), seq: 4, turnId: 'turn', error: 'bad' },
+      { type: 'messages-truncated', identity: identity(), seq: 4, length: 0 },
+      { type: 'snapshot', sessions: [{ ...snapshot(), identity: identity('g2') }] },
+      { type: 'worker-exited' },
+    ];
+    for (const event of events)
+      expect(applyAgentEvent(state, 's1', event).deliveryReview, event.type).toBeUndefined();
+  });
+
   it('cold renderer restores only live file activities from the worker snapshot', () => {
     const call = { id: 'code/1', toolName: 'read' as const, path: 'd.vetd/frames/a.tsx' };
     const live = { ...snapshot(), status: 'running' as const, designToolActivity: [call] };

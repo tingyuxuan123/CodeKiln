@@ -4,6 +4,11 @@
  * 真机已证纯 prompt 约束对不听话的模型无效，renderer 直接跳过才可靠。
  */
 
+export const DELIVERY_CONTINUATION = {
+  en: 'Continue the remaining tasks for this request and verify the results.',
+  zh: '请继续处理本次请求中尚未完成的待办，并核实结果。',
+};
+
 /** 推进短句词表（小写、已去标点）：整句拆片后每一片都在表里才算推进，带实词（“继续排查 X”）就不算 */
 const CONTINUATION_PHRASES: ReadonlySet<string> = new Set([
   '从这里继续',
@@ -50,6 +55,7 @@ const CONTINUATION_SPLIT = /[,，、;；.。!！?？:：~～\n]+/;
  * 去空白与标点后非空，且按连接符拆出的每一片都在推进词表里 → true。
  */
 export function isContinuationTurn(text: string): boolean {
+  if (text === DELIVERY_CONTINUATION.en || text === DELIVERY_CONTINUATION.zh) return true;
   const pieces = text
     .toLowerCase()
     .split(CONTINUATION_SPLIT)

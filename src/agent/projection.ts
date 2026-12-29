@@ -474,6 +474,7 @@ export function projectAutonomousContext(
         before_delivery,
       })),
     },
+    ...(snapshot.deliveryTodoIds && { deliveryTodoIds: [...snapshot.deliveryTodoIds] }),
     zone: report.zone,
     capacity: report.capacity,
     remaining: report.remaining,

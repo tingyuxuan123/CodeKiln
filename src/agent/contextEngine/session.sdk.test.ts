@@ -7,6 +7,61 @@ import { continueSessionActivity, editLatestAssistantForRetry } from '../session
 import { ContextLedger } from './ledger';
 import { cancelled, sdk } from './sessionFixture';
 
+it('checks delivery in the existing request, not a follow-up or a persisted user message', async () => {
+  const { session, requests, manager } = await sdk([
+    {
+      name: 'working_state_update',
+      args: { todos: [{ id: 'qa', body: 'test', before_delivery: true }] },
+    },
+    { name: 'working_state_update', args: { todos: [{ id: 'qa', status: 'done' }] } },
+    'verified',
+  ]);
+  await session.prompt('check this');
+  expect(requests.map((r) => JSON.stringify(r.messages).includes('[Delivery check]'))).toEqual([
+    false,
+    true,
+    false,
+  ]);
+  expect(JSON.stringify(manager.getBranch())).not.toContain('[Delivery check]');
+  expect(session.messages.filter((message) => message.role === 'user')).toHaveLength(1);
+});
+
+it('keeps checks across worker wakeups and continuation but not an unrelated request, even after resume', async () => {
+  const { session, requests, engine, manager, root } = await sdk([
+    {
+      name: 'working_state_update',
+      args: { todos: [{ id: 'qa', body: 'test', before_delivery: true }] },
+    },
+    'waiting',
+    'worker report',
+    'still checking',
+    'different answer',
+    {
+      name: 'working_state_update',
+      args: { todos: [{ id: 'new', body: 'publish', before_delivery: true }] },
+    },
+    'new answer',
+  ]);
+  await session.prompt('work on A');
+  await session.prompt(
+    '<agent-notification>\n<swarm_roster>completed</swarm_roster>\n</agent-notification>'
+  );
+  await session.prompt('继续');
+  await session.prompt('what about B?');
+  expect(requests.map((r) => JSON.stringify(r.messages).includes('[Delivery check]'))).toEqual([
+    false,
+    true,
+    true,
+    true,
+    false,
+  ]);
+  expect(engine.ledger.snapshot().deliveryTodoIds).toEqual([]);
+  await session.prompt('do C');
+  const cold = new ContextLedger(SessionManager.open(manager.getSessionFile()!, root)).snapshot();
+  expect(cold.deliveryTodoIds).toEqual(['new']);
+  expect(cold.working.todos.filter((item) => item.before_delivery)).toHaveLength(2);
+});
+
 it('Pi real session: advice → retry → single block → read archived original → cold resume', async () => {
   const range = {
     topic: 'verified',

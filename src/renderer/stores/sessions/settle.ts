@@ -15,6 +15,7 @@
 type WorkStatus = 'running' | 'done' | 'failed';
 
 export interface SettledRunFields {
+  deliveryReview: undefined;
   spawning: false;
   modelSwitchPending: undefined;
   /** 审批条与输入框锁定依赖它；留着会让输入框永久锁死 */
@@ -40,6 +41,7 @@ export interface SettledRunFields {
 /** 断连后必须清空的运行态；每次返回新对象，避免调用点之间共享可变集合。 */
 export function settledRunFields(): SettledRunFields {
   return {
+    deliveryReview: undefined,
     spawning: false,
     modelSwitchPending: undefined,
     pendingApprovals: [],

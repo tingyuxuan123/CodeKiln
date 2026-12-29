@@ -26,6 +26,7 @@ export interface ChatChrome {
   thinkingLevel: Conversation['thinkingLevel'];
   presetId?: string;
   approvalMode: Conversation['approvalMode'];
+  swarmMode: boolean;
   draftText?: Conversation['draftText'];
   draftImages?: Conversation['draftImages'];
   draftAppend?: Conversation['draftAppend'];
@@ -42,6 +43,7 @@ export interface ChatChrome {
   subagents: Conversation['subagents'];
   queuedMessages: Conversation['queuedMessages'];
   goal: Conversation['goal'];
+  deliveryReview: Conversation['deliveryReview'];
   planState: Conversation['planState'];
   rewinding?: boolean;
   restoringFiles?: boolean;
@@ -94,6 +96,7 @@ export function selectChatChrome(state: SessionsSlice): ChatChrome | null {
     thinkingLevel: displayed.thinkingLevel,
     presetId: displayed.presetId,
     approvalMode: displayed.approvalMode,
+    swarmMode: !displayed.parentId && !displayed.btwParentId && displayed.swarmMode === true,
     draftText: displayed.draftText,
     draftImages: displayed.draftImages,
     draftAppend: displayed.draftAppend,
@@ -110,6 +113,7 @@ export function selectChatChrome(state: SessionsSlice): ChatChrome | null {
     subagents: displayed.subagents,
     queuedMessages: displayed.queuedMessages,
     goal: displayed.goal,
+    deliveryReview: displayed.deliveryReview,
     planState: displayed.planState,
     rewinding: displayed.rewinding,
     restoringFiles: displayed.restoringFiles,

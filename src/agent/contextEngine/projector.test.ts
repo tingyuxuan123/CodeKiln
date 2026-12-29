@@ -736,6 +736,43 @@ describe('projectContextMessages', () => {
     ]);
   });
 
+  it('only asks for an internal delivery check on actionable requests with open delivery todos', () => {
+    const first = ledger(user('hello', nowMs), m(1));
+    const todo = {
+      id: 'check',
+      body: 'verify the result',
+      status: 'open' as const,
+      before_delivery: true,
+    };
+    const project = (todos: SessionContextSnapshot['working']['todos'], restricted = false) => {
+      const result = projectContextMessages(
+        [first.message],
+        snapshot([first], {
+          working: { ...emptyWorkingState(), todos },
+        }),
+        { cwd: '/workspace', config, now: nowMs, restricted }
+      );
+      expect(result.messages).toHaveLength(2);
+      expect(result.report.localEstimate).toBeGreaterThanOrEqual(
+        estimateLocalTokens(result.messages)
+      );
+      return textOf(result.messages.at(-1));
+    };
+    const tail = project([todo]);
+    expect(tail).toContain('[Delivery check]');
+    expect(tail).toContain('working_state_update');
+    expect(tail).toContain('yield');
+    expect(tail.match(/verify the result/g)).toHaveLength(1);
+    expect(project([todo], true)).not.toContain('[Delivery check]');
+    expect(
+      project([
+        { ...todo, before_delivery: false },
+        { ...todo, id: 'done', status: 'done' },
+        { ...todo, id: 'dropped', status: 'dropped' },
+      ])
+    ).not.toContain('[Delivery check]');
+  });
+
   it('assembles runtime with clock, workspace, working state, todos, memory errors and notices', () => {
     const first = ledger(user('hello', nowMs), m(1));
     const working = {

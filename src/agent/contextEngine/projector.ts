@@ -10,6 +10,7 @@ import type { PartitionName, RequestManifest } from '@shared/contextEngine/reque
 import type { LedgerMessage, SessionContextSnapshot } from './ledger';
 import type { MemoryProjection } from './memoryPrefix';
 import { budgetMessageBytes } from './messageBudget';
+import { DELIVERY_CHECK } from './prompt';
 import { RESTRICTED_REQUEST_NOTICE } from './restrictedGate';
 
 export interface ProjectContextOptions {
@@ -436,14 +437,19 @@ function runtimeBody(
     if (Object.keys(state).length > 0) {
       lines.push(`[Working State]\n${JSON.stringify(state)}`);
     }
+    const scope = snapshot.deliveryTodoIds && new Set(snapshot.deliveryTodoIds);
     const todos = (working.todos ?? [])
       .filter((todo) => todo.status === 'open')
       .map((todo) => {
         const entry: Record<string, string | boolean> = { id: todo.id, body: todo.body };
-        if (todo.before_delivery) entry.before_delivery = true;
+        if (todo.before_delivery && (!scope || scope.has(todo.id))) entry.before_delivery = true;
         return entry;
       });
     if (todos.length > 0) lines.push(`[Session Todos]\n${JSON.stringify(todos)}`);
+    // 随正常请求自查，不追加历史或续跑；维护请求只能压缩，不能要求模型执行待办。
+    if (!options.restricted && todos.some((todo) => todo.before_delivery)) {
+      lines.push(DELIVERY_CHECK);
+    }
   }
   const errors = (options.memoryErrors ?? [])
     .filter((error): error is string => typeof error === 'string' && error.trim().length > 0)

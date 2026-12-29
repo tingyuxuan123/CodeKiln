@@ -1,3 +1,5 @@
+import { DELIVERY_CONTINUATION } from './titleContinuation';
+
 export type Locale = 'en' | 'zh';
 
 /** 「AI 自动配置」按钮召唤 Enso 时下发的完整提示词（key 即英文原文，中文见字典） */
@@ -4265,7 +4267,13 @@ export const zhTranslations: Record<string, string> = {
   'Context warnings': '警告',
   'Intent reminders': '意图提醒',
   'Before-delivery intents': '交付前意图',
-  'Still pending before delivery ({{count}})': '仍有 {{count}} 项交付前待办未完成',
+  '1 task not yet confirmed': '还有 1 项待办未确认',
+  '{{count}} tasks not yet confirmed': '还有 {{count}} 项待办未确认',
+  'View tasks': '查看待办',
+  'Hide tasks': '收起待办',
+  'Continue work': '继续执行',
+  [DELIVERY_CONTINUATION.en]: DELIVERY_CONTINUATION.zh,
+  'Could not continue the task.': '未能继续执行任务。',
   'Even a compression request cannot fit. Compact manually or shorten the input.':
     '压缩请求也超出预算，请手动压缩或缩短输入。',
   'Full report (JSON)': '完整报告（JSON）',
@@ -4398,6 +4406,8 @@ export const zhTranslations: Record<string, string> = {
   'Research read-only, then submit a plan for approval': '先只读调研并提交计划，审批后再执行',
   'Split parallel work across isolated worker copies': '拆分并行任务，派发多名工蜂在独立副本中协作',
   'End the active swarm before switching modes': '请先结束当前运行中的蜂群再切换模式',
+  'Could not check Swarm status. Your draft was kept.':
+    '无法确认蜂群状态，消息未发送，草稿已保留。',
   'Describe the task — Swarm will split it across workers':
     '描述任务 — 蜂群将自动拆分并派出多名工蜂并行协作',
   asked: '提问',

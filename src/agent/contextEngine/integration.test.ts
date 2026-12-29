@@ -61,6 +61,20 @@ it('occupation projection carries only the validated report, active ranges and w
   expect(parseContextOccupancy(fallback)).not.toBeNull();
   expect(parseContextOccupancy({ ...fallback, autonomousUnavailable: 'reason' })).toBeNull();
   expect(parseContextOccupancy({ ...base, autonomous })?.autonomous).toEqual(autonomous);
+  const scoped = {
+    ...autonomous,
+    deliveryTodoIds: ['qa'],
+    working: {
+      ...autonomous.working,
+      todos: [{ id: 'qa', status: 'open', before_delivery: true, body: 'verify' }],
+    },
+  };
+  expect(parseContextOccupancy({ ...base, autonomous: scoped })?.autonomous).toEqual(scoped);
+  for (const ids of [['qa', 'qa'], [123], {}, ['other']]) {
+    expect(
+      parseContextOccupancy({ ...base, autonomous: { ...scoped, deliveryTodoIds: ids } })
+    ).toBeNull();
+  }
   for (const bad of [
     { ...autonomous, rawRequest: 'secret' },
     { ...autonomous, blocks: [{ ...autonomous.blocks[0], provider: 'oops' }] },

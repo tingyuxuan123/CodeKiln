@@ -8,6 +8,7 @@ import { resolveChatModel, scopedDefaultModels } from '@shared/defaultModel';
 import { planPhase } from '@shared/planMode';
 import { projectDisplayName } from '@shared/projectName';
 import { normalizeSwarmSettings } from '@shared/swarm';
+import type { AttachedImage } from '@shared/types/agent';
 import type { ProjectSkillPreview } from '@shared/types/assets';
 import { isBuiltinToolEnabledForProject } from '@shared/types/builtinTools';
 import type { AgentTypeMentionCandidate } from '@shared/types/mentions';
@@ -65,10 +66,10 @@ import { CoworkerTabs } from './CoworkerTabs';
 import type { ComposerCommandPrompt } from './composerCommands';
 import { insertComposerText, requestFocusComposer } from './composerMentionBridge';
 import { routeComposerPayload } from './composerRouting';
+import { DeliveryReviewFooter } from './DeliveryReviewFooter';
 import {
   applyExecutionModePrefix,
   ExecutionModePicker,
-  LEADING_SWARM_SKILL,
   resolveExecutionMode,
 } from './ExecutionModePicker';
 import { GoalBar } from './GoalBar';
@@ -433,9 +434,6 @@ export function ChatView({
   const swarmView = useSwarmStore((s) =>
     chrome && !chrome.displayedParentId ? (s.viewByConversation[chrome.id] ?? null) : null
   );
-  const swarmArmed = useSwarmStore((s) =>
-    chrome && !chrome.displayedParentId ? Boolean(s.armedByConversation[chrome.id]) : false
-  );
   const swarmLive = Boolean(
     swarmView &&
       (swarmView.phase === 'running' ||
@@ -443,9 +441,10 @@ export function ChatView({
         swarmView.phase === 'ending')
   );
   const swarmAvailable = swarmEnabled && project?.kind !== 'ssh';
+  const swarmSelected = swarmAvailable && chrome?.swarmMode === true;
   const executionMode = resolveExecutionMode({
     planActive: Boolean(chrome?.planState?.active),
-    swarmArmed,
+    swarmSelected,
     swarmPhase: swarmView?.phase ?? null,
   });
   const activeSwarmWorkers = swarmView ? swarmView.workers.filter((w) => !w.retired).length : 0;
@@ -525,6 +524,22 @@ export function ChatView({
     );
   }
 
+  const sendMessage = async (text: string, images?: AttachedImage[], review = false) => {
+    if (!project) return 'conversation workspace is unavailable';
+    timelineRef.current?.scrollToBottom();
+    return useSessionsStore.getState().send(
+      text,
+      {
+        providerId: selectedProviderId,
+        modelId: effectiveModelId,
+        cwd: project.path,
+      },
+      images,
+      chrome.id,
+      review ? chrome.deliveryReview : undefined
+    );
+  };
+
   return (
     <div data-slot="chat-view" className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
       {tabs}
@@ -535,6 +550,19 @@ export function ChatView({
           <ChatSessionTimeline
             conversationId={chrome.id}
             cwd={toolCwd}
+            afterReply={
+              chrome.deliveryReview && !chrome.displayedParentId ? (
+                <DeliveryReviewFooter
+                  key={chrome.deliveryReview.turnId}
+                  conversationId={chrome.id}
+                  onContinue={
+                    project && selectedProviderId && effectiveModelId
+                      ? (text) => sendMessage(text, undefined, true)
+                      : undefined
+                  }
+                />
+              ) : undefined
+            }
             emptyViewRef={designStarterAvailable ? setDraftStyleHost : undefined}
             emptyTitle={
               project?.kind === 'scratch'
@@ -770,26 +798,11 @@ export function ChatView({
                                       swarmRunning={swarmView?.phase === 'running'}
                                       activeWorkers={activeSwarmWorkers}
                                       onOpenHive={() => openSidePanelSwarm(chrome.id)}
-                                      onSelect={(nextMode) => {
-                                        const swarmStore = useSwarmStore.getState();
-                                        const sessionsStore = useSessionsStore.getState();
-                                        if (nextMode === 'standard') {
-                                          swarmStore.setArmed(chrome.id, false);
-                                          if (chrome.planState?.active) {
-                                            sessionsStore.setPlanMode(chrome.id, false);
-                                          }
-                                        } else if (nextMode === 'plan') {
-                                          swarmStore.setArmed(chrome.id, false);
-                                          if (!chrome.planState?.active) {
-                                            sessionsStore.setPlanMode(chrome.id, true);
-                                          }
-                                        } else {
-                                          if (chrome.planState?.active) {
-                                            sessionsStore.setPlanMode(chrome.id, false);
-                                          }
-                                          swarmStore.setArmed(chrome.id, true);
-                                        }
-                                      }}
+                                      onSelect={(mode) =>
+                                        useSessionsStore
+                                          .getState()
+                                          .setExecutionMode(chrome.id, mode)
+                                      }
                                     />
                                   ),
                                 },
@@ -895,7 +908,30 @@ export function ChatView({
                 </>
               }
               onActivate={activateParent}
-              onSend={(payload) => {
+              onSend={async (payload) => {
+                // 恢复会话时偏好可能先于蜂群视图就绪。不要把尚未读到当作已结束。
+                if (
+                  swarmSelected &&
+                  chrome.sessionFile &&
+                  !payload.recipient &&
+                  !useSwarmStore.getState().loadedConversations[chrome.id]
+                ) {
+                  await useSwarmStore.getState().loadConversation(chrome.id);
+                  const current = selectChatChrome(useSessionsStore.getState());
+                  if (
+                    current?.id !== chrome.id ||
+                    !current.swarmMode ||
+                    current.planState?.active !== chrome.planState?.active
+                  )
+                    return false;
+                  if (!useSwarmStore.getState().loadedConversations[chrome.id]) {
+                    addToast({
+                      type: 'error',
+                      title: t('Could not check Swarm status. Your draft was kept.'),
+                    });
+                    return false;
+                  }
+                }
                 if (hasPendingDeviceAccess(chrome.id)) return false;
                 const view = !chrome.displayedParentId
                   ? useSwarmStore.getState().viewByConversation[chrome.id]
@@ -946,33 +982,14 @@ export function ChatView({
                     if (!project) return;
                     if (!chrome.displayedParentId && (!selectedProviderId || !effectiveModelId))
                       return;
-                    const outgoing = !chrome.displayedParentId
-                      ? applyExecutionModePrefix(text, executionMode, swarmLive)
+                    const outgoing = swarmSelected
+                      ? applyExecutionModePrefix(
+                          text,
+                          executionMode,
+                          Boolean(view && view.phase !== 'ended')
+                        )
                       : text;
-                    // 发送后强制回到跟随（ref-chat-b 的 post-submit scroll）
-                    timelineRef.current?.scrollToBottom();
-                    accepted = useSessionsStore
-                      .getState()
-                      .send(
-                        outgoing,
-                        {
-                          providerId: selectedProviderId,
-                          modelId: effectiveModelId,
-                          cwd: project.path,
-                        },
-                        images,
-                        chrome.id
-                      )
-                      .then((error) => {
-                        if (
-                          !error &&
-                          swarmArmed &&
-                          LEADING_SWARM_SKILL.test(outgoing.trimStart())
-                        ) {
-                          useSwarmStore.getState().setArmed(chrome.id, false);
-                        }
-                        return !error;
-                      });
+                    accepted = sendMessage(outgoing, images).then((error) => !error);
                   },
                 });
                 return accepted;

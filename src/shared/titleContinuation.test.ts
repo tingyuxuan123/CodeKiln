@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { isContinuationTurn } from './titleContinuation';
+import { DELIVERY_CONTINUATION, isContinuationTurn } from './titleContinuation';
 
 describe('isContinuationTurn：推进类短句不触发滚动总结', () => {
   it.each([
+    DELIVERY_CONTINUATION.en,
+    DELIVERY_CONTINUATION.zh,
     '开始实施',
     '继续',
     '好的，做吧',

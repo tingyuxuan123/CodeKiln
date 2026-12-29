@@ -85,17 +85,27 @@ describe('useSwarmStore', () => {
   const ended = sampleView({ phase: 'ended', ended: true });
   const next = sampleView({ swarmId: 'swarm-2' });
 
-  it.each([
-    ['空', null],
-    ['已结束', ended],
-  ] as const)('冷会话打字唤醒父进程，%s快照不撤销用户选择的蜂群模式', (_, view) => {
+  it('刚恢复时首次发送与时间线共用视图读取，等到真实阶段但无需等历史帖子', async () => {
+    const view = Promise.withResolvers<{ ok: true; view: SwarmViewSnapshot }>();
+    const page = Promise.withResolvers<SwarmReadPostsResult>();
+    const getView = vi.fn(() => view.promise);
+    const readPosts = vi.fn(() => page.promise);
+    vi.stubGlobal('window', { electronAPI: { swarm: { getView, readPosts } } });
     const store = useSwarmStore.getState();
-    store.setArmed(conversationId, true);
-    pushView(1, view);
-    expect(useSwarmStore.getState().armedByConversation[conversationId]).toBe(true);
-    store.setArmed(conversationId, false);
-    pushView(2, view);
-    expect(useSwarmStore.getState().armedByConversation[conversationId]).toBe(false);
+    const timeline = store.loadConversation(conversationId);
+    const firstSend = store
+      .loadConversation(conversationId)
+      .then(() => useSwarmStore.getState().viewByConversation[conversationId]?.phase);
+    try {
+      expect(getView).toHaveBeenCalledOnce();
+      view.resolve({ ok: true, view: next });
+      expect(await firstSend).toBe('running');
+      expect(readPosts).toHaveBeenCalledOnce();
+    } finally {
+      view.resolve({ ok: true, view: next });
+      page.resolve({ ok: true, posts: [], hasMore: false });
+      await timeline;
+    }
   });
 
   it('新轮首帖先到，视图切换前不串帖，切换后保留首帖并按本轮序号去重', () => {

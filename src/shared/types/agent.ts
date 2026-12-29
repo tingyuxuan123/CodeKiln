@@ -967,6 +967,8 @@ export interface ContextOccupancy {
   autonomous?: {
     blocks: CompressionBlock[];
     working: WorkingState;
+    /** 本次请求的未确认交付项；旧 worker 无此字段。 */
+    deliveryTodoIds?: string[];
     zone: BudgetZone;
     capacity: number;
     calibrated: boolean;
@@ -2965,6 +2967,14 @@ export function parseTitleSummaryInput(value: unknown): TitleSummaryInput | null
   return null;
 }
 
+function validDeliveryIds(value: unknown, todos: WorkingState['todos']): boolean {
+  if (!Array.isArray(value) || value.length > todos.length) return false;
+  const remaining = new Set(
+    todos.filter((todo) => todo.status === 'open' && todo.before_delivery).map((todo) => todo.id)
+  );
+  return value.every((id) => typeof id === 'string' && remaining.delete(id));
+}
+
 export function parseContextOccupancy(value: unknown): ContextOccupancy | null {
   if (!isRecord(value) || !isRecord(value.buckets) || typeof value.estimated !== 'boolean')
     return null;
@@ -2977,6 +2987,7 @@ export function parseContextOccupancy(value: unknown): ContextOccupancy | null {
       !hasOnlyKeys(a, [
         'blocks',
         'working',
+        'deliveryTodoIds',
         'zone',
         'capacity',
         'calibrated',
@@ -2992,6 +3003,7 @@ export function parseContextOccupancy(value: unknown): ContextOccupancy | null {
       typeof a.working.notes !== 'string' ||
       !Array.isArray(a.working.todos) ||
       !a.working.todos.every(isWorkingTodo) ||
+      (a.deliveryTodoIds !== undefined && !validDeliveryIds(a.deliveryTodoIds, a.working.todos)) ||
       (a.zone !== 'normal' && a.zone !== 'warning' && a.zone !== 'high') ||
       !isSequence(a.capacity) ||
       !Number.isSafeInteger(a.remaining) ||

@@ -23,6 +23,7 @@ import {
   type RequestManifest,
   type RequestRecord,
 } from '@shared/contextEngine/requestManifest';
+import { isContinuationTurn } from '@shared/titleContinuation';
 import { legacyMemoryReviewEntries } from '../legacyMemoryReviewHistory';
 
 export interface LedgerMessage extends RangeMessage {
@@ -40,6 +41,8 @@ export interface SessionContextSnapshot {
   blocks: CompressionBlock[];
   allBlocks: CompressionBlock[];
   working: WorkingState;
+  /** 本次请求需要自查的子集，由当前分支回放得出，不改动会话级清单。 */
+  deliveryTodoIds?: string[];
   budget: BudgetState;
   committedCalls: Set<string>;
   thinkingCutoff?: MessageRef;
@@ -63,6 +66,25 @@ function queryOnly(message: AgentMessage) {
   if (message.role !== 'assistant') return false;
   const calls = message.content.filter((c) => c.type === 'toolCall');
   return calls.length > 0 && calls.every((call) => queryTools.has(call.name));
+}
+
+// 只决定是否沿用待办提示；消息内容永远不作为权限或执行依据。
+function continuesDelivery(message: Extract<AgentMessage, { role: 'user' }>): boolean {
+  const content = message.content;
+  if (Array.isArray(content) && content.some((part) => part.type !== 'text')) return false;
+  const text = (
+    typeof content === 'string'
+      ? content
+      : content.map((part) => (part.type === 'text' ? part.text : '')).join('\n')
+  ).trim();
+  return (
+    (text.startsWith('<agent-notification>') && text.endsWith('</agent-notification>')) ||
+    (text.startsWith('<background-task-update>') && text.endsWith('</background-task-update>')) ||
+    (text.startsWith('<goal-continuation>') &&
+      text.endsWith('</goal-continuation>') &&
+      text.includes('Continue working toward it.')) ||
+    (text.length <= 128 && isContinuationTurn(text))
+  );
 }
 function append(manager: Journal, entry: ContextEntry) {
   if (!parseContextEntry(entry.type, entry.data)) throw new Error('Invalid context transaction');
@@ -230,6 +252,7 @@ export class ContextLedger {
       revision: 'empty',
     };
     let turn: string | undefined;
+    const delivery = new Set<string>();
     const calls = new Map<string, string>();
     const branch = this.manager.getBranch();
     // Do not replay every historical request measurement. Only the latest
@@ -256,6 +279,7 @@ export class ContextLedger {
         const { message, id } = entry;
         if (message.role === 'user') {
           turn = id;
+          if (delivery.size && !continuesDelivery(message)) delivery.clear();
         }
         let ref = refs.get(id);
         if (!ref) {
@@ -289,7 +313,16 @@ export class ContextLedger {
           break;
         case 'enso.working-state': {
           const { revision, goal, notes, todos } = item.data;
-          if (revision > s.working.revision) s.working = { revision, goal, notes, todos };
+          if (revision <= s.working.revision) break;
+          // 更新笔记或新增别的待办不会把上一次请求的未完成项重新带入。
+          const previous = new Map(s.working.todos.map((todo) => [todo.id, todo]));
+          for (const todo of todos) {
+            const old = previous.get(todo.id);
+            if (todo.status !== 'open' || !todo.before_delivery) delivery.delete(todo.id);
+            else if (!old?.before_delivery || old.status !== 'open' || old.body !== todo.body)
+              delivery.add(todo.id);
+          }
+          s.working = { revision, goal, notes, todos };
           break;
         }
         case 'enso.budget-calibration': {
@@ -299,6 +332,9 @@ export class ContextLedger {
         }
       }
     }
+    s.deliveryTodoIds = s.working.todos
+      .filter((todo) => delivery.has(todo.id))
+      .map((todo) => todo.id);
     if (s.nextPreview && s.nextPreview.revision !== s.revision) delete s.nextPreview;
     if (!this.readOnly) {
       // A branch taken before an old mapping entry needs its own copy of inherited

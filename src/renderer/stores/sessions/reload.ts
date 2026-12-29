@@ -45,6 +45,7 @@ export function applyConversationReload(
     ...state,
     generation: snapshot.identity.generation,
     status: snapshot.status,
+    deliveryReview: sameGeneration && snapshot.status === 'idle' ? state.deliveryReview : undefined,
     messages: tail.length > 0 ? [...snapshot.messages, ...tail] : snapshot.messages,
     customEntries: snapshot.customEntries ?? [],
     commands: snapshot.commands,

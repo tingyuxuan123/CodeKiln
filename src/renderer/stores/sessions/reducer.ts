@@ -244,6 +244,8 @@ export function isVisibleGenerationOutput(
 }
 
 export interface SessionProjection {
+  /** 交付时仍有未确认项的成功回合。只保留运行态标识，不复制待办正文。 */
+  deliveryReview?: { turnId: string; revision: number };
   /** 发送出口的最近实测，独立于 token 占用；不持久化。 */
   requestBody?: RequestBodyUsage;
   generation?: string;
@@ -412,6 +414,8 @@ export function applyAgentEvent(
     return {
       generation: snapshot.identity.generation,
       status: snapshot.status,
+      deliveryReview:
+        sameGeneration && snapshot.status === 'idle' ? state.deliveryReview : undefined,
       messages: tail.length > 0 ? [...authoritative, ...tail] : authoritative,
       customEntries: snapshot.customEntries ?? [],
       commands: snapshot.commands,
@@ -505,6 +509,7 @@ export function applyAgentEvent(
     case 'child-ready':
       return {
         ...current,
+        deliveryReview: undefined,
         status: 'idle',
         error: undefined,
         // 新代 ready = 成功复活，清掉上一代的终态标记
@@ -516,6 +521,7 @@ export function applyAgentEvent(
     case 'child-ended':
       return {
         ...settleTiming(current, now),
+        deliveryReview: undefined,
         status: 'idle',
         pendingApprovals: [],
         pendingAsks: [],
@@ -597,6 +603,7 @@ export function applyAgentEvent(
       return {
         ...base,
         status: event.status,
+        deliveryReview: event.status === 'idle' ? current.deliveryReview : undefined,
         error: event.error,
         retry: undefined,
         lastSeq: event.seq,
@@ -786,21 +793,25 @@ export function applyAgentEvent(
         toolDeadlineAt: {},
         lastSeq: event.seq,
       };
+    case 'rewind-done':
+      return { ...current, deliveryReview: undefined, lastSeq: event.seq };
     case 'messages-truncated': {
       const base = current.historyBaseIndex ?? 0;
       const localKeep = event.length - base;
       if (localKeep >= current.messages.length) {
-        return { ...current, lastSeq: event.seq };
+        return { ...current, deliveryReview: undefined, lastSeq: event.seq };
       }
       if (localKeep > 0) {
         return {
           ...current,
+          deliveryReview: undefined,
           messages: current.messages.slice(0, localKeep),
           lastSeq: event.seq,
         };
       }
       return {
         ...current,
+        deliveryReview: undefined,
         messages: current.messages.filter((message) => message.optimistic),
         historyBaseIndex: undefined,
         lastSeq: event.seq,
@@ -811,6 +822,7 @@ export function applyAgentEvent(
     case 'turn-failed':
       return {
         ...settleTiming(current, now),
+        deliveryReview: undefined,
         // 从未提交给 pi 的消息：乐观回显不会被任何 upsert 确认，留着就是“看起来发出去了”的假象。
         // worker 按会话串行处理 prompt，失败回流与发送同序：收回最早一条未确认消息，而非尾部
         ...(event.undelivered ? { messages: dropOldestOptimistic(current.messages) } : {}),

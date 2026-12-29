@@ -2,6 +2,18 @@ import { describe, expect, it } from 'vitest';
 import { migrateSessions, SESSIONS_VERSION } from './migrate';
 
 describe('migrateSessions', () => {
+  it('v2 及更早的记录没有手选蜂群偏好，不从运行历史或未验证字段自动开启', () => {
+    const old = {
+      conversations: { a: { id: 'a', swarmMode: true, title: 'Swarm' }, b: { id: 'b' } },
+      order: ['a', 'b'],
+    };
+    expect(migrateSessions(old, 2)).toEqual({
+      conversations: { a: { id: 'a', title: 'Swarm' }, b: { id: 'b' } },
+      order: ['a', 'b'],
+    });
+    expect(old.conversations.a.swarmMode).toBe(true);
+  });
+
   it('v0 → v1: clears stale persisted started and lands terminal state for no-sessionFile sessions', () => {
     // 旧版本把 started:true 落进了 settings.json（运行态误持久化）。
     // migrate 只跑一次且回写磁盘，旧值就此消失——不靠 onRehydrateStorage 读侧补丁。

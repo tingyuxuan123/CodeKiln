@@ -569,6 +569,25 @@ describe('context_status', () => {
     }
   });
 
+  it('查询可查看会话全部待办，但不催办其他请求遗留的事项', async () => {
+    const tool = createContextStatusTool({
+      snapshot: () =>
+        snapshot({
+          deliveryTodoIds: [],
+          working: {
+            revision: 2,
+            goal: '',
+            notes: '',
+            todos: [{ id: 'old', body: 'still accessible', status: 'open', before_delivery: true }],
+          },
+        }),
+      status: statusInput,
+    });
+    const page = await call(tool, { include: ['tasks'] });
+    expect(page.before_delivery_intents_total).toBe(1);
+    expect(JSON.stringify(page.warnings)).not.toMatch(/before-delivery/);
+  });
+
   it('保护最新真实用户，按存储顺序只提醒尚未完成的交付前待办', async () => {
     const tool = createContextStatusTool({
       snapshot: () =>

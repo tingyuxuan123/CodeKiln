@@ -12,6 +12,9 @@ import type {
 } from '@shared/types/agent';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type * as SettingsModule from '../settings';
+import { useSubagentRunsStore } from '../subagentRuns';
+import { useSwarmStore } from '../swarm';
+import { selectChatChrome } from './chatChrome';
 import type * as SessionsModule from './index';
 import { chatSurfaceBusy, chatTimelineActivity, MESSAGE_CACHE_TTL_MS } from './messageCache';
 import { cachedPartializeSessions } from './persistSnapshot';
@@ -597,6 +600,56 @@ describe('typed Agent child projection', () => {
     expect(reusedId).toBe(emptyId);
     expect(createConversation).not.toHaveBeenCalled();
   });
+
+  it('手选蜂群仅属于当前会话，空白蜂群草稿保留，新建仍为标准', async () => {
+    const store = sessionsModule.useSessionsStore;
+    nextConversationId = 'swarm-draft';
+    const id = (await store.getState().newConversation('project'))!;
+    store.getState().setExecutionMode(id, 'swarm');
+    expect(selectChatChrome(store.getState())?.swarmMode).toBe(true);
+    const saved = cachedPartializeSessions(store.getState());
+    expect(saved.conversations[id].swarmMode).toBe(true);
+    expect(saved.conversations.parent.swarmMode).toBeUndefined();
+
+    nextConversationId = 'standard-draft';
+    expect(await store.getState().newConversation('project')).toBe('standard-draft');
+    expect(selectChatChrome(store.getState())?.swarmMode).toBe(false);
+    store.getState().selectConversation(id);
+    expect(selectChatChrome(store.getState())?.swarmMode).toBe(true);
+    store.getState().setExecutionMode(id, 'standard');
+    expect(selectChatChrome(store.getState())?.swarmMode).toBe(false);
+    expect(cachedPartializeSessions(store.getState()).conversations[id].swarmMode).toBeUndefined();
+    expect(agentPrompt).not.toHaveBeenCalled();
+  });
+
+  it('蜂群运行、结束及回读不改变手选偏好；临时 /skill:swarm 不记为手选', async () => {
+    const store = sessionsModule.useSessionsStore;
+    const swarm = useSwarmStore.getState();
+    const target = { providerId: 'provider-1', modelId: 'model-1', cwd: '/workspace' };
+    const projectView = (seq: number, phase: 'running' | 'paused' | 'ending' | 'ended') => {
+      const view = { swarmId: 'swarm-1', phase } as NonNullable<
+        (typeof swarm.viewByConversation)[string]
+      >;
+      swarm.applyEvent({ type: 'swarm-view', conversationId: 'parent', seq, view });
+    };
+    try {
+      await store.getState().send('/skill:swarm inspect', target);
+      projectView(1, 'running');
+      projectView(2, 'ended');
+      expect(selectChatChrome(store.getState())?.swarmMode).toBe(false);
+      store.getState().setExecutionMode('parent', 'swarm');
+      projectView(3, 'running');
+      projectView(4, 'paused');
+      projectView(5, 'ending');
+      projectView(6, 'ended');
+      expect(selectChatChrome(store.getState())?.swarmMode).toBe(true);
+      expect(agentPrompt).toHaveBeenCalledTimes(1);
+      expect(agentSetPlanMode).not.toHaveBeenCalled();
+    } finally {
+      swarm.reset();
+    }
+  });
+
   it('插件强制创建新会话不能复用用户已有草稿', async () => {
     nextConversationId = 'user-draft';
     const original = await sessionsModule.useSessionsStore.getState().newConversation('project');
@@ -2747,22 +2800,40 @@ describe('typed Agent child projection', () => {
       }
     });
 
-    it('仅在当前会话成功交付时提醒未完成的交付前待办，不因重复事件再次提示', async () => {
+    function seedDelivery(overrides: Record<string, unknown> = {}) {
       addToast.mockClear();
       const todos = [
         { id: 'a', body: 'Confirm changes', status: 'open', before_delivery: true },
         { id: 'b', body: 'Done task', status: 'done', before_delivery: true },
         { id: 'c', body: 'Ordinary task', status: 'open', before_delivery: false },
       ];
-      const occupancy = { autonomous: { working: { todos } } };
-      seedStartedRoot('parent', { occupancy, lastSeq: 0 });
+      const occupancy = { autonomous: { working: { revision: 2, todos } } };
+      const messages = [
+        {
+          role: 'assistant',
+          content: [{ type: 'text', text: digest.assistantText }],
+          stopReason: 'stop',
+        },
+      ];
+      seedStartedRoot('parent', { occupancy, messages, status: 'idle', lastSeq: 0, ...overrides });
       sessionsModule.useSessionsStore.setState({ activeId: 'parent' });
+      return messages;
+    }
+
+    it('交付待办不弹窗、不主动发消息，只在成功交付时记录当前回合', async () => {
+      const messages = seedDelivery();
+      const current = () => sessionsModule.useSessionsStore.getState().conversations.parent;
       turnCompleted('parent');
       turnCompleted('parent');
-      await vi.waitFor(() => expect(addToast).toHaveBeenCalledTimes(1), { timeout: 500 });
-      expect(addToast).toHaveBeenCalledWith(
-        expect.objectContaining({ type: 'warning', description: 'Confirm changes' })
-      );
+      await vi.dynamicImportSettled();
+      expect(addToast).not.toHaveBeenCalled();
+      expect(agentPrompt).not.toHaveBeenCalled();
+      expect(current().messages).toEqual(messages);
+      expect(current().deliveryReview).toEqual({ turnId: 'turn-1', revision: 2 });
+      expect(
+        cachedPartializeSessions(sessionsModule.useSessionsStore.getState()).conversations.parent
+          .deliveryReview
+      ).toBeUndefined();
       onAgentEvent?.({
         type: 'turn-completed',
         identity: { sessionId: 'parent', generation: 'g1' },
@@ -2777,7 +2848,139 @@ describe('typed Agent child projection', () => {
         turnId: 'stale',
       });
       await vi.dynamicImportSettled();
-      expect(addToast).toHaveBeenCalledTimes(1);
+      expect(addToast).not.toHaveBeenCalled();
+      expect(current().deliveryReview).toBeUndefined();
+    });
+
+    const reviewTarget = { providerId: 'provider-1', modelId: 'model-1', cwd: '/workspace' };
+
+    it('换模期间两次继续只能消费同一份交付一次，失败不写用户草稿和附件', async () => {
+      const images = [{ data: 'AQ==', mimeType: 'image/png' }];
+      const messages = seedDelivery({ draftText: 'draft', draftImages: images });
+      const store = sessionsModule.useSessionsStore;
+      turnCompleted('parent');
+      const review = store.getState().conversations.parent.deliveryReview!;
+      const switchModel = Promise.withResolvers<{ ok: boolean }>();
+      agentSetModel.mockImplementationOnce(() => switchModel.promise);
+      store.getState().setModel('parent', 'provider-1', 'model-1');
+      agentPrompt.mockResolvedValueOnce({ ok: false });
+      const send = () => store.getState().send('继续', reviewTarget, undefined, 'parent', review);
+      const first = send();
+      const remounted = send();
+      expect(agentPrompt).not.toHaveBeenCalled();
+      switchModel.resolve({ ok: true });
+      await Promise.all([first, remounted]);
+      expect(agentPrompt).toHaveBeenCalledTimes(1);
+      expect(store.getState().conversations.parent).toMatchObject({
+        messages,
+        draftText: 'draft',
+        draftImages: images,
+      });
+    });
+
+    it('等待换模时若用户切走则不回显、不发送、不入队', async () => {
+      const messages = seedDelivery();
+      const store = sessionsModule.useSessionsStore;
+      turnCompleted('parent');
+      const review = store.getState().conversations.parent.deliveryReview!;
+      const switchModel = Promise.withResolvers<{ ok: boolean }>();
+      agentSetModel.mockImplementationOnce(() => switchModel.promise);
+      store.getState().setModel('parent', 'provider-1', 'model-1');
+      const pending = store.getState().send('继续', reviewTarget, undefined, 'parent', review);
+      store.setState({ activeId: null });
+      switchModel.resolve({ ok: true });
+      await pending;
+      const current = store.getState().conversations.parent;
+      expect(agentPrompt).not.toHaveBeenCalled();
+      expect(current.messages).toEqual(messages);
+      expect(current.queuedMessages ?? []).toHaveLength(0);
+    });
+
+    it('冷会话用本轮成功摘要保留候选，待补回正文再显示', () => {
+      seedDelivery({ messages: [], sessionFile: '/test/parent.jsonl' });
+      const store = sessionsModule.useSessionsStore;
+      store.setState({ activeId: null });
+      turnCompleted('parent');
+      expect(store.getState().conversations.parent.deliveryReview?.turnId).toBe('turn-1');
+    });
+
+    it.each(['running', 'paused', 'ending'] as const)(
+      '蜂群 %s 时协调者让出回合，结束蜂群也不补发旧提醒',
+      async (phase) => {
+        seedDelivery();
+        const swarm = useSwarmStore.getState();
+        const view = { phase } as NonNullable<(typeof swarm.viewByConversation)[string]>;
+        try {
+          useSwarmStore.setState({ viewByConversation: { parent: view } });
+          turnCompleted('parent');
+          useSwarmStore.setState({ viewByConversation: { parent: { ...view, phase: 'ended' } } });
+          await vi.dynamicImportSettled();
+          const current = () => sessionsModule.useSessionsStore.getState().conversations.parent;
+          expect(current().deliveryReview).toBeUndefined();
+          expect(addToast).not.toHaveBeenCalled();
+          expect(agentPrompt).not.toHaveBeenCalled();
+          onAgentEvent?.({
+            type: 'turn-completed',
+            identity: { sessionId: 'parent', generation: 'g1' },
+            seq: 3,
+            turnId: 'final',
+            digest,
+          });
+          expect(current().deliveryReview?.turnId).toBe('final');
+        } finally {
+          useSwarmStore.getState().reset();
+        }
+      }
+    );
+
+    it('子代理仍有异步 Run 时不把协调者等待记成最终交付', () => {
+      seedDelivery();
+      const { replace } = useSubagentRunsStore.getState();
+      try {
+        replace('parent', [
+          { status: 'running', runId: 'r', agentId: 'a', title: 'QA', elapsedMs: 1 },
+        ]);
+        turnCompleted('parent');
+      } finally {
+        replace('parent', []);
+      }
+      expect(
+        sessionsModule.useSessionsStore.getState().conversations.parent.deliveryReview
+      ).toBeUndefined();
+    });
+
+    it.each([
+      { abortRequested: true },
+      { parentId: 'root' },
+      { historyOnly: true },
+      { goal: { status: 'waiting' } },
+      { backgroundTasks: [{ status: 'running' }] },
+      { subagents: [{ status: 'running' }] },
+      { planState: { active: true } },
+      { pendingApprovals: [{ requestId: 'permission' }] },
+      { pendingAsks: [{ requestId: 'ask' }] },
+      { messages: [{ role: 'toolResult', content: [] }] },
+      {
+        occupancy: {
+          autonomous: {
+            deliveryTodoIds: [],
+            working: { revision: 2, todos: [{ id: 'old', status: 'open', before_delivery: true }] },
+          },
+        },
+      },
+      {
+        occupancy: {
+          autonomous: {
+            working: { revision: 3, todos: [{ status: 'open', before_delivery: false }] },
+          },
+        },
+      },
+    ])('不把中止、等待、非最终回复或普通待办记为交付：%j', (overrides) => {
+      seedDelivery(overrides);
+      turnCompleted('parent');
+      expect(
+        sessionsModule.useSessionsStore.getState().conversations.parent.deliveryReview
+      ).toBeUndefined();
     });
 
     it('已 started 的 root 会话收到 turn-completed{digest} → summarizeTitle 以 rolling 输入调用', async () => {
@@ -6171,6 +6374,44 @@ describe('Plan 模式', () => {
 
   const conv = () => sessionsModule.useSessionsStore.getState().conversations['plan-parent'];
   const target = { providerId: 'provider-1', modelId: 'model-1', cwd: '/workspace' };
+
+  it('手选计划或输入 /plan 都替换蜂群偏好，切回标准不再复活蜂群', async () => {
+    const store = sessionsModule.useSessionsStore;
+    const choose = store.getState().setExecutionMode;
+    choose('plan-parent', 'swarm');
+    choose('plan-parent', 'plan');
+    expect(conv().planState?.active).toBe(true);
+    expect(conv().swarmMode).toBeUndefined();
+    choose('plan-parent', 'swarm');
+    expect(conv().planState?.active).toBe(false);
+    expect(conv().swarmMode).toBe(true);
+    await store.getState().send('/plan', target);
+    await store.getState().send('/plan off', target);
+    expect(conv().planState?.active).toBe(false);
+    expect(conv().swarmMode).toBeUndefined();
+    expect(agentPrompt).not.toHaveBeenCalled();
+  });
+
+  it('切换计划被拒绝后恢复蜂群，但过期回包不覆盖新选择', async () => {
+    const store = sessionsModule.useSessionsStore;
+    store.setState((state) => ({
+      conversations: { 'plan-parent': { ...state.conversations['plan-parent'], started: true } },
+    }));
+    const choose = store.getState().setExecutionMode;
+    choose('plan-parent', 'swarm');
+    agentSetPlanMode.mockResolvedValueOnce({ ok: false });
+    choose('plan-parent', 'plan');
+    await vi.waitFor(() => expect(conv().swarmMode).toBe(true));
+    expect(conv().planState?.active).not.toBe(true);
+    const result = Promise.withResolvers<{ ok: boolean }>();
+    agentSetPlanMode.mockReturnValueOnce(result.promise);
+    choose('plan-parent', 'plan');
+    choose('plan-parent', 'standard');
+    result.resolve({ ok: false });
+    await result.promise;
+    expect(conv().swarmMode).toBeUndefined();
+    expect(conv().planState?.active).toBe(false);
+  });
 
   it('未启动时 /plan 正文：开启 Plan 随 spawn 下发，正文照常发送', async () => {
     await sessionsModule.useSessionsStore.getState().send('/plan 帮我重构登录', target);

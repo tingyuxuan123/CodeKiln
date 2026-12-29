@@ -1,5 +1,14 @@
 import type { AgentSessionCustomEntry, ProjectedMessage } from '@shared/types/agent';
-import { type Ref, type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  type ReactNode,
+  type Ref,
+  type RefObject,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { SwarmSummaryCard } from '@/components/swarm/SwarmSummaryCard';
 import { SwarmWorkerReplyCard } from '@/components/swarm/SwarmWorkerReplyCard';
 import { applyPendingDesignCards } from '@/features/design/host/cards';
@@ -36,6 +45,7 @@ export function ChatSessionTimeline({
   cwd,
   emptyTitle,
   emptyViewRef,
+  afterReply,
   onSuggestion,
   timelineRef,
 }: {
@@ -43,6 +53,7 @@ export function ChatSessionTimeline({
   cwd?: string;
   emptyTitle: string;
   emptyViewRef?: Ref<HTMLDivElement>;
+  afterReply?: ReactNode;
   onSuggestion?: (prompt: string) => void;
   timelineRef: RefObject<MessageTimelineHandle | null>;
 }) {
@@ -108,8 +119,8 @@ export function ChatSessionTimeline({
     void useSwarmStore.getState().loadConversation(conversationId);
   }, [conversationId, isRootConversation]);
 
-  const swarmFooterSlot = useMemo(() => {
-    if (!swarmView && (!swarmReplies || swarmReplies.length === 0)) return undefined;
+  const footerSlot = useMemo(() => {
+    if (!swarmView && (!swarmReplies || swarmReplies.length === 0)) return afterReply;
     const colorIndexByWorker = new Map(
       (swarmView?.workers ?? []).map((worker) => [worker.name, worker.colorIndex])
     );
@@ -128,9 +139,10 @@ export function ChatSessionTimeline({
             onOpenPanel={() => openSidePanelSwarm(conversationId)}
           />
         )}
+        {afterReply}
       </>
     );
-  }, [conversationId, swarmReplies, swarmView]);
+  }, [afterReply, conversationId, swarmReplies, swarmView]);
 
   const cache = useRef<{ conversationId: string; items: TimelineItem[] }>({
     conversationId: '',
@@ -346,7 +358,7 @@ export function ChatSessionTimeline({
             }
             searchQuery={findOpen ? findQuery : ''}
             activeHit={findOpen ? (findHits[findIndex] ?? null) : null}
-            footerSlot={swarmFooterSlot}
+            footerSlot={footerSlot}
           />
         </TurnFilesContext.Provider>
       </MarkdownLinkContext.Provider>

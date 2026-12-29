@@ -1,4 +1,9 @@
-import type { SwarmPostSnapshot, SwarmRendererEvent, SwarmViewSnapshot } from '@shared/swarm';
+import type {
+  SwarmGetViewResult,
+  SwarmPostSnapshot,
+  SwarmRendererEvent,
+  SwarmViewSnapshot,
+} from '@shared/swarm';
 import { create } from 'zustand';
 
 export interface SwarmWorkerReplyItem {
@@ -25,12 +30,10 @@ interface SwarmStoreState {
   workerRepliesByConversation: Record<string, readonly SwarmWorkerReplyItem[]>;
   earlierByConversation: Record<string, Record<string, EarlierSwarmCache>>;
   selectedEarlierIdByConversation: Record<string, string | null>;
-  armedByConversation: Record<string, boolean>;
   lastSeqByConversation: Record<string, number>;
   loadedConversations: Record<string, boolean>;
 
   applyEvent: (event: SwarmRendererEvent) => void;
-  setArmed: (conversationId: string, armed: boolean) => void;
   loadConversation: (conversationId: string, force?: boolean) => Promise<void>;
   loadMorePosts: (conversationId: string) => Promise<void>;
   selectEarlierSwarm: (conversationId: string, swarmId: string | null) => Promise<void>;
@@ -49,7 +52,7 @@ function mergePosts(
 }
 
 // Main 先推增量帖子，再推视图。切换时只接收本轮的待定帖子，不从上一轮继承分页状态。
-// armed 是用户尚未发送的本地选择，parent-ready 的快照（包括空、已结束）并不消费它。
+// 这里只投影任务状态；手选的执行模式属于会话，不能随蜂群启动或结束改变。
 function applyView(state: SwarmStoreState, id: string, view: SwarmViewSnapshot | null) {
   const pending = state.pendingPostsByConversation[id];
   const switched = !view || view.swarmId !== state.viewByConversation[id]?.swarmId;
@@ -68,7 +71,7 @@ function applyView(state: SwarmStoreState, id: string, view: SwarmViewSnapshot |
   };
 }
 
-const activeLoads = new Map<string, symbol>();
+const activeLoads = new Map<string, Promise<SwarmGetViewResult | null>>();
 
 const INITIAL_DATA = {
   viewByConversation: {} as Record<string, SwarmViewSnapshot | null>,
@@ -78,7 +81,6 @@ const INITIAL_DATA = {
   workerRepliesByConversation: {} as Record<string, readonly SwarmWorkerReplyItem[]>,
   earlierByConversation: {} as Record<string, Record<string, EarlierSwarmCache>>,
   selectedEarlierIdByConversation: {} as Record<string, string | null>,
-  armedByConversation: {} as Record<string, boolean>,
   lastSeqByConversation: {} as Record<string, number>,
   loadedConversations: {} as Record<string, boolean>,
 };
@@ -142,22 +144,22 @@ export const useSwarmStore = create<SwarmStoreState>((set, get) => ({
     });
   },
 
-  setArmed: (conversationId, armed) => {
-    set((state) => ({
-      armedByConversation: { ...state.armedByConversation, [conversationId]: armed },
-    }));
-  },
-
   loadConversation: async (conversationId, force = false) => {
     if (!conversationId || conversationId.includes('::cw-')) return;
     if (!force && get().loadedConversations[conversationId]) return;
+    // 输入框可能在首次读视图期间提交，只等同一个阶段查询，不等首屏帖子。
+    const pending = activeLoads.get(conversationId);
+    if (!force && pending) {
+      await pending;
+      return;
+    }
     const api = typeof window !== 'undefined' ? window.electronAPI?.swarm : undefined;
     if (!api) return;
-    const load = Symbol();
-    activeLoads.set(conversationId, load);
     const seq = get().lastSeqByConversation[conversationId];
+    const load = api.getView(conversationId).catch(() => null);
+    activeLoads.set(conversationId, load);
     try {
-      const result = await api.getView(conversationId).catch(() => null);
+      const result = await load;
       if (!result?.ok || activeLoads.get(conversationId) !== load) return;
       if (get().lastSeqByConversation[conversationId] === seq) {
         set((state) => applyView(state, conversationId, result.view));
@@ -243,7 +245,6 @@ export const useSwarmStore = create<SwarmStoreState>((set, get) => ({
       const nextReplies = { ...state.workerRepliesByConversation };
       const nextEarlier = { ...state.earlierByConversation };
       const nextSelected = { ...state.selectedEarlierIdByConversation };
-      const nextArmed = { ...state.armedByConversation };
       const nextSeq = { ...state.lastSeqByConversation };
       const nextLoaded = { ...state.loadedConversations };
       delete nextViews[conversationId];
@@ -253,7 +254,6 @@ export const useSwarmStore = create<SwarmStoreState>((set, get) => ({
       delete nextReplies[conversationId];
       delete nextEarlier[conversationId];
       delete nextSelected[conversationId];
-      delete nextArmed[conversationId];
       delete nextSeq[conversationId];
       delete nextLoaded[conversationId];
       return {
@@ -264,7 +264,6 @@ export const useSwarmStore = create<SwarmStoreState>((set, get) => ({
         workerRepliesByConversation: nextReplies,
         earlierByConversation: nextEarlier,
         selectedEarlierIdByConversation: nextSelected,
-        armedByConversation: nextArmed,
         lastSeqByConversation: nextSeq,
         loadedConversations: nextLoaded,
       };

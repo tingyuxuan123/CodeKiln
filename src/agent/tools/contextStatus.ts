@@ -220,8 +220,11 @@ function statusDocument(
       pending.map(({ id, body }) => ({ ref: `todo/${id}`, body, status: 'open' }))
     );
     add('intent_reminders', []);
-    if (pending.length)
-      warnings.push(`Resolve ${pending.length} before-delivery todo(s) before answering.`);
+    const count = current.deliveryTodoIds?.length ?? pending.length;
+    if (count)
+      warnings.push(
+        `Check ${count} current before-delivery todo(s) at final handoff, not while yielding for automatic updates.`
+      );
   }
   if (include.includes('protected')) {
     add(

@@ -13,28 +13,23 @@ vi.mock('@/i18n', () => ({
 }));
 
 describe('execution mode pure helpers', () => {
-  it('resolves execution mode with live swarm taking precedence over plan and armed state', () => {
-    expect(resolveExecutionMode({ planActive: false, swarmArmed: false, swarmPhase: null })).toBe(
-      'standard'
-    );
-    expect(resolveExecutionMode({ planActive: true, swarmArmed: false, swarmPhase: null })).toBe(
-      'plan'
-    );
-    expect(resolveExecutionMode({ planActive: false, swarmArmed: true, swarmPhase: null })).toBe(
-      'swarm'
-    );
-    expect(
-      resolveExecutionMode({ planActive: true, swarmArmed: false, swarmPhase: 'running' })
-    ).toBe('swarm');
-    expect(
-      resolveExecutionMode({ planActive: false, swarmArmed: false, swarmPhase: 'paused' })
-    ).toBe('swarm');
-    expect(
-      resolveExecutionMode({ planActive: false, swarmArmed: false, swarmPhase: 'ended' })
-    ).toBe('standard');
-  });
+  it.each([
+    { planActive: false, swarmSelected: true, expected: 'swarm', next: '/skill:swarm next' },
+    { planActive: false, swarmSelected: false, expected: 'standard', next: 'next' },
+    { planActive: true, swarmSelected: false, expected: 'plan', next: 'next' },
+  ])(
+    '蜂群只在活动期间覆盖 $expected，结束后恢复显示和实际发送方式',
+    ({ planActive, swarmSelected, expected, next }) => {
+      for (const swarmPhase of [null, 'running', 'paused', 'ending', 'ended', null] as const) {
+        const mode = resolveExecutionMode({ planActive, swarmSelected, swarmPhase });
+        const live = swarmPhase !== null && swarmPhase !== 'ended';
+        expect(mode).toBe(live ? 'swarm' : expected);
+        expect(applyExecutionModePrefix('next', mode, live)).toBe(live ? 'next' : next);
+      }
+    }
+  );
 
-  it('prepends /skill:swarm only when swarm is armed without a live swarm and input is eligible', () => {
+  it('prepends /skill:swarm only when swarm is selected without a live swarm and input is eligible', () => {
     expect(applyExecutionModePrefix('Refactor auth', 'swarm', false)).toBe(
       '/skill:swarm Refactor auth'
     );
@@ -147,7 +142,7 @@ describe('ExecutionModePicker UI', () => {
     await act(async () => openHiveBtn!.click());
     expect(onOpenHive).toHaveBeenCalledTimes(1);
 
-    // 重选运行中的蜂群不能为结束后的下一次发送重新预备蜂群模式。
+    // 临时启动后点当前运行模式不应改写会话偏好。
     await act(async () => trigger!.click());
     const swarmOption = [...document.querySelectorAll('button')].find((b) =>
       b.textContent?.includes('Split parallel work')

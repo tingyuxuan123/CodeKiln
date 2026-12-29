@@ -11,7 +11,7 @@ export type ExecutionMode = 'standard' | 'plan' | 'swarm';
 
 export function resolveExecutionMode(input: {
   readonly planActive: boolean;
-  readonly swarmArmed: boolean;
+  readonly swarmSelected: boolean;
   readonly swarmPhase: SwarmPhase['kind'] | null;
 }): ExecutionMode {
   if (
@@ -22,15 +22,15 @@ export function resolveExecutionMode(input: {
     return 'swarm';
   }
   if (input.planActive) return 'plan';
-  if (input.swarmArmed) return 'swarm';
+  if (input.swarmSelected) return 'swarm';
   return 'standard';
 }
 
-export const LEADING_SWARM_SKILL = /^\/skill:swarm(?:\s|$)/i;
+const LEADING_SWARM_SKILL = /^\/skill:swarm(?:\s|$)/i;
 const LEADING_NON_SKILL_COMMAND = /^\/(?!skill:)/i;
 
 /**
- * 蜂群模式已预备且当前尚无运行中蜂群时，在发送文本前自动注入 `/skill:swarm `。
+ * 手选蜂群模式且当前没有活动蜂群时，在发送文本前自动注入 `/skill:swarm `。
  * 保留非技能斜杠命令（如 `/compact`、`/plan`）不改写，也不重复注入。
  */
 export function applyExecutionModePrefix(
