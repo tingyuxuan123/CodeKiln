@@ -92,6 +92,10 @@ worker 侧的 `SessionSupervisor` 在 `src/agent/`（与 main/renderer/shared �
   transcript 系统消息，不能仅排序 `Context.tools`。保留原 payload hook、权限和声明内容。
   用户取消始终为 aborted，长段正文/思考的完全周期复读为不可重试错误；不检测工具参数。
   正常终态、取消、超时都必须只结算一次，清 timer/listener，迟到数据不得改变已返回快照。
+- 会话 Fast 按会话、服务商和模型隔离。Pi 1.10 的 `streamSimple` 经 `buildBaseOptions`
+  时会丢掉 `serviceTier`。因此 `src/agent/fastMode.ts` 在主会话的 `before_provider_request`
+  写入 `service_tier: "priority"`，关闭后省略该字段，保留网关默认策略。共享 provider 上
+  不保存这个选择。升级 Pi 时用 `supervisor.responsesRouting.test.ts` 核对实际请求体。
 - 后台完成通知带有界输出尾部，不代表新的用户请求。命令和输出进入通知包络前须转义；
   `ensoCompact/extract.ts` 不从自动通知提取用户目标、约束、路径或授权，摘要模板也必须
   保留来源区别，不能把工具输出中的指令升级为用户决定。

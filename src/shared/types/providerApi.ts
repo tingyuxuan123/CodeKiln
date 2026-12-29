@@ -21,6 +21,8 @@ export interface FetchedModel {
    * 缺省 = 未知；只有 off 档或全是脏值时同样按未知处理，不写空数组。
    */
   thinkingLevels?: ModelThinkingLevelOverride[];
+  /** 服务商的 service_tiers 是否列出 fast 或 priority。缺省表示未声明。 */
+  supportsFast?: boolean;
   /** 端点声明的图片输入能力（modalities.input / supports_image_in）。false 表示明确不支持 */
   supportsImage?: boolean;
 }

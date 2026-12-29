@@ -181,6 +181,7 @@ import type {
   DispatchMainEvent,
   McpStatusEvent,
   McpStatusPush,
+  ModelRef,
   ParentHistoryTailResult,
   ProjectAuthorityProjection,
   RemoveProjectAuthorityRequest,
@@ -946,6 +947,8 @@ const electronAPI = {
         childGeneration,
         reasoning
       ),
+    setFastMode: (sessionId: string, model: ModelRef | null): Promise<AgentActionResult> =>
+      ipcRenderer.invoke(IPC_CHANNELS.AGENT_SET_FAST_MODE, sessionId, model),
     setThinking: (sessionId: string, level: ThinkingLevel): Promise<AgentActionResult> =>
       ipcRenderer.invoke(IPC_CHANNELS.AGENT_SET_THINKING, sessionId, level),
     setReasoning: (

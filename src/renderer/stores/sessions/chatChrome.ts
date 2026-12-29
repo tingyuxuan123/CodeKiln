@@ -24,6 +24,7 @@ export interface ChatChrome {
   parentLastModelId?: string;
   reasoningEnabled?: boolean;
   thinkingLevel: Conversation['thinkingLevel'];
+  fastModeModel: Conversation['fastModeModel'];
   presetId?: string;
   approvalMode: Conversation['approvalMode'];
   swarmMode: boolean;
@@ -94,6 +95,7 @@ export function selectChatChrome(state: SessionsSlice): ChatChrome | null {
     parentLastModelId: parent.lastModelId,
     reasoningEnabled: displayed.reasoningEnabled,
     thinkingLevel: displayed.thinkingLevel,
+    fastModeModel: displayed.fastModeModel,
     presetId: displayed.presetId,
     approvalMode: displayed.approvalMode,
     swarmMode: !displayed.parentId && !displayed.btwParentId && displayed.swarmMode === true,

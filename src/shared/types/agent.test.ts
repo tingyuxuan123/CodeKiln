@@ -1061,6 +1061,25 @@ describe('parent/child commands', () => {
     ).toBeNull();
   });
 
+  it('Fast 命令仅接受主会话和精确模型引用，null 表示关闭', () => {
+    const ref = { providerId: 'gateway', modelId: 'gonshi/gpt-6.3-astra' };
+    const command = { type: 'set-fast-mode', identity: parent, model: ref };
+    expect(parseAgentCommand(command)).toEqual(command);
+    expect(parseAgentCommand({ ...command, model: null })).toEqual({ ...command, model: null });
+    expect(parseAgentCommand({ ...command, identity: child })).toBeNull();
+    expect(parseAgentCommand({ ...command, tier: 'priority' })).toBeNull();
+    for (const value of [
+      undefined,
+      true,
+      'fast',
+      {},
+      { ...ref, modelId: '' },
+      { ...ref, extra: 1 },
+    ]) {
+      expect(parseAgentCommand({ ...command, model: value })).toBeNull();
+    }
+  });
+
   it('换模可携带目标推理设置，并拒绝不完整、未知字段和非法档位', () => {
     const command = { type: 'set-model', identity: parent, model };
     expect(parseAgentCommand(command)).toEqual(command);

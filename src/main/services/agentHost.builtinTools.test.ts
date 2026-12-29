@@ -61,6 +61,7 @@ import {
   sendPluginToolProgressToSession,
   setDesignCanvasCwds,
   setSessionApprovalMode,
+  setSessionFastMode,
   spawnSession,
   startAgentWorker,
   stopAgentWorker,
@@ -195,6 +196,32 @@ beforeEach(() => {
       },
     ],
   };
+});
+
+it('主进程按已保存的模型能力校验 Fast，关闭不依赖服务商仍然存在', () => {
+  startAgentWorker();
+  const worker = workers.at(-1)!;
+  worker.emit('spawn');
+  const ref = { providerId: 'p', modelId: 'm' };
+  try {
+    expect(setSessionFastMode(identity, ref).ok).toBe(false);
+    expect(worker.posted.some((entry) => entry.type === 'set-fast-mode')).toBe(false);
+    settings.state.providers = [
+      {
+        id: 'p',
+        enabled: true,
+        api: 'openai-responses',
+        models: [{ id: 'm', supportsFast: true }],
+      },
+    ];
+    expect(setSessionFastMode(identity, ref).ok).toBe(true);
+    expect(worker.posted.at(-1)).toEqual({ type: 'set-fast-mode', identity, model: ref });
+    settings.state.providers = [];
+    expect(setSessionFastMode(identity, null).ok).toBe(true);
+    expect(worker.posted.at(-1)).toEqual({ type: 'set-fast-mode', identity, model: null });
+  } finally {
+    stopAgentWorker();
+  }
 });
 
 it('主进程读到下发给当前会话代次的审批档，旧代切换不能放行新代', () => {

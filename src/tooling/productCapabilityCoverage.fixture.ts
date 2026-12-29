@@ -535,6 +535,9 @@ export const IPC_PRODUCT_COVERAGE = {
     'Fire-and-forget conversation title summarization; single LLM completion, no execution rights.'
   ),
   AGENT_SET_MODEL: surfaces('conversations.set-model'),
+  AGENT_SET_FAST_MODE: excluded(
+    'Only the user can opt a desktop conversation into higher Fast usage.'
+  ),
   AGENT_SET_THINKING: surfaces('conversations.set-thinking'),
   AGENT_SET_REASONING: surfaces('conversations.set-reasoning'),
   AGENT_APPROVAL_RESPOND: surfaces('conversations.approval.respond'),

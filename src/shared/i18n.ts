@@ -3206,6 +3206,11 @@ export const zhTranslations: Record<string, string> = {
     '将从列表移除「{{name}}」及其 {{count}} 个对话。',
   'This conversation will be removed from the list.': '该对话将从列表移除。',
   Reasoning: '推理',
+  'Fast mode': 'Fast 模式',
+  'Turn on Fast mode': '开启 Fast 模式',
+  'Turn off Fast mode': '关闭 Fast 模式',
+  'Prioritize this conversation’s requests. May use more credits.':
+    '本会话优先处理，可能消耗更多额度。',
   'Load local skills': '加载本机 skill',
   // Presets
   Presets: '预设',

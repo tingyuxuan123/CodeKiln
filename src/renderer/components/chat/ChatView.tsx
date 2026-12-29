@@ -5,6 +5,7 @@ import {
 } from '@shared/builtinAgents';
 import { conversationCwd } from '@shared/conversationCwd';
 import { resolveChatModel, scopedDefaultModels } from '@shared/defaultModel';
+import { isSameModelRef } from '@shared/modelFavorites';
 import { planPhase } from '@shared/planMode';
 import { projectDisplayName } from '@shared/projectName';
 import { normalizeSwarmSettings } from '@shared/swarm';
@@ -835,6 +836,16 @@ export function ChatView({
                           activeAccount={activeAccount}
                           providerId={selectedProviderId}
                           modelId={effectiveModelId}
+                          fastMode={
+                            !!chrome.fastModeModel &&
+                            isSameModelRef(chrome.fastModeModel, {
+                              providerId: selectedProviderId,
+                              modelId: effectiveModelId,
+                            })
+                          }
+                          onFastModeChange={(enabled) =>
+                            useSessionsStore.getState().setFastMode(chrome.id, enabled)
+                          }
                           reasoningEnabled={chrome.reasoningEnabled ?? false}
                           thinkingLevel={chrome.thinkingLevel ?? 'medium'}
                           onSelectWithCapabilities={(pid, mid, capability) =>

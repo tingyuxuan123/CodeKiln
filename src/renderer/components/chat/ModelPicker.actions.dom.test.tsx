@@ -30,10 +30,6 @@ vi.mock('./ThinkingLevelSlider', () => ({
   ThinkingLevelSlider: () => <i data-slider="true" />,
 }));
 
-vi.mock('@/components/ui/switch', () => ({
-  Switch: () => <i data-switch="true" />,
-}));
-
 // 行与轨道项都包一层 div：真实点击会从内层按钮冒泡上来，正好用来验「点星标不该选中模型」
 vi.mock('@/components/ui/menu', () => {
   const Wrap = ({ children }: { children?: import('react').ReactNode }) => <div>{children}</div>;
@@ -176,6 +172,64 @@ function button(label: string): HTMLButtonElement {
 }
 
 describe('模型浮层的行内操作', () => {
+  it('Magpie 已选 GPT 有独立的闪电与 Fast 开关，开关不换模型也不改推理', async () => {
+    const modelId = 'gonshi/gpt-6.3-astra';
+    const onFastModeChange = vi.fn();
+    const options = {
+      ...props,
+      providers: [provider({ api: 'openai-responses', models: [{ id: modelId }] })],
+      modelId,
+      onFastModeChange,
+      thinkingLevel: 'max' as const,
+    };
+    await render(<ModelPicker {...options} />);
+    const bolt = container.querySelector<HTMLButtonElement>(
+      'button[aria-pressed][aria-label="Fast mode"]'
+    );
+    expect(bolt?.getAttribute('aria-pressed')).toBe('false');
+    await act(async () => bolt?.click());
+    expect(onFastModeChange).toHaveBeenCalledWith(true);
+    await render(<ModelPicker {...options} fastMode />);
+    expect(bolt?.getAttribute('aria-pressed')).toBe('true');
+    const control = container.querySelector<HTMLElement>('[role="switch"][aria-label="Fast mode"]');
+    expect(control?.getAttribute('aria-checked')).toBe('true');
+    await act(async () => control?.click());
+    expect(onFastModeChange.mock.calls.map(([enabled]) => enabled)).toEqual([true, false]);
+    expect(props.onSelect).not.toHaveBeenCalled();
+    expect(props.onReasoningChange).not.toHaveBeenCalled();
+    expect(props.onThinkingChange).not.toHaveBeenCalled();
+    await render(<ModelPicker {...options} reasoningEnabled={false} />);
+    expect(bolt?.isConnected).toBe(true);
+  });
+
+  it('按网关声明和 Codex 账号判断 Fast，其他协议、普通模型和设置选择器不显示闪电', async () => {
+    const id = 'gpt-6.3-astra';
+    for (const [entry, visible] of [
+      [provider({ models: [{ id: 'alias', supportsFast: true }] }), true],
+      [provider({ models: [{ id, supportsFast: false }] }), false],
+      [provider({ models: [{ id: 'auto/deepseek-v4.1-flash' }] }), false],
+      [provider({ models: [{ id }], oauthAccountKey: 'openai-codex#2' }), true],
+      [provider({ models: [{ id }], oauthAccountKey: 'anthropic' }), false],
+      [provider({ models: [{ id }], api: 'anthropic-messages' }), false],
+    ] as const) {
+      await render(
+        <ModelPicker
+          {...props}
+          providers={[entry]}
+          modelId={entry.models[0].id}
+          onFastModeChange={vi.fn()}
+        />
+      );
+      expect(Boolean(container.querySelector('[aria-label="Fast mode"]')), entry.models[0].id).toBe(
+        visible
+      );
+    }
+    await render(
+      <ModelPicker {...props} providers={[provider({ models: [{ id }] })]} modelId={id} />
+    );
+    expect(container.querySelector('[aria-label="Fast mode"]')).toBeNull();
+  });
+
   it('点星标只切换收藏，不当成选中该模型', async () => {
     await render(<ModelPicker {...props} />);
     await act(async () => button('Add to favorites').click());

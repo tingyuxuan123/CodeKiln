@@ -363,6 +363,25 @@ describe('extractModelEntries', () => {
 });
 
 describe('extractModelEntries：端点声明的能力元数据', () => {
+  it('识别 Magpie 的 Fast 档位，并区分空清单、其它档位与未知能力', () => {
+    const data = [
+      { id: 'gonshi/gpt-6.3-astra', service_tiers: [{ id: 'priority', name: 'Fast' }] },
+      { id: 'alias', service_tiers: [null, 'fast'] },
+      { id: 'basic', service_tiers: [] },
+      { id: 'flex', service_tiers: [{ id: 'flex', name: 'Fast' }] },
+      { id: 'dirty', service_tiers: 'priority' },
+      { id: 'unknown' },
+    ];
+    expect(extractModelEntries('openai-responses', { data })).toEqual([
+      { id: 'gonshi/gpt-6.3-astra', supportsFast: true },
+      { id: 'alias', supportsFast: true },
+      { id: 'basic', supportsFast: false },
+      { id: 'flex', supportsFast: false },
+      { id: 'dirty' },
+      { id: 'unknown' },
+    ]);
+  });
+
   it('一次带出 label / reasoning / 档位支持集 / 视觉（3425 网关形状）', () => {
     const data = {
       data: [

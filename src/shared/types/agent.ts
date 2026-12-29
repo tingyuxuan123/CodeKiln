@@ -1438,6 +1438,7 @@ export type AgentCommand =
       model: SpawnModelConfig;
       reasoning?: SessionModelReasoning;
     }
+  | { type: 'set-fast-mode'; identity: SessionIdentity; model: ModelRef | null }
   | { type: 'set-thinking'; identity: SessionIdentity; level: ThinkingLevel }
   | {
       type: 'set-reasoning';
@@ -4266,6 +4267,12 @@ export function parseAgentCommand(value: unknown): AgentCommand | null {
         ? (value as unknown as AgentCommand)
         : null;
     }
+    case 'set-fast-mode':
+      return hasExactKeys(value, ['type', 'identity', 'model']) &&
+        parseSessionIdentity(value.identity) &&
+        (value.model === null || parseModelRef(value.model))
+        ? (value as unknown as AgentCommand)
+        : null;
     case 'set-thinking':
       return hasExactKeys(value, ['type', 'identity', 'level']) &&
         parseAnySessionIdentity(value.identity) &&

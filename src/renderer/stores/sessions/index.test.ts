@@ -31,6 +31,7 @@ const agentSpawn = vi.fn(async () => ({ ok: true }));
 const agentSetModel = vi.fn(async () => ({ ok: true }));
 const agentSetReasoning = vi.fn(async () => ({ ok: true }));
 const agentSetThinking = vi.fn(async () => ({ ok: true }));
+const agentSetFastMode = vi.fn(async () => ({ ok: true }));
 const reloadConversation = vi.fn(
   async (_conversationId: string): Promise<ConversationReloadResult> => ({
     ok: false,
@@ -192,6 +193,7 @@ vi.stubGlobal('window', {
       setModel: agentSetModel,
       setReasoning: agentSetReasoning,
       setThinking: agentSetThinking,
+      setFastMode: agentSetFastMode,
       summarizeTitle,
       spawn: agentSpawn,
       dismissCoworker,
@@ -450,6 +452,98 @@ describe('typed Agent child projection', () => {
       projects: [{ id: 'project', name: 'Project', path: '/workspace' }],
     });
     await seedParent();
+  });
+
+  describe('会话 Fast 模式', () => {
+    const modelId = 'gonshi/gpt-6.3-astra';
+    const ref = { providerId: 'gateway', modelId };
+    let previous: ReturnType<typeof SettingsModule.useSettingsStore.getState>;
+
+    beforeEach(() => {
+      agentSetFastMode.mockClear();
+      previous = settingsModule.useSettingsStore.getState();
+      settingsModule.useSettingsStore.setState({
+        defaultModel: ref,
+        defaultModelFollowLast: false,
+        providers: ['gateway', 'other'].map((id) => ({
+          id,
+          name: id,
+          api: 'openai-responses',
+          apiKey: 'test',
+          baseUrl: 'http://127.0.0.1:3425/v1',
+          enabled: true,
+          models: [{ id: modelId }],
+        })),
+      });
+    });
+
+    afterEach(() => settingsModule.useSettingsStore.setState(previous));
+
+    it('首条请求前才同步 Fast，不影响推理档位，热切换可立即关闭', async () => {
+      const store = sessionsModule.useSessionsStore;
+      const { setFastMode, setThinking, setReasoning, send } = store.getState();
+      setReasoning('parent', true);
+      setThinking('parent', 'max');
+      setFastMode('parent', true);
+      expect(selectChatChrome(store.getState())?.fastModeModel).toEqual(ref);
+      expect(agentSetFastMode).not.toHaveBeenCalled();
+      expect(await send('hello', { ...ref, cwd: '/workspace' })).toBeNull();
+      expect(agentSpawn).toHaveBeenCalledWith(
+        expect.objectContaining({ reasoningEnabled: true, thinkingLevel: 'max' })
+      );
+      expect(agentSetFastMode).toHaveBeenCalledExactlyOnceWith('parent', ref);
+      expect(agentSetFastMode.mock.invocationCallOrder[0]).toBeLessThan(
+        agentPrompt.mock.invocationCallOrder[0]
+      );
+      setFastMode('parent', false);
+      expect(agentSetFastMode).toHaveBeenLastCalledWith('parent', null);
+      expect(selectChatChrome(store.getState())?.fastModeModel).toBeUndefined();
+    });
+
+    it('冷恢复重放当前会话的 Fast，不向另一个同名模型或新会话传递', async () => {
+      const store = sessionsModule.useSessionsStore;
+      const { setModel, setFastMode, resumeConversation, newConversation } = store.getState();
+      setModel('parent', ref.providerId, modelId);
+      setFastMode('parent', true);
+      expect(cachedPartializeSessions(store.getState()).conversations.parent.fastModeModel).toEqual(
+        ref
+      );
+      await resumeConversation('parent', { allowBlank: true });
+      expect(agentSetFastMode).toHaveBeenCalledExactlyOnceWith('parent', ref);
+      setModel('parent', 'other', modelId);
+      expect(store.getState().conversations.parent.fastModeModel).toBeUndefined();
+      nextConversationId = 'new-standard';
+      await newConversation('project', { forceNew: true });
+      expect(store.getState().conversations[nextConversationId].fastModeModel).toBeUndefined();
+    });
+
+    it('网关刷新后明确撤回 Fast 时，已启动的会话也要停发优先请求', async () => {
+      const store = sessionsModule.useSessionsStore;
+      const settings = settingsModule.useSettingsStore;
+      store.getState().setFastMode('parent', true);
+      await store.getState().resumeConversation('parent', { allowBlank: true });
+      settings.setState({
+        providers: settings.getState().providers.map((provider) => ({
+          ...provider,
+          models: [{ id: modelId, supportsFast: false }],
+        })),
+      });
+      expect(store.getState().conversations.parent.fastModeModel).toBeUndefined();
+      await vi.waitFor(() => expect(agentSetFastMode).toHaveBeenLastCalledWith('parent', null));
+    });
+
+    it('热切换投递失败会撤回闪电，并在消息回显前阻止发送', async () => {
+      const store = sessionsModule.useSessionsStore;
+      await store.getState().resumeConversation('parent', { allowBlank: true });
+      agentSetFastMode.mockRejectedValueOnce(new Error('not available'));
+      store.getState().setFastMode('parent', true);
+      expect(await store.getState().send('hello', { ...ref, cwd: '/workspace' })).toBe(
+        'not available'
+      );
+      expect(store.getState().conversations.parent.fastModeModel).toBeUndefined();
+      expect(store.getState().conversations.parent.messages).toEqual([]);
+      expect(agentPrompt).not.toHaveBeenCalled();
+    });
   });
 
   describe('按模型记住推理设置', () => {

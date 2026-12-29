@@ -44,12 +44,12 @@ export function commitPendingModel(models: readonly ModelEntry[], pending: strin
 /**
  * 用成功拉取的完整清单同步模型：移除上游缺席的条目（包括手动添加的模型），
  * 空清单会清空本地列表。同 ID 去重；仍存在的模型保留原顺序与用户设置，
- * 只回填缺失元数据；新模型追加到末尾并默认启用。调用方不能传入失败结果。
+ * 可编辑元数据只回填缺失值，Fast 能力跟随端点声明。新模型追加到末尾并默认启用。调用方不能传入失败结果。
  *
  * Synchronize against a successfully fetched complete list, removing absent entries
  * (including manually added models) and clearing the local list when it is empty.
- * Deduplicate fetched IDs, preserve retained order and user settings, backfill only
- * missing metadata, and append enabled new models. Callers must exclude failed results.
+ * Preserve retained order and user settings, backfill missing editable metadata, refresh
+ * Fast availability, and append enabled new models. Callers must exclude failed results.
  */
 export function mergeFetchedModels(
   current: readonly ModelEntry[],
@@ -69,11 +69,13 @@ export function mergeFetchedModels(
 }
 
 /**
- * 用端点元数据补齐缺失字段。已有值一律不动：那是用户改过的，比端点声明优先。
+ * 用端点元数据补齐缺失字段。用户可编辑的值优先于端点声明。
  * `reasoning` 在端点侧是布尔，落盘成行级 on/off 覆盖（否则 unknown 会回落到乐观默认）。
  */
 function fillFetchedMetadata(entry: ModelEntry, fetched: FetchedModel): ModelEntry {
   const next: ModelEntry = { ...entry };
+  // Fast 仅记录清单能力，没有行级用户覆盖，刷新时允许网关撤回该档。
+  if (fetched.supportsFast !== undefined) next.supportsFast = fetched.supportsFast;
   if (next.contextWindow === undefined && fetched.contextWindow !== undefined) {
     next.contextWindow = fetched.contextWindow;
   }
@@ -106,11 +108,12 @@ export function applyModelOverrides(
     else (next as ModelCapabilityOverrides)[key] = value as never;
   }
   const cleaned = pickModelCapabilityOverrides(next);
-  const { id, label, enabled } = next;
+  const { id, label, enabled, supportsFast } = next;
   return {
     id,
     ...(label !== undefined ? { label } : {}),
     ...(enabled !== undefined ? { enabled } : {}),
+    ...(typeof supportsFast === 'boolean' ? { supportsFast } : {}),
     ...cleaned,
   };
 }

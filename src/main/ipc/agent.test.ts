@@ -67,6 +67,7 @@ const mocks = vi.hoisted(() => ({
   isDetached: vi.fn(() => false),
   setSessionMuteOverride: vi.fn(),
   setSessionModel: vi.fn(() => ({ ok: true })),
+  setSessionFastMode: vi.fn(() => ({ ok: true })),
   forkSession: vi.fn(() => ({ ok: true })),
   sessionWorktree: vi.fn(),
   sessionWorktreeBusy: vi.fn(() => false),
@@ -226,6 +227,7 @@ vi.mock('../services/agentHost', () => ({
   isDesignSessionToolEnabled: () => true,
   setSessionApprovalMode: mocks.setSessionApprovalMode,
   setSessionModel: mocks.setSessionModel,
+  setSessionFastMode: mocks.setSessionFastMode,
   setSessionReasoning: vi.fn(),
   setSessionThinking: vi.fn(),
   spawnChildSession: vi.fn(),
@@ -1252,6 +1254,28 @@ describe('agent IPC Main identity boundary', () => {
     mocks.currentIdentity.mockReturnValue(undefined);
     await expect(handler?.(event, 'gone', 'pv-B', 'model-1')).resolves.toMatchObject({ ok: false });
     expect(mocks.setSessionModel).not.toHaveBeenCalled();
+  });
+
+  it('只向当前主会话下发 Fast 引用，拒绝脏输入、过期会话和子会话', () => {
+    const handler = mocks.handlers.get(IPC_CHANNELS.AGENT_SET_FAST_MODE);
+    const identity = { sessionId: 'conv-1', generation: 'gen-1' };
+    const ref = { providerId: 'gateway', modelId: 'gonshi/gpt-6.3-astra' };
+    expect(handler).toBeDefined();
+    mocks.currentIdentity.mockReturnValue(identity);
+    for (const dirty of [true, 'priority', undefined, { modelId: 'm' }, { ...ref, apiKey: 'x' }]) {
+      expect(handler?.(event, 'conv-1', dirty)).toMatchObject({ ok: false });
+    }
+    mocks.currentIdentity.mockReturnValueOnce(undefined);
+    expect(handler?.(event, 'gone', ref)).toMatchObject({ ok: false });
+    mocks.currentIdentity.mockReturnValueOnce({ ...identity, parent: identity });
+    expect(handler?.(event, 'conv-1', ref)).toMatchObject({ ok: false });
+    expect(mocks.setSessionFastMode).not.toHaveBeenCalled();
+    expect(handler?.(event, 'conv-1', ref)).toMatchObject({ ok: true });
+    expect(handler?.(event, 'conv-1', null)).toMatchObject({ ok: true });
+    expect(mocks.setSessionFastMode.mock.calls).toEqual([
+      [identity, ref],
+      [identity, null],
+    ]);
   });
 
   it('主会话可随换模指定推理设置，脏档位不会被投递', async () => {

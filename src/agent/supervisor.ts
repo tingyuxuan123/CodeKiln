@@ -213,6 +213,7 @@ import type { EnsoCompactOptions } from './ensoCompact/types';
 import { ENSO_SYSTEM_PROMPT } from './ensoPrompt';
 import { EnsoSafeJournal } from './ensoSafeJournal';
 import { bindExtensionUI } from './extensionUI';
+import { createSessionFastMode } from './fastMode';
 import { OperationGate } from './gate';
 import { createGoalTools } from './goal';
 import { readHarnessRuleFiles, resolveHarnessSkillRoots } from './harnessAssets';
@@ -423,6 +424,7 @@ function approvedDesignTools(
 
 interface ManagedSession {
   chromeCompanion?: boolean;
+  fastMode?: ReturnType<typeof createSessionFastMode>;
   memoryWritten?: boolean;
   contextEngine?: ReturnType<typeof contextEngineInlineExtension>;
   identity: SessionIdentity;
@@ -671,6 +673,7 @@ function readStoredChildRules(
 
 export async function createSessionResourceLoader(options: {
   branchContext: InlineExtension;
+  fastMode?: InlineExtension;
   silentTurnRecovery: InlineExtension;
   oauthPoolRecovery?: InlineExtension;
   cwd: string;
@@ -769,6 +772,7 @@ export async function createSessionResourceLoader(options: {
       ...(options.designGate ? [options.designGate] : []),
       promptCatalogExtension,
       ...(options.oauthPoolRecovery ? [options.oauthPoolRecovery] : []),
+      ...(options.fastMode ? [options.fastMode] : []),
       options.branchContext,
       applyPatchResultExtension,
       approvalReviewResultExtension,
@@ -2238,6 +2242,9 @@ export class SessionSupervisor {
         }
         return;
       }
+      case 'set-fast-mode':
+        this.must(command.identity).fastMode?.set(command.model);
+        return;
       case 'set-thinking':
         this.must(command.identity).session.setThinkingLevel(command.level);
         return;
@@ -2283,6 +2290,7 @@ export class SessionSupervisor {
           command.model.modelId
         );
         await managed.session.setModel(next);
+        managed.fastMode?.select(command.model);
         // Pi 换模会重新选档；目标深度需在同一条串行命令里重施，不能被 prompt/压缩抢先。
         if (command.reasoning?.reasoningEnabled) {
           managed.session.setThinkingLevel(command.reasoning.thinkingLevel);
@@ -3017,7 +3025,9 @@ export class SessionSupervisor {
             this.options.emit({ ...event, identity: managed.identity, seq: ++managed.seq });
           }
         );
+    const fastMode = createSessionFastMode(model);
     const resourceLoader = await createSessionResourceLoader({
+      fastMode: fastMode.extension,
       contextEngine: contextEngine?.extension,
       microcompact: this.microcompactOptions,
       designGate: designGateExtension({
@@ -4256,6 +4266,7 @@ export class SessionSupervisor {
       checkpoints,
       runawayGuard: runaway,
     });
+    managedRef.fastMode = fastMode;
     managedRef.contextEngine = contextEngine;
     contextEngine?.bind(session);
     managedRef.reviewSecrets = accumulateApprovalReviewSecrets(

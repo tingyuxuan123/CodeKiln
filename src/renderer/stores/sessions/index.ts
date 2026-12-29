@@ -9,6 +9,7 @@ import {
   resolveChatReasoning,
   scopedDefaultModels,
 } from '@shared/defaultModel';
+import { supportsFastMode } from '@shared/modelFastMode';
 import { isSameModelRef } from '@shared/modelFavorites';
 import { clampProjectThinkingLevel } from '@shared/modelThinking';
 import {
@@ -312,6 +313,8 @@ export interface Conversation extends SessionProjection {
   reasoningEnabled?: boolean;
   /** 推理档位（reasoning 开启时有效） */
   thinkingLevel?: ThinkingLevel;
+  /** 只对当前会话中明确选择的服务商和模型申请 Fast。 */
+  fastModeModel?: ModelRef;
   /** 注入组合预设（per 会话记忆）；缺省 = 默认预设。下次 spawn 生效 */
   presetId?: string;
   /** 审批档位（per 会话记忆）；缺省 full（完全放行） */
@@ -504,6 +507,7 @@ interface SessionsState {
   setReasoning(id: string, enabled: boolean, source?: 'normalize'): void;
   /** 设置推理档位；已 spawn 的会话即时生效 */
   setThinking(id: string, level: ThinkingLevel, source?: 'normalize'): void;
+  setFastMode(id: string, enabled: boolean): void;
   /** 设置注入预设；下次 spawn 生效 */
   setPreset(id: string, presetId: string): void;
   /** 记忆会话选用的模型（选择器读写;send/resume 沿用） */
@@ -699,7 +703,7 @@ export const useSessionsStore = create<SessionsState>()(
         id: string,
         command: () => Promise<AgentActionResult>,
         switching = false
-      ): void {
+      ): Promise<string | null> {
         const generation = get().conversations[id]?.generation;
         const previous = pendingLiveModelCommands.get(id);
         const submit = async (previousError?: string | null) => {
@@ -725,6 +729,38 @@ export const useSessionsStore = create<SessionsState>()(
           return error;
         });
         pendingLiveModelCommands.set(id, pending);
+        return pending;
+      }
+
+      function syncFastMode(id: string, model: ModelRef | undefined, previous?: ModelRef) {
+        const generation = get().conversations[id]?.generation;
+        void queueLiveModelCommand(id, () =>
+          window.electronAPI.agent.setFastMode(id, model ?? null)
+        ).then((error) => {
+          const current = get().conversations[id];
+          if (
+            error &&
+            current &&
+            current.generation === generation &&
+            current.fastModeModel === model
+          ) {
+            set((state) => patch(state, id, { fastModeModel: previous }));
+          }
+        });
+      }
+
+      // 首次发送和冷恢复共用热切换命令。spawn 已预留身份，deliver 会等待同一队列。
+      function restoreFastMode(id: string, target: ModelRef) {
+        const model = get().conversations[id]?.fastModeModel;
+        if (!model) return;
+        const provider = readMaterializedProviders().find(
+          (entry) => entry.id === target.providerId
+        );
+        if (isSameModelRef(model, target) && supportsFastMode(provider, target.modelId)) {
+          syncFastMode(id, model);
+        } else {
+          set((state) => patch(state, id, { fastModeModel: undefined }));
+        }
       }
 
       async function waitForLiveModelCommands(id: string): Promise<string | null> {
@@ -3678,6 +3714,7 @@ export const useSessionsStore = create<SessionsState>()(
                 lastModelId: target.modelId,
               })
             );
+            restoreFastMode(id, target);
             // 标题总结：仅全新会话（resume 有 sessionFile）且未被用户预先命名；
             // 并行发起不阻塞发消息，失败静默（截断标题已是可用兑底）
             if (
@@ -3791,6 +3828,7 @@ export const useSessionsStore = create<SessionsState>()(
                 })
               : patch(state, id, { spawning: false, status: 'failed', error: result.error })
           );
+          if (result.ok) restoreFastMode(id, resolution);
           // child 的级联恢复在 Main 侧：parent-ready 后 Main 按自己读的持久化恢复
           // 未 ended 的 child（渲染层不传路径、不指定身份），tab 由事件回流重建。
         },
@@ -3947,6 +3985,22 @@ export const useSessionsStore = create<SessionsState>()(
           return id;
         },
 
+        setFastMode(id, enabled) {
+          const conversation = get().conversations[id];
+          if (!conversation || conversation.parentId || conversation.btwParentId) return;
+          const previous = conversation.fastModeModel;
+          const model = enabled ? conversationModel(conversation) : undefined;
+          if (enabled) {
+            if (!model || (previous && isSameModelRef(previous, model))) return;
+            const provider = readMaterializedProviders().find(
+              (entry) => entry.id === model.providerId
+            );
+            if (!supportsFastMode(provider, model.modelId)) return;
+          } else if (!previous) return;
+          set((state) => patch(state, id, { fastModeModel: model }));
+          if (conversation.started) syncFastMode(id, model, previous);
+        },
+
         setReasoning(id, enabled, source) {
           const conversation = get().conversations[id];
           if (!conversation) return;
@@ -4029,6 +4083,10 @@ export const useSessionsStore = create<SessionsState>()(
             patch(state, parentId, {
               lastProviderId: providerId,
               lastModelId: modelId,
+              fastModeModel:
+                parent.fastModeModel && isSameModelRef(parent.fastModeModel, ref)
+                  ? parent.fastModeModel
+                  : undefined,
               ...reasoning,
             })
           );
@@ -4693,6 +4751,24 @@ function applyConversationAuthority(rows: readonly ConversationAuthorityProjecti
 void syncConversationProjectIds();
 window.electronAPI.sourceAuthority.onChanged((projection) => {
   applyConversationAuthority(projection.conversations);
+});
+
+// 网关撤回 Fast 后，后台会话也必须停止申请，不能只让当前选择器隐藏闪电。
+useSettingsStore.subscribe((state, previous) => {
+  if (state.providers === previous.providers) return;
+  const { conversations, setFastMode } = useSessionsStore.getState();
+  for (const conversation of Object.values(conversations)) {
+    const model = conversation.fastModeModel;
+    if (!model) continue;
+    const provider = state.providers.find((entry) => entry.id === model.providerId);
+    // 订阅账号保留稀疏覆盖表，目录尚未物化时不能将缺项视为撤回。
+    if (
+      !provider?.enabled ||
+      (!provider.oauthAccountKey && !supportsFastMode(provider, model.modelId))
+    ) {
+      setFastMode(conversation.id, false);
+    }
+  }
 });
 
 // 标题总结开关关闭：在飞与失败残留一起清掉，否则转圈/红叹号会在关闭后继续挂在侧栏

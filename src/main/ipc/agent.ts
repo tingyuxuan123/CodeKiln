@@ -52,6 +52,7 @@ import {
   parseAgentCommand,
   parseConversationAuthorityRequest,
   parseCreateConversationAuthorityRequest,
+  parseModelRef,
   parseTitleSummaryInput,
   parseUpdateConversationSelectionRequest,
   STALE_SESSION_ERROR,
@@ -120,6 +121,7 @@ import {
   setDesignSettingsListener,
   setPinnedSessions,
   setSessionApprovalMode,
+  setSessionFastMode,
   setSessionModel,
   setSessionReasoning,
   setSessionThinking,
@@ -3646,6 +3648,18 @@ export function registerAgentHandlers(): void {
       return reasoning === undefined
         ? setSessionModel(identity, providerId, modelId, credentialKeys)
         : setSessionModel(identity, providerId, modelId, credentialKeys, reasoning);
+    }
+  );
+
+  ipcMain.handle(
+    IPC_CHANNELS.AGENT_SET_FAST_MODE,
+    (event, sessionId: unknown, model: unknown): AgentActionResult => {
+      const identity = rootIdentity(sessionId);
+      const ref = parseModelRef(model);
+      if (!isMainWebContents(event.sender.id) || !identity || (model !== null && !ref)) {
+        return { ok: false, error: 'Invalid Fast mode selection or stale session.' };
+      }
+      return setSessionFastMode(identity, ref);
     }
   );
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { commitPendingModel, mergeFetchedModels } from './modelEntry';
+import { applyModelOverrides, commitPendingModel, mergeFetchedModels } from './modelEntry';
 import type { FetchedModel, ModelEntry } from './types';
 
 describe('commitPendingModel', () => {
@@ -15,6 +15,16 @@ describe('commitPendingModel', () => {
 });
 
 describe('mergeFetchedModels', () => {
+  it('Fast 能力跟随网关清单更新，编辑推理设置不丢失该能力', () => {
+    const [row] = mergeFetchedModels([{ id: 'alias' }], [{ id: 'alias', supportsFast: true }]);
+    expect(row).toMatchObject({ supportsFast: true });
+    const edited = applyModelOverrides(row, { reasoning: 'off' });
+    expect(edited).toMatchObject({ supportsFast: true, reasoning: 'off' });
+    expect(mergeFetchedModels([edited], [{ id: 'alias', supportsFast: false }])).toEqual([
+      { id: 'alias', supportsFast: false, reasoning: 'off' },
+    ]);
+  });
+
   it('新模型追加为启用条目并携带元数据', () => {
     const merged = mergeFetchedModels(
       [],

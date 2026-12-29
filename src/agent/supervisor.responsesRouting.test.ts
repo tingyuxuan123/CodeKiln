@@ -1,3 +1,6 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { StreamFn } from '@earendil-works/pi-agent-core';
 import {
   type AssistantMessage,
@@ -15,9 +18,10 @@ import {
   ModelRegistry,
   ModelRuntime,
 } from '@earendil-works/pi-coding-agent';
+import type { AgentWorkerEvent } from '@shared/types/agent';
 import { Type } from 'typebox';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { resolveBaseModel } from './supervisor';
+import { resolveBaseModel, SessionSupervisor } from './supervisor';
 
 const BASE_URL = 'https://responses-routing.invalid/v1';
 const API_KEY = 'sk-fixture-responses-not-a-real-secret';
@@ -200,6 +204,63 @@ describe('Responses 请求出口的摘要 routing key', () => {
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();
   });
+
+  it('会话 Fast 只改变目标模型实际请求的 service_tier，关闭和切账号后恢复默认', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'codekiln-fast-'));
+    const events: AgentWorkerEvent[] = [];
+    const supervisor = new SessionSupervisor({
+      agentDir: dir,
+      sessionDir: dir,
+      emit: (event) => events.push(event),
+    });
+    const identity = { sessionId: SESSION_ID, generation: '22222222-2222-4222-8222-222222222222' };
+    const config = { ...MODEL_CONFIG, modelId: 'gonshi/gpt-6.3-astra' };
+    const ref = { providerId: config.settingsProviderId, modelId: config.modelId };
+    const turn = async () => {
+      const start = events.length;
+      supervisor.handleCommand({ type: 'prompt', identity, text: 'Say ok.' });
+      await vi.waitFor(
+        () => {
+          expect(events.slice(start).map((e) => e.type)).toContain('turn-completed');
+        },
+        { timeout: 5000 }
+      );
+      return requests.at(-1)?.body;
+    };
+    try {
+      supervisor.handleCommand({
+        type: 'spawn-parent',
+        identity,
+        model: config,
+        cwd: dir,
+        loadLocalSkills: false,
+        reasoningEnabled: true,
+        thinkingLevel: 'high',
+      });
+      supervisor.handleCommand({ type: 'set-fast-mode', identity, model: ref });
+      const first = await turn();
+      expect(first).toMatchObject({
+        model: config.modelId,
+        reasoning: { effort: 'high' },
+        prompt_cache_key: expect.any(String),
+      });
+      expect(first?.service_tier).toBe('priority');
+      supervisor.handleCommand({ type: 'set-fast-mode', identity, model: null });
+      expect(await turn()).not.toHaveProperty('service_tier');
+      supervisor.handleCommand({ type: 'set-fast-mode', identity, model: ref });
+      supervisor.handleCommand({
+        type: 'set-model',
+        identity,
+        model: { ...config, settingsProviderId: 'other' },
+      });
+      expect(await turn()).not.toHaveProperty('service_tier');
+      supervisor.handleCommand({ type: 'set-fast-mode', identity, model: ref });
+      expect(await turn()).not.toHaveProperty('service_tier');
+    } finally {
+      await supervisor.shutdown();
+      await rm(dir, { recursive: true, force: true, maxRetries: 5 });
+    }
+  }, 20000);
 
   it.each([16_384, 1_024])(
     'native 摘要保持 none 缓存策略，reserveTokens=%i 不再限制模型输出预算',

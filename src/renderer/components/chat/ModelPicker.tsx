@@ -1,5 +1,6 @@
 import { pickModelCapabilityOverrides, resolveCustomModelView } from '@shared/modelCatalog';
 import { mergeFetchedModels } from '@shared/modelEntry';
+import { supportsFastMode } from '@shared/modelFastMode';
 import { type FavoriteModelRow, resolveFavoriteRows } from '@shared/modelFavorites';
 import { clampProjectThinkingLevel, visibleThinkingLevels } from '@shared/modelThinking';
 import { CUSTOM_VENDOR_ID, groupProviders } from '@shared/providerGroups';
@@ -28,6 +29,7 @@ import {
   Shuffle,
   Sparkle,
   Star,
+  Zap,
 } from 'lucide-react';
 import { type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { providerDisplayName } from '@/components/settings/chatgptPool';
@@ -175,6 +177,9 @@ interface ModelPickerCommonProps {
   modelId: string;
   reasoningEnabled: boolean;
   thinkingLevel: ThinkingLevel;
+  /** 仅主会话可申请 Fast，推理档位独立。 */
+  fastMode?: boolean;
+  onFastModeChange?: (enabled: boolean) => void;
   /** 子模型三态；不传时保留主会话的二态开关。 */
   reasoningMode?: 'follow' | 'on' | 'off';
   onReasoningModeChange?: (mode: 'follow' | 'on' | 'off', level: ThinkingLevel) => void;
@@ -660,6 +665,8 @@ export function ModelPicker({
   modelId,
   reasoningEnabled,
   thinkingLevel,
+  fastMode = false,
+  onFastModeChange,
   modelCapabilityOverrides,
   reasoningMode,
   onReasoningModeChange,
@@ -731,6 +738,9 @@ export function ModelPicker({
   );
   const current = currentProvider?.models.find((m) => m.id === capabilityRef.modelId);
   const formTrigger = Boolean(triggerClassName);
+  const showFastMode =
+    onFastModeChange && !currentVirtual && supportsFastMode(currentProvider, modelId);
+  const fastHint = t('Prioritize this conversation’s requests. May use more credits.');
   const modelName = currentVirtual
     ? routedModelLabel
       ? `${currentVirtual.name} · ${routedModelLabel}`
@@ -1139,7 +1149,31 @@ export function ModelPicker({
   );
 
   return (
-    <div ref={wrapperRef} className={cn('min-w-0 max-w-full', triggerClassName && 'w-full')}>
+    <div
+      ref={wrapperRef}
+      className={cn(
+        'min-w-0 max-w-full',
+        triggerClassName && 'w-full',
+        showFastMode && 'flex items-center gap-1'
+      )}
+    >
+      {showFastMode && (
+        <button
+          type="button"
+          aria-label={t('Fast mode')}
+          aria-pressed={fastMode}
+          title={`${t(fastMode ? 'Turn off Fast mode' : 'Turn on Fast mode')}\n${fastHint}`}
+          className={cn(
+            'inline-flex size-[calc(28rem/14)] shrink-0 items-center justify-center rounded-[8px] transition-colors focus-visible:outline-2 focus-visible:outline-ring',
+            fastMode
+              ? 'bg-brand/[0.14] text-brand'
+              : 'text-muted-foreground hover:bg-accent hover:text-foreground'
+          )}
+          onClick={() => onFastModeChange(!fastMode)}
+        >
+          <Zap className={cn('size-[calc(15rem/14)]', fastMode && 'fill-current')} aria-hidden />
+        </button>
+      )}
       <Menu open={open} onOpenChange={setOpen}>
         <MenuTrigger
           data-model-picker="trigger"
@@ -1469,6 +1503,28 @@ export function ModelPicker({
                       model: current?.label ?? modelId,
                     })}
                   </p>
+                )}
+                {showFastMode && (
+                  <div className="mt-2 shrink-0 border-t border-border/60 pt-2">
+                    <div className="flex h-6 items-center justify-between gap-2">
+                      <span className="flex items-center gap-1 text-[calc(11rem/14)] text-muted-foreground">
+                        <Zap
+                          className={cn('size-3.5', fastMode && 'fill-current text-brand')}
+                          aria-hidden
+                        />
+                        {t('Fast mode')}
+                      </span>
+                      <Switch
+                        tabIndex={-1}
+                        aria-label={t('Fast mode')}
+                        checked={fastMode}
+                        onCheckedChange={onFastModeChange}
+                      />
+                    </div>
+                    <p className="mt-0.5 text-[calc(11rem/14)] leading-[calc(16rem/14)] text-muted-foreground/80">
+                      {fastHint}
+                    </p>
+                  </div>
                 )}
               </div>
             )}

@@ -284,6 +284,12 @@ function attachMetadata(
   const label = readLabel(api, item);
   const reasoning = readBooleanField(item, ['reasoning', 'supports_reasoning']);
   const thinkingLevels = readThinkingLevels(item);
+  const supportsFast = Array.isArray(item.service_tiers)
+    ? item.service_tiers.some((tier: unknown) => {
+        const id = typeof tier === 'string' ? tier : asRecord(tier)?.id;
+        return id === 'priority' || id === 'fast';
+      })
+    : undefined;
   const supportsImage = readSupportsImage(item);
   return {
     id,
@@ -292,6 +298,7 @@ function attachMetadata(
     ...(label !== undefined ? { label } : {}),
     ...(reasoning !== undefined ? { reasoning } : {}),
     ...(thinkingLevels !== undefined ? { thinkingLevels } : {}),
+    ...(supportsFast !== undefined ? { supportsFast } : {}),
     ...(supportsImage !== undefined ? { supportsImage } : {}),
   };
 }

@@ -46,6 +46,8 @@ export interface ModelCapabilityOverrides {
 export interface ModelEntry extends ModelCapabilityOverrides {
   id: string;
   label?: string;
+  /** 模型清单声明的 Fast 能力，与用户是否开启 Fast 分开存放。 */
+  supportsFast?: boolean;
   /** 是否启用（缺省视为启用） */
   enabled?: boolean;
 }

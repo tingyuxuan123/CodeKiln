@@ -43,6 +43,7 @@ import { normalizeMaxActiveCoworkers } from '@shared/maxActiveCoworkers';
 import { mcpTimeoutsForSpawn } from '@shared/mcpTimeout';
 import { pickModelCapabilityOverrides } from '@shared/modelCatalog';
 import { materializeProviders } from '@shared/modelDirectory';
+import { supportsFastMode } from '@shared/modelFastMode';
 import { eligibleOauthPoolAccountKeys, isOauthAccountPool } from '@shared/oauthAccountPool';
 import { ensureAccountProvider } from '@shared/piAccounts';
 import { isClassifierOnlyProvider } from '@shared/providerCatalog';
@@ -2174,6 +2175,16 @@ export function registerPluginSessionBridge(
         : { ok: false, error: `插件设置的模型不可用：${resolved.error}` };
     },
   });
+}
+
+export function setSessionFastMode(identity: SessionIdentity, model: ModelRef | null) {
+  if (model) {
+    const provider = providersFromSettings().find((entry) => entry.id === model.providerId);
+    if (!supportsFastMode(provider, model.modelId)) {
+      return { ok: false, error: 'Fast mode is unavailable for this model.' };
+    }
+  }
+  return sendAgentCommand({ type: 'set-fast-mode', identity, model });
 }
 
 export function setSessionThinking(
