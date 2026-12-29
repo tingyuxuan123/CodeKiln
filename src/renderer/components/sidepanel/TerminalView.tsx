@@ -72,27 +72,18 @@ export function TerminalView({ termId, conversationId, projectId, onTitle }: Ter
     const wrapper = wrapperRef.current;
     if (!wrapper) return;
     let cancelled = false;
-    let raf = 0;
-    let observer: ResizeObserver | undefined;
+    let attached: ReturnType<typeof attachTerminal> | undefined;
 
-    const tryAttach = () => {
-      if (cancelled) return;
-      if (!wrapper.isConnected || wrapper.clientWidth === 0 || wrapper.clientHeight === 0) {
-        raf = requestAnimationFrame(tryAttach);
+    const attachOrFit = () => {
+      if (cancelled || !wrapper.isConnected || !wrapper.clientWidth || !wrapper.clientHeight)
         return;
-      }
-      const instance = attachTerminal(termId, wrapper, appearanceRef.current);
-      if (!instance.opened) {
-        raf = requestAnimationFrame(tryAttach);
-        return;
-      }
+      const instance = attached ?? attachTerminal(termId, wrapper, appearanceRef.current);
+      if (!instance.opened) return;
+      instance.fit.fit();
+      void window.electronAPI.terminal.resize(termId, instance.term.cols, instance.term.rows);
+      if (attached) return;
+      attached = instance;
       instance.onTitle = (title) => onTitleRef.current?.(title);
-      const doFit = () => {
-        if (!wrapper.isConnected || wrapper.clientWidth === 0) return;
-        instance.fit.fit();
-        void window.electronAPI.terminal.resize(termId, instance.term.cols, instance.term.rows);
-      };
-      doFit();
       void window.electronAPI.terminal.create({
         termId,
         conversationId: conversationIdRef.current,
@@ -102,15 +93,20 @@ export function TerminalView({ termId, conversationId, projectId, onTitle }: Ter
       });
       instance.term.focus();
       termRef.current = instance.term;
-      observer = new ResizeObserver(doFit);
+    };
+    // 隐藏的 Dock 可能长期没有尺寸，等首次有效布局后再创建终端。
+    const observer = new ResizeObserver(attachOrFit);
+    const start = () => {
+      if (cancelled) return;
       observer.observe(wrapper);
+      attachOrFit();
     };
     // 首次测量前加载图标，避免 xterm 缓存缺字时的错误宽度。
     //
     // Load icons before the first measurement so xterm does not cache missing-glyph widths.
-    void document.fonts.load('14px "Enso Nerd Symbols"', '\uE0B0').then(tryAttach, (error) => {
+    void document.fonts.load('14px "Enso Nerd Symbols"', '\uE0B0').then(start, (error) => {
       console.warn('Failed to load terminal icon font', error);
-      tryAttach();
+      start();
     });
 
     const onKey = (e: KeyboardEvent) => {
@@ -124,8 +120,7 @@ export function TerminalView({ termId, conversationId, projectId, onTitle }: Ter
 
     return () => {
       cancelled = true;
-      cancelAnimationFrame(raf);
-      observer?.disconnect();
+      observer.disconnect();
       wrapper.removeEventListener('keydown', onKey, true);
       termRef.current = null;
       detachTerminal(termId);

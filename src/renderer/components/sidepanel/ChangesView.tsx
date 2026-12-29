@@ -49,14 +49,18 @@ function OtherProjects({ projectId }: { projectId: string }) {
 export function ChangesView({
   conversationId,
   projectId,
+  visible = true,
   onOpen,
 }: {
   conversationId: string;
   projectId: string;
+  visible?: boolean;
   onOpen?: OpenGitTab;
 }) {
   const editWriteKey = useSessionsStore((s) =>
-    completedEditWriteFingerprint(s.conversations[conversationId]?.messages ?? EMPTY_MESSAGES)
+    visible
+      ? completedEditWriteFingerprint(s.conversations[conversationId]?.messages ?? EMPTY_MESSAGES)
+      : ''
   );
   const workspaceRevision = useSessionsStore(
     (s) => s.workspaceRevisionByConversation[conversationId] ?? 0
@@ -75,8 +79,11 @@ export function ChangesView({
         key={`${conversationId}:${root}`}
         conversationId={conversationId}
         projectId={projectId}
+        visible={visible}
         onOpen={onOpen}
-        workspacePicker={<WorktreePicker conversationId={conversationId} compact />}
+        workspacePicker={
+          <WorktreePicker conversationId={conversationId} visible={visible} compact />
+        }
         projectItems={<OtherProjects projectId={projectId} />}
         disabled={workspaceMigrating}
         unavailable={project?.kind === 'ssh'}

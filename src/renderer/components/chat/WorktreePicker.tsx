@@ -46,8 +46,11 @@ export function WorktreePicker({
   conversationId,
   onBranchChange,
   compact = false,
+  visible = true,
 }: {
   conversationId: string;
+  /** 常驻 Changes 面板隐藏时暂停分支读取；普通 composer 默认可见。 */
+  visible?: boolean;
   /** 当前分支（未知/非 git/加载中为 undefined），供会话头展示，避免重复拉取 */
   onBranchChange?: (branch: string | undefined) => void;
   /** composer 工具行放不下时只留图标 */
@@ -109,7 +112,8 @@ export function WorktreePicker({
     conversation ? state.projects.find((p) => p.id === conversation.projectId) : undefined
   );
   const enabled = Boolean(
-    conversation &&
+    visible &&
+      conversation &&
       !conversation.parentId &&
       !conversation.child &&
       project?.kind !== 'ssh' &&
@@ -181,6 +185,7 @@ export function WorktreePicker({
     [conversationId, enabled, t, workspaceKey]
   );
   useEffect(() => {
+    if (!enabled) return;
     void workspaceRevision;
     void refreshBranches();
     const onFocus = () => {
@@ -191,7 +196,7 @@ export function WorktreePicker({
       requestRef.current += 1;
       window.removeEventListener('focus', onFocus);
     };
-  }, [refreshBranches, workspaceRevision]);
+  }, [enabled, refreshBranches, workspaceRevision]);
   if (!conversation || conversation.parentId || conversation.child) return null;
   // ssh 远程项目没有本机 git worktree可用,main 也会拒绝——入口直接隐藏
   if (project?.kind === 'ssh' || project?.kind === 'scratch') return null;

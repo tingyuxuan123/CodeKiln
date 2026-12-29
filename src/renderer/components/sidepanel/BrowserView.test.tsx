@@ -24,6 +24,7 @@ const harness = vi.hoisted(() => ({
   setDesignMode: vi.fn(),
   setViewport: vi.fn(),
   setDevToolsViewport: vi.fn(),
+  setBrowserHole: vi.fn(),
   setDevice: vi.fn(),
   setManual: vi.fn(),
   frame: null as (() => void) | null,
@@ -43,7 +44,7 @@ vi.mock('@/stores/sidePanel', () => ({
   useSidePanelStore: Object.assign(
     (select: (value: unknown) => unknown) =>
       select({ uiByConversation: { owner: { open: true } } }),
-    { getState: () => ({ setBrowserHole: vi.fn() }) }
+    { getState: () => ({ setBrowserHole: harness.setBrowserHole }) }
   ),
 }));
 vi.mock('@/lib/sidePanelDockId', () => ({ resolveSidePanelDockConversationId: () => 'owner' }));
@@ -211,6 +212,7 @@ beforeEach(async () => {
     toJSON: () => ({}),
   });
   harness.frame = null;
+  harness.setBrowserHole.mockClear();
   browserState = state;
   harness.setViewport.mockReset().mockImplementation(async () => browserState);
   harness.setDevToolsViewport.mockReset().mockImplementation(async () => browserState);
@@ -221,7 +223,9 @@ beforeEach(async () => {
       return 1;
     })
   );
-  vi.stubGlobal('cancelAnimationFrame', vi.fn());
+  vi.stubGlobal('cancelAnimationFrame', () => {
+    harness.frame = null;
+  });
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   harness.navigate.mockReset().mockResolvedValue({ ok: true });
   harness.goBack.mockReset().mockResolvedValue({ ok: true });
@@ -278,6 +282,50 @@ afterEach(async () => {
 });
 
 describe('BrowserView controls', () => {
+  it('宿主隐藏后只清一次网页和开发者工具，不留测量帧；恢复时重报相同矩形', async () => {
+    await emit({ url: 'https://example.com/', devtoolsOpen: true });
+    await act(async () => harness.frame?.());
+    const rect = { x: 0, y: 0, width: 500, height: 500 };
+    expect(harness.setBrowserHole).toHaveBeenCalledWith('exact-tab:guest', rect);
+    harness.setViewport.mockClear();
+    harness.setDevToolsViewport.mockClear();
+    harness.setBrowserHole.mockClear();
+    await act(async () =>
+      root.render(<BrowserView conversationId="owner" panelApi={surface} active={false} />)
+    );
+    await emit({ url: 'https://example.com/', devtoolsOpen: true, title: 'Still attached' });
+    expect(harness.frame).toBeNull();
+    expect(harness.setViewport).toHaveBeenCalledOnce();
+    expect(harness.setViewport).toHaveBeenCalledWith('exact-tab', 'owner', null);
+    expect(harness.setDevToolsViewport).toHaveBeenCalledOnce();
+    expect(harness.setDevToolsViewport).toHaveBeenCalledWith('exact-tab', 'owner', null);
+    expect(harness.setBrowserHole.mock.calls).toEqual([
+      ['exact-tab:guest', null],
+      ['exact-tab:devtools', null],
+    ]);
+    await act(async () =>
+      root.render(<BrowserView conversationId="owner" panelApi={surface} active />)
+    );
+    await act(async () => harness.frame?.());
+    expect(harness.setViewport.mock.lastCall?.[2]).toEqual(rect);
+    expect(harness.setDevToolsViewport.mock.lastCall?.[2]).toEqual(rect);
+    expect(harness.setBrowserHole).toHaveBeenCalledWith('exact-tab:guest', rect);
+    expect(harness.setBrowserHole).toHaveBeenCalledWith('exact-tab:devtools', rect);
+  });
+  it('隐藏状态首次挂载也清掉残留视口，不申请测量帧', async () => {
+    await act(async () => root.render(null));
+    harness.setViewport.mockClear();
+    harness.setDevToolsViewport.mockClear();
+    harness.setBrowserHole.mockClear();
+    await act(async () =>
+      root.render(<BrowserView conversationId="owner" panelApi={surface} active={false} />)
+    );
+    expect(harness.frame).toBeNull();
+    await act(async () => root.render(null));
+    expect(harness.setViewport).toHaveBeenCalledOnce();
+    expect(harness.setDevToolsViewport).toHaveBeenCalledOnce();
+    expect(harness.setBrowserHole).toHaveBeenCalledTimes(2);
+  });
   it.each(['agent', 'running', 'recheck'] as const)(
     'Agent 持有时禁止导航和页面写操作，但可接管：%s',
     async (phase) => {

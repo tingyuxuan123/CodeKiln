@@ -28,7 +28,17 @@ import {
   SquareTerminal,
   X,
 } from 'lucide-react';
-import { createContext, type ReactElement, useContext, useEffect, useRef, useState } from 'react';
+import {
+  createContext,
+  memo,
+  type ReactElement,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import type { PanelDrag } from '@/components/app/usePanelDrag';
 import { PluginAuthoringPane } from '@/components/extensions/PluginAuthoringPane';
 import { PixelBee } from '@/components/swarm/PixelBee';
@@ -110,22 +120,27 @@ const PanelContext = createContext<{
   visible?: boolean;
 }>({});
 
-function SubagentPanel(
-  props: IDockviewPanelProps<{ parentConversationId: string; childConversationId: string }>
-) {
+function useDockPanelVisible(api: IDockviewPanelProps['api']): boolean {
   const { visible: dockVisible } = useContext(PanelContext);
-  const [panelVisible, setPanelVisible] = useState(props.api.isActive && props.api.isVisible);
+  const [panelVisible, setPanelVisible] = useState(api.isActive && api.isVisible);
   useEffect(() => {
-    const update = () => setPanelVisible(props.api.isActive && props.api.isVisible);
+    const update = () => setPanelVisible(api.isActive && api.isVisible);
     update();
-    const active = props.api.onDidActiveChange(update);
-    const visibility = props.api.onDidVisibilityChange(update);
+    const active = api.onDidActiveChange(update);
+    const visibility = api.onDidVisibilityChange(update);
     return () => {
       active.dispose();
       visibility.dispose();
     };
-  }, [props.api]);
-  return <SubagentSessionView {...props.params} visible={Boolean(dockVisible && panelVisible)} />;
+  }, [api]);
+  return Boolean(dockVisible && panelVisible);
+}
+
+function SubagentPanel(
+  props: IDockviewPanelProps<{ parentConversationId: string; childConversationId: string }>
+) {
+  const visible = useDockPanelVisible(props.api);
+  return <SubagentSessionView {...props.params} visible={visible} />;
 }
 
 function SwarmPanel(props: IDockviewPanelProps<{ conversationId?: string }>) {
@@ -201,9 +216,17 @@ function TerminalPanel(
 
 function ChangesPanel(props: IDockviewPanelProps<{ conversationId?: string; projectId?: string }>) {
   const { conversationId, projectId } = props.params;
+  const visible = useDockPanelVisible(props.api);
   const open = useOpenGitTab(props.containerApi, conversationId, projectId);
   if (!conversationId || !projectId) return null;
-  return <ChangesView conversationId={conversationId} projectId={projectId} onOpen={open} />;
+  return (
+    <ChangesView
+      conversationId={conversationId}
+      projectId={projectId}
+      visible={visible}
+      onOpen={open}
+    />
+  );
 }
 
 function addFilesPanel(
@@ -341,8 +364,16 @@ function addBrowserPanel(
 
 function BrowserPanel(props: IDockviewPanelProps<{ conversationId?: string; projectId?: string }>) {
   const { conversationId, projectId } = props.params;
+  const visible = useDockPanelVisible(props.api);
   if (!conversationId) return null;
-  return <BrowserView conversationId={conversationId} projectId={projectId} panelApi={props.api} />;
+  return (
+    <BrowserView
+      conversationId={conversationId}
+      projectId={projectId}
+      panelApi={props.api}
+      active={visible}
+    />
+  );
 }
 
 function DesignDockPanel(props: IDockviewPanelProps<{ conversationId: string }>) {
@@ -739,10 +770,9 @@ function SidePanelHeaderActions({
   const { t } = useI18n();
   const { conversationId, designSessionId, projectId } = useContext(PanelContext);
   const fullscreen = useSidePanelStore((s) => s.fullscreen);
-  // 宽度按活动会话记（与 App 计算面板宽度同一个键）
-  const activeId = useSessionsStore((s) => s.activeId);
+  // 常驻 Dock 只关心自己会话的宽度，切换其它会话不应刷新隐藏的标题栏。
   const expanded = useSidePanelStore((s) =>
-    activeId ? isSidePanelExpanded(s.uiByConversation[activeId]) : false
+    conversationId ? isSidePanelExpanded(s.uiByConversation[conversationId]) : false
   );
   // 「展开」= 面板拉满 + 收起项目栏，会话区保留；真正的全屏只走快捷键
   const expandLabel = fullscreen
@@ -911,20 +941,37 @@ const DOCK_COMPONENTS = {
   plugin: PluginViewPanel,
 };
 
-/** 跟随应用暗色模式(applyAppTheme 切换 documentElement 的 dark class) */
-function useIsDark(): boolean {
-  const [isDark, setIsDark] = useState(() => document.documentElement.classList.contains('dark'));
-  useEffect(() => {
-    const observer = new MutationObserver(() =>
-      setIsDark(document.documentElement.classList.contains('dark'))
-    );
-    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
-    return () => observer.disconnect();
-  }, []);
-  return isDark;
+const themeListeners = new Set<() => void>();
+let themeObserver: MutationObserver | undefined;
+
+function subscribeTheme(listener: () => void) {
+  themeListeners.add(listener);
+  if (!themeObserver) {
+    themeObserver = new MutationObserver(() => {
+      for (const notify of themeListeners) notify();
+    });
+    themeObserver.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['class'],
+    });
+  }
+  return () => {
+    themeListeners.delete(listener);
+    if (themeListeners.size === 0) {
+      themeObserver?.disconnect();
+      themeObserver = undefined;
+    }
+  };
 }
 
-function MountedConversationDock({
+/** applyAppTheme 切换根元素的 dark class；同一窗口的常驻 Dock 共用观察器。 */
+function useIsDark(): boolean {
+  return useSyncExternalStore(subscribeTheme, () =>
+    document.documentElement.classList.contains('dark')
+  );
+}
+
+const MountedConversationDock = memo(function MountedConversationDock({
   conversationId,
   hidden,
   visible,
@@ -940,9 +987,9 @@ function MountedConversationDock({
       <ConversationDock conversationId={conversationId} projectId={projectId} visible={visible} />
     </div>
   );
-}
+});
 
-function ConversationDock({
+const ConversationDock = memo(function ConversationDock({
   conversationId,
   projectId,
   visible,
@@ -955,6 +1002,10 @@ function ConversationDock({
   const designSessionId =
     useSessionsStore((state) => viewedDesignSessionId(state.conversations, conversationId)) ??
     conversationId;
+  const context = useMemo(
+    () => ({ conversationId, designSessionId, projectId, visible }),
+    [conversationId, designSessionId, projectId, visible]
+  );
   const [dockApi, setDockApi] = useState<DockviewApi | null>(null);
   const pluginViews = usePluginViews();
   // Updating a plugin's location also removes its previously persisted right-hand tabs.
@@ -1022,7 +1073,7 @@ function ConversationDock({
   };
 
   return (
-    <PanelContext.Provider value={{ conversationId, designSessionId, projectId, visible }}>
+    <PanelContext.Provider value={context}>
       <div className="enso-side-dock h-full">
         <DockviewReact
           components={DOCK_COMPONENTS}
@@ -1035,7 +1086,7 @@ function ConversationDock({
       </div>
     </PanelContext.Provider>
   );
-}
+});
 
 export function SidePanel({
   width: preferredWidth,
@@ -1049,9 +1100,9 @@ export function SidePanel({
 }) {
   const reducedMotion = useReducedMotion();
   const { t } = useI18n();
-  const activeIdForUi = useSessionsStore((s) => s.activeId);
+  const conversationId = useSessionsStore((s) => s.activeId);
   const open = useSidePanelStore((s) =>
-    activeIdForUi ? Boolean(s.uiByConversation[activeIdForUi]?.open) : false
+    conversationId ? Boolean(s.uiByConversation[conversationId]?.open) : false
   );
   const fullscreen = useSidePanelStore((s) => s.fullscreen);
   useEffect(() => {
@@ -1087,7 +1138,6 @@ export function SidePanel({
       }),
     []
   );
-  const conversationId = useSessionsStore((s) => s.activeId);
   const [mountedIds, setMountedIds] = useState<string[]>([]);
   const visibleKey = useSessionsStore((s) =>
     mountedIds.filter((id) => Boolean(s.conversations[id])).join('\n')

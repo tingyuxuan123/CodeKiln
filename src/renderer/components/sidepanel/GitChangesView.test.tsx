@@ -109,13 +109,14 @@ afterEach(() => {
   Reflect.deleteProperty(window, 'electronAPI');
 });
 
-function render(props: { workspaceRevision?: number; disabled?: boolean } = {}) {
+function render(props: { workspaceRevision?: number; disabled?: boolean; visible?: boolean } = {}) {
   return act(async () => {
     root.render(
       <GitChangesView
         conversationId="c"
         projectId="p"
         unavailable={false}
+        visible={props.visible ?? true}
         disabled={props.disabled ?? false}
         editWriteKey=""
         workspaceRevision={props.workspaceRevision ?? 0}
@@ -162,6 +163,49 @@ async function confirmAction(label: string) {
 }
 
 describe('Git changes panel', () => {
+  it('隐藏挂载、工作区变化和 Git 事件都不读状态，恢复后立即同步', async () => {
+    await render({ visible: false });
+    await render({ visible: false, workspaceRevision: 1 });
+    await act(async () => {
+      window.dispatchEvent(new Event('git:c'));
+    });
+    expect(h.status).not.toHaveBeenCalled();
+    await render({ workspaceRevision: 1 });
+    expect(h.status).toHaveBeenCalledOnce();
+    expect(container.textContent).toContain('alpha.ts');
+  });
+
+  it('隐藏暂停状态和选中文件的轮询与 focus；返回保留预览、立即同步并恢复轮询', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+    const advance = () =>
+      act(async () => {
+        window.dispatchEvent(new Event('focus'));
+        await vi.advanceTimersByTimeAsync(5000);
+      });
+    try {
+      await render();
+      await click('[data-git-file="alpha.ts"] button[aria-pressed]');
+      expect(h.fileDiff).toHaveBeenCalledOnce();
+      h.status.mockClear();
+      h.fileDiff.mockClear();
+      await render({ visible: false });
+      await advance();
+      expect(h.status).not.toHaveBeenCalled();
+      expect(h.fileDiff).not.toHaveBeenCalled();
+      await render();
+      expect(h.status).toHaveBeenCalledOnce();
+      expect(h.fileDiff).toHaveBeenCalledOnce();
+      expect(h.fileDiff).toHaveBeenCalledWith(expect.objectContaining({ path: 'alpha.ts' }));
+      await advance();
+      expect(h.status).toHaveBeenCalledTimes(3);
+      expect(h.fileDiff).toHaveBeenCalledTimes(3);
+    } finally {
+      focus.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
   it('有本地改动时直接拉取，恢复冲突显示为可关闭提示而不是拉取失败', async () => {
     const warning =
       'Pull finished, but your uncommitted changes could not be restored and remain in the stash.';

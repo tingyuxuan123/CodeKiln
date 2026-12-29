@@ -133,7 +133,7 @@ export function BrowserView({
   conversationId: string;
   projectId?: string;
   panelApi: BrowserSurface;
-  /** 宿主自行判定可见时传入（Bot 面板）；缺省按 Code 侧栏与当前会话判定 */
+  /** 宿主传入实际可见性；缺省按 Code 侧栏与当前会话判定 */
   active?: boolean;
 }) {
   const { t, locale } = useI18n();
@@ -143,13 +143,16 @@ export function BrowserView({
     (panelApi.getParameters() as { projectId?: string } | undefined)?.projectId ??
     storeProjectId;
   const dockConversationId = useSessionsStore((s) =>
-    resolveSidePanelDockConversationId(s.conversations, conversationId)
+    active === undefined
+      ? resolveSidePanelDockConversationId(s.conversations, conversationId)
+      : null
   );
   const sidebarOpen = useSidePanelStore(
-    (s) => s.uiByConversation[dockConversationId]?.open ?? false
+    (s) => dockConversationId !== null && Boolean(s.uiByConversation[dockConversationId]?.open)
   );
-  const isActiveConversation = useSessionsStore((s) => s.activeId === dockConversationId);
-  const hostVisible = active ?? (sidebarOpen && isActiveConversation);
+  const hostVisible = useSessionsStore(
+    (s) => active ?? (sidebarOpen && s.activeId === dockConversationId)
+  );
   const [state, setState] = useState<BrowserTabState>(EMPTY);
   const [changingControl, setChangingControl] = useState(false);
   const [address, setAddress] = useState('');
@@ -397,6 +400,26 @@ export function BrowserView({
   }, [panelApi, state.title, state.favicon, t]);
 
   useEffect(() => {
+    const clearViewport = () => {
+      if (lastSent.current === null && lastDt.current === null) return;
+      const { setBrowserHole } = useSidePanelStore.getState();
+      setBrowserHole(`${tabId}:guest`, null);
+      setBrowserHole(`${tabId}:devtools`, null);
+      lastHole.current = null;
+      if (lastSent.current !== null) {
+        lastSent.current = null;
+        void window.electronAPI.browser.setViewport(tabId, conversationId, null);
+      }
+      if (lastDt.current !== null) {
+        lastDt.current = null;
+        void window.electronAPI.browser.setDevToolsViewport(tabId, conversationId, null);
+      }
+    };
+    // 恢复布局时可能直接挂载在隐藏 Dock 中；只清一次，不在后台逐帧测量。
+    if (!hostVisible) {
+      clearViewport();
+      return;
+    }
     let raf = 0;
     let disposed = false;
     let lastPixelRatio = window.devicePixelRatio;
@@ -418,10 +441,7 @@ export function BrowserView({
         setStage(nextStage);
       }
       const visible =
-        hostVisible &&
-        panelApi.isActive &&
-        panelApi.isVisible &&
-        document.visibilityState === 'visible';
+        panelApi.isActive && panelApi.isVisible && document.visibilityState === 'visible';
       if (!visible && multiRef.current) setMultiMode(false);
       const rect = visible ? readBox(hostRef.current) : null;
       const covered =
@@ -466,18 +486,7 @@ export function BrowserView({
     return () => {
       disposed = true;
       cancelAnimationFrame(raf);
-      const { setBrowserHole } = useSidePanelStore.getState();
-      setBrowserHole(`${tabId}:guest`, null);
-      setBrowserHole(`${tabId}:devtools`, null);
-      lastHole.current = null;
-      if (lastSent.current !== null) {
-        lastSent.current = null;
-        void window.electronAPI.browser.setViewport(tabId, conversationId, null);
-      }
-      if (lastDt.current !== null) {
-        lastDt.current = null;
-        void window.electronAPI.browser.setDevToolsViewport(tabId, conversationId, null);
-      }
+      clearViewport();
     };
   }, [conversationId, tabId, panelApi, hostVisible, setMultiMode, locale]);
 

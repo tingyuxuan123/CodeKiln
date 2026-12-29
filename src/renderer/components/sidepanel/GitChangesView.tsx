@@ -79,6 +79,7 @@ const SYNC_ACTION_LABEL = {
 export function GitChangesView({
   conversationId,
   projectId,
+  visible = true,
   disabled,
   unavailable,
   editWriteKey,
@@ -89,6 +90,7 @@ export function GitChangesView({
 }: {
   conversationId: string;
   projectId: string;
+  visible?: boolean;
   disabled: boolean;
   unavailable: boolean;
   editWriteKey: string;
@@ -132,6 +134,10 @@ export function GitChangesView({
   const [diffLoading, setDiffLoading] = useState(false);
   const [historyVersion, setHistoryVersion] = useState(0);
   const alive = useRef(false);
+  const canRead = visible && !disabled && !unavailable;
+  // 隐藏不会卸载面板；此前启动的 Git 操作完成时也要按最新可见性决定是否回读。
+  const canReadRef = useRef(canRead);
+  canReadRef.current = canRead;
   const busyRef = useRef(false);
   const readSequence = useRef(0);
   const readInFlight = useRef(0);
@@ -144,12 +150,12 @@ export function GitChangesView({
   });
 
   const refresh = useCallback(
-    async (visible = false) => {
-      if (disabled || unavailable || busyRef.current || (readInFlight.current !== 0 && !visible))
+    async (showLoading = false) => {
+      if (!canReadRef.current || busyRef.current || (readInFlight.current !== 0 && !showLoading))
         return;
       const sequence = ++readSequence.current;
       readInFlight.current = sequence;
-      if (visible) setLoading(true);
+      if (showLoading) setLoading(true);
       try {
         const result = await window.electronAPI.git.status({
           ...request,
@@ -178,7 +184,7 @@ export function GitChangesView({
         if (alive.current && sequence === readSequence.current) setLoading(false);
       }
     },
-    [disabled, unavailable, request]
+    [request]
   );
   const log = useGitRefresh(request, refresh);
   const {
@@ -199,6 +205,13 @@ export function GitChangesView({
 
   useEffect(() => {
     alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!canRead) return;
     const onFocus = () => {
       void refresh();
     };
@@ -207,18 +220,17 @@ export function GitChangesView({
     }, 5000);
     window.addEventListener('focus', onFocus);
     return () => {
-      alive.current = false;
       readSequence.current += 1;
       window.clearInterval(timer);
       window.removeEventListener('focus', onFocus);
     };
-  }, [refresh]);
+  }, [refresh, canRead]);
 
   useEffect(() => {
     void editWriteKey;
     void workspaceRevision;
-    void refresh(true);
-  }, [refresh, editWriteKey, workspaceRevision]);
+    if (canRead) void refresh(true);
+  }, [refresh, editWriteKey, workspaceRevision, canRead]);
 
   const closePreview = useCallback(() => {
     setSelected(null);
@@ -265,7 +277,7 @@ export function GitChangesView({
 
   useEffect(() => {
     void historyVersion;
-    if (!selected || disabled || unavailable || busy !== null) return;
+    if (!selected || !canRead || busy !== null) return;
     let active = true;
     let inFlight = false;
     const load = async () => {
@@ -298,7 +310,7 @@ export function GitChangesView({
       window.clearInterval(timer);
       window.removeEventListener('focus', onFocus);
     };
-  }, [request, selected, historyVersion, disabled, unavailable, busy, previewIndex]);
+  }, [request, selected, historyVersion, canRead, busy, previewIndex]);
 
   // During dev HMR, the renderer, preload and Main may still be on different builds.
   const gitApi = window.electronAPI?.git;
