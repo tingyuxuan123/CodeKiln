@@ -17,6 +17,7 @@ import type {
 } from '@shared/capabilities/types';
 import type { SwarmChildConfig, SwarmModelSource, WorkerKind } from '@shared/swarm';
 import {
+  type AgentControlThinkingLevel,
   type AgentSessionCustomEntry,
   type AgentSpawnRequest,
   type AgentWorkerEvent,
@@ -31,7 +32,6 @@ import {
   parseModelRef,
   type RendererAgentEvent,
   type ResolvedAgentTypeSpawnConfig,
-  type SpawnModelConfig,
 } from '@shared/types/agent';
 import type { AgentTypeModelMode } from '@shared/types/assets';
 import type {
@@ -40,12 +40,24 @@ import type {
   AgentDispatchTask,
 } from '@shared/types/mentions';
 import type { ActiveConversationRegistry, ParentSourceBinding } from './activeConversationRegistry';
+import type { ResolvedModelSelection as ModelSelection } from './agentHost';
 import type { AgentSessionIndex, ChildReservation, TeamOperationResult } from './agentSessionIndex';
 
-interface ModelSelection {
-  ref: ModelRef;
-  runtimeRef: ModelRef;
-  config: SpawnModelConfig;
+/** 派发 > 类型 > 池条目，逐字段合并会话预设。model 只携带物理模型配置。 */
+function childSpawnConfig(
+  resolved: ResolvedAgentTypeSpawnConfig,
+  picked: ModelSelection | undefined,
+  thinking?: AgentControlThinkingLevel | null
+): { config: ResolvedAgentTypeSpawnConfig; thinking?: AgentControlThinkingLevel } {
+  const model = picked?.config ?? resolved.model;
+  if (resolved.tools === 'enso-locked') return { config: { ...resolved, model } };
+  const config = { ...picked?.preset, ...resolved, model };
+  if (!thinking) return { config };
+  if (thinking === 'off') {
+    const { thinkingLevel: _level, ...rest } = config;
+    return { config: { ...rest, reasoning: 'off' }, thinking };
+  }
+  return { config: { ...config, reasoning: 'on', thinkingLevel: thinking }, thinking };
 }
 
 /** 雇人时解析类型。未传类型则默认 worker；同名自定义类型会换掉 builtin:worker。 */
@@ -298,8 +310,7 @@ export class AgentDispatchService {
         suggestedAction: 'Choose an available Agent type and model.',
       };
     }
-    let spawnConfig = resolved.config;
-    let expectedModel = resolved.expectedModel;
+    let picked: ModelSelection | undefined;
     if (overrides?.model) {
       if (!resolved.allowsModelOverride || !this.options.host.resolveSubagentModel) {
         return {
@@ -318,8 +329,7 @@ export class AgentDispatchService {
           suggestedAction: 'Choose an enabled subagent model.',
         };
       }
-      expectedModel = selected.selection.ref;
-      spawnConfig = { ...spawnConfig, model: selected.selection.config };
+      picked = selected.selection;
     } else if (dispatchOrigin === 'agent-tool' && resolved.allowsModelOverride) {
       return {
         ok: false,
@@ -328,16 +338,8 @@ export class AgentDispatchService {
         suggestedAction: 'Pass one of the enabled subagent models.',
       };
     }
-    if (overrides?.thinking) {
-      spawnConfig = {
-        ...spawnConfig,
-        model: {
-          ...spawnConfig.model,
-          reasoning: overrides.thinking === 'off' ? 'off' : 'on',
-          ...(overrides.thinking === 'off' ? {} : { thinkingLevel: overrides.thinking }),
-        },
-      };
-    }
+    const expectedModel = picked?.ref ?? resolved.expectedModel;
+    const { config: spawnConfig } = childSpawnConfig(resolved.config, picked, overrides?.thinking);
     if (!this.guardCurrent(guard)) return this.cancelledTeamOperation();
     const reserved = this.options.sessionIndex.reserveChild(
       target.identity,
@@ -453,8 +455,11 @@ export class AgentDispatchService {
     agentType?: string;
     model?: string;
     preferredModel?: string;
+    preferredModelPreset?: ModelSelection['preset'];
+    preferredThinking?: AgentControlThinkingLevel;
     defaultModel?: string | null;
-    thinking?: 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+    defaultThinking?: AgentControlThinkingLevel | null;
+    thinking?: AgentControlThinkingLevel;
     swarmChild: SwarmChildConfig;
     resumeFile?: string;
   }): Promise<{
@@ -462,6 +467,8 @@ export class AgentDispatchService {
     sessionFile?: string;
     model: string;
     modelSource: SwarmModelSource;
+    modelPreset?: ModelSelection['preset'];
+    thinking?: AgentControlThinkingLevel;
   }> {
     const target = this.options.sessionIndex.resolveTeamTarget(input.parentConversationId);
     if (!target.ok) throw new Error(target.error);
@@ -474,6 +481,10 @@ export class AgentDispatchService {
     const candidate = selectHiredAgentType(snapshot.candidates, input.agentType ?? defaultTypeName);
     if (!candidate) {
       throw new Error(`Agent type is unavailable: ${input.agentType ?? defaultTypeName}`);
+    }
+    // 锁定系统代理只有专用工具，Swarm 不为它注册系统能力或工蜂工具。
+    if (candidate.locked) {
+      throw new Error(`Locked Agent type ${candidate.displayName} cannot be a Swarm worker.`);
     }
     const byRef = (spec: string) => {
       const slash = spec.indexOf('/');
@@ -491,12 +502,22 @@ export class AgentDispatchService {
     };
     // Pool labels also contain '/'. Preserve a preset's reasoning settings on exact name matches.
     let preferred: ModelSelection | undefined;
+    let restoredThinking: AgentControlThinkingLevel | undefined;
     if (input.model !== undefined) {
       const spec = input.model.trim();
       preferred = spec ? (byName(spec) ?? byRef(spec)) : undefined;
       if (!preferred) throw new Error(`Worker model is unavailable: "${spec}".`);
     } else if (input.preferredModel) {
-      preferred = byRef(input.preferredModel) ?? byName(input.preferredModel);
+      preferred = byRef(input.preferredModel);
+      if (preferred) {
+        // 只给原物理模型还原池预设，仍由 childSpawnConfig 逐字段应用当前类型。
+        if (input.preferredModelPreset)
+          preferred = { ...preferred, preset: input.preferredModelPreset };
+        restoredThinking = input.preferredThinking;
+      } else {
+        // 兼容仅有显示名的旧记录，不能把失效引用的档位套给同名池条目。
+        preferred = byName(input.preferredModel);
+      }
     }
     // A role default supplies a fallback, not an override. The type resolver may still
     // select a fixed binding even when there is no usable fallback at all.
@@ -533,17 +554,14 @@ export class AgentDispatchService {
               ? 'role-default'
               : 'coordinator';
     const expectedModel = picked?.ref ?? resolved.expectedModel;
-    let spawnConfig = picked ? { ...resolved.config, model: picked.config } : resolved.config;
-    if (input.thinking) {
-      spawnConfig = {
-        ...spawnConfig,
-        model: {
-          ...spawnConfig.model,
-          reasoning: input.thinking === 'off' ? 'off' : 'on',
-          ...(input.thinking === 'off' ? {} : { thinkingLevel: input.thinking }),
-        },
-      };
-    }
+    // 角色档位独立于模型引用，默认模型失效回退协调者时仍生效。
+    // 恢复时只用上次记录的档位，旧记录缺档时不推断当前角色默认值。
+    const usesRoleDefault = modelSource === 'role-default' || modelSource === 'coordinator';
+    const { config: spawnConfig, thinking } = childSpawnConfig(
+      resolved.config,
+      picked,
+      input.thinking ?? (usesRoleDefault ? input.defaultThinking : restoredThinking)
+    );
     const reserved = this.options.sessionIndex.reserveChild(
       target.identity,
       candidate.typeKey,
@@ -585,6 +603,8 @@ export class AgentDispatchService {
         sessionFile: ready.sessionFile,
         model: `${actual.providerId}/${actual.modelId}`,
         modelSource,
+        ...(picked?.preset ? { modelPreset: picked.preset } : {}),
+        ...(thinking ? { thinking } : {}),
       };
     } catch (error) {
       this.options.sessionIndex.releaseChild(child);

@@ -54,6 +54,30 @@ afterAll(async () => {
 });
 
 describe('settings广播策略', () => {
+  it('做梦档位仅在本地保存；部分更新和整份设置都不能覆盖为非法档位', async () => {
+    const settings = await import('./settings');
+    settings.registerSettingsHandlers();
+    const event = { sender: mocks.windows[0].webContents };
+    const pref = { reasoningEnabled: true, thinkingLevel: 'high' };
+    expect(settings.CONFIG_SYNC_COMMIT_FIELDS).not.toContain('dreamReasoning');
+    expect(settings.patchSettingsState('dreamReasoning', pref)).toMatchObject({ ok: true });
+    for (const invalid of [
+      'high',
+      { ...pref, thinkingLevel: 'full' },
+      { ...pref, reasoningEnabled: 1 },
+    ]) {
+      expect(settings.patchSettingsState('dreamReasoning', invalid)).toMatchObject({ ok: false });
+      expect(
+        await mocks.handlers.get(IPC_CHANNELS.SETTINGS_WRITE_KEY)?.(event, 'enso-settings', {
+          state: { dreamReasoning: invalid },
+        })
+      ).toBe(false);
+    }
+    settings.flushSettings();
+    const disk = JSON.parse(readFileSync(path.join(userData, 'settings.json'), 'utf8'));
+    expect(disk['enso-settings'].state.dreamReasoning).toEqual(pref);
+  });
+
   it('右键打开配置落盘但不跨设备同步，非法应用配置不能覆盖已保存值', async () => {
     const settings = await import('./settings');
     settings.patchSettingsState('contextMenuOpen', []);

@@ -1,12 +1,14 @@
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import type { ChildSessionIdentity } from '@shared/builtinAgents';
+import { type ChildSessionIdentity, SYSTEM_ASSISTANT_DISPLAY_NAME } from '@shared/builtinAgents';
 import type { CapabilityReceipt } from '@shared/capabilities/types';
 import type {
+  AgentControlThinkingLevel,
   AgentSessionCustomEntry,
   DispatchMainEvent,
   RendererAgentEvent,
   ResolvedAgentTypeSpawnConfig,
+  SubagentModelOption,
 } from '@shared/types/agent';
 import {
   parseAgentCommand,
@@ -14,13 +16,60 @@ import {
   parseChildConversationMetadata,
 } from '@shared/types/agent';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { pickChildReasoningOverride, resolveChildReasoning } from '../../agent/childReasoning';
 import { ActiveConversationRegistry } from './activeConversationRegistry';
 import { AgentDispatchService, selectHiredAgentType } from './agentDispatchService';
+import { resolveModelSelection, resolveSubagentModelSelection } from './agentHost';
 import { AgentSessionIndex } from './agentSessionIndex';
 import { SourceAuthorityRegistry } from './sourceAuthorityRegistry';
 
 const worktrees = vi.hoisted(() => new Map<string, { path: string }>());
 const busyWorktrees = vi.hoisted(() => new Set<string>());
+vi.mock('../../agent/index?modulePath', () => ({ default: '/tmp/agent.js' }));
+vi.mock('./modelDirectory', () => ({
+  getModelDirectorySnapshot: () => ({ revision: 0, generatedAt: 0, providers: [] }),
+  onModelDirectoryChanged: () => () => {},
+}));
+vi.mock('../ipc/settings', () => ({
+  readSettings: () => ({
+    'enso-settings': {
+      state: {
+        providers: [
+          {
+            id: 'canonical-id',
+            name: 'Human Name',
+            api: 'openai-completions',
+            baseUrl: 'https://example.test/v1',
+            apiKey: 'fixture',
+            enabled: true,
+            models: [
+              { id: 'family/model' },
+              { id: 'on-preset' },
+              { id: 'off-preset', reasoning: 'on', thinkingLevels: ['low', 'high'] },
+              { id: 'low-preset', reasoning: 'on', thinkingLevels: ['low', 'high'] },
+              { id: 'no-reasoning', reasoning: 'off' },
+              { id: 'limited', thinkingLevels: ['minimal', 'low'] },
+            ],
+          },
+        ],
+        subagentModelsEnabled: true,
+        subagentModels: [
+          { modelId: 'family/model', thinkingLevel: 'high' },
+          { modelId: 'on-preset', reasoning: 'on' },
+          { modelId: 'off-preset', reasoning: 'off' },
+          { modelId: 'low-preset', reasoning: 'on', thinkingLevel: 'low' },
+          { modelId: 'no-reasoning', reasoning: 'on', thinkingLevel: 'high' },
+          { modelId: 'limited', reasoning: 'on', thinkingLevel: 'high' },
+        ].map((entry) => ({
+          id: entry.modelId,
+          providerId: 'canonical-id',
+          description: '',
+          ...entry,
+        })),
+      },
+    },
+  }),
+}));
 vi.mock('../ipc/worktree', () => ({
   sessionWorktree: (conversationId: string) => worktrees.get(conversationId),
   sessionWorktreeBusy: (conversationId: string) => busyWorktrees.has(conversationId),
@@ -79,6 +128,7 @@ interface SetupOptions {
   modelMode?: 'fixed' | 'agent_pick' | 'follow';
   brokenBinding?: boolean;
   unavailableProvider?: string;
+  typeThinking?: Pick<ResolvedAgentTypeSpawnConfig, 'reasoning' | 'thinkingLevel'>;
   readCredentials?: () => Promise<ReadonlySet<string>>;
   /** 跳过写入 draft selection，模拟新对话尚未选过模型 */
   persistSelection?: boolean;
@@ -174,12 +224,12 @@ async function setup(
   const rendererEvents: RendererAgentEvent[] = [];
   const customEntries: AgentSessionCustomEntry[] = [];
   const spawnParentCalls: Array<{ sessionId: string; cwd: string }> = [];
+  const childConfigs: ResolvedAgentTypeSpawnConfig[] = [];
   const spawnChildCalls: Array<{
     identity: ChildSessionIdentity;
     cwd: string;
     providerId: string;
     modelId: string;
-    thinkingLevel?: string;
     resumeFile?: string;
   }> = [];
   const resumeCoworkerCalls: Array<{
@@ -225,7 +275,7 @@ async function setup(
             kind: 'agent-type',
             id: 'agent:enso',
             typeKey: 'agent:enso',
-            displayName: 'Enso',
+            displayName: SYSTEM_ASSISTANT_DISPLAY_NAME,
             description: 'Built in',
             source: 'system',
             locked: true,
@@ -245,18 +295,13 @@ async function setup(
           },
         ],
       }),
-      resolveModel,
-      resolveSubagentModel: (name) => {
+      resolveModel: (providerId, modelId, keys) =>
+        providerId === 'canonical-id'
+          ? resolveModelSelection(providerId, modelId, keys)
+          : resolveModel(providerId, modelId),
+      resolveSubagentModel: (name, keys) => {
         if (name === 'review-preset') return resolveModel('picked-provider', 'picked-model');
-        if (name !== 'Human Name/family/model') return { ok: false };
-        const picked = resolveModel('canonical-id', 'family/model');
-        return {
-          ...picked,
-          selection: {
-            ...picked.selection,
-            config: { ...picked.selection.config, thinkingLevel: 'high' },
-          },
-        };
+        return resolveSubagentModelSelection(name, keys);
       },
       resolveAgentType: (typeKey, parentModel, _keys, _parent, swarmModel) => {
         if (options.resolveAgentTypeError)
@@ -276,6 +321,7 @@ async function setup(
               ? config
               : {
                   ...config,
+                  ...options.typeThinking,
                   model: selected.config,
                   typeKey,
                   tools: 'readonly',
@@ -307,14 +353,12 @@ async function setup(
         ) {
           return { ok: false, error: 'Worker rejected spawn-child protocol' };
         }
+        childConfigs.push(spawnConfig);
         spawnChildCalls.push({
           identity,
           cwd,
           providerId: spawnConfig.model.settingsProviderId,
           modelId: spawnConfig.model.modelId,
-          ...(spawnConfig.model.thinkingLevel
-            ? { thinkingLevel: spawnConfig.model.thinkingLevel }
-            : {}),
           ...(resumeFile ? { resumeFile } : {}),
         });
         if (options.rejectChild) {
@@ -383,6 +427,7 @@ async function setup(
     index,
     spawnParentCalls,
     spawnChildCalls,
+    childConfigs,
     resumeCoworkerCalls,
     capabilityBindings,
     terminatedGenerations,
@@ -787,7 +832,16 @@ describe('parent-ready 级联恢复 child（§7.3）', () => {
       );
       const parent = await ready(fixture, crypto.randomUUID());
       const swarmChild = { swarmId: 'swarm-pick', memberName: 'qa', kind: 'verifier' } as const;
-      const spawn = (input: { model?: string; preferredModel?: string; defaultModel?: string }) =>
+      const spawn = (input: {
+        agentType?: string;
+        model?: string;
+        preferredModel?: string;
+        preferredModelPreset?: SubagentModelOption['preset'];
+        preferredThinking?: AgentControlThinkingLevel;
+        defaultModel?: string;
+        defaultThinking?: AgentControlThinkingLevel | null;
+        thinking?: AgentControlThinkingLevel;
+      }) =>
         fixture.service.spawnSwarmWorker({
           parentConversationId: parent.sessionId,
           cwd: fixture.projectPath,
@@ -797,6 +851,223 @@ describe('parent-ready 级联恢复 child（§7.3）', () => {
         });
       return { ...fixture, spawn };
     }
+
+    it.each([
+      [{ defaultModel: 'role/ref', defaultThinking: 'xhigh' }, 'on', 'xhigh'],
+      [{ defaultThinking: 'low' }, 'on', 'low'],
+      [{ defaultThinking: 'off' }, 'off', undefined],
+      [{ defaultThinking: 'off', thinking: 'high' }, 'on', 'high'],
+      [{ defaultThinking: 'max', thinking: 'off' }, 'off', undefined],
+      [{ defaultThinking: null }, undefined, undefined],
+      [
+        {
+          preferredModel: 'role/ref',
+          preferredThinking: 'medium',
+          defaultModel: 'role/ref',
+          defaultThinking: 'off',
+        },
+        'on',
+        'medium',
+      ],
+      [
+        { preferredModel: 'role/ref', defaultModel: 'role/ref', defaultThinking: 'high' },
+        undefined,
+        undefined,
+      ],
+      [
+        {
+          preferredModel: 'role/ref',
+          preferredThinking: 'off',
+          defaultModel: 'role/ref',
+          defaultThinking: 'high',
+        },
+        'off',
+        undefined,
+      ],
+    ] as const)(
+      '角色档位只作用于会话，显式派发优先，不改模型能力 %j',
+      async (input, enabled, level) => {
+        const f = await prepare({});
+        const result = await f.spawn(input);
+        expect(result.thinking).toBe(enabled === 'off' ? 'off' : level);
+        const config = f.childConfigs[0];
+        expect(config.reasoning).toBe(enabled);
+        expect(config.thinkingLevel).toBe(level);
+        expect(config.model).not.toHaveProperty('reasoning');
+        expect(config.model).not.toHaveProperty('thinkingLevel');
+      }
+    );
+
+    it('角色默认档不覆盖固定类型或协调者指定的模型池预设', async () => {
+      const fixed = await prepare({ modelMode: 'fixed' });
+      await fixed.spawn({ defaultModel: 'role/ref', defaultThinking: 'max' });
+      expect(fixed.childConfigs[0]).not.toHaveProperty('thinkingLevel');
+      const pool = await prepare({});
+      await pool.spawn({ model: 'Human Name/family/model', defaultThinking: 'off' });
+      expect(pool.childConfigs[0].thinkingLevel).toBe('high');
+      expect(pool.childConfigs[0]).not.toHaveProperty('reasoning');
+    });
+
+    it.each([
+      ['off-preset', undefined, undefined, true, 'off'],
+      ['low-preset', undefined, undefined, true, 'low'],
+      ['on-preset', undefined, undefined, false, 'high'],
+      ['family/model', undefined, undefined, false, 'off'],
+      ['family/model', { reasoning: 'on' }, undefined, false, 'high'],
+      ['low-preset', { reasoning: 'off' }, undefined, true, 'off'],
+      ['low-preset', { thinkingLevel: 'high' }, undefined, false, 'high'],
+      ['off-preset', { reasoning: 'off' }, 'high', true, 'high'],
+      ['low-preset', { reasoning: 'on' }, 'off', true, 'off'],
+    ] as const)(
+      '按物理引用恢复池条目 %s，保留类型 %j 和派发 %s 的优先级（父开关 %s）',
+      async (id, typeThinking, thinking, parentEnabled, expected) => {
+        const first = await prepare({ typeThinking });
+        const selected = await first.spawn({ model: `Human Name/${id}`, thinking });
+        expect(selected.model).toBe(`canonical-id/${id}`);
+        const next = await prepare({ typeThinking });
+        const restored = await next.spawn({
+          preferredModel: selected.model,
+          preferredModelPreset: selected.modelPreset,
+          preferredThinking: selected.thinking,
+          defaultThinking: 'medium',
+        });
+        expect(restored.modelSource).toBe('restored');
+        const initial = first.childConfigs[0];
+        const resumed = next.childConfigs[0];
+        expect(resumed.model).toEqual(initial.model);
+        for (const config of [initial, resumed]) {
+          const override = pickChildReasoningOverride(undefined, config, config.model);
+          expect(resolveChildReasoning(override, parentEnabled, 'high').level).toBe(expected);
+        }
+        expect(resumed.reasoning).toBe(initial.reasoning);
+        expect(resumed.thinkingLevel).toBe(initial.thinkingLevel);
+        expect(restored.modelPreset).toEqual(selected.modelPreset);
+      }
+    );
+
+    it('恢复时保留池条目的原始字段，仍以当前类型为先', async () => {
+      const f = await prepare({ typeThinking: { thinkingLevel: 'high' } });
+      const selected = await f.spawn({ model: 'Human Name/low-preset' });
+      const preference = {
+        preferredModel: selected.model,
+        preferredModelPreset: selected.modelPreset,
+        preferredThinking: selected.thinking,
+      };
+      const next = await prepare({ typeThinking: { reasoning: 'off' } });
+      await next.spawn(preference);
+      expect(next.childConfigs[0]).toMatchObject({ reasoning: 'off', thinkingLevel: 'low' });
+    });
+
+    it.each([undefined, 'new/model'])(
+      '失效模型的预设和派发档位不跟到回退或新选模型 %s',
+      async (model) => {
+        const f = await prepare({ unavailableProvider: 'missing' });
+        const result = await f.spawn({
+          model,
+          preferredModel: 'missing/old',
+          preferredModelPreset: { reasoning: 'off' },
+          preferredThinking: 'high',
+          defaultModel: 'role/ref',
+        });
+        expect(result.model).toBe(model ?? 'role/ref');
+        expect(result.modelPreset).toBeUndefined();
+        expect(result.thinking).toBeUndefined();
+        expect(f.childConfigs[0]).not.toHaveProperty('reasoning');
+        expect(f.childConfigs[0]).not.toHaveProperty('thinkingLevel');
+      }
+    );
+
+    it.each([
+      ['off-preset', 'on', ['low', 'high']],
+      ['low-preset', 'on', ['low', 'high']],
+      ['no-reasoning', 'off', undefined],
+      ['limited', undefined, ['minimal', 'low']],
+    ] as const)(
+      '显式 high 覆盖池预设，保留自定义模型 %s 的真实能力供 worker 钳位',
+      async (id, reasoning, levels) => {
+        const f = await prepare({});
+        await f.spawn({ model: `Human Name/${id}`, thinking: 'high' });
+        const config = f.childConfigs[0];
+        expect(config).toMatchObject({ reasoning: 'on', thinkingLevel: 'high' });
+        expect(config.model.modelId).toBe(id);
+        expect(config.model.reasoning).toBe(reasoning);
+        expect(config.model.thinkingLevels).toEqual(levels);
+        expect(config.model).not.toHaveProperty('thinkingLevel');
+      }
+    );
+
+    it.each([
+      ['task', 'off-preset', undefined, undefined, 'off', undefined],
+      ['coworker', 'low-preset', undefined, undefined, 'on', 'low'],
+      ['task', 'low-preset', 'medium', undefined, 'on', 'medium'],
+      ['coworker', 'off-preset', undefined, 'high', 'on', 'high'],
+    ] as const)(
+      '普通 %s 逐字段应用派发、类型和模型池预设 %s (%s, %s)',
+      async (mode, id, typeLevel, thinking, reasoning, level) => {
+        const f = await prepare({
+          allowsModelOverride: true,
+          typeThinking: typeLevel ? { thinkingLevel: typeLevel } : undefined,
+        });
+        const result = await f.service.hireCoworker(
+          f.conversationId,
+          'helper',
+          'reviewer',
+          undefined,
+          'agent-tool',
+          mode,
+          { model: `Human Name/${id}`, thinking }
+        );
+        expect(result.ok).toBe(true);
+        expect(f.childConfigs[0].reasoning).toBe(reasoning);
+        expect(f.childConfigs[0].thinkingLevel).toBe(level);
+        expect(f.childConfigs[0].model.reasoning).toBe('on');
+        expect(f.childConfigs[0].model).not.toHaveProperty('thinkingLevel');
+      }
+    );
+
+    it('角色默认模型不可用时回退协调者，仍应用角色独立保存的思考档', async () => {
+      const f = await prepare({ unavailableProvider: 'missing' });
+      const result = await f.spawn({ defaultModel: 'missing/default', defaultThinking: 'high' });
+      expect(result).toMatchObject({ modelSource: 'coordinator', thinking: 'high' });
+      expect(f.childConfigs[0]).toMatchObject({ reasoning: 'on', thinkingLevel: 'high' });
+    });
+
+    it('关闭思考移除类型预设的旧档位', async () => {
+      const f = await prepare({ typeThinking: { reasoning: 'on', thinkingLevel: 'high' } });
+      expect(await f.spawn({ thinking: 'off' })).toMatchObject({ thinking: 'off' });
+      expect(f.childConfigs[0].reasoning).toBe('off');
+      expect(f.childConfigs[0]).not.toHaveProperty('thinkingLevel');
+    });
+
+    it.each(['agent:enso', SYSTEM_ASSISTANT_DISPLAY_NAME])(
+      '预约前拒绝以锁定系统类型 %s 启动工蜂',
+      async (agentType) => {
+        const f = await prepare({});
+        const reserve = vi.spyOn(f.index, 'reserveChild');
+        await expect(f.spawn({ agentType, thinking: 'high' })).rejects.toThrow(/locked.*swarm/i);
+        expect(reserve).not.toHaveBeenCalled();
+        expect(f.rendererEvents.some((e) => e.type === 'child-reserved')).toBe(false);
+        expect(f.spawnChildCalls).toHaveLength(0);
+      }
+    );
+
+    it('普通系统代理仍可启动，锁定类型不应用也不回报派发思考档', async () => {
+      const f = await prepare({});
+      const result = await f.service.hireCoworker(
+        f.conversationId,
+        'helper',
+        'agent:enso',
+        undefined,
+        'agent-tool',
+        'coworker',
+        { thinking: 'high' }
+      );
+      expect(result.ok).toBe(true);
+      expect(result).not.toHaveProperty('thinking');
+      expect(f.childConfigs[0].tools).toBe('enso-locked');
+      expect(f.childConfigs[0]).not.toHaveProperty('reasoning');
+      expect(f.childConfigs[0]).not.toHaveProperty('thinkingLevel');
+    });
 
     it.each([
       ['fixed', 'picked/ref', 'previous/model', 'role/ref', 'picked/ref', 'explicit'],
@@ -843,7 +1114,8 @@ describe('parent-ready 级联恢复 child（§7.3）', () => {
         model: 'canonical-id/family/model',
         modelSource: 'explicit',
       });
-      expect(f.spawnChildCalls[0].thinkingLevel).toBe('high');
+      expect(f.childConfigs[0].thinkingLevel).toBe('high');
+      expect(f.childConfigs[0].model).not.toHaveProperty('thinkingLevel');
     });
 
     it('a usable restored reference can supersede a lost binding, a missing one cannot escape fixed', async () => {

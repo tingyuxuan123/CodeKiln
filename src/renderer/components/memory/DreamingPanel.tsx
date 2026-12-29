@@ -1,5 +1,6 @@
 import type { DreamBranchInfo, DreamStatusView } from '@shared/contextMemoryIpc';
 import type { DreamStrategy } from '@shared/memory/dreamPolicy';
+import { directMemberRef, findVirtualModel } from '@shared/virtualModels';
 import { Play, Sparkles } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useState } from 'react';
 import { MODEL_PICKER_FORM_TRIGGER_CLASS, ModelPicker } from '@/components/chat/ModelPicker';
@@ -15,6 +16,9 @@ import { useI18n } from '@/i18n';
 import { cn } from '@/lib/utils';
 import { useUsableProviders } from '@/stores/modelDirectory/useProviders';
 import { useSettingsStore } from '@/stores/settings';
+
+// 做梦偏好独立保存。当前模型（含临时回退）只在选择器展示和运行时钳位。
+const ignoreDreamNormalization = () => undefined;
 
 const STRATEGY_LABEL: Record<DreamStrategy, string> = {
   off: 'Off',
@@ -77,11 +81,23 @@ export function DreamingPanel({
 
   const dreamModel = useSettingsStore((s) => s.dreamModel);
   const setDreamModel = useSettingsStore((s) => s.setDreamModel);
+  const dreamReasoning = useSettingsStore((s) => s.dreamReasoning);
+  const setDreamReasoning = useSettingsStore((s) => s.setDreamReasoning);
+  const compactModel = useSettingsStore((s) => s.smartCompactModel);
+  const defaultModel = useSettingsStore((s) => s.defaultModel);
+  const virtualModels = useSettingsStore((s) => s.virtualModels);
   const candidates = useUsableProviders();
-  const selectedProvider = dreamModel
-    ? candidates.find((entry) => entry.id === dreamModel.providerId)
-    : undefined;
-  const selectedModel = selectedProvider?.models.find((entry) => entry.id === dreamModel?.modelId);
+  // 与 Main 的 resolveDreamModel 对齐。即使跟随，也要按实际成员展示支持的档位。
+  const effectiveModel = [dreamModel, compactModel, defaultModel]
+    .flatMap((ref) => {
+      if (!ref) return [];
+      const virtual = findVirtualModel(virtualModels, ref);
+      return virtual?.enabled ? [directMemberRef(virtual), virtual.primary] : [ref];
+    })
+    .find((ref) =>
+      candidates.some((p) => p.id === ref.providerId && p.models.some((m) => m.id === ref.modelId))
+    );
+  const followsDefault = !dreamModel || effectiveModel !== dreamModel;
 
   const load = useCallback(async () => {
     if (!projectId) {
@@ -320,17 +336,28 @@ export function DreamingPanel({
                 <div className="w-full max-w-sm">
                   <ModelPicker
                     providers={candidates}
-                    providerId={selectedProvider?.id ?? ''}
-                    modelId={selectedModel?.id ?? ''}
-                    reasoningEnabled={false}
-                    thinkingLevel="medium"
-                    showReasoningControls={false}
-                    emptyLabel={t('Follows the default model')}
+                    providerId={effectiveModel?.providerId ?? candidates[0].id}
+                    modelId={effectiveModel?.modelId ?? candidates[0].models[0]?.id ?? ''}
+                    reasoningEnabled={dreamReasoning.reasoningEnabled}
+                    thinkingLevel={dreamReasoning.thinkingLevel}
+                    triggerLabel={followsDefault ? t('Follows the default model') : undefined}
                     side="bottom"
                     triggerClassName={MODEL_PICKER_FORM_TRIGGER_CLASS}
                     onSelect={(providerId, modelId) => setDreamModel({ providerId, modelId })}
-                    onReasoningChange={() => {}}
-                    onThinkingChange={() => {}}
+                    onReasoningNormalize={ignoreDreamNormalization}
+                    onThinkingNormalize={ignoreDreamNormalization}
+                    onReasoningChange={(reasoningEnabled) =>
+                      setDreamReasoning({
+                        ...useSettingsStore.getState().dreamReasoning,
+                        reasoningEnabled,
+                      })
+                    }
+                    onThinkingChange={(thinkingLevel) =>
+                      setDreamReasoning({
+                        ...useSettingsStore.getState().dreamReasoning,
+                        thinkingLevel,
+                      })
+                    }
                   />
                 </div>
               ) : (
@@ -344,7 +371,7 @@ export function DreamingPanel({
                 </Button>
               )}
             </div>
-            {dreamModel && (!selectedProvider || !selectedModel) && (
+            {dreamModel && followsDefault && (
               <p className="text-[calc(11.5rem/14)] text-muted-foreground">
                 {t('Selected model is unavailable — falls back to the default model.')}
               </p>

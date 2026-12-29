@@ -98,6 +98,7 @@ export const CONFIG_SYNC_FIELD_POLICY = {
   smartCompactModel: { mode: 'portable' },
   smartCompactMode: { mode: 'portable' },
   dreamModel: { mode: 'excluded', reason: 'device-local dreaming model reference' },
+  dreamReasoning: { mode: 'excluded', reason: 'device-local dreaming model reasoning' },
   swarm: { mode: 'excluded', reason: 'device-local swarm concurrency and worker model preference' },
   memoryModelIdleMinutes: { mode: 'excluded', reason: 'device-local model residency policy' },
   voiceInputEnabled: { mode: 'excluded', reason: 'speech model lives on this device' },

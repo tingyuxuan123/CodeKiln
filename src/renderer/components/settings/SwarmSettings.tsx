@@ -1,8 +1,15 @@
+import { clampProjectThinkingLevel, visibleThinkingLevels } from '@shared/modelThinking';
 import {
   MAX_ACTIVE_WORKERS_RANGE,
   MAX_WORKERS_PER_SWARM_RANGE,
   normalizeSwarmSettings,
+  parseSwarmThinking,
+  type WorkerKind,
 } from '@shared/swarm';
+import type { ModelProvider } from '@shared/types';
+import { type AgentControlThinkingLevel, THINKING_LEVELS } from '@shared/types/agent';
+import { useEffect } from 'react';
+import { LEVEL_LABEL_KEYS, resolvePickerCapabilities } from '@/components/chat/ModelPicker';
 import {
   Select,
   SelectItem,
@@ -13,6 +20,7 @@ import {
 import { Switch } from '@/components/ui/switch';
 import { useI18n } from '@/i18n';
 import { useUsableProviders } from '@/stores/modelDirectory/useProviders';
+import { useModelMeta } from '@/stores/modelMeta';
 import { useSettingsStore } from '@/stores/settings';
 import { NewSessionBadge } from './NewSessionBadge';
 import { SettingsRow } from './SettingsLayout';
@@ -28,6 +36,75 @@ function workerCounts({ min, max }: { min: number; max: number }) {
 
 const activeWorkerItems = workerCounts(MAX_ACTIVE_WORKERS_RANGE);
 const totalWorkerItems = workerCounts(MAX_WORKERS_PER_SWARM_RANGE);
+
+function RoleThinkingSelect({
+  kind,
+  label,
+  model,
+  value,
+  providers,
+}: {
+  kind: WorkerKind;
+  label: string;
+  model: string | null;
+  value: AgentControlThinkingLevel | null;
+  providers: ModelProvider[];
+}) {
+  const { t } = useI18n();
+  const update = useSettingsStore((s) => s.updateSwarmSettings);
+  const slash = model?.indexOf('/') ?? -1;
+  const providerId = slash > 0 ? model?.slice(0, slash) : undefined;
+  const modelId = model?.slice(slash + 1);
+  const provider = providers.find((p) => p.id === providerId);
+  const row = provider?.models.find((m) => m.id === modelId);
+  const meta = useModelMeta(provider);
+  const capability = resolvePickerCapabilities(provider, row, row && meta[row.id]);
+  // 跟随时协调者尚未确定；目录未就绪也不能把已选档位当成非法值写回。
+  const levels = !row
+    ? THINKING_LEVELS
+    : capability.reasoning === false
+      ? []
+      : visibleThinkingLevels(capability.thinkingLevels);
+  const normalized =
+    !row || !value || value === 'off'
+      ? value
+      : capability.reasoning === false || capability.declaredThinkingLevels?.length === 0
+        ? 'off'
+        : clampProjectThinkingLevel(value, capability.declaredThinkingLevels);
+  useEffect(() => {
+    if (normalized !== value) update({ roleDefaultThinking: { [kind]: normalized } });
+  }, [kind, normalized, update, value]);
+  const items = [
+    { value: FOLLOW_COORDINATOR_VALUE, label: t('Follow coordinator') },
+    { value: 'off', label: t('Off') },
+    ...levels.map((level) => ({ value: level, label: t(LEVEL_LABEL_KEYS[level]) })),
+  ];
+  // OAuth 元数据未到时只额外展示已保存的高档，保证触发器和弹层都有对应选项。
+  if (normalized && normalized !== 'off' && !levels.includes(normalized)) {
+    items.push({ value: normalized, label: t(LEVEL_LABEL_KEYS[normalized]) });
+  }
+  return (
+    <Select
+      items={items}
+      value={normalized ?? FOLLOW_COORDINATOR_VALUE}
+      onValueChange={(next) => {
+        if (next !== null) update({ roleDefaultThinking: { [kind]: parseSwarmThinking(next) } });
+      }}
+    >
+      <SelectTrigger aria-label={`${label} · ${t('Thinking level')}`} className="min-w-0">
+        <span className="shrink-0 text-muted-foreground">{t('Thinking level')}</span>
+        <SelectValue className="text-right" />
+      </SelectTrigger>
+      <SelectPopup>
+        {items.map((item) => (
+          <SelectItem key={item.value} value={item.value}>
+            {item.label}
+          </SelectItem>
+        ))}
+      </SelectPopup>
+    </Select>
+  );
+}
 
 export function SwarmSettings() {
   const { t } = useI18n();
@@ -175,6 +252,13 @@ export function SwarmSettings() {
                         ))}
                       </SelectPopup>
                     </Select>
+                    <RoleThinkingSelect
+                      kind={kind}
+                      label={label}
+                      model={swarm.roleDefaultModels[kind]}
+                      value={swarm.roleDefaultThinking[kind]}
+                      providers={providers}
+                    />
                   </div>
                 );
               })}

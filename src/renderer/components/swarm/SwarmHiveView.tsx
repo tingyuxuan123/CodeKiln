@@ -45,6 +45,8 @@ const CELL_BEVEL = hexPath(0, 0, CELL_R - 3, CORNER - 1);
 const SELECTED_OUTLINE = hexPath(0, 0, CELL_R + 3.5, CORNER + 1);
 const CALLOUT_OUTLINE = hexPath(0, 0, CELL_R + 2.5, CORNER + 1);
 const MARGIN = 24;
+const BUBBLE_GAP = 20;
+const BUBBLE_SPACE = 48; // 最大界面字号下的一行气泡，含顶部留白。
 const SWARM_BUBBLE_MS = 6_000;
 const BUBBLE_FADE_MS = 300;
 const DEFAULT_SIZE = { width: 400, height: 420 } as const;
@@ -206,10 +208,18 @@ export function SwarmHiveView({
   const rings = Math.max(2, lastSlot < 0 ? 0 : hiveRingOf(lastSlot));
   const needW = (2 * rings + 1) * CELL_W * 1.08 + 2 * MARGIN;
   const needH = (rings * 3 + 2) * R * 1.08 + 2 * MARGIN;
-  const scale = Math.min(1, size.width / needW, size.height / needH);
+  // 按实际最上排给消息留白。空间紧张时先把蜂巢向下移，不随消息出现或消失跳动。
+  const topExtent = R - Math.min(...members.map(({ coord }) => hexCenter(coord, R).y));
+  const headroom = Math.min(BUBBLE_SPACE + BUBBLE_GAP, size.height / 2);
+  const scale = Math.min(
+    1,
+    size.width / needW,
+    size.height / needH,
+    (size.height - headroom) / (topExtent + needH / 2)
+  );
   const width = size.width / scale;
   const height = size.height / scale;
-  const center: Point = { x: width / 2, y: height / 2 };
+  const center: Point = { x: width / 2, y: Math.max(height / 2, headroom / scale + topExtent) };
   const at = (coord: HexCoord): Point => {
     const offset = hexCenter(coord, R);
     return { x: center.x + offset.x, y: center.y + offset.y };
@@ -245,7 +255,7 @@ export function SwarmHiveView({
 
   return (
     <div className={cn('swarm-surface flex min-h-0 flex-1 flex-col', className)}>
-      <div ref={paneRef} className="relative min-h-0 flex-1 overflow-hidden">
+      <div ref={paneRef} className="relative @container min-h-0 flex-1 overflow-hidden">
         <div
           className="absolute top-0 left-0 origin-top-left"
           style={{ width, height, transform: scale < 1 ? `scale(${scale})` : undefined }}
@@ -415,30 +425,30 @@ export function SwarmHiveView({
               </div>
             );
           })}
-
-          {bubble && bubbleMember && (
-            <div
-              key={bubble.seq}
-              role="status"
-              data-leaving={bubble.leaving ? '' : undefined}
-              className={cn(
-                'swarm-hive-bubble pointer-events-none absolute z-10 flex max-w-[220px] items-center gap-1.5 rounded-full border border-border bg-popover px-2.5 py-1 text-[12px] text-popover-foreground shadow-md',
-                bubble.question && 'font-semibold'
-              )}
-              style={{
-                left: at(bubbleMember.coord).x,
-                top: at(bubbleMember.coord).y - R - 4,
-              }}
-            >
-              <i
-                aria-hidden
-                className="size-2 shrink-0 rounded-full"
-                style={{ background: bubbleMember.color }}
-              />
-              <span className="truncate">{bubble.text}</span>
-            </div>
-          )}
         </div>
+
+        {bubble && bubbleMember && (
+          <div
+            key={bubble.seq}
+            role="status"
+            data-leaving={bubble.leaving ? '' : undefined}
+            className={cn(
+              'swarm-hive-bubble pointer-events-none absolute left-1/2 z-10 flex w-max max-w-[min(26rem,100%-1.5rem)] items-center gap-1.5 rounded-full border border-border bg-popover px-2.5 py-1 text-[calc(12rem/14)] text-popover-foreground shadow-md',
+              bubble.question && 'font-semibold'
+            )}
+            style={{ top: (center.y - topExtent) * scale - BUBBLE_GAP }}
+          >
+            <i
+              aria-hidden
+              className="size-2 shrink-0 rounded-full"
+              style={{ background: bubbleMember.color }}
+            />
+            <span className="max-w-[min(11rem,40cqw)] shrink-0 truncate font-mono font-semibold">
+              {bubbleMember.worker ? `@${bubbleMember.id}` : t('Coordinator')}:
+            </span>
+            <span className="min-w-0 truncate">{bubble.text}</span>
+          </div>
+        )}
       </div>
 
       {/* Bottom detail strip for selected cell */}

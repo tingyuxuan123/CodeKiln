@@ -1,3 +1,5 @@
+import type { AgentControlThinkingLevel } from '../types/agent';
+import { MODEL_THINKING_LEVEL_OVERRIDES } from '../types/llm';
 import type { DeliveryIntent } from './deliveryIntent';
 import {
   isVerificationVerdict,
@@ -12,6 +14,13 @@ import type { SwarmPostSnapshot, SwarmViewSnapshot } from './projection';
 /** 按工蜂角色设置 providerId/modelId；null 明确表示跟随协调者。 */
 export type SwarmRoleDefaultModels = Readonly<Record<WorkerKind, string | null>>;
 
+/** 角色思考档与模型引用分别保存：null 不覆盖原有继承链，off 明确关闭。 */
+export function parseSwarmThinking(value: unknown): AgentControlThinkingLevel | null {
+  return value === 'off'
+    ? value
+    : (MODEL_THINKING_LEVEL_OVERRIDES.find((level) => level === value) ?? null);
+}
+
 /** 设置页中的 Swarm 全局配置（落盘进 settings.json，不含任何正文或路径）。 */
 export interface SwarmSettings {
   readonly enabled: boolean;
@@ -20,6 +29,7 @@ export interface SwarmSettings {
   /** @deprecated 仅用于迁移旧设置，归一化后始终为 null。 */
   readonly workerDefaultModel: string | null;
   readonly roleDefaultModels: SwarmRoleDefaultModels;
+  readonly roleDefaultThinking: Readonly<Record<WorkerKind, AgentControlThinkingLevel | null>>;
 }
 
 export const DEFAULT_SWARM_SETTINGS: SwarmSettings = {
@@ -28,6 +38,7 @@ export const DEFAULT_SWARM_SETTINGS: SwarmSettings = {
   maxWorkersPerSwarm: 16,
   workerDefaultModel: null,
   roleDefaultModels: { general: null, readonly: null, verifier: null },
+  roleDefaultThinking: { general: null, readonly: null, verifier: null },
 };
 
 export function resolveSwarmRoleDefaultModel(
@@ -52,6 +63,7 @@ export function normalizeSwarmSettings(record: unknown): SwarmSettings {
     const value = legacy ? record.workerDefaultModel : roles[kind];
     return typeof value === 'string' ? value.trim() || null : null;
   };
+  const thinking = isObj(record.roleDefaultThinking) ? record.roleDefaultThinking : {};
   return {
     enabled: typeof record.enabled === 'boolean' ? record.enabled : DEFAULT_SWARM_SETTINGS.enabled,
     maxActiveWorkers: clamp(record.maxActiveWorkers, 1, 8, DEFAULT_SWARM_SETTINGS.maxActiveWorkers),
@@ -66,6 +78,11 @@ export function normalizeSwarmSettings(record: unknown): SwarmSettings {
       general: modelFor('general'),
       readonly: modelFor('readonly'),
       verifier: modelFor('verifier'),
+    },
+    roleDefaultThinking: {
+      general: parseSwarmThinking(thinking.general),
+      readonly: parseSwarmThinking(thinking.readonly),
+      verifier: parseSwarmThinking(thinking.verifier),
     },
   };
 }

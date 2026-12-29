@@ -17,6 +17,7 @@ import type { PluginBrowserBridgeInput } from '@shared/extensionPlugins/browserB
 import { resolveSshTarget } from '@shared/ssh';
 import {
   normalizeSwarmSettings,
+  parseSwarmThinking,
   resolveSwarmRoleDefaultModel,
   swarmLimitsFromSettings,
 } from '@shared/swarm';
@@ -2313,6 +2314,10 @@ export function registerAgentHandlers(): void {
       },
       spawnWorker: (input) => {
         const settings = normalizeSwarmSettings(readSettingsState()?.swarm);
+        const thinking = parseSwarmThinking(input.thinking);
+        if (input.thinking !== undefined && !thinking) {
+          throw new Error('Invalid worker thinking level.');
+        }
         return dispatchService!.spawnSwarmWorker({
           parentConversationId: input.parentConversationId,
           memberName: input.memberName,
@@ -2321,19 +2326,13 @@ export function registerAgentHandlers(): void {
           ...(input.agentType ? { agentType: input.agentType } : {}),
           ...(input.model !== undefined ? { model: input.model } : {}),
           ...(input.preferredModel ? { preferredModel: input.preferredModel } : {}),
-          defaultModel: resolveSwarmRoleDefaultModel(settings, input.kind),
-          ...(input.thinking
-            ? {
-                thinking: input.thinking as
-                  | 'off'
-                  | 'minimal'
-                  | 'low'
-                  | 'medium'
-                  | 'high'
-                  | 'xhigh'
-                  | 'max',
-              }
+          ...(input.preferredModelPreset
+            ? { preferredModelPreset: input.preferredModelPreset }
             : {}),
+          ...(input.preferredThinking ? { preferredThinking: input.preferredThinking } : {}),
+          defaultModel: resolveSwarmRoleDefaultModel(settings, input.kind),
+          defaultThinking: settings.roleDefaultThinking[input.kind],
+          ...(thinking ? { thinking } : {}),
           swarmChild: input.swarmChild,
           ...(input.resumeFile ? { resumeFile: input.resumeFile } : {}),
         });

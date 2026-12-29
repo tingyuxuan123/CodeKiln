@@ -19,6 +19,7 @@ import {
   formatWorkerDelivery,
   groupSwarmEventsBySwarm,
   isCoordinatorReadOnly,
+  type Member,
   type MemberName,
   type MemberTodo,
   membersAwaitingLanding,
@@ -84,6 +85,8 @@ export interface SwarmSpawnWorkerRequest {
   readonly agentType?: string;
   readonly model?: string;
   readonly preferredModel?: string;
+  readonly preferredModelPreset?: Member['modelPreset'];
+  readonly preferredThinking?: Member['thinking'];
   readonly thinking?: string;
   readonly swarmChild: SwarmChildConfig;
   readonly resumeFile?: string;
@@ -111,6 +114,8 @@ export interface SwarmServiceRuntime {
     readonly sessionFile?: string;
     readonly model?: string;
     readonly modelSource?: SwarmModelSource;
+    readonly modelPreset?: Member['modelPreset'];
+    readonly thinking?: Member['thinking'];
   }>;
   promptCoordinator(parentIdentity: SessionIdentity, text: string): SwarmActionResult;
   promptWorker(child: ChildSessionIdentity, text: string, turnId: string): SwarmActionResult;
@@ -1322,7 +1327,10 @@ export class SwarmService {
         {
           member: memberName,
           session: { id: childRes.identity.sessionId, file: childRes.sessionFile ?? '' },
-          ...(childRes.model ? { model: childRes.model, modelSource: childRes.modelSource } : {}),
+          model: childRes.model,
+          modelSource: childRes.modelSource,
+          modelPreset: childRes.modelPreset,
+          thinking: childRes.thinking,
         },
         this.ctx()
       );
@@ -1916,6 +1924,8 @@ export class SwarmService {
       cwd,
       ...(member.agentType ? { agentType: member.agentType } : {}),
       ...(member.model ? { preferredModel: member.model } : {}),
+      ...(member.modelPreset ? { preferredModelPreset: member.modelPreset } : {}),
+      ...(member.thinking ? { preferredThinking: member.thinking } : {}),
       ...(member.session?.file ? { resumeFile: member.session.file } : {}),
       swarmChild: {
         swarmId: swarm.id,
@@ -1950,7 +1960,10 @@ export class SwarmService {
           {
             member: memberName,
             session,
-            ...(spawned.model ? { model: spawned.model, modelSource: spawned.modelSource } : {}),
+            model: spawned.model,
+            modelSource: spawned.modelSource,
+            modelPreset: spawned.modelPreset,
+            thinking: spawned.thinking,
           },
           this.ctx()
         ),

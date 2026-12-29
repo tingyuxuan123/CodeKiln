@@ -86,6 +86,7 @@ import {
 } from './autoArchiveIdleDays';
 import { mergeSettingsState, migrateSettings, SETTINGS_VERSION } from './migrate';
 import {
+  DEFAULT_DREAM_REASONING,
   type ModelReasoningPreference,
   modelReasoningPreference,
 } from './modelReasoningPreferences';
@@ -197,6 +198,7 @@ const initialState = {
   smartCompactEnabled: false,
   smartCompactModel: null as import('@shared/defaultModel').DefaultModelRef | null,
   dreamModel: null as import('@shared/defaultModel').DefaultModelRef | null,
+  dreamReasoning: DEFAULT_DREAM_REASONING,
   smartCompactMode: 'auto' as import('@shared/smartCompactMode').SmartCompactMode,
   memoryModelIdleMinutes: DEFAULT_MEMORY_MODEL_IDLE_MINUTES,
   voiceInputEnabled: false,
@@ -394,6 +396,7 @@ export const useSettingsStore = create<SettingsState>()(
         set({ smartCompactEnabled, compactStrategy: smartCompactEnabled ? 'smart' : 'standard' }),
       setSmartCompactModel: (smartCompactModel) => set({ smartCompactModel }),
       setDreamModel: (dreamModel) => set({ dreamModel }),
+      setDreamReasoning: (dreamReasoning) => set({ dreamReasoning }),
       setSmartCompactMode: (smartCompactMode) =>
         set({
           smartCompactMode: parseSmartCompactMode(smartCompactMode) ?? 'auto',
@@ -429,6 +432,7 @@ export const useSettingsStore = create<SettingsState>()(
               ...current,
               ...patch,
               roleDefaultModels: { ...current.roleDefaultModels, ...patch.roleDefaultModels },
+              roleDefaultThinking: { ...current.roleDefaultThinking, ...patch.roleDefaultThinking },
             }),
           };
         }),
@@ -1178,9 +1182,11 @@ export const useSettingsStore = create<SettingsState>()(
           s.swarm.maxActiveWorkers !== normalizedSwarm.maxActiveWorkers ||
           s.swarm.maxWorkersPerSwarm !== normalizedSwarm.maxWorkersPerSwarm ||
           s.swarm.workerDefaultModel !== normalizedSwarm.workerDefaultModel ||
-          s.swarm.roleDefaultModels?.general !== normalizedSwarm.roleDefaultModels.general ||
-          s.swarm.roleDefaultModels?.readonly !== normalizedSwarm.roleDefaultModels.readonly ||
-          s.swarm.roleDefaultModels?.verifier !== normalizedSwarm.roleDefaultModels.verifier
+          (['general', 'readonly', 'verifier'] as const).some(
+            (kind) =>
+              s.swarm.roleDefaultModels?.[kind] !== normalizedSwarm.roleDefaultModels[kind] ||
+              s.swarm.roleDefaultThinking?.[kind] !== normalizedSwarm.roleDefaultThinking[kind]
+          )
         ) {
           useSettingsStore.setState({ swarm: normalizedSwarm });
         }

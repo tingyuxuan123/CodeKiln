@@ -16,6 +16,7 @@ import { extractModelOverrides, referencedModelIds } from '@shared/modelDirector
 import { normalizeDisabledSkillKeys } from '@shared/skillPreferences';
 import { STATUS_LINE_PRESETS, STATUS_LINE_SEGMENT_IDS } from '@shared/statusLine';
 import { type EditMode, type ModelEntry, resolveEditMode } from '@shared/types';
+import { isSessionModelReasoning } from '@shared/types/agent';
 import {
   addCodeSearchDefaultOff,
   addComputerDefaultOff,
@@ -30,7 +31,10 @@ import {
 import { parseWebSearchChain } from '@shared/webSearchChain';
 import { parseWorkspaceLayout } from '@shared/workspaceLayout';
 import { DEFAULT_MONO_FONT_FAMILY, normalizeDesktopChatTypography } from '@/lib/desktopTypography';
-import { normalizeModelReasoningPreferences } from './modelReasoningPreferences';
+import {
+  DEFAULT_DREAM_REASONING,
+  normalizeModelReasoningPreferences,
+} from './modelReasoningPreferences';
 import type { BuiltinTheme } from './types';
 
 export function normalizeBuiltinTheme(value: unknown): BuiltinTheme {
@@ -107,6 +111,13 @@ export function mergeSettingsState<T extends { editMode: EditMode; accentColor: 
       : {}),
     ...search,
     ...codeSearch,
+    ...('dreamReasoning' in source || 'dreamReasoning' in current
+      ? {
+          dreamReasoning: isSessionModelReasoning(source.dreamReasoning)
+            ? source.dreamReasoning
+            : DEFAULT_DREAM_REASONING,
+        }
+      : {}),
     ...('modelReasoningPreferences' in source
       ? {
           modelReasoningPreferences: normalizeModelReasoningPreferences(

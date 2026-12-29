@@ -4395,6 +4395,7 @@ export const zhTranslations: Record<string, string> = {
   'Read-only research (readonly)': '只读调研 (readonly)',
   'Verification (verifier)': '核实验证 (verifier)',
   'Follow coordinator / Auto-select': '跟随协调者 / 自动选型',
+  'Follow coordinator': '跟随协调者',
   'The coordinator can choose a model for each worker from the subagent model pool. Fixed agent type models take precedence over role defaults.':
     '协调者可按任务从子代理模型池中为每只工蜂单独选型。智能体类型绑定的固定模型优先于角色默认模型。',
   'Chosen by coordinator': '协调者指定',

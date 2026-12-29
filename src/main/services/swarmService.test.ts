@@ -160,7 +160,7 @@ describe('SwarmService (Main orchestrator + real WorkingCopyService)', () => {
       if (input.resumeFile)
         return { ...result, model: 'new-provider/next', modelSource: 'role-default' };
       return input.memberName === 'qa'
-        ? { ...result, model: 'id/family/model', modelSource: 'explicit' }
+        ? { ...result, model: 'id/family/model', modelSource: 'explicit', thinking: 'off' }
         : { ...result, model: 'bound/reviewer', modelSource: 'agent-type' };
     };
     expect(
@@ -168,7 +168,13 @@ describe('SwarmService (Main orchestrator + real WorkingCopyService)', () => {
         await service.handleToolInvoke(parent, {
           op: 'spawn',
           workers: [
-            { name: 'qa', kind: 'readonly', brief: 'Read', model: 'Display/family/model' },
+            {
+              name: 'qa',
+              kind: 'readonly',
+              brief: 'Read',
+              model: 'Display/family/model',
+              thinking: 'off',
+            },
             { name: 'verify', kind: 'verifier', brief: 'Verify' },
           ],
         })
@@ -181,6 +187,7 @@ describe('SwarmService (Main orchestrator + real WorkingCopyService)', () => {
     ]);
     expect(JSON.stringify(batch)).not.toContain('Display/family/model');
     expect(requests[0].model).toBe('Display/family/model');
+    expect(requests[0].thinking).toBe('off');
     await service.onCoordinatorTurnEnd(cid, 'wait');
     service = new SwarmService({ runtime, workingCopy });
     await service.onParentReady(cid);
@@ -189,6 +196,11 @@ describe('SwarmService (Main orchestrator + real WorkingCopyService)', () => {
       ['id/family/model', undefined],
       ['bound/reviewer', undefined],
     ]);
+    expect(requests.slice(2).map((r) => r.preferredThinking)).toEqual(['off', undefined]);
+    const restored = [...foldSwarmEvents(persistedEvents).members.values()].find(
+      (m) => m.name === 'qa'
+    );
+    expect(restored?.thinking).toBeUndefined();
     const confirmed = {
       model: 'new-provider/next',
       modelSource: 'role-default',
@@ -201,6 +213,40 @@ describe('SwarmService (Main orchestrator + real WorkingCopyService)', () => {
     expect(projectSwarmView(foldSwarmEvents(replay))?.workers[0]).toMatchObject(confirmed);
   });
 
+  it('Swarm model selection: 池条目预设随确认模型跨重启回放，换模型后清除', async () => {
+    const spawn = runtime.spawnWorker;
+    const requests: Parameters<typeof spawn>[0][] = [];
+    const modelPreset = { thinkingLevel: 'low' } as const;
+    runtime.spawnWorker = async (input) => {
+      requests.push(input);
+      const child = await spawn(input);
+      if (requests.length === 3)
+        return { ...child, model: 'other/model', modelSource: 'coordinator' };
+      return {
+        ...child,
+        model: 'id/family/model',
+        modelSource: input.resumeFile ? 'restored' : 'explicit',
+        modelPreset,
+      };
+    };
+    runtime.readPersistedSwarmEvents = () =>
+      persistedEvents.map((e) => parseSwarmEvent(e.type, JSON.parse(JSON.stringify(e)))!);
+    await launch();
+    for (let i = 1; i <= 2; i++) {
+      service = new SwarmService({ runtime, workingCopy });
+      await service.onParentReady(cid);
+      expect((await service.resume(cid)).ok).toBe(true);
+      expect(requests[i]).toMatchObject({
+        preferredModel: 'id/family/model',
+        preferredModelPreset: modelPreset,
+      });
+      expect(requests[i].preferredThinking).toBeUndefined();
+    }
+    const [member] = foldSwarmEvents(runtime.readPersistedSwarmEvents(cid)).members.values();
+    expect(member.model).toBe('other/model');
+    expect(member.modelPreset).toBeUndefined();
+  });
+
   it('Swarm model selection: reads legacy member records without a source and rejects malformed model fields', async () => {
     await launch();
     const sample = persistedEvents.find((e) => e.type === 'swarm_member_v1')!;
@@ -209,6 +255,13 @@ describe('SwarmService (Main orchestrator + real WorkingCopyService)', () => {
       { model: 42 },
       { model: 'p/id', modelSource: 'arbitrary' },
       { modelSource: 'restored', model: null },
+      { thinking: 42 },
+      { thinking: 'ultra' },
+      { model: null, modelPreset: { reasoning: 'off' } },
+      { model: 'p/id', modelPreset: 'off' },
+      { model: 'p/id', modelPreset: { reasoning: true } },
+      { model: 'p/id', modelPreset: { thinkingLevel: 'off' } },
+      { model: 'p/id', modelPreset: { reasoning: 'on', thinkingLevels: ['low'] } },
     ]) {
       expect(
         parseSwarmEvent(sample.type, { ...sample, member: { ...sample.member, ...fields } })

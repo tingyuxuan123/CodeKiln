@@ -2,6 +2,11 @@ import type { DefaultModelRef } from '@shared/defaultModel';
 import { isSameModelRef } from '@shared/modelFavorites';
 import { type SessionModelReasoning, THINKING_LEVELS } from '@shared/types/agent';
 
+export const DEFAULT_DREAM_REASONING: SessionModelReasoning = {
+  reasoningEnabled: false,
+  thinkingLevel: 'medium',
+};
+
 /** Only explicit user choices belong here. A capability clamp is session state, not a preference. */
 export type ModelReasoningPreference = DefaultModelRef & Partial<SessionModelReasoning>;
 

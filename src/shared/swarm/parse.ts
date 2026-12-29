@@ -1,6 +1,8 @@
+import { MODEL_REASONING_OVERRIDES, MODEL_THINKING_LEVEL_OVERRIDES } from '../types/llm';
 import type { SwarmEvent } from './events';
 import type { Delivery, Landing, Member, Post, SwarmId, SwarmRecord, Work } from './model';
 import { isVerificationVerdict, SWARM_MODEL_SOURCES } from './model';
+import { parseSwarmThinking } from './protocol';
 import { isRetryBudget } from './retryBudget';
 
 function isObj(value: unknown): value is Record<string, unknown> {
@@ -36,8 +38,20 @@ function isValidSwarmRecord(value: unknown): value is SwarmRecord {
   );
 }
 
+function isValidModelPreset(value: unknown): boolean {
+  return (
+    isObj(value) &&
+    Object.keys(value).every((key) => key === 'reasoning' || key === 'thinkingLevel') &&
+    (value.reasoning === undefined ||
+      MODEL_REASONING_OVERRIDES.some((v) => v === value.reasoning)) &&
+    (value.thinkingLevel === undefined ||
+      MODEL_THINKING_LEVEL_OVERRIDES.some((v) => v === value.thinkingLevel))
+  );
+}
+
 function isValidMember(value: unknown): value is Member {
   if (!isObj(value)) return false;
+  const hasModel = isStr(value.model) && value.model.length > 0;
   return (
     isStr(value.name) &&
     value.name.length > 0 &&
@@ -46,10 +60,10 @@ function isValidMember(value: unknown): value is Member {
     isInt(value.colorIndex) &&
     isInt(value.hiveSlot) &&
     (value.model === null || value.model === undefined || isStr(value.model)) &&
+    (value.modelPreset === undefined || (hasModel && isValidModelPreset(value.modelPreset))) &&
+    (value.thinking === undefined || (hasModel && parseSwarmThinking(value.thinking) !== null)) &&
     (value.modelSource === undefined ||
-      (isStr(value.model) &&
-        value.model.length > 0 &&
-        SWARM_MODEL_SOURCES.some((source) => source === value.modelSource))) &&
+      (hasModel && SWARM_MODEL_SOURCES.some((source) => source === value.modelSource))) &&
     (value.kind === 'general' || value.kind === 'readonly' || value.kind === 'verifier') &&
     isObj(value.activity) &&
     isStr(value.activity.kind) &&

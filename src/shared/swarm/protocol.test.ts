@@ -10,6 +10,7 @@ describe('Swarm role model settings', () => {
 
   it('默认跟随协调者，非法配置回退，数量边界不变', () => {
     expect(DEFAULT_SWARM_SETTINGS.roleDefaultModels).toEqual(follow);
+    expect(DEFAULT_SWARM_SETTINGS.roleDefaultThinking).toEqual(follow);
     for (const raw of [null, [], true, 'model']) {
       expect(normalizeSwarmSettings(raw)).toEqual(DEFAULT_SWARM_SETTINGS);
     }
@@ -21,7 +22,27 @@ describe('Swarm role model settings', () => {
       maxWorkersPerSwarm: 1,
       workerDefaultModel: null,
       roleDefaultModels: follow,
+      roleDefaultThinking: follow,
     });
+  });
+
+  it('角色档位独立于模型，逐槽校验；缺省跟随，off 与跟随不能混淆', () => {
+    for (const raw of [null, [], 'high', { general: 'on', readonly: 1, verifier: 'HIGH' }]) {
+      expect(normalizeSwarmSettings({ roleDefaultThinking: raw }).roleDefaultThinking).toEqual(
+        follow
+      );
+    }
+    const settings = normalizeSwarmSettings({
+      workerDefaultModel: 'p/legacy',
+      roleDefaultThinking: { general: 'off', readonly: 'minimal', verifier: 'bad', extra: 'low' },
+    });
+    expect(settings.roleDefaultModels.general).toBe('p/legacy');
+    expect(settings.roleDefaultThinking).toEqual({
+      general: 'off',
+      readonly: 'minimal',
+      verifier: null,
+    });
+    expect(normalizeSwarmSettings(settings)).toEqual(settings);
   });
 
   it('只在没有新字段时迁移旧模型到三种角色，归一化后旧值不再回填', () => {

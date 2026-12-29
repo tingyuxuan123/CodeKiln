@@ -1,22 +1,38 @@
 // @vitest-environment happy-dom
 import type { DreamStatusView } from '@shared/contextMemoryIpc';
+import { VIRTUAL_PROVIDER_ID } from '@shared/virtualModels';
 import { act, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { DreamingPanel } from './DreamingPanel';
 
 const settingsHarness = vi.hoisted(() => ({
   dreamModel: null as { providerId: string; modelId: string } | null,
   setDreamModel: vi.fn(),
+  dreamReasoning: { reasoningEnabled: true, thinkingLevel: 'high' },
+  setDreamReasoning: vi.fn((next: { reasoningEnabled: boolean; thinkingLevel: string }) => {
+    settingsHarness.dreamReasoning = next;
+  }),
+  defaultModel: null as { providerId: string; modelId: string } | null,
 }));
 
 vi.mock('@/i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }));
 vi.mock('@/stores/settings', () => ({
-  useSettingsStore: (selector: (s: Record<string, unknown>) => unknown) =>
-    selector({
-      dreamModel: settingsHarness.dreamModel,
-      setDreamModel: settingsHarness.setDreamModel,
-    }),
+  useSettingsStore: Object.assign(
+    (selector: (s: Record<string, unknown>) => unknown) =>
+      selector({
+        ...settingsHarness,
+        virtualModels: [
+          {
+            id: 'auto',
+            enabled: true,
+            primary: { providerId: 'p1', modelId: 'm1' },
+            fast: { providerId: 'p1', modelId: 'fast' },
+          },
+        ],
+      }),
+    { getState: () => settingsHarness }
+  ),
 }));
 vi.mock('@/stores/modelDirectory/useProviders', () => ({
   useUsableProviders: () => [
@@ -27,13 +43,49 @@ vi.mock('@/stores/modelDirectory/useProviders', () => ({
       apiKey: 'k',
       baseUrl: 'https://example.test/v1',
       enabled: true,
-      models: [{ id: 'm1', label: 'Model One' }],
+      models: [
+        { id: 'm1', label: 'Model One' },
+        { id: 'fast', label: 'Fast' },
+      ],
     },
   ],
 }));
 vi.mock('@/components/chat/ModelPicker', () => ({
   MODEL_PICKER_FORM_TRIGGER_CLASS: 'trigger',
-  ModelPicker: () => <div data-slot="dream-model-picker" />,
+  ModelPicker: ({
+    modelId,
+    triggerLabel,
+    reasoningEnabled,
+    thinkingLevel,
+    showReasoningControls = true,
+    onReasoningChange,
+    onThinkingChange,
+    onReasoningNormalize = onReasoningChange,
+    onThinkingNormalize = onThinkingChange,
+  }: React.ComponentProps<typeof import('@/components/chat/ModelPicker').ModelPicker>) => (
+    <div data-slot="dream-model-picker" data-effective-model={modelId} data-label={triggerLabel}>
+      {showReasoningControls && (
+        <>
+          <button
+            type="button"
+            data-normalize
+            onClick={() => {
+              onReasoningNormalize(false);
+              onThinkingNormalize('low');
+            }}
+          >
+            Normalize
+          </button>
+          <button type="button" data-toggle onClick={() => onReasoningChange(!reasoningEnabled)}>
+            {String(reasoningEnabled)}
+          </button>
+          <button type="button" data-level onClick={() => onThinkingChange('xhigh')}>
+            {thinkingLevel}
+          </button>
+        </>
+      )}
+    </div>
+  ),
 }));
 vi.mock('@/components/ui/select', () => {
   const Wrap = ({ children }: { children?: ReactNode }) => <>{children}</>;
@@ -96,6 +148,42 @@ const sampleStatus: DreamStatusView = {
 };
 
 describe('DreamingPanel', () => {
+  beforeEach(() => {
+    settingsHarness.dreamModel = null;
+    settingsHarness.defaultModel = null;
+    settingsHarness.dreamReasoning = { reasoningEnabled: true, thinkingLevel: 'high' };
+    settingsHarness.setDreamReasoning.mockClear();
+  });
+
+  it.each([null, { providerId: 'oauth', modelId: 'pending' }, { providerId: 'p1', modelId: 'm1' }])(
+    '模型能力归一化不改写独立的做梦偏好 %j',
+    async (model) => {
+      settingsHarness.dreamModel = model;
+      vi.stubGlobal('electronAPI', {
+        dreaming: {
+          status: async () => ({ ok: true, status: sampleStatus }),
+          branches: async () => ({ ok: true, branches: sampleStatus.branchCandidates }),
+          onChanged: () => () => {},
+        },
+      });
+      const host = document.createElement('div');
+      const root = createRoot(host);
+      try {
+        await act(async () => root.render(<DreamingPanel projectId="proj-1" />));
+        const picker = host.querySelector<HTMLElement>('[data-slot="dream-model-picker"]')!;
+        expect(picker.dataset.effectiveModel).toBe('m1');
+        await act(async () => picker.querySelector<HTMLButtonElement>('[data-normalize]')!.click());
+        expect(settingsHarness.setDreamReasoning).not.toHaveBeenCalled();
+        expect(settingsHarness.dreamReasoning).toEqual({
+          reasoningEnabled: true,
+          thinkingLevel: 'high',
+        });
+      } finally {
+        await act(async () => root.unmount());
+      }
+    }
+  );
+
   it('renders status, cooldown, last outcome, branch reliability and calls configure/run', async () => {
     const statusFn = vi.fn(async () => ({ ok: true as const, status: sampleStatus }));
     const branchesFn = vi.fn(async () => ({
@@ -140,6 +228,30 @@ describe('DreamingPanel', () => {
     expect(text).toContain('Cooldown');
     expect(text).toContain('Unreliable branch detection — confirm branch manually');
     expect(host.querySelector('[data-slot="dream-model-picker"]')).not.toBeNull();
+    const picker = host.querySelector<HTMLElement>('[data-slot="dream-model-picker"]')!;
+    expect(picker.dataset.effectiveModel).toBe('m1');
+    expect(picker.dataset.label).toBe('Follows the default model');
+    settingsHarness.defaultModel = { providerId: VIRTUAL_PROVIDER_ID, modelId: 'auto' };
+    await act(async () => root.render(<DreamingPanel projectId="proj-1" />));
+    expect(picker.dataset.effectiveModel).toBe('fast');
+    expect(picker.dataset.label).toBe('Follows the default model');
+    const toggle = host.querySelector<HTMLButtonElement>('[data-toggle]');
+    const level = host.querySelector<HTMLButtonElement>('[data-level]');
+    expect(toggle?.textContent).toBe('true');
+    expect(level?.textContent).toBe('high');
+    await act(async () => {
+      level?.click();
+      toggle?.click();
+    });
+    expect(settingsHarness.setDreamReasoning).toHaveBeenCalledWith({
+      reasoningEnabled: true,
+      thinkingLevel: 'xhigh',
+    });
+    expect(settingsHarness.setDreamReasoning).toHaveBeenLastCalledWith({
+      reasoningEnabled: false,
+      thinkingLevel: 'xhigh',
+    });
+    expect(settingsHarness.setDreamModel).not.toHaveBeenCalled();
 
     await act(async () => {
       host.querySelector<HTMLButtonElement>('[data-slot="dream-save-config"]')?.click();

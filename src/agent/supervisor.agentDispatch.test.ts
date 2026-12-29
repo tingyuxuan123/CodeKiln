@@ -1288,7 +1288,14 @@ describe('SessionSupervisor deterministic child lifecycle', () => {
       await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 30 });
     });
 
-    const spawn = async (kind: 'general' | 'verifier' | 'ordinary', name = 'worker') => {
+    const spawn = async (
+      kind: 'general' | 'verifier' | 'ordinary',
+      name = 'worker',
+      capabilities?: {
+        reasoning?: 'on' | 'off';
+        thinkingLevels?: Array<'minimal' | 'low' | 'high'>;
+      }
+    ) => {
       const instanceId = crypto.randomUUID();
       const identity = {
         sessionId: `${parent.sessionId}::cw-${instanceId}`,
@@ -1308,7 +1315,9 @@ describe('SessionSupervisor deterministic child lifecycle', () => {
           description: '',
           spawnSpecId: name,
           systemPrompt: 'role',
-          model,
+          // Runtime 按 id 缓存模型定义，不同能力的模拟模型不能共用同一条目录记录。
+          model: capabilities ? { ...model, modelId: name, ...capabilities } : model,
+          ...(capabilities ? ({ reasoning: 'on', thinkingLevel: 'high' } as const) : {}),
           tools: 'all',
           skillPaths: [],
           skillBindingIds: [],
@@ -1336,6 +1345,24 @@ describe('SessionSupervisor deterministic child lifecycle', () => {
         .find((tool) => tool.name === name)!
         .execute('call', params, undefined, undefined, undefined as never);
     };
+
+    it('按物理模型能力执行工蜂的 high 派发，支持时保留，禁用或受限时钳位', async () => {
+      await spawn('general', 'no-reasoning', { reasoning: 'off' });
+      await spawn('verifier', 'limited', { thinkingLevels: ['minimal', 'low'] });
+      await spawn('general', 'capable', { reasoning: 'on', thinkingLevels: ['low', 'high'] });
+      expect(mocks.createAgentSession.mock.calls[1][0]).toMatchObject({
+        model: { reasoning: false },
+        thinkingLevel: 'off',
+      });
+      expect(mocks.createAgentSession.mock.calls[2][0]).toMatchObject({
+        model: { reasoning: true },
+        thinkingLevel: 'low',
+      });
+      expect(mocks.createAgentSession.mock.calls[3][0]).toMatchObject({
+        model: { reasoning: true },
+        thinkingLevel: 'high',
+      });
+    });
 
     it('协调者使用会话模型池和类型说明，工蜂不获得派发工具', async () => {
       await spawn('general');

@@ -1019,6 +1019,27 @@ describe('parent/child commands', () => {
     ).toBeNull();
   });
 
+  it('子代理池的会话预设独立于模型配置并只接受合法推理字段', () => {
+    const spawn = (preset: unknown) => ({
+      type: 'spawn-parent',
+      identity: parent,
+      cwd: '/repo',
+      model,
+      subagentModels: [{ name: 'provider/model', config: model, preset }],
+    });
+    const command = spawn({ reasoning: 'off', thinkingLevel: 'low' });
+    expect(parseAgentCommand(command)).toEqual(command);
+    for (const dirty of [
+      null,
+      'high',
+      { reasoning: true },
+      { thinkingLevel: 'off' },
+      { modelId: 'other' },
+    ]) {
+      expect(parseAgentCommand(spawn(dirty))).toBeNull();
+    }
+  });
+
   it('spawn-parent 接受当前作用域的技能文件指纹，不接受路径或未收窄的设置', () => {
     const command = { type: 'spawn-parent', identity: parent, cwd: '/repo', model };
     const disabledSkillKeys = [`global:${'f'.repeat(64)}`, `project:${'1'.repeat(64)}`];

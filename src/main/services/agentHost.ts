@@ -86,7 +86,11 @@ import type {
   VirtualSpawnClassifier,
   WorkerCustomProvider,
 } from '@shared/types/agent';
-import { parseAgentWorkerEvent, THINKING_LEVELS } from '@shared/types/agent';
+import {
+  isSessionModelReasoning,
+  parseAgentWorkerEvent,
+  THINKING_LEVELS,
+} from '@shared/types/agent';
 import type { SubagentModelEntry } from '@shared/types/assets';
 import {
   type AgentTypeEntry,
@@ -178,6 +182,7 @@ export interface ResolvedModelSelection {
   ref: ModelRef;
   runtimeRef: ModelRef;
   config: SpawnModelConfig;
+  preset?: SubagentModelOption['preset'];
 }
 
 export type ModelSelectionResult =
@@ -301,10 +306,10 @@ function settleDreamEvent(event: AgentWorkerEvent): boolean {
   return true;
 }
 
-async function resolveDreamModel(
+function resolveDreamModel(
+  state: Record<string, unknown> | undefined,
   authenticatedAccountKeys: ReadonlySet<string>
-): Promise<SpawnModelConfig | undefined> {
-  const state = readSettingsState();
+): SpawnModelConfig | undefined {
   const candidates: Array<DefaultModelRef | null> = [
     asModelRef(state?.dreamModel),
     asModelRef(state?.smartCompactModel),
@@ -317,18 +322,18 @@ async function resolveDreamModel(
     });
     if (resolved.ok) return resolved.selection.config;
   }
-  const providers = Array.isArray(state?.providers) ? state.providers : [];
-  for (const entry of providers) {
-    if (!entry || typeof entry !== 'object') continue;
-    const record = entry as { id?: unknown; models?: unknown };
-    if (typeof record.id !== 'string' || !Array.isArray(record.models)) continue;
-    for (const model of record.models) {
-      if (!model || typeof model !== 'object') continue;
-      const modelId = (model as { id?: unknown }).id;
-      if (typeof modelId !== 'string') continue;
-      const resolved = resolveModelSelection(record.id, modelId, authenticatedAccountKeys, {
-        allowVirtual: false,
-      });
+  // OAuth 的 models 只保存稀疏覆盖。遍历和可用性校验共用一次物化的目录。
+  const providers = providersFromSettings();
+  for (const provider of providers) {
+    if (!Array.isArray(provider.models)) continue;
+    for (const model of provider.models) {
+      if (typeof model?.id !== 'string') continue;
+      const resolved = resolvePhysicalModelSelection(
+        provider.id,
+        model.id,
+        authenticatedAccountKeys,
+        providers
+      );
       if (resolved.ok) return resolved.selection.config;
     }
   }
@@ -337,7 +342,9 @@ async function resolveDreamModel(
 
 async function executeDreamSession(request: DreamSessionRequest): Promise<DreamSessionResult> {
   const accountKeys = await readStoredOauthCredentialKeys().catch(() => new Set<string>());
-  const model = await resolveDreamModel(accountKeys);
+  const state = readSettingsState();
+  const model = resolveDreamModel(state, accountKeys);
+  const reasoning = state?.dreamReasoning;
   if (!model) {
     return {
       sessionId: request.sessionId ?? '',
@@ -372,6 +379,9 @@ async function executeDreamSession(request: DreamSessionRequest): Promise<DreamS
       identity,
       cwd: request.dreamingRoot,
       model,
+      ...(isSessionModelReasoning(reasoning) && reasoning.reasoningEnabled
+        ? { reasoningEnabled: true, thinkingLevel: reasoning.thinkingLevel }
+        : { reasoningEnabled: false }),
       ...(resumeFile ? { resumeFile } : {}),
       loadLocalSkills: false,
       compactStrategy: 'autonomous-range',
@@ -1257,9 +1267,9 @@ export function resolveVirtualClassifier(
 function resolvePhysicalModelSelection(
   providerId: string,
   modelId: string,
-  authenticatedAccountKeys: ReadonlySet<string>
+  authenticatedAccountKeys: ReadonlySet<string>,
+  providers = providersFromSettings()
 ): ModelSelectionResult {
-  const providers = providersFromSettings();
   const credentials: ModelCredentialContext = {
     oauthCredentials: { status: 'ready', authenticatedAccountKeys },
   };
@@ -2688,14 +2698,14 @@ function configuredSubagentModels(
   for (const ref of pickSubagentModelRefs(entries, providersFromSettings())) {
     const resolved = resolveModelSelection(ref.providerId, ref.modelId, authenticatedAccountKeys);
     if (resolved.ok) {
+      const preset = {
+        ...(ref.reasoning ? { reasoning: ref.reasoning } : {}),
+        ...(ref.thinkingLevel ? { thinkingLevel: ref.thinkingLevel } : {}),
+      };
       options.push({
         name: ref.name,
-        // 条目级推理覆盖赢过模型行覆盖；缺省保留行级/跟随语义
-        config: {
-          ...resolved.selection.config,
-          ...(ref.reasoning ? { reasoning: ref.reasoning } : {}),
-          ...(ref.thinkingLevel ? { thinkingLevel: ref.thinkingLevel } : {}),
-        },
+        config: resolved.selection.config,
+        ...(ref.reasoning || ref.thinkingLevel ? { preset } : {}),
         ...(ref.description ? { description: ref.description } : {}),
         ...(ref.strengths ? { strengths: ref.strengths } : {}),
       });
@@ -2734,6 +2744,7 @@ export function resolveSubagentModelSelection(
         modelId: selected.config.modelId,
       },
       config: selected.config,
+      ...(selected.preset ? { preset: selected.preset } : {}),
     },
   };
 }

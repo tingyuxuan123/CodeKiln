@@ -20,12 +20,17 @@ vi.mock('@/components/sidepanel/GitDiffPreview', () => ({ GitDiffPreview: () => 
 vi.mock('@/lib/sidePanelDock', () => ({ addSidePanelSubagent: vi.fn() }));
 
 const settings = vi.hoisted(() => ({
-  swarm: { roleDefaultModels: { general: 'gone/missing', readonly: 'p/fast', verifier: null } },
+  swarm: {
+    roleDefaultModels: { general: 'gone/missing', readonly: 'p/fast', verifier: null },
+    roleDefaultThinking: { general: 'off', readonly: 'low' },
+  },
+  meta: {} as Record<string, unknown>,
   updateSwarmSettings: vi.fn(),
 }));
 vi.mock('@/stores/settings', () => ({
   useSettingsStore: (select: (s: typeof settings) => unknown) => select(settings),
 }));
+vi.mock('@/stores/modelMeta', () => ({ useModelMeta: () => settings.meta }));
 vi.mock('@/stores/modelDirectory/useProviders', () => {
   const providers = [
     {
@@ -33,9 +38,28 @@ vi.mock('@/stores/modelDirectory/useProviders', () => {
       name: 'Provider',
       enabled: true,
       models: [
-        { id: 'fast', label: 'Fast' },
+        { id: 'fast', label: 'Fast', thinkingLevels: ['low', 'high'] },
         { id: 'disabled', enabled: false },
       ],
+    },
+    {
+      id: 'oauth',
+      name: 'OAuth',
+      oauthAccountKey: 'openai-codex',
+      enabled: true,
+      models: [{ id: 'pending' }],
+    },
+    {
+      id: 'other/family',
+      name: 'Ambiguous',
+      enabled: true,
+      models: [{ id: 'model', reasoning: 'off' }],
+    },
+    {
+      id: 'other',
+      name: 'Other',
+      enabled: true,
+      models: [{ id: 'family/model', thinkingLevels: ['low', 'high'] }],
     },
   ];
   return { useUsableProviders: () => providers };
@@ -129,6 +153,10 @@ describe('Swarm UI components', () => {
   let container: HTMLDivElement;
 
   beforeEach(() => {
+    settings.meta = {};
+    settings.swarm.roleDefaultModels.readonly = 'p/fast';
+    settings.swarm.roleDefaultThinking.readonly = 'low';
+    settings.updateSwarmSettings.mockClear();
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     container = document.createElement('div');
     document.body.appendChild(container);
@@ -147,10 +175,10 @@ describe('Swarm UI components', () => {
       const triggers = [
         ...container.querySelectorAll<HTMLButtonElement>('[data-slot="select-trigger"]'),
       ];
-      expect(triggers).toHaveLength(5);
+      expect(triggers).toHaveLength(8);
       expect(triggers[2].textContent).toContain('gone/missing');
-      expect(triggers[3].textContent).toContain('Provider / Fast');
-      expect(triggers[4].textContent).toContain('Follow coordinator / Auto-select');
+      expect(triggers[4].textContent).toContain('Provider / Fast');
+      expect(triggers[6].textContent).toContain('Follow coordinator / Auto-select');
       await act(async () => triggers[2].click());
       const options = [...document.querySelectorAll<HTMLElement>('[role="option"]')];
       expect(options[0]?.textContent).toContain('Follow coordinator / Auto-select');
@@ -160,6 +188,97 @@ describe('Swarm UI components', () => {
       expect(settings.updateSwarmSettings).toHaveBeenCalledWith({
         roleDefaultModels: { general: null },
       });
+    } finally {
+      await act(async () => root.unmount());
+    }
+  });
+
+  it('角色深度可以单独修改或恢复跟随，模型已知时只提供支持的档位', async () => {
+    const root = createRoot(container);
+    try {
+      await act(async () => root.render(<SwarmSettings />));
+      const levels = [
+        ...container.querySelectorAll<HTMLButtonElement>('[aria-label$="Thinking level"]'),
+      ];
+      expect(levels).toHaveLength(3);
+      expect(levels[0].textContent).toContain('Off');
+      expect(levels[1].textContent).toContain('Low');
+      expect(levels[2].textContent).toContain('Follow coordinator');
+      await act(async () => levels[1].click());
+      const options = [...document.querySelectorAll<HTMLElement>('[role="option"]')];
+      expect(options.map((o) => o.textContent)).toEqual([
+        'Follow coordinator',
+        'Off',
+        'Low',
+        'High',
+      ]);
+      await act(async () => options[3].click());
+      expect(settings.updateSwarmSettings).toHaveBeenLastCalledWith({
+        roleDefaultThinking: { readonly: 'high' },
+      });
+      await act(async () => levels[0].click());
+      await act(async () => document.querySelector<HTMLElement>('[role="option"]')!.click());
+      expect(settings.updateSwarmSettings).toHaveBeenLastCalledWith({
+        roleDefaultThinking: { general: null },
+      });
+    } finally {
+      await act(async () => root.unmount());
+    }
+  });
+
+  it.each([
+    ['xhigh', 'Extra', undefined],
+    ['max', 'Max', { source: 'unknown', reasoning: false, thinkingLevels: [] }],
+  ] as const)(
+    'OAuth 能力未就绪时保留 %s 的标签和选中项，已知后才钳位',
+    async (value, label, meta) => {
+      settings.swarm.roleDefaultModels.readonly = 'oauth/pending';
+      settings.swarm.roleDefaultThinking.readonly = value;
+      settings.meta = { pending: meta };
+      const root = createRoot(container);
+      try {
+        await act(async () => root.render(<SwarmSettings />));
+        const trigger = container.querySelectorAll<HTMLButtonElement>(
+          '[aria-label$="Thinking level"]'
+        )[1];
+        expect(trigger.textContent).toContain(label);
+        await act(async () => trigger.click());
+        expect(document.querySelector('[role="option"][aria-selected="true"]')?.textContent).toBe(
+          label
+        );
+        expect(settings.updateSwarmSettings).not.toHaveBeenCalled();
+        await act(async () => trigger.click());
+        settings.meta = {
+          pending: { source: 'catalog', reasoning: true, thinkingLevels: ['low', 'high'] },
+        };
+        await act(async () => root.render(<SwarmSettings />));
+        expect(trigger.textContent).toContain('High');
+        expect(settings.updateSwarmSettings).toHaveBeenCalledWith({
+          roleDefaultThinking: { readonly: 'high' },
+        });
+      } finally {
+        await act(async () => root.unmount());
+      }
+    }
+  );
+
+  it('角色能力按首个斜杠拆分服务商 id，保留模型 id 的内部斜杠', async () => {
+    settings.swarm.roleDefaultModels.readonly = 'other/family/model';
+    const root = createRoot(container);
+    try {
+      await act(async () => root.render(<SwarmSettings />));
+      const trigger = container.querySelectorAll<HTMLButtonElement>(
+        '[aria-label$="Thinking level"]'
+      )[1];
+      expect(trigger.textContent).toContain('Low');
+      expect(settings.updateSwarmSettings).not.toHaveBeenCalled();
+      await act(async () => trigger.click());
+      expect([...document.querySelectorAll('[role="option"]')].map((o) => o.textContent)).toEqual([
+        'Follow coordinator',
+        'Off',
+        'Low',
+        'High',
+      ]);
     } finally {
       await act(async () => root.unmount());
     }
@@ -339,6 +458,52 @@ describe('Swarm UI components', () => {
     });
     expect(onOpen).toHaveBeenCalledWith('alice');
     await act(async () => root.unmount());
+  });
+
+  it('下排工蜂发言时，消息位于所有蜂格上方，署名与正文里的点名分开', async () => {
+    const base = makeView();
+    const view = makeView({
+      workers: [
+        { ...base.workers[0], name: 'hall', hiveSlot: 0 },
+        { ...base.workers[1], name: 'verify', hiveSlot: 3 },
+      ],
+    });
+    const post = {
+      kind: 'message',
+      seq: 2,
+      at: 2000,
+      from: 'verify',
+      to: ['hall'],
+      intent: 'inform',
+      text: '@hall 完成副本的独立验收\n详细记录',
+    } as const;
+    const root = createRoot(container);
+    const render = (incoming: boolean) =>
+      act(async () =>
+        root.render(
+          <SwarmHiveView
+            view={view}
+            posts={incoming ? [post] : []}
+            selectedId="verify"
+            onSelectMember={vi.fn()}
+            onOpenMember={vi.fn()}
+          />
+        )
+      );
+    try {
+      await render(false);
+      await render(true);
+      const bubble = container.querySelector<HTMLElement>('[role="status"]')!;
+      const cells = [...container.querySelectorAll<HTMLElement>('[data-member]')];
+      const transform = cells[0].parentElement!.style.transform;
+      const scale = transform ? Number(transform.match(/^scale\(([^)]+)\)$/)?.[1]) : 1;
+      const firstRow = Math.min(...cells.map((cell) => Number.parseFloat(cell.style.top) * scale));
+      expect(Number.parseFloat(bubble.style.top)).toBeLessThan(firstRow);
+      expect(bubble.classList.contains('z-10')).toBe(true);
+      expect(bubble.textContent).toMatch(/^@verify.*@hall 完成副本的独立验收$/);
+    } finally {
+      await act(async () => root.unmount());
+    }
   });
 
   it('selects coordinator versions by conflict index without sending paths', async () => {

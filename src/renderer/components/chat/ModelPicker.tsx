@@ -116,7 +116,7 @@ export function resolvePickerCapabilities(
 }
 
 /** 档位显示文案的 t() key（不是已翻译文本）；沿用既有英文短词，字典里已配好中文译文 */
-const LEVEL_LABEL_KEYS: Record<ThinkingLevel, string> = {
+export const LEVEL_LABEL_KEYS: Record<ThinkingLevel, string> = {
   minimal: 'Min',
   low: 'Low',
   medium: 'Med',

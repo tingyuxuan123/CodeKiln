@@ -50,6 +50,11 @@ import type { PluginEventPlan, PluginToolDescriptor } from '@shared/extensionPlu
 import { DEFAULT_MAX_ACTIVE_COWORKERS } from '@shared/maxActiveCoworkers';
 import { pickModelCapabilityOverrides, positiveContextWindow } from '@shared/modelCatalog';
 import type { ModelDirectorySnapshot } from '@shared/modelDirectory';
+import {
+  clampProjectThinkingLevel,
+  supportedProjectThinkingLevels,
+  type ThinkingCapableModel,
+} from '@shared/modelThinking';
 import { isOauthAccountPool } from '@shared/oauthAccountPool';
 import { resolveOauthCatalogModel } from '@shared/oauthCatalog';
 import { disablePiOnlyOAuth, ensureAccountProvider } from '@shared/piAccounts';
@@ -373,6 +378,7 @@ interface SessionFactory {
     resolved?: ResolvedAgentTypeSpawnConfig;
     /** 主 agent 显式指定的模型,优先于 resolved/agentType 绑定模型 */
     modelOverride?: SpawnModelConfig;
+    modelPreset?: SubagentModelOption['preset'];
     /** 派发时 /thinking 档位，赢过模型条目预设 */
     thinkingOverride?: ChildThinkingLevel;
     identity: SessionIdentity | ChildSessionIdentity;
@@ -2914,9 +2920,11 @@ export class SessionSupervisor {
     const spawnStart = Date.now();
     const runtime = await this.getRuntime();
     const baseModel = await resolveSessionModel(runtime, model);
+    const requestedLevel = reasoningEnabled ? (thinkingLevel ?? 'medium') : 'off';
+    const sessionLevel = dream ? supportedSessionLevel(baseModel, requestedLevel) : requestedLevel;
     const piModel = applyReasoningToModel(
       { ...baseModel, compat: baseModel.compat ? { ...baseModel.compat } : undefined },
-      reasoningEnabled,
+      sessionLevel !== 'off',
       model.modelId
     );
     // 远程会话：ssh 执行器(ControlMaster 按 host 哈希共享连接) + 远端 AGENTS.md 单文件预取
@@ -2973,9 +2981,7 @@ export class SessionSupervisor {
               this.memoryClient.call(identity, { type: 'context-remote-query', tool, args }),
             config: () => {
               const current = (managedRef && limitsModelOf(managedRef.session)) ?? piModel;
-              const level =
-                managedRef?.session.thinkingLevel ??
-                (reasoningEnabled ? (thinkingLevel ?? 'medium') : 'off');
+              const level = managedRef?.session.thinkingLevel ?? sessionLevel;
               const adaptive =
                 current.compat &&
                 'forceAdaptiveThinking' in current.compat &&
@@ -3296,6 +3302,7 @@ export class SessionSupervisor {
         agentType,
         resolved,
         modelOverride,
+        modelPreset,
         thinkingOverride,
         identity: childIdentity,
         gate: childGate,
@@ -3458,17 +3465,22 @@ export class SessionSupervisor {
             : Promise.resolve([]);
         const selectedModel = modelOverride ?? resolved?.model ?? agentType?.model ?? model;
         const base = await resolveSessionModel(runtime, selectedModel);
-        // 派发 thinking > 类型预设 > 模型条目预设 > 父会话。
-        // 类型预设来源：typed-spawn 用 resolved（Main 组装的类型配置），
-        // coworker 直雇用 agentType（worker 侧快照）——此前 typed-spawn 不传，类型档被静默丢弃。
+        // typed-spawn 的会话预设已由 Main 合并，直雇则在这里叠加模型池预设。
+        // 两条路径都只用原始模型行解析 base，避免会话档位缩小物理能力。
         const childReasoning = resolveChildReasoning(
-          pickChildReasoningOverride(thinkingOverride, resolved ?? agentType, selectedModel),
+          pickChildReasoningOverride(thinkingOverride, resolved ?? agentType, {
+            ...selectedModel,
+            ...modelPreset,
+          }),
           reasoningEnabled,
           thinkingLevel
         );
+        const childLevel = swarm
+          ? supportedSessionLevel(base, childReasoning.level)
+          : childReasoning.level;
         const subModel = applyReasoningToModel(
           { ...base, compat: base.compat ? { ...base.compat } : undefined },
-          childReasoning.enabled,
+          childLevel !== 'off',
           selectedModel.modelId
         );
         if (isLockedEnso && (!typedIdentity || !askManager)) {
@@ -3762,7 +3774,7 @@ export class SessionSupervisor {
           agentDir: this.options.agentDir,
           modelRuntime: runtime,
           model: subModel,
-          thinkingLevel: childReasoning.level,
+          thinkingLevel: childLevel,
           noTools: 'builtin',
           customTools: subTools,
           resourceLoader: subLoader,
@@ -4220,7 +4232,7 @@ export class SessionSupervisor {
       agentDir: this.options.agentDir,
       modelRuntime: runtime,
       model: piModel,
-      thinkingLevel: reasoningEnabled ? (thinkingLevel ?? 'medium') : 'off',
+      thinkingLevel: sessionLevel,
       resourceLoader,
       noTools: 'builtin',
       ...(customTools.length > 0 ? { customTools } : {}),
@@ -4834,8 +4846,8 @@ export class SessionSupervisor {
       ? factory.agentTypes.find((type) => type.name === agentTypeName)
       : undefined;
     // 模型同样降级容错:resume/配置漂移时找不到就回 agentType/父模型(工具入口已前置校验)
-    const modelOverride = modelName
-      ? factory.subagentModels.find((option) => option.name === modelName)?.config
+    const modelOption = modelName
+      ? factory.subagentModels.find((option) => option.name === modelName)
       : undefined;
     const identity: SessionIdentity = { sessionId: coworkerId, generation: randomUUID() };
     const gate = new ApprovalGate(
@@ -4880,7 +4892,8 @@ export class SessionSupervisor {
       agentType,
       identity,
       pluginSource: { kind: 'coworker', name, ...(agentType ? { agentType: agentType.name } : {}) },
-      modelOverride,
+      modelOverride: modelOption?.config,
+      modelPreset: modelOption?.preset,
       thinkingOverride: thinking,
       gate,
       resumeFile,
@@ -7296,6 +7309,16 @@ function modelFamilyOf(modelId: string): string {
   if (id.includes('gemini')) return 'gemini';
   const vendor = id.split(/[-/_]/)[0];
   return vendor || id;
+}
+
+/** 跟随/回退选型可能绕过设置页的能力校验，必须在会话开关覆盖模型能力前判断。 */
+function supportedSessionLevel(
+  model: ThinkingCapableModel,
+  requested: ThinkingLevel | 'off'
+): ThinkingLevel | 'off' {
+  if (requested === 'off') return 'off';
+  const supported = supportedProjectThinkingLevels(model);
+  return supported.length ? clampProjectThinkingLevel(requested, supported) : 'off';
 }
 
 /**

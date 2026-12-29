@@ -168,6 +168,7 @@ export const SETTINGS_DATA_COVERAGE = {
   backgroundSizeMode: excluded('Appearance-only background decoration.'),
   backgroundRefreshNonce: excluded('Internal repaint nonce; not user-facing state.'),
   dreamModel: excluded('Local desktop dreaming model reference; metadata only.'),
+  dreamReasoning: excluded('Local desktop dreaming model reasoning preference.'),
   swarm: excluded('Local desktop Swarm multi-agent settings; metadata only.'),
 } satisfies Record<SettingsDataKey, CoverageDisposition>;
 
@@ -359,6 +360,7 @@ export const SETTINGS_ACTION_COVERAGE = {
     'Microcompaction context clearing is a device-local desktop session preference.'
   ),
   setDreamModel: excluded('Local desktop dreaming model reference; metadata only.'),
+  setDreamReasoning: excluded('Local desktop dreaming model reasoning preference.'),
   updateSwarmSettings: excluded('Local desktop Swarm multi-agent settings mutation.'),
 } satisfies Record<SettingsActionKey, CoverageDisposition>;
 

@@ -15,6 +15,8 @@ export interface MemberProgress {
   readonly session?: NonNullable<Member['session']>;
   readonly model?: string;
   readonly modelSource?: Member['modelSource'];
+  readonly modelPreset?: Member['modelPreset'];
+  readonly thinking?: Member['thinking'];
   readonly ranBackgroundCommand?: true;
   readonly claimedPaths?: readonly string[];
 }
@@ -36,7 +38,14 @@ export function recordMemberProgress(
       ? { todos: progress.todos, todoProgress: todoProgressOf(progress.todos) }
       : {}),
     session: progress.session ?? m.session,
-    ...(progress.model ? { model: progress.model, modelSource: progress.modelSource } : {}),
+    ...(progress.model
+      ? {
+          model: progress.model,
+          modelSource: progress.modelSource,
+          modelPreset: progress.modelPreset,
+          thinking: progress.thinking,
+        }
+      : {}),
     ranBackgroundCommand: m.ranBackgroundCommand || progress.ranBackgroundCommand === true,
   }));
   return tx.decision();

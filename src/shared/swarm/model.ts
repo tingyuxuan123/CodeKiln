@@ -1,3 +1,4 @@
+import type { AgentControlThinkingLevel, SubagentModelOption } from '../types/agent';
 import type { DeliveryIntent } from './deliveryIntent';
 import type { Asker, MemberName, Participant, Recipient } from './names';
 import type { RetryBudget } from './retryBudget';
@@ -211,6 +212,10 @@ interface MemberBase {
   readonly model: string | null;
   /** Missing on legacy records, whose model could be a display name rather than a verified ref. */
   readonly modelSource?: SwarmModelSource;
+  /** 所选池条目的原始会话预设。开关和深度分别继承，不能折算为派发档位。 */
+  readonly modelPreset?: SubagentModelOption['preset'];
+  /** 已确认模型对应的派发档位；缺省代表没有额外覆盖，不按当前角色设置反推。 */
+  readonly thinking?: AgentControlThinkingLevel;
   readonly session: { readonly id: string; readonly file: string } | null;
   readonly activity: MemberActivity;
   readonly usage: SwarmUsage;

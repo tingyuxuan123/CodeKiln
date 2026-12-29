@@ -166,6 +166,8 @@ export interface SettingsState {
   /** 智能压缩独立模型；null = 跟随当前会话模型 */
   smartCompactModel: DefaultModelRef | null;
   dreamModel: DefaultModelRef | null;
+  /** 独立于做梦模型引用；跟随默认模型时也保留，旧设置默认关闭。 */
+  dreamReasoning: SessionModelReasoning;
   /** 验证式压缩档位；缺省 auto */
   smartCompactMode: import('@shared/smartCompactMode').SmartCompactMode;
 
@@ -381,6 +383,7 @@ export interface SettingsState {
   setSmartCompactEnabled: (value: boolean) => void;
   setSmartCompactModel: (value: DefaultModelRef | null) => void;
   setDreamModel: (value: DefaultModelRef | null) => void;
+  setDreamReasoning: (value: SessionModelReasoning) => void;
   setSmartCompactMode: (value: import('@shared/smartCompactMode').SmartCompactMode) => void;
   setAutoUpdate: (value: boolean) => void;
   setAutoRestartWhenIdle: (value: boolean) => void;
@@ -551,8 +554,9 @@ export interface SettingsState {
   setUsageModelPricing: (modelId: string, pricing: ModelPricing) => boolean;
   removeUsageModelPricing: (modelId: string) => void;
   updateSwarmSettings: (
-    patch: Omit<Partial<SwarmSettings>, 'roleDefaultModels'> & {
+    patch: Omit<Partial<SwarmSettings>, 'roleDefaultModels' | 'roleDefaultThinking'> & {
       roleDefaultModels?: Partial<SwarmSettings['roleDefaultModels']>;
+      roleDefaultThinking?: Partial<SwarmSettings['roleDefaultThinking']>;
     }
   ) => void;
 }

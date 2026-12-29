@@ -419,6 +419,8 @@ export interface SubagentModelOption {
   name: string;
   strengths?: ModelStrength[];
   config: SpawnModelConfig;
+  /** 模型池条目的会话预设，不能参与 config 的物理能力解析。 */
+  preset?: Pick<ModelCapabilityOverrides, 'reasoning' | 'thinkingLevel'>;
   description?: string;
 }
 
@@ -1097,8 +1099,8 @@ export interface ResolvedAgentTypeSpawnConfig {
   model: SpawnModelConfig;
   tools: 'all' | 'readonly' | 'enso-locked';
   /**
-   * 类型级推理预设（子代理类型上配置的档位）：优先级 派发 thinking > 类型预设 >
-   * 模型条目预设 > 父会话。缺省 = 跟随模型条目/父会话。与 AgentTypeSpawnConfig 同语义。
+   * Main 合并的会话预设：派发 thinking > 类型预设 > 模型池预设。
+   * 缺省字段由 worker 继续跟随模型行或父会话。
    */
   reasoning?: ModelReasoningOverride;
   thinkingLevel?: ModelThinkingLevelOverride;
@@ -3176,10 +3178,23 @@ function parsePhysicalSpawnModelConfig(value: unknown): SpawnModelConfig | null 
   return value as unknown as SpawnModelConfig;
 }
 
+function validReasoningPreset(value: Record<string, unknown>): boolean {
+  return (
+    (value.reasoning === undefined ||
+      MODEL_REASONING_OVERRIDES.some((v) => v === value.reasoning)) &&
+    (value.thinkingLevel === undefined ||
+      MODEL_THINKING_LEVEL_OVERRIDES.some((v) => v === value.thinkingLevel))
+  );
+}
+
 function parseSubagentModelOption(value: unknown): SubagentModelOption | null {
   if (
     !isRecord(value) ||
-    !hasOnlyKeys(value, ['name', 'config', 'description', 'strengths']) ||
+    !hasOnlyKeys(value, ['name', 'config', 'description', 'strengths', 'preset']) ||
+    (value.preset !== undefined &&
+      (!isRecord(value.preset) ||
+        !hasOnlyKeys(value.preset, ['reasoning', 'thinkingLevel']) ||
+        !validReasoningPreset(value.preset))) ||
     (value.strengths !== undefined && !validStrengths(value.strengths)) ||
     !isNonEmptyString(value.name) ||
     !parseSpawnModelConfig(value.config) ||
@@ -3742,15 +3757,7 @@ function parseResolvedAgentTypeSpawnConfig(value: unknown): ResolvedAgentTypeSpa
   ) {
     return null;
   }
-  // 类型级推理预设：白名单取值，非法一律拒收（Main→worker 信任边界）
-  if (
-    (value.reasoning !== undefined &&
-      !MODEL_REASONING_OVERRIDES.includes(value.reasoning as ModelReasoningOverride)) ||
-    (value.thinkingLevel !== undefined &&
-      !MODEL_THINKING_LEVEL_OVERRIDES.includes(value.thinkingLevel as ModelThinkingLevelOverride))
-  ) {
-    return null;
-  }
+  if (!validReasoningPreset(value)) return null;
   if (
     (typeKey === 'agent:enso' &&
       (value.lockedProfileId !== ENSO_LOCKED_PROFILE_ID ||

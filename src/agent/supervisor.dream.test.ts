@@ -139,61 +139,74 @@ beforeEach(() => {
   });
 });
 
-it('locks dream session writeScope, omits bash and memory_write, and exposes publish_wiki', async () => {
-  const root = mkdtempSync(path.join(tmpdir(), 'enso-dream-sup-'));
-  const events: AgentWorkerEvent[] = [];
-  const supervisor = new SessionSupervisor({
-    emit: (event) => events.push(event),
-    agentDir: root,
-    sessionDir: root,
-  });
-  try {
-    supervisor.handleCommand({
-      type: 'spawn-parent',
-      identity: {
-        sessionId: 'dream-test-1',
-        generation: '11111111-1111-4111-8111-111111111111',
-      },
-      cwd: root,
-      model: {
-        api: 'openai-completions',
-        baseUrl: 'https://example.test/v1',
-        apiKey: 'secret',
-        modelId: 'model',
-        settingsProviderId: 'settings-provider',
-      },
-      approvalMode: 'auto-edits',
-      disabledTools: ['subagent', 'todo'],
-      dream: {
-        runId: 'run-1',
-        projectKey: 'a'.repeat(64),
-        writeScope: ['runs/aaaaaaaaaaaa/run-1/candidate/*.md'],
-      },
+it.each([
+  ['off', 'off'],
+  ['on', 'high'],
+] as const)(
+  'dream respects model reasoning=%s and keeps the locked tool profile',
+  async (reasoning, level) => {
+    const root = mkdtempSync(path.join(tmpdir(), 'enso-dream-sup-'));
+    const events: AgentWorkerEvent[] = [];
+    const supervisor = new SessionSupervisor({
+      emit: (event) => events.push(event),
+      agentDir: root,
+      sessionDir: root,
     });
-    for (let i = 0; i < 40; i += 1) {
-      if (events.some((event) => event.type === 'parent-ready')) break;
-      await new Promise<void>((resolve) => setImmediate(resolve));
-    }
-    expect(events.some((event) => event.type === 'parent-ready')).toBe(true);
-    const tools = mocks.customTools[0] ?? [];
-    const names = tools.map((tool) => tool.name);
-    expect(names).toContain('publish_wiki');
-    expect(names).not.toContain('memory_write');
-    expect(names).not.toContain('bash');
-    expect(names).not.toContain('subagent');
+    try {
+      supervisor.handleCommand({
+        type: 'spawn-parent',
+        identity: {
+          sessionId: 'dream-test-1',
+          generation: '11111111-1111-4111-8111-111111111111',
+        },
+        cwd: root,
+        model: {
+          api: 'openai-completions',
+          baseUrl: 'https://example.test/v1',
+          apiKey: 'secret',
+          modelId: 'model',
+          settingsProviderId: 'settings-provider',
+          reasoning,
+        },
+        reasoningEnabled: true,
+        thinkingLevel: 'high',
+        approvalMode: 'auto-edits',
+        disabledTools: ['subagent', 'todo'],
+        dream: {
+          runId: 'run-1',
+          projectKey: 'a'.repeat(64),
+          writeScope: ['runs/aaaaaaaaaaaa/run-1/candidate/*.md'],
+        },
+      });
+      for (let i = 0; i < 40; i += 1) {
+        if (events.some((event) => event.type === 'parent-ready')) break;
+        await new Promise<void>((resolve) => setImmediate(resolve));
+      }
+      expect(events.some((event) => event.type === 'parent-ready')).toBe(true);
+      expect(mocks.createAgentSession.mock.calls[0][0]).toMatchObject({
+        model: { reasoning: reasoning === 'on' },
+        thinkingLevel: level,
+      });
+      const tools = mocks.customTools[0] ?? [];
+      const names = tools.map((tool) => tool.name);
+      expect(names).toContain('publish_wiki');
+      expect(names).not.toContain('memory_write');
+      expect(names).not.toContain('bash');
+      expect(names).not.toContain('subagent');
 
-    // Mutation tool enforces candidate-only writeScope (apply_patch by default, write/edit if configured).
-    const writeTool =
-      tools.find((tool) => tool.name === 'write') ??
-      tools.find((tool) => tool.name === 'apply_patch');
-    expect(writeTool).toBeDefined();
-    const args =
-      writeTool!.name === 'apply_patch'
-        ? { input: '*** Begin Patch\n*** Add File: sop.md\n+hacked\n*** End Patch' }
-        : { path: 'sop.md', content: 'hacked' };
-    await expect(writeTool!.execute('c1', args)).rejects.toThrow(/write scope/);
-  } finally {
-    await supervisor.shutdown();
-    await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 30 });
+      // Mutation tool enforces candidate-only writeScope (apply_patch by default, write/edit if configured).
+      const writeTool =
+        tools.find((tool) => tool.name === 'write') ??
+        tools.find((tool) => tool.name === 'apply_patch');
+      expect(writeTool).toBeDefined();
+      const args =
+        writeTool!.name === 'apply_patch'
+          ? { input: '*** Begin Patch\n*** Add File: sop.md\n+hacked\n*** End Patch' }
+          : { path: 'sop.md', content: 'hacked' };
+      await expect(writeTool!.execute('c1', args)).rejects.toThrow(/write scope/);
+    } finally {
+      await supervisor.shutdown();
+      await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 30 });
+    }
   }
-});
+);

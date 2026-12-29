@@ -161,6 +161,7 @@ describe('Swarm role model hydration', () => {
       maxActiveWorkers: 2,
       workerDefaultModel: null,
       roleDefaultModels: { general: 'old/model', readonly: null, verifier: 'alt/verify' },
+      roleDefaultThinking: { general: null, readonly: null, verifier: null },
     };
     expect(store.getState().swarm).toEqual(saved);
     expect(writeKey).toHaveBeenLastCalledWith(
@@ -168,6 +169,31 @@ describe('Swarm role model hydration', () => {
       expect.objectContaining({ state: expect.objectContaining({ swarm: saved }) })
     );
     expect(await hydrate({ ...saved, workerDefaultModel: 'stale/model' })).toEqual(saved);
+  });
+
+  it('逐角色保存档位、还原跟随，切换模型和重读不串槽', async () => {
+    const store = settingsModule.useSettingsStore;
+    await hydrate({ roleDefaultThinking: { general: 'low', readonly: 'bogus', verifier: 'max' } });
+    expect(store.getState().swarm.roleDefaultThinking).toEqual({
+      general: 'low',
+      readonly: null,
+      verifier: 'max',
+    });
+    const update = store.getState().updateSwarmSettings;
+    update({ roleDefaultThinking: { readonly: 'off' } });
+    update({ roleDefaultModels: { general: 'p/org/model' } });
+    update({ roleDefaultThinking: { verifier: null } });
+    await flush();
+    const saved = store.getState().swarm;
+    expect(saved.roleDefaultModels.general).toBe('p/org/model');
+    expect(saved.roleDefaultThinking).toEqual({ general: 'low', readonly: 'off', verifier: null });
+    expect(writeKey).toHaveBeenLastCalledWith(
+      'enso-settings',
+      expect.objectContaining({
+        state: expect.objectContaining({ swarm: saved }),
+      })
+    );
+    expect(await hydrate(saved)).toEqual(saved);
   });
 
   it.each(['general', 'readonly', 'verifier'] as const)(
@@ -218,6 +244,37 @@ describe('Swarm role model hydration', () => {
           },
         },
       ]);
+    }
+  });
+});
+
+describe('Dream model reasoning', () => {
+  it('默认关，跟随默认模型时独立持久化；坏配置恢复关闭', async () => {
+    const store = settingsModule.useSettingsStore;
+    const off = { reasoningEnabled: false, thinkingLevel: 'medium' };
+    expect(store.getState().dreamReasoning).toEqual(off);
+    const pref = { reasoningEnabled: true, thinkingLevel: 'xhigh' } as const;
+    store.getState().setDreamModel({ providerId: 'p', modelId: 'm' });
+    store.getState().setDreamReasoning(pref);
+    store.getState().setDreamModel(null);
+    await flush();
+    expect(writeKey).toHaveBeenLastCalledWith(
+      'enso-settings',
+      expect.objectContaining({
+        state: expect.objectContaining({ dreamModel: null, dreamReasoning: pref }),
+      })
+    );
+    for (const dreamReasoning of [
+      { ...pref, thinkingLevel: 'huge' },
+      pref,
+      null,
+      pref,
+      undefined,
+    ]) {
+      const hydration = store.persist.rehydrate();
+      resolveRead({ 'enso-settings': { version: SETTINGS_VERSION, state: { dreamReasoning } } });
+      await hydration;
+      expect(store.getState().dreamReasoning).toEqual(dreamReasoning === pref ? pref : off);
     }
   });
 });

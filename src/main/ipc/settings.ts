@@ -25,6 +25,7 @@ import {
 import { parseImageGenerationSettings } from '@shared/imageGeneration';
 import { normalizeSshTimeoutSeconds } from '@shared/sshTimeout';
 import { IPC_CHANNELS, isEditMode, resolveEditMode } from '@shared/types';
+import { isSessionModelReasoning } from '@shared/types/agent';
 import { parseUiFontSize } from '@shared/uiFontSize';
 import { parseWorkspaceLayout } from '@shared/workspaceLayout';
 import { app, BrowserWindow, ipcMain } from 'electron';
@@ -85,6 +86,7 @@ export const SETTINGS_STATE_FIELDS = [
   'smartCompactModel',
   'smartCompactMode',
   'dreamModel',
+  'dreamReasoning',
   'swarm',
   'autoUpdate',
   'autoRestartWhenIdle',
@@ -183,6 +185,7 @@ const CONFIG_SYNC_EXCLUDED_STATE_FIELDS = new Set<SettingsStateField>([
   'designEnabled',
   'microcompactEnabled',
   'dreamModel',
+  'dreamReasoning',
   'approvalAutoManage',
   'approvalAllowThreshold',
   'hashlineEditEnabled',
@@ -387,6 +390,7 @@ function scheduleWrite(
     const state = objectRecord(store?.state);
     if (state) {
       let normalized = copyWithoutRetiredCompactionSettings(state);
+      if ('dreamReasoning' in state && !isSessionModelReasoning(state.dreamReasoning)) return false;
       if ('chatTypography' in state) {
         const typography = parseChatTypography(state.chatTypography);
         if (!typography) return false;
@@ -651,6 +655,8 @@ export function patchSettingsState(
     return { ok: false, error: 'Invalid edit mode' };
   } else if (targetField === 'microcompactEnabled' && typeof value !== 'boolean') {
     return { ok: false, error: 'Invalid microcompaction toggle' };
+  } else if (targetField === 'dreamReasoning' && !isSessionModelReasoning(value)) {
+    return { ok: false, error: 'Invalid dreaming reasoning settings' };
   } else if (targetField === 'chatTypography') {
     const typography = parseChatTypography(value);
     if (!typography) return { ok: false, error: 'Invalid chat typography' };
