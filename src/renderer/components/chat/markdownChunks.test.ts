@@ -1,6 +1,6 @@
 import remarkParse from 'remark-parse';
 import { unified } from 'unified';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { CHUNK_SIZE, splitMarkdownChunks } from './markdownChunks';
 
 const parser = unified().use(remarkParse);
@@ -12,6 +12,22 @@ function longText(n: number): string {
 describe('splitMarkdownChunks', () => {
   it('短文本只有一块', () => {
     expect(splitMarkdownChunks('你好').chunks).toEqual(['你好']);
+  });
+
+  it('无换行的长段落不能切出前缀，跨多个阈值也无需试解析分块', () => {
+    const parse = vi.spyOn(Object.getPrototypeOf(unified()), 'parse');
+    try {
+      let text = '段'.repeat(12000);
+      let split = splitMarkdownChunks(text);
+      for (let i = 0; i < 3; i++) {
+        text += '文'.repeat(500);
+        split = splitMarkdownChunks(text, split);
+        expect(split.chunks).toEqual([text]);
+      }
+      expect(parse).not.toHaveBeenCalled();
+    } finally {
+      parse.mockRestore();
+    }
   });
 
   it('长文本切出多块且拼接等于原文', () => {
@@ -66,5 +82,80 @@ describe('splitMarkdownChunks', () => {
     const { chunks } = splitMarkdownChunks(medium);
     expect(chunks.length).toBeGreaterThan(1);
     expect(chunks.join('')).toBe(medium);
+  });
+});
+
+describe('未闭合顶层代码围栏', () => {
+  it.each([
+    ['````', '\n'],
+    ['~~~', '\r\n'],
+    ['   ~~~', '\r'],
+    ['   ```', '\r\n'],
+  ])('%j + %j 每次追加与完整 code 节点一致', (opener, newline) => {
+    const marker = opener.trim();
+    let text = `引言\n\n${opener}ts filename="a.ts"${newline}  abc`;
+    let split = splitMarkdownChunks(text);
+    for (const part of [
+      newline,
+      '\tfoo',
+      newline,
+      '   🚀',
+      newline,
+      marker.slice(1),
+      newline,
+      `    ${marker}`,
+      newline,
+      '\r',
+      '\n',
+      '\ud83d',
+      '\ude80',
+      '\r',
+      '   ',
+      '\n',
+      'tail',
+      newline,
+    ]) {
+      text += part;
+      split = splitMarkdownChunks(text, split);
+      expect(split.chunks.join('')).toBe(text);
+      const expected = parser.parse(text).children.at(-1);
+      expect(expected?.type).toBe('code');
+      expect(split.openFence?.value).toBe(expected?.type === 'code' ? expected.value : null);
+    }
+    text += `  ${marker}${marker[0]} \t${newline}下一段`;
+    split = splitMarkdownChunks(text, split);
+    expect(split.openFence).toBeUndefined();
+    expect(split.chunks.join('')).toBe(text);
+    expect(parser.parse(split.chunks.at(-1)!).children.at(-1)?.type).toBe('paragraph');
+  });
+
+  it('开围栏行末 CRLF 跨快照，首行不会多出换行', () => {
+    const first = splitMarkdownChunks('~~~ts\r');
+    const next = splitMarkdownChunks('~~~ts\r\nabc\n', first);
+    expect(next.openFence?.value).toBe('abc');
+  });
+
+  it('围栏里的脚注、链接定义是代码，仍可增量追加', () => {
+    const body = '[a]: https://example.com\n[^1]: abc\n';
+    const text = `~~~\n${body}`;
+    const first = splitMarkdownChunks(text);
+    const grown = splitMarkdownChunks(`${text}end`, first);
+    expect(grown.openFence?.value).toBe(`${body}end`);
+    expect(grown.chunks.join('')).toBe(`${text}end`);
+  });
+
+  it('缩短、替换、闭合及嵌套围栏不复用原来的增量内容', () => {
+    const first = splitMarkdownChunks(`~~~\n${'abc\n'.repeat(400)}`);
+    expect(first.openFence).toBeDefined();
+    expect(splitMarkdownChunks('~~~\nnew', first).openFence?.value).toBe('new');
+    for (const text of [
+      '普通文本',
+      '> ~~~\n> abc',
+      '- ~~~\n  abc',
+      '    ~~~\n    abc',
+      '~~~\nabc\n~~~',
+    ]) {
+      expect(splitMarkdownChunks(text, first).openFence).toBeUndefined();
+    }
   });
 });

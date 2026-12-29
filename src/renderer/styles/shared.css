@@ -567,6 +567,11 @@
   from { opacity: 0; }
   to   { opacity: 1; }
 }
+/* 同位置的 span 由 React 复用，连续批次交替使用两组相同的关键帧。 */
+@keyframes t-stream-word-next {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
 @keyframes t-stream-block-in {
   from { opacity: 0; transform: translate3d(0, 3px, 0); }
   to   { opacity: 1; transform: translate3d(0, 0, 0); }
