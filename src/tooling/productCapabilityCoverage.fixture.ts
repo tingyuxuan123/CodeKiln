@@ -516,6 +516,7 @@ export const IPC_PRODUCT_COVERAGE = {
   AGENT_ABORT_RETRY: surfaces('conversations.abort'),
   AGENT_RETRY: surfaces('conversations.retry-turn'),
   AGENT_EVENT: excluded('Worker-to-renderer event stream transport.'),
+  AGENT_EVENT_SUBSCRIBE: excluded('Desktop chat event subscription transport.'),
   AGENT_SNAPSHOT: excluded('Worker recovery/debug snapshot transport.'),
   AGENT_CHILD_HISTORY_READ: excluded(
     'Read-only replay of an ended child safe journal; no product capability, no execution rights.'

@@ -195,8 +195,7 @@ function redactMemoryWriteEntry(value: unknown): unknown {
   return out;
 }
 
-function projectMemoryWriteArguments(args: unknown): unknown {
-  const cloned = structuredCloneSafe(args);
+function projectMemoryWriteArguments(cloned: unknown): unknown {
   if (isRecord(cloned)) {
     if (cloned.scope === 'project') return redactGlobalRefStrings(cloned);
     const out: Record<string, unknown> = {};
@@ -214,11 +213,6 @@ function projectMemoryWriteArguments(args: unknown): unknown {
     return out;
   }
   return typeof cloned === 'string' ? GLOBAL_MEMORY_PLACEHOLDER : cloned;
-}
-
-function projectQueryArguments(args: unknown): unknown {
-  const cloned = structuredCloneSafe(args);
-  return redactGlobalRefStrings(cloned);
 }
 
 function isGlobalQueryRecord(value: Record<string, unknown>): boolean {
@@ -318,10 +312,11 @@ function redactMemoryQueryContent(content: unknown): unknown {
 }
 
 function projectToolCallArguments(name: string, value: unknown): unknown {
-  if (name === 'memory_write') return capJson(projectMemoryWriteArguments(value));
-  if (MEMORY_QUERY_TOOLS.has(name) && value !== undefined)
-    return capJson(projectQueryArguments(value));
-  return capJson(structuredCloneSafe(value));
+  // 先断开源引用、截断循环，再让记忆脱敏遍历这棵有界的树。
+  const cloned = capJson(value);
+  if (name === 'memory_write') return projectMemoryWriteArguments(cloned);
+  if (MEMORY_QUERY_TOOLS.has(name)) return redactGlobalRefStrings(cloned);
+  return cloned;
 }
 
 function projectSnapshot(oldText: string, newText: string): ProjectedEditDiff {
@@ -628,6 +623,37 @@ function projectUsage(value: unknown): ProjectedMessage['usage'] | null {
   };
 }
 
+function isImagePart(
+  part: Record<string, unknown>
+): part is { type: 'image'; data: string; mimeType: string } {
+  return (
+    part.type === 'image' && typeof part.data === 'string' && typeof part.mimeType === 'string'
+  );
+}
+
+/** 只判断流式 assistant 是否已离开思考阶段，不复制正文、图片或工具参数。 */
+export function hasAssistantOutput(message: unknown): boolean {
+  if (!isRecord(message)) return false;
+  const visible = (text: unknown) => {
+    if (typeof text !== 'string') return false;
+    const clean = sanitizeProjectedText(text);
+    // capText 超限后会追加可见的省略号。
+    return clean.length > PROJECTED_TEXT_LIMIT || /\S/.test(clean);
+  };
+  const { content } = message;
+  if (typeof content === 'string') return visible(content);
+  return (
+    Array.isArray(content) &&
+    content.some(
+      (part) =>
+        isRecord(part) &&
+        (part.type === 'toolCall' ||
+          isImagePart(part) ||
+          (part.type === 'text' && visible(part.text)))
+    )
+  );
+}
+
 function projectContent(content: unknown, user: boolean): ProjectedPart[] {
   // user 消息的 content 可以是纯字符串
   if (typeof content === 'string')
@@ -640,15 +666,7 @@ function projectContent(content: unknown, user: boolean): ProjectedPart[] {
       },
     ];
   if (!Array.isArray(content)) return [];
-  const stripImageHints =
-    user &&
-    content.some(
-      (part) =>
-        isRecord(part) &&
-        part.type === 'image' &&
-        typeof part.data === 'string' &&
-        typeof part.mimeType === 'string'
-    );
+  const stripImageHints = user && content.some((part) => isRecord(part) && isImagePart(part));
   return content.map((part) => projectPart(part, user, stripImageHints));
 }
 
@@ -686,7 +704,7 @@ function projectPart(part: unknown, user: boolean, stripImageHints = false): Pro
       return projected;
     }
     case 'image':
-      if (typeof part.data === 'string' && typeof part.mimeType === 'string') {
+      if (isImagePart(part)) {
         return { type: 'image', data: part.data, mimeType: part.mimeType };
       }
       return { type: 'unknown' };
@@ -747,24 +765,46 @@ function capUserText(text: string): string {
   return result;
 }
 
-function capJson(value: unknown): unknown {
-  if (typeof value === 'string') return capText(value);
-  if (Array.isArray(value)) return value.map(capJson);
-  if (isRecord(value)) {
-    const out: Record<string, unknown> = {};
-    for (const [key, nested] of Object.entries(value)) out[key] = capJson(nested);
-    return out;
-  }
-  return value;
-}
+const MAX_JSON_DEPTH = 32;
 
-/** 断开与源对象的引用；不可序列化的参数收敛为 undefined */
-function structuredCloneSafe(value: unknown): unknown {
-  try {
-    return JSON.parse(JSON.stringify(value));
-  } catch {
-    return undefined;
+/** 只跟踪当前祖先链。不可表示的值在对象中省略，在数组中保留 null 占位。 */
+function capJson(input: unknown): unknown {
+  const ancestors = new Set<object>();
+  function visit(value: unknown, key: string, depth: number, applyToJSON = true): unknown {
+    if (typeof value === 'string') return capText(value);
+    if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+    if (value === null || typeof value === 'boolean') return value;
+    if (typeof value !== 'object' || depth >= MAX_JSON_DEPTH || ancestors.has(value))
+      return undefined;
+    try {
+      // 与 JSON 一样，Date 等对象的 toJSON 只在该位置调用一次（可返回自身）。
+      if (applyToJSON && 'toJSON' in value) {
+        const toJSON = value.toJSON;
+        if (typeof toJSON === 'function') return visit(toJSON.call(value, key), key, depth, false);
+      }
+      ancestors.add(value);
+      if (Array.isArray(value)) {
+        const out: unknown[] = [];
+        for (let i = 0; i < value.length; i++) {
+          out.push(visit(value[i], String(i), depth + 1) ?? null);
+        }
+        return out;
+      }
+      const out: Record<string, unknown> = {};
+      for (const name of Object.keys(value)) {
+        if (name === '__proto__') continue;
+        const nested = visit(Reflect.get(value, name), name, depth + 1);
+        if (nested !== undefined) out[name] = nested;
+      }
+      return out;
+    } catch {
+      // 第三方参数可能带会抛错的 getter 或 toJSON。
+      return undefined;
+    } finally {
+      ancestors.delete(value);
+    }
   }
+  return visit(input, '', 0);
 }
 
 /** pi codemode details.calls → 时间线摘要；args 是预览，取常见路径类字段做 summary */

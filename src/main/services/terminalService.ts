@@ -10,12 +10,18 @@ import { spawn } from 'node-pty';
 interface TerminalEntry {
   pty: IPty;
   sender: WebContents;
+  onDestroyed: () => void;
+  chunks: string[];
+  bufferedBytes: number;
+  flushTimer?: ReturnType<typeof setTimeout>;
 }
 
 const terminals = new Map<string, TerminalEntry>();
 /** kill 之后 native wait 线程仍可能活着；FreeEnvironment 前必须等 onExit，否则 TSFN 抛 C++ 异常 abort */
 const pendingPtys = new Set<IPty>();
 
+const PTY_FLUSH_MS = 12;
+const PTY_FLUSH_BYTES = 64 * 1024;
 const PTY_QUIT_SOFT_MS = 500;
 const PTY_QUIT_HARD_MS = 1500;
 const PTY_QUIT_POLL_MS = 20;
@@ -99,14 +105,42 @@ export function resolvePtySize(cols?: number, rows?: number): { cols: number; ro
   };
 }
 
+function flushTerminalData(termId: string, entry: TerminalEntry): void {
+  if (entry.flushTimer) clearTimeout(entry.flushTimer);
+  entry.flushTimer = undefined;
+  if (!entry.chunks.length) return;
+  const data = entry.chunks.join('');
+  entry.chunks.length = 0;
+  entry.bufferedBytes = 0;
+  try {
+    if (terminals.get(termId) === entry && !entry.sender.isDestroyed()) {
+      entry.sender.send(IPC_CHANNELS.TERMINAL_DATA, { termId, data });
+    }
+  } catch {
+    // 退出过程中 webContents 可能已不可用。
+  }
+}
+
+function removeTerminal(termId: string, entry: TerminalEntry): void {
+  flushTerminalData(termId, entry);
+  entry.sender.removeListener('destroyed', entry.onDestroyed);
+  terminals.delete(termId);
+}
+
 export function createTerminal(
   request: TerminalCreateRequest,
   sender: WebContents,
   spec: TerminalSpawnSpec
 ): TerminalCreateResult {
-  const existing = terminals.get(request.termId);
+  const { termId } = request;
+  const existing = terminals.get(termId);
   if (existing) {
-    existing.sender = sender;
+    if (existing.sender !== sender) {
+      flushTerminalData(termId, existing);
+      existing.sender.removeListener('destroyed', existing.onDestroyed);
+      existing.sender = sender;
+      sender.once('destroyed', existing.onDestroyed);
+    }
     // 已有 pty 不抖动 resize:SIGWINCH 会让 shell 重绘,看起来像「历史丢了只剩新 prompt」
     const cols = request.cols ?? existing.pty.cols;
     const rows = request.rows ?? existing.pty.rows;
@@ -128,29 +162,35 @@ export function createTerminal(
       rows,
       env: withUtf8Locale(spec.env ?? process.env),
     });
-    const entry: TerminalEntry = { pty, sender };
+    const entry: TerminalEntry = {
+      pty,
+      sender,
+      chunks: [],
+      bufferedBytes: 0,
+      onDestroyed: () => disposeTerminal(termId),
+    };
     pendingPtys.add(pty);
     pty.onData((data) => {
-      try {
-        if (!entry.sender.isDestroyed())
-          entry.sender.send(IPC_CHANNELS.TERMINAL_DATA, { termId: request.termId, data });
-      } catch {
-        // 退出过程中 webContents 可能已不可用
-      }
+      if (!data || terminals.get(termId) !== entry) return;
+      entry.chunks.push(data);
+      entry.bufferedBytes += Buffer.byteLength(data);
+      if (entry.bufferedBytes >= PTY_FLUSH_BYTES) flushTerminalData(termId, entry);
+      else entry.flushTimer ??= setTimeout(() => flushTerminalData(termId, entry), PTY_FLUSH_MS);
     });
     pty.onExit(({ exitCode }) => {
       pendingPtys.delete(pty);
-      terminals.delete(request.termId);
+      // kill 后的迟到退出不能删掉同名新 PTY，也不能给它发 EXIT。
+      if (terminals.get(termId) !== entry) return;
+      removeTerminal(termId, entry);
       try {
         if (!entry.sender.isDestroyed())
-          entry.sender.send(IPC_CHANNELS.TERMINAL_EXIT, { termId: request.termId, exitCode });
+          entry.sender.send(IPC_CHANNELS.TERMINAL_EXIT, { termId, exitCode });
       } catch {
-        // 同上
+        // 退出过程中 webContents 可能已不可用。
       }
     });
-    // 窗口销毁时回收 pty,避免孤儿 shell
-    sender.once('destroyed', () => disposeTerminal(request.termId));
-    terminals.set(request.termId, entry);
+    sender.once('destroyed', entry.onDestroyed);
+    terminals.set(termId, entry);
     return { ok: true };
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : String(error) };
@@ -173,7 +213,7 @@ export function resizeTerminal(termId: string, cols: number, rows: number): void
 export function disposeTerminal(termId: string): void {
   const entry = terminals.get(termId);
   if (!entry) return;
-  terminals.delete(termId);
+  removeTerminal(termId, entry);
   try {
     entry.pty.kill();
   } catch {

@@ -4,6 +4,7 @@ import path from 'node:path';
 import type { ModelRuntime } from '@earendil-works/pi-coding-agent';
 import type { AgentWorkerEvent } from '@shared/types/agent';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as projection from './projection';
 import type { SilentTurnKind } from './silentTurn';
 
 const mocks = vi.hoisted(() => ({
@@ -526,38 +527,162 @@ describe('SessionSupervisor terminal turn handling', () => {
     expect(parentSession.abort).toHaveBeenCalledTimes(1);
   });
 
-  it('流式增量合并下发：窗口内只发首帧与末帧，其他事件前先补发最新正文', async () => {
-    const { events, supervisor, parentSession } = await spawn();
+  describe('流式增量合并', () => {
     const assistant = (text: string) => ({
       role: 'assistant',
       content: [{ type: 'text', text }],
-      stopReason: 'stop',
     });
-    const upserts = () =>
-      events.flatMap((event) =>
-        event.type === 'message-upsert' && event.message.role === 'assistant'
-          ? [event.message.content.map((part) => ('text' in part ? part.text : '')).join('')]
-          : []
-      );
-    parentSession.emit({ type: 'agent_start' });
-    parentSession.emit({ type: 'message_start', message: assistant('') });
-    for (const text of ['a', 'ab', 'abc', 'abcd']) {
-      parentSession.emit({ type: 'message_update', message: assistant(text) });
+
+    async function start() {
+      const { events, supervisor, parentSession } = await spawn();
+      vi.useFakeTimers({ now: 1000 });
+      parentSession.emit({ type: 'message_start', message: assistant('') });
+      events.length = 0;
+      const update = (text: string) =>
+        parentSession.emit({ type: 'message_update', message: assistant(text) });
+      const upserts = () => events.filter((event) => event.type === 'message-upsert');
+      return { events, supervisor, parentSession, update, upserts };
     }
-    expect(upserts()).toEqual(['', 'a']);
-    await new Promise((resolve) => setTimeout(resolve, 120));
-    expect(upserts()).toEqual(['', 'a', 'abcd']);
 
-    parentSession.emit({ type: 'message_update', message: assistant('abcde') });
-    parentSession.emit({ type: 'message_update', message: assistant('abcdef') });
-    parentSession.emit({ type: 'tool_execution_start', toolCallId: 't1' });
-    const order = events.map((event) => event.type);
-    expect(upserts().at(-1)).toBe('abcdef');
-    expect(order.lastIndexOf('message-upsert')).toBeLessThan(order.lastIndexOf('tool-output'));
+    afterEach(() => {
+      vi.restoreAllMocks();
+      vi.useRealTimers();
+    });
 
-    parentSession.emit({ type: 'message_end', message: assistant('abcdefg') });
-    expect(upserts().at(-1)).toBe('abcdefg');
-    await supervisor.shutdown();
+    it('100 条只投影首尾两次，并按到达时间标记首 token 和思考结束', async () => {
+      const { supervisor, parentSession, update, upserts } = await start();
+      const project = vi.spyOn(projection, 'projectMessage');
+      for (let i = 1; i <= 100; i++) update('x'.repeat(i * 10));
+      expect(project).toHaveBeenCalledTimes(1);
+      expect(upserts()).toMatchObject([{ message: assistant('x'.repeat(10)) }]);
+      vi.advanceTimersByTime(32);
+      expect(project).toHaveBeenCalledTimes(2);
+      expect(upserts().at(-1)?.message).toMatchObject(assistant('x'.repeat(1000)));
+      vi.advanceTimersByTime(32);
+      expect(vi.getTimerCount()).toBe(0);
+      parentSession.emit({ type: 'message_start', message: assistant('') });
+      parentSession.emit({
+        type: 'message_update',
+        message: { role: 'assistant', content: [{ type: 'thinking', thinking: 'wait' }] },
+      });
+      vi.advanceTimersByTime(5);
+      update('first');
+      vi.advanceTimersByTime(27);
+      expect(upserts().at(-1)?.message.timing).toMatchObject({
+        firstTokenMs: 1064,
+        thinkingEndMs: 1069,
+      });
+      await supervisor.shutdown();
+    });
+
+    it('持续 320ms 每 16ms 更新，按 32ms 合并并保持序号和末帧', async () => {
+      const { supervisor, update, upserts } = await start();
+      const times: number[] = [];
+      for (let i = 1; i <= 20; i++) {
+        vi.advanceTimersByTime(16);
+        update('x'.repeat(i));
+        if (upserts().length > times.length) times.push(Date.now());
+      }
+      vi.advanceTimersByTime(16);
+      if (upserts().length > times.length) times.push(Date.now());
+      expect(upserts().length).toBeLessThanOrEqual(12);
+      expect(times).toEqual(Array.from({ length: 11 }, (_, i) => 1016 + 32 * i));
+      const seq = upserts().map((event) => event.seq);
+      expect(seq).toEqual(seq.map((_, i) => seq[0] + i));
+      expect(upserts().at(-1)?.message).toMatchObject(assistant('x'.repeat(20)));
+      await supervisor.shutdown();
+    });
+
+    it.each(['snapshot', 'all', 'reload-session'])(
+      '%s 先排空，再取正文和水位，之后无迟到帧',
+      async (kind) => {
+        const { supervisor, update, upserts, events } = await start();
+        for (let i = 1; i <= 20; i++) update('x'.repeat(i));
+        const lastSeq = upserts()[0].seq;
+        if (kind === 'reload-session') {
+          supervisor.handleCommand({
+            type: 'reload-session',
+            sessionId: parent.sessionId,
+            requestId: 'manual',
+          });
+        } else if (kind === 'all') {
+          supervisor.handleCommand({ type: 'snapshot' });
+        } else {
+          supervisor.handleCommand({
+            type: 'snapshot',
+            sessionId: parent.sessionId,
+            ifSynced: { generation: parent.generation, lastSeq },
+          });
+        }
+        const latest = assistant('x'.repeat(20));
+        expect(events.at(-2)).toMatchObject({
+          type: 'message-upsert',
+          seq: lastSeq + 1,
+          message: latest,
+        });
+        const snapshot = { messages: [latest] };
+        expect(events.at(-1)).toMatchObject(
+          kind === 'reload-session'
+            ? { type: 'session-reloaded', result: { ok: true, seq: lastSeq + 1, snapshot } }
+            : {
+                type: 'snapshot',
+                sessions: [snapshot],
+                ...(kind === 'snapshot' ? { snapshotSeq: lastSeq + 1 } : {}),
+              }
+        );
+        vi.advanceTimersByTime(100);
+        expect(upserts()).toHaveLength(2);
+        await supervisor.shutdown();
+      }
+    );
+
+    it('没有 message_start 也能补入首条，释放会话后不再发迟到正文', async () => {
+      const { supervisor, parentSession, events } = await spawn();
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      events.length = 0;
+      const update = (text: string) =>
+        parentSession.emit({ type: 'message_update', message: assistant(text) });
+      update('a');
+      update('ab');
+      supervisor.handleCommand({ type: 'release-parent', identity: parent });
+      await waitFor(events, 'parent-ended');
+      expect(events).toMatchObject([
+        { type: 'message-upsert', index: 0, message: assistant('a') },
+        { type: 'message-upsert', index: 0, message: assistant('ab') },
+        { type: 'parent-ended' },
+      ]);
+      update('late');
+      expect(vi.getTimerCount()).toBe(0);
+      await supervisor.shutdown();
+    });
+
+    it('工具开始前发完最新正文，message_end 和 shutdown 清理未发数据与定时器', async () => {
+      const { supervisor, parentSession, events, update, upserts } = await start();
+      update('a');
+      update('ab');
+      parentSession.emit({ type: 'tool_execution_start', toolCallId: 't1' });
+      const seq = upserts()[0].seq;
+      expect(events).toMatchObject([
+        { type: 'message-upsert', seq, message: assistant('a') },
+        { type: 'message-upsert', seq: seq + 1, message: assistant('ab') },
+        { type: 'tool-output', seq: seq + 2, toolCallId: 't1' },
+      ]);
+      update('abc');
+      update('abcd');
+      parentSession.emit({ type: 'message_end', message: assistant('abcde') });
+      expect(
+        upserts()
+          .slice(-2)
+          .map((event) => event.message)
+      ).toMatchObject([assistant('abcd'), assistant('abcde')]);
+      expect(vi.getTimerCount()).toBe(0);
+      update('abcdef');
+      update('abcdefg');
+      await supervisor.shutdown();
+      update('late');
+      expect(vi.getTimerCount()).toBe(0);
+      expect(upserts().at(-1)?.message).toMatchObject(assistant('abcdefg'));
+    });
   });
 
   describe('前台中止后的子代理完成通知', () => {

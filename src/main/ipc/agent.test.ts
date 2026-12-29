@@ -1,3 +1,4 @@
+import { EventEmitter } from 'node:events';
 import {
   mkdirSync,
   mkdtempSync,
@@ -108,6 +109,7 @@ const mocks = vi.hoisted(() => ({
   listAllowedDeviceAccess: vi.fn(),
   forgetDeviceAccess: vi.fn(),
   broadcast: vi.fn(),
+  windows: vi.fn<() => unknown[]>(() => []),
   mobileForAgent: vi.fn(),
   mobileGrant: vi.fn((): string | null => 'android:test'),
   mobileRevoke: vi.fn(),
@@ -145,7 +147,7 @@ vi.mock('../services/extensionPlugins', () => ({
 
 vi.mock('electron', () => ({
   app: { getPath: vi.fn(() => mocks.userData) },
-  BrowserWindow: { getAllWindows: vi.fn(() => []) },
+  BrowserWindow: { getAllWindows: mocks.windows },
   powerMonitor: { on: vi.fn() },
   ipcMain: {
     handle: vi.fn((channel: string, handler: (...args: unknown[]) => unknown) => {
@@ -173,6 +175,8 @@ vi.mock('../services/deviceTools', () => ({
 vi.mock('../windows/createAppWindow', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../windows/createAppWindow')>()),
   sendToAllWindows: mocks.broadcast,
+  getWindowWebContents: (win: { workbench?: unknown; webContents: unknown }) =>
+    win.workbench ?? win.webContents,
 }));
 vi.mock('../services/sessionFileCleanup', () => ({
   removeConversationSessionFiles: mocks.cleanupSessionFiles,
@@ -827,6 +831,89 @@ describe('agent IPC Main identity boundary', () => {
 
   it('派发 host 接上子代理模型解析，模型覆盖才不会被当成档案禁止', () => {
     expect(mocks.dispatchHost.resolveSubagentModel).toBe(resolveSubagentModelSelection);
+  });
+
+  it('聊天正文只推到已登记的顶层工作台与快照请求方，手机和非正文保持原分发', () => {
+    const contents = (id: number) =>
+      Object.assign(new EventEmitter(), {
+        id,
+        mainFrame: {},
+        isDestroyed: vi.fn(() => false),
+        send: vi.fn(),
+      });
+    const shell = contents(1);
+    const workbench = contents(2);
+    const settings = contents(3);
+    const chat = contents(4);
+    const other = contents(5);
+    const from = (sender: ReturnType<typeof contents>) => ({
+      sender,
+      senderFrame: sender.mainFrame,
+    });
+    mocks.windows.mockReturnValue([
+      { webContents: shell, workbench, isDestroyed: () => false },
+      { webContents: settings, isDestroyed: () => false },
+      { webContents: chat, isDestroyed: () => false },
+    ]);
+    const subscribe = mocks.handlers.get(IPC_CHANNELS.AGENT_EVENT_SUBSCRIBE)!;
+    const snapshot = mocks.handlers.get(IPC_CHANNELS.AGENT_SNAPSHOT)!;
+    const emit = mocks.setAgentEventListener.mock.calls.at(-1)![0];
+    const identity = { sessionId: 'chat', generation: crypto.randomUUID() };
+    const message = {
+      type: 'message-upsert',
+      identity,
+      seq: 1,
+      index: 0,
+      message: { role: 'assistant', content: [] },
+    };
+    const output = { type: 'tool-output', identity, seq: 2, toolCallId: 't', output: 'data' };
+    const status = { type: 'status', identity, seq: 3, status: 'running' };
+    mocks.broadcast.mockClear();
+    mocks.forwardPair.mockClear();
+    try {
+      subscribe(from(workbench), true);
+      subscribe(from(workbench), true);
+      subscribe(from(shell), true);
+      subscribe(from(other), true);
+      subscribe({ ...from(settings), senderFrame: {} }, true);
+      subscribe(from(settings), 'true');
+      snapshot(from(settings), null);
+      snapshot({ ...from(settings), senderFrame: {} });
+      emit(message);
+      // 首条正文只靠订阅送达，随后快照补登记不能重复投递。
+      snapshot(from(workbench));
+      emit(output);
+      expect(workbench.send.mock.calls).toEqual([
+        [IPC_CHANNELS.AGENT_EVENT, message],
+        [IPC_CHANNELS.AGENT_EVENT, output],
+      ]);
+      expect(workbench.listenerCount('destroyed')).toBe(1);
+      expect(mocks.broadcast).not.toHaveBeenCalledWith(IPC_CHANNELS.AGENT_EVENT, expect.anything());
+      expect(mocks.forwardPair.mock.calls).toEqual([[message], [output]]);
+      expect(chat.send).not.toHaveBeenCalled();
+      emit(status);
+      expect(mocks.broadcast).toHaveBeenCalledWith(IPC_CHANNELS.AGENT_EVENT, status);
+      snapshot(from(chat), 'chat');
+      workbench.emit('destroyed');
+      const update = { ...output, seq: 4 };
+      emit(update);
+      expect(workbench.send).toHaveBeenCalledTimes(2);
+      expect(chat.send).toHaveBeenCalledExactlyOnceWith(IPC_CHANNELS.AGENT_EVENT, update);
+      subscribe(from(chat), false);
+      emit({ ...output, seq: 5 });
+      expect(chat.send).toHaveBeenCalledTimes(1);
+      snapshot(from(chat));
+      emit({ ...output, seq: 6 });
+      expect(chat.send).toHaveBeenCalledTimes(2);
+      expect(chat.listenerCount('destroyed')).toBe(1);
+      chat.isDestroyed.mockReturnValue(true);
+      emit({ ...output, seq: 7 });
+      expect(chat.send).toHaveBeenCalledTimes(2);
+      for (const excluded of [shell, settings, other]) expect(excluded.send).not.toHaveBeenCalled();
+    } finally {
+      for (const sender of [shell, workbench, settings, chat, other]) sender.emit('destroyed');
+      mocks.windows.mockReturnValue([]);
+    }
   });
 
   it('snapshot 仅透传已就绪会话的合法水位；Main 仍需恢复时退回无条件请求', () => {

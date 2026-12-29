@@ -1,10 +1,19 @@
-import { describe, expect, it, vi } from 'vitest';
+import { EventEmitter } from 'node:events';
+import { IPC_CHANNELS } from '@shared/types';
+import type { WebContents } from 'electron';
+import { type IPty, spawn } from 'node-pty';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   createPtyQuitDrain,
+  createTerminal,
+  disposeAllTerminals,
+  disposeTerminal,
+  hasPendingPtys,
   pickSessionCwd,
   resolvePtySize,
   runPtyQuitIdle,
   withUtf8Locale,
+  writeTerminal,
 } from './terminalService';
 
 const exists = (dir: string) => dir === '/wt' || dir === '/proj';
@@ -164,5 +173,148 @@ describe('runPtyQuitIdle', () => {
     });
     expect(waited).toEqual([40, 80]);
     expect(forceKill).toHaveBeenCalledOnce();
+  });
+});
+
+vi.mock('node-pty', () => ({ spawn: vi.fn() }));
+
+describe('PTY 数据合批', () => {
+  const live = new Set<EventEmitter>();
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    disposeAllTerminals();
+    for (const pty of live) pty.emit('exit', { exitCode: 0 });
+    live.clear();
+    vi.useRealTimers();
+  });
+
+  function open(termId: string) {
+    const pty = new EventEmitter();
+    live.add(pty);
+    const write = vi.fn();
+    vi.mocked(spawn).mockReturnValueOnce({
+      onData: pty.on.bind(pty, 'data'),
+      onExit: pty.on.bind(pty, 'exit'),
+      kill: vi.fn(),
+      write,
+    } as unknown as IPty);
+    const sender = Object.assign(new EventEmitter(), {
+      send: vi.fn(),
+      isDestroyed: vi.fn(() => false),
+    });
+    expect(
+      createTerminal({ termId }, sender as unknown as WebContents, {
+        file: 'sh',
+        args: [],
+        cwd: '/',
+      })
+    ).toEqual({ ok: true });
+    return {
+      data: (chunk: string) => pty.emit('data', chunk),
+      exit: () => {
+        live.delete(pty);
+        pty.emit('exit', { exitCode: 7 });
+      },
+      sender,
+      write,
+      sent: sender.send.mock.calls,
+    };
+  }
+
+  it('10ms 内 1000 个 20B 小块有序合并，各终端独立计时', () => {
+    const a = open('a');
+    const b = open('b');
+    const chunks = Array.from({ length: 1000 }, (_, i) => String(i).padStart(20, '0'));
+    for (const [index, chunk] of chunks.entries()) {
+      a.data(chunk);
+      if (index % 100 === 99) vi.advanceTimersByTime(1);
+    }
+    b.data('另一个终端');
+    expect(a.sent).toHaveLength(0);
+    vi.advanceTimersByTime(2);
+    expect(a.sent).toEqual([[IPC_CHANNELS.TERMINAL_DATA, { termId: 'a', data: chunks.join('') }]]);
+    expect(b.sent).toHaveLength(0);
+    vi.advanceTimersByTime(10);
+    expect(b.sent).toEqual([[IPC_CHANNELS.TERMINAL_DATA, { termId: 'b', data: '另一个终端' }]]);
+  });
+
+  it('UTF-8 字节达到 64 KiB 立即发送，清掉旧定时器', () => {
+    const a = open('a');
+    const data = '你'.repeat(21845);
+    a.data(data);
+    expect(a.sent).toHaveLength(0);
+    a.data('!');
+    expect(a.sent).toEqual([[IPC_CHANNELS.TERMINAL_DATA, { termId: 'a', data: `${data}!` }]]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('退出前排空最后字节，先 DATA 后 EXIT', () => {
+    const a = open('a');
+    a.data('tail');
+    a.data('!');
+    a.exit();
+    expect(a.sent).toEqual([
+      [IPC_CHANNELS.TERMINAL_DATA, { termId: 'a', data: 'tail!' }],
+      [IPC_CHANNELS.TERMINAL_EXIT, { termId: 'a', exitCode: 7 }],
+    ]);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(hasPendingPtys()).toBe(false);
+  });
+
+  it('dispose 同步排空，旧 PTY 的回调不影响同名新终端，quit 仍等 native 退出', () => {
+    const a = open('a');
+    a.data('before');
+    disposeTerminal('a');
+    expect(a.sent).toEqual([[IPC_CHANNELS.TERMINAL_DATA, { termId: 'a', data: 'before' }]]);
+    expect(vi.getTimerCount()).toBe(0);
+    const next = open('a');
+    a.data('late');
+    a.exit();
+    a.sender.emit('destroyed');
+    next.data('next');
+    next.data('!');
+    disposeAllTerminals();
+    expect(hasPendingPtys()).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
+    vi.advanceTimersByTime(50);
+    expect(a.sent).toHaveLength(1);
+    expect(next.sent).toEqual([[IPC_CHANNELS.TERMINAL_DATA, { termId: 'a', data: 'next!' }]]);
+    next.exit();
+    expect(hasPendingPtys()).toBe(false);
+  });
+
+  it('换绑 sender 时先给旧窗口排空，旧窗口销毁不影响新窗口', () => {
+    const a = open('a');
+    a.data('old');
+    const sender = Object.assign(new EventEmitter(), { send: vi.fn(), isDestroyed: () => false });
+    expect(
+      createTerminal({ termId: 'a' }, sender as unknown as WebContents, {
+        file: 'sh',
+        args: [],
+        cwd: '/',
+      })
+    ).toEqual({ ok: true });
+    expect(a.sent).toEqual([[IPC_CHANNELS.TERMINAL_DATA, { termId: 'a', data: 'old' }]]);
+    a.sender.emit('destroyed');
+    writeTerminal('a', 'input');
+    expect(a.write).toHaveBeenCalledWith('input');
+    a.data('new');
+    a.exit();
+    expect(sender.send.mock.calls).toEqual([
+      [IPC_CHANNELS.TERMINAL_DATA, { termId: 'a', data: 'new' }],
+      [IPC_CHANNELS.TERMINAL_EXIT, { termId: 'a', exitCode: 7 }],
+    ]);
+  });
+
+  it('sender 销毁时丢弃缓冲，不发迟到数据', () => {
+    const a = open('a');
+    a.data('unread');
+    a.sender.isDestroyed.mockReturnValue(true);
+    a.sender.emit('destroyed');
+    expect(vi.getTimerCount()).toBe(0);
+    a.exit();
+    expect(a.sent).toHaveLength(0);
   });
 });

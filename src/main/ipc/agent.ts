@@ -66,7 +66,7 @@ import {
   parseParentSourceBindingRequest,
 } from '@shared/types/mentions';
 import type { PairCreatedSession } from '@shared/types/pair';
-import { app, ipcMain, powerMonitor, type WebContents, webContents } from 'electron';
+import { app, BrowserWindow, ipcMain, powerMonitor, type WebContents, webContents } from 'electron';
 import { deviceToolCall } from '../../agent-host/devices/main';
 import { ActiveConversationRegistry } from '../services/activeConversationRegistry';
 import { AgentDispatchService } from '../services/agentDispatchService';
@@ -224,7 +224,7 @@ import { titleModelCandidates } from '../services/titleSummary';
 import { parseTurnDiffRequest, readTurnDiff } from '../services/turnDiff';
 import { ingestSessionJsonl } from '../services/usage/ledgerStore';
 import { resolveSystemGit, WorkingCopyService } from '../services/workingCopy';
-import { sendToAllWindows } from '../windows/createAppWindow';
+import { getWindowWebContents, sendToAllWindows } from '../windows/createAppWindow';
 import { isMainWebContents } from '../windows/MainWindow';
 import { agentSessionIndex, capabilityGateway, handleCapabilityInvoke } from './capabilities';
 import { isDeviceSender, registerDeviceAccessHandlers } from './deviceHost';
@@ -624,6 +624,40 @@ export function isSelectedLocalRoot(owner: number, id: string): boolean {
   return sourceBindings?.isSelectedLocalRoot(owner, id) ?? false;
 }
 
+const agentEventSubscribers = new Set<WebContents>();
+const watchedAgentSubscribers = new WeakSet<WebContents>();
+
+function setAgentEventSubscription(
+  event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent,
+  subscribe: unknown
+): void {
+  const { sender, senderFrame } = event;
+  if (
+    typeof subscribe !== 'boolean' ||
+    !senderFrame ||
+    sender.isDestroyed() ||
+    senderFrame !== sender.mainFrame
+  )
+    return;
+  if (!subscribe) {
+    agentEventSubscribers.delete(sender);
+    return;
+  }
+  if (agentEventSubscribers.has(sender)) return;
+  // 主工作台是 WebContentsView，排除窗口空壳、子 frame 和独立 guest。
+  if (
+    !BrowserWindow.getAllWindows().some(
+      (win) => !win.isDestroyed() && getWindowWebContents(win) === sender
+    )
+  )
+    return;
+  agentEventSubscribers.add(sender);
+  if (!watchedAgentSubscribers.has(sender)) {
+    watchedAgentSubscribers.add(sender);
+    sender.once('destroyed', () => agentEventSubscribers.delete(sender));
+  }
+}
+
 function broadcastAgentEvent(event: RendererAgentEvent): void {
   for (const change of pluginSessionStates.observe(event)) {
     const conversation = sourceAuthority?.conversation(change.sessionId);
@@ -641,10 +675,24 @@ function broadcastAgentEvent(event: RendererAgentEvent): void {
       )
       .catch((error) => console.warn('[plugins] session_status failed:', error));
   }
-  try {
-    sendToAllWindows(IPC_CHANNELS.AGENT_EVENT, event);
-  } catch {
-    // renderer 已崩但 webContents 对象还在：Render frame was disposed
+  if (event.type === 'message-upsert' || event.type === 'tool-output') {
+    for (const contents of agentEventSubscribers) {
+      if (contents.isDestroyed()) {
+        agentEventSubscribers.delete(contents);
+        continue;
+      }
+      try {
+        contents.send(IPC_CHANNELS.AGENT_EVENT, event);
+      } catch {
+        // 单个窗口重载期间 frame 可能已释放，继续投递给其他订阅者。
+      }
+    }
+  } else {
+    try {
+      sendToAllWindows(IPC_CHANNELS.AGENT_EVENT, event);
+    } catch {
+      // renderer 已崩但 webContents 对象还在：Render frame was disposed
+    }
   }
   maybeNotify(event);
   if (event.type === 'snapshot' && event.snapshotSeq !== undefined) {
@@ -3550,10 +3598,14 @@ export function registerAgentHandlers(): void {
     }
   );
 
+  ipcMain.on(IPC_CHANNELS.AGENT_EVENT_SUBSCRIBE, setAgentEventSubscription);
   ipcMain.handle(
     IPC_CHANNELS.AGENT_SNAPSHOT,
-    (_event, sessionId: unknown, ifSynced: unknown): AgentActionResult => {
-      if (sessionId === undefined && ifSynced === undefined) return requestSnapshot();
+    (event, sessionId: unknown, ifSynced: unknown): AgentActionResult => {
+      if (sessionId === undefined && ifSynced === undefined) {
+        setAgentEventSubscription(event, true);
+        return requestSnapshot();
+      }
       const command = parseAgentCommand({
         type: 'snapshot',
         sessionId,
@@ -3561,6 +3613,7 @@ export function registerAgentHandlers(): void {
       });
       if (command?.type !== 'snapshot' || !command.sessionId)
         return { ok: false, error: 'invalid snapshot request' };
+      setAgentEventSubscription(event, true);
       // Main 尚未接到同代 ready 时仍需通过 snapshot 恢复索引，不能由某个窗口免掉。
       if (
         command.ifSynced &&
