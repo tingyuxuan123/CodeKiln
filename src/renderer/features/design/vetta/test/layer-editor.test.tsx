@@ -36,7 +36,8 @@ async function mount(initial = source, slowSave?: Promise<boolean>, unmeasured: 
 	document.body.append(host, world);
 	const root = createRoot(host);
 	cleanups.push(() => { act(() => root.unmount()); host.remove(); world.remove(); });
-	const saveLayerEdit = vi.fn(async (_: string, before: string, after: string, _options?: { transition?: LayerTransition; nudge?: readonly number[] }) => {
+	const saveLayerEdit = vi.fn(async (_: string, before: string, after: string, options?: { transition?: LayerTransition; nudge?: readonly number[]; verify?: () => Promise<boolean> }) => {
+		if (options?.verify && !(await options.verify())) return false;
 		if (slowSave) return slowSave;
 		if (before !== file) return false;
 		file = after;
@@ -687,6 +688,168 @@ const dynamic = 'export default function Screen() { return <Orders id="closed" /
 const elements: ElementLayer[] = [0, 1].map((i) => ({
 	key: `1.${i + 1}.2:12345678`, kind: "text", name: "保证金", style: { left: 300, top: 420 + i * 80, width: 150, height: 30, fontSize: 24, color: "#123456" },
 }));
+
+const blocks: ElementLayer[] = [20, 80, 210].map((left, i) => ({
+	key: `1.${i + 1}:ab123456`, name: `标题 ${i}`, kind: "text", text: `标题 ${i}`,
+	style: { left, top: 40 + i * 10, width: 40 + i * 10, height: 20 },
+}));
+
+function clickRow(button: HTMLButtonElement, init: MouseEventInit = {}) {
+	act(() => { button.dispatchEvent(new MouseEvent("click", { bubbles: true, ...init })); });
+}
+
+it("渲染态列表可增减不连续图层，区间选择后仅移动中间项，保留实例覆盖并整批撤销", async () => {
+	const before = updateElementRule(dynamic, blocks[1].key, { left: 2, opacity: 0.5 }, "保留文案")!;
+	const { host, row, world, props, read, saveLayerEdit, replay } = await mount(before, undefined, false, undefined, blocks);
+	const picked = () => world.querySelector<HTMLElement>("[data-layer-selection]")?.dataset.layerSelection;
+	clickRow(row(0));
+	clickRow(row(2), { metaKey: true });
+	expect(picked()).toBe("0 2");
+	expect(host.querySelector<HTMLButtonElement>('[aria-label="layer.align.distributeX"]')?.disabled).toBe(true);
+	clickRow(row(2), { ctrlKey: true });
+	expect(picked()).toBe("0");
+	clickRow(row(2), { shiftKey: true });
+	expect(picked()).toBe("0 1 2");
+	expect(host.querySelectorAll('[data-layer-row][aria-pressed="true"]')).toHaveLength(3);
+	expect(host.querySelectorAll('button[aria-label^="layer.align."]')).toHaveLength(9);
+	expect(host.querySelector("textarea")).toBeNull();
+	await command(row(2), "Delete");
+	expect(saveLayerEdit).not.toHaveBeenCalled();
+	await pressButton(host, "align.distributeX");
+	expect(elementRules(read())).toEqual([{ key: blocks[1].key, style: { left: 30, opacity: 0.5 }, text: "保留文案" }]);
+	expect(saveLayerEdit).toHaveBeenCalledTimes(1);
+	await pressButton(host, "align.top");
+	expect(elementRules(read())).toEqual([
+		{ key: blocks[1].key, style: { left: 30, top: -10, opacity: 0.5 }, text: "保留文案" },
+		{ key: blocks[2].key, style: { top: -20 } },
+	]);
+	expect(saveLayerEdit).toHaveBeenCalledTimes(2);
+	await pressButton(host, "align.top");
+	expect(saveLayerEdit).toHaveBeenCalledTimes(2);
+	replay(before);
+	expect(props.bridge.previewElementStyle).toHaveBeenLastCalledWith("home", null);
+	expect(picked()).toBe("0 1 2");
+	expect(world.querySelector<HTMLElement>('[data-layer-member="1"]')?.style.left).toBe("82px");
+});
+
+it("渲染态异步命中支持 Shift 点选、整体拖动预览取消和方向键，不把流式尺寸写死", async () => {
+	const { props, world, row, render, read, saveLayerEdit } = await mount(dynamic, undefined, false, undefined, blocks);
+	props.bridge.hitElementLayers = vi.fn(async (_, x) => [blocks[x < 80 ? 0 : 1].key]);
+	await render(1);
+	const surface = world.querySelector<HTMLElement>("[data-layer-surface]")!;
+	surface.setPointerCapture = vi.fn();
+	const point = (type: string, x: number, shiftKey = false) => act(async () => {
+		surface.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 1, clientX: x / 2, clientY: 25, shiftKey }));
+	});
+	for (const x of [30, 90]) for (const type of ["pointerdown", "pointerup"]) await point(type, x, x === 90);
+	expect(surface.querySelectorAll("[data-layer-member]")).toHaveLength(2);
+	expect(surface.querySelector("[data-layer-handle]")).toBeNull();
+	await point("pointerdown", 30);
+	await point("pointermove", 50);
+	expect(props.bridge.previewElementStyle).toHaveBeenLastCalledWith("home", blocks.slice(0, 2).map(({ key }) => ({ key, style: { left: 20 } })));
+	expect(surface.querySelector<HTMLElement>('[data-layer-member="1"]')?.style.left).toBe("100px");
+	await command(surface, "Escape");
+	expect(props.bridge.previewElementStyle).toHaveBeenLastCalledWith("home", null);
+	expect(saveLayerEdit).not.toHaveBeenCalled();
+	await point("pointerdown", 30);
+	await point("pointerup", 60);
+	expect(elementRules(read())).toEqual(blocks.slice(0, 2).map(({ key }) => ({ key, style: { left: 30 } })));
+	await command(row(1), "ArrowDown", { shiftKey: true });
+	expect(elementRules(read())).toEqual(blocks.slice(0, 2).map(({ key }) => ({ key, style: { left: 30, top: 10 } })));
+	expect(saveLayerEdit.mock.lastCall?.[3]?.nudge).toEqual([0, 1]);
+	expect(saveLayerEdit).toHaveBeenCalledTimes(2);
+	await command(row(1), "Escape");
+	expect(surface.querySelector("[data-layer-selection]")).toBeNull();
+});
+
+it("渲染态框选只取可见内容层，不带上整页容器、裁切区外或隐藏图层", async () => {
+	const page = { ...blocks[0], kind: "group" as const, key: "1:abcdef10", style: { left: 0, top: 0, width: 750, height: 1547 } };
+	const items = [page, ...blocks.map((item) => ({ ...item, parentKey: page.key })),
+		{ ...blocks[0], key: "1.4:ab123456", parentKey: page.key, style: { ...blocks[0].style, visibility: "hidden" } },
+		{ ...blocks[0], key: "1.5:ab123456", parentKey: page.key, clip: { left: 20, top: 40, width: 5, height: 5 } }];
+	const { host, world, row, read, saveLayerEdit } = await mount(dynamic, undefined, false, undefined, items);
+	const surface = world.querySelector<HTMLElement>("[data-layer-surface]")!;
+	surface.setPointerCapture = vi.fn();
+	for (const [type, x, y] of [["pointerdown", 14, 10], ["pointerup", 90, 54]] as const) await act(async () => {
+		surface.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 7, clientX: x, clientY: y }));
+	});
+	expect(surface.querySelector<HTMLElement>("[data-layer-selection]")?.dataset.layerSelection).toBe("1 2");
+	clickRow(row(0), { metaKey: true });
+	expect(surface.querySelector<HTMLElement>("[data-layer-selection]")?.dataset.layerSelection).toBe("0");
+	clickRow(row(1), { metaKey: true });
+	clickRow(row(2), { metaKey: true });
+	await pressButton(host, "align.bottom");
+	expect(elementRules(read())).toEqual([{ key: blocks[0].key, style: { top: 10 } }]);
+	expect(saveLayerEdit).toHaveBeenCalledOnce();
+});
+
+it("渲染态重测按实例键重绑整组选区，外部修改清掉多选，过期节点不参与写入", async () => {
+	const { host, row, world, props, external, render, saveLayerEdit } = await mount(dynamic, undefined, false, undefined, blocks);
+	clickRow(row(0));
+	clickRow(row(2), { metaKey: true });
+	vi.mocked(props.bridge.readElementLayers).mockResolvedValue([blocks[1], blocks[0], { ...blocks[2], source: "frames/home.tsx:1:42", revision: "12345678" }]);
+	await render(1);
+	expect(world.querySelector<HTMLElement>("[data-layer-selection]")?.dataset.layerSelection).toBe("1 2");
+	expect(host.textContent).toContain("layer.waitRefresh");
+	await command(row(1), "ArrowRight");
+	expect(saveLayerEdit).not.toHaveBeenCalled();
+	external(dynamic + "\n");
+	await render(2);
+	expect(world.querySelector("[data-layer-selection]")).toBeNull();
+});
+
+it("批量分布前复核整个选区：即使只换掉不移动的端点也不能留下部分覆盖", async () => {
+	const { host, row, read, props } = await mount(dynamic, undefined, false, undefined, blocks);
+	clickRow(row(0));
+	clickRow(row(2), { shiftKey: true });
+	vi.mocked(props.bridge.readElementLayers).mockResolvedValue([{ ...blocks[0], key: "1.1:76543210" }, ...blocks.slice(1)]);
+	await pressButton(host, "align.distributeX");
+	expect(read()).toBe(dynamic);
+	expect(props.bridge.previewElementStyle).toHaveBeenLastCalledWith("home", null);
+	expect(host.querySelectorAll('[data-layer-row][aria-pressed="true"]')).toHaveLength(0);
+});
+
+it("带缩放父级的图层不按错误坐标系移动整组", async () => {
+	const { host, row, props, saveLayerEdit } = await mount(dynamic, undefined, false, undefined, [{ ...blocks[0], transformedParent: true }, blocks[1]]);
+	clickRow(row(0));
+	clickRow(row(1), { shiftKey: true });
+	expect(host.querySelector<HTMLButtonElement>('[aria-label="layer.align.left"]')?.disabled).toBe(true);
+	await command(row(0), "ArrowRight");
+	expect(saveLayerEdit).not.toHaveBeenCalled();
+	expect(props.bridge.previewElementStyle).not.toHaveBeenCalledWith("home", expect.any(Array));
+});
+
+it("按住选中容器内的文字拖动时移动整组，单击仍可切换到文字层", async () => {
+	const group = { ...blocks[0], kind: "group" as const, text: undefined };
+	const label = { ...blocks[0], key: "1.1.1:abcdef01", parentKey: group.key };
+	const { props, world, row, read, render } = await mount(dynamic, undefined, false, undefined, [group, label, blocks[1]]);
+	props.bridge.hitElementLayers = vi.fn(async () => [label.key, group.key]);
+	await render(1);
+	clickRow(row(0));
+	clickRow(row(2), { metaKey: true });
+	const surface = world.querySelector<HTMLElement>("[data-layer-surface]")!;
+	surface.setPointerCapture = vi.fn();
+	const point = (type: string, x: number) => act(async () => {
+		surface.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 1, clientX: x / 2, clientY: 25 }));
+	});
+	await point("pointerdown", 30);
+	await point("pointerup", 40);
+	expect(elementRules(read())).toEqual([group, blocks[1]].map(({ key }) => ({ key, style: { left: 10 } })));
+	for (const type of ["pointerdown", "pointerup"]) await point(type, 40);
+	expect(surface.querySelector<HTMLElement>("[data-layer-selection]")?.dataset.layerSelection).toBe("1");
+});
+
+it("静态图层与渲染态共用不连续多选和收起属性后的快捷排版入口", async () => {
+	const { host, row, read, saveLayerEdit } = await mount();
+	clickRow(row(0));
+	clickRow(row(1), { metaKey: true });
+	expect(host.querySelectorAll('[data-layer-row][aria-pressed="true"]')).toHaveLength(2);
+	await pressButton(host, "collapse", 1);
+	expect(host.querySelector('[aria-label="layer.align.tidy"]')).toBeTruthy();
+	await pressButton(host, "align.left");
+	expect(parseLayers(read()).map(({ style }) => style.left)).toEqual([210, 210]);
+	expect(saveLayerEdit).toHaveBeenCalledOnce();
+});
 
 it.each([true, false])("切换选区不撤回已提交文字，未提交草稿仍可撤回（静态 %s）", async (fixed) => {
 	const { props, host, row, read } = await mount(fixed ? source : dynamic, undefined, false, undefined, elements.map((e) => ({ ...e, text: e.name })));

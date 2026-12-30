@@ -154,6 +154,30 @@ it("图层编辑读写指定帧，撤销后原样保存不写盘也不丢失重�
 	expect(files.get(homePath)).toBe(edited);
 });
 
+it("批量编辑在写入队列里等实例校验，校验失败不写盘也不挤掉撤销", async () => {
+	const { session, files, fs } = await openSession();
+	const read = pauseRead(fs);
+	let matches = true;
+	const verify = vi.fn(async () => matches);
+	const save = session.saveLayerEdit("home", original, edited, { verify });
+	const undo = session.undo();
+	await read.started;
+	expect(verify).not.toHaveBeenCalled();
+	matches = false;
+	read.finish(original);
+	expect(await save).toBe(false);
+	expect(verify).toHaveBeenCalledOnce();
+	expect((await undo).status).not.toBe("done");
+	expect(fs.replaceFrameSource).not.toHaveBeenCalled();
+	expect(files.get(homePath)).toBe(original);
+	expect(session.undoHistory.canUndo).toBe(false);
+	expect(session.undoHistory.canRedo).toBe(false);
+	matches = true;
+	expect(await session.saveLayerEdit("home", original, edited, { verify })).toBe(true);
+	expect((await session.undo()).status).toBe("done");
+	expect(files.get(homePath)).toBe(original);
+});
+
 it("保存和撤销重做以宿主条件写的结果为准，读盘后另一窗口抢先更新也不能盲写", async () => {
 	const { session, files, fs } = await openSession();
 	fs.writeFile.mockClear();

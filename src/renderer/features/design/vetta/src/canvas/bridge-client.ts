@@ -375,7 +375,7 @@ export class BridgeHub {
 		this.post(frameId, { type: "layer-preview", draft });
 	}
 
-	previewElementStyle(frameId: string, draft: ElementRule | null): void {
+	previewElementStyle(frameId: string, draft: ElementRule | readonly ElementRule[] | null): void {
 		this.post(frameId, { type: "element-style-preview", frameId, draft });
 	}
 

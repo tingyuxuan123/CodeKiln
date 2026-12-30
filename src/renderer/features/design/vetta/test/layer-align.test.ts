@@ -44,6 +44,23 @@ it("distributes gaps rather than centers; endpoints remain fixed for different-s
 	expect(alignLayers([], frame, "left")).toEqual([]);
 });
 
+it("一键整理按视觉顺序规整行列，保留旋转后的外缘、尺寸和原始图层顺序", () => {
+	const items: EditableLayer[] = [
+		{ ...layers[0], style: { left: 72, top: 62, width: 30, height: 20 } },
+		{ ...layers[1], style: { left: 10, top: 10, width: 30, height: 20 } },
+		{ ...layers[2], style: { left: 60, top: 12, width: 30, height: 20 } },
+		{ ...layers[0], index: 8, style: { left: 18, top: 55, width: 20, height: 30, transform: "rotate(90deg)" } },
+	];
+	// 视觉行间距 60 - 32 = 28；两行的水平间距分别为 20、29。
+	expect(alignLayers(items, frame, "tidy")).toEqual([
+		{ index: 1, patch: { style: { left: 65, top: 58 } } },
+		{ index: 4, patch: { style: { left: 10, top: 10 } } },
+		{ index: 7, patch: { style: { left: 65, top: 10 } } },
+		{ index: 8, patch: { style: { left: 15, top: 53 } } },
+	]);
+	expect(alignLayers([items[0]], frame, "tidy")).toEqual([]);
+});
+
 it("extends a visual range from its anchor, excluding locked and hidden rows", () => {
 	expect(selectRange(layers, 7, 1, new Set())).toEqual([7, 4, 1]);
 	expect(selectRange(layers, 1, 7, new Set([4]))).toEqual([1, 7]);

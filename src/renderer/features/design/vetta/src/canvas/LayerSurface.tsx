@@ -10,6 +10,7 @@ import { layerTargets, solveLayerDrag, solveLayerDraw } from "./layer-snapping";
 import { beginDetail, LayerDetailHandles, type DetailDrag } from "./LayerDetailHandles";
 import { LayerText, type LayerActions } from "./LayerFields";
 import type { OpenLayerMenu } from "./LayerContextMenu";
+import type { ElementTree } from "./LayerList";
 import { settleLayerPicker } from "./LayerColorSwatch";
 import { useFrameInput } from "./frame-input";
 import { nudgeLayers, type DrawTool, type LayerTool } from "./layer-commands";
@@ -36,6 +37,7 @@ interface LayerSurfaceProps {
 	tool?: LayerTool;
 	/** Flow-layout elements keep their natural size and hierarchy. */
 	moveOnly?: boolean;
+	tree?: ElementTree;
 	hitStack?(x: number, y: number): Promise<number[] | null>;
 	parentOf?(index: number): number | null;
 	onDraw?(kind: DrawTool, box: LayerBox): number | void;
@@ -52,7 +54,7 @@ type Drag = Start & {
 	duplicate: boolean; click?: number[];
 	axisLock?: ReturnType<typeof layerAxes>;
 };
-type Area = Start & { kind: "area"; tool: LayerTool; x: number; y: number; keep: readonly number[]; targets: SnapRect[] };
+type Area = Start & { kind: "area"; tool: LayerTool; x: number; y: number; keep: readonly number[]; click?: number[]; targets: SnapRect[] };
 type Gesture = Drag | Area | (Start & { kind: "detail"; members: EditableLayer[]; patch: DetailDrag })
 	| (Start & { kind: "hit"; selection: string; buffer: BufferedInput });
 
@@ -110,7 +112,7 @@ function LayerMeasure({ box, target, frame }: { box: LayerBox; target?: Editable
 /** This surface lives in the transformed canvas world, not inside the untrusted design iframe. */
 export function LayerSurface({
 	frame, layers, locked, selected, draft, panActive, getZoom, pick, actions, onClose, tool = "select", onDraw, onDuplicate,
-	selectedIndices, drafts, containerRef, pickMany, previewMany, commitMany, onMenu, moveOnly = false, hitStack, parentOf,
+	selectedIndices, drafts, containerRef, pickMany, previewMany, commitMany, onMenu, moveOnly = false, hitStack, parentOf, tree,
 }: LayerSurfaceProps) {
 	const { t } = useTranslation();
 	const gesture = useRef<Gesture | null>(null);
@@ -284,11 +286,18 @@ export function LayerSurface({
 		const { clientX, clientY, zoom } = start;
 		// Even a blank press outside the surface supersedes a still-pending click.
 		gesture.current = null;
-		if (index == null) {
-			if (moveOnly) { settleLayerPicker(true); pick(null); return; }
+		// An unselected layout container is the page's apparent blank space. A click
+		// still picks it; start a second gesture on a selected container to move it.
+		const inSelection = index != null && (ids.has(index) || (ids.size > 1 && tree?.[index]?.path.some((i) => ids.has(i))));
+		const backdrop = index != null && tree?.[index]?.branch && byIndex.get(index)?.kind === "group" &&
+			!inSelection && !event.ctrlKey && !event.metaKey;
+		if (index == null || backdrop) {
+			if (moveOnly && !pickMany) { settleLayerPicker(true); pick(null); return; }
 			const rect = surface.current!.getBoundingClientRect();
 			const targets = tool === "select" || tool === "image" ? [] : layerTargets(layers, unlocked, frame);
-			gesture.current = { ...start, kind: "area", tool, x: (clientX - rect.left) / zoom, y: (clientY - rect.top) / zoom, keep: event.shiftKey ? indices : [], targets };
+			const keep = event.shiftKey ? indices : [];
+			gesture.current = { ...start, kind: "area", tool, x: (clientX - rect.left) / zoom, y: (clientY - rect.top) / zoom, keep, targets,
+				click: index != null ? [...keep, index] : undefined };
 			return;
 		}
 		let moving = members;
@@ -303,7 +312,7 @@ export function LayerSurface({
 			if (event.shiftKey && pickMany) click = ids.has(next) ? indices.filter((i) => i !== next) : [...indices, next];
 			else if (through || ids.size > 1) click = [next];
 			settleLayerPicker(ids.has(index) && !click);
-			if (!ids.has(index) || !editable) {
+			if (!inSelection || !editable) {
 				moving = layers.filter((item) => item.index === index);
 				pick(index);
 			}
@@ -380,9 +389,9 @@ export function LayerSurface({
 		if (start.kind === "area") {
 			const { box: next } = areaBox(start, event);
 			if (start.tool === "select") {
-				const hits = next ? marqueeLayers(layers, next, frame, locked) : [];
-				settleLayerPicker(!next);
-				select([...start.keep, ...hits.map(({ index }) => index)]);
+				const hits = next ? marqueeLayers(layers, next, frame, locked, tree) : [];
+				settleLayerPicker(!next && !start.click);
+				select(!next && start.click ? start.click : [...start.keep, ...hits.map(({ index }) => index)]);
 			} else if (next) {
 				const index = onDraw?.(start.tool, next);
 				if (start.tool === "text" && typeof index === "number" && Number.isInteger(index) && index >= 0) {
@@ -527,7 +536,7 @@ export function LayerSurface({
 				<div key={index} data-layer-copy-origin={index} aria-hidden="true" className="pointer-events-none absolute opacity-75"
 					style={{ ...layerBox(style), transform: rotation(layerAngle(style)), outlineStyle: "dashed", outlineWidth: `calc(1.5px * ${scale})`, outlineColor: "var(--vetd-selected)" }} />
 			))}
-			{!panActive && (marquee ? marqueeLayers(layers, marquee, frame, locked) : shown.length > 1 ? shown : []).map((layer) => (
+			{!panActive && (marquee ? marqueeLayers(layers, marquee, frame, locked, tree) : shown.length > 1 ? shown : []).map((layer) => (
 				<div key={layer.index} data-layer-member={layer.index} className="pointer-events-none absolute opacity-70" style={{ ...layerBox(layer.style), outline, transform: rotation(layerAngle(layer.style)) }} />
 			))}
 			{tool === "select" && !panActive && hoverLayer && <div data-layer-hover={hoverLayer.index} className="pointer-events-none absolute opacity-70" style={{ ...layerBox(hoverLayer.style), outline, transform: rotation(layerAngle(hoverLayer.style)) }} />}

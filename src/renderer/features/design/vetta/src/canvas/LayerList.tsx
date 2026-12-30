@@ -3,7 +3,9 @@ import { ChevronRight, Circle, Eye, EyeOff, Group, Image, ListFilter, Lock, Lock
 import { useEffect, useLayoutEffect, useRef, useState, type DragEvent } from "react";
 import type { OpenLayerMenu } from "./LayerContextMenu";
 import type { EditableLayer } from "../vetd/layer-source";
+import { selectRange } from "./layer-align";
 import { dropTarget, type LayerCommand } from "./layer-commands";
+import { layerVisible } from "./layer-gestures";
 
 export type ElementTree = { key: string; path: number[]; simple?: boolean; branch: boolean }[];
 
@@ -12,7 +14,7 @@ interface Props {
 	selectedIndices: readonly number[];
 	locked: ReadonlySet<number>;
 	structural: boolean;
-	onPick(layer: EditableLayer, shift: boolean): void;
+	onPick(layer: EditableLayer, selection?: readonly number[]): void;
 	onMenu?: OpenLayerMenu;
 	renaming: number | null;
 	setRenaming(index: number | null): void;
@@ -63,7 +65,7 @@ export function LayerPath({ layers, tree, index, onPick }: Pick<Props, "layers" 
 			return <span key={i} className="inline-flex min-w-0 items-center">
 				{step > 0 && <ChevronRight size={11} className="shrink-0" />}
 				<button type="button" title={label} aria-current={i === index ? "location" : undefined} className="max-w-28 truncate rounded px-1 py-0.5 hover:bg-accent hover:text-foreground aria-current:text-foreground"
-					onClick={() => onPick(layer, false)}>{label}</button>
+					onClick={() => onPick(layer)}>{label}</button>
 			</span>;
 		})}
 	</nav>;
@@ -78,8 +80,9 @@ export function LayerList({ layers, selectedIndices, locked, structural, onPick,
 	const drag = useRef<number | null>(null);
 	const list = useRef<HTMLDivElement>(null);
 	const selected = selectedIndices.at(-1);
+	const activeIndices = new Set(selectedIndices);
 	const needle = query.trim().toLowerCase();
-	const simplify = (i: number) => simple && !needle && i !== selected && tree?.[i].simple && layers[i].style.visibility !== "hidden";
+	const simplify = (i: number) => simple && !needle && !activeIndices.has(i) && tree?.[i].simple && layers[i].style.visibility !== "hidden";
 	const entries = (tree ? layers : [...layers].reverse()).filter(({ index }) => {
 		if (!tree || needle) return true;
 		return !simplify(index) && !tree[index].path.some((i) => !simplify(i) && collapsed.has(tree[i].key));
@@ -130,7 +133,7 @@ export function LayerList({ layers, selectedIndices, locked, structural, onPick,
 				const hidden = style.visibility === "hidden";
 				const frozen = locked.has(index);
 				const Icon = icons[type];
-				const active = selectedIndices.includes(index);
+				const active = activeIndices.has(index);
 				const node = tree?.[index];
 				const depth = node && !needle ? node.path.filter((i) => !simplify(i)).length : 0;
 				const expanded = !node || !collapsed.has(node.key);
@@ -164,7 +167,17 @@ export function LayerList({ layers, selectedIndices, locked, structural, onPick,
 					{renaming === index ? <Rename initial={name} commit={(next) => { setRenaming(null); if (next && next !== name) onRename?.(index, next); }} /> :
 						<button type="button" title={name} aria-pressed={active} data-layer-row={index}
 							className={`flex h-full min-w-0 flex-1 items-center gap-2 text-left ${hidden ? "opacity-45" : ""}`}
-							onClick={(e) => onPick(layer, e.shiftKey)} onDoubleClick={() => { if (!frozen && structural) setRenaming(index); }}>
+							onClick={(e) => {
+								if (e.shiftKey) {
+									// Only extend through rows the user can see, including in a filtered tree.
+									onPick(layer, selectRange(entries.map((entry) => entry.layer), selectedIndices[0], index, locked));
+								} else if (e.ctrlKey || e.metaKey) {
+									if (frozen || !layerVisible(style)) return;
+									const available = new Set(layers.filter((entry) => !locked.has(entry.index) && layerVisible(entry.style)).map((entry) => entry.index));
+									const next = selectedIndices.filter((i) => available.has(i) && i !== index);
+									onPick(layer, active ? next : [...next, index]);
+								} else onPick(layer);
+							}} onDoubleClick={(e) => { if (!e.ctrlKey && !e.metaKey && !e.shiftKey && !frozen && structural) setRenaming(index); }}>
 							<Icon className="size-3.5 shrink-0 text-muted-foreground" /><span className="min-w-0 truncate">{name}</span>
 						</button>}
 					{onCommand && <><button type="button" className={`${button} ${frozen ? "" : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100"}`}

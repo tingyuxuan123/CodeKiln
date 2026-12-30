@@ -1,7 +1,8 @@
 import type { EditableLayer, IndexedPatch } from "../vetd/layer-source";
+import { inferGrid, layoutGrid } from "./arrange";
 import { layerAngle, layerBox, layerVisible, rotatedBounds, type LayerBox } from "./layer-gestures";
 
-export type LayerAlignment = "left" | "centerX" | "right" | "top" | "centerY" | "bottom" | "distributeX" | "distributeY";
+export type LayerAlignment = "left" | "centerX" | "right" | "top" | "centerY" | "bottom" | "distributeX" | "distributeY" | "tidy";
 
 export function selectionBounds(layers: readonly EditableLayer[]): LayerBox {
 	if (!layers.length) return { left: 0, top: 0, width: 0, height: 0 };
@@ -47,6 +48,23 @@ export function transformSelection(layers: readonly EditableLayer[], box: LayerB
 
 export function alignLayers(layers: readonly EditableLayer[], frame: { width: number; height: number }, mode: LayerAlignment): IndexedPatch[] {
 	if (layers.length === 0) return [];
+	if (mode === "tidy") {
+		if (layers.length < 2) return [];
+		const items = layers.map(({ index, style }) => {
+			const { left, top, width, height } = rotatedBounds(layerBox(style), layerAngle(style));
+			return { id: String(index), x: left, y: top, width, height };
+		});
+		// Reuse the canvas grid, but keep the selection's subpixel origin and local rotation axes.
+		const origin = selectionBounds(layers);
+		const grid = layoutGrid(items, inferGrid(items), { x: 0, y: 0 });
+		return layers.map(({ index, style }, i) => {
+			const item = items[i], position = grid.get(item.id)!;
+			return { index, patch: { style: {
+				left: origin.left + position.x + (Number(style.left) - item.x),
+				top: origin.top + position.y + (Number(style.top) - item.y),
+			} } };
+		});
+	}
 	const horizontal = mode === "left" || mode === "right" || mode === "centerX" || mode === "distributeX";
 	const pos = horizontal ? "left" : "top";
 	const size = horizontal ? "width" : "height";

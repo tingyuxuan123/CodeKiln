@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { parse } from "@babel/parser";
-import { composeTranslate, elementRules, parseElementHits, parseElementLayers, updateElementRule, validElementRule } from "@design-engine/src/element-styles";
+import { ELEMENT_LIMIT, composeTranslate, elementRules, parseElementHits, parseElementLayers, updateElementRule, updateElementRules, validElementRule } from "@design-engine/src/element-styles";
 import { measureElementLayers, mountElementStyles, previewElementStyle, registerElementStyles } from "@design-engine/src/element-layers";
 import { inspectLayerSource } from "../src/vetd/layer-source";
 
@@ -91,6 +91,52 @@ it("merges only the targeted instance, keeps the component code intact and remov
 	expect(updateElementRule(first, key, style)).toBe(first);
 	expect(updateElementRule(first, key, null)).toBe(source);
 	expect(updateElementRule(changed, "1.3.3:12345678", null)).toBe(updateElementRule(first, key, { color: "#222", fontSize: 28 }));
+});
+
+it("批量排版按完整规则替换，迁移同路径旧样式键，保留其它图层和原稿换行", () => {
+	expect(updateElementRules).toBeTypeOf("function");
+	const keep = { key: "1.4:00000001", style: { opacity: 0.4 }, text: "保留" };
+	const old = { key: "1.5:00000002", style: { color: "#eee" } };
+	const before = source + `\r\n// @vetd-element-styles ${JSON.stringify([{ key, style, text: "旧字" }, keep, old])}\r\n`;
+	const changed = { key, style: { top: 10 } };
+	const migrated = { key: "1.5:00000003", style: { ...old.style, left: 10 }, text: "新\u2028</script>" };
+	const after = updateElementRules(before, [migrated, changed], [old.key])!;
+	expect(after.startsWith(source + "\r\n// @vetd-element-styles ")).toBe(true);
+	expect(after).not.toContain("</script>");
+	expect(elementRules(after)).toEqual([changed, keep, migrated]);
+	expect(updateElementRules(after, [changed, migrated])).toBe(after);
+	const spaced = after.replace("[{", "[  {");
+	expect(updateElementRules(spaced, [])).toBe(spaced);
+	expect(updateElementRules(source, [])).toBe(source);
+});
+
+it("坏尾注、坏项、重复键或非同路径纯样式迁移均拒绝整批写入", () => {
+	const before = updateElementRule(source, key, style)!;
+	const changed = { key: "1.2.3:01234567", style };
+	const other = { key: "1:01234567", style };
+	expect(updateElementRules(before.replace("#1188aa", "url(bad)"), [changed])).toBeNull();
+	expect(updateElementRules(before, [changed, { ...other, style: { top: NaN } }])).toBeNull();
+	expect(updateElementRules(before, [changed, changed])).toBeNull();
+	expect(updateElementRules(before, Array(1))).toBeNull();
+	for (const remove of [["body"], [key, key], [changed.key], ["1.2.3:00000000"]]) {
+		expect(updateElementRules(before, [changed], remove)).toBeNull();
+	}
+	expect(updateElementRules(before, [{ key, style }], [key])).toBeNull();
+	expect(updateElementRules(before, [other], [key])).toBeNull();
+	expect(updateElementRules(updateElementRule(before, key, {}, "")!, [changed], [key])).toBeNull();
+});
+
+it("批量更新只按最终尾注计算数量和转义后的总长度，满额仍可换键", () => {
+	const rules = Array.from({ length: ELEMENT_LIMIT }, (_, i) => ({ key: `${i + 1}:aaaaaaaa`, style: {} }));
+	const full = updateElementRules(source, rules)!;
+	const extra = { key: "1:bbbbbbbb", style };
+	expect(updateElementRules(full, [extra])).toBeNull();
+	expect(elementRules(updateElementRules(full, [extra], [rules[0].key])!)?.at(-1)).toEqual(extra);
+	const large = rules.slice(0, 6).map((rule) => ({ ...rule, text: "<".repeat(8192) }));
+	expect(updateElementRules(source, large)).toBeNull();
+	const nearLimit = updateElementRules(source, large.slice(0, 5))!;
+	const after = updateElementRules(nearLimit, [large[5], rules[0]])!;
+	expect(elementRules(after)).toEqual([rules[0], ...large.slice(1)]);
 });
 
 it("distinguishes a rendered component from a flat image or a blank drawable frame", () => {

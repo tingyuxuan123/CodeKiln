@@ -554,13 +554,13 @@ export class DesignSession {
 		id: string,
 		before: string,
 		after: string,
-		options?: { transition?: LayerTransition; nudge?: readonly number[] },
+		options?: { transition?: LayerTransition; nudge?: readonly number[]; verify?: () => Promise<boolean> },
 	): Promise<boolean> {
 		const transition = options?.transition;
 		// 按键间隔和目标在入队时确定，不能受前面尚未完成的磁盘操作影响。
 		const nudge = options?.nudge && { at: performance.now(), indices: [...options.nudge] };
 		return this.enqueueEdit(async (signal) => {
-			const saved = await this.replaceLayerSource(id, before, after, signal);
+			const saved = await this.replaceLayerSource(id, before, after, signal, options?.verify);
 			if (!saved || signal.aborted || before === after) {
 				this.undoHistory.endNudge();
 				return saved && !signal.aborted;
@@ -571,7 +571,7 @@ export class DesignSession {
 	}
 
 	/** 保存、撤销和重做均比较整份源码，不能只核对改动的那一小段。 */
-	private async replaceLayerSource(id: string, before: string, after: string, signal: AbortSignal): Promise<boolean> {
+	private async replaceLayerSource(id: string, before: string, after: string, signal: AbortSignal, verify?: () => Promise<boolean>): Promise<boolean> {
 		const path = this.frameSourcePath(id);
 		if (!path || signal.aborted) return false;
 		let file;
@@ -588,6 +588,9 @@ export class DesignSession {
 		// 这次预读允许重载/销毁取消尚未发出的编辑；跨窗口的最终核对和写入必须由宿主执行。
 		if (before === after) return true;
 		if (!this.ctx.fs.replaceFrameSource) return false;
+		// Recheck live instance identity only after waiting for the queue and reading
+		// the source. A measurement can veto a host gesture, never supply an edit.
+		if (verify && (!(await verify()) || signal.aborted || path !== this.frameSourcePath(id))) return false;
 		return (await this.ctx.fs.replaceFrameSource(path, before, after)) && !signal.aborted;
 	}
 

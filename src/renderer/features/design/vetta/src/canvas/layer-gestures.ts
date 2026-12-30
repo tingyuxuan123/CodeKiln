@@ -67,16 +67,27 @@ export function hitLayer(layers: readonly EditableLayer[], x: number, y: number,
 }
 
 /** The marquee may start outside the frame. Only the visible portion of a layer can intersect it. */
-export function marqueeLayers(layers: readonly EditableLayer[], box: LayerBox, frame: { width: number; height: number }, locked: ReadonlySet<number>) {
+export function marqueeLayers(layers: readonly EditableLayer[], box: LayerBox, frame: { width: number; height: number }, locked: ReadonlySet<number>,
+	tree?: readonly { branch: boolean; path: readonly number[] }[]) {
 	const left = Math.max(box.left, 0), right = Math.min(box.left + box.width, frame.width);
 	const top = Math.max(box.top, 0), bottom = Math.min(box.top + box.height, frame.height);
 	if (right <= left || bottom <= top) return [];
-	return layers.filter(({ index, style }) => {
+	const groups = new Set<number>();
+	return layers.filter(({ index, style, clip }) => {
 		if (locked.has(index) || !layerVisible(style)) return false;
 		const b = layerBox(style);
 		const angle = layerAngle(style);
-		const bounds = rotatedBounds(b, angle);
+		const bounds = clip ?? rotatedBounds(b, angle);
 		if (bounds.left >= right || bounds.left + bounds.width <= left || bounds.top >= bottom || bounds.top + bounds.height <= top) return false;
+		// DOM order visits parents first. Sweep across a layout container to select
+		// its contents; enclose a whole card to move the card rather than each child.
+		const row = tree?.[index];
+		if (row?.path.some((i) => groups.has(i))) return false;
+		if (row?.branch) {
+			if (b.left < left || b.top < top || b.left + b.width > right || b.top + b.height > bottom ||
+				(b.width >= frame.width && b.height >= frame.height)) return false;
+			groups.add(index);
+		}
 		if (angle % 90 === 0) return true;
 		// The other two separating axes are the layer's own edges, not its empty AABB corners.
 		const local = rotateVector((left + right - b.width) / 2 - b.left, (top + bottom - b.height) / 2 - b.top, -angle);

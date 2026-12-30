@@ -18,7 +18,8 @@ import { LayerProperties } from "./LayerProperties";
 import { type LayerActions, LayerPaletteProvider } from "./LayerFields";
 import { LayerSurface } from "./LayerSurface";
 import { layerAngle, layerBox, rotatedBounds } from "./layer-gestures";
-import { alignLayers, selectRange, selectionBounds } from "./layer-align";
+import { alignLayers, selectionBounds, type LayerAlignment } from "./layer-align";
+import { LayerAlignmentTools } from "./LayerAlignmentTools";
 import type { LayerLocks } from "./layer-locks";
 import type { LayerZoom } from "./layer-commands";
 import { useWidthLevel } from "./responsive";
@@ -166,7 +167,7 @@ export function LayerEditor(props: LayerEditorProps) {
 		setSelectedIndices(indices);
 	};
 	const pick = (index: number | null) => pickMany(index === null ? [] : [index]);
-	const replace = (after: string | null, transition?: LayerTransition, edit?: { patches: readonly IndexedPatch[]; kind?: "nudge"; rendered?: boolean }) => {
+	const replace = (after: string | null, transition?: LayerTransition, edit?: { patches: readonly IndexedPatch[]; kind?: "nudge"; rendered?: boolean; verify?: () => Promise<boolean> }) => {
 		const before = latest.current;
 		if (before === null || before !== source || !mounted.current || after === before) return clearDraft();
 		if (after === null) { notify({ variant: "warning", message: t("layer.invalid") }); return clearDraft(); }
@@ -182,7 +183,8 @@ export function LayerEditor(props: LayerEditorProps) {
 		latest.current = after;
 		setSource(after);
 		setPending((count) => count + 1);
-		void session.saveLayerEdit(id, before, after, transition ? { transition } : nudge ? { nudge } : undefined).then((ok) => {
+		const options = transition ? { transition } : edit?.verify ? { nudge, verify: edit.verify } : nudge ? { nudge } : undefined;
+		void session.saveLayerEdit(id, before, after, options).then((ok) => {
 			if (!ok) recover("layer.conflict");
 		}).catch(() => recover("layer.failed")).finally(() => {
 			if (mounted.current) setPending((count) => count - 1);
@@ -221,9 +223,16 @@ export function LayerEditor(props: LayerEditorProps) {
 		bridge.previewLayer(id, previews.length === 1 ? previews[0] : previews);
 	};
 	const fit = useLayerFit(frame, view, { left, right, compactTab }, props.fitRef);
-	const elements = useElementLayers(props, rendered ? source : null, (after, nudge) => replace(after, undefined,
-		nudge ? { patches: [nudge], kind: "nudge", rendered: true } : undefined), replayVersion, externalVersion);
+	const elements = useElementLayers(props, rendered ? source : null, (after, nudge, verify) => replace(after, undefined,
+		{ patches: nudge ?? [], kind: nudge ? "nudge" : undefined, rendered: true, verify }), replayVersion, externalVersion);
 	const current = rendered ? elements.selected : selected;
+	const activeSelection = rendered ? elements.selection : selection;
+	const arrangeDisabled = rendered ? elements.waiting || elements.cannotArrange : activeSelection.some((item) => locked.has(item.index));
+	const align = (mode: LayerAlignment) => {
+		const patches = alignLayers(activeSelection, frame, mode);
+		if (rendered) elements.commitMany(patches);
+		else commitMany(patches);
+	};
 	const emptyHint = failed ? "layer.readFailed" : elements.failed ? "layer.measureFailed" :
 		source === null || elements.loading ? "layer.loading" : structural ? "layer.drawHint" : "layer.unsupported";
 	const layerCount = layers.length + elements.layers.length;
@@ -231,10 +240,11 @@ export function LayerEditor(props: LayerEditorProps) {
 		if (command === "zoomIn" || command === "zoomOut") return view.zoomBy(command === "zoomIn" ? 1 : -1);
 		if (command !== "fitSelection") { fit(undefined, command === "actual"); return; }
 		if (!current) return;
-		const box = selection.length > 1 ? selectionBounds(selection) : rotatedBounds(layerBox(current.style), layerAngle(current.style));
+		const box = activeSelection.length > 1 ? selectionBounds(activeSelection) : rotatedBounds(layerBox(current.style), layerAngle(current.style));
 		fit({ x: frame.x + box.left, y: frame.y + box.top, width: box.width, height: box.height });
 	};
-	const commands = useLayerCommands({ props, source, layers, ordered, structural, selectedIndices, locked, setLocked, clearDraft, replace, commitMany, pickMany, zoom,
+	const commands = useLayerCommands({ props, source, layers, ordered: rendered ? elements.layers : ordered, structural, selectedIndices, locked, setLocked, clearDraft, replace, commitMany,
+		pickMany: rendered ? elements.pickMany : pickMany, zoom,
 		onElementKey: rendered ? elements.handleKey : undefined });
 	const closeMenu = useCallback(() => setMenu(null), []);
 	useEffect(() => { setMenu(null); setRenaming(null); }, [layers, panActive]);
@@ -256,10 +266,10 @@ export function LayerEditor(props: LayerEditorProps) {
 	const showLeft = compact ? compactTab === "layers" : left;
 	const showRight = compact ? compactTab === "properties" : right;
 	const { containerRef, sizeRef } = view;
-	const locate = (layer: EditableLayer, shift: boolean) => {
+	const locate = (layer: EditableLayer, next?: readonly number[]) => {
 		commands.choose("select");
-		if (rendered) elements.pick(layer.index);
-		else if (shift) pickMany(selectRange(ordered, selectedIndices[0], layer.index, locked));
+		if (next) (rendered ? elements.pickMany : pickMany)(next);
+		else if (rendered) elements.pick(layer.index);
 		else pick(layer.index);
 		const { zoom, x, y } = view.viewportRef.current;
 		const width = containerRef.current?.clientWidth || sizeRef.current.width;
@@ -281,6 +291,10 @@ export function LayerEditor(props: LayerEditorProps) {
 		if (!layerCount && !structural) return <p className="p-3 leading-relaxed text-muted-foreground">{t(emptyHint)}</p>;
 		if (rendered) {
 			if (!elements.selected || !elements.item) return <p className="p-3 leading-relaxed text-muted-foreground">{t("layer.pickElement")}</p>;
+			if (activeSelection.length > 1) return <div className="px-3 pb-3">
+				<LayerAlignmentTools count={activeSelection.length} onAlign={arrangeDisabled ? undefined : align} />
+				<p className="pt-2 leading-relaxed text-muted-foreground">{t(elements.waiting ? "layer.waitRefresh" : elements.cannotArrange ? "layer.arrangeTransform" : "layer.arrangeScope")}</p>
+			</div>;
 			return <LayerPaletteProvider layers={elements.layers}>
 				<LayerPath tree={elements.tree} layers={elements.layers} index={elements.selected.index} onPick={locate} />
 				<ElementProperties key={replayVersion} layer={elements.selected} actions={elements.actions} reset={elements.reset} item={elements.item}
@@ -297,7 +311,7 @@ export function LayerEditor(props: LayerEditorProps) {
 			<LayerProperties key={replayVersion} layer={selected} layers={selection} actions={actions}
 				batch={{ preview: previewMany, commit: commitMany }}
 				onReplace={structural && props.importImage && selection.length === 1 ? (file) => commands.loadImage(file, selected.index) : undefined}
-				onAlign={(mode) => commitMany(alignLayers(selection, frame, mode))} />
+				onAlign={align} />
 		</LayerPaletteProvider>;
 	};
 	return (
@@ -313,6 +327,7 @@ export function LayerEditor(props: LayerEditorProps) {
 			{dock && createPortal(<LayerTools tool={props.handActive ? "hand" : commands.tool} structural={structural} choose={commands.choose} onFile={props.importImage && commands.loadImage} />, dock)}
 			{elements.layers.length > 0 && view.worldRef.current && createPortal(
 				<LayerSurface frame={frame} layers={elements.layers} panActive={panActive} locked={locked} selected={elements.selected}
+					tree={elements.tree} selectedIndices={elements.selectedIndices} pickMany={elements.pickMany} drafts={elements.drafts} previewMany={elements.previewMany}
 					hitStack={elements.hitStack} parentOf={elements.parentOf} commitMany={elements.commitMany}
 					containerRef={containerRef} moveOnly getZoom={() => view.viewportRef.current.zoom} draft={elements.draft}
 					actions={elements.actions} pick={elements.pick} onClose={onClose} />,
@@ -346,7 +361,7 @@ export function LayerEditor(props: LayerEditorProps) {
 					</div>
 					{props.expandAction === "expand" && <button type="button" className="mx-2 shrink-0 rounded-md px-1.5 py-1 text-left text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground" onClick={() => props.onToggleExpanded?.(id)}>{t("layer.belowFold")}</button>}
 					{!layerCount && <p className="px-3 pb-3 pt-1 leading-relaxed text-muted-foreground">{t(emptyHint)}</p>}
-					{elements.layers.length > 0 && <LayerList layers={elements.layers} selectedIndices={current ? [current.index] : []}
+					{elements.layers.length > 0 && <LayerList layers={elements.layers} selectedIndices={elements.selectedIndices}
 						tree={elements.tree} onVisibility={elements.toggleVisibility} structural={false} locked={locked} onPick={locate} renaming={null} setRenaming={setRenaming} />}
 					{layers.length > 0 && <LayerList layers={ordered} selectedIndices={selectedIndices} structural={structural} locked={locked} onPick={locate}
 						onMenu={openMenu} renaming={renaming} setRenaming={setRenaming}
@@ -364,7 +379,7 @@ export function LayerEditor(props: LayerEditorProps) {
 				<Panel position="right-3 top-14 max-h-[calc(100%-136px)] w-[268px]">
 					<header className="flex h-10 shrink-0 items-center gap-1 border-b border-border/60 px-2 font-medium">
 						<button type="button" className={button} aria-label={t("layer.collapse")} onClick={() => compact ? setCompactTab(null) : setRight(false)}><PanelRight size={15} /></button>
-						{t("layer.properties")}
+						{activeSelection.length > 1 ? t("layer.selectedCount", { count: activeSelection.length }) : t("layer.properties")}
 						<span className="ml-auto text-[11px] font-normal text-muted-foreground" role="status">{t(pending ? "layer.saving" : "layer.autosave")}</span>{close}
 					</header>
 					<div className="min-h-0 overflow-y-auto overscroll-contain" key={rendered ? "element-" + elements.item?.key : selectedIndices.join(",")}>
@@ -375,6 +390,9 @@ export function LayerEditor(props: LayerEditorProps) {
 				<Panel position="right-3 top-14"><button type="button" className="flex h-8 items-center gap-2 px-2 hover:bg-accent" aria-label={t("layer.properties")}
 					onClick={() => compact ? setCompactTab("properties") : setRight(true)}><PanelRight size={15} />{t("layer.properties")}</button></Panel>
 			)}
+			{!showRight && activeSelection.length > 1 && <Panel position="right-3 top-24 max-h-[calc(100%-176px)]">
+				<LayerAlignmentTools vertical count={activeSelection.length} onAlign={arrangeDisabled ? undefined : align} />
+			</Panel>}
 		</>
 	);
 }

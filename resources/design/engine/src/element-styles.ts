@@ -17,6 +17,8 @@ export type ElementLayer = ElementRule & {
 	legacyKey?: string;
 	translate?: string;
 	inline?: boolean;
+	/** A frame-pixel delta would not be a one-to-one translation in this containing block. */
+	transformedParent?: boolean;
 	/** Visible frame-local box, including any active offset. Omitted when the whole box is visible. */
 	clip?: { left: number; top: number; width: number; height: number };
 };
@@ -92,8 +94,18 @@ export function validElementRule(value: unknown): value is ElementRule {
 		Object.keys(value).every((key) => key === "key" || key === "style" || (key === "text" && validElementText(value.text)));
 }
 
-function unique(items: ElementRule[]) {
-	return new Set(items.map(({ key }) => key)).size === items.length;
+function validRules(value: unknown): value is ElementRule[] {
+	if (!Array.isArray(value) || value.length > ELEMENT_LIMIT) return false;
+	const keys = new Set<string>();
+	let textLength = 0;
+	for (const rule of value) {
+		if (!validElementRule(rule) || keys.has(rule.key)) return false;
+		keys.add(rule.key);
+		// Reject oversized plain text before allocating its escaped representation.
+		textLength += rule.text?.length ?? 0;
+		if (textLength > maxData) return false;
+	}
+	return true;
 }
 
 export function parseElementHits(value: unknown): string[] | null {
@@ -128,7 +140,7 @@ export function parseElementLayers(value: unknown): ElementLayer[] | null {
 			if (parentKey !== null && (!validKey(parentKey) || !seen.has(parentKey))) return null;
 			layer.parentKey = parentKey;
 		}
-		for (const field of ["simple", "inline", "placeholder"] as const) {
+		for (const field of ["simple", "inline", "placeholder", "transformedParent"] as const) {
 			if (item[field] === undefined) continue;
 			if (typeof item[field] !== "boolean") return null;
 			layer[field] = item[field];
@@ -172,8 +184,7 @@ export function elementRules(source: string): ElementRule[] | null {
 		const line = source.slice(at + marker.length).trimEnd();
 		if (/[\r\n\u2028\u2029]/.test(line)) return null;
 		const data: unknown = JSON.parse(line);
-		if (!Array.isArray(data) || data.length > ELEMENT_LIMIT || !data.every(validElementRule) || !unique(data)) return null;
-		return data;
+		return validRules(data) ? data : null;
 	} catch {
 		return null;
 	}
@@ -182,6 +193,44 @@ export function elementRules(source: string): ElementRule[] | null {
 /** The JSON occupies a single TSX line comment and is also embedded in the export module. */
 export function stringifyElementRules(rules: ElementRule[]): string {
 	return JSON.stringify(rules).replaceAll("<", "\\u003c").replaceAll("\u2028", "\\u2028").replaceAll("\u2029", "\\u2029");
+}
+
+function footer(rules: ElementRule[], eol: string): string | null {
+	const data = marker + stringifyElementRules(rules) + eol;
+	return data.length <= maxData ? data : null;
+}
+
+export function parseElementDrafts(value: unknown): readonly ElementRule[] {
+	if (!Array.isArray(value)) return validElementRule(value) ? [value] : [];
+	return validRules(value) && footer(value, "\n") ? value : [];
+}
+
+function writeRules(source: string, rules: ElementRule[]): string | null {
+	const at = source.indexOf(marker);
+	const eol = source.includes("\r\n") ? "\r\n" : "\n";
+	const base = at < 0 ? source : source.slice(0, at - (source[at - 2] === "\r" ? 2 : 1));
+	if (!rules.length) return base;
+	const data = footer(rules, eol);
+	return data && base + eol + data;
+}
+
+/** Changes are complete proposed rules, not patches. Only retire a matched style-only alias at the same DOM path. */
+export function updateElementRules(source: string, changes: readonly ElementRule[], removeKeys: readonly string[] = []): string | null {
+	const rules = elementRules(source);
+	if (!rules || !validRules(changes) || !Array.isArray(removeKeys) || removeKeys.length > changes.length) return null;
+	if (!changes.length) return source;
+	const next = new Map(rules.map((rule) => [rule.key, rule]));
+	if (removeKeys.length) {
+		const paths = new Set(changes.map(({ key }) => key.split(":")[0]));
+		for (const key of removeKeys) {
+			const old = next.get(key);
+			if (!old || old.text !== undefined || !paths.delete(key.split(":")[0])) return null;
+			next.delete(key);
+		}
+	}
+	for (const rule of changes) next.set(rule.key, rule);
+	if (next.size > ELEMENT_LIMIT || removeKeys.some((key) => next.has(key))) return null;
+	return writeRules(source, [...next.values()]);
 }
 
 export function updateElementRule(source: string, key: string, patch: ElementStyle | null, text?: string): string | null {
@@ -199,10 +248,5 @@ export function updateElementRule(source: string, key: string, patch: ElementSty
 		rules[index].style = { ...rules[index].style, ...patch };
 		if (text !== undefined) rules[index].text = text;
 	}
-	const at = source.indexOf(marker);
-	const eol = source.includes("\r\n") ? "\r\n" : "\n";
-	const base = at < 0 ? source : source.slice(0, at - (source[at - 2] === "\r" ? 2 : 1));
-	if (!rules.length) return base;
-	const data = marker + stringifyElementRules(rules) + eol;
-	return data.length <= maxData ? base + eol + data : null;
+	return writeRules(source, rules);
 }

@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { hitElementLayers, measureElementLayers, mountElementStyles, previewElementStyle, registerElementStyles, setLayerEditActive, suspendLayerEdit } from "@design-engine/src/element-layers";
-import { elementRules, parseElementLayers, updateElementRule, validElementRule } from "@design-engine/src/element-styles";
+import { ELEMENT_LIMIT, type ElementRule, elementRules, parseElementLayers, updateElementRule, validElementRule } from "@design-engine/src/element-styles";
 import { formatShadows, parseShadows, parseStroke } from "@design-engine/src/layer-style";
 import { framePalette } from "../src/canvas/layer-colors";
 import { pickerColor } from "../src/canvas/layer-gestures";
@@ -65,6 +65,14 @@ it("只有无背景、边框和自身文本的单子 div 可精简，文本测�
 	expect(layers.filter(({ simple }) => simple).map(({ key }) => key)).toEqual([layers[0].key]);
 	expect(layers[1]).toMatchObject({ inline: true, style: { fontFamily: "Arial", lineHeight: "18px", textAlign: "center", fontStyle: "italic", paddingTop: 1, paddingRight: 2, paddingBottom: 3, paddingLeft: 4 } });
 	expect(parseElementLayers(layers)).toEqual(layers);
+});
+
+it("非平移的祖先坐标系不能直接套用画框增量，纯平移与元素自身缩放仍可移动", () => {
+	page(`<div style="transform:matrix(0.5, 0, 0, 0.5, 0, 0)"><section><button>小</button></section></div>
+		<div style="transform:matrix(1, 0, 0, 1, 20, 5)"><button>平移</button></div>`);
+	const measured = parseElementLayers(measureElementLayers())!;
+	expect(measured.map((item) => !!item.transformedParent)).toEqual([false, true, true, false, false]);
+	expect(parseElementLayers([{ ...measured[0], transformedParent: "yes" }])).toBeNull();
 });
 
 it("实例数按全 DOM 同源统计，隐藏、未测量及根外实例也计入；旧坐标和错误版本安全降级", () => {
@@ -279,6 +287,86 @@ it.each(["-50% 4px", "-50% 4px 0", "-50% 4px 0px"])("原生 translate %s 持久�
 	expect(node.getAttribute("style")).toBe(original);
 	expect(getComputedStyle(node).translate).toBe(base);
 	expect(getComputedStyle(node).backgroundImage).toContain("linear-gradient");
+});
+
+it("批量预览只替换选中规则，多次移动不叠加位移，切换、热更新和退出恢复对应版本", () => {
+	const root = page('<div style="translate:-50% 4px">甲</div><span style="display:inline">乙</span><div>丙</div>');
+	const original = root.innerHTML;
+	const [one, two, three] = root.children;
+	const [a, b, c] = measureElementLayers();
+	const saved: ElementRule[] = [
+		{ key: a.key, style: { left: 3, opacity: 0.4 }, text: "甲保存" },
+		{ key: b.key, style: { left: 5 }, text: "乙保存" },
+		{ key: c.key, style: { opacity: 0.6 }, text: "丙保存" },
+	];
+	const release = registerElementStyles("home", saved);
+	const unmount = mountElementStyles("home");
+	cleanups.push(release, unmount);
+	const draft = [{ key: a.key, style: { left: 12, top: -2 }, text: "甲预览" }, { key: b.key, style: { left: 9, top: 3 } }] as const;
+	previewElementStyle(draft);
+	previewElementStyle(draft);
+	expect(root.textContent).toBe("甲预览乙丙保存");
+	expect(getComputedStyle(one).translate).toBe("calc(-50% + 12px) 2px");
+	expect(getComputedStyle(one).opacity).not.toBe("0.4");
+	expect(getComputedStyle(two).left).toBe("9px");
+	expect(getComputedStyle(three).opacity).toBe("0.6");
+	vi.mocked(one.getBoundingClientRect).mockReturnValue(new DOMRect(22, 18, 120, 50));
+	vi.mocked(two.getBoundingClientRect).mockReturnValue(new DOMRect(19, 23, 120, 50));
+	expect(measureElementLayers()).toMatchObject([
+		{ key: a.key, translate: "-50% 4px", style: { left: 10, top: 20 }, text: "甲" },
+		{ key: b.key, style: { left: 10, top: 20 }, text: "乙" },
+		{ key: c.key, text: "丙" },
+	]);
+	previewElementStyle(draft[1]);
+	expect(root.textContent).toBe("甲保存乙丙保存");
+	expect(getComputedStyle(one).translate).toBe("calc(-50% + 3px) 4px");
+	previewElementStyle(draft);
+	cleanups.push(registerElementStyles("home", [{ key: b.key, style: { left: 7 }, text: "乙更新" }]));
+	release();
+	previewElementStyle(null);
+	expect(root.textContent).toBe("甲乙更新丙");
+	expect(getComputedStyle(two).left).toBe("7px");
+	previewElementStyle(draft);
+	unmount();
+	cleanups.push(mountElementStyles("other"));
+	expect(root.innerHTML).toBe(original);
+	expect(getComputedStyle(one).translate).toBe("-50% 4px");
+});
+
+it("批量预览整批拒绝重复、超限、非法或已失效的键，不能借旧占位键覆盖历史样式", () => {
+	const root = page("<input><button>提交</button>");
+	const input = root.querySelector("input")!;
+	const [legacy] = measureElementLayers();
+	input.placeholder = "姓名";
+	const [current, button] = measureElementLayers();
+	cleanups.push(registerElementStyles("form", [{ key: legacy.key, style: { opacity: 0.4, left: 5 } }]), mountElementStyles("form"));
+	const edit = { key: button.key, style: {}, text: "已提交" };
+	const field = { key: current.key, style: { opacity: 0.8, left: 0 }, text: "联系人" };
+	const tooMany = Array.from({ length: ELEMENT_LIMIT }, (_, i) => ({ key: `${i + 3}:12345678`, style: {} }));
+	const sparse = Array(2);
+	sparse[0] = edit;
+	for (const bad of [[], [edit, edit], [edit, null], sparse, [edit, { ...field, style: { top: Infinity } }],
+		[edit, ...tooMany], [edit, { key: legacy.key, style: { opacity: 0.2 } }], [edit, { ...field, key: "1:12345678" }]]) {
+		previewElementStyle([edit, field]);
+		expect(root.textContent).toBe("已提交");
+		expect(input.placeholder).toBe("联系人");
+		expect(getComputedStyle(input).translate).not.toBe("5px 0px");
+		previewElementStyle(bad);
+		expect(root.textContent).toBe("提交");
+		expect(input.placeholder).toBe("姓名");
+		expect(getComputedStyle(input).opacity).toBe("0.4");
+		expect(getComputedStyle(input).translate).toBe("5px 0px");
+	}
+});
+
+it("每项文案均合法但转义后超过尾注容量时不显示部分预览", () => {
+	const root = page("<button>甲</button>".repeat(6));
+	const edits = measureElementLayers().map(({ key }) => ({ key, style: {}, text: "<".repeat(8192) }));
+	cleanups.push(mountElementStyles("large"));
+	previewElementStyle(edits.slice(0, 5));
+	expect(root.textContent).toHaveLength(5 * 8192 + 1);
+	previewElementStyle(edits);
+	expect(root.textContent).toBe("甲".repeat(6));
 });
 
 it("CSS Color 4 用浏览器像素结果回显，并保留透明背景", () => {

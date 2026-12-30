@@ -1,6 +1,6 @@
 import { useTranslation } from "@vetta-org/plugin-sdk";
 import { ArrowDown, ArrowUp, MoveHorizontal, MoveVertical, Scan, Trash2 } from "lucide-react";
-import { elementRules, updateElementRule, validElementRule, type ElementLayer, type ElementRule } from "@design-engine/src/element-styles";
+import { elementRules, updateElementRule, updateElementRules, validElementRule, type ElementLayer, type ElementRule } from "@design-engine/src/element-styles";
 import { elementRevision } from "@design-engine/src/source-revision";
 import { notify } from "../plugin-context";
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
@@ -42,12 +42,14 @@ function nextKey(items: ElementLayer[] | null, previous?: ElementLayer): string 
 }
 
 /** Measurements are read-only. Only a host gesture can produce a patch, always against the current frame file. */
-export function useElementLayers(props: LayerEditorProps, source: string | null, replace: (after: string | null, nudge?: IndexedPatch) => void, replayVersion: number, externalVersion: number) {
+export function useElementLayers(props: LayerEditorProps, source: string | null, replace: (after: string | null, nudge?: readonly IndexedPatch[], verify?: () => Promise<boolean>) => void, replayVersion: number, externalVersion: number) {
 	const { frame: { id, width, height }, bridge, revision, paintTick } = props;
 	const { t } = useTranslation();
 	const [measured, setMeasured] = useState<ElementLayer[] | null>();
-	const [key, setKey] = useState<string | null>(null);
+	const [keys, setKeys] = useState<readonly string[]>([]);
+	const key = keys.at(-1) ?? null;
 	const [draft, setDraft] = useState<LayerPatch | null>(null);
+	const [drafts, setDrafts] = useState<ReadonlyMap<number, LayerPatch>>();
 	const [pending, setPending] = useState<DirectEdit>();
 	const hasDraft = useRef(false);
 	const remeasureInFlight = useRef<(() => void) | null>(null);
@@ -85,14 +87,22 @@ export function useElementLayers(props: LayerEditorProps, source: string | null,
 				return { ...it, style };
 			});
 		}
-		setKey(nextKey(items, previous));
+		if (keys.length > 1) {
+			// Positions never change instance keys. A responsive remeasure can insert or
+			// remove rows before any selected member; never rebind by its old index.
+			const live = new Set(items?.filter((it) => layerVisible(it.style)).map((it) => it.key));
+			setKeys(keys.filter((k) => live.has(k)));
+		} else {
+			const next = nextKey(items, previous);
+			setKeys(next ? [next] : []);
+		}
 		setMeasured(items);
 		setPending(undefined);
 	});
 	useEffect(() => {
 		if (!enabled) {
 			setMeasured(undefined);
-			setKey(null);
+			setKeys([]);
 			return;
 		}
 		// An already-open canvas can retain its pre-update BridgeHub across a renderer refresh.
@@ -121,10 +131,11 @@ export function useElementLayers(props: LayerEditorProps, source: string | null,
 			stop?.();
 		};
 	}, [id, bridge, enabled, revision, paintTick, width, height, externalVersion]);
-	useEffect(() => { setKey(null); }, [externalVersion]);
+	useEffect(() => { setKeys([]); }, [externalVersion]);
 	useEffect(() => {
 		hasDraft.current = false;
 		setDraft(null);
+		setDrafts(undefined);
 		setPending(undefined);
 	}, [replayVersion, enabled, externalVersion]);
 	useEffect(() => {
@@ -162,23 +173,29 @@ export function useElementLayers(props: LayerEditorProps, source: string | null,
 		const hits = await bridge.hitElementLayers?.(id, x, y);
 		return hits?.flatMap((k) => indices.get(k) ?? []) ?? null;
 	}, [bridge, id, indices]);
-	const index = indices.get(key ?? "") ?? -1;
+	const selectedIndices = useMemo(() => keys.flatMap((k) => indices.get(k) ?? []), [keys, indices]);
+	const selection = selectedIndices.map((i) => layers[i]).filter(Boolean);
+	const multiple = selection.length > 1;
+	const index = selectedIndices.at(-1) ?? -1;
 	const selected = layers[index];
 	const item = measured?.[index];
 	const saved = key ? overrides.get(key) : undefined;
-	const waiting = !!item && outdated(item);
+	const waiting = (multiple && !!local) || selectedIndices.some((i) => outdated(measured![i]));
+	const unsupported = (target: ElementLayer) => target.transformedParent || (target.inline === false && !target.translate);
+	const cannotArrange = multiple && selectedIndices.some((i) => unsupported(measured![i]));
 	const base = local?.rule.key === key ? local.before : source;
 	const caps = useMemo(() => {
-		if (!base || !item?.revision || !rules || waiting || props.frame.file !== `frames/${id}.tsx`) return;
+		if (multiple || !base || !item?.revision || !rules || waiting || props.frame.file !== `frames/${id}.tsx`) return;
 		const caps = jsxElementCapabilities(base, id, item);
 		if (!caps.direct) return caps;
 		if (protectsOverride(rules, item, false)) return;
 		return { ...caps, text: caps.text && !protectsOverride(rules, item, true) };
-	}, [id, base, item, rules, waiting, props.frame.file]);
+	}, [id, base, item, rules, multiple, waiting, props.frame.file]);
 	function cancel() {
 		if (!hasDraft.current) return;
 		hasDraft.current = false;
 		setDraft(null);
+		setDrafts(undefined);
 		bridge.previewElementStyle(id, null);
 		// A reply already in transit may still contain the cancelled preview. Supersede
 		// it after the clear message, without losing the viewport change that caused it.
@@ -186,7 +203,21 @@ export function useElementLayers(props: LayerEditorProps, source: string | null,
 	}
 	function pick(next: number | null) {
 		cancel();
-		setKey(next === null ? null : measured?.[next]?.key ?? null);
+		const target = next === null ? undefined : measured?.[next];
+		setKeys(target ? [target.key] : []);
+	}
+	function pickMany(next: readonly number[]) {
+		cancel();
+		// The most recently picked layer wins over its ancestors and descendants.
+		// Otherwise a child would receive its parent's translation a second time.
+		const chosen = new Set<number>(), ancestors = new Set<number>();
+		for (let i = next.length - 1; i >= 0; i--) {
+			const n = next[i], row = tree[n];
+			if (!row || !layers[n] || !layerVisible(layers[n].style) || ancestors.has(n) || row.path.some((p) => chosen.has(p))) continue;
+			chosen.add(n);
+			for (const parent of row.path) ancestors.add(parent);
+		}
+		setKeys([...chosen].reverse().map((n) => tree[n].key));
 	}
 	// The surface works in frame pixels. A flex/grid item must keep its natural layout slot.
 	function proposed(patch: LayerPatch, target = item): ElementRule | null {
@@ -206,7 +237,7 @@ export function useElementLayers(props: LayerEditorProps, source: string | null,
 		const rule = { key: target.key, style: { ...previous?.style, ...style }, ...(text === undefined ? {} : { text }) };
 		return validElementRule(rule) ? rule : null;
 	}
-	function commit(patch: LayerPatch, nudge?: IndexedPatch, target = item) {
+	function commit(patch: LayerPatch, nudge?: readonly IndexedPatch[], target = item) {
 		const rule = proposed(patch, target);
 		if (!source || !target || !rule) return cancel();
 		// Until a matching measurement arrives, compose successive changes on the same
@@ -217,8 +248,7 @@ export function useElementLayers(props: LayerEditorProps, source: string | null,
 			? patchJsxElement(before, id, target, { style: rule.style, ...(rule.text === undefined ? {} : { text: rule.text }) }) : null;
 		if (direct === null && local) { cancel(); return replace(null); }
 		const previous = overrides.get(target.key);
-		const migrated = previous && previous.key !== rule.key ? updateElementRule(source, previous.key, null) : source;
-		const after = direct ?? (migrated && updateElementRule(migrated, rule.key, rule.style, rule.text));
+		const after = direct ?? updateElementRules(source, [rule], previous && previous.key !== rule.key ? [previous.key] : []);
 		if (!after || after === source) cancel();
 		else {
 			hasDraft.current = false;
@@ -228,12 +258,64 @@ export function useElementLayers(props: LayerEditorProps, source: string | null,
 		}
 		replace(after, nudge);
 	}
+	// A distribution can move just one item, even if that item is not the primary
+	// selection. Keep all changes in a single frame-local transaction, never rewrite
+	// a shared JSX template or try to locate a second tag in already modified JSX.
+	function positionChanges(patches: readonly IndexedPatch[]) {
+		if (!multiple || waiting || cannotArrange || !measured || selection.some((layer) => !layerVisible(layer.style))) return null;
+		const remaining = new Set(selectedIndices);
+		const changes: ElementRule[] = [], aliases: string[] = [];
+		for (const { index: i, patch } of patches) {
+			if (!remaining.delete(i) || !patch.style) return null;
+			const target = measured[i];
+			const style: NonNullable<LayerPatch["style"]> = {};
+			for (const axis of ["left", "top"] as const) {
+				const next = patch.style[axis];
+				if (next !== undefined && Math.abs(Number(next) - Number(layers[i].style[axis])) >= 0.005) style[axis] = next;
+			}
+			if (!Object.keys(style).length) continue;
+			const rule = proposed({ style }, target);
+			if (!rule) return null;
+			const previous = overrides.get(target.key);
+			if (previous && previous.key !== rule.key) aliases.push(previous.key);
+			changes.push(rule);
+		}
+		return { changes, aliases };
+	}
+	function previewMany(patches: IndexedPatch[] | null) {
+		const batch = patches && positionChanges(patches);
+		if (!patches || !batch?.changes.length) return cancel();
+		hasDraft.current = true;
+		setDrafts(new Map(patches.map(({ index, patch }) => [index, patch])));
+		bridge.previewElementStyle(id, batch.changes);
+	}
 	function commitMany(patches: IndexedPatch[], kind?: "nudge") {
-		if (patches.length !== 1 || patches[0].index !== index) return;
-		commit(patches[0].patch, kind ? patches[0] : undefined);
+		const nudge = kind ? patches : undefined;
+		if (!multiple) {
+			if (patches.length === 1 && patches[0].index === index) commit(patches[0].patch, nudge);
+			return;
+		}
+		const batch = positionChanges(patches);
+		if (!source || waiting || cannotArrange) return cancel();
+		if (!batch) { cancel(); return replace(null); }
+		if (!batch.changes.length) return cancel();
+		const after = updateElementRules(source, batch.changes, batch.aliases);
+		if (!after || after === source) { cancel(); return replace(after); }
+		hasDraft.current = false;
+		setDrafts(undefined);
+		bridge.previewElementStyle(id, batch.changes);
+		// Repeated content can change without a frame-source change. Check the entire
+		// selection (even a distribution's stationary endpoints), not just changed rows.
+		const verify = async () => {
+			const items = await bridge.readElementLayers(id).catch(() => null);
+			const live = new Set(items?.filter((target) => !outdated(target) && !unsupported(target) && layerVisible(target.style)).map((target) => target.key));
+			return keys.every((k) => live.has(k));
+		};
+		replace(after, nudge, verify);
 	}
 	function toggleVisibility(i: number) {
 		const visible = layers[i].style.visibility === "hidden";
+		if (multiple && !visible && selectedIndices.includes(i)) pickMany(selectedIndices.filter((index) => index !== i));
 		commit({ style: { visibility: visible ? "visible" : "hidden" } }, undefined, measured?.[i]);
 	}
 	function structure(action: Structure) {
@@ -251,9 +333,9 @@ export function useElementLayers(props: LayerEditorProps, source: string | null,
 			structure("delete"); return true;
 		}
 		if (!event.target.closest("[data-layer-row]")) return false;
-		if (event.key === "Escape") { pick(parentOf(index)); return true; }
+		if (event.key === "Escape") { pick(multiple ? null : parentOf(index)); return true; }
 		if (!layerVisible(selected.style)) return false;
-		const patches = nudgeLayers([selected], event.key, event.shiftKey);
+		const patches = nudgeLayers(selection, event.key, event.shiftKey);
 		if (!patches.length) return false;
 		commitMany(patches, "nudge");
 		return true;
@@ -284,8 +366,8 @@ export function useElementLayers(props: LayerEditorProps, source: string | null,
 		notify({ variant: "success", message: t("layer.sharedNoteAdded"), durationMs: 4000 });
 	}
 	return {
-		item, caps, waiting, structure: rules?.length ? undefined : structure, editShared: props.onEditShared && editShared,
-		layers, selected, pick, actions, draft, parentOf, hitStack, commitMany, tree, handleKey, toggleVisibility, reset: saved ? reset : undefined,
+		item, caps, waiting, cannotArrange, structure: rules?.length ? undefined : structure, editShared: props.onEditShared && editShared,
+		layers, selected, selectedIndices, selection, pick, pickMany, actions, draft, drafts, parentOf, hitStack, previewMany, commitMany, tree, handleKey, toggleVisibility, reset: saved ? reset : undefined,
 		loading: enabled && measured === undefined, failed: enabled && measured === null,
 	};
 }

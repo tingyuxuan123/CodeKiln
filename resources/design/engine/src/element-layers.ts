@@ -1,5 +1,5 @@
 import {
-	ELEMENT_LIMIT, type ElementLayer, type ElementRule, type ElementStyle, composeTranslate, validElementRevision,
+	ELEMENT_LIMIT, type ElementLayer, type ElementRule, type ElementStyle, composeTranslate, parseElementDrafts, validElementRevision,
 	validElementRule, validElementSource, validElementTag, validElementText, validElementValue,
 } from "./element-styles";
 import { formatShadows, parseShadows, parseStroke, validStyle } from "./layer-style";
@@ -200,6 +200,14 @@ function inlineOffset(node: Element, css: CSSStyleDeclaration) {
 	return css.display === "inline" && !node.matches("img,svg,input,textarea,select,button,video,audio,canvas,iframe,object,embed");
 }
 
+// An ancestor's translation doesn't change deltas. Other transforms, including
+// independent CSS scale/rotate, would move different members by different amounts.
+function changesAxes(css: CSSStyleDeclaration) {
+	const nonDefault = (v: string, identity: string) => !!v && v !== "none" && v !== identity;
+	return nonDefault(css.scale, "1") || nonDefault(css.rotate, "0deg") || nonDefault(css.zoom, "1") ||
+		!!(css.transform && css.transform !== "none" && !/^matrix\(1,\s*0,\s*0,\s*1,/.test(css.transform));
+}
+
 function simpleWrapper(node: Element, css: CSSStyleDeclaration, text: string | undefined) {
 	if (!node.matches("div:not([role],[aria-label],[tabindex])") || node.childElementCount !== 1 || text ||
 		Array.from(node.childNodes).some((child) => child instanceof Text && originalValue(child).trim())) return false;
@@ -290,8 +298,10 @@ export function measureElementLayers(): ElementLayer[] {
 	const color = colorReader();
 	const layers: ElementLayer[] = [];
 	const viewport = { left: 0, top: 0, right: innerWidth, bottom: innerHeight };
-	const contexts = new Map<Element, { key: string | null; bounds: Bounds }>();
-	contexts.set(root, { key: null, bounds: childBounds(viewport, root, root.getBoundingClientRect(), getComputedStyle(root)) });
+	const contexts = new Map<Element, { key: string | null; bounds: Bounds; transformed: boolean }>();
+	const rootStyle = getComputedStyle(root);
+	contexts.set(root, { key: null, bounds: childBounds(viewport, root, root.getBoundingClientRect(), rootStyle),
+		transformed: [document.documentElement, document.body].some((el) => changesAxes(getComputedStyle(el))) || changesAxes(rootStyle) });
 	for (const node of root.querySelectorAll("*")) {
 		if (layers.length >= ELEMENT_LIMIT) break;
 		const parent = node.parentElement && contexts.get(node.parentElement);
@@ -301,7 +311,7 @@ export function measureElementLayers(): ElementLayer[] {
 		const rect = node.getBoundingClientRect();
 		// An unmeasurable wrapper can have visible descendants. Propagate the nearest
 		// emitted parent and clipping bounds even when the wrapper itself is skipped.
-		const context = { key: parent.key, bounds: childBounds(parent.bounds, node, rect, computed) };
+		const context = { key: parent.key, bounds: childBounds(parent.bounds, node, rect, computed), transformed: parent.transformed || changesAxes(computed) };
 		if (node instanceof HTMLElement && computed.opacity !== "0") contexts.set(node, context);
 		const visible = intersect(parent.bounds, rect);
 		const width = round(visible.right - visible.left), height = round(visible.bottom - visible.top);
@@ -328,6 +338,7 @@ export function measureElementLayers(): ElementLayer[] {
 		const container = kind === "group" && (node.childElementCount > 1 || node.matches("main,section,article,header,aside,footer,nav,form,ul,ol"));
 		const name = text?.trim() || label || (container ? node.id || node.localName : (node.textContent ?? "").trim().replace(/\s+/g, " "));
 		const layer: ElementLayer = { key, kind, name: name.slice(0, 120), style, parentKey: parent.key };
+		if (parent.transformed) layer.transformedParent = true;
 		if (text !== undefined) layer.text = text;
 		if (placeholder && text !== undefined) {
 			layer.placeholder = true;
@@ -353,23 +364,29 @@ export function measureElementLayers(): ElementLayer[] {
 	return layers;
 }
 
-function ruleCss(root: HTMLElement, rule: ElementRule, labels: Map<LabelNode, string>, state: MountedStyles) {
-	const { key, style, text } = rule;
+type RuleTarget = { node: Element; path: number[]; current: string; rule: ElementRule };
+
+function ruleTarget(root: HTMLElement, rule: ElementRule, preview: boolean): RuleTarget | null {
+	const { key, text } = rule;
 	const path = key.split(":")[0].split(".").map(Number);
 	let node: Element = root;
 	for (const n of path) {
 		const child = node.children.item(n - 1);
-		if (!child) return "";
+		if (!child) return null;
 		node = child;
 	}
-	if (!(node instanceof HTMLElement || node instanceof SVGSVGElement)) return "";
+	if (!(node instanceof HTMLElement || node instanceof SVGSVGElement)) return null;
 	const current = elementKey(node, root);
-	if (!current) return "";
+	if (!current) return null;
 	// Before placeholders were editable these controls only had style rules. Their
 	// old hash is read-only: never accept text, a preview or a different DOM path.
-	if (current !== key && (rule === state.draft || text !== undefined || !hasPlaceholder(node) ||
-		!validElementRule(rule) || elementKey(node, root, true) !== key)) return "";
-	if (current !== key) state.legacyKeys.set(current, key);
+	if (current !== key && (preview || text !== undefined || !hasPlaceholder(node) ||
+		!validElementRule(rule) || elementKey(node, root, true) !== key)) return null;
+	return { node, path, current, rule };
+}
+
+function ruleCss({ node, path, current, rule }: RuleTarget, labels: Map<LabelNode, string>, state: MountedStyles) {
+	const { style, text } = rule;
 	state.styled.add(current);
 	if (text !== undefined) {
 		const lines = labelNodes(node);
@@ -411,7 +428,7 @@ function ruleCss(root: HTMLElement, rule: ElementRule, labels: Map<LabelNode, st
 
 const saved = new Map<string, ElementRule[]>();
 type MountedStyles = {
-	id: string; refresh(): void; draft: ElementRule | null; text: TextEdits;
+	id: string; refresh(): void; drafts: readonly ElementRule[]; text: TextEdits;
 	offsets: Map<string, Offset>; styled: Set<string>; legacyKeys: Map<string, string>;
 };
 let active: MountedStyles | undefined;
@@ -428,7 +445,7 @@ export function registerElementStyles(id: string, rules: ElementRule[]) {
 
 export function previewElementStyle(draft: unknown) {
 	if (!active) return;
-	active.draft = validElementRule(draft) ? draft : null;
+	active.drafts = parseElementDrafts(draft);
 	active.refresh();
 }
 
@@ -437,11 +454,22 @@ export function mountElementStyles(id: string | null) {
 	const root = document.getElementById("root");
 	if (!id || !root) return () => {};
 	const sheet = document.createElement("style");
-	const state: MountedStyles = { id, draft: null, refresh, text: new Map(), offsets: new Map(), styled: new Set(), legacyKeys: new Map() };
+	const state: MountedStyles = { id, drafts: [], refresh, text: new Map(), offsets: new Map(), styled: new Set(), legacyKeys: new Map() };
 	const observer = new MutationObserver(refresh);
 	function refresh() {
 		const rules = saved.get(state.id) ?? [];
-		const draft = state.draft;
+		// Resolve the whole selection before hiding any saved rule. React may have
+		// replaced a row since the last measurement, including during a drag.
+		const drafts = new Map<string, RuleTarget>();
+		for (const rule of state.drafts) {
+			const target = ruleTarget(root!, rule, true);
+			if (!target) {
+				state.drafts = [];
+				drafts.clear();
+				break;
+			}
+			drafts.set(rule.key, target);
+		}
 		const labels = new Map<LabelNode, string>();
 		// Read native translate without this frame's previous offset. Detach only the
 		// owned sheet and reapply synchronously, never touch React's inline styles.
@@ -449,14 +477,30 @@ export function mountElementStyles(id: string | null) {
 		state.offsets.clear();
 		state.styled.clear();
 		state.legacyKeys.clear();
-		if (!rules.length && !draft) {
+		if (!rules.length && !drafts.size) {
 			observer.disconnect();
 			syncText(state.text, labels);
 			sheet.remove();
 			return;
 		}
-		const apply = (rule: ElementRule) => ruleCss(root!, rule, labels, state);
-		const css = rules.filter((rule) => rule.key !== draft?.key).map(apply).join("\n") + (draft ? apply(draft) : "");
+		const parts: string[] = [];
+		for (const rule of rules) {
+			if (drafts.has(rule.key)) continue;
+			const target = ruleTarget(root!, rule, false);
+			if (!target) continue;
+			if (target.current !== rule.key) {
+				state.legacyKeys.set(target.current, rule.key);
+				const draft = drafts.get(target.current);
+				if (draft) {
+					// Paint the alias only once, so an explicit zero can reset its offset.
+					draft.rule = { ...draft.rule, style: { ...rule.style, ...draft.rule.style } };
+					continue;
+				}
+			}
+			parts.push(ruleCss(target, labels, state));
+		}
+		for (const target of drafts.values()) parts.push(ruleCss(target, labels, state));
+		const css = parts.join("\n");
 		syncText(state.text, labels);
 		observer.takeRecords();
 		if (sheet.textContent !== css) sheet.textContent = css;
