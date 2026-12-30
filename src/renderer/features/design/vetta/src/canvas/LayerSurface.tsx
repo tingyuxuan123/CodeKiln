@@ -347,7 +347,7 @@ export function LayerSurface({
 			className="absolute z-20 touch-none outline-none"
 			style={{ left: frame.x, top: frame.y, width: frame.width, height: frame.height, pointerEvents: panActive ? "none" : "auto", cursor: tool !== "select" ? "crosshair" : copyOrigins ? "copy" : hover !== null ? "move" : "default" }}
 			onPointerDown={(event) => {
-				if (panActive) return;
+				if (panActive || event.button === 1) return;
 				event.stopPropagation();
 				if (event.button === 2 && !gesture.current) {
 					const index = hit(event.clientX, event.clientY, true);

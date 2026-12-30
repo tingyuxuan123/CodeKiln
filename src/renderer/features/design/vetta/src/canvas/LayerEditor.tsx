@@ -39,6 +39,8 @@ export interface LayerEditorProps {
 	bridge: Pick<BridgeHub, "previewLayer" | "readElementLayers" | "previewElementStyle">;
 	view: EditorView;
 	panActive: boolean;
+	handActive: boolean;
+	onHandChange(active: boolean): void;
 	revision: number;
 	paintTick?: number;
 	onClose(): void;
@@ -273,7 +275,7 @@ export function LayerEditor(props: LayerEditorProps) {
 					if (compact) setCompactTab("layers"); else setLeft(true);
 					setRenaming(selected.index);
 				}} />}
-			{dock && createPortal(<LayerTools tool={commands.tool} structural={structural} choose={commands.choose} onFile={props.importImage && commands.loadImage} />, dock)}
+			{dock && createPortal(<LayerTools tool={props.handActive ? "hand" : commands.tool} structural={structural} choose={commands.choose} onFile={props.importImage && commands.loadImage} />, dock)}
 			{elements.layers.length > 0 && view.worldRef.current && createPortal(
 				<LayerSurface frame={frame} layers={elements.layers} panActive={panActive} locked={locked} selected={elements.selected}
 					containerRef={containerRef} moveOnly getZoom={() => view.viewportRef.current.zoom} draft={elements.draft}

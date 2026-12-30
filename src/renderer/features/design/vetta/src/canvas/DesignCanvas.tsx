@@ -395,9 +395,11 @@ export function DesignCanvas({
 	const [layerRevision, setLayerRevision] = useState(0);
 	const canEditLayers = !peek && !peekBusy && !suspended && !moonvyUpdateOpen && !historyOpen;
 	const editingLayers = canEditLayers && tool === "layers";
+	// The global hand clears frame selection. Keep the layer editor mounted while panning.
+	const [layerHand, setLayerHand] = useState(false);
 	const [references, setReferences] = useState(false);
 	const [layerDock, setLayerDock] = useState<HTMLDivElement | null>(null);
-	useEffect(() => { setReferences(false); }, [session, editingLayers]);
+	useEffect(() => { setReferences(false); setLayerHand(false); }, [session, editingLayers]);
 	useEffect(() => {
 		setMoonvyUpdateOpen(false);
 		if (!canMoonvyUpdate) {
@@ -582,9 +584,6 @@ export function DesignCanvas({
 	/** frameId → 该 frame 上报「已经画到屏幕上」的次数，见 FrameView 的 paintTick。 */
 	const [paintTicks, setPaintTicks] = useState<ReadonlyMap<string, number>>(new Map());
 
-	const panActive = tool === "hand" || spaceHeld;
-
-
 	/**
 	 * 「在操作」的那个 frame 保持活体：单独选中一个就够。多选不算，那是在排版，
 	 * 全转活体会把合成压力又拉回来。
@@ -593,6 +592,7 @@ export function DesignCanvas({
 		const ids = selectedFrameIds(selection);
 		return ids.length === 1 ? ids[0] : null;
 	}, [selection]);
+	const panActive = tool === "hand" || spaceHeld || (editingLayers && !!activeFrameId && layerHand);
 
 	/**
 	 * 元素选择开在哪个 frame 上。
@@ -617,13 +617,15 @@ export function DesignCanvas({
 	useLayerFocus(session.vetdPath, !!editedFrame, view);
 	const changeTool = useCallback((next: CanvasTool) => {
 		if (next === "layers") {
+			// The button that entered layer editing disappears when the dock swaps tools.
+			containerRef.current?.focus({ preventScroll: true });
 			const id = activeFrameId ?? (storedManifest.frames.length === 1 ? storedManifest.frames[0].id : null);
 			setSelection(id ? { kind: "frames", ids: [id] } : null);
 			setMenuAnchor(null);
 			setAskOpen(false);
 		}
 		setTool(next);
-	}, [activeFrameId, storedManifest.frames]);
+	}, [activeFrameId, storedManifest.frames, containerRef]);
 
 	const liveFrameId = liveFrameIdOf({ suspended, activeFrameId, pressHold, frames: storedManifest.frames });
 	const liveFrameIdRef = useRef(liveFrameId);
@@ -1039,11 +1041,14 @@ export function DesignCanvas({
 		const onKeyUp = (event: KeyboardEvent): void => {
 			if (event.code === "Space") setSpaceHeld(false);
 		};
+		const releaseSpace = () => setSpaceHeld(false);
 		container.addEventListener("keydown", onKeyDown);
-		container.addEventListener("keyup", onKeyUp);
+		window.addEventListener("keyup", onKeyUp);
+		window.addEventListener("blur", releaseSpace);
 		return () => {
 			container.removeEventListener("keydown", onKeyDown);
-			container.removeEventListener("keyup", onKeyUp);
+			window.removeEventListener("keyup", onKeyUp);
+			window.removeEventListener("blur", releaseSpace);
 		};
 	}, []);
 
@@ -1092,8 +1097,10 @@ export function DesignCanvas({
 	const onBackgroundPointerDown = (event: ReactPointerEvent<HTMLDivElement>): void => {
 		containerRef.current?.focus();
 		// 右键交给上下文菜单（空白处则什么都不做），别捕获指针起手平移/框选。
-		if (event.button !== 0) return;
-		if (panActive) {
+		const middlePan = editingLayers && event.button === 1;
+		if (event.button !== 0 && !middlePan) return;
+		if (panActive || middlePan) {
+			event.preventDefault();
 			(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
 			view.beginPan(event.pointerId, event.clientX, event.clientY);
 			return;
@@ -1887,6 +1894,7 @@ export function DesignCanvas({
 			onPointerDown={onBackgroundPointerDown}
 			onPointerMove={onBackgroundPointerMove}
 			onPointerUp={onBackgroundPointerUp}
+			onLostPointerCapture={(event) => { if (event.target === event.currentTarget) view.endPan(event.pointerId); }}
 			onPointerCancel={(event) => {
 				if (view.endPan(event.pointerId) || marqueeRef.current?.pointerId !== event.pointerId) return;
 				marqueeInput.cancel();
@@ -2023,6 +2031,7 @@ export function DesignCanvas({
 			{editingLayers && (editedFrame ? (
 				<Suspense fallback={null}>
 					<LayerEditor key={`${session.vetdPath}:${port}:${editedFrame.id}`} locks={layerLocks} frame={manifest.frames.find((f) => f.id === editedFrame.id) ?? editedFrame}
+						handActive={layerHand} onHandChange={setLayerHand}
 						paintTick={paintTicks.get(editedFrame.id) ?? 0}
 						dock={layerDock} importImage={frameAssets.canImportAsset ? frameAssets.importLayerImage : undefined} fitRef={fitLayerFrame}
 						frames={manifest.frames} onFrame={(id) => selectFrame(id, false)} references={references} onReferences={setReferences}

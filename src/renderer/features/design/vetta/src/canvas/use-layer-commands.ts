@@ -4,7 +4,7 @@ import { notify } from "../plugin-context";
 import { deleteLayers, duplicateLayers, insertLayer, pasteLayers, reorderLayer, reorderLayers, replaceLayerImage, type EditableLayer, type IndexedPatch, type LayerStyle } from "../vetd/layer-source";
 import { layerTransition, type LayerTransition } from "../vetd/layer-remap";
 import type { LayerEditorProps } from "./LayerEditor";
-import { commandForKey, nudgeLayers, reorderIndices, styleForPaste, type DrawTool, type LayerCommand, type LayerTool, type LayerZoom } from "./layer-commands";
+import { commandForKey, nudgeLayers, reorderIndices, styleForPaste, type DrawTool, type LayerCommand, type LayerDockTool, type LayerTool, type LayerZoom } from "./layer-commands";
 import { layerVisible, type LayerBox } from "./layer-gestures";
 
 // No raw JSX on the system clipboard, and no asset references across documents.
@@ -29,7 +29,7 @@ interface Commands {
 
 export function useLayerCommands({ props, source, layers, ordered, structural, selectedIndices, locked, setLocked, clearDraft, replace, commitMany, pickMany, zoom }: Commands) {
 	const { t } = useTranslation();
-	const { frame, session, view: { containerRef }, panActive, importImage } = props;
+	const { frame, session, view: { containerRef }, panActive, handActive, onHandChange, importImage } = props;
 	const [tool, setTool] = useState<LayerTool>("select");
 	const image = useRef<string | null>(null);
 	// Frame-local; replacing the clipboard or departing from the last pasted source resets it.
@@ -111,14 +111,15 @@ export function useLayerCommands({ props, source, layers, ordered, structural, s
 			}
 		}
 	};
-	const choose = (next: LayerTool) => {
+	const choose = (next: LayerDockTool) => {
 		request.current++;
-		setTool(next);
-		if (next !== "select") pickMany([]);
+		onHandChange(next === "hand");
+		setTool(next === "hand" ? "select" : next);
+		if (next !== "select" && next !== "hand") pickMany([]);
 	};
 	const shortcut = useEffectEvent((event: KeyboardEvent) => {
-		if (panActive || !(event.target instanceof HTMLElement) || event.target.closest("input,textarea,select,[contenteditable=true],[data-layer-menu]")) return;
-		if (tool === "select" && !event.ctrlKey && !event.metaKey && !event.altKey && !event.isComposing && !event.defaultPrevented &&
+		if ((panActive && !handActive) || !(event.target instanceof HTMLElement) || event.target.closest("input,textarea,select,[contenteditable=true],[data-layer-menu]")) return;
+		if (!handActive && tool === "select" && !event.ctrlKey && !event.metaKey && !event.altKey && !event.isComposing && !event.defaultPrevented &&
 			event.key.startsWith("Arrow") && event.target.closest("[data-layer-row]")) {
 			const selected = new Set(selectedIndices);
 			const targets = layers.filter(({ index, style }) => selected.has(index) && !locked.has(index) && layerVisible(style));
@@ -128,7 +129,7 @@ export function useLayerCommands({ props, source, layers, ordered, structural, s
 			}
 			return;
 		}
-		if (event.key === "Escape" && tool !== "select") { event.preventDefault(); event.stopPropagation(); choose("select"); return; }
+		if (event.key === "Escape" && (handActive || tool !== "select")) { event.preventDefault(); event.stopPropagation(); choose("select"); return; }
 		const command = commandForKey(event);
 		if (!command) return;
 		event.preventDefault(); event.stopPropagation();
@@ -141,10 +142,11 @@ export function useLayerCommands({ props, source, layers, ordered, structural, s
 			case "actual": case "fitFrame": case "fitSelection": case "zoomIn": case "zoomOut":
 				zoom(command);
 				break;
-			case "select": case "rect": case "line": case "text": case "ellipse": case "image":
+			case "hand": case "select": choose(command); break;
+			case "rect": case "line": case "text": case "ellipse": case "image":
 				if (structural) choose(command);
 				break;
-			default: execute(command, selectedIndices);
+			default: if (!handActive) execute(command, selectedIndices);
 		}
 	});
 	useEffect(() => {

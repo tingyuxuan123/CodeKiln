@@ -4,9 +4,10 @@ import type { LayerBox } from "./layer-gestures";
 
 export type DrawTool = LayerSpec["kind"];
 export type LayerTool = "select" | DrawTool;
+export type LayerDockTool = LayerTool | "hand";
 export type LayerCommand = "delete" | "duplicate" | "copy" | "paste" | "copyStyle" | "pasteStyle" | "raise" | "lower" | "front" | "back" | "visibility" | "lock";
 export type LayerZoom = "actual" | "fitFrame" | "fitSelection" | "zoomIn" | "zoomOut";
-export type LayerShortcut = LayerTool | LayerCommand | LayerZoom | "selectAll";
+export type LayerShortcut = LayerDockTool | LayerCommand | LayerZoom | "selectAll";
 
 export function nudgeLayers(layers: readonly EditableLayer[], key: string, shift: boolean): IndexedPatch[] {
 	const step = shift ? 10 : 1;
@@ -47,6 +48,7 @@ export function commandForKey(event: KeyboardEvent): LayerShortcut | null {
 	switch (key) {
 		case "backspace": case "delete": return "delete";
 		case "v": return "select";
+		case "h": return "hand";
 		case "r": return "rect";
 		case "o": return "ellipse";
 		case "t": return "text";

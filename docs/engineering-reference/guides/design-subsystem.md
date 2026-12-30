@@ -129,6 +129,8 @@ Open Vetta 的业务代码保留在 `src/renderer/features/design/vetta/`，宿�
   `layer-gestures.test.ts`、`layer-surface.test.tsx`、`layer-style.test.ts`、`layer-values.test.ts`。
 - 专注图层时，视口快照归画布而不是按 frame 重建的编辑器所有。进入和切画框按首个有效尺寸和实际面板适配一次；
   收放面板、换窄屏档位或调整分栏不能再改视口。百分比复位和 Ctrl/Cmd+1 只适配当前画框，退出仅恢复同一文档的视口。
+  图层工具栏的拖手（H，V 返回选择）、空格拖动和鼠标中键共用画布平移，保留当前选区。全局拖手会清空画框选中，
+  图层编辑期间不要切换到它。工具栏通过 portal 渲染，按钮自己拦截按下事件，避免画布捕获指针后无法切回选择。
   后台 Electron 窗口可能已有布局但首次 ResizeObserver 尚未通知，应优先读取容器实测尺寸。参照画框保留原位图调度和 bridge 生命周期，
   仅调整透明度、`inert` 和指针响应，不从挂载集合硬删。回归：`layer-focus.test.tsx`、`layer-editor.test.tsx`。
 - `layer-mutations.ts` 结构编辑要求所有根子节点都能可靠对应静态 DOM。列表按绘制顺序逆序显示，显式 zIndex 的层重排后同步规范化；

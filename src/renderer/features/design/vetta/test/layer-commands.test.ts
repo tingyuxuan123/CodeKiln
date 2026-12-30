@@ -12,6 +12,9 @@ it("interprets shortcuts only when modifiers match, including macOS option chara
 	expect(key("Backspace", { isComposing: true })).toBeNull();
 	expect(key("v", { ctrlKey: true })).toBe("paste");
 	expect(key("v")).toBe("select");
+	expect(key("h")).toBe("hand");
+	expect(key("h", { metaKey: true })).toBeNull();
+	expect(key("h", { isComposing: true })).toBeNull();
 	expect(key("ç", { metaKey: true, altKey: true, code: "KeyC" })).toBe("copyStyle");
 	expect(key("v", { ctrlKey: true, altKey: true })).toBe("pasteStyle");
 	expect(key("v", { altKey: true })).toBeNull();

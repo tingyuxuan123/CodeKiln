@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { act } from "react";
+import { act, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { moonvyFrame } from "@shared/design/moonvyLayers";
 import { LayerEditor, type LayerEditorProps } from "../src/canvas/LayerEditor";
@@ -54,13 +54,18 @@ async function mount(initial = source, slowSave?: Promise<boolean>, unmeasured: 
 		} },
 		bridge: { previewLayer, readElementLayers: vi.fn(async () => elements), previewElementStyle: vi.fn() },
 		view: { worldRef: { current: world }, containerRef: { current: host }, viewportRef: { current: { x: 0, y: 0, zoom: 0.5 } }, sizeRef: { current: { width: 1280, height: 900 } }, commitViewport: vi.fn(), zoomBy: vi.fn() },
-		panActive: false, revision: 0, onClose: vi.fn(), onReferences: vi.fn(), dock: host, importImage, fitRef: { current: null }, locks: new LayerLocks(),
+		panActive: false, handActive: false, onHandChange: vi.fn(), revision: 0, onClose: vi.fn(), onReferences: vi.fn(), dock: host, importImage, fitRef: { current: null }, locks: new LayerLocks(),
 	};
 	if (unmeasured) {
 		props.view.sizeRef.current = { width: 0, height: 0 };
 		if (unmeasured !== "hidden") Object.defineProperties(host, { clientWidth: { value: 1200 }, clientHeight: { value: 900 } });
 	}
-	const render = (revision: number, id = "home") => act(async () => { root.render(<LayerEditor key={id} {...props} frame={{ ...props.frame, id }} revision={revision} />); });
+	function Harness({ id, revision }: { id: string; revision: number }) {
+		const [hand, setHand] = useState(false);
+		return <LayerEditor key={id} {...props} frame={{ ...props.frame, id }} revision={revision}
+			handActive={hand} onHandChange={setHand} panActive={hand || props.panActive} />;
+	}
+	const render = (revision: number, id = "home") => act(async () => { root.render(<Harness id={id} revision={revision} />); });
 	await render(0);
 	const row = (index: number) => host.querySelector<HTMLButtonElement>(`[data-layer-row="${index}"]`)!;
 	return { host, world, props, row, saveLayerEdit, previewLayer, view: props.view, fit: () => props.fitRef?.current?.(), read: () => file, replay, external: (value: string) => { file = value; }, render, close: () => act(() => root.render(null)) };
@@ -680,6 +685,43 @@ const dynamic = 'export default function Screen() { return <Orders id="closed" /
 const elements: ElementLayer[] = [0, 1].map((i) => ({
 	key: `1.${i + 1}.2:12345678`, kind: "text", name: "保证金", style: { left: 300, top: 420 + i * 80, width: 150, height: 30, fontSize: 24, color: "#123456" },
 }));
+
+it.each(["static", "rendered"])("allows hand panning and switching back without losing the %s layer selection", async (mode) => {
+	const { world, host, row, props, saveLayerEdit } = await mount(mode === "static" ? source : dynamic, undefined, false, undefined, elements);
+	const surface = world.querySelector<HTMLElement>("[data-layer-surface]")!;
+	const tool = (kind: string) => host.querySelector<HTMLButtonElement>(`[data-layer-tool="${kind}"]`)!;
+	act(() => row(0).click());
+	expect(tool("hand")?.disabled).toBe(false);
+	expect(tool("select").nextElementSibling).toBe(tool("hand"));
+	act(() => tool("hand").click());
+	expect(tool("hand").getAttribute("aria-pressed")).toBe("true");
+	expect(surface.style.pointerEvents).toBe("none");
+	expect(row(0).getAttribute("aria-pressed")).toBe("true");
+	await command(host, "v");
+	expect(surface.style.pointerEvents).toBe("auto");
+	expect(world.querySelector("[data-layer-selection]")).not.toBeNull();
+	await command(fieldOf(host, "search"), "h");
+	expect(surface.style.pointerEvents).toBe("auto");
+	await command(host, "h");
+	expect(surface.style.pointerEvents).toBe("none");
+	await command(host, "Escape");
+	expect(tool("select").getAttribute("aria-pressed")).toBe("true");
+	expect(props.onClose).not.toHaveBeenCalled();
+	expect(saveLayerEdit).not.toHaveBeenCalled();
+});
+
+it("lets middle-button drags reach the canvas without selecting the layer under the pointer", async () => {
+	const { world, row, saveLayerEdit } = await mount();
+	const surface = world.querySelector<HTMLElement>("[data-layer-surface]")!;
+	const pan = vi.fn();
+	document.body.addEventListener("pointerdown", pan);
+	cleanups.push(() => document.body.removeEventListener("pointerdown", pan));
+	act(() => row(0).click());
+	act(() => { surface.dispatchEvent(new PointerEvent("pointerdown", { button: 1, bubbles: true, clientX: 156, clientY: 215 })); });
+	expect(pan).toHaveBeenCalledOnce();
+	expect(row(0).getAttribute("aria-pressed")).toBe("true");
+	expect(saveLayerEdit).not.toHaveBeenCalled();
+});
 
 it("allows dragging a repeated component child and editing its color without rewriting the component", async () => {
 	const { world, host, props, row, read, saveLayerEdit, replay } = await mount(dynamic, undefined, false, undefined, elements);
