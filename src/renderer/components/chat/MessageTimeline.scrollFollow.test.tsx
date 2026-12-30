@@ -265,6 +265,87 @@ describe('MessageTimeline scroll following', () => {
     expect(bottomButton()).toBeUndefined();
   });
 
+  it.each([0.5, 1, 2])('每次只向上滚 %s px 时，流式输出不把正文拉回底部', async (step) => {
+    await act(async () => {
+      for (let i = 0; i < 5; i++) {
+        harness.scroller?.dispatchEvent(new WheelEvent('wheel', { deltaY: -step }));
+        scrollTo(harness.top - step);
+      }
+    });
+    await growOutput();
+    await flushFrames();
+    expect(harness.top).toBe(600 - 5 * step);
+    expect(bottomButton()).toBeDefined();
+  });
+
+  it('刚贴底就慢速上滚时，首个滚动不会被之前的贴底写入吞掉', async () => {
+    await growOutput();
+    await act(async () => {
+      harness.scroller?.dispatchEvent(new WheelEvent('wheel', { deltaY: -1 }));
+      scrollTo(849);
+    });
+    expect(handle.current?.isAtBottom()).toBe(false);
+    expect(bottomButton()).toBeDefined();
+  });
+
+  it('回到底部后马上上滚，迟到的贴底通知不能恢复跟随', async () => {
+    await act(async () => {
+      harness.scroller?.dispatchEvent(new WheelEvent('wheel', { deltaY: -100 }));
+      scrollTo(500);
+      harness.atBottomStateChange?.(false);
+      scrollTo(600);
+      harness.scroller?.dispatchEvent(new WheelEvent('wheel', { deltaY: -8 }));
+      scrollTo(592);
+      harness.atBottomStateChange?.(true);
+    });
+    await growOutput();
+    expect(harness.top).toBe(592);
+    expect(bottomButton()).toBeDefined();
+  });
+
+  it('上滚后惯性减速到亚像素或位置未变时，仍保持阅读位置', async () => {
+    await act(async () => {
+      harness.scroller?.dispatchEvent(new WheelEvent('wheel', { deltaY: -10 }));
+      scrollTo(590);
+      scrollTo(589.5);
+      scrollTo(589.5);
+    });
+    await growOutput();
+    expect(harness.top).toBe(589.5);
+  });
+
+  it('上滚后向下滚回底部附近，继续跟随新内容', async () => {
+    await act(async () => {
+      harness.scroller?.dispatchEvent(new WheelEvent('wheel', { deltaY: -100 }));
+      scrollTo(500);
+      harness.scroller?.dispatchEvent(new WheelEvent('wheel', { deltaY: 90 }));
+      scrollTo(590);
+    });
+    await growOutput();
+    expect(harness.top).toBe(850);
+    expect(bottomButton()).toBeUndefined();
+  });
+
+  it.each([
+    { top: 500, height: 800 },
+    { top: 599, height: 400 },
+  ])('上滚到 $top 后折叠内容，浏览器将位置限制到新底部时恢复跟随', async ({ top, height }) => {
+    await act(async () => {
+      harness.scroller?.dispatchEvent(new WheelEvent('wheel', { deltaY: top - 600 }));
+      scrollTo(top);
+      if (top === 500) harness.atBottomStateChange?.(false);
+    });
+    await act(async () => {
+      harness.height = height;
+      scrollTo(height - harness.viewport);
+      // 慢滚仍在 Virtuoso 的近底范围内，折叠时不会再通知一次 true。
+      if (top === 500) harness.atBottomStateChange?.(true);
+    });
+    expect(bottomButton()).toBeUndefined();
+    await growOutput();
+    expect(harness.top).toBe(height - harness.viewport + 250);
+  });
+
   it.each([
     ['upward wheel', () => new WheelEvent('wheel', { deltaY: -100 })],
     ['touch', () => new Event('touchstart')],

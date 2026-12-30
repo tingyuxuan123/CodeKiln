@@ -227,7 +227,7 @@ export interface MessageTimelineHandle {
   scrollToBottom(): void;
   /** 单次贴底，不起循环（流式输出跟随，每次内容更新调一次） */
   pinToBottom(): void;
-  /** 当前是否贴底（Virtuoso 的判定，比自己算 scrollHeight 可靠） */
+  /** 当前是否贴底，用户主动上滚后即使仍在底部阈值内也算离底 */
   isAtBottom(): boolean;
   /** 非虚拟化模式的滚动容器（手机端分页需要读写 scrollTop 补偿锚点）；虚拟化下为 null */
   getScroller(): HTMLElement | null;
@@ -697,6 +697,8 @@ function MessageTimelineBody({
 
       const yieldToUser = () => {
         stopGlide();
+        // 上次贴底的 scroll 可能和本次输入合并送达，不能吞掉用户的第一步。
+        pinningRef.current = false;
         followingRef.current = false;
       };
       const onWheel = (event: WheelEvent) => {
@@ -742,21 +744,26 @@ function MessageTimelineBody({
           return;
         }
         const current = next.scrollTop;
-        // 折叠、动态测高也会让浏览器向上修正 scrollTop（甚至触发 trusted scroll）。
-        // 位置回退本身不代表用户上滑；只有输入监听已让权时才落「离底」状态。
-        if (!followingRef.current && isUserScrollUp(lastScrollTopRef.current, current)) {
-          if (atBottomRef.current) {
-            atBottomRef.current = false;
-            setAtBottom(false);
-          }
-        } else if (next.scrollHeight - current - next.clientHeight <= AT_BOTTOM_THRESHOLD) {
+        const previous = lastScrollTopRef.current;
+        lastScrollTopRef.current = current;
+        if (followingRef.current) return;
+
+        const bottom = next.scrollHeight - next.clientHeight;
+        const gap = bottom - current;
+        // 折叠后旧位置超出新的滚动范围，浏览器会向上钳到新底部。
+        const clampedToBottom =
+          bottom <= 0 ||
+          (previous > bottom + PIN_BOTTOM_TOLERANCE_PX && gap <= PIN_BOTTOM_TOLERANCE_PX);
+        if (clampedToBottom || (current > previous && gap <= AT_BOTTOM_THRESHOLD)) {
           followingRef.current = true;
           if (!atBottomRef.current) {
             atBottomRef.current = true;
             setAtBottom(true);
           }
+        } else if (isUserScrollUp(previous, current) && atBottomRef.current) {
+          atBottomRef.current = false;
+          setAtBottom(false);
         }
-        lastScrollTopRef.current = current;
       };
 
       next.addEventListener('wheel', onWheel, { passive: true });
@@ -1309,9 +1316,15 @@ function MessageTimelineBody({
               atBottomStateChange={(value) => {
                 // 自动跟滚吸收新内容增高期间忽略瞬态 false，不闪「回到底部」按钮
                 if (!value && followingRef.current) return;
+                if (value && !followingRef.current) {
+                  // Virtuoso 的近底通知可能晚于用户上滚。除非内容已缩到一屏内，
+                  // 否则由 onScroll 确认向下滚回后再恢复跟随。
+                  const scroller = scrollerRef.current;
+                  if (!scroller || scroller.scrollHeight > scroller.clientHeight) return;
+                  followingRef.current = true;
+                }
                 setAtBottom(value);
                 atBottomRef.current = value;
-                if (value) followingRef.current = true;
               }}
               increaseViewportBy={VIEWPORT_OVERSCAN}
               initialTopMostItemIndex={INITIAL_TOP_MOST_ITEM_INDEX}

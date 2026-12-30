@@ -64,9 +64,10 @@ describe('nextSmoothScrollTop', () => {
 });
 
 describe('isUserScrollUp', () => {
-  it('flags upward movement exceeding tolerance and ignores downward or stationary scroll', () => {
+  it('用户接管滚动后识别小数像素的上移，忽略静止和向下滚动', () => {
     expect(isUserScrollUp(400, 390)).toBe(true);
-    expect(isUserScrollUp(400, 399)).toBe(false);
+    expect(isUserScrollUp(400, 399)).toBe(true);
+    expect(isUserScrollUp(400, 399.5)).toBe(true);
     expect(isUserScrollUp(400, 400)).toBe(false);
     expect(isUserScrollUp(400, 440)).toBe(false);
   });

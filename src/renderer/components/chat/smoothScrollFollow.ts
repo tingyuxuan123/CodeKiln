@@ -9,7 +9,6 @@ export const SMOOTH_FOLLOW_SNAP_PX = 0.75;
 /** Pre-advance oversized gaps so huge output bursts stay responsive before smoothly landing. */
 export const SMOOTH_FOLLOW_MAX_GLIDE_PX = 520;
 const SMOOTH_FOLLOW_TAIL_PX = 240;
-const USER_SCROLL_UP_TOLERANCE_PX = 2;
 
 /**
  * Computes the next scrollTop for a frame-rate-independent exponential glide toward bottom.
@@ -38,9 +37,9 @@ export function nextSmoothScrollTop(
   return { next, done: false };
 }
 
-/** Detects an upward position delta, not user intent: layout corrections can also move scrollTop up. */
+/** 仅在用户已接管滚动后判断方向。慢滚每帧可能不足 1px，不能套用自动贴底的误差容限。 */
 export function isUserScrollUp(prevScrollTop: number, nextScrollTop: number): boolean {
-  return nextScrollTop < prevScrollTop - USER_SCROLL_UP_TOLERANCE_PX;
+  return nextScrollTop < prevScrollTop;
 }
 
 /**
