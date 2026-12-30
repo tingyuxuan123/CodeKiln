@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { parseHTML } from 'linkedom';
 import { parse } from 'postcss';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -9,6 +10,38 @@ const render = (phase?: WorkingIconPhase) =>
   renderToStaticMarkup(createElement(CodeKilnWorkingIcon, phase ? { phase } : undefined));
 
 describe('CodeKilnWorkingIcon', () => {
+  it('桌面切到后台时运动装饰保持静止，不暂停入场和结束反馈', () => {
+    const css = parse(readFileSync(new URL('../../styles/shared.css', import.meta.url), 'utf8'));
+    const stopped: string[] = [];
+    css.walkRules((rule) => {
+      if (!rule.selector.includes('data-window-activity')) return;
+      rule.walkDecls('animation', ({ value }) => {
+        if (value === 'none') stopped.push(rule.selector);
+      });
+    });
+    const selectors = stopped.join(' ');
+    for (const target of [
+      '.codekiln-spark-rotor',
+      '.codekiln-status-orbit',
+      '.codekiln-status-core',
+      '.codekiln-speed-wave',
+      '.t-shimmer::before',
+      '.codekiln-step-icon-live',
+    ]) {
+      expect(selectors).toContain(target);
+    }
+    expect(selectors).not.toContain('*');
+    expect(selectors).not.toContain('.t-process-enter');
+  });
+
+  it('旋转容器内五层各自使用 SVG 根元素，避免每帧重画同一棵 SVG', () => {
+    const { document } = parseHTML(render());
+    const rotor = document.querySelector('.codekiln-spark-rotor');
+    expect(rotor?.querySelectorAll('svg')).toHaveLength(5);
+    expect(rotor?.querySelectorAll('path')).toHaveLength(6);
+    expect(rotor?.querySelectorAll('line')).toHaveLength(6);
+  });
+
   it('renders an accessible layered kinetic star-bloom SVG aligned to the 22px step column', () => {
     const html = render();
     expect(html).toContain('role="img"');

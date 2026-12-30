@@ -1,7 +1,11 @@
 import { isExtensionsCategory } from '@shared/settingsDeepLink';
 import { IPC_CHANNELS } from '@shared/types';
 import { parseAgentSummonRequest } from '@shared/types/mentions';
-import { parseTitleBarAppearance, WINDOWS_CAPTION_BACKGROUND } from '@shared/windowControls';
+import {
+  parseTitleBarAppearance,
+  WINDOWS_CAPTION_BACKGROUND,
+  type WindowActivity,
+} from '@shared/windowControls';
 import { BrowserWindow, dialog, ipcMain, Menu } from 'electron';
 import { agentTypeRegistrySnapshot } from '../services/agentHost';
 import {
@@ -40,6 +44,12 @@ export function openSettingsDeepLink(raw: unknown): void {
   if (!link) return;
   pendingDeepLink = link;
   sendToWindow(win, IPC_CHANNELS.SETTINGS_DEEP_LINK, link);
+}
+
+// 聊天和内置网页是同一宿主下的兄弟视图，焦点在两者间切换不代表窗口失焦。
+function windowActivity(win: BrowserWindow): WindowActivity {
+  if (win.isMinimized() || !win.isVisible()) return 'hidden';
+  return win.isFocused() ? 'focused' : 'blurred';
 }
 
 /** 窗口控制：所有 handler 作用于发起 IPC 的窗口，天然支持多窗口 */
@@ -97,6 +107,11 @@ export function registerWindowHandlers(): void {
 
   ipcMain.handle(IPC_CHANNELS.WINDOW_IS_FULLSCREEN, (event) => {
     return senderWindow(event)?.isFullScreen() ?? false;
+  });
+
+  ipcMain.handle(IPC_CHANNELS.WINDOW_GET_ACTIVITY, (event): WindowActivity => {
+    const win = getMainWindow();
+    return win && isMainWebContents(event.sender.id) ? windowActivity(win) : 'hidden';
   });
 
   ipcMain.handle(IPC_CHANNELS.WINDOW_SET_TITLE_BAR_APPEARANCE, (event, raw: unknown) => {
@@ -213,8 +228,19 @@ export function registerWindowHandlers(): void {
   });
 }
 
-/** 向渲染层同步窗口最大化/全屏状态变化 */
+/** 向渲染层同步窗口活动、最大化和全屏状态变化 */
 export function attachWindowStateEvents(win: BrowserWindow): void {
+  const syncActivity = () => {
+    if (win !== getMainWindow() || win.isDestroyed()) return;
+    sendToWindow(win, IPC_CHANNELS.WINDOW_ACTIVITY_CHANGED, windowActivity(win));
+  };
+  win.on('focus', syncActivity);
+  win.on('blur', syncActivity);
+  win.on('show', syncActivity);
+  win.on('hide', syncActivity);
+  win.on('minimize', syncActivity);
+  win.on('restore', syncActivity);
+
   const send = (channel: string, value: boolean) => {
     sendToWindow(win, channel, value);
   };

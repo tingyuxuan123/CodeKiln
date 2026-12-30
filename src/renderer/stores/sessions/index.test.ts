@@ -11,6 +11,10 @@ import type {
   SourceAuthorityProjection,
 } from '@shared/types/agent';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { summarizeWorkbench } from '@/components/app/statusBarSummary';
+import { bindComposerDraftCleanup } from '@/components/chat/composerDraftCleanup';
+import { createSubagentDirectorySelector } from '@/lib/subagentTargets';
+import { bindWindowActivity } from '@/lib/windowActivity';
 import type * as SettingsModule from '../settings';
 import { useSubagentRunsStore } from '../subagentRuns';
 import { useSwarmStore } from '../swarm';
@@ -18,6 +22,11 @@ import { selectChatChrome } from './chatChrome';
 import type * as SessionsModule from './index';
 import { chatSurfaceBusy, chatTimelineActivity, MESSAGE_CACHE_TTL_MS } from './messageCache';
 import { cachedPartializeSessions } from './persistSnapshot';
+import {
+  selectChatCandidateConversations,
+  selectCoworkerTabConversations,
+  selectSidebarConversations,
+} from './sidebarDirectory';
 
 let onCapabilityAsk: ((request: CapabilityAskRequest) => void) | undefined;
 const addToast = vi.hoisted(() => vi.fn());
@@ -859,6 +868,181 @@ describe('typed Agent child projection', () => {
     const calls = vi.mocked(window.electronAPI.settings.writeKey).mock.calls;
     const saved = calls.filter(([name]) => name === 'enso-conversations').at(-1)?.[1];
     expect(saved).toMatchObject({ state: { conversations: { parent: { commands: [] } } } });
+  });
+
+  it('连续流式正文和工具输出不再读取无关会话，排序时间和实际状态变化仍刷新目录', () => {
+    const store = sessionsModule.useSessionsStore;
+    const parent = store.getState().conversations.parent;
+    let reads = 0;
+    const other = new Proxy(
+      { ...parent, id: 'other' },
+      {
+        get(target, key, receiver) {
+          reads++;
+          return Reflect.get(target, key, receiver);
+        },
+      }
+    );
+    store.setState({
+      conversations: { parent: { ...parent, status: 'running', unread: false }, other },
+      order: ['parent', 'other'],
+      activeId: 'parent',
+    });
+    const identity = { sessionId: 'parent', generation: 'stream' };
+    const emit = (seq: number, timestamp: number) =>
+      onAgentEvent?.({
+        type: 'message-upsert',
+        identity,
+        seq,
+        index: 0,
+        message: { role: 'assistant', timestamp, content: [{ type: 'text', text: String(seq) }] },
+      });
+    const selectDirectory = createSubagentDirectorySelector('parent', []);
+    const project = () => {
+      const { conversations } = store.getState();
+      selectChatCandidateConversations(conversations);
+      selectCoworkerTabConversations(conversations, 'other');
+      selectDirectory(store.getState());
+      return {
+        sidebar: selectSidebarConversations(conversations),
+        summary: summarizeWorkbench(conversations),
+        persisted: cachedPartializeSessions(store.getState()),
+      };
+    };
+    emit(1, 10);
+    emit(2, 10);
+    const initial = project();
+    reads = 0;
+    emit(3, 10);
+    onAgentEvent?.({ type: 'tool-output', identity, seq: 4, toolCallId: 'bash', output: 'ok' });
+    const updated = project();
+    expect(store.getState().conversations.parent).toMatchObject({
+      lastSeq: 4,
+      messages: [{ content: [{ text: '3' }] }],
+      toolOutputs: { bash: 'ok' },
+    });
+    expect(updated.sidebar).toBe(initial.sidebar);
+    expect(reads).toBe(0);
+    expect(updated.persisted).toBe(initial.persisted);
+    emit(5, 20);
+    expect(project().sidebar.parent.lastActiveAt).toBe(20);
+    store.getState().renameConversation('parent', 'Renamed');
+    expect(project().persisted.conversations.parent.title).toBe('Renamed');
+    expect(project().sidebar.parent.title).toBe('Renamed');
+  });
+
+  it('父会话流式替换对象时两种协作者标签都不重读子会话，标签变化立即生效', () => {
+    const store = sessionsModule.useSessionsStore;
+    onAgentEvent?.(reserve(1));
+    onAgentEvent?.(reserve(2));
+    const { sessionId: childId, parent: identity } = childIdentity(1);
+    const hiddenId = childIdentity(2).sessionId;
+    store.getState().closeCoworkerTab('parent', hiddenId);
+    const child = store.getState().conversations[childId];
+    let reads = 0;
+    store.setState(({ conversations }) => ({
+      conversations: {
+        ...conversations,
+        parent: { ...conversations.parent, status: 'running', unread: false },
+        [childId]: {
+          ...child,
+          get title() {
+            reads++;
+            return child.title;
+          },
+        },
+      },
+    }));
+    const tabs = (all = false) =>
+      selectCoworkerTabConversations(store.getState().conversations, 'parent', all);
+    const emit = (seq: number) =>
+      onAgentEvent?.({
+        type: 'message-upsert',
+        identity,
+        seq,
+        index: 0,
+        message: {
+          role: 'assistant',
+          timestamp: 10,
+          content: [{ type: 'text', text: String(seq) }],
+        },
+      });
+    emit(1);
+    const parent = store.getState().conversations.parent;
+    const visible = tabs();
+    const all = tabs(true);
+    expect(visible.map((item) => item.id)).toEqual([childId]);
+    expect(all.map((item) => item.id)).toEqual([childId, hiddenId]);
+    reads = 0;
+    emit(2);
+    expect(store.getState().conversations.parent).not.toBe(parent);
+    expect(store.getState().conversations.parent.lastSeq).toBe(2);
+    expect(tabs()).toBe(visible);
+    expect(tabs(true)).toBe(all);
+    expect(reads).toBe(0);
+
+    store.getState().renameConversation('parent', 'Renamed');
+    expect(tabs()).toBe(visible);
+    expect(tabs(true)).toBe(all);
+    store.getState().renameConversation(childId, 'Scout');
+    expect(tabs()[0].title).toBe('Scout');
+    expect(tabs(true)[0].title).toBe('Scout');
+  });
+
+  it('缺少 lastActiveAt 时首条时间变化刷新持久化回退值，侧栏仍按尾条排序', () => {
+    const store = sessionsModule.useSessionsStore;
+    store.setState(({ conversations }) => ({
+      conversations: {
+        parent: {
+          ...conversations.parent,
+          status: 'running',
+          generation: 'stream',
+          unread: false,
+          lastActiveAt: undefined,
+          messages: [
+            { role: 'assistant', timestamp: 10, content: [] },
+            { role: 'assistant', timestamp: 30, content: [] },
+          ],
+        },
+      },
+    }));
+    const persisted = () => cachedPartializeSessions(store.getState()).conversations.parent;
+    expect(persisted().lastActiveAt).toBe(10);
+    const sidebar = selectSidebarConversations(store.getState().conversations);
+    onAgentEvent?.({
+      type: 'message-upsert',
+      identity: { sessionId: 'parent', generation: 'stream' },
+      seq: 1,
+      index: 0,
+      message: { role: 'assistant', timestamp: 20, content: [] },
+    });
+    expect(store.getState().conversations.parent.lastActiveAt).toBeUndefined();
+    expect(persisted().lastActiveAt).toBe(20);
+    expect(selectSidebarConversations(store.getState().conversations)).toBe(sidebar);
+    expect(sidebar.parent.lastActiveAt).toBe(30);
+  });
+
+  it('正文更新保留草稿，删除父会话后只清理对应的父子草稿', () => {
+    const store = sessionsModule.useSessionsStore;
+    const { parent } = store.getState().conversations;
+    store.setState({
+      conversations: { parent, other: { ...parent, id: 'other' } },
+      order: ['parent', 'other'],
+    });
+    onAgentEvent?.(reserve(1));
+    const { sessionId, parent: identity } = childIdentity(1);
+    const drafts = new Set(['parent', sessionId, 'other']);
+    const stop = bindComposerDraftCleanup(store.subscribe, (id) => drafts.delete(id));
+    try {
+      onAgentEvent?.({ type: 'tool-output', identity, seq: 1, toolCallId: 'bash', output: 'ok' });
+      expect(store.getState().conversations.parent.toolOutputs).toEqual({ bash: 'ok' });
+      expect(drafts.size).toBe(3);
+      store.getState().removeConversation('parent');
+      expect(Object.keys(store.getState().conversations)).toEqual(['other']);
+      expect(drafts).toEqual(new Set(['other']));
+    } finally {
+      stop();
+    }
   });
 
   it('冷会话已有标题时连续后台消息不触发持久化', async () => {
@@ -5166,6 +5350,402 @@ describe('parent history tail hydrate', () => {
     });
     const message = sessionsModule.useSessionsStore.getState().conversations.leave.messages[0];
     expect((message.content[0] as { text: string }).text).toBe('后半');
+  });
+
+  describe('后台热会话流式合并', () => {
+    const identity = { sessionId: 'stream', generation: '11111111-1111-4111-8111-111111111111' };
+    const read = () => sessionsModule.useSessionsStore.getState().conversations.stream;
+    function update(seq: number, text: string, stopReason = 'pending') {
+      onAgentEvent?.({
+        type: 'message-upsert',
+        identity,
+        seq,
+        index: 1,
+        message: { role: 'assistant', stopReason, content: [{ type: 'text', text }] },
+      });
+    }
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+      vi.setSystemTime(10_000);
+      const store = sessionsModule.useSessionsStore;
+      const parent = store.getState().conversations.parent;
+      store.setState({
+        conversations: {
+          parent,
+          stream: {
+            ...parent,
+            id: identity.sessionId,
+            title: 'stream',
+            started: true,
+            spawning: false,
+            status: 'running',
+            generation: identity.generation,
+            lastSeq: 1,
+            activeTabId: undefined,
+            historyBaseIndex: undefined,
+            messages: [
+              { role: 'user', content: [{ type: 'text', text: 'go' }] },
+              { role: 'assistant', stopReason: 'pending', content: [] },
+            ],
+          },
+        },
+        order: ['parent', 'stream'],
+        activeId: 'stream',
+      });
+      store.getState().selectConversation('parent');
+      requestSnapshot.mockClear();
+    });
+
+    function pendingCoworker() {
+      const store = sessionsModule.useSessionsStore;
+      const child = childIdentity(8);
+      const readChild = () => store.getState().conversations[child.sessionId];
+      const emit = (seq: number, text: string) =>
+        onAgentEvent?.({
+          type: 'message-upsert',
+          identity: child,
+          seq,
+          index: 0,
+          message: { role: 'assistant', stopReason: 'pending', content: [{ type: 'text', text }] },
+        });
+      store.setState(({ conversations }) => ({
+        conversations: {
+          ...conversations,
+          parent: {
+            ...conversations.parent,
+            generation: child.parent.generation,
+            lastSeq: 1,
+            activeTabId: undefined,
+            coworkerIds: [],
+          },
+        },
+      }));
+      onAgentEvent?.(reserve(8));
+      onAgentEvent?.({
+        type: 'child-ready',
+        identity: child,
+        seq: 2,
+        sessionFile: '/tmp/child.jsonl',
+      });
+      store.getState().selectTab('parent', child.sessionId);
+      onAgentEvent?.({ type: 'status', identity: child, seq: 3, status: 'running' });
+      emit(4, 'start');
+      store.getState().selectTab('parent');
+      requestSnapshot.mockClear();
+      emit(5, 'tail');
+      expect(readChild().lastSeq).toBe(4);
+      return { child, readChild, emit };
+    }
+
+    it('父会话先发 dismissed、子会话再发 child-ended，退场时仍能读到最后一段正文', () => {
+      const { child, readChild } = pendingCoworker();
+      onAgentEvent?.({
+        type: 'coworker-update',
+        identity: child.parent,
+        seq: 2,
+        coworker: {
+          id: child.sessionId,
+          name: child.instanceName,
+          status: 'dismissed',
+          createdAt: 0,
+        },
+      });
+      expect(readChild()).toMatchObject({ started: false, historyOnly: true, lastSeq: 5 });
+      onAgentEvent?.({ type: 'child-ended', identity: child, seq: 6, reason: 'dismissed' });
+      vi.advanceTimersByTime(150);
+      expect(readChild()).toMatchObject({ ended: true, lastSeq: 0 });
+      expect(readChild().messages[0].content).toEqual([{ type: 'text', text: 'tail' }]);
+      expect(readChild().snapshotOutOfSync).toBeFalsy();
+    });
+
+    it('切回热协作者标签先补齐正文，再用新序号校验快照', () => {
+      const { child, readChild, emit } = pendingCoworker();
+      sessionsModule.useSessionsStore.getState().selectTab('parent', child.sessionId);
+      expect(readChild().messages[0].content).toEqual([{ type: 'text', text: 'tail' }]);
+      expect(requestSnapshot).toHaveBeenCalledWith(child.sessionId, {
+        generation: child.generation,
+        lastSeq: 5,
+      });
+      emit(6, 'visible');
+      expect(readChild().lastSeq).toBe(6);
+    });
+
+    it('开始只读观察时立即显示已到正文，观察期间不再合并', async () => {
+      const { child, readChild, emit } = pendingCoworker();
+      const store = sessionsModule.useSessionsStore;
+      reloadConversation.mockResolvedValueOnce({ ok: false, error: 'unavailable' });
+      const release = store.getState().acquireObservation(child.sessionId);
+      try {
+        expect(readChild().messages[0].content).toEqual([{ type: 'text', text: 'tail' }]);
+        await store.getState().reloadConversation(child.sessionId);
+        emit(6, 'observed');
+        expect(readChild().lastSeq).toBe(6);
+      } finally {
+        release();
+      }
+    });
+
+    it('手动重读先排空合并窗口，快照到达后按序重放在途更新', async () => {
+      update(2, 'before');
+      reloadConversation.mockImplementationOnce(async () => ({
+        ok: true,
+        source: 'live',
+        seq: 2,
+        snapshot: { identity, status: 'running', messages: read().messages, commands: [] },
+      }));
+      const pending = sessionsModule.useSessionsStore
+        .getState()
+        .reloadConversation(identity.sessionId);
+      expect(read().messages[1].content).toEqual([{ type: 'text', text: 'before' }]);
+      update(3, 'during');
+      expect(read().lastSeq).toBe(3);
+      expect(await pending).toBeNull();
+      vi.advanceTimersByTime(150);
+      expect(read().messages[1].content).toEqual([{ type: 'text', text: 'during' }]);
+      expect(read().lastSeq).toBe(3);
+    });
+
+    function steerWhilePending() {
+      const store = sessionsModule.useSessionsStore;
+      store.setState(({ conversations }) => ({
+        conversations: {
+          ...conversations,
+          stream: { ...conversations.stream, queuedMessages: [{ id: 'q', text: 'steer' }] },
+        },
+      }));
+      update(2, 'tail');
+      store.getState().steerQueued(identity.sessionId);
+      expect(read().lastSeq).toBe(1);
+      expect(read().messages[2]).toMatchObject({ role: 'user', optimistic: true });
+    }
+
+    it('合并窗口内插话追加的乐观尾巴保留在权威正文之后', async () => {
+      steerWhilePending();
+      const echo = read().messages[2];
+      await vi.advanceTimersByTimeAsync(150);
+      expect(read().messages[1].content).toEqual([{ type: 'text', text: 'tail' }]);
+      expect(read().messages[2]).toBe(echo);
+      expect(read().lastSeq).toBe(2);
+    });
+
+    it('插话被拒绝时回滚乐观尾巴，不丢失已收到的助手正文', async () => {
+      vi.mocked(window.electronAPI.agent.steer).mockResolvedValueOnce({
+        ok: false,
+        error: 'rejected',
+      });
+      steerWhilePending();
+      await vi.advanceTimersByTimeAsync(150);
+      expect(read()).toMatchObject({
+        started: false,
+        status: 'failed',
+        queuedMessages: [{ id: 'q' }],
+      });
+      expect(read().messages).toHaveLength(2);
+      expect(read().messages[1].content).toEqual([{ type: 'text', text: 'tail' }]);
+      expect(read().lastSeq).toBe(2);
+    });
+
+    it('长时间静默后首条可见输出立即续心跳，不让超时检查读到旧进度', () => {
+      const store = sessionsModule.useSessionsStore;
+      store.setState(({ conversations }) => ({
+        conversations: {
+          ...conversations,
+          stream: { ...conversations.stream, lastOutputAt: Date.now() },
+        },
+      }));
+      vi.advanceTimersByTime(119_990);
+      update(2, '恢复输出');
+      expect(read().lastOutputAt).toBe(Date.now());
+      expect(read().lastSeq).toBe(2);
+    });
+
+    it('持续输出按窗口发布一次，保留实际输出时间与连续序号', () => {
+      const published: number[] = [];
+      const stop = sessionsModule.useSessionsStore.subscribe(({ conversations }) =>
+        published.push(conversations.stream.lastSeq)
+      );
+      try {
+        update(2, 'a');
+        vi.advanceTimersByTime(32);
+        update(3, 'ab');
+        vi.advanceTimersByTime(32);
+        update(4, 'ab');
+        vi.advanceTimersByTime(56);
+        expect(published).toEqual([4]);
+        expect(read().lastOutputAt).toBe(10_032);
+        expect(read().snapshotOutOfSync).toBeFalsy();
+        expect(read().messages[1].content).toEqual([{ type: 'text', text: 'ab' }]);
+      } finally {
+        stop();
+      }
+    });
+
+    it('当前会话仅在窗口失焦时合并，回焦同步交付并继续即时发布', () => {
+      const originalWindow = window;
+      const originalDocument = document;
+      let focused = false;
+      const host = Object.assign(new EventTarget(), window);
+      vi.stubGlobal('window', host);
+      vi.stubGlobal(
+        'document',
+        Object.assign(new EventTarget(), document, {
+          visibilityState: 'visible',
+          hasFocus: () => focused,
+        })
+      );
+      const unbind = bindWindowActivity();
+      try {
+        sessionsModule.useSessionsStore.getState().selectConversation('stream');
+        update(2, 'a');
+        update(3, 'ab');
+        expect(read().lastSeq).toBe(1);
+        focused = true;
+        host.dispatchEvent(new Event('focus'));
+        expect(read().lastSeq).toBe(3);
+        expect(read().messages[1].content).toEqual([{ type: 'text', text: 'ab' }]);
+        update(4, 'abc');
+        expect(read().lastSeq).toBe(4);
+      } finally {
+        unbind();
+        vi.stubGlobal('window', originalWindow);
+        vi.stubGlobal('document', originalDocument);
+      }
+    });
+
+    it('切回时按最新水位请求快照，前台后续更新不等待', () => {
+      update(2, 'a');
+      update(3, 'ab');
+      sessionsModule.useSessionsStore.getState().selectConversation('stream');
+      expect(requestSnapshot).toHaveBeenCalledWith('stream', {
+        generation: identity.generation,
+        lastSeq: 3,
+      });
+      expect(read().lastSeq).toBe(3);
+      update(4, 'abc');
+      expect(read().lastSeq).toBe(4);
+    });
+
+    it('先交付正文再处理结构事件，真实跳号保留脱节标记', () => {
+      update(2, 'before');
+      onAgentEvent?.({ type: 'tool-output', identity, seq: 3, toolCallId: 'tool', output: 'ok' });
+      expect(read().messages[1].content).toEqual([{ type: 'text', text: 'before' }]);
+      expect(read().toolOutputs.tool).toBe('ok');
+      expect(read().snapshotOutOfSync).toBeFalsy();
+      update(4, 'next');
+      update(6, 'gap');
+      expect(read().lastSeq).toBe(6);
+      expect(read().snapshotOutOfSync).toBe(true);
+      update(7, 'finished', 'stop');
+      vi.advanceTimersByTime(150);
+      expect(read().messages[1].content).toEqual([{ type: 'text', text: 'finished' }]);
+    });
+
+    it('等待时替换会话代次，旧正文不得覆盖新一代', () => {
+      update(2, 'old');
+      sessionsModule.useSessionsStore.setState((state) => ({
+        conversations: {
+          ...state.conversations,
+          stream: { ...read(), generation: 'new', lastSeq: 0, messages: [] },
+        },
+      }));
+      vi.advanceTimersByTime(150);
+      expect(read().messages).toEqual([]);
+      expect(read().lastSeq).toBe(0);
+    });
+
+    it('本地更换代次但复用旧消息引用，新一代的连续序号不能被旧批次吞掉', () => {
+      update(2, 'old');
+      sessionsModule.useSessionsStore.setState((state) => ({
+        conversations: {
+          ...state.conversations,
+          stream: { ...read(), generation: 'new', lastSeq: 2 },
+        },
+      }));
+      onAgentEvent?.({
+        type: 'message-upsert',
+        identity: { ...identity, generation: 'new' },
+        seq: 3,
+        index: 1,
+        message: {
+          role: 'assistant',
+          stopReason: 'pending',
+          content: [{ type: 'text', text: 'new' }],
+        },
+      });
+      vi.advanceTimersByTime(150);
+      expect(read().messages[1].content).toEqual([{ type: 'text', text: 'new' }]);
+      expect(read().lastSeq).toBe(3);
+    });
+
+    it('快照覆盖正在合并的消息，后续定时器不会让旧正文复活', () => {
+      update(2, 'old');
+      onAgentEvent?.({
+        type: 'snapshot',
+        partial: true,
+        snapshotSeq: 3,
+        sessionId: identity.sessionId,
+        sessions: [
+          {
+            identity,
+            status: 'running',
+            messages: [{ role: 'assistant', content: [{ type: 'text', text: 'snapshot' }] }],
+            commands: [],
+          },
+        ],
+      });
+      vi.advanceTimersByTime(150);
+      expect(read().messages).toHaveLength(1);
+      expect(read().messages[0].content).toEqual([{ type: 'text', text: 'snapshot' }]);
+      expect(read().lastSeq).toBe(3);
+    });
+
+    it('受限于四个连续增量，定时器尚未执行也发布，并保留本地编辑', () => {
+      update(2, 'a');
+      update(3, 'ab');
+      sessionsModule.useSessionsStore.setState((state) => ({
+        conversations: {
+          ...state.conversations,
+          stream: { ...read(), title: 'local title' },
+        },
+      }));
+      update(4, 'abc');
+      update(5, 'abcd');
+      expect(read().lastSeq).toBe(5);
+      expect(read().title).toBe('local title');
+      expect(read().messages[1].content).toEqual([{ type: 'text', text: 'abcd' }]);
+    });
+
+    it('独立的审批与派发通道在显示状态前先发布对应会话的正文', () => {
+      const child = { ...childIdentity(1), ...identity };
+      update(2, 'requested');
+      onCapabilityAsk?.({
+        child,
+        turnId: 'turn-1',
+        requestId: '123e4567-e89b-42d3-a456-426614174030',
+        capabilityId: 'providers.oauth.login',
+        summary: 'Open browser authorization',
+        host: { kind: 'oauth-login', providerId: 'anthropic', providerLabel: 'Anthropic' },
+      });
+      expect(read().lastSeq).toBe(2);
+      expect(read().pendingCapabilityAsks).toHaveLength(1);
+      update(3, 'dispatched');
+      onDispatchEvent?.({
+        dispatchId: '123e4567-e89b-42d3-a456-426614174060',
+        child,
+        mainSeq: 1,
+        phase: 'running',
+      });
+      expect(read().lastSeq).toBe(3);
+    });
+
+    it('正文跨过热缓存期限已被驱逐时不写回', () => {
+      vi.advanceTimersByTime(MESSAGE_CACHE_TTL_MS - 30);
+      update(2, 'late');
+      vi.advanceTimersByTime(150);
+      expect(read().messages).toEqual([]);
+      expect(read().snapshotOutOfSync).toBe(true);
+    });
   });
 
   it('连续切 coworker 时，已过 TTL 的正文马上清掉，不等下一次满 TTL', () => {

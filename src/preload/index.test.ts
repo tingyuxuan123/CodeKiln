@@ -192,3 +192,42 @@ it('聊天监听先安装再登记，重复取消和多个监听只在首尾通�
   ]);
   expect(mocks.removeListener.mock.calls).toEqual(mocks.on.mock.calls);
 });
+
+describe('主窗口活动状态订阅', () => {
+  beforeEach(() => {
+    mocks.on.mockClear();
+    mocks.invoke.mockClear();
+    mocks.removeListener.mockClear();
+  });
+
+  it('推送先到时忽略过期初值，过滤非法状态并释放订阅', async () => {
+    const initial = Promise.withResolvers<string>();
+    mocks.invoke.mockReturnValueOnce(initial.promise);
+    const changed = vi.fn();
+    const off = electronAPI.window.onActivityChange(changed);
+    const listener = mocks.on.mock.lastCall?.[1];
+    expect(mocks.on.mock.lastCall?.[0]).toBe(IPC_CHANNELS.WINDOW_ACTIVITY_CHANGED);
+    listener({}, 'focused');
+    listener({}, { focused: true });
+    initial.resolve('hidden');
+    await initial.promise;
+    expect(changed.mock.calls).toEqual([['focused']]);
+    off();
+    expect(mocks.removeListener).toHaveBeenCalledWith(
+      IPC_CHANNELS.WINDOW_ACTIVITY_CHANGED,
+      listener
+    );
+  });
+
+  it('页面重载后获取当前状态，已卸载的页面忽略迟到回复', async () => {
+    const changed = vi.fn();
+    mocks.invoke.mockResolvedValueOnce('blurred').mockResolvedValueOnce('focused');
+    const off = electronAPI.window.onActivityChange(changed);
+    const removed = electronAPI.window.onActivityChange(changed);
+    removed();
+    await Promise.resolve();
+    expect(mocks.invoke).toHaveBeenCalledWith(IPC_CHANNELS.WINDOW_GET_ACTIVITY);
+    expect(changed.mock.calls).toEqual([['blurred']]);
+    off();
+  });
+});

@@ -1,3 +1,4 @@
+import { directoryRevision } from '@/stores/sessions/directoryRevision';
 /** Subscribe to metadata removals only; empty/cold history is never a deletion. */
 export function bindComposerDraftCleanup(
   subscribe: (
@@ -9,7 +10,8 @@ export function bindComposerDraftCleanup(
   remove: (key: string) => void
 ): () => void {
   return subscribe((state, previous) => {
-    if (state.conversations === previous.conversations) return;
+    if (directoryRevision(state.conversations) === directoryRevision(previous.conversations))
+      return;
     for (const id of Object.keys(previous.conversations)) {
       if (!(id in state.conversations)) remove(id);
     }

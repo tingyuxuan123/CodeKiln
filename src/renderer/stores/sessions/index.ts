@@ -52,6 +52,7 @@ import {
   cleanTitleSummarySource,
   extractRepresentativeTitle,
 } from '@/components/chat/mentionComposer';
+import { getWindowActivity, subscribeWindowActivity } from '@/lib/windowActivity';
 import { hasPendingDeviceAccess } from '@/stores/deviceAccess';
 import { useSubagentRunsStore } from '@/stores/subagentRuns';
 import { useSwarmStore } from '@/stores/swarm';
@@ -89,6 +90,7 @@ import { useSettingsStore } from '@/stores/settings';
 import { modelReasoningPreference } from '@/stores/settings/modelReasoningPreferences';
 import { createElectronPersistStorage, openPersistWriteGate } from '@/stores/settings/storage';
 import { purgeConversationAuthority } from './authorityCleanup';
+import { BackgroundStream } from './backgroundStream';
 import { shouldFocusChildReservation } from './childReservationFocus';
 import {
   canWakeConversationForRewind,
@@ -100,6 +102,7 @@ import {
 } from './conversationRewind';
 import { canSelectCoworkerTab, coworkerModelControl } from './coworkerTabPolicy';
 import { deliveryContext, deliveryReviewForTurn, deliveryTodos } from './deliveryReview';
+import { directoryRevision, patchConversation } from './directoryRevision';
 import { GOAL_AUTO_TURN_LIMIT } from './goalSteps';
 import {
   hideRetiredCoordinator,
@@ -167,15 +170,20 @@ const olderHistoryInFlight = new Set<string>();
 const childHistoryInFlight = new Map<string, symbol>();
 /** 观察引用只影响正文缓存，不注册 worker、不改变当前聊天或 child 生命周期。 */
 const observationPins = new Map<string, Set<symbol>>();
+const backgroundStream: BackgroundStream = new BackgroundStream(
+  (id) => useSessionsStore.getState().conversations[id],
+  (id, next) => useSessionsStore.setState((state) => patch(state, id, next))
+);
 
-// 旁路成员随会话表引用更新；观察 pin 可独立增删，不并入缓存。
-const btwIdsBySource = new WeakMap<Record<string, Conversation>, ReadonlySet<string>>();
+// 旁路成员随目录版本更新；观察 pin 可独立增删，不并入缓存。
+const btwIdsBySource = new WeakMap<object, ReadonlySet<string>>();
 
 function hotSessionIds(conversations: Record<string, Conversation>): ReadonlySet<string> {
-  let btw = btwIdsBySource.get(conversations);
+  const revision = directoryRevision(conversations);
+  let btw = btwIdsBySource.get(revision);
   if (!btw) {
     btw = btwHotSessionIds(conversations);
-    btwIdsBySource.set(conversations, btw);
+    btwIdsBySource.set(revision, btw);
   }
   return observationPins.size ? new Set([...btw, ...observationPins.keys()]) : btw;
 }
@@ -654,12 +662,9 @@ const patch = (
   state: SessionsState,
   id: string,
   updates: Partial<Conversation>
-): Pick<SessionsState, 'conversations'> => {
-  const current = state.conversations[id];
-  // 异步回调晚到时会话可能已删除：不拼出没有 messages 等字段的半截会话
-  if (!current) return { conversations: state.conversations };
-  return { conversations: { ...state.conversations, [id]: { ...current, ...updates } } };
-};
+): Pick<SessionsState, 'conversations'> => ({
+  conversations: patchConversation(state.conversations, id, updates),
+});
 
 /**
  * 静音状态立刻告诉 Main：落盘是异步的，等 settings.json 会漏推。
@@ -1225,6 +1230,7 @@ export const useSessionsStore = create<SessionsState>()(
         if (parentId) get().selectTab(parentId, sessionId);
       });
       window.electronAPI.capabilities.onAsk((request) => {
+        backgroundStream.flush(request.child.sessionId);
         set((state) => {
           const conversation = state.conversations[request.child.sessionId];
           if (
@@ -1242,6 +1248,7 @@ export const useSessionsStore = create<SessionsState>()(
         });
       });
       window.electronAPI.agentDispatch.onEvent((event) => {
+        backgroundStream.flush(event.child.sessionId);
         set((state) => {
           const conversation = state.conversations[event.child.sessionId];
           if (!conversation) {
@@ -1262,6 +1269,27 @@ export const useSessionsStore = create<SessionsState>()(
         useSubagentRunsStore.getState().replace(push.sessionId, push.runs);
       });
       window.electronAPI.agent.onEvent((event) => {
+        if (event.type === 'message-upsert') {
+          const id = event.identity.sessionId;
+          const state = get();
+          const now = Date.now();
+          const viewed = viewedFromState(state);
+          if (
+            (id !== viewed || getWindowActivity() !== 'focused') &&
+            !state.conversations[id]?.btwParentId &&
+            !observationPins.has(id) &&
+            !isPairViewed(id) &&
+            isMessageCacheHot(id, viewed, lastViewedAt, now) &&
+            backgroundStream.enqueue(event, now)
+          )
+            return;
+        }
+        // 结构事件、换代和不连续的序号走原路径之前，先推进同一会话的水位。
+        if (event.type === 'snapshot' || event.type === 'worker-exited')
+          backgroundStream.flushAll();
+        else if ('identity' in event) backgroundStream.flush(event.identity.sessionId);
+        else if (event.type === 'capability-invoke') backgroundStream.flush(event.child.sessionId);
+
         if (event.type === 'subagent-run-settled') {
           set((state) => {
             const id = event.identity.sessionId;
@@ -1607,6 +1635,8 @@ export const useSessionsStore = create<SessionsState>()(
         }
 
         if (event.type === 'coworker-update') {
+          // identity 属于父会话。dismissed 会先把子会话置为未启动，不能等 child-ended 才提交尾段。
+          backgroundStream.flush(event.coworker.id);
           set((state) => {
             const parent = state.conversations[id];
             if (!parent) return state;
@@ -2212,6 +2242,8 @@ export const useSessionsStore = create<SessionsState>()(
         if (result.ok) return null;
         const error = result.error ?? 'send failed';
         const { restore } = rollback;
+        // 插话投递失败会在本地收回 started，回滚前先保留已收到的助手正文。
+        backgroundStream.flush(id);
         set((state) => {
           const current = state.conversations[id];
           if (!current) return state;
@@ -3870,6 +3902,7 @@ export const useSessionsStore = create<SessionsState>()(
         },
 
         acquireObservation(id) {
+          backgroundStream.flush(id);
           const conversation = get().conversations[id];
           if (!conversation?.parentId || !conversation.child) return () => {};
           const token = Symbol(id);
@@ -3938,6 +3971,7 @@ export const useSessionsStore = create<SessionsState>()(
         },
 
         reloadConversation(id) {
+          backgroundStream.flush(id);
           const inFlight = reloadInFlight.get(id);
           if (inFlight) return inFlight.promise;
           const before = get().conversations[id];
@@ -4934,11 +4968,20 @@ function armColdEvictTimer(): void {
   evictTimer.unref?.();
 }
 
-useSessionsStore.subscribe((state) => {
-  const viewed = viewedFromState(state);
+subscribeWindowActivity(() => {
+  if (getWindowActivity() !== 'focused') return;
+  const viewed = viewedFromState(useSessionsStore.getState());
+  if (viewed) backgroundStream.flush(viewed);
+});
+
+useSessionsStore.subscribe((changed) => {
+  const viewed = viewedFromState(changed);
   if (viewed === lastReportedViewedId) return;
   const previousViewedId = lastReportedViewedId;
   lastReportedViewedId = viewed;
+  // 切回时先显示最新正文，条件快照与驱逐检查必须读取同步发布后的状态。
+  if (viewed) backgroundStream.flush(viewed);
+  const state = useSessionsStore.getState();
   window.electronAPI.agent.setViewedSession?.(viewed);
   stampViewDeparture(lastViewedAt, previousViewedId, viewed, Date.now());
   const conversation = viewed ? state.conversations[viewed] : undefined;

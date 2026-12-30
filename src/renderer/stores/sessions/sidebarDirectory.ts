@@ -1,5 +1,6 @@
 import { conversationHasRunningChild } from '@shared/conversationDotTone';
 import { canSelectCoworkerTab } from './coworkerTabPolicy';
+import { directoryRevision } from './directoryRevision';
 
 export type SidebarView = 'projects' | 'conversations';
 
@@ -137,7 +138,7 @@ type DirectoryRow = { value: SidebarDirectoryEntry; print: string };
 const directoryRows = new WeakMap<Source, DirectoryRow>();
 
 let cached: {
-  source: Record<string, Source | undefined>;
+  revision: object;
   rows: Map<string, DirectoryRow>;
   value: Record<string, SidebarDirectoryEntry>;
 } | null = null;
@@ -145,7 +146,8 @@ let cached: {
 export function selectSidebarConversations(
   conversations: Record<string, Source | undefined>
 ): Record<string, SidebarDirectoryEntry> {
-  if (cached?.source === conversations) return cached.value;
+  const revision = directoryRevision(conversations);
+  if (cached?.revision === revision) return cached.value;
   const rows = new Map<string, DirectoryRow>();
   const previousIds = cached?.rows.keys();
   let changed = !cached;
@@ -172,7 +174,7 @@ export function selectSidebarConversations(
     cached && !changed && cached.rows.size === rows.size
       ? cached.value
       : Object.fromEntries(Array.from(rows, ([id, row]) => [id, row.value]));
-  cached = { source: conversations, rows, value };
+  cached = { revision, rows, value };
   return value;
 }
 
@@ -187,7 +189,7 @@ export interface ChatCandidateConversation {
 
 const candidateRows = new WeakMap<Source, ChatCandidateConversation>();
 let cachedChatCandidates: {
-  source: Record<string, Source | undefined>;
+  revision: object;
   value: ChatCandidateConversation[];
 } | null = null;
 
@@ -195,7 +197,8 @@ let cachedChatCandidates: {
 export function selectChatCandidateConversations(
   conversations: Record<string, Source | undefined>
 ): ChatCandidateConversation[] {
-  if (cachedChatCandidates?.source === conversations) return cachedChatCandidates.value;
+  const revision = directoryRevision(conversations);
+  if (cachedChatCandidates?.revision === revision) return cachedChatCandidates.value;
   const next: ChatCandidateConversation[] = [];
   for (const [id, conversation] of Object.entries(conversations)) {
     if (
@@ -228,7 +231,7 @@ export function selectChatCandidateConversations(
     previous?.length === next.length && previous.every((row, i) => row === next[i])
       ? previous
       : next;
-  cachedChatCandidates = { source: conversations, value };
+  cachedChatCandidates = { revision, value };
   return value;
 }
 
@@ -248,14 +251,22 @@ export interface CoworkerTabConversation {
 }
 
 interface CoworkerTabsCache {
-  source: Record<string, Source | undefined>;
+  parentId: string;
   print: string;
   value: CoworkerTabConversation[];
 }
 
 const EMPTY_COWORKER_TABS: CoworkerTabConversation[] = [];
-const cachedCoworkerTabs = new WeakMap<Source, CoworkerTabsCache>();
-const cachedAllCoworkerTabs = new WeakMap<Source, CoworkerTabsCache>();
+function createTabCache() {
+  return {
+    // 父会话流式换对象时目录版本不变，同一版本内按父会话隔离。
+    byRevision: new WeakMap<object, Map<string, CoworkerTabConversation[]>>(),
+    // 跨版本仅比较最近的标签投影，不持有已经驱逐的会话正文或旧表。
+    byMembers: new WeakMap<readonly string[], CoworkerTabsCache>(),
+  };
+}
+const cachedCoworkerTabs = createTabCache();
+const cachedAllCoworkerTabs = createTabCache();
 
 /** 当前 tab 条的窄投影，避免其它会话事件触发 CoworkerTabs 重渲染。 */
 export function selectCoworkerTabConversations(
@@ -263,12 +274,22 @@ export function selectCoworkerTabConversations(
   parentId: string,
   includeHidden = false
 ): CoworkerTabConversation[] {
+  const cache = includeHidden ? cachedAllCoworkerTabs : cachedCoworkerTabs;
+  const revision = directoryRevision(conversations);
+  let byParent = cache.byRevision.get(revision);
+  const hit = byParent?.get(parentId);
+  if (hit) return hit;
   const parent = conversations[parentId];
   if (!parent) return EMPTY_COWORKER_TABS;
-  const cache = includeHidden ? cachedAllCoworkerTabs : cachedCoworkerTabs;
-  const cached = cache.get(parent);
-  if (cached?.source === conversations) return cached.value;
-  const next = (parent.coworkerIds ?? []).flatMap((id): CoworkerTabConversation[] => {
+  if (!byParent) {
+    byParent = new Map();
+    cache.byRevision.set(revision, byParent);
+  }
+  if (!parent.coworkerIds?.length) {
+    byParent.set(parentId, EMPTY_COWORKER_TABS);
+    return EMPTY_COWORKER_TABS;
+  }
+  const next = parent.coworkerIds.flatMap((id): CoworkerTabConversation[] => {
     const conversation = conversations[id];
     return conversation &&
       canSelectCoworkerTab(conversations, parentId, id) &&
@@ -297,7 +318,9 @@ export function selectCoworkerTabConversations(
       : [];
   });
   const print = JSON.stringify(next);
-  const value = cached?.print === print ? cached.value : next;
-  cache.set(parent, { source: conversations, print, value });
+  const cached = cache.byMembers.get(parent.coworkerIds);
+  const value = cached?.parentId === parentId && cached.print === print ? cached.value : next;
+  cache.byMembers.set(parent.coworkerIds, { parentId, print, value });
+  byParent.set(parentId, value);
   return value;
 }

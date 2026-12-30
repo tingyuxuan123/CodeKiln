@@ -294,17 +294,24 @@ function waitingFirst(ids: string[], conversations: Conversations): string[] {
   return [...waiting, ...ids.filter((id) => !isWaiting(id, conversations))];
 }
 
+// 侧栏投影和顺序均为不可变快照。纯正文更新复用投影，避免每次 store 通知重数角标。
+const badgeCounts = new WeakMap<Conversations, { order: readonly string[]; count: number }>();
+
 /** Dock 角标数:order 内等你处理的会话数(静音会话不计贡献) */
 export function waitingConversationCount(
   order: readonly string[],
   conversations: Conversations
 ): number {
-  return order.filter(
+  const cached = badgeCounts.get(conversations);
+  if (cached?.order === order) return cached.count;
+  const count = order.filter(
     (id) =>
       sidebarRoot(id, conversations) &&
       conversations[id]?.muted !== true &&
       isWaiting(id, conversations)
   ).length;
+  badgeCounts.set(conversations, { order, count });
+  return count;
 }
 
 const DAY_MS = 86_400_000;

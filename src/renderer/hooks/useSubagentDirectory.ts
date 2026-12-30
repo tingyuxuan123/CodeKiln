@@ -1,6 +1,6 @@
 import type { AgentRunProgress } from '@shared/types/agent';
-import { useEffect } from 'react';
-import { selectSubagentDirectory } from '@/lib/subagentTargets';
+import { useEffect, useMemo } from 'react';
+import { createSubagentDirectorySelector } from '@/lib/subagentTargets';
 import { useSessionsStore } from '@/stores/sessions';
 import { useSubagentRunsStore } from '@/stores/subagentRuns';
 
@@ -8,9 +8,8 @@ const EMPTY_RUNS: AgentRunProgress[] = [];
 
 export function useSubagentDirectory(parentId: string, loadInitial = true) {
   const runs = useSubagentRunsStore((state) => state.byConversation[parentId] ?? EMPTY_RUNS);
-  const entries = useSessionsStore((state) =>
-    selectSubagentDirectory(state.conversations, parentId, runs)
-  );
+  const select = useMemo(() => createSubagentDirectorySelector(parentId, runs), [parentId, runs]);
+  const entries = useSessionsStore(select);
   useEffect(() => {
     if (!loadInitial) return;
     const read = window.electronAPI?.agent?.subagentProgress;

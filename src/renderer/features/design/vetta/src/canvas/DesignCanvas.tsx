@@ -2115,21 +2115,6 @@ export function DesignCanvas({
 				/>
 			) : null}
 
-			{deletingFrame ? (
-				<ConfirmDialog
-					title={t("canvas.frame.delete.title")}
-					description={t("canvas.frame.delete.desc", {
-						name: deletingFrame.title || deletingFrame.id,
-						file: deletingFrame.file,
-					})}
-					confirmLabel={t("canvas.frame.delete.confirm")}
-					cancelLabel={t("canvas.frame.delete.cancel")}
-					danger
-					onConfirm={() => deleteFrame(deletingFrame.id)}
-					onCancel={() => setDeletingId(null)}
-				/>
-			) : null}
-
 			{/* 备注面板与备注工具是同一个状态：选中工具即弹出，切走即收起，
 			    所以它没有独立的开关，关闭按钮做的也是「退回选择工具」。 */}
 			{tool === "note" ? (
@@ -2310,10 +2295,24 @@ export function DesignCanvas({
 		</div>
 	);
 
-	// The portalled workbench must not bubble pointer events through the canvas's React tree.
+	// Portal 仍沿 React 树冒泡。弹窗与画布并列，否则画布会在 pointerdown 时捕获指针，抢走按钮的 click。
 	return (
 		<>
 			{canvas}
+			{deletingFrame ? (
+				<ConfirmDialog
+					title={t("canvas.frame.delete.title")}
+					description={t("canvas.frame.delete.desc", {
+						name: deletingFrame.title || deletingFrame.id,
+						file: deletingFrame.file,
+					})}
+					confirmLabel={t("canvas.frame.delete.confirm")}
+					cancelLabel={t("canvas.frame.delete.cancel")}
+					danger
+					onConfirm={() => deleteFrame(deletingFrame.id)}
+					onCancel={() => setDeletingId(null)}
+				/>
+			) : null}
 			{gitSync.dialog ? (
 				<DesignGitSyncDialog
 					name={session.name}

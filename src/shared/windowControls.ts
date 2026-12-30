@@ -1,4 +1,5 @@
 export const WINDOW_TITLE_BAR_HEIGHT = 44;
+export type WindowActivity = 'focused' | 'blurred' | 'hidden';
 export const WINDOWS_CAPTION_BUTTONS_WIDTH = 138;
 /** 只透明化按钮底板，让工作区绘制的背景和遮罩从下方透出。 */
 export const WINDOWS_CAPTION_BACKGROUND = '#00000000';

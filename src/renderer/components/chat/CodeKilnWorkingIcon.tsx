@@ -1,4 +1,4 @@
-import { useId } from 'react';
+import { memo, useId } from 'react';
 import type { BusyPhase } from './busyStatus';
 
 export type WorkingIconPhase = BusyPhase | 'loading';
@@ -38,9 +38,14 @@ const SPARK_RAYS = [30, 90, 150, 210, 270, 330].map((deg) => {
  * Fluid kinetic star-bloom centered in the 22px timeline icon track:
  * an ambient ember aura, two counter-unfurling interleaved 3-petal triads,
  * peak-bloom micro-sparks, and a luminous breathing seed core.
- * Driven purely by GPU-composited CSS animations (zero React re-renders).
+ * Keep paths static. Animate each SVG root independently so the compositor can
+ * reuse it instead of rasterizing all petals when one inner group changes.
  */
-export function CodeKilnWorkingIcon({ phase = 'working' }: { phase?: WorkingIconPhase }) {
+export const CodeKilnWorkingIcon = memo(function CodeKilnWorkingIcon({
+  phase = 'working',
+}: {
+  phase?: WorkingIconPhase;
+}) {
   const glowId = `codekiln-spark-glow-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`;
 
   return (
@@ -50,24 +55,20 @@ export function CodeKilnWorkingIcon({ phase = 'working' }: { phase?: WorkingIcon
       data-phase={phase}
       className="codekiln-working-icon relative inline-flex size-[calc(22rem/14)] shrink-0 items-center justify-center text-brand"
     >
-      <svg
-        viewBox="0 0 24 24"
-        aria-hidden="true"
-        className="codekiln-spark-svg codekiln-spark-rotor size-[calc(16rem/14)] overflow-visible"
-      >
-        <defs>
-          <radialGradient id={glowId} cx="50%" cy="50%" r="50%">
-            <stop offset="0%" stopColor="currentColor" stopOpacity="0.34" />
-            <stop offset="52%" stopColor="currentColor" stopOpacity="0.11" />
-            <stop offset="100%" stopColor="currentColor" stopOpacity="0" />
-          </radialGradient>
-        </defs>
+      <span aria-hidden="true" className="codekiln-spark-rotor relative size-[calc(16rem/14)]">
+        <svg viewBox="0 0 24 24" aria-hidden="true" className="codekiln-spark-aura">
+          <defs>
+            <radialGradient id={glowId} cx="50%" cy="50%" r="50%">
+              <stop offset="0%" stopColor="currentColor" stopOpacity="0.34" />
+              <stop offset="52%" stopColor="currentColor" stopOpacity="0.11" />
+              <stop offset="100%" stopColor="currentColor" stopOpacity="0" />
+            </radialGradient>
+          </defs>
 
-        <g className="codekiln-spark-aura">
           <circle cx="12" cy="12" r="11.2" fill={`url(#${glowId})`} />
-        </g>
+        </svg>
 
-        <g className="codekiln-spark-triad-secondary">
+        <svg viewBox="0 0 24 24" aria-hidden="true" className="codekiln-spark-triad-secondary">
           <g transform="translate(12 12)">
             {SECONDARY_ANGLES.map((deg) => (
               <path
@@ -78,9 +79,9 @@ export function CodeKilnWorkingIcon({ phase = 'working' }: { phase?: WorkingIcon
               />
             ))}
           </g>
-        </g>
+        </svg>
 
-        <g className="codekiln-spark-triad-primary">
+        <svg viewBox="0 0 24 24" aria-hidden="true" className="codekiln-spark-triad-primary">
           <g transform="translate(12 12)">
             {PRIMARY_ANGLES.map((deg) => (
               <path
@@ -91,9 +92,9 @@ export function CodeKilnWorkingIcon({ phase = 'working' }: { phase?: WorkingIcon
               />
             ))}
           </g>
-        </g>
+        </svg>
 
-        <g className="codekiln-spark-rays">
+        <svg viewBox="0 0 24 24" aria-hidden="true" className="codekiln-spark-rays">
           <g transform="translate(12 12)">
             {SPARK_RAYS.map((ray) => (
               <line
@@ -108,9 +109,9 @@ export function CodeKilnWorkingIcon({ phase = 'working' }: { phase?: WorkingIcon
               />
             ))}
           </g>
-        </g>
+        </svg>
 
-        <g className="codekiln-spark-core">
+        <svg viewBox="0 0 24 24" aria-hidden="true" className="codekiln-spark-core">
           <circle cx="12" cy="12" r="2.7" fill="currentColor" />
           <circle
             cx="12"
@@ -119,8 +120,8 @@ export function CodeKilnWorkingIcon({ phase = 'working' }: { phase?: WorkingIcon
             fill="var(--brand-foreground)"
             className="codekiln-spark-glint"
           />
-        </g>
-      </svg>
+        </svg>
+      </span>
     </span>
   );
-}
+});

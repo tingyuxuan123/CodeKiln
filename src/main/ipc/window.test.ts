@@ -4,6 +4,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
   win: {
     isDestroyed: () => false,
+    isVisible: vi.fn(() => true),
+    isFocused: vi.fn(() => true),
+    isMinimized: vi.fn(() => false),
+    on: vi.fn(),
     setTitleBarOverlay: vi.fn(),
     setBackgroundColor: vi.fn(),
     isFullScreen: () => false,
@@ -34,7 +38,8 @@ vi.mock('../windows/SettingsWindow', () => ({ openSettingsWindow: vi.fn() }));
 vi.mock('./searchAnything', () => ({ parseOpenSettingsRequest: vi.fn() }));
 
 import { ipcMain } from 'electron';
-import { registerWindowHandlers } from './window';
+import { sendToWindow } from '../windows/createAppWindow';
+import { attachWindowStateEvents, registerWindowHandlers } from './window';
 
 describe('macOS 收起时对齐窗口按钮与标题栏中心', () => {
   const centerChannel = IPC_CHANNELS.WINDOW_SET_TRAFFIC_LIGHTS_CENTER;
@@ -114,5 +119,41 @@ describe('Windows 标题栏背景', () => {
     });
     expect(mocks.win.setTitleBarOverlay).not.toHaveBeenCalled();
     expect(mocks.win.setBackgroundColor).not.toHaveBeenCalled();
+  });
+});
+
+describe('工作台活动状态只跟随宿主窗口', () => {
+  it('首读验证发送者，最小化、还原、焦点和显隐变化发给工作台', () => {
+    vi.clearAllMocks();
+    registerWindowHandlers();
+    const query = vi
+      .mocked(ipcMain.handle)
+      .mock.calls.find(([key]) => key === IPC_CHANNELS.WINDOW_GET_ACTIVITY)?.[1];
+    expect(query).toBeTypeOf('function');
+    const read = (id: number) => query?.({ sender: { id } } as Electron.IpcMainInvokeEvent);
+    expect(read(2)).toBe('focused');
+    expect(read(42)).toBe('hidden');
+    attachWindowStateEvents(mocks.win as unknown as Electron.BrowserWindow);
+    const fire = (name: string) => mocks.win.on.mock.calls.find(([event]) => event === name)?.[1]();
+    mocks.win.isFocused.mockReturnValue(false);
+    fire('blur');
+    mocks.win.isMinimized.mockReturnValue(true);
+    fire('minimize');
+    expect(read(2)).toBe('hidden');
+    mocks.win.isMinimized.mockReturnValue(false);
+    fire('restore');
+    mocks.win.isFocused.mockReturnValue(true);
+    fire('focus');
+    mocks.win.isVisible.mockReturnValue(false);
+    fire('hide');
+    mocks.win.isVisible.mockReturnValue(true);
+    fire('show');
+    expect(vi.mocked(sendToWindow).mock.calls).toEqual(
+      ['blurred', 'hidden', 'blurred', 'focused', 'hidden', 'focused'].map((state) => [
+        mocks.win,
+        IPC_CHANNELS.WINDOW_ACTIVITY_CHANGED,
+        state,
+      ])
+    );
   });
 });

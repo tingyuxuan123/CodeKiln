@@ -2,8 +2,11 @@
 import { act, type ComponentType } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { pinSidePanelDock } from '@/lib/sidePanelDock';
-import { useSessionsStore } from '@/stores/sessions';
+import { getPinnedDockIds, pinSidePanelDock } from '@/lib/sidePanelDock';
+import { SessionActivityAttributes } from '@/plugins/SessionActivityAttributes';
+import { type Conversation, useSessionsStore } from '@/stores/sessions';
+import { patchConversation } from '@/stores/sessions/directoryRevision';
+import { emptyProjection } from '@/stores/sessions/reducer';
 import { SidePanel } from './SidePanel';
 
 const h = vi.hoisted(() => {
@@ -92,6 +95,7 @@ vi.mock('@/stores/sidePanel', () => {
     ),
     layouts: {},
     fullscreen: false,
+    forgetConversation: vi.fn(),
   };
   return {
     useSidePanelStore: Object.assign((select: (value: typeof state) => unknown) => select(state), {
@@ -153,6 +157,69 @@ afterEach(() => {
   document.documentElement.classList.remove('dark');
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+it('正文更新不重扫活动状态和面板，切换更新主题，删除才释放对应面板', () => {
+  const original = useSessionsStore.getState().conversations;
+  const row = {
+    ...emptyProjection,
+    projectId: 'p',
+    title: 'Test',
+    started: true,
+    spawning: false,
+    createdAt: 1,
+  };
+  let scans = 0;
+  const before = new Proxy<Record<string, Conversation>>(
+    {
+      a: { ...row, id: 'a' },
+      b: {
+        ...row,
+        id: 'b',
+        get status() {
+          scans++;
+          return 'running' as const;
+        },
+      },
+    },
+    {
+      ownKeys(target) {
+        scans++;
+        return Reflect.ownKeys(target);
+      },
+    }
+  );
+  useSessionsStore.setState({ conversations: before });
+  const release = pinSidePanelDock('b');
+  const { dataset } = document.documentElement;
+  try {
+    act(() =>
+      root.render(
+        <>
+          <SessionActivityAttributes />
+          <SidePanel width={450} />
+        </>
+      )
+    );
+    expect(dataset.ensoSession).toBe('waiting');
+    expect(dataset.ensoActivity).toBe('running');
+    const next = patchConversation(before, 'a', {
+      messages: [{ role: 'assistant', content: [{ type: 'text', text: 'more' }] }],
+    });
+    scans = 0;
+    act(() => useSessionsStore.setState({ conversations: next }));
+    expect(scans).toBe(0);
+    expect(getPinnedDockIds().has('b')).toBe(true);
+    act(() => useSessionsStore.setState({ activeId: 'b' }));
+    expect(dataset.ensoSession).toBe('running');
+    act(() => useSessionsStore.setState({ activeId: 'a', conversations: { a: next.a } }));
+    expect(dataset.ensoActivity).toBe('waiting');
+    expect(getPinnedDockIds().has('b')).toBe(false);
+  } finally {
+    act(() => root.render(null));
+    release();
+    useSessionsStore.setState({ conversations: original, activeId: 'a' });
+  }
 });
 
 it('关闭时不挂载，打开六个会话只留下五个；卸载先解绑，不能模拟用户关标签', async () => {

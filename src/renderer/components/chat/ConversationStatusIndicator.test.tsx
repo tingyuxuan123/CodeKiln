@@ -33,6 +33,8 @@ describe('ConversationStatusIndicator', () => {
     expect(root?.querySelector('.codekiln-status-track')).not.toBeNull();
     expect(root?.querySelector('.codekiln-status-orbit')).not.toBeNull();
     expect(root?.querySelector('.codekiln-status-core')).not.toBeNull();
+    expect(root?.querySelector('svg.codekiln-status-orbit')).not.toBeNull();
+    expect(root?.querySelector('svg.codekiln-status-core')).not.toBeNull();
     // Mint/Cloud themes recolor svg.text-brand inside the sidebar; color must come from CSS tokens directly.
     expect(html).not.toContain('text-brand');
     expect(html).not.toContain('animate-pulse');

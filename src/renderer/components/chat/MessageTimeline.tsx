@@ -40,6 +40,7 @@ import {
   PIN_BOTTOM_TOLERANCE_PX,
   SMOOTH_FOLLOW_MAX_GLIDE_PX,
 } from './smoothScrollFollow';
+import { prefersReducedMotion } from './streamPacer';
 import { isNestedRow, ReplyHeader, RetryTurnButton, TimelineRow } from './TimelineRow';
 import { nextTimelineReveal, revealGroupKeys } from './timelineReveal';
 import {
@@ -123,14 +124,6 @@ const AT_BOTTOM_THRESHOLD = 40;
 // 稳定引用。库每次渲染都重发 props；按引用去重的输入不能每次都是新对象。
 const INITIAL_TOP_MOST_ITEM_INDEX = { index: 'LAST', align: 'end' } as const;
 const VIEWPORT_OVERSCAN = { top: 600, bottom: 600 };
-
-function prefersReducedMotion(): boolean {
-  return (
-    typeof window !== 'undefined' &&
-    typeof window.matchMedia === 'function' &&
-    window.matchMedia('(prefers-reduced-motion: reduce)').matches
-  );
-}
 
 function TimelineList({ style, ...props }: ListProps) {
   const hidden = style?.visibility === 'hidden';

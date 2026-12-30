@@ -162,8 +162,16 @@
   transform-origin: center;
   animation: codekiln-working-orbit var(--spark-turn) var(--ease-linear, linear) infinite;
 }
+.codekiln-spark-rotor > svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
 
 .codekiln-spark-aura {
+  opacity: 0.65;
   transform-box: view-box;
   transform-origin: 50% 50%;
   animation: codekiln-spark-aura var(--spark-breath) var(--spark-ease) infinite;
@@ -174,12 +182,14 @@
   animation: codekiln-spark-triad-primary var(--spark-breath) var(--spark-ease) infinite;
 }
 .codekiln-spark-triad-secondary {
+  opacity: 0.78;
   transform-box: view-box;
   transform-origin: 50% 50%;
   animation: codekiln-spark-triad-secondary var(--spark-breath) var(--spark-ease)
     calc(var(--spark-breath) * -0.93) infinite;
 }
 .codekiln-spark-rays {
+  opacity: 0;
   transform-box: view-box;
   transform-origin: 50% 50%;
   animation: codekiln-spark-rays var(--spark-breath) var(--spark-ease) infinite;
@@ -352,13 +362,11 @@
   stroke-width: 1.7;
   stroke-linecap: round;
   stroke-dasharray: 11 21;
-  transform-box: fill-box;
   transform-origin: center;
   animation: codekiln-working-orbit 1100ms var(--ease-linear, linear) infinite;
 }
 .codekiln-status-core {
   fill: var(--brand);
-  transform-box: fill-box;
   transform-origin: center;
   animation: codekiln-working-core 1500ms var(--ease-in-out, ease-in-out) infinite;
 }
@@ -519,25 +527,54 @@
 /* ── 运行中的步骤图标徽标轻呼吸光晕 ───────────────────────────── */
 @keyframes codekiln-step-icon-live {
   0%, 100% {
-    box-shadow: 0 0 0 0 color-mix(in srgb, var(--brand) 26%, transparent);
+    transform: scale(0.8);
+    opacity: 0;
   }
   50% {
-    box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand) 12%, transparent);
+    transform: scale(1);
+    opacity: 0.12;
   }
 }
 .codekiln-step-icon-live {
+  position: relative;
   border-color: color-mix(in srgb, var(--brand) 38%, transparent);
   background-color: color-mix(in srgb, var(--brand) 10%, transparent);
   color: var(--brand);
+}
+.codekiln-step-icon-live::before {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  pointer-events: none;
+  box-shadow: 0 0 0 3px var(--brand);
+  opacity: 0;
   animation: codekiln-step-icon-live 1900ms var(--ease-in-out, ease-in-out) infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .t-acc-reveal,
   .t-process-enter,
-  .codekiln-step-icon-live {
+  .codekiln-step-icon-live::before {
     animation: none !important;
   }
+}
+
+/* 仅桌面工作台设置窗口状态。关掉循环装饰后仍能看清运行图标、文字、审批提示。 */
+:is(html[data-window-activity='blurred'], html[data-window-activity='hidden'], .codekiln-working-row[data-offscreen='true'])
+  :is(.codekiln-spark-rotor, .codekiln-spark-rotor > svg, .codekiln-speed-wave > span),
+html[data-window-activity]:not([data-window-activity='focused'])
+  :is(.codekiln-status-orbit, .codekiln-status-core, .codekiln-status-attention-ring,
+      .codekiln-status-waiting, [data-slot='workbench-status'] .animate-spin,
+      .imagegen-blob-ripple, .imagegen-blob-spin, .imagegen-pulse),
+html[data-window-activity]:not([data-window-activity='focused']) .codekiln-step-icon-live::before,
+html[data-window-activity]:not([data-window-activity='focused']) .t-shimmer::before {
+  animation: none;
+}
+
+/* 流光使用背景位置，需要重绘。两秒扫过 48 步，不随高刷屏逐帧重绘文字。 */
+html[data-window-activity='focused'] .t-shimmer::before {
+  animation-timing-function: steps(48, end);
 }
 
 /* ── 工作日志和工具组：从折前跨度缩回，展开子行错峰揭示 ── */

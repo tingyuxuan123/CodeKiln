@@ -83,6 +83,7 @@ import { type PluginViewRef, usePluginViews } from '@/plugins/viewBridge';
 import { activitybarPluginViews, sidebarPluginViews } from '@/plugins/workspaceViews';
 import { updateBrowserProgress } from '@/stores/browserProgress';
 import { useSessionsStore } from '@/stores/sessions';
+import { directoryRevision } from '@/stores/sessions/directoryRevision';
 import { useSettingsStore } from '@/stores/settings';
 import { isSidePanelExpanded, useSidePanelStore } from '@/stores/sidePanel';
 import { sanitizeSidePanelLayout } from '@/stores/sidePanel/layoutSanitize';
@@ -1128,7 +1129,8 @@ export function SidePanel({
   useEffect(
     () =>
       useSessionsStore.subscribe((state, prev) => {
-        if (state.conversations === prev.conversations) return;
+        if (directoryRevision(state.conversations) === directoryRevision(prev.conversations))
+          return;
         for (const id of Object.keys(prev.conversations)) {
           if (!state.conversations[id]) disposeConversationResources(id);
         }

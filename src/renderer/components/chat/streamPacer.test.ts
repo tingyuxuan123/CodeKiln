@@ -2,6 +2,7 @@
 import { act, createElement, useLayoutEffect } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { bindWindowActivity } from '@/lib/windowActivity';
 import { advanceStreamPacedLength, safeSliceEnd, usePacedStreamingText } from './streamPacer';
 
 describe('safeSliceEnd', () => {
@@ -110,6 +111,32 @@ describe('usePacedStreamingText', () => {
     vi.useRealTimers();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
+  });
+
+  it('窗口失焦时直接显示最新段落，重新聚焦后恢复逐帧更新', async () => {
+    let focused = false;
+    vi.spyOn(document, 'hasFocus').mockImplementation(() => focused);
+    const unbind = bindWindowActivity();
+    const render = (text: string) =>
+      act(async () => root.render(createElement(Host, { text, streaming: true })));
+    try {
+      await render('A');
+      await render('ABC');
+      expect(container.textContent).toBe('ABC');
+      expect(frames.size).toBe(0);
+      focused = true;
+      await act(async () => {
+        window.dispatchEvent(new Event('focus'));
+      });
+      await render('ABCDE');
+      expect(container.textContent).toBe('ABC');
+      await flushOneFrame(32);
+      expect(container.textContent).toBe('ABCD');
+      await flushOneFrame(32);
+      expect(container.textContent).toBe('ABCDE');
+    } finally {
+      unbind();
+    }
   });
 
   it('shows initial mounted text immediately, paces live appends across frames, and flushes on settle', async () => {

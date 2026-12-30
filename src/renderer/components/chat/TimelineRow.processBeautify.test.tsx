@@ -184,7 +184,7 @@ describe('conversation process beautification', () => {
     );
     for (const selector of [
       '.t-process-enter',
-      '.codekiln-step-icon-live',
+      '.codekiln-step-icon-live::before',
       '.codekiln-status-orbit',
       '.codekiln-status-core',
     ]) {
@@ -208,6 +208,14 @@ describe('conversation process beautification', () => {
         expect(normal.get('stroke')).toContain('--brand');
       }
     }
+    const props = new Set<string>();
+    css.walkAtRules('keyframes', (rule) => {
+      if (rule.params !== 'codekiln-step-icon-live') return;
+      rule.walkDecls((declaration) => {
+        props.add(declaration.prop);
+      });
+    });
+    expect(props).toEqual(new Set(['opacity', 'transform']));
   });
 
   it('shows a historical Wiki tool result as ordinary text instead of a memory card', async () => {

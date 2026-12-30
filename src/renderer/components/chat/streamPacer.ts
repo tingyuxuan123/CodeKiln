@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react';
+import { getWindowActivity } from '@/lib/windowActivity';
 
 /**
  * Exponential catch-up time constant (ms) for frame-paced streaming text reveal.
@@ -10,7 +11,9 @@ const STREAM_PACE_BURST_THRESHOLD = 180;
 const STREAM_PACE_BURST_TAU_MS = 22;
 const STREAM_PACE_COMMIT_MS = 24;
 
+// 失焦时正文已由 store 合并，收到后整段展示，避免把一次更新再拆成几十帧。
 export function prefersReducedMotion(): boolean {
+  if (getWindowActivity() !== 'focused') return true;
   return (
     typeof window !== 'undefined' &&
     typeof window.matchMedia === 'function' &&

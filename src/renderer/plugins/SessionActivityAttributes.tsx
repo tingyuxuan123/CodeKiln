@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { useSessionsStore } from '@/stores/sessions';
 import { displayedConversationId } from '@/stores/sessions/chatChrome';
+import { directoryRevision } from '@/stores/sessions/directoryRevision';
 
 /**
  * 主题素材槽的会话状态（`data-enso-session` / `data-enso-activity`）。
@@ -11,9 +12,15 @@ import { displayedConversationId } from '@/stores/sessions/chatChrome';
  */
 export function SessionActivityAttributes() {
   useEffect(() => {
+    let lastRevision: object | undefined;
+    let lastId: string | null = null;
     const update = () => {
       const state = useSessionsStore.getState();
       const id = displayedConversationId(state);
+      const revision = directoryRevision(state.conversations);
+      if (revision === lastRevision && id === lastId) return;
+      lastRevision = revision;
+      lastId = id;
       const current = id ? state.conversations[id] : undefined;
       const activity = (conversation: typeof current) =>
         conversation?.error
@@ -21,14 +28,18 @@ export function SessionActivityAttributes() {
           : conversation?.status === 'running' || conversation?.spawning
             ? 'running'
             : 'waiting';
-      document.documentElement.dataset.ensoSession = activity(current);
-      document.documentElement.dataset.ensoActivity = Object.values(state.conversations).some(
+      const { dataset } = document.documentElement;
+      const session = activity(current);
+      if (dataset.ensoSession !== session) dataset.ensoSession = session;
+      const conversations = Object.values(state.conversations);
+      const globalActivity = conversations.some(
         (conversation) => conversation.status === 'running' || conversation.spawning
       )
         ? 'running'
-        : Object.values(state.conversations).some((conversation) => conversation.error)
+        : conversations.some((conversation) => conversation.error)
           ? 'error'
           : 'waiting';
+      if (dataset.ensoActivity !== globalActivity) dataset.ensoActivity = globalActivity;
     };
     update();
     const unsubscribe = useSessionsStore.subscribe(update);

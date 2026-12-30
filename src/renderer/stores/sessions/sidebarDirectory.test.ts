@@ -129,6 +129,23 @@ describe('selectChatCandidateConversations', () => {
 });
 
 describe('selectCoworkerTabConversations', () => {
+  it('无成员时复用空结果，同一份成员列表仍按直属父会话隔离', () => {
+    const noChildren = selectCoworkerTabConversations({ root: conv('root') }, 'root');
+    expect(selectCoworkerTabConversations({ root: conv('root') }, 'root')).toBe(noChildren);
+    const coworkerIds = ['a', 'b'];
+    const conversations = {
+      first: conv('first', { coworkerIds }),
+      second: conv('second', { coworkerIds }),
+      a: conv('a', { parentId: 'first' }),
+      b: conv('b', { parentId: 'second' }),
+    };
+    const first = selectCoworkerTabConversations(conversations, 'first');
+    const second = selectCoworkerTabConversations(conversations, 'second');
+    expect(first.map((tab) => tab.id)).toEqual(['a']);
+    expect(second.map((tab) => tab.id)).toEqual(['b']);
+    expect(selectCoworkerTabConversations(conversations, 'first')).toBe(first);
+  });
+
   it('只响应当前父会话的 tab 展示字段', () => {
     const parent = conv('parent', { coworkerIds: ['child'] });
     const child = conv('child', { parentId: 'parent', title: 'worker', status: 'idle' });

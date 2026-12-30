@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import App from './App';
 import { DiffWorkerPool } from './components/chat/DiffWorkerPool';
 import { syncOverlayGuard } from './lib/overlayGuard';
+import { bindWindowActivity } from './lib/windowActivity';
 import { useSessionsStore } from './stores/sessions';
 import { useSettingsStore } from './stores/settings';
 import { useSidePanelStore } from './stores/sidePanel';
@@ -19,6 +20,8 @@ if (import.meta.env.DEV) {
 
 // 新一代 renderer 起步即全量重推，清掉主进程里上一代留下的浮层闩锁
 syncOverlayGuard();
+const unbindWindowActivity = bindWindowActivity();
+import.meta.hot?.dispose(unbindWindowActivity);
 
 createRoot(document.getElementById('root') as HTMLElement).render(
   <React.StrictMode>

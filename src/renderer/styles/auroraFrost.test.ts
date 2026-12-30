@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { Window } from 'happy-dom';
 import postcss from 'postcss';
 import { describe, expect, it } from 'vitest';
 
@@ -89,4 +90,57 @@ describe('Aurora Frost built-in preset', () => {
     expect(css).toContain("[data-slot='approval-mode-trigger'][data-approval-mode='full']");
     expect(css).toContain('@media (prefers-reduced-motion: reduce)');
   });
+
+  it('旋转停止键外圈的静态渐变，保持图标和点击区域固定', () => {
+    const props = new Set<string>();
+    root.walkAtRules('keyframes', (rule) => {
+      if (rule.params !== 'aurora-frost-ring-spin') return;
+      rule.walkDecls((declaration) => {
+        props.add(declaration.prop);
+      });
+    });
+    expect(props).toEqual(new Set(['transform']));
+    expect(css).toContain("[data-composer-action-button='stop']::before");
+  });
+
+  it.each([
+    ['focused', 'no-preference', true],
+    ['blurred', 'no-preference', false],
+    ['hidden', 'no-preference', false],
+    ['focused', 'reduce', false],
+  ] as const)(
+    '运行中极光、输入框高光和停止键遵守窗口状态 %s 和动效偏好 %s',
+    async (activity, motion, animate) => {
+      const win = new Window({ settings: { device: { prefersReducedMotion: motion } } });
+      try {
+        const { document } = win;
+        Object.assign(document.documentElement.dataset, {
+          builtinTheme: 'aurora-frost-dark',
+          ensoSession: 'running',
+          windowActivity: activity,
+        });
+        // happy-dom 不支持读取伪元素样式，用同等优先级的子元素交给 CSS 引擎实际层叠。
+        const style = document.createElement('style');
+        style.textContent = css.replace(/\s+/g, ' ').replaceAll('::before', ' > x-before');
+        document.head.appendChild(style);
+        document.body.innerHTML = `
+        <main data-slot="chat-stage"><x-before></x-before>
+          <div data-slot="composer"><x-before></x-before>
+            <button data-composer-action-button="stop"><x-before></x-before></button>
+          </div>
+        </main>`;
+        const animations = Array.from(
+          document.querySelectorAll('x-before'),
+          (el) => win.getComputedStyle(el).getPropertyValue('animation').split(' ')[0]
+        );
+        expect(animations).toEqual(
+          animate
+            ? ['aurora-frost-breathe', 'aurora-frost-rim', 'aurora-frost-ring-spin']
+            : ['none', 'none', 'none']
+        );
+      } finally {
+        await win.happyDOM.close();
+      }
+    }
+  );
 });

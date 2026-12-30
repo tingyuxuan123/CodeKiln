@@ -436,6 +436,8 @@ export const IPC_PRODUCT_COVERAGE = {
   WINDOW_CLOSE: surfaces('window.close'),
   WINDOW_IS_MAXIMIZED: excluded('Renderer window-state query, not a user product action.'),
   WINDOW_IS_FULLSCREEN: excluded('Renderer window-state query, not a user product action.'),
+  WINDOW_GET_ACTIVITY: excluded('Initial workbench window visibility and focus.'),
+  WINDOW_ACTIVITY_CHANGED: excluded('Native workbench window activity updates.'),
   WINDOW_SET_TITLE_BAR_APPEARANCE: excluded(
     'Native Windows caption controls follow the renderer theme.'
   ),

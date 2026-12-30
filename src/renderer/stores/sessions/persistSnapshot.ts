@@ -1,3 +1,4 @@
+import { directoryRevision } from './directoryRevision';
 import type { Conversation } from './index';
 import { settledRunFields } from './settle';
 
@@ -105,7 +106,7 @@ type PersistedEntry = { value: PersistableConversation; json: string };
 // 每次 set 都会 partialize：按会话对象身份缓存，流式时只有活跃会话重算，其余几百个直接复用
 const entries = new WeakMap<PersistableConversation, PersistedEntry>();
 let cached: {
-  source: SessionsPersistSlice['conversations'];
+  revision: object;
   sourceOrder: string[];
   entries: Map<string, PersistedEntry>;
   order: string[];
@@ -131,8 +132,8 @@ export function cachedPartializeSessions(state: SessionsPersistSlice): SessionsP
   const activeParent = state.activeId ? state.conversations[state.activeId]?.parentId : undefined;
   const activeRoot =
     typeof activeParent === 'string' && listed(activeParent) ? activeParent : state.activeId;
-  const sameDirectory =
-    previous?.source === state.conversations && previous.sourceOrder === state.order;
+  const revision = directoryRevision(state.conversations);
+  const sameDirectory = previous?.revision === revision && previous.sourceOrder === state.order;
   const order = sameDirectory ? previous.order : state.order.filter(listed);
   const activeId = activeRoot && listed(activeRoot) ? activeRoot : (order[0] ?? null);
   if (sameDirectory) {
@@ -160,7 +161,7 @@ export function cachedPartializeSessions(state: SessionsPersistSlice): SessionsP
     previous.order.length === order.length &&
     previous.order.every((id, index) => order[index] === id)
   ) {
-    previous.source = state.conversations;
+    previous.revision = revision;
     previous.sourceOrder = state.order;
     return previous.value;
   }
@@ -169,6 +170,6 @@ export function cachedPartializeSessions(state: SessionsPersistSlice): SessionsP
     order,
     activeId,
   };
-  cached = { source: state.conversations, sourceOrder: state.order, entries: next, order, value };
+  cached = { revision, sourceOrder: state.order, entries: next, order, value };
   return value;
 }

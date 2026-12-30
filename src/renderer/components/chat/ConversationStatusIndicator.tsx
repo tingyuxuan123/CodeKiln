@@ -9,6 +9,29 @@ const ICON_SIZE = { sm: 'size-[calc(14rem/14)]', md: 'size-[calc(16rem/14)]' } a
 const UNREAD_SIZE = { sm: 'size-[calc(7rem/14)]', md: 'size-[calc(8rem/14)]' } as const;
 const RING_SIZE = { sm: 'size-[calc(7rem/14)]', md: 'size-[calc(9rem/14)]' } as const;
 
+/** 轨道和圆点的旋转、呼吸只改变两张静态图层的变换。 */
+export function RunningIndicator() {
+  return (
+    <span aria-hidden="true" className="relative size-full">
+      <svg
+        viewBox="0 0 14 14"
+        aria-hidden="true"
+        className="codekiln-status-orbit absolute inset-0 size-full overflow-visible"
+      >
+        <circle cx="7" cy="7" r="4.8" strokeDasharray="none" className="codekiln-status-track" />
+        <circle cx="7" cy="7" r="4.8" />
+      </svg>
+      <svg
+        viewBox="0 0 14 14"
+        aria-hidden="true"
+        className="codekiln-status-core absolute inset-0 size-full overflow-visible"
+      >
+        <circle cx="7" cy="7" r="1.65" />
+      </svg>
+    </span>
+  );
+}
+
 export function ConversationStatusIndicator({
   tone,
   size = 'sm',
@@ -40,11 +63,7 @@ export function ConversationStatusIndicator({
           className
         )}
       >
-        <svg viewBox="0 0 14 14" aria-hidden="true" className="size-full overflow-visible">
-          <circle cx="7" cy="7" r="4.8" className="codekiln-status-track" />
-          <circle cx="7" cy="7" r="4.8" className="codekiln-status-orbit" />
-          <circle cx="7" cy="7" r="1.65" className="codekiln-status-core" />
-        </svg>
+        <RunningIndicator />
       </span>
     );
   }

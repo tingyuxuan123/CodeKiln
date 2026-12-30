@@ -1,3 +1,4 @@
+import { directoryRevision } from '@/stores/sessions/directoryRevision';
 /** 底部状态栏只需要这些会话字段；与 sessions store 的会话形状结构兼容 */
 export interface StatusBarConversation {
   status?: string;
@@ -16,12 +17,16 @@ export interface WorkbenchSummary {
   waiting: number;
 }
 
+const summaries = new WeakMap<object, WorkbenchSummary>();
 const hasItems = (list?: readonly unknown[]) => Boolean(list && list.length > 0);
 
 /** 工作台摘要：跳过已归档与 btw 旁路会话；等用户的会话不重复计入运行中 */
 export function summarizeWorkbench(
   conversations: Record<string, StatusBarConversation | undefined>
 ): WorkbenchSummary {
+  const revision = directoryRevision(conversations);
+  const cached = summaries.get(revision);
+  if (cached) return cached;
   let running = 0;
   let waiting = 0;
   for (const conversation of Object.values(conversations)) {
@@ -36,5 +41,7 @@ export function summarizeWorkbench(
       running += 1;
     }
   }
-  return { running, waiting };
+  const summary = { running, waiting };
+  summaries.set(revision, summary);
+  return summary;
 }

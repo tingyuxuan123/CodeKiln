@@ -316,7 +316,7 @@ import type {
   WorktreeStatus,
 } from '@shared/types/worktree';
 import type { UsageQuery, UsageRangeDays, UsageSummaryResult } from '@shared/usage/types';
-import type { TitleBarAppearance } from '@shared/windowControls';
+import type { TitleBarAppearance, WindowActivity } from '@shared/windowControls';
 import type {
   WorkspaceSearchQueryRequest,
   WorkspaceSearchQueryResult,
@@ -1356,6 +1356,27 @@ const electronAPI = {
     close: (): Promise<void> => ipcRenderer.invoke(IPC_CHANNELS.WINDOW_CLOSE),
     isMaximized: (): Promise<boolean> => ipcRenderer.invoke(IPC_CHANNELS.WINDOW_IS_MAXIMIZED),
     isFullScreen: (): Promise<boolean> => ipcRenderer.invoke(IPC_CHANNELS.WINDOW_IS_FULLSCREEN),
+    onActivityChange: (callback: (activity: WindowActivity) => void): (() => void) => {
+      // 先订阅再读初值，避免窗口加载或恢复时错过事件、迟到的初值覆盖新状态。
+      let active = true;
+      let received = false;
+      const listener = (_: unknown, value: unknown) => {
+        if (!active || (value !== 'focused' && value !== 'blurred' && value !== 'hidden')) return;
+        received = true;
+        callback(value);
+      };
+      ipcRenderer.on(IPC_CHANNELS.WINDOW_ACTIVITY_CHANGED, listener);
+      void ipcRenderer.invoke(IPC_CHANNELS.WINDOW_GET_ACTIVITY).then(
+        (value: unknown) => {
+          if (!received) listener(undefined, value);
+        },
+        () => {} // 初值不可用时页面仍可按 DOM 状态工作，直至收到宿主推送。
+      );
+      return () => {
+        active = false;
+        ipcRenderer.removeListener(IPC_CHANNELS.WINDOW_ACTIVITY_CHANGED, listener);
+      };
+    },
     setTitleBarAppearance: (
       appearance: TitleBarAppearance
     ): Promise<{ ok: boolean; error?: string }> =>

@@ -1,5 +1,6 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useI18n } from '@/i18n';
+import { useWindowActivity } from '@/lib/windowActivity';
 import { formatTokens } from '@/stores/sessions/stats';
 import { type BusyPhase, formatElapsed } from './busyStatus';
 import { CodeKilnWorkingIcon, type WorkingIconPhase } from './CodeKilnWorkingIcon';
@@ -10,6 +11,7 @@ import {
   cuedMusings,
   evaluateMusingFrame,
   generalMusings,
+  MUSING_TIMING,
   type MusingCue,
   pickNextPhrase,
   stripTrailingEllipsis,
@@ -47,15 +49,18 @@ export function useReducedMotion(): boolean {
 const ElapsedTimer = memo(function ElapsedTimer({
   since,
   locale,
+  visible,
 }: {
   since: number;
   locale: 'en' | 'zh';
+  visible: boolean;
 }) {
   const [, tick] = useState(0);
   useEffect(() => {
+    if (!visible) return;
     const timer = setInterval(() => tick((value) => value + 1), 1000);
     return () => clearInterval(timer);
-  }, []);
+  }, [visible]);
   return (
     <span
       data-working-elapsed=""
@@ -74,17 +79,30 @@ interface PhraseTurn {
   cycle: number;
 }
 
-function MusingText({
+// 两个点之间的停顿最长 400ms，没有任何像素变化时不请求动画帧。
+function nextDotDelay(elapsed: number): number {
+  const { dotRoundMs, dotRoundFadeOutMs, dotStepMs, dotFadeMs } = MUSING_TIMING;
+  const t = elapsed % dotRoundMs;
+  for (let i = 1; i <= 3; i++) {
+    if (t < dotStepMs * i) return dotStepMs * i - t;
+    if (t < dotStepMs * i + dotFadeMs) return 0;
+  }
+  return Math.max(0, dotRoundMs - dotRoundFadeOutMs - t);
+}
+
+const MusingText = memo(function MusingText({
   modeKey,
   general,
   cued,
   rolls,
+  animate,
   random,
 }: {
   modeKey: string;
   general: readonly string[];
   cued: readonly string[];
   rolls: boolean;
+  animate: boolean;
   random?: () => number;
 }) {
   const rng = random ?? Math.random;
@@ -113,8 +131,8 @@ function MusingText({
     });
   }
 
-  const latestPoolRef = useRef({ modeKey, general, cued, rolls, rng });
-  latestPoolRef.current = { modeKey, general, cued, rolls, rng };
+  const latestPoolRef = useRef({ modeKey, general, cued, rng });
+  latestPoolRef.current = { modeKey, general, cued, rng };
 
   const glyphs = useMemo(
     () =>
@@ -129,6 +147,7 @@ function MusingText({
   const charRefs = useRef<(HTMLSpanElement | null)[]>([]);
   const dotRefs = useRef<(HTMLSpanElement | null)[]>([]);
   const caretRef = useRef<HTMLSpanElement | null>(null);
+  const settled = useRef<PhraseTurn | null>(null);
 
   // Trim stale ref slots when a shorter phrase replaces a longer one.
   charRefs.current.length = glyphs.length;
@@ -137,8 +156,11 @@ function MusingText({
     const charEls = charRefs.current;
     const dotEls = dotRefs.current;
     const caretEl = caretRef.current;
+    const track = trackRef.current;
 
-    if (reducedMotion) {
+    if (track) track.style.opacity = '1';
+    if (reducedMotion || !animate) {
+      settled.current = turn;
       for (const el of charEls) {
         if (el) el.style.opacity = '1';
       }
@@ -149,6 +171,8 @@ function MusingText({
       return;
     }
 
+    // 静止时整句已经可读，恢复后从省略号接续，避免突然清空再打一遍。
+    const typedAt = settled.current === turn ? [] : turn.typedAt;
     const measureStops = (): number[] => {
       const stops: number[] = [0];
       for (let i = 0; i < glyphs.length; i += 1) {
@@ -158,25 +182,29 @@ function MusingText({
       return stops;
     };
 
-    let caretStops = measureStops();
-    let maxCaretX = Math.max(0, (trackRef.current?.clientWidth ?? Number.POSITIVE_INFINITY) - 2);
-    const timings = computeCycleTimings(turn.typedAt, rolls);
+    let caretStops = typedAt.length ? measureStops() : [];
+    let maxCaretX = typedAt.length && track ? Math.max(0, track.clientWidth - 2) : 0;
+    const timings = computeCycleTimings(typedAt, rolls);
 
     const lastCharQ = new Array<number>(glyphs.length).fill(-1);
     const lastDotQ = [-1, -1, -1];
     let lastCaretX = Number.NaN;
     let lastCaretQ = -1;
+    let lettersComplete = false;
 
     const paint = (t: number) => {
-      const frame = evaluateMusingFrame(t, turn.typedAt, rolls, glyphs.length);
-      for (let i = 0; i < glyphs.length; i += 1) {
-        const q = Math.round((frame.letterOpacities[i] ?? 1) * 64);
+      const frame = evaluateMusingFrame(t, typedAt, rolls, lettersComplete ? 0 : glyphs.length);
+      // 末尾淡出只写一处，圆点阶段不再扫描或逐字写入整句。
+      if (track && t >= timings.clearAt) track.style.opacity = String(frame.fade);
+      for (let i = 0; i < frame.letterOpacities.length; i += 1) {
+        const q = t >= timings.dotsAt ? 64 : Math.round(frame.letterOpacities[i]! * 64);
         if (q !== lastCharQ[i]) {
           lastCharQ[i] = q;
           const el = charEls[i];
           if (el) el.style.opacity = String(q / 64);
         }
       }
+      lettersComplete = t >= timings.dotsAt;
       for (let k = 0; k < 3; k += 1) {
         const q = Math.round(frame.dotOpacities[k]! * 64);
         if (q !== lastDotQ[k]) {
@@ -217,58 +245,71 @@ function MusingText({
     paint(0);
 
     let observer: ResizeObserver | null = null;
-    if (typeof ResizeObserver !== 'undefined' && trackRef.current) {
+    if (typedAt.length && typeof ResizeObserver !== 'undefined' && track) {
       observer = new ResizeObserver(() => {
         caretStops = measureStops();
-        maxCaretX = Math.max(0, (trackRef.current?.clientWidth ?? Number.POSITIVE_INFINITY) - 2);
+        maxCaretX = Math.max(0, track.clientWidth - 2);
       });
-      observer.observe(trackRef.current);
+      observer.observe(track);
     }
 
     const startMs = performance.now();
     let rafId = 0;
+    let timeout: number | undefined;
     let cancelled = false;
 
     const step = (now: number) => {
       if (cancelled) return;
-      const elapsed = now - startMs;
+      rafId = 0;
+      // 加载、压缩和待审批文案打完后只重复圆点，保留原来的文字节点。
+      let elapsed = now - startMs;
+      if (!rolls && elapsed >= timings.dotsAt) {
+        elapsed = timings.dotsAt + ((elapsed - timings.dotsAt) % MUSING_TIMING.dotRoundMs);
+      }
       if (elapsed >= timings.cycleMs) {
         const latest = latestPoolRef.current;
         setTurn((prev) => {
-          if (latest.rolls) {
-            const nextPhrase = pickNextPhrase({
-              general: latest.general,
-              cued: latest.cued,
-              avoid: prev.phrase,
-              random: latest.rng,
-            });
-            return {
-              modeKey: latest.modeKey,
-              phrase: nextPhrase,
-              typedAt: buildTypeSchedule(Array.from(nextPhrase), latest.rng),
-              cycle: prev.cycle + 1,
-            };
-          }
+          const nextPhrase = pickNextPhrase({
+            general: latest.general,
+            cued: latest.cued,
+            avoid: prev.phrase,
+            random: latest.rng,
+          });
           return {
             modeKey: latest.modeKey,
-            phrase: prev.phrase,
-            typedAt: [],
+            phrase: nextPhrase,
+            typedAt: buildTypeSchedule(Array.from(nextPhrase), latest.rng),
             cycle: prev.cycle + 1,
           };
         });
         return;
       }
       paint(elapsed);
-      rafId = window.requestAnimationFrame(step);
+      if (observer && elapsed >= timings.dotsAt) {
+        observer.disconnect();
+        observer = null;
+      }
+      const wait =
+        elapsed >= timings.dotsAt && elapsed < timings.clearAt
+          ? nextDotDelay(elapsed - timings.dotsAt)
+          : 0;
+      // 按真实时间推进，在高刷屏也只需约 30 次/秒的光标和透明度更新。
+      timeout = window.setTimeout(
+        () => {
+          rafId = window.requestAnimationFrame(step);
+        },
+        Math.max(25, wait)
+      );
     };
 
     rafId = window.requestAnimationFrame(step);
     return () => {
       cancelled = true;
-      window.cancelAnimationFrame(rafId);
+      if (rafId) window.cancelAnimationFrame(rafId);
+      window.clearTimeout(timeout);
       observer?.disconnect();
     };
-  }, [glyphs.length, reducedMotion, rolls, turn]);
+  }, [animate, glyphs.length, reducedMotion, rolls, turn]);
 
   return (
     <span
@@ -301,7 +342,7 @@ function MusingText({
       <span ref={caretRef} className="codekiln-musing-caret" />
     </span>
   );
-}
+});
 
 /**
  * Borderless timeline activity row: 6-frame blooming spark aligned to the step icon column,
@@ -327,6 +368,18 @@ export function WorkingStatus({
   random?: () => number;
 }) {
   const { t, locale } = useI18n();
+  const activity = useWindowActivity();
+  const row = useRef<HTMLDivElement | null>(null);
+  const [offscreen, setOffscreen] = useState(false);
+  useEffect(() => {
+    if (!row.current || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver((entries) => {
+      const latest = entries.at(-1);
+      if (latest) setOffscreen(!latest.isIntersecting);
+    });
+    observer.observe(row.current);
+    return () => observer.disconnect();
+  }, []);
   const activePhase: WorkingIconPhase = loading ? 'loading' : waitingForApproval ? 'tool' : phase;
   const streaming = phase === 'thinking' || phase === 'writing';
   const speed = usage?.tokensPerSecond;
@@ -370,7 +423,9 @@ export function WorkingStatus({
       className="flex min-h-[calc(34rem/14)] items-center pt-[calc(6rem/14)] pb-[calc(2rem/14)]"
     >
       <div
+        ref={row}
         data-slot="working-status"
+        data-offscreen={offscreen || undefined}
         data-phase={activePhase}
         className="codekiln-working-row flex w-full min-w-0 items-center gap-2"
       >
@@ -380,6 +435,7 @@ export function WorkingStatus({
         </span>
         <span className="flex min-w-0 flex-1 items-center gap-[calc(6rem/14)]">
           <MusingText
+            animate={activity === 'focused' && !offscreen}
             modeKey={modeKey}
             general={general}
             cued={cued}
@@ -391,7 +447,11 @@ export function WorkingStatus({
               <span aria-hidden="true" className="shrink-0 text-muted-foreground/60 select-none">
                 ·
               </span>
-              <ElapsedTimer since={since} locale={locale} />
+              <ElapsedTimer
+                since={since}
+                locale={locale}
+                visible={activity !== 'hidden' && !offscreen}
+              />
             </>
           )}
         </span>

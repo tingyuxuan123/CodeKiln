@@ -124,6 +124,7 @@ import { CodeBlock } from './CodeBlock';
 import { ComposerCommandIcon } from './ComposerCommandIcon';
 import { commandLabel } from './ComposerCommandTray';
 import { ConfirmDialog } from './ConfirmDialog';
+import { RunningIndicator } from './ConversationStatusIndicator';
 import { CopyButton } from './CopyButton';
 import { ChatSessionContext, ReadImageZoomContext, useChatHost } from './chatHost';
 import {
@@ -2333,11 +2334,7 @@ function WorklogHead({
           aria-hidden="true"
           className="inline-flex size-[calc(14rem/14)] shrink-0 items-center justify-center"
         >
-          <svg viewBox="0 0 14 14" aria-hidden="true" className="size-full overflow-visible">
-            <circle cx="7" cy="7" r="4.8" className="codekiln-status-track" />
-            <circle cx="7" cy="7" r="4.8" className="codekiln-status-orbit" />
-            <circle cx="7" cy="7" r="1.65" className="codekiln-status-core" />
-          </svg>
+          <RunningIndicator />
         </span>
       ) : (
         <CircleCheck

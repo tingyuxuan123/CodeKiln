@@ -767,6 +767,23 @@ describe('等你处理优先', () => {
     expect(waitingConversationCount(['missing'], live)).toBe(0);
   });
 
+  it('相同目录和顺序重复查询 Dock 角标不重扫，变更顺序或审批仍重算', () => {
+    let reads = 0;
+    const live = withWaiting({ a: ask });
+    const source = new Proxy(live, {
+      get(target, key, receiver) {
+        reads++;
+        return Reflect.get(target, key, receiver);
+      },
+    });
+    expect(waitingConversationCount(order, source)).toBe(1);
+    reads = 0;
+    expect(waitingConversationCount(order, source)).toBe(1);
+    expect(reads).toBe(0);
+    expect(waitingConversationCount([], source)).toBe(0);
+    expect(waitingConversationCount(order, withWaiting({ a: ask, d: ask }))).toBe(2);
+  });
+
   it('待审批 / 待能力确认同样算等你处理', () => {
     const approval = { pendingApprovals: [{ requestId: 'x' }] };
     const capability = { pendingCapabilityAsks: [{ requestId: 'y' }] };

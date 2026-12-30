@@ -1,5 +1,6 @@
 import type { AgentRunActivity, AgentRunProgress, AgentRunStatus } from '@shared/types/agent';
 import { canSelectCoworkerTab } from '@/stores/sessions/coworkerTabPolicy';
+import { directoryRevision } from '@/stores/sessions/directoryRevision';
 
 export interface SubagentTarget {
   parentConversationId: string;
@@ -245,4 +246,19 @@ export function selectSubagentDirectory(
     return previous;
   directoryCache.set(parentId, entries);
   return entries;
+}
+
+/** 每个视图独立复用其目录。切换父会话或收到新的运行进度时，调用方重建选择器。 */
+export function createSubagentDirectorySelector(
+  parentId: string,
+  runs: readonly AgentRunProgress[]
+) {
+  let previous: { revision: object; entries: SubagentDirectoryEntry[] } | undefined;
+  return ({ conversations }: { conversations: Record<string, unknown> }) => {
+    const revision = directoryRevision(conversations);
+    if (previous?.revision === revision) return previous.entries;
+    const entries = selectSubagentDirectory(conversations, parentId, runs);
+    previous = { revision, entries };
+    return entries;
+  };
 }
