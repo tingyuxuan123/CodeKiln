@@ -252,6 +252,89 @@ export interface DesignWatchEvent {
   watchId: string;
 }
 
+// ─── 设计仓库同步 ────────────────────────────────────────────────────────────
+
+export type DesignGitSyncState =
+  | 'unavailable'
+  | 'synced'
+  | 'ahead'
+  | 'behind'
+  | 'diverged'
+  | 'offline';
+
+type DesignGitUnavailableReason =
+  | 'no_git'
+  | 'not_repo'
+  | 'no_remote'
+  | 'detached_head'
+  | 'auth_failed'
+  | 'network_error';
+
+export type DesignGitSyncError =
+  | DesignGitUnavailableReason
+  | 'nothing_to_publish'
+  | 'behind'
+  | 'conflict'
+  | 'stale_preview'
+  | 'unsafe_path'
+  | 'busy'
+  | 'cancelled'
+  | 'invalid_request'
+  | 'git_error'
+  | 'identity_required'
+  | 'project_conflict';
+
+export type DesignGitConflictChoice = 'remote' | 'local';
+
+export interface DesignGitSyncFileChange {
+  /** 相对设计包的 POSIX 路径，画框元数据冲突与对应源码共用同一决议。 */
+  rel: string;
+  kind: 'frame' | 'manifest' | 'theme' | 'component' | 'asset' | 'other';
+  status: 'added' | 'modified' | 'deleted' | 'conflict';
+  label: string;
+}
+
+export interface DesignGitSyncStatus {
+  state: DesignGitSyncState;
+  reason?: DesignGitUnavailableReason;
+  branch?: string;
+  aheadCount: number;
+  behindCount: number;
+  localChanges: DesignGitSyncFileChange[];
+  remoteHead?: { author: string; subject: string; timestamp: number };
+  checkedAt: number;
+}
+
+export interface DesignGitPullPreview {
+  /** 应用时由 Main 复核，防止预览期间发生的修改被旧决议覆盖。 */
+  previewId: string;
+  mode: 'up_to_date' | 'fast_forward' | 'auto_merge' | 'conflict';
+  incoming: DesignGitSyncFileChange[];
+  conflicts: DesignGitSyncFileChange[];
+}
+
+export type DesignGitSyncRequest = { root: DesignRootRef } & (
+  | { op: 'status'; designRel?: string; fetch?: boolean }
+  | { op: 'publish'; designRel: string; message?: string }
+  | { op: 'previewPull'; designRel: string }
+  | {
+      op: 'applyPull';
+      designRel: string;
+      previewId: string;
+      resolutions?: Record<string, DesignGitConflictChoice>;
+    }
+  | { op: 'pullProject' }
+);
+
+export type DesignGitSyncResult =
+  | {
+      ok: true;
+      status?: DesignGitSyncStatus;
+      preview?: DesignGitPullPreview;
+      updated?: DesignGitSyncFileChange[];
+    }
+  | { ok: false; error: DesignGitSyncError };
+
 // ─── 引擎（vite dev server，Electron 自身以 ELECTRON_RUN_AS_NODE 运行） ─────────
 
 export type DesignEngineRequest =
