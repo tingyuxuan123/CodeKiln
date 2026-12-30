@@ -7,13 +7,14 @@
  *
  * Message contract (both directions carry `{ vetd: true }`):
  *   parent → iframe: set-mode | show-frame | navigate | reload | clear-selection | capture
- *                    | resolve-element | interaction-config | frame-radius | layer-preview
+ *                    | resolve-element | interaction-config | frame-radius | layer-preview | measure-layers | element-style-preview
  *   iframe → parent: ready | rendered | selected | exit-inspect | captured | hmr-updated
  *                    | frame-error | context-menu | navigated | wheel | space | element-resolved
- *                    | storage | status-bar-kind
+ *                    | storage | status-bar-kind | layers-measured
  */
 import { pathOfFrame } from "./routes";
 import { createLayerPreview } from "./layer-preview";
+import { measureElementLayers, previewElementStyle } from "./element-layers";
 import { isRoundFrame } from "./round-frame";
 import { watchCustomStatusBar } from "./status-bar-probe";
 import { setTouchMode } from "./touch";
@@ -541,6 +542,15 @@ export function installBridge(host: BridgeHost): void {
 		const data = event.data as Record<string, unknown> | null;
 		if (!data || data.vetd !== true) return;
 		switch (data.type) {
+			case "measure-layers":
+			case "element-style-preview": {
+				if (!import.meta.env.DEV || event.source !== window.parent || window.parent === window || data.frameId !== host.getFrameId()) return;
+				if (data.type === "element-style-preview") previewElementStyle(event.data.draft);
+				else if (typeof data.requestId === "string") {
+					post({ type: "layers-measured", requestId: data.requestId, payload: measureElementLayers() });
+				}
+				return;
+			}
 			case "layer-preview":
 				if (import.meta.env.DEV && event.source === window.parent && window.parent !== window) {
 					previewLayer(event.data.draft);
@@ -657,7 +667,7 @@ export function installBridge(host: BridgeHost): void {
 	});
 
 	if (import.meta.hot) {
-		import.meta.hot.on("vite:beforeUpdate", () => previewLayer(null));
+		import.meta.hot.on("vite:beforeUpdate", () => { previewLayer(null); previewElementStyle(null); });
 		import.meta.hot.on("vite:afterUpdate", () => {
 			// Overlays may point at stale rects after an HMR swap.
 			moveOverlay(hoverOverlay, null);

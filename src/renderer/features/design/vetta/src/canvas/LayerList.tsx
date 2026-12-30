@@ -11,12 +11,12 @@ interface Props {
 	locked: ReadonlySet<number>;
 	structural: boolean;
 	onPick(layer: EditableLayer, shift: boolean): void;
-	onMenu: OpenLayerMenu;
+	onMenu?: OpenLayerMenu;
 	renaming: number | null;
 	setRenaming(index: number | null): void;
-	onRename(index: number, name: string): void;
-	onReorder(from: number, to: number): void;
-	onCommand(index: number, action: LayerCommand): void;
+	onRename?(index: number, name: string): void;
+	onReorder?(from: number, to: number): void;
+	onCommand?(index: number, action: LayerCommand): void;
 }
 
 const icons = { text: Type, shape: Square, group: Group, image: Image, ellipse: Circle, line: Minus };
@@ -105,23 +105,23 @@ export function LayerList({ layers, selectedIndices, locked, structural, onPick,
 						endDrag();
 						if (!boundary || from === null) return;
 						const to = dropTarget(layers.map((item) => item.index), from, index, boundary.above);
-						if (from !== to) onReorder(from, to);
+						if (from !== to) onReorder?.(from, to);
 					}}
-					onContextMenu={(event) => { if (renaming !== index) onMenu(index, event); }}>
+					onContextMenu={(event) => { if (renaming !== index) onMenu?.(index, event); }}>
 					{drop?.index === index && <div data-insertion="" className={`pointer-events-none absolute inset-x-0 z-10 h-0.5 bg-[var(--vetd-selected)] ${drop.above ? "top-0" : "bottom-0"}`} />}
-					{renaming === index ? <Rename initial={name} commit={(next) => { setRenaming(null); if (next && next !== name) onRename(index, next); }} /> :
+					{renaming === index ? <Rename initial={name} commit={(next) => { setRenaming(null); if (next && next !== name) onRename?.(index, next); }} /> :
 						<button type="button" title={name} aria-pressed={active} data-layer-row={index}
 							className={`flex h-full min-w-0 flex-1 items-center gap-2 text-left ${hidden ? "opacity-45" : ""}`}
 							onClick={(e) => onPick(layer, e.shiftKey)} onDoubleClick={() => { if (!frozen && structural) setRenaming(index); }}>
 							<Icon className="size-3.5 shrink-0 text-muted-foreground" /><span className="min-w-0 truncate">{name}</span>
 						</button>}
-					<button type="button" className={`${button} ${frozen ? "" : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100"}`}
+					{onCommand && <><button type="button" className={`${button} ${frozen ? "" : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100"}`}
 						title={t(frozen ? "layer.unlock" : "layer.lock")} aria-label={t(frozen ? "layer.unlock" : "layer.lock")} onClick={() => onCommand(index, "lock")}>
 						{frozen ? <Lock size={13} /> : <LockOpen size={13} />}
 					</button>
 					<button type="button" className={button} disabled={frozen} title={t(hidden ? "layer.show" : "layer.hide")} aria-label={t(hidden ? "layer.show" : "layer.hide")} onClick={() => onCommand(index, "visibility")}>
 						{hidden ? <EyeOff size={14} /> : <Eye size={14} />}
-					</button>
+					</button></>}
 				</div>;
 			})}
 		</div>

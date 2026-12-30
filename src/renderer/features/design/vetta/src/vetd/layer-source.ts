@@ -287,7 +287,10 @@ export function parseLayers(source: string): EditableLayer[] {
 /** Keep ASTs out of React state. Collect capabilities and the displayed list in one scan. */
 export function inspectLayerSource(source: string | null) {
 	const frame = source === null ? null : scanFrame(source);
-	return { layers: frame?.layers.map(({ layer }) => layer) ?? [], structural: !!asStructure(frame) };
+	const layers = frame?.layers.map(({ layer }) => layer) ?? [];
+	const structural = !!asStructure(frame);
+	const flatImage = frame?.count === 1 && frame.root.children.some((child) => child.type === "JSXElement" && tag(child) === "img");
+	return { layers, structural, rendered: source !== null && !structural && !layers.length && !flatImage };
 }
 
 export function normalizeLayerPatch(layer: EditableLayer, patch: LayerPatch): LayerPatch {

@@ -7,6 +7,7 @@ import type { DesignSession } from "../vetd/design-session";
 import { acceptsPatch, layerOrder, normalizeLayerPatch, inspectLayerSource, patchLayers, renameLayer, type EditableLayer, type IndexedPatch, type LayerPatch } from "../vetd/layer-source";
 import { remapLocks, type LayerRemap, type LayerTransition } from "../vetd/layer-remap";
 import { LayerList } from "./LayerList";
+import { ElementProperties, useElementLayers } from "./ElementLayers";
 import { LayerContextMenu, type LayerMenuAnchor, type OpenLayerMenu } from "./LayerContextMenu";
 import { useLayerCommands } from "./use-layer-commands";
 import { LayerTools } from "./LayerTools";
@@ -35,7 +36,7 @@ export interface LayerEditorProps {
 	locks: LayerLocks;
 	importImage?(id: string, file: File, valid: () => boolean): Promise<string | null>;
 	session: Pick<DesignSession, "readFrameSource" | "saveLayerEdit" | "onLayerReplay">;
-	bridge: Pick<BridgeHub, "previewLayer">;
+	bridge: Pick<BridgeHub, "previewLayer" | "readElementLayers" | "previewElementStyle">;
 	view: EditorView;
 	panActive: boolean;
 	revision: number;
@@ -72,7 +73,7 @@ export function LayerEditor(props: LayerEditorProps) {
 	const [right, setRight] = useState(true);
 	const [compactTab, setCompactTab] = useState<"layers" | "properties" | null>("layers");
 	const compact = useWidthLevel(view.containerRef, compactLayout, false);
-	const { layers, structural } = useMemo(() => inspectLayerSource(source), [source]);
+	const { layers, structural, rendered } = useMemo(() => inspectLayerSource(source), [source]);
 	const ordered = useMemo(() => layerOrder(layers), [layers]);
 	const byIndex = useMemo(() => new Map(layers.map((layer) => [layer.index, layer])), [layers]);
 	const selection = useMemo(() => selectedIndices.flatMap((index) => byIndex.get(index) ?? []), [selectedIndices, byIndex]);
@@ -188,11 +189,16 @@ export function LayerEditor(props: LayerEditorProps) {
 		bridge.previewLayer(id, previews.length === 1 ? previews[0] : previews);
 	};
 	const fit = useLayerFit(frame, view, { left, right, compactTab }, props.fitRef);
+	const elements = useElementLayers(props, rendered ? source : null, replace);
+	const current = rendered ? elements.selected : selected;
+	const emptyHint = failed ? "layer.readFailed" : elements.failed ? "layer.measureFailed" :
+		source === null || elements.loading ? "layer.loading" : structural ? "layer.drawHint" : "layer.unsupported";
+	const layerCount = layers.length + elements.layers.length;
 	const zoom = (command: LayerZoom) => {
 		if (command === "zoomIn" || command === "zoomOut") return view.zoomBy(command === "zoomIn" ? 1 : -1);
 		if (command !== "fitSelection") { fit(undefined, command === "actual"); return; }
-		if (!selected) return;
-		const box = selection.length === 1 ? rotatedBounds(layerBox(selected.style), layerAngle(selected.style)) : selectionBounds(selection);
+		if (!current) return;
+		const box = selection.length > 1 ? selectionBounds(selection) : rotatedBounds(layerBox(current.style), layerAngle(current.style));
 		fit({ x: frame.x + box.left, y: frame.y + box.top, width: box.width, height: box.height });
 	};
 	const commands = useLayerCommands({ props, source, layers, ordered, structural, selectedIndices, locked, setLocked, clearDraft, replace, commitMany, pickMany, zoom });
@@ -218,7 +224,8 @@ export function LayerEditor(props: LayerEditorProps) {
 	const { containerRef, sizeRef } = view;
 	const locate = (layer: EditableLayer, shift: boolean) => {
 		commands.choose("select");
-		if (shift) pickMany(selectRange(ordered, selectedIndices[0], layer.index, locked));
+		if (rendered) elements.pick(layer.index);
+		else if (shift) pickMany(selectRange(ordered, selectedIndices[0], layer.index, locked));
 		else pick(layer.index);
 		const { zoom, x, y } = view.viewportRef.current;
 		const width = containerRef.current?.clientWidth || sizeRef.current.width;
@@ -235,6 +242,27 @@ export function LayerEditor(props: LayerEditorProps) {
 	const close = <button type="button" className={button} title={t("layer.close")} aria-label={t("layer.close")} onClick={onClose}><X size={15} /></button>;
 	const referenceToggle = <button type="button" className={`${button} aria-pressed:bg-accent aria-pressed:text-foreground`} aria-pressed={references}
 		aria-label={t("layer.references")} title={t("layer.references")} onClick={() => onReferences?.(!references)}><PanelsTopLeft size={15} /></button>;
+	const properties = () => {
+		if (!layerCount && !structural) return <p className="p-3 leading-relaxed text-muted-foreground">{t(emptyHint)}</p>;
+		if (rendered) {
+			if (!elements.selected) return <p className="p-3 leading-relaxed text-muted-foreground">{t("layer.pickElement")}</p>;
+			return <LayerPaletteProvider layers={elements.layers}>
+				<ElementProperties layer={elements.selected} actions={elements.actions} reset={elements.reset} />
+			</LayerPaletteProvider>;
+		}
+		if (!selected || selectedIndices.some((index) => locked.has(index))) {
+			return <div className="space-y-2 p-3 leading-relaxed text-muted-foreground">
+				<p>{t(selected ? "layer.locked" : "layer.pick")}</p>
+				{!selected && <p>{t("layer.gestures")}</p>}
+			</div>;
+		}
+		return <LayerPaletteProvider layers={layers}>
+			<LayerProperties key={replayVersion} layer={selected} layers={selection} actions={actions}
+				batch={{ preview: previewMany, commit: commitMany }}
+				onReplace={structural && props.importImage && selection.length === 1 ? (file) => commands.loadImage(file, selected.index) : undefined}
+				onAlign={(mode) => commitMany(alignLayers(selection, frame, mode))} />
+		</LayerPaletteProvider>;
+	};
 	return (
 		<>
 			{menu && menu.layers === layers && menu.indices === selectedIndices && <LayerContextMenu anchor={menu} structural={structural} locked={locked}
@@ -246,6 +274,12 @@ export function LayerEditor(props: LayerEditorProps) {
 					setRenaming(selected.index);
 				}} />}
 			{dock && createPortal(<LayerTools tool={commands.tool} structural={structural} choose={commands.choose} onFile={props.importImage && commands.loadImage} />, dock)}
+			{elements.layers.length > 0 && view.worldRef.current && createPortal(
+				<LayerSurface frame={frame} layers={elements.layers} panActive={panActive} locked={locked} selected={elements.selected}
+					containerRef={containerRef} moveOnly getZoom={() => view.viewportRef.current.zoom} draft={elements.draft}
+					actions={elements.actions} pick={elements.pick} onClose={onClose} />,
+				view.worldRef.current,
+			)}
 			{(layers.length > 0 || structural) && view.worldRef.current && createPortal(
 				<LayerSurface frame={frame} layers={layers} panActive={panActive} locked={locked} selected={selected} onMenu={openMenu}
 					containerRef={containerRef} selectedIndices={selectedIndices} pickMany={pickMany} drafts={drafts} previewMany={previewMany} commitMany={commitMany}
@@ -256,7 +290,7 @@ export function LayerEditor(props: LayerEditorProps) {
 			{showLeft ? (
 				<Panel position={`left-3 top-14 max-h-[calc(100%-136px)] ${compact ? "w-[192px]" : "w-[208px]"}`}>
 					<header className="flex h-10 shrink-0 items-center gap-2 border-b border-border/60 px-3 font-medium">
-						<Layers size={15} />{t("layer.layers")}<span className="mr-auto tabular-nums text-muted-foreground">{layers.length}</span>
+						<Layers size={15} />{t("layer.layers")}<span className="mr-auto tabular-nums text-muted-foreground">{elements.loading || elements.failed ? "…" : layerCount}</span>
 						{referenceToggle}
 						<button type="button" className={button} aria-label={t("layer.collapse")} onClick={() => compact ? setCompactTab(null) : setLeft(false)}><PanelLeft size={15} /></button>
 					</header>
@@ -267,7 +301,9 @@ export function LayerEditor(props: LayerEditorProps) {
 						</select>
 						<ChevronDown size={13} className="pointer-events-none absolute right-1.5" />
 					</label>
-					{!layers.length && <p className="px-3 pb-3 pt-1 leading-relaxed text-muted-foreground">{t(failed ? "layer.readFailed" : source === null ? "layer.loading" : structural ? "layer.drawHint" : "layer.unsupported")}</p>}
+					{!layerCount && <p className="px-3 pb-3 pt-1 leading-relaxed text-muted-foreground">{t(emptyHint)}</p>}
+					{elements.layers.length > 0 && <LayerList layers={elements.layers} selectedIndices={current ? [current.index] : []}
+						structural={false} locked={locked} onPick={locate} renaming={null} setRenaming={setRenaming} />}
 					{layers.length > 0 && <LayerList layers={ordered} selectedIndices={selectedIndices} structural={structural} locked={locked} onPick={locate}
 						onMenu={openMenu} renaming={renaming} setRenaming={setRenaming}
 						onReorder={commands.reorder} onCommand={(index, command) => commands.execute(command, [index])}
@@ -287,18 +323,8 @@ export function LayerEditor(props: LayerEditorProps) {
 						{t("layer.properties")}
 						<span className="ml-auto text-[11px] font-normal text-muted-foreground" role="status">{t(pending ? "layer.saving" : "layer.autosave")}</span>{close}
 					</header>
-					<div className="min-h-0 overflow-y-auto overscroll-contain" key={selectedIndices.join(",")}>
-						{selected && !selectedIndices.some((index) => locked.has(index)) ? (
-							<LayerPaletteProvider layers={layers}>
-								<LayerProperties key={replayVersion} layer={selected} layers={selection} actions={actions}
-									batch={{ preview: previewMany, commit: commitMany }}
-									onReplace={structural && props.importImage && selection.length === 1 ? (file) => commands.loadImage(file, selected.index) : undefined}
-									onAlign={(mode) => commitMany(alignLayers(selection, frame, mode))} />
-							</LayerPaletteProvider>
-						) : <div className="space-y-2 p-3 leading-relaxed text-muted-foreground">
-							<p>{t(selected ? "layer.locked" : "layer.pick")}</p>
-							{!selected && <p>{t("layer.gestures")}</p>}
-						</div>}
+					<div className="min-h-0 overflow-y-auto overscroll-contain" key={rendered ? "element-" + current?.index : selectedIndices.join(",")}>
+						{properties()}
 					</div>
 				</Panel>
 			) : (

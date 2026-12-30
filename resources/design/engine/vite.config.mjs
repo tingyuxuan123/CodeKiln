@@ -8,10 +8,32 @@ import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 import { absolutizeCrossDriveImports, contentTypeOf, crossDriveFsPath } from "./src/cross-drive.ts";
+import { elementRules } from "./src/element-styles.ts";
 
 const engineRoot = dirname(fileURLToPath(import.meta.url));
 const designRoot = resolve(process.env.VETD_SRC ?? resolve(process.cwd(), "design"));
 const designRootPosix = designRoot.replaceAll("\\", "/");
+
+// Both dev and exported designs use the same validated frame-local styles. No extra
+// component, DOM wrapper or Fast Refresh export is added to the user's source.
+function vetdElementStyles() {
+	return {
+		name: "vetd-element-styles",
+		enforce: "pre",
+		transform(code, id) {
+			if (!id.endsWith(".tsx")) return null;
+			const frame = /^frames\/([^_/][^/]*)\.tsx$/.exec(relative(designRoot, id).replaceAll("\\", "/"));
+			if (!frame) return null;
+			const rules = elementRules(code);
+			if (!rules?.length) return null;
+			return { code: code + `
+;import { registerElementStyles as __vetdRegisterStyles } from "@vetta/element-layers";
+const __vetdDisposeStyles = __vetdRegisterStyles(${JSON.stringify(frame[1])}, ${JSON.stringify(rules)});
+if (import.meta.hot) import.meta.hot.dispose(__vetdDisposeStyles);
+`, map: null };
+		},
+	};
+}
 
 /**
  * Babel plugin: tag every JSX element in design sources with
@@ -234,6 +256,7 @@ function vetdWatchDesign() {
 
 export default defineConfig(({ command }) => ({
 	plugins: [
+		vetdElementStyles(),
 		react(command === "serve" ? { babel: { plugins: [vetdSourceAttr] } } : {}),
 		vetdThemeSource(),
 		vetdWatchDesign(),
@@ -259,6 +282,7 @@ export default defineConfig(({ command }) => ({
 			// iOS 状态栏预设：`import { StatusBar } from "@vetta/ios"`。组件随引擎走而不是写进每份
 			// 设计，这样 agent 改不坏它，升级也只改引擎这一份（见 ios/StatusBar.tsx 开头）。
 			"@vetta/ios": resolve(engineRoot, "src/ios/StatusBar.tsx"),
+			"@vetta/element-layers": resolve(engineRoot, "src/element-layers.ts"),
 		},
 		dedupe: ["react", "react-dom", "react-router"],
 	},

@@ -5,6 +5,7 @@
  */
 import { parseStorageEntries, type StorageEntries } from "@design-engine/src/storage-sync";
 import type { LayerPreview } from "@design-engine/src/layer-preview";
+import { parseElementLayers, type ElementLayer, type ElementRule } from "@design-engine/src/element-styles";
 import { designFrameOrigin } from "../shared/frame-origin";
 
 export interface SelectedElementPayload {
@@ -72,7 +73,8 @@ interface PendingCapture {
 
 interface PendingResolve {
 	frameId: string;
-	resolve(payload: SelectedElementPayload | null): void;
+	reply: "layers-measured" | "element-resolved";
+	resolve(payload: unknown): void;
 	timer: number;
 }
 
@@ -171,13 +173,14 @@ export class BridgeHub {
 				if (entries) this.events?.onStorage(frameId, entries, data.user === true);
 				return;
 			}
+			case "layers-measured":
 			case "element-resolved": {
 				const requestId = typeof data.requestId === "string" ? data.requestId : "";
 				const pending = this.resolves.get(requestId);
-				if (!pending || pending.frameId !== frameId) return;
+				if (!pending || pending.frameId !== frameId || pending.reply !== data.type) return;
 				this.resolves.delete(requestId);
 				window.clearTimeout(pending.timer);
-				pending.resolve((data.payload as SelectedElementPayload | null) ?? null);
+				pending.resolve(data.payload ?? null);
 				return;
 			}
 			case "captured": {
@@ -250,6 +253,12 @@ export class BridgeHub {
 	 * 一点痕迹都不留。而这种重载恰恰是常态：编译失败恢复时 bridge 会整页 reload。
 	 */
 	private abortCaptures(frameId: string, reason: string): void {
+		for (const [id, pending] of this.resolves) {
+			if (pending.frameId !== frameId) continue;
+			this.resolves.delete(id);
+			window.clearTimeout(pending.timer);
+			pending.resolve(null);
+		}
 		for (const [requestId, pending] of this.captures) {
 			if (pending.frameId !== frameId) continue;
 			this.captures.delete(requestId);
@@ -346,11 +355,24 @@ export class BridgeHub {
 		this.post(frameId, { type: "layer-preview", draft });
 	}
 
+	previewElementStyle(frameId: string, draft: ElementRule | null): void {
+		this.post(frameId, { type: "element-style-preview", frameId, draft });
+	}
+
+	async readElementLayers(frameId: string): Promise<ElementLayer[] | null> {
+		const result = await this.queryFrame(frameId, { type: "measure-layers", frameId }, "layers-measured", 5_000);
+		return parseElementLayers(result);
+	}
+
 	/**
 	 * 备注锚定的元素查询。查不到、iframe 没挂、bridge 没就绪、超时都返回 null——
 	 * 锚不上元素备注照样成立（frame 锚），这条路上没有值得抛给用户的错误。
 	 */
 	async resolveElement(frameId: string, query: ElementQuery, timeoutMs = 5_000): Promise<SelectedElementPayload | null> {
+		return await this.queryFrame(frameId, { type: "resolve-element", ...query }, "element-resolved", timeoutMs) as SelectedElementPayload | null;
+	}
+
+	private async queryFrame(frameId: string, message: Record<string, unknown>, reply: PendingResolve["reply"], timeoutMs: number): Promise<unknown> {
 		const frame = this.frames.get(frameId);
 		if (!frame) return null;
 		if (!(await this.waitReady(frameId, READY_TIMEOUT_MS))) return null;
@@ -363,8 +385,8 @@ export class BridgeHub {
 				this.resolves.delete(requestId);
 				resolve(null);
 			}, timeoutMs);
-			this.resolves.set(requestId, { frameId, resolve, timer });
-			this.post(frameId, { type: "resolve-element", requestId, ...query });
+			this.resolves.set(requestId, { frameId, reply, resolve, timer });
+			this.post(frameId, { ...message, requestId });
 		});
 	}
 

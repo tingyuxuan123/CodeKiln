@@ -116,6 +116,11 @@ Open Vetta 的业务代码保留在 `src/renderer/features/design/vetta/`，宿�
   撤销重做串行，已有 `design.fs` 的 `replaceFrameSource` 在 Main 按规范路径排队，核对整份源码后再替换，
   冲突不回退到普通写入。切稿和历史恢复先等待已提交编辑。回归：`layer-editor.test.tsx`、`layer-source.test.ts`、
   `layer-preview.test.ts`、`undo-redo.test.ts`、`src/main/services/design/fs.test.ts`。
+- 没有静态可编辑层的组件画框通过 `measure-layers` 读取渲染后的元素。空白可绘制画框和月维整图保留原处理。
+  图层面板只把位置偏移和白名单样式写到当前画框末尾的单行 `// @vetd-element-styles` JSON，复用源码比对和撤销。
+  不改共享组件，不把列表文字、选择器或预览传来的源码写入文件。引擎在开发和导出时都读取这份数据，
+  按画框、DOM 路径及内容指纹核对目标，筛选导致同一位置换行时停止应用。新引擎文件同步登记 `engine-files.ts`。
+  回归见 `element-styles.test.ts`、`bridge-hub-lifecycle.test.tsx`、`layer-editor.test.tsx` 和 `engine-files.test.ts`。
 - 图层吸附在画框局部坐标按 `4 / zoom` 求解，绘制、移动与缩放的预览和提交共用 `layer-snapping.ts`；
   Shift 锁轴或保比例，Alt 悬停测距或从中心缩放，Ctrl / Cmd 临时关闭吸附。红线复用 PS 原稿的 `measureGuides`，
   传入的是设计像素，不再乘画布缩放比例。只有本地撤销/重做写回成功且操作前源码完全匹配时，才保留或重映射选区和临时锁；

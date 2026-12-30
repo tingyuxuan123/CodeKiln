@@ -5,6 +5,7 @@ import { moonvyFrame } from "@shared/design/moonvyLayers";
 import { LayerEditor, type LayerEditorProps } from "../src/canvas/LayerEditor";
 import { LayerLocks } from "../src/canvas/layer-locks";
 import { parseLayers } from "../src/vetd/layer-source";
+import { elementRules, type ElementLayer } from "@design-engine/src/element-styles";
 import type { LayerRemap, LayerTransition } from "../src/vetd/layer-remap";
 
 vi.mock("@vetta-org/plugin-sdk", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
@@ -26,7 +27,7 @@ afterEach(() => {
 	notify.mockClear();
 });
 
-async function mount(initial = source, slowSave?: Promise<boolean>, unmeasured: boolean | "hidden" = false, importImage?: LayerEditorProps["importImage"]) {
+async function mount(initial = source, slowSave?: Promise<boolean>, unmeasured: boolean | "hidden" = false, importImage?: LayerEditorProps["importImage"], elements: ElementLayer[] = []) {
 	let file = initial;
 	const host = document.createElement("div");
 	const world = document.createElement("div");
@@ -51,7 +52,7 @@ async function mount(initial = source, slowSave?: Promise<boolean>, unmeasured: 
 			onReplay = listener;
 			return { dispose: () => { onReplay = undefined; } };
 		} },
-		bridge: { previewLayer },
+		bridge: { previewLayer, readElementLayers: vi.fn(async () => elements), previewElementStyle: vi.fn() },
 		view: { worldRef: { current: world }, containerRef: { current: host }, viewportRef: { current: { x: 0, y: 0, zoom: 0.5 } }, sizeRef: { current: { width: 1280, height: 900 } }, commitViewport: vi.fn(), zoomBy: vi.fn() },
 		panActive: false, revision: 0, onClose: vi.fn(), onReferences: vi.fn(), dock: host, importImage, fitRef: { current: null }, locks: new LayerLocks(),
 	};
@@ -673,6 +674,85 @@ it("protects locked layers, supports visibility and refuses a stale edit without
 	expect(notify).toHaveBeenCalledWith(expect.objectContaining({ message: "layer.conflict" }));
 	expect(read()).toContain("外部更新");
 	expect(row(1).textContent).toContain("外部更新");
+});
+
+const dynamic = 'export default function Screen() { return <Orders id="closed" />; }';
+const elements: ElementLayer[] = [0, 1].map((i) => ({
+	key: `1.${i + 1}.2:12345678`, kind: "text", name: "保证金", style: { left: 300, top: 420 + i * 80, width: 150, height: 30, fontSize: 24, color: "#123456" },
+}));
+
+it("allows dragging a repeated component child and editing its color without rewriting the component", async () => {
+	const { world, host, props, row, read, saveLayerEdit, replay } = await mount(dynamic, undefined, false, undefined, elements);
+	expect(row(0)?.textContent).toContain("保证金");
+	expect(row(1)?.textContent).toContain("保证金");
+	const surface = world.querySelector<HTMLElement>("[data-layer-surface]")!;
+	surface.setPointerCapture = vi.fn();
+	const point = (type: string, x: number, y: number) => act(async () => {
+		surface.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 1, clientX: x, clientY: y, button: 0, buttons: 1, ctrlKey: true }));
+	});
+	await point("pointerdown", 156, 215);
+	await point("pointermove", 166, 220);
+	const rule = { key: elements[0].key, style: { left: 20, top: 10 } };
+	expect(props.bridge.previewElementStyle).toHaveBeenCalledWith("home", rule);
+	expect(saveLayerEdit).not.toHaveBeenCalled();
+	await point("pointerup", 166, 220);
+	const moved = read();
+	expect(moved.startsWith(dynamic)).toBe(true);
+	expect(elementRules(moved)).toEqual([rule]);
+	expect(saveLayerEdit).toHaveBeenCalledOnce();
+	expect(host.querySelector('textarea[aria-label="layer.text"]')).toBeNull();
+	expect(world.querySelector("[data-layer-handle]")).toBeNull();
+	await enterField(fieldOf(host, "color"), "#0088ff");
+	expect(elementRules(read())).toEqual([{ key: rule.key, style: { ...rule.style, color: "#0088ff" } }]);
+	act(() => row(1).click());
+	await enterField(fieldOf(host, "fontSize"), "32");
+	expect(elementRules(read())?.[1]).toEqual({ key: elements[1].key, style: { fontSize: 32 } });
+	await pressButton(host, "resetElement");
+	expect(elementRules(read())).toHaveLength(1);
+	replay(dynamic);
+	expect(read()).toBe(dynamic);
+	expect(props.bridge.previewLayer).not.toHaveBeenCalledWith("home", expect.objectContaining({ index: 0 }));
+});
+
+it("keeps static boards on the source editor and ignores an old measurement after switching frames", async () => {
+	const { props, external, render, row, host } = await mount();
+	const read = vi.mocked(props.bridge.readElementLayers);
+	expect(read).not.toHaveBeenCalled();
+	const pending = Promise.withResolvers<ElementLayer[]>();
+	read.mockReturnValueOnce(pending.promise);
+	external(dynamic);
+	await render(1);
+	expect(read).toHaveBeenCalledWith("home");
+	external(source);
+	await render(2, "static");
+	await act(async () => pending.resolve(elements));
+	expect(row(1)?.textContent).toContain("立即查询");
+	expect(host.textContent).not.toContain("保证金");
+});
+
+it("distinguishes an old or unresponsive preview from a flattened image and recovers on a fresh paint", async () => {
+	const { host, row, props, external, render } = await mount();
+	const read = vi.mocked(props.bridge.readElementLayers);
+	external(dynamic);
+	read.mockResolvedValueOnce(null);
+	await render(1);
+	expect(host.textContent).toContain("layer.measureFailed");
+	expect(host.textContent).not.toContain("layer.unsupported");
+	read.mockResolvedValueOnce(elements);
+	props.paintTick = 2;
+	await render(1);
+	expect(host.textContent).not.toContain("layer.measureFailed");
+	expect(row(0)?.textContent).toContain("保证金");
+});
+
+it("adds a visible background to transparent text and preserves partial opacity on recolor", async () => {
+	const items = elements.map((item, i) => ({ ...item, style: { ...item.style, background: i ? "rgba(0,0,0,0.5)" : "rgba(0, 0, 0, 0)" } }));
+	const { host, row, read } = await mount(dynamic, undefined, false, undefined, items);
+	for (const index of [0, 1]) {
+		act(() => row(index).click());
+		await enterField(fieldOf(host, "background"), "#112233");
+	}
+	expect(elementRules(read())?.map((rule) => rule.style.background)).toEqual(["#112233", "rgba(17,34,51,0.5)"]);
 });
 
 it("does not expose editing handles for a flattened image", async () => {

@@ -21,6 +21,7 @@ import {
 	onBuildError,
 } from "./bridge";
 import { consumeOffscreenMark } from "./offscreen-mark";
+import { mountElementStyles } from "./element-layers";
 import { type Preloadable, preloadable } from "./preloadable";
 import { HOME_FRAME_ID, frameOfPath, homeFrameId, ignoredFrameExports, isFrameFile, pathOfFrame } from "./routes";
 import { applyStorageSeed } from "./storage-sync";
@@ -130,6 +131,7 @@ function framePreloadable(id: string): Preloadable | null {
  * 落定后运行，再等两帧确保浏览器已经绘制过一次。
  */
 function FramePainted({ frameId }: { frameId: string | null }) {
+	useLayoutEffect(() => mountElementStyles(frameId), [frameId]);
 	// 不给依赖数组：每次提交都重新确认一次，HMR 换内容后画布也能拿到新的交接点。
 	useLayoutEffect(() => {
 		let cancelled = false;

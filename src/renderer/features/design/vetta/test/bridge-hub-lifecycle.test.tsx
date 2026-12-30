@@ -98,6 +98,40 @@ it("does not reuse a previous document's rendered signal and bounds waits for an
 	} finally { bridge.stop(); }
 });
 
+it("only accepts measured layers from the requested document and drops replies after a reload", async () => {
+	const bridge = new BridgeHub();
+	const iframe = fakeFrame(), other = fakeFrame();
+	bridge.start(events());
+	bridge.register("home", iframe);
+	bridge.register("other", other);
+	const post = vi.spyOn(iframe.contentWindow!, "postMessage");
+	const payload = [{ key: "1.2:01234567", kind: "text", name: "Title", style: { left: 3, top: 4, width: 11, height: 20 } }];
+	const request = async () => {
+		post.mockClear();
+		const pending = bridge.readElementLayers("home");
+		await vi.waitFor(() => expect(post).toHaveBeenCalled());
+		const message = post.mock.calls.at(-1)![0] as { requestId: string; type: string };
+		expect(message.type).toBe("measure-layers");
+		return { pending, reply: { type: "layers-measured", requestId: message.requestId, payload } };
+	};
+	try {
+		fromFrame(iframe, { type: "ready" });
+		fromFrame(iframe, { type: "rendered" });
+		const first = await request();
+		fromFrame(other, { ...first.reply, payload: [] });
+		fromFrame(iframe, { ...first.reply, payload: [] }, "https://example.org");
+		fromFrame(iframe, first.reply);
+		await expect(first.pending).resolves.toEqual(payload);
+		const second = await request();
+		fromFrame(iframe, { ...second.reply, payload: [{ ...payload[0], key: "body" }] });
+		await expect(second.pending).resolves.toBeNull();
+		const third = await request();
+		fromFrame(iframe, { type: "ready" });
+		fromFrame(iframe, third.reply);
+		await expect(third.pending).resolves.toBeNull();
+	} finally { bridge.stop(); }
+});
+
 it("keeps frame registrations and in-flight captures when the callbacks change", async () => {
 	const bridge = new BridgeHub();
 	const host = document.createElement("div");

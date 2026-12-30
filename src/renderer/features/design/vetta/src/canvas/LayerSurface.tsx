@@ -33,6 +33,8 @@ interface LayerSurfaceProps {
 	actions: LayerActions;
 	onClose(): void;
 	tool?: LayerTool;
+	/** Flow-layout elements keep their natural size and hierarchy. */
+	moveOnly?: boolean;
 	onDraw?(kind: DrawTool, box: LayerBox): number | void;
 	onDuplicate?(offset: { x: number; y: number }): void;
 	onMenu?: OpenLayerMenu;
@@ -90,7 +92,7 @@ function LayerMeasure({ box, target, frame }: { box: LayerBox; target?: Editable
 /** This surface lives in the transformed canvas world, not inside the untrusted design iframe. */
 export function LayerSurface({
 	frame, layers, locked, selected, draft, panActive, getZoom, pick, actions, onClose, tool = "select", onDraw, onDuplicate,
-	selectedIndices, drafts, containerRef, pickMany, previewMany, commitMany, onMenu,
+	selectedIndices, drafts, containerRef, pickMany, previewMany, commitMany, onMenu, moveOnly = false,
 }: LayerSurfaceProps) {
 	const { t } = useTranslation();
 	const gesture = useRef<Gesture | null>(null);
@@ -232,7 +234,7 @@ export function LayerSurface({
 		pendingText.current = null;
 		setTyping(null);
 		clearInput();
-		if (capture === root && tool === "select" && editable && members.length === 1) {
+		if (!moveOnly && capture === root && tool === "select" && editable && members.length === 1) {
 			const patch = beginDetail(members[0], event, root, zoom);
 			if (patch) {
 				settleLayerPicker(true);
@@ -245,6 +247,7 @@ export function LayerSurface({
 		const through = event.ctrlKey || event.metaKey;
 		const index = edge !== "move" ? indices.at(-1) : capture === root && tool === "select" ? hit(clientX, clientY) : null;
 		if (index == null) {
+			if (moveOnly) { settleLayerPicker(true); pick(null); return; }
 			const rect = root.getBoundingClientRect();
 			const targets = tool === "select" || tool === "image" ? [] : layerTargets(layers, unlocked, frame);
 			gesture.current = { ...start, kind: "area", tool, x: (clientX - rect.left) / zoom, y: (clientY - rect.top) / zoom, keep: event.shiftKey ? indices : [], targets };
@@ -267,7 +270,7 @@ export function LayerSurface({
 		}
 		if (edge !== "move") settleLayerPicker(true);
 		if (!moving.length || moving.some((layer) => locked.has(layer.index))) return;
-		const targets = layerTargets(layers, new Set(moving.map((layer) => layer.index)), frame);
+		const targets = layerTargets(moveOnly ? [] : layers, new Set(moving.map((layer) => layer.index)), frame);
 		gesture.current = { ...start, kind: "drag", edge, members: moving, box: selectionBounds(moving), targets, click, duplicate: edge === "move" && !!event.altKey };
 		capture.setPointerCapture(id);
 	};
@@ -404,8 +407,8 @@ export function LayerSurface({
 			{tool === "select" && !panActive && hoverLayer && <div data-layer-hover={hoverLayer.index} className="pointer-events-none absolute opacity-70" style={{ ...layerBox(hoverLayer.style), outline, transform: rotation(layerAngle(hoverLayer.style)) }} />}
 			{!panActive && !marquee && editable && box && tool === "select" ? (
 				<div data-layer-selection={indices.join(" ")} data-layer-angle={angle} className="pointer-events-none absolute" style={{ ...box, outline, transform: rotation(angle) }}>
-					{shown.length === 1 && typing === null && <LayerDetailHandles layer={shown[0]} />}
-					{handles.map((edge) => (
+					{!moveOnly && shown.length === 1 && typing === null && <LayerDetailHandles layer={shown[0]} />}
+					{!moveOnly && handles.map((edge) => (
 						<div key={edge} data-layer-handle={edge} className="pointer-events-auto absolute size-2 border border-[var(--vetd-selected)] bg-popover"
 							style={{
 								top: edge.includes("n") ? 0 : edge.includes("s") ? "100%" : "50%",
