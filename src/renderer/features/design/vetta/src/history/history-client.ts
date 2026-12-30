@@ -22,7 +22,7 @@ export async function ensureHistory(ctx: PluginContext, designDir: string): Prom
 }
 
 /**
- * 落一个版本。没有实际变更时不产生空提交，返回 null——调用方据此决定要不要
+ * 落一个版本。默认没有实际变更时不产生空提交，返回 null——调用方据此决定要不要
  * 刷新历史面板。
  */
 export async function commitHistory(
@@ -32,12 +32,15 @@ export async function commitHistory(
 	options: {
 		/** 只有 design.json 变了就不落版本——画框位置的高频写入不该占满历史。 */
 		skipManifestOnly?: boolean;
+		/** 同步边界即使内容相同也需要可见且可恢复的版本。 */
+		allowEmpty?: boolean;
 	} = {},
 ): Promise<HistoryCommit | null> {
 	const result = await runHistoryCommand<{ committed: boolean; commit: HistoryCommit | null }>(ctx, {
 		cmd: "commit",
 		dir: designDir,
 		title,
+		...(options.allowEmpty ? { allowEmpty: true } : {}),
 		...(options.skipManifestOnly ? { skipManifestOnly: true } : {}),
 	});
 	return result.committed ? result.commit : null;

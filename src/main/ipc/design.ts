@@ -15,6 +15,7 @@ import { DesignCaptureService } from '../services/design/capture';
 import { DesignEngineService } from '../services/design/engine';
 import { DesignServiceError, failure } from '../services/design/errors';
 import { designFs, designOpenFiles, designSaveAs } from '../services/design/fs';
+import { DesignGitSyncService } from '../services/design/gitSync';
 import { getDesignPaths, getDesignToolBroker } from '../services/design/index';
 import { requestNetwork } from '../services/design/network';
 import { EnginePidRegistry } from '../services/design/orphans';
@@ -23,6 +24,7 @@ import {
   parseCapture,
   parseEngine,
   parseFs,
+  parseGitSync,
   parseMoonvy,
   parseNetwork,
   parseOpenFiles,
@@ -81,6 +83,7 @@ export function createDesignHandlers(deps: {
   /** 独立设计窗口绑定的根会话（Main 权威）；主窗口等其它 sender 返回 null。 */
   dedicatedSession(senderId: number): string | null;
   projects?: DesignProjectsService;
+  gitSync?: Pick<DesignGitSyncService, 'request' | 'releaseOwner'>;
   ps?: DesignPsReceiverService;
   moonvy?(
     request: Exclude<DesignMoonvyRequest, { op: 'cancel' }>,
@@ -116,6 +119,7 @@ export function createDesignHandlers(deps: {
     deps.scripts.releaseOwner(owner);
     deps.preview?.releaseOwner(owner);
     deps.ps?.releaseOwner(owner);
+    deps.gitSync?.releaseOwner(owner);
   };
   const guard =
     (handler: Handler): Handler =>
@@ -172,6 +176,13 @@ export function createDesignHandlers(deps: {
       scope(_event, ref);
       const root = await resolveDesignRoot(ref);
       return { ok: true, root: { ...root, path: toDesignSdkPath(root.path) } };
+    }),
+    gitSync: guard(async (event, raw) => {
+      const request = parseGitSync(raw);
+      if (!request || !deps.gitSync) return { ...invalid(), error: 'invalid_request' };
+      scope(event, request.root);
+      if (request.op === 'pullProject' || request.designRel === undefined) mainOnly(event);
+      return deps.gitSync.request(event.sender.id, request);
     }),
     fs: guard(async (_event, raw) => {
       const request = parseFs(raw);
@@ -361,7 +372,9 @@ export function registerDesignHandlers(): void {
       storage
     );
     const ps = new DesignPsReceiverService(send, projects);
+    const gitSync = new DesignGitSyncService();
     handlers = createDesignHandlers({
+      gitSync,
       trusted,
       owner,
       engine,
@@ -383,6 +396,7 @@ export function registerDesignHandlers(): void {
       engine.dispose();
       capture.dispose();
       scripts.dispose();
+      gitSync.dispose();
       watch.dispose();
       void preview.dispose();
       void ps.dispose();
@@ -393,6 +407,7 @@ export function registerDesignHandlers(): void {
   const channels: Array<[string, keyof ReturnType<typeof createDesignHandlers>]> = [
     [IPC_CHANNELS.DESIGN_RESOLVE_ROOT, 'resolveRoot'],
     [IPC_CHANNELS.DESIGN_FS, 'fs'],
+    [IPC_CHANNELS.DESIGN_GIT_SYNC, 'gitSync'],
     [IPC_CHANNELS.DESIGN_SAVE_AS, 'saveAs'],
     [IPC_CHANNELS.DESIGN_OPEN_FILES, 'openFiles'],
     [IPC_CHANNELS.DESIGN_PROJECTS, 'projects'],

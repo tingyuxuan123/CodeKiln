@@ -1,9 +1,12 @@
+import { isDesignBundleRelPath, isSyncableDesignRelPath } from '@shared/design/gitSync';
 import { PS_HANDOFF_MAX_BOARDS, PS_HANDOFF_MAX_BYTES } from '@shared/design/psHandoff';
 import type {
   DesignCanvasPresence,
   DesignCaptureRequest,
   DesignEngineRequest,
   DesignFsRequest,
+  DesignGitConflictChoice,
+  DesignGitSyncRequest,
   DesignMoonvyRequest,
   DesignNetworkRequest,
   DesignOpenFilesRequest,
@@ -193,6 +196,46 @@ export function parseRoot(v: unknown): DesignRootRef | null {
     return { kind: 'project', projectId: v.projectId };
   return null;
 }
+export function parseGitSync(v: unknown): DesignGitSyncRequest | null {
+  if (!record(v)) return null;
+  const { op, designRel, message, previewId } = v;
+  const root = parseRoot(v.root);
+  if (!root) return null;
+  if (op === 'pullProject') return keys(v, ['op', 'root']) ? { op, root } : null;
+  if (
+    designRel !== undefined &&
+    (typeof designRel !== 'string' || (designRel !== '' && !isDesignBundleRelPath(designRel)))
+  )
+    return null;
+  const fields = ['op', 'root', 'designRel'];
+  if (op === 'status') {
+    if (!keys(v, [...fields, 'fetch']) || (v.fetch !== undefined && typeof v.fetch !== 'boolean'))
+      return null;
+    return { op, root, designRel, fetch: v.fetch };
+  }
+  if (designRel === undefined) return null;
+  if (op === 'previewPull' && keys(v, fields)) return { op, root, designRel };
+  if (op === 'publish' && keys(v, [...fields, 'message'])) {
+    if (message !== undefined && (!text(message, 1000) || message.includes('\0'))) return null;
+    return { op, root, designRel, message };
+  }
+  if (
+    op !== 'applyPull' ||
+    !keys(v, [...fields, 'previewId', 'resolutions']) ||
+    typeof previewId !== 'string' ||
+    !/^[a-f0-9]{64}$/.test(previewId)
+  )
+    return null;
+  const resolutions: Record<string, DesignGitConflictChoice> = {};
+  if (v.resolutions !== undefined) {
+    if (!record(v.resolutions) || Object.keys(v.resolutions).length > 10000) return null;
+    for (const [rel, choice] of Object.entries(v.resolutions)) {
+      if (!isSyncableDesignRelPath(rel) || (choice !== 'remote' && choice !== 'local')) return null;
+      resolutions[rel] = choice;
+    }
+  }
+  return { op, root, designRel, previewId, resolutions };
+}
 export function parseFs(v: unknown): DesignFsRequest | null {
   if (!record(v)) return null;
   const root = parseRoot(v.root);
@@ -381,7 +424,17 @@ function historyPayload(v: unknown): Record<string, unknown> | null {
     !record(v) ||
     typeof v.cmd !== 'string' ||
     !historyCommands.has(v.cmd) ||
-    !keys(v, ['cmd', 'title', 'sha', 'filepath', 'limit', 'out', 'from', 'skipManifestOnly'])
+    !keys(v, [
+      'cmd',
+      'title',
+      'sha',
+      'filepath',
+      'limit',
+      'out',
+      'from',
+      'skipManifestOnly',
+      'allowEmpty',
+    ])
   )
     return null;
   if (
@@ -389,6 +442,7 @@ function historyPayload(v: unknown): Record<string, unknown> | null {
     (v.sha !== undefined && (typeof v.sha !== 'string' || !/^[a-f0-9]{40}$/i.test(v.sha))) ||
     (v.filepath !== undefined && (!isRelativePath(v.filepath) || !v.filepath)) ||
     (v.limit !== undefined && !integer(v.limit, 1, 1000)) ||
+    (v.allowEmpty !== undefined && (v.cmd !== 'commit' || typeof v.allowEmpty !== 'boolean')) ||
     (v.skipManifestOnly !== undefined && typeof v.skipManifestOnly !== 'boolean')
   )
     return null;
@@ -400,6 +454,7 @@ function historyPayload(v: unknown): Record<string, unknown> | null {
     ...(typeof v.sha === 'string' ? { sha: v.sha } : {}),
     ...(typeof v.filepath === 'string' ? { filepath: v.filepath } : {}),
     ...(typeof v.limit === 'number' ? { limit: v.limit } : {}),
+    ...(typeof v.allowEmpty === 'boolean' ? { allowEmpty: v.allowEmpty } : {}),
     ...(typeof v.skipManifestOnly === 'boolean' ? { skipManifestOnly: v.skipManifestOnly } : {}),
   };
 }
@@ -590,6 +645,7 @@ export function parseRegistration(v: unknown): DesignRuntimeRegistration | null 
 }
 export const designParsers = {
   resolveRoot: parseRoot,
+  gitSync: parseGitSync,
   fs: parseFs,
   engine: parseEngine,
   capture: parseCapture,

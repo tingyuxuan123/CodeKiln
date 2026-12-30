@@ -75,6 +75,7 @@ export const IPC_CHANNELS = {
   // Design subsystem (ported vetta-ui-design); contracts in shared/types/design.ts
   DESIGN_RESOLVE_ROOT: 'design:resolve-root',
   DESIGN_FS: 'design:fs',
+  DESIGN_GIT_SYNC: 'design:git-sync',
   DESIGN_SAVE_AS: 'design:save-as',
   DESIGN_OPEN_FILES: 'design:open-files',
   DESIGN_PROJECTS: 'design:projects',

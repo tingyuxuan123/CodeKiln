@@ -183,7 +183,7 @@ async function stageAll(dir: string): Promise<string[]> {
 /**
  * @param skipManifestOnly 只有 design.json 变了就不落版本。
  *
- * 画布拖一下画框、平移一次视口就会重写 design.json，于是「工作区是脏的」几乎恒成立。
+ * 画布拖一下画框就会重写 design.json，于是「工作区是脏的」几乎恒成立。
  * 不加这条，每个回合、每次新对话都会多出一条只含 design.json 的版本——用户看到的
  * 就是一串莫名其妙的「手动修改」。这些位置不会丢：它们躺在磁盘上，下一次真有源码
  * 改动时一起进那个版本。
@@ -193,11 +193,12 @@ async function commit(
 	title: string,
 	restoredFrom?: string,
 	skipManifestOnly = false,
+	allowEmpty = false,
 ): Promise<HistoryCommit | null> {
 	const gitdir = gitdirOf(dir);
 	await ensureRepository(dir);
 	const changed = await stageAll(dir);
-	if (changed.length === 0) return null;
+	if (!allowEmpty && changed.length === 0) return null;
 	if (skipManifestOnly && changed.every((file) => file === MANIFEST_FILE)) return null;
 
 	const message = buildMessage(title, { files: changed, restoredFrom });
@@ -343,6 +344,7 @@ interface Request {
 	out?: string;
 	from?: string;
 	skipManifestOnly?: boolean;
+	allowEmpty?: boolean;
 }
 
 async function dispatch(request: Request): Promise<unknown> {
@@ -352,7 +354,7 @@ async function dispatch(request: Request): Promise<unknown> {
 			return { initialized: true, hasCommits: await hasCommits(request.dir) };
 		}
 		case "commit": {
-			const result = await commit(request.dir, request.title ?? "更新设计", undefined, request.skipManifestOnly === true);
+			const result = await commit(request.dir, request.title ?? "更新设计", undefined, request.skipManifestOnly === true, request.allowEmpty === true);
 			return { committed: result !== null, commit: result };
 		}
 		case "log":

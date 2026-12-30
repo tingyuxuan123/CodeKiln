@@ -920,6 +920,7 @@ export const IPC_PRODUCT_COVERAGE = {
   EXTENSION_PLUGINS_CONFIG_SET: surfaces('tools.list'),
   DESIGN_RESOLVE_ROOT: excluded('Design runtime host bridge; renderer-internal.'),
   DESIGN_FS: excluded('Design runtime file access scoped to session/project roots.'),
+  DESIGN_GIT_SYNC: excluded('User-initiated design repository publishing and synchronization.'),
   DESIGN_SAVE_AS: excluded('Design export via a user-confirmed native save dialog.'),
   DESIGN_OPEN_FILES: excluded('Design share import through a user-confirmed native file picker.'),
   DESIGN_PROJECTS: excluded('Design gallery project creation and reversible visibility controls.'),

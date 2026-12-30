@@ -19651,11 +19651,11 @@ async function stageAll(dir) {
   }
   return changed.sort();
 }
-async function commit(dir, title, restoredFrom, skipManifestOnly = false) {
+async function commit(dir, title, restoredFrom, skipManifestOnly = false, allowEmpty = false) {
   const gitdir = gitdirOf(dir);
   await ensureRepository(dir);
   const changed = await stageAll(dir);
-  if (changed.length === 0) return null;
+  if (!allowEmpty && changed.length === 0) return null;
   if (skipManifestOnly && changed.every((file) => file === MANIFEST_FILE)) return null;
   const message = buildMessage(title, { files: changed, restoredFrom });
   const timestamp = Date.now();
@@ -19766,7 +19766,7 @@ async function dispatch(request) {
       return { initialized: true, hasCommits: await hasCommits(request.dir) };
     }
     case "commit": {
-      const result = await commit(request.dir, request.title ?? "更新设计", void 0, request.skipManifestOnly === true);
+      const result = await commit(request.dir, request.title ?? "更新设计", void 0, request.skipManifestOnly === true, request.allowEmpty === true);
       return { committed: result !== null, commit: result };
     }
     case "log":

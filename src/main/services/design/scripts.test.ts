@@ -85,3 +85,27 @@ it('真实子进程扫描 TSX，仅回报语法错误且不修改源码', async 
   ]);
   expect(await readFile(path.join(dir, 'frames/bad.tsx'), 'utf8')).toBe(broken);
 });
+
+it('同步前后即使内容未变仍能留历史记录，普通提交继续去重', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'design-sync-history-'));
+  temps.push(dir);
+  const runner = path.resolve(
+    import.meta.dirname,
+    '../../../../resources/design/history-runner/runner.mjs'
+  );
+  const history = async (payload: object) =>
+    JSON.parse(
+      await runCommand(process.execPath, [runner, JSON.stringify({ dir, ...payload })], {
+        cwd: dir,
+        captureStdout: true,
+        timeoutMs: 5000,
+      })
+    );
+  await writeFile(path.join(dir, 'design.json'), '{}');
+  expect(await history({ cmd: 'commit' })).toMatchObject({ committed: true });
+  expect(await history({ cmd: 'commit' })).toMatchObject({ committed: false });
+  expect(await history({ cmd: 'commit', title: '同步前备份', allowEmpty: true })).toMatchObject({
+    committed: true,
+    commit: { title: '同步前备份', files: [] },
+  });
+}, 15000);

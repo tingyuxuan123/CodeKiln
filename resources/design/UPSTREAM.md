@@ -91,8 +91,8 @@ ln -s ../build-tools/node_modules "$TMP/plugin/node_modules"
 cp "$TMP/plugin/history-runner/dist/runner.mjs" "$REPO/resources/design/history-runner/runner.mjs"
 ```
 
-The P3 artifact built to 572.54 kB (gzip 122.20 kB), SHA-256
-`64a5eca7749073a9b41788eae413f72ba8348cec2a7334e33a7b967c2ffb9b5d`.
+The runner supports explicit sync checkpoints with `allowEmpty`. Ordinary commits still skip unchanged content. The rebuilt artifact is 572.60 kB (gzip 122.22 kB), SHA-256
+`d68b349d5fbfe954613a9446442c820a7294057044d293540595b9ffa967bf3d`.
 The build-tools lock pins transitive dependencies. Review any resulting diff and
 repeat smoke checks before replacing the artifact. A self-contained rebuild can
 also use `history-runner/source/runner-entry.ts` and the included config in the

@@ -178,3 +178,58 @@ describe('设计 IPC unknown 收窄', () => {
     ).toBeNull();
   });
 });
+
+it('同步只接受标识、受控相对路径、有效选项和与预览绑定的决议', () => {
+  const parse = (v: unknown) => parseDesignRequest('gitSync', v);
+  const designRel = 'designs/商城.vetd';
+  const resolutions = { 'frames/首页.tsx': 'local', 'design.json': 'remote' };
+  const apply = { op: 'applyPull', root, designRel, previewId: 'a'.repeat(64), resolutions };
+  for (const req of [
+    apply,
+    { op: 'previewPull', root, designRel },
+    { op: 'publish', root, designRel, message: '更新' },
+    { op: 'status', root, designRel, fetch: true },
+    { op: 'status', root },
+    { op: 'pullProject', root },
+  ])
+    expect(parse(req)).toEqual(req);
+  for (const req of [
+    { ...apply, root: { ...root, path: '/tmp' } },
+    { ...apply, previewId: undefined },
+    { ...apply, resolutions: [] },
+    { ...apply, resolutions: { 'frames/a.tsx': 'both' } },
+    ...['../a', 'design.json\0', '.history/HEAD', '/a', 'C:/a', '.notes.json', '__proto__'].map(
+      (rel) => ({ ...apply, resolutions: { [rel]: 'local' } })
+    ),
+    ...[
+      '../a.vetd',
+      '/a.vetd',
+      'src',
+      'a//b.vetd',
+      '.git/foo.vetd',
+      'a.vetd/b.vetd',
+      'a.vetd:stream.vetd',
+    ].map((designRel) => ({ ...apply, designRel })),
+    { op: 'pullProject', root, designRel },
+    { op: 'status', root, fetch: 'yes' },
+    { op: 'publish', root, designRel, message: 'a\0b' },
+    { op: 'publish', root, designRel, message: 'a'.repeat(1001) },
+    { op: 'previewPull', root, designRel, remote: 'other' },
+  ])
+    expect(parse(req)).toBeNull();
+});
+
+it('仅允许历史提交显式标记同步边界', () => {
+  const request = {
+    script: 'history',
+    root,
+    designRel: 'a.vetd',
+    payload: { cmd: 'commit', allowEmpty: true, title: '同步前备份' },
+  };
+  expect(parseDesignRequest('script', request)).toEqual(request);
+  for (const payload of [
+    { cmd: 'log', allowEmpty: true },
+    { cmd: 'commit', allowEmpty: 1 },
+  ])
+    expect(parseDesignRequest('script', { ...request, payload })).toBeNull();
+});

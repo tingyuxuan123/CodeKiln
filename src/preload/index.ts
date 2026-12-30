@@ -216,6 +216,8 @@ import type {
   DesignEngineResponse,
   DesignFsRequest,
   DesignFsResponse,
+  DesignGitSyncRequest,
+  DesignGitSyncResult,
   DesignHookEvent,
   DesignMoonvyRequest,
   DesignMoonvyResponse,
@@ -1881,6 +1883,8 @@ const electronAPI = {
       ipcRenderer.invoke(IPC_CHANNELS.DESIGN_RESOLVE_ROOT, ref),
     fs: (request: DesignFsRequest): Promise<DesignFsResponse> =>
       ipcRenderer.invoke(IPC_CHANNELS.DESIGN_FS, request),
+    gitSync: (request: DesignGitSyncRequest): Promise<DesignGitSyncResult> =>
+      ipcRenderer.invoke(IPC_CHANNELS.DESIGN_GIT_SYNC, request),
     saveAs: (request: DesignSaveAsRequest): Promise<DesignSaveAsResponse> =>
       ipcRenderer.invoke(IPC_CHANNELS.DESIGN_SAVE_AS, request),
     openFiles: (request: DesignOpenFilesRequest): Promise<DesignOpenFilesResponse> =>

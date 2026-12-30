@@ -336,3 +336,31 @@ it('独立设计窗口只能访问自己绑定会话的根，画廊项目服务�
   expect(await handlers.resolveRoot(event, own)).toMatchObject({ ok: true });
   expect(resolve).toHaveBeenCalledWith(own);
 });
+
+it('同步沿用窗口身份和会话权限，转发决议并在关闭时取消', async () => {
+  const { event, deps, once } = await fixture(true, { 7: 's' });
+  const gitSync = {
+    request: vi.fn(async () => ({ ok: true as const, updated: [] })),
+    releaseOwner: vi.fn(),
+  };
+  const { gitSync: request } = createDesignHandlers({ ...deps, gitSync });
+  const raw = {
+    op: 'applyPull',
+    root: { kind: 'session', sessionId: 's' },
+    designRel: 'designs/商城.vetd',
+    previewId: 'a'.repeat(64),
+    resolutions: { 'frames/home.tsx': 'remote' },
+  };
+  for (const invalid of [
+    { ...raw, path: '/tmp' },
+    { ...raw, resolutions: { '../home.tsx': 'local' } },
+    { ...raw, root: { kind: 'session', sessionId: 'other' } },
+    { op: 'pullProject', root: raw.root },
+  ])
+    expect(await request(event, invalid)).toMatchObject({ ok: false });
+  expect(gitSync.request).not.toHaveBeenCalled();
+  expect(await request(event, raw)).toEqual({ ok: true, updated: [] });
+  expect(gitSync.request).toHaveBeenCalledWith(7, raw);
+  once.mock.calls[0][1]();
+  expect(gitSync.releaseOwner).toHaveBeenCalledWith(7);
+});
