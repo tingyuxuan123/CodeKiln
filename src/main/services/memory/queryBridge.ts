@@ -52,11 +52,16 @@ export interface MemoryQueryBridgeOptions {
   readOnlyProjectSession?: boolean;
 }
 
+interface ScannedJournal {
+  snapshot?: SessionContextSnapshot;
+  taskIds: Set<string>;
+}
+
 // Each RPC gets a fresh bridge. Only overlap reads within one authority registry and discard
 // the promise before consumers run, so a later query always reopens the journal.
 const projectReads = new WeakMap<
   MemoryQueryBridgeOptions['registry'],
-  { key: string; pending: Promise<SessionContextSnapshot | undefined> }
+  { key: string; pending: Promise<ScannedJournal | undefined> }
 >();
 
 const MAX_SESSION_BYTES = 64 * 1024 * 1024;
@@ -354,7 +359,6 @@ interface MemoryRecord {
 
 interface TaskRecord {
   runId: string;
-  sessionId?: string;
   ref: string;
   record_type: string;
   origin: string;
@@ -1058,7 +1062,21 @@ export class MemoryQueryBridge {
     }
   }
 
-  private async scanSnapshot(sessionId: string): Promise<SessionContextSnapshot | undefined> {
+  private async readJournalForScan(sessionId: string): Promise<ScannedJournal | undefined> {
+    const entries = await this.loadSessionEntries(sessionId).catch(() => undefined);
+    if (!entries) return;
+    // Task-start custom entries aren't part of the message snapshot. Only the validated branch
+    // may authorize log reads, even when the snapshot projection cannot be built.
+    const taskIds = new Set<string>();
+    addAuthoritativeTaskIds(entries, taskIds);
+    try {
+      return { snapshot: readContextSnapshot(entries), taskIds };
+    } catch {
+      return { taskIds };
+    }
+  }
+
+  private async scanSnapshot(sessionId: string): Promise<ScannedJournal | undefined> {
     for (;;) {
       // Revalidate membership and path on every turn, including after waiting for another read.
       let file: string;
@@ -1070,7 +1088,7 @@ export class MemoryQueryBridge {
       const key = JSON.stringify([this.sessionRoot, this.projectId, sessionId, file]);
       const active = projectReads.get(this.registry);
       if (!active) {
-        const pending = this.loadSnapshotQuiet(sessionId).finally(() => {
+        const pending = this.readJournalForScan(sessionId).finally(() => {
           projectReads.delete(this.registry);
         });
         projectReads.set(this.registry, { key, pending });
@@ -1084,18 +1102,20 @@ export class MemoryQueryBridge {
   /** A result ends the scan, including for current-session-first delivery. */
   private async scanProjectSnapshots<T>(
     visit: (sessionId: string, snapshot: SessionContextSnapshot) => T | undefined,
-    currentFirst = false
+    options: { currentFirst?: boolean; proven?: Set<string> } = {}
   ): Promise<T | undefined> {
     const conversations = this.sameProjectConversations();
-    if (currentFirst) {
+    if (options.currentFirst) {
       const index = conversations.findIndex((item) => item.conversationId === this.conversationId);
       if (index > 0) conversations.unshift(...conversations.splice(index, 1));
     }
     for (const { conversationId, sessionFile } of conversations) {
       if (!sessionFile) continue;
-      const snapshot = await this.scanSnapshot(conversationId);
-      if (!snapshot) continue;
-      const result = visit(conversationId, snapshot);
+      const journal = await this.scanSnapshot(conversationId);
+      if (!journal) continue;
+      if (options.proven) for (const id of journal.taskIds) options.proven.add(id);
+      if (!journal.snapshot) continue;
+      const result = visit(conversationId, journal.snapshot);
       if (result !== undefined) return result;
     }
   }
@@ -1237,27 +1257,12 @@ export class MemoryQueryBridge {
     ];
   }
 
-  private async provenTaskIds(): Promise<Set<string>> {
-    const ids = new Set<string>();
-    for (const conversation of this.sameProjectConversations()) {
-      if (!conversation.sessionFile) continue;
-      try {
-        const entries = await this.loadSessionEntries(conversation.conversationId);
-        addAuthoritativeTaskIds(entries, ids);
-      } catch {
-        // Broken sibling files grant no authority.
-      }
-    }
-    return ids;
-  }
-
   private async readTaskLog(
     taskId: string,
-    proven?: ReadonlySet<string>
+    proven: ReadonlySet<string>
   ): Promise<{ file: string; text: string } | undefined> {
     if (!TASK_ID.test(taskId)) fail('InvalidArguments', 'invalid task_id');
-    const allowed = proven ?? (await this.provenTaskIds());
-    if (!allowed.has(taskId)) return undefined;
+    if (!proven.has(taskId)) return undefined;
     for (const root of this.taskLogRoots()) {
       const rootAbs = path.resolve(root);
       try {
@@ -1287,29 +1292,34 @@ export class MemoryQueryBridge {
 
   private async readSessionTaskDelivery(
     taskId: string,
-    args: { field?: DeliveryArgs['field']; cursor?: string }
+    args: { field?: DeliveryArgs['field']; cursor?: string },
+    proven: Set<string>
   ): Promise<(DeliveryResult & { source_ref?: string }) | undefined> {
-    return this.scanProjectSnapshots((sessionId, snapshot) => {
-      if (!snapshot.messages.some((entry) => entry.taskIds?.includes(taskId))) return;
-      const result = readDelivery(snapshot, {
-        task_id: taskId,
-        ...(args.field ? { field: args.field } : {}),
-        ...(args.cursor ? { cursor: args.cursor } : {}),
-      });
-      return {
-        ...result,
-        ref: `t${taskId}/delivery`,
-        source_ref: `s${sessionId}/${result.ref}`,
-      };
-    }, true);
+    return this.scanProjectSnapshots(
+      (sessionId, snapshot) => {
+        if (!snapshot.messages.some((entry) => entry.taskIds?.includes(taskId))) return;
+        const result = readDelivery(snapshot, {
+          task_id: taskId,
+          ...(args.field ? { field: args.field } : {}),
+          ...(args.cursor ? { cursor: args.cursor } : {}),
+        });
+        return {
+          ...result,
+          ref: `t${taskId}/delivery`,
+          source_ref: `s${sessionId}/${result.ref}`,
+        };
+      },
+      { currentFirst: true, proven }
+    );
   }
 
   private async readDeliveryTask(
     args: DeliveryArgs
   ): Promise<DeliveryResult & { source_ref?: string }> {
-    const fromSession = await this.readSessionTaskDelivery(args.task_id, args);
+    const proven = new Set<string>();
+    const fromSession = await this.readSessionTaskDelivery(args.task_id, args, proven);
     if (fromSession) return fromSession;
-    const log = await this.readTaskLog(args.task_id);
+    const log = await this.readTaskLog(args.task_id, proven);
     if (!log) fail('UnknownRef', 'task delivery not found');
     if (args.cursor) fail('InvalidArguments', 'CursorExpired: task log has no cursor');
     const field = args.field ?? 'summary';
@@ -1335,136 +1345,126 @@ export class MemoryQueryBridge {
     return [...new Set(parts)].join('\n');
   }
 
-  private async buildTaskRecords(): Promise<TaskRecord[]> {
-    const records = new Map<string, TaskRecord>();
-    await this.scanProjectSnapshots((sessionId, snapshot) => {
-      for (const entry of snapshot.messages) {
-        for (const runId of entry.taskIds ?? []) {
-          if (!runId || records.has(runId)) continue;
-          const rawMessage = isPlain(entry.message) ? entry.message : undefined;
-          records.set(runId, {
-            call_id:
-              entry.resultId ??
-              (rawMessage && typeof rawMessage.toolCallId === 'string'
-                ? rawMessage.toolCallId
-                : undefined),
-            origin: 'task',
-            record_type: 'tool_result',
-            ref: `t${runId}/delivery`,
-            runId,
-            sessionId,
-            text: this.taskDeliveryTextFromMessage(entry.message),
-            timestamp: entry.timestamp,
-            tool_name:
-              rawMessage && typeof rawMessage.toolName === 'string'
-                ? rawMessage.toolName
-                : undefined,
-            visibility: 'visible',
-          });
+  private async taskPage<T>(
+    tool: 'search_context' | 'context_outline',
+    args: SearchArgs | OutlineArgs,
+    project: (record: TaskRecord) => T | undefined
+  ) {
+    const proven = new Set<string>();
+    const seen = new Set<string>();
+    // Task order is by run ID, not session. Keep only detached previews/hits and content hashes
+    // until the order is known. Even a non-match can invalidate a later page.
+    const rows: Array<{ id: string; hash: string; item?: T }> = [];
+    const collect = (record: TaskRecord) => {
+      seen.add(record.runId);
+      if ('filters' in args && !acceptsSimpleFilters(record, args)) return;
+      const hash = createHash('sha256').update(record.text).digest('hex');
+      rows.push({ id: record.runId, hash, item: structuredClone(project(record)) });
+    };
+    await this.scanProjectSnapshots(
+      (_sessionId, snapshot) => {
+        for (const entry of snapshot.messages) {
+          for (const runId of entry.taskIds ?? []) {
+            if (!runId || seen.has(runId)) continue;
+            const raw = isPlain(entry.message) ? entry.message : undefined;
+            collect({
+              call_id:
+                entry.resultId ??
+                (typeof raw?.toolCallId === 'string' ? raw.toolCallId : undefined),
+              origin: 'task',
+              record_type: 'tool_result',
+              ref: `t${runId}/delivery`,
+              runId,
+              text: this.taskDeliveryTextFromMessage(entry.message),
+              timestamp: entry.timestamp,
+              tool_name: typeof raw?.toolName === 'string' ? raw.toolName : undefined,
+              visibility: 'visible',
+            });
+          }
         }
-      }
-    });
-    const proven = await this.provenTaskIds();
-    for (const taskId of proven) {
-      if (records.has(taskId)) continue;
-      const log = await this.readTaskLog(taskId, proven);
+      },
+      { proven }
+    );
+    for (const runId of proven) {
+      if (seen.has(runId)) continue;
+      const log = await this.readTaskLog(runId, proven).catch((error: unknown) => {
+        // Isolate corrupt or oversized sibling logs in listings. Never suppress a scope failure.
+        if (
+          error instanceof MemoryError &&
+          (error.code === 'InvalidFile' || error.code === 'Unavailable')
+        )
+          return undefined;
+        throw error;
+      });
       if (!log) continue;
-      records.set(taskId, {
+      collect({
         origin: 'task',
         record_type: 'task_delivery',
-        ref: `t${taskId}/delivery`,
-        runId: taskId,
+        ref: `t${runId}/delivery`,
+        runId,
         text: log.text,
         visibility: 'visible',
       });
     }
-    return [...records.values()].sort((left, right) => left.runId.localeCompare(right.runId));
-  }
-
-  private async searchTasks(args: SearchArgs): Promise<unknown> {
-    const records = (await this.buildTaskRecords()).filter((record) =>
-      acceptsSimpleFilters(record, args)
+    rows.sort((left, right) => left.id.localeCompare(right.id));
+    const revision = digest(rows.map(({ id, hash }) => [id, hash]));
+    const items = rows.flatMap(({ item }) => (item === undefined ? [] : [item]));
+    const { page, next_cursor } = paginate(
+      items,
+      args,
+      tool,
+      revision,
+      tool === 'search_context' ? 20 : 50
     );
-    const revision = digest(records.map((record) => [record.runId, record.text]));
-    const items: Array<{
-      identity: {
-        ref: string;
-        record_type: string;
-        origin: string;
-        visibility: string;
-        tool_name?: string;
-        call_id?: string;
-        timestamp?: number;
-      };
-      matched_terms: number;
-      match_count: number;
-      snippets: SearchSnippet[];
-    }> = [];
-    for (const record of records) {
-      const match = matchSearchText(`${record.runId}\n${record.text}`, args);
-      if (!match) continue;
-      items.push({
-        identity: {
-          ...(record.call_id ? { call_id: record.call_id } : {}),
-          origin: record.origin,
-          record_type: record.record_type,
-          ref: record.ref,
-          ...(record.timestamp !== undefined ? { timestamp: record.timestamp } : {}),
-          ...(record.tool_name ? { tool_name: record.tool_name } : {}),
-          visibility: record.visibility,
-        },
-        matched_terms: match.matched_terms,
-        match_count: match.match_count,
-        snippets: match.snippets,
-      });
-    }
-    const { page, next_cursor } = paginate(items, args, 'search_context', revision, 20);
     return { items: page, next_cursor, snapshot_revision: revision, total: items.length };
   }
 
-  private async outlineTasks(args: OutlineArgs): Promise<unknown> {
-    const records = await this.buildTaskRecords();
-    const items = records.map((record) => ({
-      ...(record.call_id ? { call_id: record.call_id } : {}),
-      origin: record.origin,
-      preview: record.text.replace(/\s+/g, ' ').trim().slice(0, 120),
-      record_type: record.record_type,
-      ref: record.ref,
-      ...(record.timestamp !== undefined ? { timestamp: record.timestamp } : {}),
-      ...(record.tool_name ? { tool_name: record.tool_name } : {}),
+  private searchTasks(args: SearchArgs): Promise<unknown> {
+    return this.taskPage('search_context', args, ({ runId, text, ...identity }) => {
+      const match = matchSearchText(`${runId}\n${text}`, args);
+      if (match) return { identity, ...match };
+    });
+  }
+
+  private outlineTasks(args: OutlineArgs): Promise<unknown> {
+    return this.taskPage('context_outline', args, ({ runId: _runId, text, ...identity }) => ({
+      ...identity,
+      preview: text.replace(/\s+/g, ' ').trim().slice(0, 120),
       ...(args.group_by === 'user_turn' ? { user_turn_id: null } : {}),
-      visibility: record.visibility,
     }));
-    const revision = digest(records.map((record) => [record.runId, record.text]));
-    const { page, next_cursor } = paginate(items, args, 'context_outline', revision, 50);
-    return { items: page, next_cursor, snapshot_revision: revision, total: items.length };
   }
 
   private async taskDeliveryText(runId: string): Promise<string | undefined> {
+    const proven = new Set<string>();
     try {
-      const sessionResult = await this.readSessionTaskDelivery(runId, { field: 'delivery' });
+      const sessionResult = await this.readSessionTaskDelivery(
+        runId,
+        { field: 'delivery' },
+        proven
+      );
       if (sessionResult) return sessionResult.text;
     } catch {
       // Fall through to the background task log.
     }
-    const log = await this.readTaskLog(runId).catch(() => undefined);
+    const log = await this.readTaskLog(runId, proven).catch(() => undefined);
     return log?.text;
   }
 
   private async taskEventText(runId: string, sequence: number): Promise<string | undefined> {
-    const log = await this.readTaskLog(runId).catch(() => undefined);
-    if (log) {
-      const lines = log.text.split(/\r?\n/);
-      return lines[sequence - 1];
-    }
+    const proven = new Set<string>();
     let index = 0;
-    return this.scanProjectSnapshots((_sessionId, snapshot) => {
-      for (const entry of snapshot.messages) {
-        if (!entry.taskIds?.includes(runId)) continue;
-        index += 1;
-        if (index === sequence) return this.taskDeliveryTextFromMessage(entry.message);
-      }
-    });
+    const fallback = await this.scanProjectSnapshots(
+      (_sessionId, snapshot) => {
+        for (const entry of snapshot.messages) {
+          if (!entry.taskIds?.includes(runId)) continue;
+          index += 1;
+          if (index === sequence) return this.taskDeliveryTextFromMessage(entry.message);
+        }
+      },
+      { proven }
+    );
+    const log = await this.readTaskLog(runId, proven).catch(() => undefined);
+    return log ? log.text.split(/\r?\n/)[sequence - 1] : fallback;
   }
 
   private async readTask(args: ReadArgs): Promise<unknown> {

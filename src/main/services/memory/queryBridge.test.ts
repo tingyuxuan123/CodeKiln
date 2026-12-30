@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import * as fsPromises from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -367,6 +367,23 @@ describe('MemoryQueryBridge', () => {
     ]);
     // 每次从同一份临时文件独立解析，避免在磁盘上也创建上百 MiB 的夹具。
     for (let i = 0; i < 80; i++) conversations.push(conversation(`bulk-${i}`, PROJECT, file));
+    const logDir = path.join(root, 'agent', 'task-logs');
+    mkdirSync(logDir);
+    const taskIds = Array.from({ length: 80 }, (_, i) => `log-${i}`);
+    for (const id of taskIds) linkSync(file, path.join(logDir, `${id}.log`));
+    sessionFile(sessionRoot, 'sibling', [
+      {
+        id: 'start',
+        parentId: null,
+        message: {
+          role: 'toolResult',
+          toolName: 'bash',
+          toolCallId: 'start',
+          content: [],
+          details: { taskIds },
+        },
+      },
+    ]);
     const fixture = path.join(root, 'registry.json');
     writeFileSync(
       fixture,
@@ -408,6 +425,8 @@ describe('MemoryQueryBridge', () => {
           const pages = await Promise.all([
             bridge().query('search_context', { scope, terms: ['needle'], limit: 2 }),
             bridge().query('context_outline', { scope, limit: 3 }),
+            bridge().query('search_context', { scope: 'tasks', terms: ['needle'], limit: 2 }),
+            bridge().query('context_outline', { scope: 'tasks', limit: 3 }),
           ]);
           console.log(JSON.stringify(pages));
         } finally {
@@ -422,6 +441,8 @@ describe('MemoryQueryBridge', () => {
     expect(pages).toMatchObject([
       { total: 80, items: { length: 2 }, next_cursor: expect.any(String) },
       { total: 85, items: { length: 3 }, next_cursor: expect.any(String) },
+      { total: 80, items: { length: 2 }, next_cursor: expect.any(String) },
+      { total: 81, items: { length: 3 }, next_cursor: expect.any(String) },
     ]);
   }, 30_000);
 
@@ -566,6 +587,54 @@ describe('MemoryQueryBridge', () => {
     expect(readFileSync(currentFile, 'utf8')).toBe(beforeCurrent);
     expect(readFileSync(siblingFile, 'utf8')).toBe(beforeSibling);
     expect(() => readFileSync(path.join(sessionRoot, '..', 'outside'), 'utf8')).toThrow();
+  });
+
+  it('任务搜索一轮读完会话和授权，交付优先于同名日志，尾页日志改写会使游标失效', async () => {
+    const { bridge, root } = setup();
+    const logDir = path.join(root, 'agent', 'task-logs');
+    mkdirSync(logDir);
+    writeFileSync(path.join(logDir, 'task-log-1.log'), 'delivery from log');
+    writeFileSync(path.join(logDir, 'task-1.log'), 'shadow delivery');
+    const args = { scope: 'tasks', terms: ['delivery'], limit: 1 };
+    const open = vi.spyOn(fsPromises, 'open');
+    let first: { next_cursor: string };
+    try {
+      first = (await bridge.query('search_context', args)) as typeof first;
+      expect(first).toMatchObject({ total: 2, items: [{ identity: { ref: 'ttask-1/delivery' } }] });
+      expect(JSON.stringify(first)).not.toContain('shadow');
+      expect(open.mock.calls.map(([file]) => path.basename(String(file)))).toEqual([
+        'current.jsonl',
+        'sibling.jsonl',
+        'task-log-1.log',
+      ]);
+    } finally {
+      open.mockRestore();
+    }
+    const next = { ...args, cursor: first.next_cursor };
+    await expect(bridge.query('search_context', next)).resolves.toMatchObject({
+      items: [{ identity: { ref: 'ttask-log-1/delivery' } }],
+      next_cursor: null,
+    });
+    writeFileSync(path.join(logDir, 'task-log-1.log'), 'delivery changed');
+    await expect(bridge.query('search_context', next)).rejects.toMatchObject({
+      code: 'InvalidArguments',
+    });
+  });
+
+  it('坏日志不遮住其他任务，直接读取仍然拒绝无效 UTF-8', async () => {
+    const { bridge, root } = setup();
+    const logs = path.join(root, 'agent', 'task-logs');
+    mkdirSync(logs);
+    writeFileSync(path.join(logs, 'task-log-1.log'), Buffer.from([0xff, 0xfe]));
+    for (const tool of ['context_outline', 'search_context']) {
+      const args = tool === 'search_context' ? { terms: ['delivery'] } : {};
+      await expect(bridge.query(tool, { scope: 'tasks', ...args })).resolves.toMatchObject({
+        total: 1,
+      });
+    }
+    await expect(bridge.query('read_delivery', { task_id: 'task-log-1' })).rejects.toMatchObject({
+      code: 'InvalidFile',
+    });
   });
 
   it('reads task delivery from registered sessions and task logs', async () => {
