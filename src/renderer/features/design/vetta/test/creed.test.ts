@@ -1,6 +1,6 @@
 /**
- * 八荣八耻要贯穿整个工作周期：角色提示开头讲优先级与例外，工具在建稿、方向表、截图三个
- * 节点把它送到 agent 眼前。短版与角色提示里的完整版条数要一致，否则两边会慢慢走样。
+ * 八荣八耻要贯穿整个工作周期：系统提示讲优先级与例外，工具在建稿、方向表、截图三个
+ * 节点把它送到 agent 眼前。短版与完整版条数要一致，否则两边会慢慢走样。
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -10,23 +10,22 @@ import { renderAppSheet } from "../src/direction/sheet";
 import { appInputFrom } from "../src/direction/record";
 import { chosenApp } from "./proposal-fixture";
 
-const designer = readFileSync(join(__dirname, "../../../../../../resources/design/agents/designer.md"), "utf8");
+const principles = corePrinciplesBlock();
 
 describe("八荣八耻", () => {
-	it.each(["\n", "\r\n"])("完整版边界不依赖 checkout 换行：%j", (eol) => {
-		const normalized = designer.replace(/\r\n/g, "\n");
-		const input = normalized.replace(/\n/g, eol);
-		expect(corePrinciplesBlock(input)).toBe(normalized.split("\n\nYou are the visual design specialist")[0].trim());
+	it.each(["\n", "\r\n"])("独立原则正文不依赖角色段落或 checkout 换行：%j", (eol) => {
+		const input = `${principles}\n`.replace(/\n/g, eol);
+		expect(corePrinciplesBlock(input)).toBe(principles);
 	});
-	it("没有完整正文边界时只回退短版，不注入角色任务", () => {
+	it("正文缺失、截断或混入无关任务时只回退短版", () => {
 		expect(corePrinciplesBlock("unrelated document")).toBe(CREED_LINE);
-		expect(corePrinciplesBlock("## Core principles\nmissing end")).toBe(CREED_LINE);
+		expect(corePrinciplesBlock(principles.split("\n8. ")[0])).toBe(CREED_LINE);
+		expect(corePrinciplesBlock(`${principles}\n\nUnrelated task`)).toBe(CREED_LINE);
 	});
-	it("角色提示把它放在最前面，并写明只有用户的话能压过它", () => {
-		const first = designer.indexOf("## Core principles: the eight prides and shames");
-		expect(first).toBe(0);
-		expect(designer.slice(0, 900)).toMatch(/Only the user's words outrank them/);
-		expect(designer.slice(0, 900)).toMatch(/say in one line which principle you broke/);
+	it("完整版写明只有用户的话能压过它", () => {
+		expect(principles).toMatch(/^## Core principles: the eight prides and shames/);
+		expect(principles.slice(0, 900)).toMatch(/Only the user's words outrank them/);
+		expect(principles.slice(0, 900)).toMatch(/say in one line which principle you broke/);
 	});
 
 	it("短版与完整版同样是八条", () => {

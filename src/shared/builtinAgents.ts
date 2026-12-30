@@ -1,12 +1,6 @@
-import {
-  type AgentTypeEntry,
-  BUILTIN_AGENT_TYPES,
-  DESIGNER_AGENT_NAME,
-  TESTER_AGENT_NAME,
-} from './types/assets';
+import { type AgentTypeEntry, BUILTIN_AGENT_TYPES, TESTER_AGENT_NAME } from './types/assets';
 
 export const TESTER_AGENT_TYPE_KEY = `builtin:${TESTER_AGENT_NAME}` as const;
-export const DESIGNER_AGENT_TYPE_KEY = `builtin:${DESIGNER_AGENT_NAME}` as const;
 export const ENSO_AGENT_TYPE_KEY = 'agent:enso' as const;
 /** Display brand only; persisted type/profile/tool identifiers remain unchanged. */
 export const SYSTEM_ASSISTANT_DISPLAY_NAME = 'CodeKiln' as const;
@@ -263,18 +257,12 @@ export function parseAgentTypeRegistrySnapshot(value: unknown): AgentTypeRegistr
 }
 
 export function effectiveDisabledBuiltinAgentTypes(
-  state?: {
-    disabledBuiltinAgentTypes?: unknown;
-    designEnabled?: unknown;
-  } | null
+  state?: { disabledBuiltinAgentTypes?: unknown } | null
 ): string[] {
-  const disabled = new Set(
-    Array.isArray(state?.disabledBuiltinAgentTypes)
-      ? state.disabledBuiltinAgentTypes.filter((name): name is string => typeof name === 'string')
-      : []
-  );
-  if (state?.designEnabled === false) disabled.add(DESIGNER_AGENT_NAME);
-  return [...disabled];
+  const names = state?.disabledBuiltinAgentTypes;
+  if (!Array.isArray(names)) return [];
+  const disabled = new Set(names);
+  return BUILTIN_AGENT_TYPES.map((type) => type.name).filter((name) => disabled.has(name));
 }
 
 export function buildAgentTypeRegistrySnapshot(input: {

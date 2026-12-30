@@ -36,7 +36,7 @@ function assertDesignDistribution(resources) {
       ? ['engine/node_modules.tar', 'engine/node_modules.tar.sha256']
       : ['engine/node_modules/vite/bin/vite.js']),
     'skills/vetta-ui-design/SKILL.md',
-    'agents/designer.md',
+    'core-principles.md',
     'history-runner/runner.mjs',
     'history-runner/source/runner-entry.ts',
     'history-runner/source/archive.ts',

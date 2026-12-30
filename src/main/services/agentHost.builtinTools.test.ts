@@ -42,7 +42,6 @@ vi.mock('electron', () => ({
 }));
 
 import { BROWSER_TOOL_NAMES } from '@shared/types/browser';
-import { DESIGN_TOOL_NAMES } from '@shared/types/design';
 import {
   agentTypeRegistrySnapshot,
   configuredAgentTypes,
@@ -708,41 +707,30 @@ it('design switch controls bundled skills and hot tool loadout even over project
   stopAgentWorker();
 });
 
-it('designer availability, bundled skill and exact proof follow the effective parent design loadout', () => {
-  startAgentWorker();
-  workers.at(-1)!.emit('spawn');
-  spawnSession(identity, request, new Set());
+it('neither mentions nor delegated tools offer designer; stale built-in IDs cannot spawn', () => {
   const selected = resolveModelSelection('p', 'm', new Set());
   if (!selected.ok) throw new Error(selected.error);
-  const resolveDesigner = (remote = false) =>
-    resolveAgentTypeSpawnConfig('builtin:designer', selected.selection, new Set(), {
-      parentSessionId: identity.sessionId,
-      remote,
-    });
-  expect(configuredAgentTypes(new Set()).find((entry) => entry.name === 'designer')).toMatchObject({
-    skillPaths: [join('/tmp', 'resources', 'design', 'skills')],
-  });
-  const resolved = resolveDesigner();
-  expect(resolved.ok).toBe(true);
-  if (!resolved.ok) throw new Error(resolved.error);
-  expect(resolved.expectedToolIds).toEqual(expect.arrayContaining([...DESIGN_TOOL_NAMES]));
-  expect(resolved.config.skillPaths).toEqual([join('/tmp', 'resources', 'design', 'skills')]);
-  expect(resolved.config.skillBindingIds).toHaveLength(1);
-  const remote = resolveDesigner(true);
-  expect(remote.ok && remote.expectedToolIds.some((id) => id.startsWith('vetd_'))).toBe(false);
-  settings.state.disabledBuiltinTools = ['design'];
-  pushBuiltinTools();
-  const disabled = resolveDesigner();
-  expect(disabled.ok && disabled.expectedToolIds.some((id) => id.startsWith('vetd_'))).toBe(false);
-  const beforeSwitch = agentTypeRegistrySnapshot().revision;
+  const registry = agentTypeRegistrySnapshot();
+  expect(registry.candidates.map((entry) => entry.typeKey)).not.toContain('builtin:designer');
+  expect(configuredAgentTypes(new Set()).map((entry) => entry.name)).not.toContain('designer');
+  expect(resolveAgentTypeSpawnConfig('builtin:designer', selected.selection, new Set()).ok).toBe(
+    false
+  );
   settings.state.designEnabled = false;
-  expect(configuredAgentTypes(new Set()).some((entry) => entry.name === 'designer')).toBe(false);
-  expect(
-    agentTypeRegistrySnapshot().candidates.some((entry) => entry.typeKey === 'builtin:designer')
-  ).toBe(false);
-  expect(agentTypeRegistrySnapshot().revision).not.toBe(beforeSwitch);
-  expect(resolveDesigner().ok).toBe(false);
-  stopAgentWorker();
+  expect(agentTypeRegistrySnapshot()).toEqual(registry);
+});
+
+it('a user-defined designer is a regular agent without implicit design tools or skills', () => {
+  const id = '22222222-2222-4222-8222-222222222222';
+  settings.state.agentTypes = [
+    { id, name: 'designer', description: 'My agent', systemPrompt: 'Custom', tools: 'all' },
+  ];
+  const selected = resolveModelSelection('p', 'm', new Set());
+  if (!selected.ok) throw new Error(selected.error);
+  const resolved = resolveAgentTypeSpawnConfig(`custom:${id}`, selected.selection, new Set());
+  if (!resolved.ok) throw new Error(resolved.error);
+  expect(resolved.config.skillPaths).toEqual([]);
+  expect(resolved.expectedToolIds.some((name) => name.startsWith('vetd_'))).toBe(false);
 });
 
 it('tester exact proof follows the effective parent browser loadout and never leaks to worker', () => {

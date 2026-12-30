@@ -35,17 +35,19 @@ function readyChild(child: ChildSessionIdentity) {
 }
 
 describe('AgentSessionIndex generation and reservation authority', () => {
-  it('team candidates hide designer when design is off and preserve explicit disables', () => {
+  it('team candidates exclude the retired designer regardless of canvas settings', () => {
     const state = { designEnabled: true, disabledBuiltinAgentTypes: ['worker'] };
     const sessions = new AgentSessionIndex({
       readSettings: () => ({ 'enso-settings': { state } }),
       randomUuid: uuids(),
     });
-    expect(sessions.listAgentTypes().map((entry) => entry.typeKey)).toContain('builtin:designer');
+    const enabled = sessions.listAgentTypes();
     state.designEnabled = false;
-    const names = sessions.listAgentTypes().map((entry) => entry.typeKey);
+    expect(sessions.listAgentTypes()).toEqual(enabled);
+    const names = enabled.map((entry) => entry.typeKey);
     expect(names).not.toContain('builtin:designer');
     expect(names).not.toContain('builtin:worker');
+    expect(names).toContain('builtin:tester');
   });
   it('blocks starting, reserved and running workspace trees but allows idle children', () => {
     const sessions = index();

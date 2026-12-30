@@ -1080,14 +1080,16 @@ export function validateBundle(value: unknown): ConfigSyncBundle {
     state.disabledBuiltinAgentTypes,
     'state.disabledBuiltinAgentTypes'
   );
-  if (
-    disabledBuiltinAgentTypes &&
-    (new Set(disabledBuiltinAgentTypes).size !== disabledBuiltinAgentTypes.length ||
-      disabledBuiltinAgentTypes.some(
-        (name) => !BUILTIN_AGENT_TYPES.some((entry) => entry.name === name)
-      ))
-  ) {
-    throw new Error('Invalid disabled built-in agent type');
+  if (disabledBuiltinAgentTypes) {
+    // Older bundles can disable the retired built-in. Keep custom roles of the same name intact.
+    const active = disabledBuiltinAgentTypes.filter((name) => name !== 'designer');
+    if (
+      new Set(disabledBuiltinAgentTypes).size !== disabledBuiltinAgentTypes.length ||
+      active.some((name) => !BUILTIN_AGENT_TYPES.some((entry) => entry.name === name))
+    ) {
+      throw new Error('Invalid disabled built-in agent type');
+    }
+    state.disabledBuiltinAgentTypes = active;
   }
   validateReferences(
     state,

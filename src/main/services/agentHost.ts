@@ -12,7 +12,6 @@ import {
   type AgentTypeRegistrySnapshot,
   buildAgentTypeRegistrySnapshot,
   type ChildSessionIdentity,
-  DESIGNER_AGENT_TYPE_KEY,
   ENSO_AGENT_TYPE_KEY,
   ENSO_LOCKED_PROFILE,
   effectiveDisabledBuiltinAgentTypes,
@@ -98,14 +97,13 @@ import {
   type AgentTypeModelMode,
   BUILTIN_AGENT_TYPES,
   DEFAULT_PRESET_ID,
-  DESIGNER_AGENT_NAME,
   type McpServerEntry,
   type Preset,
   type SkillEntry,
 } from '@shared/types/assets';
 import { BROWSER_TOOL_NAMES } from '@shared/types/browser';
 import { persistedSettingsState } from '@shared/types/builtinTools';
-import { DESIGN_TOOL_NAMES, type DesignToolResult } from '@shared/types/design';
+import type { DesignToolResult } from '@shared/types/design';
 import {
   MODEL_REASONING_OVERRIDES,
   MODEL_THINKING_LEVEL_OVERRIDES,
@@ -138,7 +136,7 @@ import { sessionDisabledSkillKeys } from './assetScan/skillPreferences';
 import { BuiltinToolScopes, sessionDisabledTools } from './builtinToolScopes';
 import type { ResolvedPlugins } from './claudePlugins';
 import { isComputerPlatformSupported } from './computer/support';
-import { bundledDesignSkillPaths, getDesignPaths } from './design/appPaths';
+import { bundledDesignSkillPaths } from './design/appPaths';
 import type { DreamRunner, DreamSessionRequest, DreamSessionResult } from './dreaming/runner';
 import { PluginAgentRuns } from './extensionPlugins/agentRuns';
 import { PluginInjectionRequests } from './extensionPlugins/injectionRequests';
@@ -1442,19 +1440,11 @@ export function resolveAgentTypeSpawnConfig(
   const parentPolicy = context?.parentSessionId
     ? parentSessionToolPolicies.get(context.parentSessionId)
     : undefined;
-  // Child readiness verifies every registered definition, not just those currently visible.
-  const designerWithTools =
-    typeKey === DESIGNER_AGENT_TYPE_KEY &&
-    context?.remote !== true &&
-    (parentPolicy?.designEnabled ?? !disabledTools.includes('design'));
   const testerWithBrowser =
     typeKey === TESTER_AGENT_TYPE_KEY &&
     definition.tools === 'all' &&
     parentPolicy?.companion !== true &&
     (parentPolicy?.browserEnabled ?? !disabledTools.includes('browser'));
-  const skillPaths = designerWithTools
-    ? [...new Set([...resources.skillPaths, getDesignPaths().skillsDir])]
-    : resources.skillPaths;
   const liveProfile: ChildProfileToolOptions = {
     editMode: resolveEditMode(state?.editMode, state?.hashlineEditEnabled),
     shell: childProfileShell({
@@ -1468,11 +1458,7 @@ export function resolveAgentTypeSpawnConfig(
     ...liveProfile,
     ...(context?.parentSessionId ? { parentSessionId: context.parentSessionId } : {}),
   });
-  const expectedToolIds = [
-    ...profileToolIds,
-    ...(designerWithTools ? DESIGN_TOOL_NAMES : []),
-    ...(testerWithBrowser ? BROWSER_TOOL_NAMES : []),
-  ];
+  const expectedToolIds = [...profileToolIds, ...(testerWithBrowser ? BROWSER_TOOL_NAMES : [])];
   return {
     ok: true,
     config: {
@@ -1494,8 +1480,8 @@ export function resolveAgentTypeSpawnConfig(
         ? { thinkingLevel: definition.thinkingLevel as ModelThinkingLevelOverride }
         : {}),
       allowedToolIds: expectedToolIds,
-      skillPaths,
-      skillBindingIds: skillPaths.map(() => randomUUID()),
+      skillPaths: resources.skillPaths,
+      skillBindingIds: resources.skillPaths.map(() => randomUUID()),
       mcpServers: resources.mcpServers,
       mcpBindingIds: resources.mcpServers.map(() => randomUUID()),
       systemPromptHash: createHash('sha256').update(definition.systemPrompt).digest('hex'),
@@ -2670,7 +2656,6 @@ export function configuredAgentTypes(
       systemPrompt: type.systemPrompt,
       tools: type.tools,
       ...(type.writeScope ? { writeScope: [...type.writeScope] } : {}),
-      ...(type.name === DESIGNER_AGENT_NAME ? { skillPaths: [getDesignPaths().skillsDir] } : {}),
       allowModelOverride: effectiveMode === 'agent_pick',
     };
   });

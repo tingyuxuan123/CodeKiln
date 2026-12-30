@@ -62,8 +62,7 @@ describe("重工具描述", () => {
 		expect(description).toMatch(/implement the page directly in that repo's own framework instead/);
 	});
 
-	it("vetd_create 的描述对任何 agent 都带着先读 skill 的要求和八荣八耻", () => {
-		// 大多数人用默认 agent，不会选「设计师」；工具描述每轮都在系统提示里，是它们唯一一定读到的地方。
+	it("vetd_create 的描述带着先读 skill 的要求和八荣八耻", () => {
 		const description = descriptions.get("vetd_create") ?? "";
 		expect(description).toMatch(/load it first/);
 		expect(description).toMatch(/Core principles/);

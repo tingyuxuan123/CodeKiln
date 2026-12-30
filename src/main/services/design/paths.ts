@@ -9,8 +9,6 @@ export interface DesignResourcePaths {
   historyRunner: string;
   /** 内置技能目录（含 vetta-ui-design），加入 additionalSkillPaths。 */
   skillsDir: string;
-  /** 设计师角色等 agent 正文。 */
-  agentsDir: string;
   /** 可写：物化后的引擎。 */
   engineBase: string;
   /** 可写：设计私有存储（方向历史、体系目录缓存）。 */
@@ -32,7 +30,6 @@ export function designResourcePaths(options: {
     engineTemplate: path.join(resourceRoot, 'engine'),
     historyRunner: path.join(resourceRoot, 'history-runner', 'runner.mjs'),
     skillsDir: path.join(resourceRoot, 'skills'),
-    agentsDir: path.join(resourceRoot, 'agents'),
     engineBase: path.join(writable, 'engine'),
     storageDir: path.join(writable, 'data'),
   };

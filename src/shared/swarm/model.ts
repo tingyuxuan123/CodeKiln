@@ -207,7 +207,7 @@ interface MemberBase {
   readonly hiveSlot: number;
   readonly spawnedAt: number;
   readonly title: string | null;
-  /** CodeKiln 专家子代理类型名（如 worker / scout / reviewer / tester / designer 或自定义名）。 */
+  /** CodeKiln 专家子代理类型名（如 worker / scout / reviewer / tester 或自定义名）。 */
   readonly agentType: string | null;
   readonly model: string | null;
   /** Missing on legacy records, whose model could be a display name rather than a verified ref. */

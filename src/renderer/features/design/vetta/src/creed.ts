@@ -1,7 +1,7 @@
-import designer from "@design-agent/agents/designer.md?raw";
+import principles from "@design-agent/core-principles.md?raw";
 
 /**
- * 「八荣八耻」的短版。完整版（每条带截图里的自检方法）在 agents/designer.md 里，
+ * 「八荣八耻」的短版。完整版（每条带截图里的自检方法）在 core-principles.md 里，
  * 这里的短版在工作周期的几个节点由工具送到 agent 眼前：建稿、方向表、每次截图。
  * 提示词写一遍只在开头读到一次，agent 做到后半程就忘了；工具返回值每一步都会看。
  */
@@ -22,13 +22,10 @@ export const CREED_LINE = `Core principles — they outrank the style defaults; 
 /** 截图之后的自检：问句形式，agent 对着图回答。 */
 export const CREED_CHECK = "Then ask of the image: is one thing seen first? does the structure survive without lines? does the hero object look held? is it this product's, not the category's? is every number real? can you name the one bold move? do heading and body sound different? can you say where each colour comes from? Fix what fails, unless the user asked for it.";
 
-/**
- * 完整版从 designer.md 取，只有一份正文：设计师 agent 靠 systemPromptPath 读到它，其余 agent
- * 靠这一段注入系统提示读到它。大多数人用默认 agent，不能让优化只对"设计师"生效。
- */
-export function corePrinciplesBlock(source = designer): string {
-	const text = source.replace(/\r\n/g, "\n");
-	const start = text.indexOf("## Core principles");
-	const end = text.indexOf("\n\nYou are the visual design specialist", start);
-	return start >= 0 && end > start ? text.slice(start, end).trim() : CREED_LINE;
+/** 独立正文以八条原则收尾；正文不完整时仍回退到短版。 */
+export function corePrinciplesBlock(source = principles): string {
+	const text = source.replace(/\r\n/g, "\n").trim();
+	const items = text.split("\n").slice(-CREED_ITEMS.length);
+	const complete = CREED_ITEMS.every((_, index) => items[index]?.startsWith(`${index + 1}. Take pride in `));
+	return text.startsWith("## Core principles") && complete ? text : CREED_LINE;
 }

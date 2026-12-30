@@ -17,6 +17,8 @@ describe("Vetta Design skill presentation", () => {
 			string
 		>;
 
+		expect(manifest.agent).toHaveProperty("skillPaths", ["agent/skills/vetta-ui-design"]);
+		expect(manifest.agent).not.toHaveProperty("agents");
 		expect(manifest.agent?.skillPresentation).toEqual({
 			defaultVisibility: "hidden",
 			skills: {
@@ -27,5 +29,10 @@ describe("Vetta Design skill presentation", () => {
 			},
 		});
 		expect(zh["plugin.name"]).toBe("设计");
+	});
+
+	it.each(["en", "zh"])("%s 不再声明设计子代理文案", (locale) => {
+		const messages = JSON.parse(readFileSync(join(__dirname, `../locales/${locale}.json`), "utf8"));
+		expect(Object.keys(messages).filter((key) => key.startsWith("agent.designer."))).toEqual([]);
 	});
 });

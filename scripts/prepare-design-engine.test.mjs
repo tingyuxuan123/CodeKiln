@@ -23,7 +23,7 @@ const distributionFiles = [
   'engine/src/main.tsx',
   'engine/node_modules/vite/bin/vite.js',
   'skills/vetta-ui-design/SKILL.md',
-  'agents/designer.md',
+  'core-principles.md',
   'history-runner/runner.mjs',
   'history-runner/source/runner-entry.ts',
   'history-runner/source/archive.ts',

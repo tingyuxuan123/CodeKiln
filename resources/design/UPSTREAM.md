@@ -7,8 +7,9 @@
   and `NOTICE` are preserved alongside this file. Only the design subsystem is
   ported; upstream's sandbox binaries, model weights and portable runtimes are not.
 - `engine/{index.html,vite.config.mjs,package.json,package-lock.json,src/**}`,
-  `skills/vetta-ui-design/**`, and `agents/{designer.md,designer.webp}` are
-  vendored and adapted for CodeKiln. Engine package version: **0.1.0**.
+  `skills/vetta-ui-design/**`, and `core-principles.md` (the design principles
+  from the upstream role prompt) are vendored and adapted for CodeKiln.
+  Engine package version: **0.1.0**.
 - The same upstream plugin's `icon.png` is vendored unchanged in
   `src/renderer/features/design/vetta/` for the command list and selected skill chip.
 

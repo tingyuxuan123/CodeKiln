@@ -2456,7 +2456,7 @@ describe('agent IPC 标题总结：回退链全部可解析候选一次性下发
         vi.useRealTimers();
       }
     });
-    it('child uses root worktree cwd and canvas session, replies to child, never commits duplicate child hooks', async () => {
+    it('only the root may use its worktree canvas, even with an old designer child proof', async () => {
       const child = {
         sessionId: `${parent.sessionId}::cw-designer`,
         generation: '22222222-2222-4222-8222-222222222222',
@@ -2477,13 +2477,16 @@ describe('agent IPC 标题总结：回退链全部可解析候选一次性下发
       mocks.childProof.mockReturnValue({ toolIds: ['vetd_create', 'vetd_sizes'] });
       invoke('child-create', { identity: child });
       await Promise.resolve();
-      expect(mocks.designRequest).toHaveBeenCalledWith(
-        expect.objectContaining({ cwd: '/isolated/worktree', sessionId: parent.sessionId })
-      );
+      expect(mocks.designRequest).not.toHaveBeenCalled();
       expect(mocks.sendDesignResult).toHaveBeenCalledWith(
         child,
         'child-create',
-        expect.objectContaining({ ok: true })
+        expect.objectContaining({ ok: false })
+      );
+      invoke('parent-create');
+      await Promise.resolve();
+      expect(mocks.designRequest).toHaveBeenCalledWith(
+        expect.objectContaining({ cwd: '/isolated/worktree', sessionId: parent.sessionId })
       );
       emit({ type: 'design-hook', identity: child, event: 'stop' });
       emit({ type: 'child-ended', identity: child });
@@ -2492,7 +2495,7 @@ describe('agent IPC 标题总结：回退链全部可解析候选一次性下发
       expect(mocks.designHook).toHaveBeenCalledTimes(1);
       mocks.sessionWorktree.mockReset();
     });
-    it('legacy coworker design calls require an indexed designer owned by the live root', async () => {
+    it('legacy coworkers cannot use the canvas, even when indexed as designer', async () => {
       const legacy = {
         sessionId: `${parent.sessionId}::cw-legacy`,
         generation: '22222222-2222-4222-8222-222222222222',
@@ -2513,13 +2516,11 @@ describe('agent IPC 标题总结：回退链全部可解析候选一次性下发
       );
       invoke('legacy-designer', { identity: legacy });
       await Promise.resolve();
-      expect(mocks.designRequest).toHaveBeenCalledWith(
-        expect.objectContaining({ cwd: '/repo', sessionId: parent.sessionId })
-      );
+      expect(mocks.designRequest).not.toHaveBeenCalled();
       expect(mocks.sendDesignResult).toHaveBeenLastCalledWith(
         legacy,
         'legacy-designer',
-        expect.objectContaining({ ok: true })
+        expect.objectContaining({ ok: false })
       );
     });
     it('routes user prompt/agent_end and exact session end hooks once, not stale or disabled hooks', () => {

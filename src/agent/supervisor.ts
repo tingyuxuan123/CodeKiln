@@ -28,7 +28,6 @@ import { autoRetryOverrides, DEFAULT_AUTO_RETRY_LIMIT } from '@shared/autoRetry'
 import { snapshotMainConversation } from '@shared/btw';
 import {
   type ChildSessionIdentity,
-  DESIGNER_AGENT_TYPE_KEY,
   ENSO_LOCKED_PROFILE,
   isSameChildSessionIdentity,
   type SessionIdentity,
@@ -105,12 +104,7 @@ import {
   parseAgentSessionCustomEntry,
   STALE_SESSION_ERROR,
 } from '@shared/types/agent';
-import {
-  DESIGNER_AGENT_NAME,
-  DESIGNER_SYSTEM_PROMPT,
-  TESTER_AGENT_NAME,
-  TESTER_SYSTEM_PROMPT,
-} from '@shared/types/assets';
+import { TESTER_AGENT_NAME, TESTER_SYSTEM_PROMPT } from '@shared/types/assets';
 import { type DesignToolName, isDesignToolName } from '@shared/types/design';
 import { type EditMode, resolveEditMode } from '@shared/types/editMode';
 import type { ModelEntry } from '@shared/types/llm';
@@ -358,7 +352,6 @@ interface ChildSessionResult {
   proofToolIds: string[];
   ensoApp?: EnsoAppInvoker;
   browser?: BrowserInvoker;
-  design?: DesignInvoker;
   safeJournal?: EnsoSafeJournal;
   runawayGuard?: RunawayGuard;
   requestBudget?: RequestBudget;
@@ -1468,7 +1461,6 @@ export class SessionSupervisor {
       cancelContinuousMemory(child.session.sessionManager);
       child.ensoApp?.cancelAll('Parent released');
       child.browser?.cancelAll('Parent released');
-      child.design?.cancelAll('Parent released');
       this.closePluginSession(child, 'parent_ended');
       try {
         await child.session.abort();
@@ -2436,10 +2428,9 @@ export class SessionSupervisor {
         const managed = this.sessions.get(command.identity.sessionId);
         if (
           !managed ||
-          !isSameGeneration(managed.identity, command.identity) ||
-          (managed.childIdentity
-            ? !isSameChildSessionIdentity(managed.childIdentity, command.identity)
-            : 'parent' in command.identity)
+          managed.parentId ||
+          'parent' in command.identity ||
+          !isSameGeneration(managed.identity, command.identity)
         )
           return;
         managed.design?.resolve(command);
@@ -3293,7 +3284,7 @@ export class SessionSupervisor {
         : readOnlyTools(gate)),
       ...wrapMcpTools(gate),
     ];
-    // 父工具与 designer child 的 vetd 工具共用父 Plan 门，嵌套调用同样受限。
+    // 主会话和受限子工具共用父 Plan 门，嵌套调用同样受限。
     const planRef: { current?: PlanController } = {};
     const planHost = {
       state: () => planRef.current?.state() ?? EMPTY_PLAN_STATE,
@@ -3334,21 +3325,6 @@ export class SessionSupervisor {
         const effectiveCwd = overrideCwd ?? cwd;
         const isLockedEnso = resolved?.tools === 'enso-locked';
         const typedIdentity = 'parent' in childIdentity ? childIdentity : undefined;
-        // Legacy resume has no typeKey; do not grant the builtin tools to an ordinary override.
-        const isDesigner = resolved
-          ? typedIdentity?.typeKey === DESIGNER_AGENT_TYPE_KEY && resolved.tools === 'all'
-          : agentType?.name === DESIGNER_AGENT_NAME &&
-            agentType.tools === 'all' &&
-            agentType.systemPrompt === DESIGNER_SYSTEM_PROMPT;
-        const designEnabled = () =>
-          isDesigner &&
-          !remote &&
-          // Main has applied this policy, even when the parent's SDK is still busy.
-          !(
-            managedRef?.pendingBuiltinTools ??
-            managedRef?.builtinDisabledTools ??
-            disabledTools
-          ).includes('design');
         // Legacy resume has no typeKey; do not grant the builtin browser tools to an ordinary override.
         const isTester = resolved
           ? typedIdentity?.typeKey === TESTER_AGENT_TYPE_KEY && resolved.tools === 'all'
@@ -3363,10 +3339,6 @@ export class SessionSupervisor {
             managedRef?.builtinDisabledTools ??
             disabledTools
           ).includes('browser');
-        let childSession: AgentSession | undefined;
-        let childCursor: CursorSessionBridge | undefined;
-        let indexedDesignTools: ReturnType<typeof indexCursorTools> | undefined;
-        let visibleChildDesignNames = designToolNames(designEnabled(), false);
         const currentChild = () => {
           const managed = this.sessions.get(childIdentity.sessionId);
           if (!managed || !isSameGeneration(managed.identity, childIdentity)) return undefined;
@@ -3448,28 +3420,6 @@ export class SessionSupervisor {
               ) as Def[]
             )
           : [];
-        const withVisibleDesign = (names: readonly string[]) => [
-          ...names.filter((name) => !isDesignToolName(name)),
-          ...visibleChildDesignNames,
-        ];
-        const refreshChildDesignTools = () => {
-          if (!childSession) return;
-          const active = childSession.getActiveToolNames();
-          const next = withVisibleDesign(active);
-          if (!isDeepStrictEqual(active, next)) childSession.setActiveToolsByName(next);
-          const managed = currentChild();
-          if (managed) managed.toolIds = withVisibleDesign(managed.toolIds);
-          if (childCursor && indexedDesignTools) {
-            for (const [name, definition] of indexedDesignTools) {
-              if (isDesignToolName(name) && visibleChildDesignNames.includes(name))
-                childCursor.tools.set(name, definition);
-              else childCursor.tools.delete(name);
-            }
-          }
-        };
-        const childDesign = designEnabled()
-          ? this.createDesignInvoker(childIdentity, currentChild)
-          : undefined;
         const childBrowser = browserEnabled()
           ? this.createBrowserInvoker(childIdentity, currentChild)
           : undefined;
@@ -3506,8 +3456,7 @@ export class SessionSupervisor {
         const childMcpHost = new McpToolHost({
           deferredServers: isLockedEnso || typed ? [] : deferredMcp,
         });
-        const selectedSkillPaths =
-          isDesigner && !childDesign ? [] : (resolved?.skillPaths ?? agentType?.skillPaths ?? []);
+        const selectedSkillPaths = resolved?.skillPaths ?? agentType?.skillPaths ?? [];
         const storedChildRules = readStoredChildRules(childResume);
         let childSystemPromptAppend: string | undefined;
         let childRulesRecord: { hash: string; text: string } | undefined;
@@ -3558,20 +3507,6 @@ export class SessionSupervisor {
             )
           : await createSessionResourceLoader({
               microcompact: this.microcompactOptions,
-              ...(childDesign
-                ? {
-                    designGate: designGateExtension({
-                      cwd,
-                      enabled: designEnabled,
-                      presence: designPresence,
-                      apply: (names) => {
-                        visibleChildDesignNames = names;
-                        refreshChildDesignTools();
-                      },
-                      // Only the parent emits history hooks for this shared design workspace.
-                    }),
-                  }
-                : {}),
               branchContext,
               silentTurnRecovery,
               oauthPoolRecovery: this.oauthPoolRecovery(),
@@ -3699,20 +3634,6 @@ export class SessionSupervisor {
                 ? []
                 : childPluginTools),
               ...(swarm ? planGated(extraTools as Def[]) : (extraTools as Def[])),
-              ...(childDesign
-                ? planGated(
-                    approvedDesignTools(
-                      childGate,
-                      childDesign,
-                      (name) => designEnabled() && visibleChildDesignNames.includes(name),
-                      () => {
-                        designPresence.created(cwd);
-                        visibleChildDesignNames = designToolNames(designEnabled(), true);
-                        refreshChildDesignTools();
-                      }
-                    )
-                  )
-                : []),
               ...(childBrowser
                 ? planGated(
                     createBrowserTools(childBrowser).map((tool) => {
@@ -3796,7 +3717,6 @@ export class SessionSupervisor {
           resourceLoader: subLoader,
           sessionManager,
         });
-        childSession = session;
         if (childRulesRecord && !ephemeral) {
           try {
             session.sessionManager.appendCustomEntry('enso.memory-rules', {
@@ -3809,16 +3729,9 @@ export class SessionSupervisor {
           }
         }
         const childExtraTools = childMcpHost.activeToolNames();
-        childCursor = isCursorModel(subModel)
+        const childCursor = isCursorModel(subModel)
           ? attachCursorBridgeToSession(session, subTools, cwd)
           : undefined;
-        if (childDesign) {
-          if (childCursor)
-            indexedDesignTools = indexCursorTools(
-              subTools.filter((tool) => isDesignToolName(tool.name))
-            );
-          refreshChildDesignTools();
-        }
         if (typedIdentity && !isLockedEnso) {
           const childServers = typed
             ? selectedMcp
@@ -3841,12 +3754,7 @@ export class SessionSupervisor {
           modelId: selectedModel.modelId,
           ...(safeJournal ? { safeJournal } : {}),
           modelRef: settingsModelRef(selectedModel),
-          toolIds: [
-            ...(childDesign
-              ? withVisibleDesign(subTools.map((tool) => tool.name))
-              : subTools.map((tool) => tool.name)),
-            ...childExtraTools,
-          ],
+          toolIds: [...subTools.map((tool) => tool.name), ...childExtraTools],
           // Decorators clone tools; exclude MCP by identity before decoration.
           proofToolIds: [
             ...rawSubTools
@@ -3856,7 +3764,6 @@ export class SessionSupervisor {
           ],
           ...(ensoApp ? { ensoApp } : {}),
           ...(childBrowser ? { browser: childBrowser } : {}),
-          ...(childDesign ? { design: childDesign } : {}),
           ...(isLockedEnso ? {} : { runawayGuard: childRunaway }),
           requestBudget,
           pluginTools: childPluginInvoker,
@@ -4394,7 +4301,7 @@ export class SessionSupervisor {
   }
 
   private createDesignInvoker(
-    identity: SessionIdentity | ChildSessionIdentity,
+    identity: SessionIdentity,
     current: () => ManagedSession | undefined
   ): DesignInvoker {
     return new DesignInvoker(
@@ -4809,7 +4716,6 @@ export class SessionSupervisor {
       ...(result.requestBudget ? { requestBudget: result.requestBudget } : {}),
     });
     managedRef.browser = result.browser;
-    managedRef.design = result.design;
     managedRef.pluginTools = result.pluginTools;
     managedRef.pluginEvents = result.pluginEvents;
     if (childSwarmControl) {
@@ -4904,7 +4810,6 @@ export class SessionSupervisor {
       toolIds,
       proofToolIds,
       browser,
-      design,
       runawayGuard,
       requestBudget,
       pluginTools,
@@ -4956,7 +4861,6 @@ export class SessionSupervisor {
       ...(requestBudget ? { requestBudget } : {}),
     });
     managed.browser = browser;
-    managed.design = design;
     managed.pluginTools = pluginTools;
     managed.pluginEvents = pluginEvents;
     if (pluginEvents?.plan.observe.includes('session_start'))
@@ -5142,7 +5046,6 @@ export class SessionSupervisor {
       cancelContinuousMemory(managed.session.sessionManager);
       managed.ensoApp?.cancelAll('Child dismissed');
       managed.browser?.cancelAll('Child dismissed');
-      managed.design?.cancelAll('Child dismissed');
       this.closePluginSession(managed, 'dismissed');
       try {
         await managed.session.abort();

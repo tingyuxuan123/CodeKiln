@@ -43,21 +43,18 @@ describe("vetta-ui-design skill references", () => {
 
 	it("routes every new design through the direction step before the first frame", () => {
 		const skill = readFileSync(join(SKILL_DIR, "SKILL.md"), "utf8");
-  const designer = readFileSync(join(__dirname, "../../../../../../resources/design/agents/designer.md"), "utf8");
 		// 缺了这一步，agent 会直接在脚手架的 indigo/slate 调色板上开画——正是 AI 味的来源。
 		expect(skill).toMatch(/`vetd_create` with it → set the\s+direction → start building/);
-		expect(designer).toContain("replace the scaffold palette before the first frame");
+		expect(skill).toContain("**Apply it before any frame**");
 	});
 
 	it("deals landing pages and has app screens propose a checked direction instead of defaulting the look", () => {
 		const skill = readFileSync(join(SKILL_DIR, "SKILL.md"), "utf8");
-  const designer = readFileSync(join(__dirname, "../../../../../../resources/design/agents/designer.md"), "utf8");
 		expect(skill).toMatch(/Landing: `vetd_create` deals them/);
-		expect(skill).toContain('`action: "propose"`');
+		expect(skill).toContain('`vetd_direction` `action: "propose"`');
 		expect(skill).toContain('`action: "choose"`');
 		expect(skill).toContain('`action: "show"`');
 		expect(skill).toMatch(/\*\*Slides, posters and infographics\*\* are not dealt/);
-		expect(designer).toContain("vetd_direction");
 	});
 
 	it("keeps the skill body that loads on every invocation within its budget", () => {

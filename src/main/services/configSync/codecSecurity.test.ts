@@ -153,6 +153,17 @@ describe('config sync codec security limits', () => {
     expect(() => validateBundle(dupIds)).toThrow(/duplicate/i);
   });
 
+  it('兼容旧版禁用 designer 的配置，不移除其他禁用项或放宽校验', () => {
+    const input = bundle();
+    input.state.disabledBuiltinAgentTypes = ['designer', 'worker'];
+    expect(validateBundle(input).state.disabledBuiltinAgentTypes).toEqual(['worker']);
+    expect(input.state.disabledBuiltinAgentTypes).toEqual(['designer', 'worker']);
+    input.state.disabledBuiltinAgentTypes = ['designer', 'unknown'];
+    expect(() => validateBundle(input)).toThrow();
+    input.state.disabledBuiltinAgentTypes = ['tester', 'tester'];
+    expect(() => validateBundle(input)).toThrow();
+  });
+
   it('拒绝与 transport 不匹配的 MCP 配置和未知内置禁用项', () => {
     const input = bundle();
     input.state.mcpServers = [

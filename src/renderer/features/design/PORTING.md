@@ -111,8 +111,8 @@ cards → details.cards；异常 respondTool `{ok:false,error}`。上游业务 `
 工具与 hook 的 cwd 使用 resolveRoot 的规范路径，避免 `/tmp` 与 `/private/tmp` 分裂身份，
 以及 Windows 原生路径绕过 SDK 格式。宿主
 `host/canvas-target.ts` 对 create/截图/方向/素材/导出及前台 status 串行租用单画布，排队与
-打开等待各最多 60 秒，完成、超时、取消均释放。调用 cwd 与当前查看 cwd 相同（含同项目
-designer 子会话）才可选择设计；其它项目的后台调用返回 `{ok:false,retryable:true}`，请用户
+打开等待各最多 60 秒，完成、超时、取消均释放。仅主会话可调用设计工具，且调用 cwd 与当前查看
+cwd 相同才可选择设计；其它项目的后台调用返回 `{ok:false,retryable:true}`，请用户
 切回对应会话，绝不抢当前画布。后台 status 仍发现文件但 `open:null`，sizes/history 等
 文件级工具不等画布租约。显式 cwd 的迟到 openActivityTab 也不能切走前台项目。
 前台路由按已解析的当前会话身份匹配，不将 store 中可能保留别名的 worktree 路径与
@@ -139,8 +139,8 @@ controller / 租约 / 引擎。Main 记录窗口绑定的会话，broker 把该�
   显式报不支持。设计窗口不得导入 sessions / sidePanel store，见
   `docs/engineering-reference/big-question/persisted-store-second-window.md`。
 - 运行状态与工具活动（“修改中 / 已更新”、备注派活的忙碌闸门）只存在于主窗口的会话投影，
-  由 `DesignWindowRelay` 经 Main 推给设计窗口；只跟踪根会话的消息，designer 子会话的读写
-  不点亮帧。备注派活经 Main 交给主窗口的 `deliverDesignPrompt`，与主窗口画布同一路径。
+  由 `DesignWindowRelay` 经 Main 推给设计窗口；只跟踪根会话的消息，子会话的读写不点亮帧。
+  备注派活经 Main 交给主窗口的 `deliverDesignPrompt`，与主窗口画布同一路径。
 - 首版不支持：SSH 项目、Bot 会话、同一项目多个根会话共用一个设计窗口（只按会话 id 绑定）。
 - 真机（隔离 CDP 9333 + 顺序 fake provider）：A 主窗口 / B 独立窗口并行 create → apply_patch
   写帧 → screenshot 都成功，主窗口 activeId 全程不变；关闭设计窗口后 B 回落到主窗口的原有

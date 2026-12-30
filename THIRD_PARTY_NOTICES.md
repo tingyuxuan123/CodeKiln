@@ -106,7 +106,7 @@ CodeKiln replaces the upstream host, storage and credential integrations; it doe
 not include or confer access to Vetta's subscription image service. The full
 Apache-2.0 license and upstream NOTICE are distributed in `resources/design/`.
 
-The design subsystem source, Vite engine, history runner, designer preset and
+The design subsystem source, Vite engine, history runner, design principles and
 skill documentation are ported from Open Vetta's `vetta-ui-design` plugin
 (`package.json` 0.1.15 / `plugin.json` 0.7.6), licensed under Apache-2.0.
 The full Apache License and original upstream NOTICE are distributed in

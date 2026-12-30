@@ -48,7 +48,6 @@ export function registerToolGate(ctx: PluginContext): void {
 			return DESIGN_ONLY_TOOLS.map((toolName) => ({ type: "setToolEnabled", toolName, enabled }));
 		},
 	});
-	// 八荣八耻对任何 agent 生效：不选「设计师」、用默认 agent 做设计的人是大多数。
 	// 只在设计语境里注入，普通写代码的会话不为它多花上下文。
 	ctx.agent.registerSystemPromptProvider({
 		id: "vetd-core-principles",

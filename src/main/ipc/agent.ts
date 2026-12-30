@@ -5,7 +5,6 @@ import { parseBrowserActInterruption } from '@shared/browser/actionReceipt';
 import { withBuiltinBrowserTarget, withExternalBrowserTarget } from '@shared/browser/targetReceipt';
 import {
   type ChildSessionIdentity,
-  DESIGNER_AGENT_TYPE_KEY,
   isSameChildSessionIdentity,
   type SessionIdentity,
   TESTER_AGENT_TYPE_KEY,
@@ -58,7 +57,7 @@ import {
   STALE_SESSION_ERROR,
   THINKING_LEVELS,
 } from '@shared/types/agent';
-import { DESIGNER_AGENT_NAME, TESTER_AGENT_NAME } from '@shared/types/assets';
+import { TESTER_AGENT_NAME } from '@shared/types/assets';
 import { effectiveSubagentAllowedModes } from '@shared/types/builtinTools';
 import { type DesignHookEvent, designToolTimeoutMs } from '@shared/types/design';
 import type { TurnDiffResult } from '@shared/types/fileChanges';
@@ -481,12 +480,7 @@ function cancelBrowserRequests(
 
 function cancelDesignRequests(identity?: SessionIdentity, error?: string): void {
   for (const [requestId, entry] of pendingDesign) {
-    const own = !identity || sameBrowserIdentity(entry.identity, identity);
-    const child =
-      identity &&
-      'parent' in entry.identity &&
-      sameBrowserIdentity(entry.identity.parent, identity);
-    if (!own && !child) continue;
+    if (identity && !sameBrowserIdentity(entry.identity, identity)) continue;
     pendingDesign.delete(requestId);
     clearTimeout(entry.timer);
     entry.controller.abort();
@@ -497,25 +491,13 @@ function cancelDesignRequests(identity?: SessionIdentity, error?: string): void 
 
 function designToolAllowed(identity: SessionIdentity | ChildSessionIdentity): boolean {
   const rootId = rootSessionId(identity);
-  if ('parent' in identity) {
-    if (
-      identity.typeKey !== DESIGNER_AGENT_TYPE_KEY ||
-      !agentSessionIndex.childProof(identity)?.toolIds.some((tool) => tool.startsWith('vetd_')) ||
-      !isDesignSessionToolEnabled(identity.parent)
-    )
-      return false;
-  } else if (rootId !== identity.sessionId) {
-    // Legacy coworker recovery has a plain identity; require the live parent's indexed coworker.
-    const parent = agentSessionIndex.currentIdentity(rootId);
-    if (
-      !parent ||
-      'parent' in parent ||
-      !currentBrowserIdentity(parent) ||
-      !isDesignSessionToolEnabled(parent) ||
-      agentSessionIndex.coworkerOf(parent, identity.sessionId)?.agentType !== DESIGNER_AGENT_NAME
-    )
-      return false;
-  } else if (!isDesignSessionToolEnabled(identity)) return false;
+  // Only the root owns the canvas. Legacy coworkers have plain identities but nested IDs.
+  if (
+    'parent' in identity ||
+    rootId !== identity.sessionId ||
+    !isDesignSessionToolEnabled(identity)
+  )
+    return false;
   const state = readSettingsState() ?? {};
   const conversation = sourceAuthority?.conversation(rootId);
   const project = conversation ? sourceAuthority?.project(conversation.projectId) : undefined;
@@ -535,7 +517,7 @@ function emitDesignHook(
   event: DesignHookEvent['event'],
   prompt?: string
 ): void {
-  // The parent owns history for this workspace, even when a child produced the design.
+  // Only the root session owns design history.
   if (
     rootSessionId(identity) !== identity.sessionId ||
     readSettingsState()?.designEnabled === false
@@ -2734,7 +2716,7 @@ export function registerAgentHandlers(): void {
         return;
       }
       seenDesignRequests.add(requestId);
-      const sessionId = rootSessionId(identity);
+      const { sessionId } = identity;
       const cwd = pluginProjectRoot(sessionId);
       if (!cwd) {
         const conversation = sourceAuthority?.conversation(sessionId);

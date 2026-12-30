@@ -5,7 +5,7 @@
  *
  * 断言取的是规则的骨架（工具名、约定名、禁令的核心短语），不钉整句措辞。
  */
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
@@ -60,21 +60,6 @@ const SKILL_RULES: Record<string, (string | RegExp)[]> = {
 	"no rework": ["Never re-read a file you just wrote", "never by rewriting the whole file"],
 };
 
-const DESIGNER_RULES: (string | RegExp)[] = [
-	"vetd_create",
-	"vetd_direction",
-	"propose three directions of your own",
-	"vetd_screenshot",
-	"replace the scaffold palette before the first frame",
-	"declare the frame meta as the first statement",
-	"Iconify",
-	"theme.css",
-	"_layout.tsx",
-	"production specialist",
-	"the eight prides and shames",
-	"references/taste/texture.md",
-];
-
 const QUALITY_RULES: (string | RegExp)[] = [
 	"**1. Misalignment**",
 	"**2. Unintended text wrapping**",
@@ -98,15 +83,15 @@ describe("vetta-ui-design prompt rules survive edits", () => {
 		});
 	}
 
-	it("designer.md keeps all eight prides and shames, each with its test", () => {
+	it("core-principles.md keeps all eight prides and shames, each with its test", () => {
 		// read() 把空白压成一个空格，按行匹配要读原文。
-		const creed = readFileSync(join(AGENT_DIR, "agents/designer.md"), "utf8").split("## Core principles: the eight prides and shames")[1] ?? "";
+		const file = join(AGENT_DIR, "core-principles.md");
+		expect(existsSync(file)).toBe(true);
+		const creed = readFileSync(file, "utf8");
+		expect(creed).toContain("references/taste/texture.md");
 		const items = creed.match(/^\d\. Take pride in .+; be ashamed of .+\. \*.+\*$/gm) ?? [];
 		expect(items).toHaveLength(8);
-	});
-
-	it("designer.md keeps its routing and its non-negotiable reminders", () => {
-		expect(missing(read("agents/designer.md"), DESIGNER_RULES)).toEqual([]);
+		expect(creed.trim().endsWith(items[7])).toBe(true);
 	});
 
 	it("quality.md keeps the screenshot checklist and the tells section", () => {

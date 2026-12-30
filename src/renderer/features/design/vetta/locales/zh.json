@@ -925,8 +925,6 @@
 	"history.peek.failed": "查看历史版本失败",
 	"history.peek.alreadyCurrent": "这已经是当前版本了",
 	"history.loading": "读取中…",
-	"agent.designer.name": "设计师",
-	"agent.designer.description": "在设计画布上产出界面：App 页面、落地页、幻灯片与海报",
 	"newSession.styles.title": "选设计风格",
 	"newSession.styles.starter": "设计开稿",
 	"newSession.styles.sample": "样稿预览",
