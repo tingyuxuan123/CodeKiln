@@ -1081,28 +1081,60 @@ export interface SearchResult {
 // Compile a constant script only. Both the expression and the records are data;
 // a timeout interrupts native RegExp backtracking inside exec, not just between matches.
 const scanPattern = new Script(`{
-  const ranges=[];
-  const re=new RegExp(pattern,flags);
-  let m;
-  while (ranges.length < 500 && (m=re.exec(text))) {
-    ranges.push([m.index,m.index+m[0].length]);
-    if (!m[0].length) re.lastIndex++;
+  const re = compiled ??= new RegExp(pattern, flags);
+  const results = [];
+  for (let i = 0; i < texts.length; i++) {
+    const text = texts[i], ranges = [];
+    re.lastIndex = 0;
+    let m;
+    while (ranges.length < 500 && (m = re.exec(text))) {
+      ranges.push([m.index, m.index + m[0].length]);
+      if (!m[0].length) re.lastIndex++;
+    }
+    results.push(ranges);
   }
-  ranges;
+  results;
 }`);
 
-export function boundedRegexRanges(
-  pattern: string,
-  flags: string,
-  text: string,
-  context = createContext({ pattern, flags })
-): Array<[number, number]> {
-  context.text = text;
-  try {
-    return scanPattern.runInContext(context, { timeout: 50 });
-  } catch {
-    invalid('regex search exceeded its time budget');
+type Ranges = Array<[number, number]>;
+interface SearchMatcher {
+  find(text: string): Ranges;
+  batch?: (texts: string[]) => Ranges[];
+}
+
+/** One matcher per term or one private VM per regex query. Never share a VM across requests. */
+export function createSearchMatchers(args: SearchArgs): SearchMatcher[] {
+  const flags = args.case_sensitive ? 'g' : 'gi';
+  if (args.terms) {
+    return args.terms.map((term) => {
+      const pattern = new RegExp(escapeRegExp(term), flags);
+      return {
+        find(text: string) {
+          const ranges: Ranges = [];
+          pattern.lastIndex = 0;
+          while (ranges.length < 500) {
+            const match = pattern.exec(text);
+            if (!match) break;
+            ranges.push([match.index, match.index + match[0].length]);
+            if (!match[0].length) pattern.lastIndex++;
+          }
+          return ranges;
+        },
+      };
+    });
   }
+  const context = createContext({ pattern: args.regex, flags, compiled: null });
+  const batch = (texts: string[]): Ranges[] => {
+    context.texts = texts;
+    try {
+      return scanPattern.runInContext(context, { timeout: 50 });
+    } catch {
+      invalid('regex search exceeded its time budget');
+    } finally {
+      context.texts = undefined;
+    }
+  };
+  return [{ find: (text) => batch([text])[0], batch }];
 }
 
 export function searchContext(
@@ -1110,24 +1142,45 @@ export function searchContext(
   rawArgs: unknown,
   limits: ResultLimits | 'aggregate' = RESULT_LIMITS.search
 ): SearchResult {
+  return prepareContextSearch(rawArgs)(snapshot, limits);
+}
+
+export function prepareContextSearch(rawArgs: unknown) {
   const args = normalizeSearchArgs(rawArgs);
   assertSessionScope(args.scope, 'search_context');
-  const flags = args.case_sensitive ? 'g' : 'gi';
-  const regexContext = args.regex ? createContext({ pattern: args.regex, flags }) : null;
-  const deadline = performance.now() + 1000;
-  const patterns = args.terms
-    ? args.terms.map((term, index) => ({ index, regex: new RegExp(escapeRegExp(term), flags) }))
-    : [{ index: 0, regex: new RegExp(args.regex!, flags) }];
-  const matchAll = (args.match ?? 'all') === 'all';
-  const filters = args.filters ?? {};
-  const records = buildRecords(snapshot);
-  const hits: Array<{
-    identity: SearchIdentity;
-    matched: number;
-    count: number;
-    snippets: SearchSnippet[];
-    timestamp: number;
-  }> = [];
+  const patterns = createSearchMatchers(args);
+  return (snapshot: SessionContextSnapshot, limits: ResultLimits | 'aggregate') =>
+    searchSnapshot(snapshot, args, patterns, limits);
+}
+
+interface SearchText {
+  index: number;
+  text: string;
+  toolName?: string;
+  callId?: string;
+  matches?: Ranges;
+}
+
+function* searchInputs(
+  records: SessionRecord[],
+  filters: NonNullable<SearchArgs['filters']>,
+  batch: SearchMatcher['batch'],
+  deadline: number
+) {
+  // Each timed VM call starts a watchdog. Group small parts, but never join their contents:
+  // anchors, offsets and the 500-match cap all belong to a single part.
+  const pending: Array<{ record: SessionRecord; texts: SearchText[] }> = [];
+  let count = 0;
+  let chars = 0;
+  function* flush() {
+    if (!batch || !pending.length) return;
+    if (performance.now() > deadline) invalid('regex search exceeded its time budget');
+    const parts = pending.flatMap((item) => item.texts);
+    const results = batch(parts.map((part) => part.text));
+    for (const [i, part] of parts.entries()) part.matches = results[i];
+    yield* pending;
+    pending.length = count = chars = 0;
+  }
   for (const record of records) {
     if (record.isQueryOutput) continue;
     if (filters.range) {
@@ -1174,7 +1227,7 @@ export function searchContext(
       );
       if (!selected.length) continue;
     }
-    const texts: Array<{ index: number; text: string; toolName?: string; callId?: string }> = [];
+    const texts: SearchText[] = [];
     for (const { index, part } of selected) {
       if (!part.unreadable && part.text.length) {
         texts.push({ callId: part.callId, index, text: part.text, toolName: part.toolName });
@@ -1184,36 +1237,57 @@ export function searchContext(
       }
     }
     if (!texts.length) continue;
+    if (!batch) {
+      yield { record, texts };
+      continue;
+    }
+    const size = texts.reduce((sum, part) => sum + part.text.length, 0);
+    if (count + texts.length > 32 || chars + size > 64 * 1024) yield* flush();
+    if (texts.length > 32 || size > 64 * 1024) {
+      yield { record, texts };
+      continue;
+    }
+    pending.push({ record, texts });
+    count += texts.length;
+    chars += size;
+  }
+  yield* flush();
+}
+
+function searchSnapshot(
+  snapshot: SessionContextSnapshot,
+  args: SearchArgs,
+  patterns: SearchMatcher[],
+  limits: ResultLimits | 'aggregate'
+): SearchResult {
+  const deadline = performance.now() + 1000;
+  const matchAll = (args.match ?? 'all') === 'all';
+  const hits: Array<{
+    identity: SearchIdentity;
+    matched: number;
+    count: number;
+    snippets: SearchSnippet[];
+    timestamp: number;
+  }> = [];
+  const inputs = searchInputs(
+    buildRecords(snapshot),
+    args.filters ?? {},
+    patterns[0].batch,
+    deadline
+  );
+  for (const { record, texts } of inputs) {
     const matchedTerms = new Set<number>();
     let matchCount = 0;
     const snippets: SearchSnippet[] = [];
-    for (const { index, text, toolName, callId } of texts) {
-      const ranges: Array<[number, number]> = [];
-      for (const pattern of patterns) {
-        if (regexContext) {
-          if (performance.now() > deadline) invalid('regex search exceeded its time budget');
-          const matches = boundedRegexRanges(args.regex!, flags, text, regexContext);
-          if (matches.length) matchedTerms.add(pattern.index);
-          matchCount += matches.length;
-          ranges.push(...matches);
-          continue;
-        }
-        pattern.regex.lastIndex = 0;
-        let guard = 0;
-        for (;;) {
-          const found = pattern.regex.exec(text);
-          if (!found || guard >= 500) break;
-          const start = found.index;
-          const end = start + found[0].length;
-          ranges.push([start, end]);
-          matchedTerms.add(pattern.index);
-          matchCount += 1;
-          guard += 1;
-          if (found[0].length === 0) {
-            pattern.regex.lastIndex = start + 1;
-            if (pattern.regex.lastIndex > text.length) break;
-          }
-        }
+    for (const { index, text, toolName, callId, matches: prepared } of texts) {
+      const ranges: Ranges = [];
+      for (const [patternIndex, matcher] of patterns.entries()) {
+        if (args.regex && !prepared && performance.now() > deadline)
+          invalid('regex search exceeded its time budget');
+        const matches = prepared ?? matcher.find(text);
+        if (matches.length) matchedTerms.add(patternIndex);
+        matchCount += matches.length;
+        ranges.push(...matches);
       }
       if (!ranges.length) continue;
       ranges.sort((a, b) => a[0] - b[0] || a[1] - b[1]);

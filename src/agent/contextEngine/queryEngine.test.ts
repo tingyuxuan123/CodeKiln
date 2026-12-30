@@ -1,9 +1,10 @@
+import { Script } from 'node:vm';
 import {
   availableLocalResultTokens,
   type BudgetConfig,
   splitResultBudget,
 } from '@shared/contextEngine';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { SessionContextSnapshot } from './ledger';
 import {
   countUnansweredToolCalls,
@@ -339,6 +340,36 @@ describe('searchContext', () => {
     expect(() => searchContext(snap, { regex: 'alpha', filters: { bogus: 1 } })).toThrow(
       /unknown field/i
     );
+  });
+
+  it('短文本批量运行正则，锚点、片段序号和每段的命中上限独立计算', () => {
+    const messages = Array.from({ length: 70 }, (_, i) =>
+      message(`m${String(i + 1).padStart(5, '0')}`, 'user', {
+        message: {
+          role: 'user',
+          content: [
+            { type: 'text', text: 'ignore' },
+            { type: 'text', text: i === 33 ? 'a'.repeat(80_000) : 'aaa' },
+          ],
+        },
+      })
+    );
+    const snap = fixture({ messages, blocks: [], allBlocks: [] });
+    const runs = vi.spyOn(Script.prototype, 'runInContext');
+    try {
+      const result = searchContext(snap, { regex: '^a|a' }, 'aggregate');
+      expect(result.total).toBe(70);
+      expect(result.items[0]).toMatchObject({ match_count: 500, snippets: [{ part: 1 }] });
+      expect(
+        result.items
+          .slice(1)
+          .every((item) => item.match_count === 3 && item.snippets[0].text === 'aaa')
+      ).toBe(true);
+      expect(runs.mock.calls.length).toBeLessThan(20);
+      expect(runs.mock.calls.every(([, limits]) => limits?.timeout === 50)).toBe(true);
+    } finally {
+      runs.mockRestore();
+    }
   });
 
   it('rejects catastrophic and lookaround/backreference regexes before scanning', () => {

@@ -17,7 +17,7 @@ import {
   type SessionContextSnapshot,
 } from '../../../agent/contextEngine/ledger';
 import {
-  boundedRegexRanges,
+  createSearchMatchers,
   type DeliveryArgs,
   type DeliveryResult,
   normalizeDeliveryArgs,
@@ -26,11 +26,11 @@ import {
   normalizeSearchArgs,
   type OutlineArgs,
   outlineContext,
+  prepareContextSearch,
   type ReadArgs,
   readContext,
   readDelivery,
   type SearchArgs,
-  searchContext,
 } from '../../../agent/contextEngine/queryEngine';
 import { parsePiHistoryBranch } from '../childHistory';
 import type { SourceAuthorityRegistry } from '../sourceAuthorityRegistry';
@@ -137,10 +137,6 @@ function within(root: string, file: string): boolean {
   return rel.length > 0 && !rel.startsWith('..') && !path.isAbsolute(rel);
 }
 
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
 function countLines(text: string): number {
   let count = 0;
   for (let index = 0; index < text.length; index += 1) {
@@ -216,14 +212,16 @@ interface SearchMatch {
   snippets: SearchSnippet[];
 }
 
-function matchSearchText(text: string, args: SearchArgs): SearchMatch | null {
-  const flags = args.case_sensitive ? 'g' : 'gi';
-  const patterns = args.terms ? args.terms.map((term) => escapeRegExp(term)) : [args.regex!];
+function matchSearchText(
+  text: string,
+  args: SearchArgs,
+  patterns: ReturnType<typeof createSearchMatchers>
+): SearchMatch | null {
   const matched = new Set<number>();
   const ranges: Array<[number, number]> = [];
   let matchCount = 0;
   patterns.forEach((pattern, index) => {
-    const found = boundedRegexRanges(pattern, flags, text);
+    const found = pattern.find(text);
     if (!found.length) return;
     matched.add(index);
     matchCount += found.length;
@@ -755,8 +753,9 @@ export class MemoryQueryBridge {
       match_count: number;
       snippets: SearchSnippet[];
     }> = [];
+    const patterns = createSearchMatchers(args);
     for (const record of records) {
-      const match = matchSearchText(record.text, args);
+      const match = matchSearchText(record.text, args, patterns);
       if (!match) continue;
       items.push({
         identity: {
@@ -1152,10 +1151,11 @@ export class MemoryQueryBridge {
 
   private searchProjectSessions(args: SearchArgs): Promise<unknown> {
     const { scope: _scope, project_id: _projectId, cursor: _cursor, limit: _limit, ...base } = args;
+    const search = prepareContextSearch(base);
     return this.projectPage(
       'search_context',
       args,
-      (snapshot) => searchContext(snapshot, base, 'aggregate').items,
+      (snapshot) => search(snapshot, 'aggregate').items,
       (sessionId, item) => ({
         ...item,
         identity: { ...item.identity, ref: this.qualifyMessageRef(sessionId, item.identity.ref) },
@@ -1420,8 +1420,9 @@ export class MemoryQueryBridge {
   }
 
   private searchTasks(args: SearchArgs): Promise<unknown> {
+    const patterns = createSearchMatchers(args);
     return this.taskPage('search_context', args, ({ runId, text, ...identity }) => {
-      const match = matchSearchText(`${runId}\n${text}`, args);
+      const match = matchSearchText(`${runId}\n${text}`, args, patterns);
       if (match) return { identity, ...match };
     });
   }

@@ -4,6 +4,7 @@ import * as fsPromises from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import * as vm from 'node:vm';
 import type { MemoryEntry, MemoryResident, StoredEntry, StoredPage } from '@shared/memory/types';
 import { MemoryError, type Scope } from '@shared/memory/types';
 import type { ConversationAuthority, ProjectAuthority } from '@shared/types/agent';
@@ -11,6 +12,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MemoryQueryBridge } from './queryBridge';
 
 vi.mock('node:fs/promises', async (original) => ({ ...(await original<typeof fsPromises>()) }));
+vi.mock('node:vm', async (original) => ({ ...(await original<typeof vm>()) }));
 
 const KEY = 'a'.repeat(64);
 const OTHER_KEY = 'b'.repeat(64);
@@ -473,6 +475,30 @@ describe('MemoryQueryBridge', () => {
       await expect(request(['updated'])).resolves.toMatchObject({ total: 1 });
     } finally {
       open.mockRestore();
+    }
+  });
+
+  it('一次正则搜索跨会话复用运行环境，并发搜索的正则和大小写选项相互隔离', async () => {
+    const { bridge } = setup();
+    const contexts = vi.spyOn(vm, 'createContext');
+    try {
+      const scope = 'project_sessions';
+      const [all, exact] = await Promise.all([
+        bridge.query('search_context', { scope, regex: 'ALP[A-Z]A' }),
+        bridge.query('search_context', { scope, regex: 'sibling|ANSWER', case_sensitive: true }),
+      ]);
+      expect(all).toMatchObject({ total: 3 });
+      expect(exact).toMatchObject({
+        total: 1,
+        items: [{ identity: { ref: `s${SIBLING}/m00001` } }],
+      });
+      expect(contexts).toHaveBeenCalledTimes(2);
+      await expect(
+        bridge.query('search_context', { scope: 'tasks', terms: ['delivery'] })
+      ).resolves.toMatchObject({ total: 1 });
+      expect(contexts).toHaveBeenCalledTimes(2);
+    } finally {
+      contexts.mockRestore();
     }
   });
 
