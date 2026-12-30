@@ -392,6 +392,8 @@
 	"canvas.frame.delete.cancel": "Cancel",
 	"canvas.frame.delete.failed": "Failed to delete frame",
 	"canvas.arrange.tidy": "Tidy up",
+	"canvas.arrange.all": "Arrange all",
+	"canvas.arrange.allHint": "Arrange all {{count}} frames in a grid and zoom to fit. You can undo this.",
 	"canvas.arrange.columns": "Columns",
 	"canvas.arrange.columns.custom": "Custom column count",
 	"engine.status.checking": "Checking design engine…",

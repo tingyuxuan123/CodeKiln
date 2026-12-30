@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("../src/history/history-bootstrap", () => ({ bootstrapHistory: async () => {} }));
 
 import { DesignSession } from "../src/vetd/design-session";
+import { arrangeAllFrames } from "../src/canvas/arrange";
 import { fieldsOf, sameFields, UNDO_LIMIT, UndoHistory } from "../src/vetd/undo-history";
 
 const VETD = "/w/demo.vetd";
@@ -119,6 +120,23 @@ it("大画框的源码撤销受总量限制，仍能撤销最近的编辑", () =
 		count++;
 	}
 	expect(count).toBeLessThan(UNDO_LIMIT);
+});
+
+it("整理全部只写坐标，一次撤销和重做能还原整批位置", async () => {
+	const { session, files } = await openSession();
+	await session.createFrame("远处", 750, 1547, 199120, 20);
+	const before = session.manifest.frames;
+	const source = files.get(homePath);
+	const layout = arrangeAllFrames(before, { width: 1057, height: 865 });
+	expect(layout).toBeTruthy();
+	session.updateFramePlacements(layout!.placements, "arrange");
+	const after = session.manifest.frames;
+	expect(after).not.toEqual(before);
+	expect((await session.undo()).status).toBe("done");
+	expect(session.manifest.frames).toEqual(before);
+	expect((await session.redo()).status).toBe("done");
+	expect(session.manifest.frames).toEqual(after);
+	expect(files.get(homePath)).toBe(source);
 });
 
 it("图层编辑读写指定帧，撤销后原样保存不写盘也不丢失重做", async () => {

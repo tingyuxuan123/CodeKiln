@@ -392,6 +392,8 @@
 	"canvas.frame.delete.cancel": "取消",
 	"canvas.frame.delete.failed": "删除画框失败",
 	"canvas.arrange.tidy": "自动排列",
+	"canvas.arrange.all": "整理全部",
+	"canvas.arrange.allHint": "将全部 {{count}} 个画框排成网格并缩放至全览，可撤销",
 	"canvas.arrange.columns": "列数",
 	"canvas.arrange.columns.custom": "自定义列数",
 	"engine.status.checking": "正在检查设计引擎…",

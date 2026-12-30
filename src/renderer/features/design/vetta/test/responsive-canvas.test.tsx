@@ -15,7 +15,7 @@ import { createRoot } from "react-dom/client";
 import { CanvasCornerActions } from "../src/canvas/CanvasCornerActions";
 import { ControlBar } from "../src/canvas/ControlBar";
 import { CategoryDropdown } from "../src/canvas/FrameSizeUi";
-import { CORNER_RESERVE, densityOf } from "../src/canvas/responsive";
+import { densityOf } from "../src/canvas/responsive";
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -47,9 +47,6 @@ it("picks density tiers from the canvas width, widest tier first", () => {
 	expect(densityOf(759).corner).toBe("icons");
 	expect(densityOf(480).corner).toBe("icons");
 	expect(densityOf(479).corner).toBe("minimal");
-	// 越窄给右上角预留越少。
-	expect(CORNER_RESERVE.full).toBeGreaterThan(CORNER_RESERVE.icons);
-	expect(CORNER_RESERVE.icons).toBeGreaterThan(CORNER_RESERVE.minimal);
 });
 
 it("category dropdown opens upward, picks a category and closes on Escape", () => {
@@ -126,6 +123,35 @@ const cornerProps = {
 	materials: { selectedCount: 0, totalCount: 1, progress: null, onPick: () => {} },
 	onToggleHistory: () => {},
 };
+
+it("窄屏可从标题切换稿件，也可以使用图标整理全部画框", () => {
+	const change = vi.fn();
+	const arrange = vi.fn();
+	const view = mount(
+		<CanvasCornerActions
+			{...cornerProps}
+			density="minimal"
+			titleSlot={<select onChange={change}><option>one.vetd</option><option>two.vetd</option></select>}
+			onArrangeAll={arrange}
+		/>,
+	);
+	try {
+		const picker = view.host.querySelector("select");
+		expect(picker).not.toBeNull();
+		act(() => {
+			picker!.value = "two.vetd";
+			picker!.dispatchEvent(new Event("change", { bubbles: true }));
+		});
+		expect(change).toHaveBeenCalledOnce();
+		expect(arrange).not.toHaveBeenCalled();
+		const button = view.host.querySelector<HTMLButtonElement>("[aria-label='canvas.arrange.all']");
+		expect(button?.textContent).toBe("");
+		act(() => button?.click());
+		expect(arrange).toHaveBeenCalledOnce();
+	} finally {
+		view.cleanup();
+	}
+});
 
 it("corner actions keep their labels in full and lose history/export text in icons", () => {
 	const full = mount(<CanvasCornerActions {...cornerProps} density="full" />);

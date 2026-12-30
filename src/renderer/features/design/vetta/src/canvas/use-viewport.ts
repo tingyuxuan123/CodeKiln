@@ -35,7 +35,8 @@ export interface ViewportWheel {
 	metaKey: boolean;
 }
 
-export const MIN_ZOOM = 0.05;
+// 百余张二倍画稿即使排成网格，完整概览也可能需要缩到 2%–4%。
+export const MIN_ZOOM = 0.01;
 export const MAX_ZOOM = 4;
 /** 按钮缩放的每档倍率。 */
 const ZOOM_STEP = 1.2;

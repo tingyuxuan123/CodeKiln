@@ -49,6 +49,57 @@ const MANIFEST = `${VETD}/design.json`;
 const frameSource = (title: string) =>
 	`export const frame = { width: 390, height: 844, title: "${title}" };\nexport default function F() { return null; }\n`;
 
+it("连续发现新画框会按行放置，换行越过高画框，再次扫描不移动旧画框", async () => {
+	const files: Record<string, string> = {};
+	for (let i = 0; i < 8; i++) files[`${DIR}/frames/f${i}.tsx`] = frameSource(String(i));
+	files[`${DIR}/frames/f1.tsx`] = frameSource("long").replace("844", "2800");
+	const { ctx, fs } = fakeCtx(files);
+	const session = new DesignSession(ctx, VETD);
+	await session.open();
+	try {
+		const initial = session.manifest.frames.map(({ id, x, y }) => ({ id, x, y }));
+		expect(initial.every((frame) => frame.y === 0)).toBe(true);
+		files[`${DIR}/frames/a.tsx`] = frameSource("a");
+		files[`${DIR}/frames/b.tsx`] = frameSource("b");
+		await session.reconcile();
+		const [a, b, ...kept] = session.manifest.frames;
+		expect(a.x).toBe(0);
+		expect(a.y).toBeGreaterThan(2800);
+		expect(b).toMatchObject({ x: 470, y: a.y });
+		expect(kept.map(({ id, x, y }) => ({ id, x, y }))).toEqual(initial);
+		const before = session.manifest.frames;
+		fs.readDir.mockRejectedValueOnce(new Error("temporarily unavailable"));
+		await session.reconcile();
+		expect(session.manifest.frames).toEqual(before);
+		await session.reconcile();
+		expect(session.manifest.frames).toEqual(before);
+	} finally {
+		session.dispose();
+	}
+});
+
+it("逐页扫描期间完成的整理不会被旧坐标覆盖，新画框接在整理后的位置", async () => {
+	const files: Record<string, string> = { [`${DIR}/frames/index.tsx`]: frameSource("首页") };
+	const { ctx, fs, written } = fakeCtx(files);
+	const session = new DesignSession(ctx, VETD);
+	await session.open();
+	try {
+		files[`${DIR}/frames/second.tsx`] = frameSource("第二页");
+		fs.readFile.mockImplementationOnce(async (path) => {
+			session.updateFramePlacements(new Map([["index", { x: 100, y: 200 }]]), "arrange");
+			return { content: files[path] };
+		});
+		await session.reconcile();
+		expect(session.manifest.frames).toMatchObject([
+			{ id: "index", x: 100, y: 200 },
+			{ id: "second", x: 570, y: 200 },
+		]);
+		expect(JSON.parse(written[MANIFEST]).frames).toEqual(session.manifest.frames);
+	} finally {
+		session.dispose();
+	}
+});
+
 it("agent 手写的、缺 meta 的 manifest 不会让 open 崩掉", async () => {
 	// agent 直接 Write 出来的样子：有 frame 条目，但没有插件才会写的 meta 快照。
 	const manifest = {

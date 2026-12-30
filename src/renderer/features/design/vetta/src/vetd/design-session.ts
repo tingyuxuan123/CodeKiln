@@ -15,6 +15,7 @@ import {
 	type VetdManifest,
 } from "./manifest-types";
 import { blankFrameBackground, blankFrameSource } from "./scaffold";
+import { appendFramePosition } from "./size-presets";
 import {
 	type FrameFields,
 	entryKind,
@@ -258,12 +259,9 @@ export class DesignSession {
 				.filter((entry) => !entry.isDirectory && entry.name.endsWith(".tsx") && isFrameFile(entry.name))
 				.map((entry) => ({ name: entry.name, path: entry.path }));
 		} catch {
-			files = [];
+			// 临时读取失败不是删除全部画框，保留既有坐标等下次扫描。
+			return;
 		}
-
-		const nextFrames: VetdFrameEntry[] = [];
-		const known = new Map(this.manifest.frames.map((frame) => [frame.id, frame]));
-		let dirty = this.manifestNeedsRepair;
 
 		const sorted = files.sort((a, b) => a.name.localeCompare(b.name));
 		const parsedFiles: { file: { name: string; path: string }; id: string; parsed: ParsedFrameMeta }[] = [];
@@ -277,6 +275,13 @@ export class DesignSession {
 			}
 			parsedFiles.push({ file, id, parsed: parseFrameMeta(source, id) });
 		}
+		// 逐页读取期间用户仍可整理画布。读完后再取当前坐标，避免旧快照覆盖刚完成的操作。
+		if (this.disposed) return;
+		const known = new Map(this.manifest.frames.map((frame) => [frame.id, frame]));
+		const nextFrames: VetdFrameEntry[] = [];
+		const unplaced = new Set<VetdFrameEntry>();
+		let dirty = this.manifestNeedsRepair;
+
 		// 尺寸解析先于建条目：漏声明的画框拿多数派尺寸上画布，而不是掉出去。缺声明
 		// 本身照常由 checkSources 报成 `frame-size-missing`——渲染和报错是两件事。
 		// 整份设计都没有多数派时退到创建时声明的品类，而不是写死的桌面尺寸。
@@ -295,19 +300,21 @@ export class DesignSession {
 				...(parsed.radius !== null ? { radius: parsed.radius } : {}),
 			};
 			if (!existing) {
-				const placement = this.pendingPlacements.get(id) ?? this.autoPlacement(nextFrames);
+				const placement = this.pendingPlacements.get(id);
 				this.pendingPlacements.delete(id);
-				nextFrames.push({
+				const frame: VetdFrameEntry = {
 					id,
 					file: `frames/${file.name}`,
-					x: placement.x,
-					y: placement.y,
+					x: placement?.x ?? 0,
+					y: placement?.y ?? 0,
 					width: meta.width,
 					height: meta.height,
 					title: meta.title,
 					meta,
 					...(meta.radius !== undefined ? { radius: meta.radius } : {}),
-				});
+				};
+				nextFrames.push(frame);
+				if (!placement) unplaced.add(frame);
 				dirty = true;
 				continue;
 			}
@@ -331,19 +338,20 @@ export class DesignSession {
 		}
 		if (known.size > 0) dirty = true; // deleted frames
 
+		// 先确认本轮全部保留和手动指定的位置，文件名字典序不代表画布顺序。
+		if (unplaced.size) {
+			const occupied = nextFrames.filter((frame) => !unplaced.has(frame));
+			for (const frame of unplaced) {
+				Object.assign(frame, appendFramePosition(frame, occupied, FRAME_GAP));
+				occupied.push(frame);
+			}
+		}
+
 		this.manifest = { ...this.manifest, frames: nextFrames };
 		if (!dirty) return;
 		await this.persist();
 		this.manifestNeedsRepair = false;
 		this.emit("frames");
-	}
-
-	private autoPlacement(placed: VetdFrameEntry[]): { x: number; y: number } {
-		const all = [...this.manifest.frames, ...placed];
-		if (all.length === 0) return { x: 0, y: 0 };
-		const right = Math.max(...all.map((frame) => frame.x + frame.width));
-		const top = Math.min(...all.map((frame) => frame.y));
-		return { x: right + FRAME_GAP, y: top };
 	}
 
 	/**

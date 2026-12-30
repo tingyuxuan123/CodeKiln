@@ -53,6 +53,13 @@ it("fits content inside the container with padding, centred", () => {
 	expect(content.x - topLeft.x).toBeCloseTo(bottomRight.x - (content.x + content.width), 6);
 });
 
+it("大稿件网格可以缩到 5% 以下，放大时不会跳回旧下限", () => {
+	const content = { x: 0, y: 0, width: 21000, height: 23000 };
+	const viewport = fitViewport(content, { width: 1057, height: 865 }, 72)!;
+	expect(viewport.zoom * content.height).toBeLessThanOrEqual(865 - 144);
+	expect(zoomAround(viewport, viewport.zoom * 1.2, 500, 400).zoom).toBeCloseTo(viewport.zoom * 1.2);
+});
+
 it("never enlarges past 1:1 by default", () => {
 	const viewport = fitViewport({ x: 0, y: 0, width: 100, height: 100 }, { width: 1000, height: 1000 }, 20);
 	expect(viewport?.zoom).toBe(1);

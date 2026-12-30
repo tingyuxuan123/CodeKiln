@@ -21,7 +21,7 @@ interface Rendered {
 	cleanup(): void;
 }
 
-function render(): Rendered {
+function render(arrange = false): Rendered {
 	const host = document.createElement("div");
 	document.body.appendChild(host);
 	const root = createRoot(host);
@@ -32,7 +32,8 @@ function render(): Rendered {
 				offsetTop={0}
 				historyOpen={false}
 				onExport={() => calls.push("export")}
-				materials={{ selectedCount: 0, totalCount: 1, progress: null, onPick: (action) => calls.push(action) }}
+				materials={{ selectedCount: 0, totalCount: arrange ? 136 : 1, progress: null, onPick: (action) => calls.push(action) }}
+				onArrangeAll={arrange ? () => calls.push("arrange-all") : undefined}
 				onToggleHistory={() => calls.push("history")}
 			/>,
 		);
@@ -46,6 +47,18 @@ function render(): Rendered {
 		},
 	};
 }
+
+it("无需框选即可整理全部画框，不触发历史或导出", () => {
+	const { buttons, calls, cleanup } = render(true);
+	try {
+		const button = buttons.find((item) => item.getAttribute("aria-label") === "canvas.arrange.all");
+		expect(button).toBeDefined();
+		act(() => button?.click());
+		expect(calls).toEqual(["arrange-all"]);
+	} finally {
+		cleanup();
+	}
+});
 
 it("orders the group as history export, with no run or refresh button", () => {
 	const { buttons, cleanup } = render();

@@ -1,4 +1,5 @@
 import { useTranslation } from "@vetta-org/plugin-sdk";
+import { LayoutGrid } from "lucide-react";
 import type { ReactNode } from "react";
 import type { CornerDensity } from "./responsive";
 import { ExportMenu, type MaterialAction, type MaterialProgress } from "./ExportMenu";
@@ -6,6 +7,7 @@ import { ExportMenu, type MaterialAction, type MaterialProgress } from "./Export
 interface CanvasCornerActionsProps {
 	/** 查看模式的横幅压在画布顶部，按钮组要给它让位。 */
 	offsetTop: number;
+	titleSlot?: ReactNode;
 	historyOpen: boolean;
 	onExport(): void;
 	/** 「下载素材」下拉：每帧完整内容的原图 / PDF，直接落文件（与渲染图工作台分开）。 */
@@ -24,6 +26,7 @@ interface CanvasCornerActionsProps {
 	};
 	/** 月维来源设计：重新读取月维画板并对比更新。 */
 	moonvyUpdate?: { onOpen(): void };
+	onArrangeAll?(): void;
 	onToggleHistory(): void;
 	responsiveCheck?: { open: boolean; onOpen(): void };
 	/** 画布变窄时的档位（见 responsive.ts）；缺省 full。 */
@@ -111,11 +114,13 @@ function Action({
  */
 export function CanvasCornerActions({
 	offsetTop,
+	titleSlot,
 	historyOpen,
 	onExport,
 	materials,
 	implement,
 	moonvyUpdate,
+	onArrangeAll,
 	onToggleHistory,
 	responsiveCheck,
 	density = "full",
@@ -137,12 +142,14 @@ export function CanvasCornerActions({
 	return (
 		<div
 			style={{ top: 12 + offsetTop }}
-			className="pointer-events-auto absolute right-3 z-40 flex items-center gap-2"
+			className={`pointer-events-none absolute left-3 right-3 z-40 flex items-center [&>*]:pointer-events-auto [&>:not(:first-child)]:shrink-0 ${density === "minimal" ? "gap-1" : "gap-2"}`}
 			// 同历史抽屉：不截断的话画布根会捕获指针，按钮点不动。
 			onPointerDown={(event) => event.stopPropagation()}
 			onPointerMove={(event) => event.stopPropagation()}
 			onPointerUp={(event) => event.stopPropagation()}
 		>
+			{/* 按钮随稿件来源、语言和宽度变化，标题占剩余空间。中间空白留给画布手势。 */}
+			<div className="mr-auto flex min-w-0 items-center gap-1">{titleSlot}</div>
 			{implement ? (
 				<Action
 					label={t("canvas.implement.label")}
@@ -163,6 +170,17 @@ export function CanvasCornerActions({
 					onClick={moonvyUpdate.onOpen}
 				>
 					{icons.moonvyUpdate}
+				</Action>
+			) : null}
+			{onArrangeAll ? (
+				<Action
+					label={t("canvas.arrange.all")}
+					title={t("canvas.arrange.allHint", { count: materials.totalCount })}
+					showLabel={density === "full"}
+					active={false}
+					onClick={onArrangeAll}
+				>
+					<LayoutGrid className="size-4" strokeWidth={1.8} aria-hidden />
 				</Action>
 			) : null}
 			<Action label={t("controlbar.history")} showLabel={density === "full"} active={historyOpen} onClick={onToggleHistory}>

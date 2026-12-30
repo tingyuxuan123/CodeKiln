@@ -82,6 +82,15 @@ it("places a new frame at the viewport center unless a frame is in the way", () 
 	expect(placeNewFrame(size, { x: 500, y: 500 }, blocking, 80)).toEqual({ x: 780, y: 350 });
 });
 
+it("中心被占时在旧长横排下方续排，不把手动选好的空白位置移走", () => {
+	const size = { width: 750, height: 1547 };
+	const frames = [0, 3320, 15770].map((x) => ({ ...size, x, y: 100 }));
+	const next = placeNewFrame(size, { x: 375, y: 900 }, frames, 80);
+	expect(next.x).toBe(0);
+	expect(next.y).toBeGreaterThan(1647);
+	expect(placeNewFrame(size, { x: 2000, y: 1000 }, frames, 80)).toEqual({ x: 1625, y: 227 });
+});
+
 it("bottom panel tabs switch category and a card click creates that size", () => {
 	const created: Array<{ width: number; height: number; radius: number }> = [];
 	const view = mount(<FrameSizePanel target={null} onPick={(size, radius) => created.push({ ...size, radius })} />);

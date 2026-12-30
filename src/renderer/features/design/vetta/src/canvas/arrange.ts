@@ -7,7 +7,8 @@
  * 拖 gap，它们只是在改 {@link GridSpec} 的不同字段，落位都走 {@link layoutGrid}。
  */
 
-import type { SnapRect } from "./snap";
+import { FRAME_ROW_GAP } from "../vetd/size-presets";
+import { boundsOf, type SnapRect } from "./snap";
 
 export interface ArrangeItem extends SnapRect {
 	id: string;
@@ -28,6 +29,7 @@ export interface Placement {
 
 /** 推不出间距时的默认值，与 design-session 里新建 frame 的 FRAME_GAP 对齐。 */
 export const DEFAULT_GAP = 80;
+export const OVERVIEW_PADDING = 72;
 
 function median(values: readonly number[]): number | null {
 	if (values.length === 0) return null;
@@ -135,6 +137,33 @@ export function layoutGrid(items: readonly ArrangeItem[], spec: GridSpec, origin
 		y += (rowHeights[rowIndex] ?? 0) + spec.gapY;
 	});
 	return placements;
+}
+
+/** 整理整份稿件时只沿用视觉顺序和原点。旧横排的巨大间隔不能带进新网格。 */
+export function arrangeAllFrames(items: readonly ArrangeItem[], size: { width: number; height: number }) {
+	const origin = boundsOf(items);
+	if (!origin || size.width <= 0 || size.height <= 0) return null;
+	const order = clusterRows(items).flat().map((item) => item.id);
+	const width = Math.max(1, size.width - OVERVIEW_PADDING * 2);
+	const height = Math.max(1, size.height - OVERVIEW_PADDING * 2);
+	// 小列数直接枚举，大列数按行数反推。用实际行高、列宽比较，兼顾混入长页面的稿件。
+	const candidates = new Set<number>();
+	for (let i = 1; i <= Math.ceil(Math.sqrt(items.length)); i++) {
+		candidates.add(i);
+		candidates.add(Math.ceil(items.length / i));
+	}
+	let best: { placements: Map<string, Placement>; bounds: SnapRect } | null = null;
+	let bestZoom = 0;
+	for (const columns of candidates) {
+		const placements = layoutGrid(items, { order, columns, gapX: DEFAULT_GAP, gapY: FRAME_ROW_GAP }, origin);
+		const bounds = boundsOf(items.map(({ id, width, height }) => ({ ...placements.get(id)!, width, height })))!;
+		const zoom = Math.min(width / bounds.width, height / bounds.height);
+		if (zoom > bestZoom) {
+			bestZoom = zoom;
+			best = { placements, bounds };
+		}
+	}
+	return best;
 }
 
 /** 可以拖动的间隙带：`axis:"x"` 是竖直的带（拖它改水平间距）。 */

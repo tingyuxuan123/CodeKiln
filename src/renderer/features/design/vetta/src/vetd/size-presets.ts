@@ -119,10 +119,26 @@ function overlaps(a: Rect, b: Rect): boolean {
 	return a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y;
 }
 
-/**
- * 新建 frame 的落点：优先放在视口中心；那里已经有 frame 压着，就放到所有 frame 的右边
- * （与自动排布同一个规则：顶边对齐最上面的 frame，隔一个间距）。
- */
+/** 给反向缩放的画框标题预留空间，避免缩小看全景时压住上一行。 */
+export const FRAME_ROW_GAP = 192;
+const AUTO_COLUMNS = 8;
+
+/** 只续排新画框。已有画框可能手动移动过，也可能来自一条间距异常大的旧横排。 */
+export function appendFramePosition(size: Pick<Rect, "width">, frames: readonly Rect[], gap: number): { x: number; y: number } {
+	if (frames.length === 0) return { x: 0, y: 0 };
+	const left = Math.min(...frames.map((frame) => frame.x));
+	const rowY = Math.max(...frames.map((frame) => frame.y));
+	const spacing = Math.max(gap, FRAME_ROW_GAP);
+	// 其他行中延伸到末行的长页面也要避开。
+	const occupied = frames.filter((frame) => frame.y + frame.height + spacing > rowY);
+	const x = Math.max(...occupied.map((frame) => frame.x + frame.width)) + gap;
+	if (occupied.length < AUTO_COLUMNS && x - left < AUTO_COLUMNS * (size.width + gap)) {
+		return { x, y: rowY };
+	}
+	return { x: left, y: Math.max(...frames.map((frame) => frame.y + frame.height)) + spacing };
+}
+
+/** 预设画框优先放在视口中心，中心被占用时与文件新增共用续排规则。 */
 export function placeNewFrame(
 	size: { width: number; height: number },
 	center: { x: number; y: number },
@@ -132,9 +148,7 @@ export function placeNewFrame(
 	const centered = { x: Math.round(center.x - size.width / 2), y: Math.round(center.y - size.height / 2) };
 	const rect = { ...centered, ...size };
 	if (!frames.some((frame) => overlaps(rect, frame))) return centered;
-	const right = Math.max(...frames.map((frame) => frame.x + frame.width));
-	const top = Math.min(...frames.map((frame) => frame.y));
-	return { x: right + gap, y: top };
+	return appendFramePosition(size, frames, gap);
 }
 
 /** 按 id 取预设（含它所在分类）。 */

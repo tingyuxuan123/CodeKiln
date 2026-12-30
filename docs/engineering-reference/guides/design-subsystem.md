@@ -21,6 +21,10 @@ Open Vetta 的业务代码保留在 `src/renderer/features/design/vetta/`，宿�
   `hidden` 仍允许焦点/scrollIntoView/原生滚动改变 scrollLeft/scrollTop，把同层工具栏一起带走。
   真 Chromium 回归：隔离实例打开超出视口的画框后执行
   `ENSO_CDP_PORT=9333 node scripts/check-design-canvas-viewport.mjs`；happy-dom 无布局，不能代替该验证。
+- 交互能切页、画布只见几页时，先核对两边打开的设计包路径、`design.json` 的画框坐标跨度和视口。
+  `DesignSession.reconcile` 只给未指定位置的新画框续排，扫描结束再读当前坐标。修复旧横排用「整理全部」，
+  按全部画框的显示尺寸排版，单次撤销只还原坐标。全览用 `fitViewport`，空白视口恢复另有可读性限制。
+  回归见 `arrange-all.test.ts`、`design-session.test.ts` 和 `undo-redo.test.ts`。
 
 ## 分享与预览
 

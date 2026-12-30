@@ -33,12 +33,14 @@ import { entryKind, type UndoKind } from "../vetd/undo-history";
 import { isGeneratedPath } from "../vetd/bundle-paths";
 import type { VetdFrameEntry, VetdManifest } from "../vetd/manifest-types";
 import {
+	arrangeAllFrames,
 	type ArrangeItem,
 	type GapBand,
 	gapBands,
 	type GridSpec,
 	inferGrid,
 	layoutGrid,
+	OVERVIEW_PADDING,
 	type Placement,
 } from "./arrange";
 import { ArrangeToolbar } from "./ArrangeToolbar";
@@ -89,7 +91,7 @@ import { NOTES_PANEL_INSET, NotesDrawer } from "./NotesDrawer";
 import { type NoteDraft, NotesLayer } from "./NotesLayer";
 import { resolveAskMode, selectionAfterHmr } from "./selection-ask";
 import { type FrameMenuItem, frameMenuIcons } from "./FrameMenu";
-import { CORNER_RESERVE, densityOf, useWidthLevel } from "./responsive";
+import { densityOf, useWidthLevel } from "./responsive";
 import { FrameSizePanel, sizeIcon } from "./FrameSizeUi";
 import { formatSize, placeNewFrame } from "../vetd/size-presets";
 import { NoteIntentIcon } from "./NoteSurface";
@@ -104,6 +106,7 @@ import {
 	solveSnap,
 } from "./snap";
 import {
+	fitViewport,
 	inverseScale,
 	recoverViewportForFrames,
 	resetZoomViewport,
@@ -1411,6 +1414,7 @@ export function DesignCanvas({
 	/** Export / ask act on canvas order, not on click order. */
 	const orderedSelection = manifest.frames.filter((frame) => selectedIds.includes(frame.id)).sort(byCanvasOrder);
 	const canCheck = !peek && storedManifest.frames.length > 0 && offscreenRasterSupported() && !!onPreviewViewport;
+	const canArrangeAll = canEditLayers && tool !== "layers" && manifest.frames.length > 1;
 	const openCheck = (frameId: string): void => setCheck({ owner: session, frameId, open: true });
 	const closeCheck = (): void => setCheck((current) => current ? { ...current, open: false } : null);
 	const mark = !peek && selection?.kind === "dom" && selection.frameId === menuAnchor?.frameId ? parseRequiredElement(selection.payload) : null;
@@ -1463,6 +1467,26 @@ export function DesignCanvas({
 		},
 		[applyArrange],
 	);
+
+	// 画面外的画框可能没有挂载。按整份显示几何排版，只保存坐标，不把展开高度写回设计尺寸。
+	const handleArrangeAll = (): void => {
+		if (!canArrangeAll || dragRef.current || gapDragRef.current || marqueeRef.current) return;
+		const size = {
+			width: sizeRef.current.width || containerRef.current?.clientWidth || 0,
+			height: sizeRef.current.height || containerRef.current?.clientHeight || 0,
+		};
+		const layout = arrangeAllFrames(manifest.frames, size);
+		if (!layout) return;
+		const overview = fitViewport(layout.bounds, size, OVERVIEW_PADDING);
+		if (!overview) return;
+		setMenuAnchor(null);
+		setSelection(null);
+		setColumnsOverride(null);
+		setTool("select");
+		// 先更新视口，让这次坐标落盘也带上全景，立即关稿重开仍能看全。
+		view.commitViewport(overview);
+		session.updateFramePlacements(layout.placements, "arrange");
+	};
 
 	/**
 	 * 拖某条缝改间距：横向的统一改所有列间距，纵向的改所有行间距，然后整块按网格重排。
@@ -1789,7 +1813,7 @@ export function DesignCanvas({
 		[session, invalidateRaster],
 	);
 
-	/** 底部面板选了预设：在当前视口中心（被压着就挪到最右边）新建，建完回到选择工具并选中它。 */
+	/** 底部面板选了预设：在当前视口中心（被占用则续排）新建，建完回到选择工具并选中它。 */
 	const createFromPreset = useCallback(
 		(size: { width: number; height: number }, radius: number): void => {
 			const bounds = containerRef.current?.getBoundingClientRect();
@@ -2083,27 +2107,12 @@ export function DesignCanvas({
 				style={{ top: peek ? PEEK_BANNER_HEIGHT : 0 }}
 			/>
 
-			{/* 左上角标题区。与右上角按钮组同一套定位规则（含查看模式让位）；
-			    指针事件必须截断，否则画布根会捕获指针，里面点不动。 */}
-			{/* biome-ignore lint/a11y/noStaticElementInteractions: pointer-capture shield for canvas chrome */}
-			<div
-				style={{
-					top: 12 + (peek ? PEEK_BANNER_HEIGHT : 0),
-					// 给右上角按钮组留出位置（它在窄档会收成图标），标题在剩下的空间里截断，不与它打架。
-					maxWidth: `calc(100% - ${CORNER_RESERVE[density.corner] + 36 + (canCheck ? density.corner === "full" ? 112 : 40 : 0) + (isMoonvyBundle && !peek ? density.corner === "full" ? 116 : 40 : 0)}px)`,
-				}}
-				className="pointer-events-auto absolute left-3 z-40 flex min-w-0 items-center gap-1"
-				onPointerDown={(event) => event.stopPropagation()}
-				onPointerMove={(event) => event.stopPropagation()}
-				onPointerUp={(event) => event.stopPropagation()}
-			>
-				{titleSlot}
-			</div>
-
 			<CanvasCornerActions
+				titleSlot={titleSlot}
 				offsetTop={peek ? PEEK_BANNER_HEIGHT : 0}
 				historyOpen={historyOpen}
 				density={density.corner}
+				onArrangeAll={canArrangeAll ? handleArrangeAll : undefined}
 				onExport={openExport}
 				materials={{
 					selectedCount: orderedSelection.length,
