@@ -42,7 +42,11 @@ async function exists(file: string): Promise<boolean> {
 export async function materializeEngine(
   paths: DesignResourcePaths
 ): Promise<{ root: string; version: string }> {
-  if (!(await exists(path.join(paths.engineTemplate, 'node_modules/vite/bin/vite.js'))))
+  const archived = await exists(path.join(paths.engineTemplate, 'node_modules.tar'));
+  if (
+    !archived &&
+    !(await exists(path.join(paths.engineTemplate, 'node_modules/vite/bin/vite.js')))
+  )
     throw new DesignServiceError(
       'ENGINE_UNAVAILABLE',
       'Design engine dependencies are missing; run pnpm design:prepare'
@@ -53,6 +57,13 @@ export async function materializeEngine(
       a.name.localeCompare(b.name)
     )) {
       if (entry.name === 'node_modules' || entry.name.startsWith('.')) continue;
+      // The large tar is checked on first extraction, not re-read on every design request.
+      if (
+        archived &&
+        !rel &&
+        (entry.name === 'node_modules.tar' || entry.name === 'node_modules.tar.sha256')
+      )
+        continue;
       const sub = path.posix.join(rel, entry.name);
       if (entry.isDirectory()) await hashTree(path.join(dir, entry.name), sub);
       else if (entry.isFile()) {
@@ -70,6 +81,17 @@ export async function materializeEngine(
     );
   }
   const version = hash.digest('hex').slice(0, 20);
+  if (archived) {
+    try {
+      const { materializeArchivedEngine } = await import('./engineArchive.mjs');
+      return await materializeArchivedEngine(paths.engineTemplate, paths.engineBase, version);
+    } catch (error) {
+      throw new DesignServiceError(
+        'ENGINE_UNAVAILABLE',
+        `Cannot prepare bundled design engine: ${error instanceof Error ? error.message : String(error)}`
+      );
+    }
+  }
   const root = path.join(paths.engineBase, version);
   const existing = materializing.get(root);
   if (existing) return existing;

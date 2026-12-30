@@ -266,6 +266,10 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Verify Windows file budget and design archive
+        timeout-minutes: 2
+        run: node scripts/verify-windows.mjs files
+
       - name: Smoke test packaged natives
         shell: bash
         run: ELECTRON_RUN_AS_NODE=1 dist/win-unpacked/CodeKiln.exe scripts/smoke-packaged-natives.cjs dist/win-unpacked/resources

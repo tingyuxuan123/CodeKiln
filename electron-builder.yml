@@ -18,7 +18,7 @@ extraResources:
     to: icon.ico
   - from: build/icon-win.png
     to: icon-win.png
-  # 独立于 files matcher：Vite/原生 optional deps 必须完整放在 asar 外。
+  # 独立于 files matcher：Windows afterPack 将已裁剪的依赖树归档，其他平台保持松散布局。
   - from: resources/design
     to: design
     filter:

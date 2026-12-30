@@ -190,6 +190,11 @@ Open Vetta 的业务代码保留在 `src/renderer/features/design/vetta/`，宿�
 
 ## 回归与重建
 
+- Windows `afterPack` 仅在输出副本裁剪设计依赖的源码映射、类型声明、README 与 CHANGELOG，生成
+  `engine/node_modules.tar` 和 `.sha256`，由 NSIS 统一压缩。Mac、Linux 和开发目录仍使用预装依赖。
+  首次使用时 Main 在 `engineBase` 临时目录校验、展开并发布依赖树；按归档摘要复用，源码版本通过
+  目录联接引用依赖，Vite 预构建缓存随源码版本隔离。热路径检查完成标记和关键入口，不遍历全部依赖。
+  `scripts/smoke-packaged-design.cjs` 使用产物内的归档模块实测首次与复用准备耗时、编译图标并验证历史提交。
 - `src/main/services/design/`、`src/shared/design/archive.test.ts`、design Vitest project。
 - 真机必须检查 CSP、iframe 实际内容、工具 Main 历史和磁盘产物；happy-dom 不执行浏览器
   CSP，不能替代。模型自主工具链至少两厂商验证。

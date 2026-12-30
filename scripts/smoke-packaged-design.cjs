@@ -4,6 +4,8 @@ const assert = require('node:assert/strict');
 const { execFileSync } = require('node:child_process');
 const {
   cpSync,
+  existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -15,9 +17,14 @@ const {
 } = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { pathToFileURL } = require('node:url');
 
 function assertDesignDistribution(resources) {
   const root = path.join(resources, 'design');
+  const modules = path.join(root, 'engine/node_modules');
+  const archived = existsSync(`${modules}.tar`);
+  if (archived)
+    assert(!lstatSync(modules, { throwIfNoEntry: false }), 'Mixed design engine layouts');
   for (const file of [
     'LICENSE',
     'NOTICE',
@@ -25,7 +32,9 @@ function assertDesignDistribution(resources) {
     'engine/package.json',
     'engine/vite.config.mjs',
     'engine/src/main.tsx',
-    'engine/node_modules/vite/bin/vite.js',
+    ...(archived
+      ? ['engine/node_modules.tar', 'engine/node_modules.tar.sha256']
+      : ['engine/node_modules/vite/bin/vite.js']),
     'skills/vetta-ui-design/SKILL.md',
     'agents/designer.md',
     'history-runner/runner.mjs',
@@ -46,22 +55,53 @@ function assertDesignDistribution(resources) {
   return root;
 }
 
-function smoke(resources) {
+async function smoke(resources) {
   const root = assertDesignDistribution(resources);
   // Windows TEMP may use an 8.3 alias (RUNNER~1). Vite resolves its HTML entry to
   // the long path; keep root, VETD_SRC and outDir in that same canonical tree.
   const tmp = realpathSync.native(mkdtempSync(path.join(os.tmpdir(), 'enso-packaged-design-')));
   try {
-    const engine = path.join(tmp, 'engine');
+    const template = path.join(root, 'engine');
+    let engine = path.join(tmp, 'engine');
+    if (existsSync(path.join(template, 'node_modules.tar'))) {
+      // Do not silently use checkout dependencies when validating a packaged app.
+      const app = path.join(resources, 'app.asar');
+      let moduleUrl = '../src/main/services/design/engineArchive.mjs';
+      if (existsSync(app)) {
+        const main = path.join(app, 'out/main');
+        const chunks = readdirSync(main).filter((name) => /^engineArchive-[\w-]+\.js$/.test(name));
+        assert.equal(chunks.length, 1, 'Expected one packaged engine archive module');
+        moduleUrl = pathToFileURL(path.join(main, chunks[0])).href;
+        assert(
+          statSync(path.join(app, 'node_modules/tar/package.json')).isFile(),
+          'Missing bundled tar'
+        );
+      }
+      const { materializeArchivedEngine } = await import(moduleUrl);
+      const start = performance.now();
+      const cold = await materializeArchivedEngine(template, tmp, 'smoke');
+      const warm = performance.now();
+      assert.deepEqual(await materializeArchivedEngine(template, tmp, 'smoke'), cold);
+      const elapsed = `cold ${Math.round(warm - start)} ms, warm ${Math.round(performance.now() - warm)} ms`;
+      console.log(`ok   design: archived dependencies ${elapsed}`);
+      if (process.env.GITHUB_STEP_SUMMARY) {
+        require('node:fs').appendFileSync(
+          process.env.GITHUB_STEP_SUMMARY,
+          `- Design dependency preparation: ${elapsed}\n`
+        );
+      }
+      engine = cold.root;
+    } else {
+      cpSync(template, engine, { recursive: true, verbatimSymlinks: true });
+    }
     const design = path.join(tmp, 'example.vetd');
     const output = path.join(tmp, 'output');
     mkdirSync(path.join(design, 'frames'), { recursive: true });
     writeFileSync(path.join(design, 'theme.css'), '@theme { --color-smoke: #134e4a; }');
     writeFileSync(
       path.join(design, 'frames/index.tsx'),
-      'export default function Page() { return <h1 className="p-8">EnsoPackagedDesignSmoke</h1>; }'
+      'import { Search } from "lucide-react"; export default function Page() { return <h1 className="p-8"><Search />EnsoPackagedDesignSmoke</h1>; }'
     );
-    cpSync(path.join(root, 'engine'), engine, { recursive: true, verbatimSymlinks: true });
     const run = (args, cwd) =>
       execFileSync(process.execPath, args, {
         cwd,
@@ -105,5 +145,8 @@ function smoke(resources) {
 module.exports = { assertDesignDistribution };
 if (require.main === module) {
   assert(process.argv[2], 'Pass the packaged app Resources directory');
-  smoke(path.resolve(process.argv[2]));
+  smoke(path.resolve(process.argv[2])).catch((error) => {
+    console.error(error);
+    process.exitCode = 1;
+  });
 }

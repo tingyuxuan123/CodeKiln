@@ -1,7 +1,7 @@
 // Vetta Design Engine — shared vite template (materialized to ~/.vetta/design-engine/<version>/).
 // The design bundle dir (x.vetd/) is mounted via the VETD_SRC env var; the engine itself
 // never contains user content. See ADR-0053.
-import { createReadStream, readdirSync, statSync, watch } from "node:fs";
+import { createReadStream, lstatSync, readdirSync, statSync, watch } from "node:fs";
 import { dirname, resolve, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import tailwindcss from "@tailwindcss/vite";
@@ -258,6 +258,8 @@ function vetdWatchDesign() {
 }
 
 export default defineConfig(({ command }) => ({
+	// Windows 的 node_modules 联接可由多个引擎版本复用；预构建缓存不能跨版本覆盖。
+	cacheDir: lstatSync(resolve(engineRoot, "node_modules"), { throwIfNoEntry: false })?.isSymbolicLink() ? ".vite" : undefined,
 	plugins: [
 		vetdElementStyles(),
 		react(command === "serve" ? { babel: { plugins: [vetdSourceAttr] } } : {}),

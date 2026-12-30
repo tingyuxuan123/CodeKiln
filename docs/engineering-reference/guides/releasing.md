@@ -182,13 +182,17 @@ gh run list --repo tingyuxuan123/CodeKiln --workflow build-desktop.yml --limit 5
 不会构建 Mac、Linux 或中继，不推进 `personal-updates`。按用户长期授权（2026-11-06），
 Windows tag 构建通过全部 CI 验收后自动公开为非 prerelease 并设置为 **Latest**。
 完整检查在 Linux runner 上执行；只在 Windows runner 上打包 x64 NSIS，验收包内原生依赖、
-设计引擎及更新清单哈希后，上传 Windows 专用 Release **草稿**并重新下载校验。
+设计引擎及更新清单哈希。`scripts/verify-windows.mjs` 要求归档校验通过且文件数低于 2,000；
+独立托管 runner 在自定义目录验证静默安装、`--updated` 同版覆盖与卸载，检查注册路径和数据目录哨兵。
+这些检查通过后，上传 Windows 专用 Release **草稿**并重新下载校验。
 草稿远端校验通过后自动公开，匿名重新下载核对哈希后才推进 Latest，并查询 GitHub API 核验。
 Windows 发布 job 串行化，且只允许比当前 Latest 更新的版本，避免旧构建晚到覆盖新版本。
 迁移后的新仓库还没有任何 Latest 时，`releases/latest` 返回 404，此时首个 Windows 版本允许成为
 Latest；404 之外的接口错误必须失败，不能当成「没有 Latest」放行。
 公开后若匿名校验失败，CI 报失败且不推进 Latest；已公开的资产仍不可覆盖，修复须用新版本。
-手动触发此 workflow 仍仅生成 artifact，不公开；个人版仍只公开 prerelease，不改变 Latest。
+手动触发此 workflow 仍仅生成 artifact，不公开；额外从固定 SHA256 的 `windows-v0.3.66` 散文件包迁移，
+区分同版本布局迁移和真实跨版本升级。耗时与体积看 Job Summary；首次迁移还包含旧散文件卸载成本。
+个人版仍只公开 prerelease，不改变 Latest。
 Windows 安装、旧数据保留及自动升级的人工验收不再作为公开前置条件，但必须如实说明未验收，
 不能用 CI 通过代替真机安装结论。此规则只影响后续 tag 使用的新 workflow，旧 tag 的运行不会自动更新。
 

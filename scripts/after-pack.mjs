@@ -2,7 +2,7 @@ import { stat } from 'node:fs/promises';
 import path from 'node:path';
 import { findArchMismatches } from '../src/tooling/packagedArch.mjs';
 import stripPackagedNatives from '../src/tooling/stripPackagedNatives.mjs';
-import { stripForeignDesignPackages } from './prepare-design-engine.mjs';
+import { archiveDesignModules, stripForeignDesignPackages } from './prepare-design-engine.mjs';
 import { copySlipwingDistribution } from './prepare-slipwing.mjs';
 
 const ARCH_NAME = ['ia32', 'x64', 'armv7l', 'arm64', 'universal'];
@@ -42,6 +42,10 @@ export default async function afterPack(context) {
     context.electronPlatformName,
     archName(context.arch)
   );
+  // Only touch the staged Windows copy. macOS signs native code in the loose tree.
+  if (context.electronPlatformName === 'win32') {
+    await archiveDesignModules(path.dirname(designModules));
+  }
   await copySlipwingDistribution(
     packagedResourcesDir(context),
     context.electronPlatformName,

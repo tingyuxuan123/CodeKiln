@@ -1,12 +1,18 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { mkdir, mkdtemp, readFile, rm, symlink, utimes, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { prepareDesignEngine, stripForeignDesignPackages } from './prepare-design-engine.mjs';
+import afterPack from './after-pack.mjs';
+import {
+  archiveDesignModules,
+  prepareDesignEngine,
+  stripForeignDesignPackages,
+} from './prepare-design-engine.mjs';
 
 const distributionFiles = [
   'LICENSE',
@@ -41,6 +47,108 @@ async function distributionFixture(t) {
   return root;
 }
 
+async function packagedFixture(t, platform = 'win32') {
+  const appOutDir = await fixture(t);
+  const resources =
+    platform === 'darwin'
+      ? path.join(appOutDir, 'CodeKiln.app/Contents/Resources')
+      : path.join(appOutDir, 'resources');
+  const engine = path.join(resources, 'design/engine');
+  const modules = path.join(engine, 'node_modules');
+  const files = [
+    'vite/bin/vite.js',
+    'vite/bin/vite.js.map',
+    'vite/types/hmr.d.ts',
+    'example/index.d.mts',
+    'example/index.d.cts',
+    'example/README.md',
+    'example/CHANGELOG.md',
+    'example/LICENSE',
+    'example/NOTICE',
+    'example/runtime.ts',
+    'example/data.json',
+    '@scope/pkg/图标.mjs',
+    `@scope/pkg/${'z'.repeat(105)}.js`,
+  ];
+  for (const file of files) {
+    await mkdir(path.dirname(path.join(modules, file)), { recursive: true });
+    await writeFile(path.join(modules, file), `contents of ${file}`);
+  }
+  await mkdir(path.join(modules, 'foreign'));
+  await writeFile(path.join(modules, 'foreign/package.json'), '{"os":["linux"]}');
+  await writeFile(path.join(engine, 'package-lock.json'), '{}');
+  // The independent x64 Slipwing preparation would otherwise require a network download.
+  const pack = () =>
+    afterPack({
+      appOutDir,
+      electronPlatformName: platform,
+      arch: 'arm64',
+      packager: { appInfo: { productFilename: 'CodeKiln' } },
+    });
+  return { engine, modules, pack };
+}
+
+test('Windows afterPack replaces only the pruned engine dependencies with a reproducible tar', async (t) => {
+  const a = await packagedFixture(t);
+  const b = await packagedFixture(t);
+  await utimes(path.join(a.modules, 'vite/bin/vite.js'), 12, 34);
+  await a.pack();
+  await b.pack();
+  await assert.rejects(readFile(path.join(a.modules, 'vite/bin/vite.js')), { code: 'ENOENT' });
+  const tar = await readFile(`${a.modules}.tar`);
+  assert.deepEqual(tar, await readFile(`${b.modules}.tar`));
+  assert.equal(
+    await readFile(`${a.modules}.tar.sha256`, 'utf8'),
+    `${createHash('sha256').update(tar).digest('hex')}\n`
+  );
+  const entries = [];
+  const { list } = await import('tar');
+  await list({
+    file: `${a.modules}.tar`,
+    strict: true,
+    onReadEntry: (entry) => entries.push(entry.path),
+  });
+  assert.deepEqual(
+    entries,
+    [
+      'vite/bin/vite.js',
+      'example/LICENSE',
+      'example/NOTICE',
+      'example/runtime.ts',
+      'example/data.json',
+      '@scope/pkg/图标.mjs',
+      `@scope/pkg/${'z'.repeat(105)}.js`,
+    ]
+      .map((name) => `node_modules/${name}`)
+      .sort()
+  );
+  assert.equal(await readFile(path.join(a.engine, 'package-lock.json'), 'utf8'), '{}');
+});
+
+test('Windows afterPack refuses incomplete or linked payloads without dropping the loose tree', async (t) => {
+  const { modules, pack } = await packagedFixture(t);
+  const vite = path.join(modules, 'vite/bin/vite.js');
+  await rm(vite);
+  await assert.rejects(pack());
+  await writeFile(vite, 'vite');
+  await symlink(path.join(modules, 'example'), path.join(modules, 'alias'), 'junction');
+  await assert.rejects(pack());
+  assert.equal(await readFile(vite, 'utf8'), 'vite');
+  await assert.rejects(readFile(`${modules}.tar`), { code: 'ENOENT' });
+});
+
+test('macOS and Linux keep loose dependencies and their original contents', async (t) => {
+  for (const platform of ['darwin', 'linux']) {
+    const { modules, pack } = await packagedFixture(t, platform);
+    await pack();
+    assert.equal(
+      await readFile(path.join(modules, 'vite/types/hmr.d.ts'), 'utf8'),
+      'contents of vite/types/hmr.d.ts'
+    );
+    await assert.rejects(readFile(`${modules}.tar`), { code: 'ENOENT' });
+  }
+});
+
 test('packaged design distribution requires preferred source, rebuild inputs and full licenses', async (t) => {
   const { assertDesignDistribution } = createRequire(import.meta.url)(
     './smoke-packaged-design.cjs'
@@ -57,39 +165,95 @@ test('packaged design distribution requires preferred source, rebuild inputs and
   }
 });
 
-test('packaged design smoke gives the build canonical paths when the temp directory is aliased', async (t) => {
-  const root = await distributionFixture(t);
-  const realTemp = path.join(root, 'long-temp-directory');
-  const alias = path.join(root, 'temp-alias');
-  await mkdir(realTemp);
-  await symlink(realTemp, alias, process.platform === 'win32' ? 'junction' : 'dir');
-  await writeFile(path.join(root, 'design/engine/package.json'), '{}');
-  await writeFile(
-    path.join(root, 'design/engine/node_modules/vite/bin/vite.js'),
-    `const assert = require('node:assert/strict');
+for (const archived of [false, true]) {
+  test(`packaged design smoke: canonical temp paths and ${archived ? 'archived' : 'loose'} dependencies`, async (t) => {
+    const root = await distributionFixture(t);
+    const realTemp = path.join(root, 'long-temp-directory');
+    const alias = path.join(root, 'temp-alias');
+    await mkdir(realTemp);
+    await symlink(realTemp, alias, process.platform === 'win32' ? 'junction' : 'dir');
+    await writeFile(path.join(root, 'design/engine/package.json'), '{}');
+    await writeFile(path.join(root, 'design/engine/index.html'), '<div id="root"></div>');
+    for (const file of ['vite/dist/node/cli.js', 'esbuild/lib/main.js']) {
+      const target = path.join(root, 'design/engine/node_modules', file);
+      await mkdir(path.dirname(target), { recursive: true });
+      await writeFile(target, 'fixture');
+    }
+    await writeFile(
+      path.join(root, 'design/engine/node_modules/vite/bin/vite.js'),
+      `const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const engine = fs.realpathSync.native(process.cwd());
 const output = process.argv[process.argv.indexOf('--outDir') + 1];
 assert.equal(process.env.VETD_SRC, path.join(path.dirname(engine), 'example.vetd'));
 assert.equal(output, path.join(path.dirname(engine), 'output'));
+assert.match(fs.readFileSync(path.join(process.env.VETD_SRC, 'frames/index.tsx'), 'utf8'), /lucide-react/);
+assert.ok(!fs.existsSync(path.join(engine, 'node_modules.tar')));
 fs.mkdirSync(path.join(output, 'assets'), { recursive: true });
 fs.writeFileSync(path.join(output, 'assets/smoke.js'), 'EnsoPackagedDesignSmoke');`
-  );
-  await writeFile(
-    path.join(root, 'design/history-runner/runner.mjs'),
-    `console.log(JSON.stringify({ ok: true, committed: true }));`
-  );
-  const output = execFileSync(
-    process.execPath,
-    [fileURLToPath(new URL('./smoke-packaged-design.cjs', import.meta.url)), root],
-    {
-      env: { ...process.env, TMPDIR: alias, TMP: alias, TEMP: alias },
-      encoding: 'utf8',
+    );
+    await writeFile(
+      path.join(root, 'design/history-runner/runner.mjs'),
+      `console.log(JSON.stringify({ ok: true, committed: true }));`
+    );
+    if (archived) await archiveDesignModules(path.join(root, 'design/engine'));
+    const output = execFileSync(
+      process.execPath,
+      [fileURLToPath(new URL('./smoke-packaged-design.cjs', import.meta.url)), root],
+      {
+        env: { ...process.env, TMPDIR: alias, TMP: alias, TEMP: alias },
+        encoding: 'utf8',
+      }
+    );
+    assert.match(output, /Vite compiled the fixture/);
+    assert.match(output, /history commit/);
+    if (archived) assert.match(output, /cold .*ms, warm .*ms/);
+    if (archived) {
+      const dist = path.join(root, 'app.asar/out/main');
+      await mkdir(dist, { recursive: true });
+      await writeFile(path.join(root, 'app.asar/package.json'), '{"type":"module"}');
+      await mkdir(path.join(root, 'app.asar/node_modules/tar'), { recursive: true });
+      await writeFile(path.join(root, 'app.asar/node_modules/tar/package.json'), '{}');
+      const run = () =>
+        execFileSync(
+          process.execPath,
+          [fileURLToPath(new URL('./smoke-packaged-design.cjs', import.meta.url)), root],
+          { stdio: 'pipe' }
+        );
+      await writeFile(
+        path.join(dist, 'engineArchive-abc123.js'),
+        'throw Error("loaded production materializer")'
+      );
+      assert.throws(run, /loaded production materializer/);
     }
+  });
+}
+
+test('packaged smoke rejects mixed layouts, missing digest and corrupt contents', async (t) => {
+  const { assertDesignDistribution } = createRequire(import.meta.url)(
+    './smoke-packaged-design.cjs'
   );
-  assert.match(output, /Vite compiled the fixture/);
-  assert.match(output, /history commit/);
+  const root = await distributionFixture(t);
+  const engine = path.join(root, 'design/engine');
+  const modules = path.join(engine, 'node_modules');
+  await archiveDesignModules(engine);
+  assert.doesNotThrow(() => assertDesignDistribution(root));
+  await mkdir(modules);
+  assert.throws(() => assertDesignDistribution(root));
+  await rm(modules, { recursive: true });
+  await writeFile(`${modules}.tar.sha256`, `${'0'.repeat(64)}\n`);
+  assert.throws(
+    () =>
+      execFileSync(
+        process.execPath,
+        [fileURLToPath(new URL('./smoke-packaged-design.cjs', import.meta.url)), root],
+        { stdio: 'pipe' }
+      ),
+    /checksum/
+  );
+  await rm(`${modules}.tar.sha256`);
+  assert.throws(() => assertDesignDistribution(root));
 });
 
 async function fixture(t) {

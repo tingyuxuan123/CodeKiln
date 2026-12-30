@@ -3,7 +3,7 @@ import path from 'node:path';
 export interface DesignResourcePaths {
   /** 随包只读资源根：engine 模板、history-runner、skills、vendor。 */
   resourceRoot: string;
-  /** 预装 node_modules 的引擎模板，首次使用拷到 engineBase/<版本>。 */
+  /** 只读模板；Windows 包的 node_modules.tar 首次使用时展开，其余布局保留散目录。 */
   engineTemplate: string;
   /** 构建产物：单文件 history runner（isomorphic-git + fflate）。 */
   historyRunner: string;

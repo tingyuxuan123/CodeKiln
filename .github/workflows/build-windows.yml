@@ -89,6 +89,9 @@ jobs:
     needs: build-app
     runs-on: windows-2022
     timeout-minutes: 45
+    outputs:
+      archive: ${{ steps.files.outputs.archive }}
+      setup: ${{ steps.files.outputs.setup }}
     defaults:
       run:
         shell: bash
@@ -141,6 +144,12 @@ jobs:
       - name: Build Windows
         run: pnpm exec electron-builder --win --x64 --publish never
 
+      - name: Verify Windows file budget and design archive
+        id: files
+        shell: pwsh
+        timeout-minutes: 2
+        run: node scripts/verify-windows.mjs files
+
       - name: Smoke test packaged natives, design engine, and Slipwing
         env:
           ELECTRON_RUN_AS_NODE: '1'
@@ -165,8 +174,40 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  publish-windows:
+  # Install only on a fresh disposable VM, separate from build and release credentials.
+  verify-install:
     needs: build-windows
+    runs-on: windows-2022
+    timeout-minutes: 30
+    env:
+      EXPECTED_ARCHIVE: ${{ needs.build-windows.outputs.archive }}
+      EXPECTED_SETUP: ${{ needs.build-windows.outputs.setup }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: windows-installer
+          path: dist/
+
+      - name: Verify silent install, same-version reinstall and uninstall
+        timeout-minutes: 10
+        run: node scripts/verify-windows.mjs install
+
+      - name: Verify migration from the pinned 0.3.66 loose-file release
+        if: github.event_name == 'workflow_dispatch'
+        timeout-minutes: 16
+        run: node scripts/verify-windows.mjs migrate
+
+  publish-windows:
+    needs: verify-install
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/windows-v')
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -233,7 +274,7 @@ jobs:
           if ! gh release view "$TAG" > /dev/null 2>&1; then
             gh release create "$TAG" --verify-tag --draft --prerelease --latest=false \
               --title "CodeKiln ${TAG#windows-v} — Windows x64" \
-              --notes 'Windows x64 only. CI verifies the installer, native dependencies, bundled design engine and downloaded asset checksums before automatic publication as Latest. Windows installation, upgrade and old-data retention have not been manually verified by this workflow.'
+              --notes 'Windows x64 only. CI verifies silent installation, same-version reinstall, uninstall, native dependencies, bundled design engine and asset checksums. Cross-version migration and manual UI checks are not part of this tag build.'
           fi
           gh release upload "$TAG" release-assets/* --clobber
 
@@ -272,4 +313,4 @@ jobs:
           gh release edit "$TAG" --latest=true
           test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = "$TAG"
           test "$(gh release view "$TAG" --json isDraft,isPrerelease --jq '.isDraft == false and .isPrerelease == false')" = true
-          echo "Published Windows release as Latest: $TAG. Manual Windows installation/upgrade acceptance is not performed by CI." >> "$GITHUB_STEP_SUMMARY"
+          echo "Published Windows release as Latest: $TAG. NSIS install/reinstall/uninstall passed; no cross-version or manual UI acceptance on tags." >> "$GITHUB_STEP_SUMMARY"

@@ -206,7 +206,7 @@ These builds use a personal signing certificate, **not Apple Developer ID notari
 
 ### Windows builds
 
-The Windows installer is built and verified by CI on a Windows runner, then published automatically once its hashes, bundled native dependencies, and update manifest pass. Installation, upgrade from an older version, and retention of existing settings and sessions are **not** covered by that automated check — verify them on your own machine after installing.
+Before publishing a Windows release, CI checks the bundled dependencies, hashes and update manifest, then tests silent installation, same-version reinstall and uninstall on a fresh Windows runner. Manually triggered builds also test migration from the 0.3.66 layout. These checks use a test file to verify data retention; they do not verify your settings, sessions or the interactive upgrade flow.
 
 ### Update verification
 

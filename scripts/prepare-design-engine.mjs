@@ -1,8 +1,10 @@
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { createReadStream } from 'node:fs';
+import { mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { create } from 'tar';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const STAMP = '.enso-design-engine-stamp.json';
@@ -120,6 +122,51 @@ export async function stripForeignDesignPackages(modulesDir, platform, arch) {
   }
   await visitModules(modulesDir);
   return removed;
+}
+
+// NSIS already compresses this file. A sorted, metadata-free tar also makes identical
+// dependency trees stable across builds for the updater's block map.
+export async function archiveDesignModules(engineDir) {
+  const files = [];
+  async function collect(dir) {
+    for (const item of await readdir(path.join(engineDir, dir), { withFileTypes: true })) {
+      const file = `${dir}/${item.name}`;
+      if (item.isDirectory()) await collect(file);
+      else if (!item.isFile())
+        throw new Error(`Unexpected design dependency link or device: ${file}`);
+      else if (!/(?:\.map|\.d\.[cm]?ts|^(readme|changelog)\.md)$/i.test(item.name))
+        files.push(file);
+    }
+  }
+  await collect('node_modules');
+  if (!files.includes('node_modules/vite/bin/vite.js')) throw new Error('Missing design Vite CLI');
+  const scratch = await mkdtemp(path.join(engineDir, '.packing-'));
+  const archive = path.join(scratch, 'node_modules.tar');
+  try {
+    await create(
+      {
+        cwd: engineDir,
+        file: archive,
+        portable: true,
+        noMtime: true,
+        strict: true,
+        noDirRecurse: true,
+        onWriteEntry(entry) {
+          entry.stat.mode = entry.stat.mode & 0o111 ? 0o755 : 0o644;
+        },
+      },
+      files.sort()
+    );
+    const hash = createHash('sha256');
+    for await (const chunk of createReadStream(archive)) hash.update(chunk);
+    await writeFile(`${archive}.sha256`, `${hash.digest('hex')}\n`);
+    const target = path.join(engineDir, 'node_modules.tar');
+    await rename(archive, target);
+    await rename(`${archive}.sha256`, `${target}.sha256`);
+    await rm(path.join(engineDir, 'node_modules'), { recursive: true });
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+  }
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

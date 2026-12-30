@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { execFile, execFileSync } from 'node:child_process';
 import { createHash, X509Certificate } from 'node:crypto';
-import { existsSync } from 'node:fs';
-import { copyFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { existsSync, realpathSync } from 'node:fs';
+import { copyFile, cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -84,7 +84,12 @@ test('Windows 专用 tag 严格匹配版本，不触发 Mac 或多平台发布',
   );
   assert.deepEqual(workflow.on.push.tags, ['windows-v*']);
   assert.deepEqual(workflow.permissions, { contents: 'read' });
-  assert.deepEqual(Object.keys(workflow.jobs), ['build-app', 'build-windows', 'publish-windows']);
+  assert.deepEqual(Object.keys(workflow.jobs), [
+    'build-app',
+    'build-windows',
+    'verify-install',
+    'publish-windows',
+  ]);
   const build = workflow.jobs['build-windows'];
   assert.equal(build['runs-on'], 'windows-2022');
   assert.equal(build.needs, 'build-app');
@@ -105,7 +110,7 @@ test('Windows 专用 tag 严格匹配版本，不触发 Mac 或多平台发布',
   assert.ok(steps.some((step) => step.run?.includes('smoke-packaged-design.cjs')));
   assert.ok(steps.some((step) => step.run?.includes('release.mjs verify dist/release-assets')));
   const publish = workflow.jobs['publish-windows'];
-  assert.equal(publish.needs, 'build-windows');
+  assert.equal(publish.needs, 'verify-install');
   assert.deepEqual(publish.permissions, { contents: 'write' });
   assert.match(publish.if, /github.event_name == 'push'/);
   assert.match(publish.if, /refs\/tags\/windows-v/);
@@ -140,6 +145,183 @@ test('Windows 专用 tag 严格匹配版本，不触发 Mac 或多平台发布',
   assert.match(publish.steps[latestIndex].run, /--latest=true/);
   assert.match(publish.steps[latestIndex].run, /releases\/latest/);
   assert.doesNotMatch(JSON.stringify(workflow), /--mac|--linux|personal-updates|APPLE_CERTIFICATE/);
+});
+
+test('Windows 归档门覆盖两种构建，NSIS 独立托管验收通过才发布，仅手动构建下载旧包', async () => {
+  for (const name of ['build-windows.yml', 'build.yml']) {
+    const { jobs } = parse(
+      await readFile(new URL(`../.github/workflows/${name}`, import.meta.url), 'utf8')
+    );
+    const build = jobs['build-windows'];
+    const gate = build.steps.findIndex((s) => s.run === 'node scripts/verify-windows.mjs files');
+    assert.ok(gate > build.steps.findIndex((s) => s.name === 'Build Windows'));
+    assert.ok(gate < build.steps.findIndex((s) => s.name === 'Upload installer'));
+    if (name === 'build.yml') continue;
+    const verify = jobs['verify-install'];
+    assert.equal(verify.needs, 'build-windows');
+    assert.equal(verify['runs-on'], 'windows-2022');
+    assert.ok(verify['timeout-minutes'] > 0);
+    assert.equal(verify.steps[0].with['persist-credentials'], false);
+    assert.ok(verify.steps.some((s) => s.with?.name === 'windows-installer'));
+    assert.deepEqual(Object.keys(build.outputs).sort(), ['archive', 'setup']);
+    for (const mode of ['install', 'migrate']) {
+      const step = verify.steps.find((s) => s.run === `node scripts/verify-windows.mjs ${mode}`);
+      assert.ok(step['timeout-minutes'] > 0);
+      assert.equal(
+        step.if,
+        mode === 'migrate' ? "github.event_name == 'workflow_dispatch'" : undefined
+      );
+    }
+  }
+});
+
+const windowsScript = fileURLToPath(new URL('./verify-windows.mjs', import.meta.url));
+const archiveHash = createHash('sha256').update('archive').digest('hex');
+
+async function windowsFixture(t) {
+  assert.ok(existsSync(windowsScript), '缺少 Windows 安装验收入口');
+  const dir = await mkdtemp(path.join(realpathSync.native(tmpdir()), 'nsis test '));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const app = path.join(dir, 'dist/win-unpacked');
+  const modules = path.join(app, 'resources/design/engine/node_modules');
+  const setup = path.join(dir, `dist/CodeKiln-Setup-${version}.exe`);
+  const env = {
+    GITHUB_ACTIONS: 'true',
+    GITHUB_EVENT_NAME: 'workflow_dispatch',
+    RUNNER_ENVIRONMENT: 'github-hosted',
+    RUNNER_OS: 'Windows',
+    RUNNER_TEMP: dir,
+    APPDATA: path.join(dir, 'Roaming'),
+    GITHUB_STEP_SUMMARY: path.join(dir, 'summary'),
+    GITHUB_OUTPUT: path.join(dir, 'outputs'),
+    EXPECTED_SETUP: createHash('sha256').update(data).digest('hex'),
+    EXPECTED_ARCHIVE: archiveHash,
+  };
+  await mkdir(env.APPDATA);
+  await mkdir(path.dirname(modules), { recursive: true });
+  await writeFile(path.join(dir, 'package.json'), JSON.stringify({ version }));
+  await writeFile(setup, data);
+  await writeFile(path.join(app, 'CodeKiln.exe'), 'app');
+  await writeFile(`${modules}.tar`, 'archive');
+  await writeFile(`${modules}.tar.sha256`, `${archiveHash}\n`);
+  return { env, setup, version, app, modules };
+}
+
+test('Windows 归档门实测文件数严格小于 2000，拒绝残留目录、缺失和损坏的归档', async (t) => {
+  const { env, app, modules } = await windowsFixture(t);
+  const check = () =>
+    promisify(execFile)(process.execPath, [windowsScript, 'files'], {
+      cwd: env.RUNNER_TEMP,
+      env: { ...process.env, ...env },
+    });
+  await mkdir(modules);
+  await assert.rejects(check);
+  await rm(modules, { recursive: true });
+  await rm(`${modules}.tar`);
+  await assert.rejects(check);
+  await writeFile(`${modules}.tar`, 'bad');
+  await assert.rejects(check);
+  await writeFile(`${modules}.tar`, 'archive');
+  for (let i = 0; i < 1996; i++) await writeFile(path.join(app, `file-${i}`), '');
+  await check();
+  const summary = await readFile(env.GITHUB_STEP_SUMMARY, 'utf8');
+  assert.match(summary, /1999 files/);
+  assert.ok(summary.includes(`installer ${data.length} bytes`));
+  const outputs = await readFile(env.GITHUB_OUTPUT, 'utf8');
+  assert.ok(
+    outputs.includes(`archive=${archiveHash}`) && outputs.includes(`setup=${env.EXPECTED_SETUP}`)
+  );
+  await writeFile(path.join(app, '.hidden'), '');
+  await assert.rejects(check);
+});
+
+test('Windows NSIS 拒绝本机、有现存安装、异常路径、非手动迁移与篡改包，均不启进程', async (t) => {
+  const fixture = await windowsFixture(t);
+  const { smokeWindows } = await import('./verify-windows.mjs');
+  let starts = 0;
+  const options = { ...fixture, registry: () => null, run: () => starts++ };
+  for (const bad of [
+    { GITHUB_ACTIONS: 'false' },
+    { RUNNER_ENVIRONMENT: 'self-hosted' },
+    { RUNNER_TEMP: 'relative' },
+    { EXPECTED_SETUP: '0'.repeat(64) },
+  ]) {
+    await assert.rejects(smokeWindows({ ...options, env: { ...fixture.env, ...bad } }));
+  }
+  await assert.rejects(smokeWindows({ ...options, registry: () => ({ location: 'existing' }) }));
+  const downloads = [];
+  const migrate = {
+    ...options,
+    migrate: true,
+    download(url, file) {
+      downloads.push(url);
+      return writeFile(file, 'not the pinned installer');
+    },
+  };
+  await assert.rejects(
+    smokeWindows({ ...migrate, env: { ...fixture.env, GITHUB_EVENT_NAME: 'push' } })
+  );
+  await assert.rejects(smokeWindows(migrate));
+  assert.deepEqual(downloads, [
+    'https://github.com/tingyuxuan123/CodeKiln/releases/download/windows-v0.3.66/CodeKiln-Setup-0.3.66.exe',
+  ]);
+  assert.equal(starts, 0);
+});
+
+test('Windows NSIS 模拟首装、同版重装、卸载，校验真实临时目录、哨兵、路径和退出状态', async (t) => {
+  const fixture = await windowsFixture(t);
+  const { env, app, setup } = fixture;
+  const { smokeWindows } = await import('./verify-windows.mjs');
+  const dataDir = path.join(env.APPDATA, 'enso-code');
+  let record = null;
+  const calls = [];
+  const options = {
+    ...fixture,
+    registry: () => record,
+    async run(file, args, opts) {
+      calls.push(args);
+      assert.ok(opts.windowsVerbatimArguments && opts.timeout > 0);
+      // NSIS upgrades stage the old installation by renaming files into $PLUGINSDIR.
+      assert.equal(opts.env?.TEMP, env.RUNNER_TEMP);
+      assert.equal(opts.env?.TMP, env.RUNNER_TEMP);
+      if (!record) {
+        assert.equal(file, setup);
+        const location = args.at(-1).slice(3);
+        assert.deepEqual(args, ['/S', '/currentuser', `/D=${location}`]);
+        assert.ok(location.startsWith(`${env.RUNNER_TEMP}${path.sep}`) && !location.includes('"'));
+        record = {
+          location,
+          version,
+          uninstall: `"${path.join(location, 'Uninstall CodeKiln.exe')}" /currentuser`,
+        };
+      } else {
+        await rm(record.location, { recursive: true });
+        if (file !== setup) {
+          assert.equal(await readFile(file, 'utf8'), 'uninstaller');
+          assert.deepEqual(args, ['/S', '/currentuser', `_?=${record.location}`]);
+          record = null;
+          return { status: 0 };
+        }
+        assert.deepEqual(args, ['--updated']);
+        assert.ok(existsSync(dataDir));
+      }
+      await cp(app, record.location, { recursive: true });
+      await writeFile(path.join(record.location, 'Uninstall CodeKiln.exe'), 'uninstaller');
+      return { status: 0 };
+    },
+  };
+  await smokeWindows(options);
+  assert.equal(calls.length, 3);
+  assert.equal(record, null);
+  assert.equal(existsSync(dataDir), false);
+  assert.match(await readFile(env.GITHUB_STEP_SUMMARY, 'utf8'), /same-version reinstall/);
+  for (const status of [1, null]) {
+    let attempts = 0;
+    await assert.rejects(
+      smokeWindows({ ...options, run: () => ({ status, attempt: ++attempts }) })
+    );
+    assert.equal(attempts, 1);
+  }
 });
 
 test('Windows 手动安装提供目录选择，默认不强制全用户安装', async () => {
