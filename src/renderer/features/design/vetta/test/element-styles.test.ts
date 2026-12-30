@@ -8,6 +8,23 @@ const source = 'export const frame = {width: 750, height: 2400};\r\nexport defau
 const key = "1.2.3:ad298e22";
 const style = { left: -18, top: 22, color: "#1188aa" };
 
+it("stores literal text separately from styles and keeps the frame executable unchanged", () => {
+	const text = "确认\n</script><b>🪴</b>\u2028alert(1)\u2029// @vetd-element-styles $&";
+	const label = updateElementRule(source, key, {}, text)!;
+	expect(elementRules(label)).toEqual([{ key, style: {}, text }]);
+	expect(label).not.toContain("</script>");
+	expect(parse(label, { sourceType: "module", plugins: ["jsx", "typescript"] }).program.body).toHaveLength(2);
+	const painted = updateElementRule(label, key, style)!;
+	expect(elementRules(painted)).toEqual([{ key, style, text }]);
+	expect(elementRules(updateElementRule(painted, key, {}, "继续")!)).toEqual([{ key, style, text: "继续" }]);
+	expect(updateElementRule(painted, key, null)).toBe(source);
+	expect(updateElementRule(source, key, {}, "x".repeat(8193))).toBeNull();
+	const item = { key, kind: "text", name: "short", text, style: { ...style, width: 80, height: 30 } };
+	expect(parseElementLayers([item])).toEqual([item]);
+	expect(parseElementLayers([{ ...item, kind: "group" }])).toBeNull();
+	expect(parseElementLayers([{ ...item, text: { html: "x" } }])).toBeNull();
+});
+
 it("merges only the targeted instance, keeps the component code intact and removes the last rule cleanly", () => {
 	const first = updateElementRule(source, key, style)!;
 	expect(first.startsWith(source)).toBe(true);
@@ -141,4 +158,66 @@ it("does not transfer edits to the next order when filtering or replacing a row 
 	one.parentElement!.remove();
 	await vi.waitFor(() => expect(getComputedStyle(two).opacity).not.toBe("0.41"));
 	expect(measureElementLayers()[0].key).not.toBe(first.key);
+});
+
+it("preserves button identity and behavior through preview, cancel, save and a conditional React text change", async () => {
+	document.body.innerHTML = '<div id="root"><section><button>确认接单并冻结</button><span>余额</span></section></div>';
+	const button = document.querySelector("button")!;
+	const listener = vi.fn();
+	button.addEventListener("click", listener);
+	for (const el of document.querySelectorAll("#root *")) {
+		vi.spyOn(el, "getBoundingClientRect").mockReturnValue(new DOMRect(24, 1411, 702, 92));
+	}
+	const before = measureElementLayers();
+	const target = before[1];
+	expect(target.text).toBe("确认接单并冻结");
+	const original = button.firstChild!;
+	const edit = { key: target.key, style: { opacity: 0.6 }, text: "确认 <b>订单</b>" };
+	const stop = mountElementStyles("18");
+	cleanups.push(stop);
+	previewElementStyle(edit);
+	expect(button.textContent).toBe(edit.text);
+	expect(button.firstChild).toBe(original);
+	expect(button.childElementCount).toBe(0);
+	previewElementStyle(null);
+	expect(button.textContent).toBe("确认接单并冻结");
+	cleanups.push(registerElementStyles("18", [edit]));
+	expect(measureElementLayers().map((layer) => layer.key)).toEqual(before.map((layer) => layer.key));
+	expect(measureElementLayers()[1].text).toBe("确认接单并冻结");
+	previewElementStyle({ ...edit, text: "输入中" });
+	previewElementStyle(null);
+	expect(button.textContent).toBe(edit.text);
+	button.click();
+	expect(listener).toHaveBeenCalledOnce();
+	original.textContent = "确认接单";
+	await vi.waitFor(() => expect(getComputedStyle(button).opacity).not.toBe("0.6"));
+	expect(button.textContent).toBe("确认接单");
+	original.textContent = "确认接单并冻结";
+	await vi.waitFor(() => expect(button.textContent).toBe(edit.text));
+	stop();
+	expect(button.textContent).toBe("确认接单并冻结");
+});
+
+it("preserves separate React text nodes, sibling instances, mixed markup and form fields", () => {
+	document.body.innerHTML = '<div id="root"><span>订单号 </span><span>订单号 23</span><button>再试<i>一次</i></button><textarea>原文</textarea></div>';
+	const first = document.querySelector("span")!;
+	const number = document.createTextNode("23");
+	first.appendChild(number);
+	for (const el of document.querySelectorAll("#root *")) {
+		vi.spyOn(el, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 100, 30));
+	}
+	const [one, two, button, , input] = measureElementLayers();
+	expect(one.text).toBe("订单号 23");
+	expect(button.text).toBeUndefined();
+	expect(input.text).toBeUndefined();
+	const stop = mountElementStyles("one");
+	cleanups.push(stop, registerElementStyles("one", [one, button, input].map(({ key }) => ({ key, style: {}, text: "新内容" }))));
+	expect(first.textContent).toBe("新内容");
+	expect(first.nextElementSibling?.textContent).toBe(two.text);
+	expect(document.querySelector("button")?.innerHTML).toBe("再试<i>一次</i>");
+	expect(document.querySelector("textarea")?.value).toBe("原文");
+	stop();
+	expect(first.lastChild).toBe(number);
+	expect(number.data).toBe("23");
+	expect(first.textContent).toBe("订单号 23");
 });

@@ -1,9 +1,9 @@
 import { useTranslation } from "@vetta-org/plugin-sdk";
-import { elementRules, updateElementRule, validElementRule, type ElementLayer, type ElementStyle } from "@design-engine/src/element-styles";
+import { elementRules, updateElementRule, validElementRule, type ElementLayer, type ElementRule } from "@design-engine/src/element-styles";
 import { useEffect, useMemo, useState } from "react";
 import type { EditableLayer, LayerPatch } from "../vetd/layer-source";
 import type { LayerEditorProps } from "./LayerEditor";
-import { ColorField, type LayerActions, NumberField } from "./LayerFields";
+import { ColorField, type LayerActions, LayerText, NumberField } from "./LayerFields";
 import { colorAlpha } from "./layer-values";
 
 /** Measurements are read-only. Only a host gesture can produce a patch, always against the current frame file. */
@@ -39,10 +39,13 @@ export function useElementLayers(props: LayerEditorProps, source: string | null,
 	}, [bridge, id, enabled]);
 	const layers = useMemo(() => {
 		if (!measured || !rules) return [];
-		const edits = new Map(rules.map((rule) => [rule.key, rule.style]));
+		const edits = new Map(rules.map((rule) => [rule.key, rule]));
 		return measured.map((item, index): EditableLayer => {
-			const style = edits.get(item.key);
-			return { index, line: 0, kind: item.kind, name: item.name, style: {
+			const edit = edits.get(item.key);
+			const style = edit?.style;
+			// The list name is abbreviated. Only a complete, plain text label is editable.
+			const text = item.text === undefined ? undefined : edit?.text ?? item.text;
+			return { index, line: 0, kind: item.kind, text, name: text?.trim().slice(0, 120) ?? item.name, style: {
 				...item.style, ...style,
 				left: Number(item.style.left) + Number(style?.left ?? 0),
 				top: Number(item.style.top) + Number(style?.top ?? 0),
@@ -52,34 +55,36 @@ export function useElementLayers(props: LayerEditorProps, source: string | null,
 	const index = measured?.findIndex((item) => item.key === key) ?? -1;
 	const selected = layers[index];
 	const item = measured?.[index];
-	const saved = rules?.find((rule) => rule.key === key)?.style;
+	const saved = rules?.find((rule) => rule.key === key);
 	function pick(next: number | null) {
 		setDraft(null);
 		bridge.previewElementStyle(id, null);
 		setKey(next === null ? null : measured?.[next]?.key ?? null);
 	}
 	// The surface works in frame pixels. A flex/grid item must keep its natural layout slot.
-	function offsets(patch: LayerPatch): ElementStyle | null {
-		if (!item || !patch.style || patch.text !== undefined) return null;
-		const { width, height, ...style } = patch.style;
+	function proposed(patch: LayerPatch): ElementRule | null {
+		if (!item || !key || (patch.text !== undefined && item.text === undefined)) return null;
+		const { width, height, ...style } = patch.style ?? {};
 		for (const axis of ["left", "top"]) {
 			if (style[axis] === undefined) continue;
 			style[axis] = Number((Number(style[axis]) - Number(item.style[axis])).toFixed(2));
 		}
-		return validElementRule({ key, style }) ? style : null;
+		const text = patch.text ?? saved?.text;
+		const rule = { key, style: { ...saved?.style, ...style }, ...(text === undefined ? {} : { text }) };
+		return validElementRule(rule) ? rule : null;
 	}
 	const actions: LayerActions = {
 		preview(patch) {
-			const style = patch && offsets(patch);
-			setDraft(style ? patch : null);
-			bridge.previewElementStyle(id, key && style ? { key, style: { ...saved, ...style } } : null);
+			const rule = patch && proposed(patch);
+			setDraft(rule ? patch : null);
+			bridge.previewElementStyle(id, rule);
 		},
 		commit(patch) {
-			const style = offsets(patch);
+			const rule = proposed(patch);
 			setDraft(null);
-			if (!source || !key || !style) return bridge.previewElementStyle(id, null);
-			const after = updateElementRule(source, key, style);
-			bridge.previewElementStyle(id, after && after !== source ? { key, style: { ...saved, ...style } } : null);
+			if (!source || !rule) return bridge.previewElementStyle(id, null);
+			const after = updateElementRule(source, rule.key, rule.style, rule.text);
+			bridge.previewElementStyle(id, after && after !== source ? rule : null);
 			replace(after);
 		},
 	};
@@ -103,6 +108,10 @@ export function ElementProperties({ layer, actions, reset }: { layer: EditableLa
 			<strong className="min-w-0 flex-1 truncate" title={layer.name}>{layer.name || t(`layer.${layer.kind}`)}</strong>
 			<button type="button" disabled={!reset} aria-label={t("layer.resetElement")} className="shrink-0 rounded px-1.5 py-1 text-muted-foreground enabled:hover:bg-accent disabled:opacity-40" onClick={reset}>{t("layer.resetElement")}</button>
 		</div>
+		{layer.text !== undefined && <section className="flex flex-col gap-2">
+			<h4 className="font-medium">{t("layer.text")}</h4>
+			<LayerText value={layer.text} actions={actions} />
+		</section>}
 		<div className="grid grid-cols-2 gap-2">
 			<NumberField name="left" short="X" value={style.left} actions={actions} patch={(left) => ({ style: { left } })} />
 			<NumberField name="top" short="Y" value={style.top} actions={actions} patch={(top) => ({ style: { top } })} />

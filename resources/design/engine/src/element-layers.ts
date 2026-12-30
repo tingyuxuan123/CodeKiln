@@ -1,5 +1,44 @@
-import { ELEMENT_LIMIT, type ElementLayer, type ElementRule, type ElementStyle, validElementRule } from "./element-styles";
+import { ELEMENT_LIMIT, type ElementLayer, type ElementRule, type ElementStyle, validElementRule, validElementText } from "./element-styles";
 import { validStyle } from "./layer-style";
+
+type TextEdits = Map<Text, { original: string; shown: string }>;
+const labelTags = "a,button,label,span,div,p,b,strong,em,i,u,small,s,li,td,th,dt,dd,h1,h2,h3,h4,h5,h6,code,pre,time,figcaption,summary";
+
+function labelNodes(node: HTMLElement): Text[] {
+	if (node.childElementCount || node.isContentEditable || !node.matches(labelTags)) return [];
+	return Array.from(node.childNodes).filter((child): child is Text => child instanceof Text);
+}
+
+function originalValue(node: Text) {
+	const edit = active?.text.get(node);
+	return edit && node.data === edit.shown ? edit.original : node.data;
+}
+
+// Identify both the label and its ancestors using React's original content. A preview
+// must not invalidate its own key, a sibling's saved style, or another edit in this row.
+function identityText(node: HTMLElement) {
+	if (!active?.text.size) return (node.textContent ?? "").slice(0, 2048);
+	const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+	let text = "";
+	for (let child = walker.nextNode(); child && text.length < 2048; child = walker.nextNode()) {
+		if (child instanceof Text) text += originalValue(child);
+	}
+	return text.slice(0, 2048);
+}
+
+// Keep React's nodes and handlers intact. Never restore over a newer conditional label.
+function syncText(edits: TextEdits, next: Map<Text, string>) {
+	for (const [node, edit] of edits) {
+		if (next.has(node)) continue;
+		if (node.data === edit.shown) node.data = edit.original;
+		edits.delete(node);
+	}
+	for (const [node, shown] of next) {
+		const original = originalValue(node);
+		if (node.data !== shown) node.data = shown;
+		edits.set(node, { original, shown });
+	}
+}
 
 // A sibling index alone can target another order after filtering. Include the rendered
 // content of repeated containers, without saving any customer text in the frame source.
@@ -24,7 +63,7 @@ function elementKey(element: HTMLElement, root: HTMLElement) {
 		const tag = node.tagName;
 		if (node === element || node === element.parentElement || node.matches("section,article,li,tr") ||
 			siblings.some((item) => item !== node && item.tagName === tag)) {
-			add((node.textContent ?? "").slice(0, 2048));
+			add(identityText(node));
 		}
 		node = parent;
 	}
@@ -66,17 +105,17 @@ export function measureElementLayers(): ElementLayer[] {
 			fontSize: Number.parseFloat(computed.fontSize), fontWeight: Number.parseFloat(computed.fontWeight),
 			letterSpacing: Number.parseFloat(computed.letterSpacing), borderRadius: Number.parseFloat(computed.borderTopLeftRadius),
 		})) if (validStyle(name === "background" ? "color" : name, value)) style[name] = value;
-		const text = Array.from(node.childNodes).filter((child) => child.nodeType === Node.TEXT_NODE)
-			.map((child) => child.textContent).join("").trim();
+		const content = labelNodes(node).map(originalValue).join("");
+		const text = content.trim() && validElementText(content) ? content : undefined;
 		const label = node.getAttribute("aria-label") || node.getAttribute("alt") || node.getAttribute("placeholder");
 		const kind = node instanceof HTMLImageElement ? "image" : text ? "text" : node.childElementCount ? "group" : "shape";
-		const name = text || label || (node.textContent ?? "").trim().replace(/\s+/g, " ");
-		layers.push({ key, kind, name: name.slice(0, 120), style });
+		const name = text?.trim() || label || (node.textContent ?? "").trim().replace(/\s+/g, " ");
+		layers.push({ key, kind, name: name.slice(0, 120), style, ...(text === undefined ? {} : { text }) });
 	}
 	return layers;
 }
 
-function ruleCss(root: HTMLElement, { key, style }: ElementRule) {
+function ruleCss(root: HTMLElement, { key, style, text }: ElementRule, labels: Map<Text, string>) {
 	const path = key.split(":")[0].split(".").map(Number);
 	let node: Element = root;
 	for (const n of path) {
@@ -85,6 +124,10 @@ function ruleCss(root: HTMLElement, { key, style }: ElementRule) {
 		node = child;
 	}
 	if (!(node instanceof HTMLElement) || elementKey(node, root) !== key) return "";
+	if (text !== undefined) {
+		const nodes = labelNodes(node);
+		for (const [index, child] of nodes.entries()) labels.set(child, index ? "" : text);
+	}
 	const css = document.createElement("div").style;
 	const set = (name: string, value: string) => css.setProperty(name, value, "important");
 	// Relative to the live layout, not a frozen left/top. Inline text boxes do not support translate.
@@ -106,7 +149,7 @@ function ruleCss(root: HTMLElement, { key, style }: ElementRule) {
 }
 
 const saved = new Map<string, ElementRule[]>();
-let active: { id: string; refresh(): void; draft: ElementRule | null } | undefined;
+let active: { id: string; refresh(): void; draft: ElementRule | null; text: TextEdits } | undefined;
 
 export function registerElementStyles(id: string, rules: ElementRule[]) {
 	saved.set(id, rules);
@@ -129,18 +172,22 @@ export function mountElementStyles(id: string | null) {
 	const root = document.getElementById("root");
 	if (!id || !root) return () => {};
 	const sheet = document.createElement("style");
-	const state = { id, draft: null as ElementRule | null, refresh };
+	const state = { id, draft: null as ElementRule | null, refresh, text: new Map<Text, { original: string; shown: string }>() };
 	const observer = new MutationObserver(refresh);
 	function refresh() {
 		const rules = saved.get(state.id) ?? [];
 		const draft = state.draft;
+		const labels = new Map<Text, string>();
 		if (!rules.length && !draft) {
 			observer.disconnect();
+			syncText(state.text, labels);
 			sheet.remove();
 			return;
 		}
-		const css = rules.filter((rule) => rule.key !== draft?.key).map((rule) => ruleCss(root!, rule)).join("\n") +
-			(draft ? ruleCss(root!, draft) : "");
+		const css = rules.filter((rule) => rule.key !== draft?.key).map((rule) => ruleCss(root!, rule, labels)).join("\n") +
+			(draft ? ruleCss(root!, draft, labels) : "");
+		syncText(state.text, labels);
+		observer.takeRecords();
 		if (sheet.textContent !== css) sheet.textContent = css;
 		if (!sheet.isConnected) {
 			document.head.append(sheet);
@@ -152,6 +199,7 @@ export function mountElementStyles(id: string | null) {
 	return () => {
 		if (active === state) active = undefined;
 		observer.disconnect();
+		syncText(state.text, new Map());
 		sheet.remove();
 	};
 }

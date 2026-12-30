@@ -8,7 +8,7 @@ import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 import { absolutizeCrossDriveImports, contentTypeOf, crossDriveFsPath } from "./src/cross-drive.ts";
-import { elementRules } from "./src/element-styles.ts";
+import { elementRules, stringifyElementRules } from "./src/element-styles.ts";
 
 const engineRoot = dirname(fileURLToPath(import.meta.url));
 const designRoot = resolve(process.env.VETD_SRC ?? resolve(process.cwd(), "design"));
@@ -28,7 +28,7 @@ function vetdElementStyles() {
 			if (!rules?.length) return null;
 			return { code: code + `
 ;import { registerElementStyles as __vetdRegisterStyles } from "@vetta/element-layers";
-const __vetdDisposeStyles = __vetdRegisterStyles(${JSON.stringify(frame[1])}, ${JSON.stringify(rules)});
+const __vetdDisposeStyles = __vetdRegisterStyles(${JSON.stringify(frame[1])}, ${stringifyElementRules(rules)});
 if (import.meta.hot) import.meta.hot.dispose(__vetdDisposeStyles);
 `, map: null };
 		},

@@ -797,6 +797,36 @@ it("adds a visible background to transparent text and preserves partial opacity 
 	expect(elementRules(read())?.map((rule) => rule.style.background)).toEqual(["#112233", "rgba(17,34,51,0.5)"]);
 });
 
+it("edits a component label from properties and on double-click, retaining the instance's offsets", async () => {
+	const label = { ...elements[0], name: "确认接单并冻结", text: "确认接单并冻结" };
+	const { host, world, row, read, props, saveLayerEdit, replay } = await mount(dynamic, undefined, false, undefined, [label, elements[1]]);
+	act(() => row(0).click());
+	await enterField(fieldOf(host, "left"), "315");
+	const moved = read();
+	const field = () => host.querySelector<HTMLTextAreaElement>('textarea[aria-label="layer.text"]')!;
+	expect(field()?.value).toBe(label.text);
+	type(field(), "确认接单");
+	expect(props.bridge.previewElementStyle).toHaveBeenLastCalledWith("home", { key: label.key, style: { left: 15 }, text: "确认接单" });
+	expect(read()).toBe(moved);
+	await command(field(), "Enter");
+	const changed = read();
+	expect(elementRules(changed)).toEqual([{ key: label.key, style: { left: 15 }, text: "确认接单" }]);
+	expect(row(0).textContent).toContain("确认接单");
+	expect(row(1).textContent).toContain("保证金");
+	const surface = world.querySelector<HTMLElement>("[data-layer-surface]")!;
+	act(() => { surface.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, clientX: 164, clientY: 215 })); });
+	const inline = world.querySelector("textarea")!;
+	expect(inline?.value).toBe("确认接单");
+	type(inline, "草稿");
+	await command(inline, "Escape");
+	expect(read()).toBe(changed);
+	expect(saveLayerEdit).toHaveBeenCalledTimes(2);
+	replay(moved);
+	expect(field().value).toBe(label.text);
+	replay(changed);
+	expect(field().value).toBe("确认接单");
+});
+
 it("does not expose editing handles for a flattened image", async () => {
 	const { world, host, saveLayerEdit } = await mount(moonvyFrame({ title: "原图", width: 750, height: 1547, original: "original.png", slices: new Map(), genome: null }).source);
 	expect(host.textContent).toContain("layer.unsupported");
