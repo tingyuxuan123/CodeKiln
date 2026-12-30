@@ -51,6 +51,7 @@ interface Scene {
 	paintTick: number;
 	mounted?: boolean;
 	parked?: boolean;
+	rasters?: ReturnType<typeof frameRasterView>;
 }
 
 function mountFrame(scene: Scene): { host: HTMLElement; update(next: Scene): Promise<void>; cleanup(): void } {
@@ -75,7 +76,7 @@ function mountFrame(scene: Scene): { host: HTMLElement; update(next: Scene): Pro
 				mounted={current.mounted ?? true}
 				live={current.live}
 				parked={current.parked ?? false}
-				rasters={rasters}
+				rasters={current.rasters ?? rasters}
 				reloadNonce={0}
 				paintTick={current.paintTick}
 				moveDelta={null}
@@ -129,6 +130,35 @@ function rasterCovers(host: HTMLElement): boolean {
 	if (!img) throw new Error("raster not rendered");
 	return img.style.opacity === "1";
 }
+
+it("改稿后取消选中，新图解码前保持实时画面，不让已解码的旧图重新盖上来", async () => {
+	installRaf();
+	const scene = mountFrame({ live: true, paintTick: 0 });
+	const decoded = Promise.withResolvers<void>();
+	const decode = vi.spyOn(HTMLImageElement.prototype, "decode").mockReturnValue(decoded.promise);
+	try {
+		const old = scene.host.querySelector("img")!;
+		act(() => { old.dispatchEvent(new Event("load")); });
+		await scene.update({ live: true, paintTick: 1 });
+		await paintFrame();
+		await paintFrame();
+		const iframe = scene.host.querySelector("iframe")!;
+		const url = "data:image/jpeg;base64,updated";
+		const rasters = frameRasterView(url, 390, 844, 1);
+		rasters.setSettled({ zoom: 1, viewport: { x: 0, y: 0, width: 390, height: 844 } });
+		await scene.update({ live: false, paintTick: 1, rasters });
+		const updated = scene.host.querySelector<HTMLImageElement>(`img[src="${url}"]`)!;
+		act(() => { updated.dispatchEvent(new Event("load")); });
+		expect(iframe.style.display).toBe("block");
+		expect(old.isConnected && old.style.opacity === "1").toBe(false);
+		await act(async () => decoded.resolve());
+		expect(iframe.style.display).toBe("none");
+		expect(updated.style).toMatchObject({ opacity: "1", visibility: "visible" });
+	} finally {
+		decode.mockRestore();
+		scene.cleanup();
+	}
+});
 
 it("收到画好的信号后仍多盖两帧，等跨源子帧的合成面提交上来", async () => {
 	installRaf();

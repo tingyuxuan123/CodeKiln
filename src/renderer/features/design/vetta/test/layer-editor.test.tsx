@@ -6,6 +6,7 @@ import { LayerEditor, type LayerEditorProps } from "../src/canvas/LayerEditor";
 import { LayerLocks } from "../src/canvas/layer-locks";
 import { parseLayers } from "../src/vetd/layer-source";
 import { elementRules, type ElementLayer } from "@design-engine/src/element-styles";
+import { createLayerPreview } from "@design-engine/src/layer-preview";
 import type { LayerRemap, LayerTransition } from "../src/vetd/layer-remap";
 
 vi.mock("@vetta-org/plugin-sdk", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
@@ -54,7 +55,7 @@ async function mount(initial = source, slowSave?: Promise<boolean>, unmeasured: 
 		} },
 		bridge: { previewLayer, readElementLayers: vi.fn(async () => elements), previewElementStyle: vi.fn() },
 		view: { worldRef: { current: world }, containerRef: { current: host }, viewportRef: { current: { x: 0, y: 0, zoom: 0.5 } }, sizeRef: { current: { width: 1280, height: 900 } }, commitViewport: vi.fn(), zoomBy: vi.fn() },
-		panActive: false, handActive: false, onHandChange: vi.fn(), revision: 0, onClose: vi.fn(), onReferences: vi.fn(), dock: host, importImage, fitRef: { current: null }, locks: new LayerLocks(),
+		panActive: false, handActive: false, onHandChange: vi.fn(), onEditStart: vi.fn(), revision: 0, onClose: vi.fn(), onReferences: vi.fn(), dock: host, importImage, fitRef: { current: null }, locks: new LayerLocks(),
 	};
 	if (unmeasured) {
 		props.view.sizeRef.current = { width: 0, height: 0 };
@@ -708,6 +709,33 @@ it.each(["static", "rendered"])("allows hand panning and switching back without 
 	expect(tool("select").getAttribute("aria-pressed")).toBe("true");
 	expect(props.onClose).not.toHaveBeenCalled();
 	expect(saveLayerEdit).not.toHaveBeenCalled();
+});
+
+it("拖动松手后保存期间保留最终位置，写入冲突时撤回预览", async () => {
+	const save = Promise.withResolvers<boolean>();
+	const { props, world, previewLayer, saveLayerEdit } = await mount(source, save.promise);
+	const root = document.createElement("div");
+	root.id = "root";
+	root.innerHTML = `<div><div data-vetd-source="frames/home.tsx:${parseLayers(source)[0].line}" style="position:absolute;left:210px;top:401px"></div></div>`;
+	document.body.append(root);
+	cleanups.push(() => root.remove());
+	const layer = root.querySelector<HTMLElement>("[data-vetd-source]")!;
+	const show = createLayerPreview(() => "home");
+	previewLayer.mockImplementation((_, draft) => show(draft));
+	const surface = world.querySelector<HTMLElement>("[data-layer-surface]")!;
+	surface.setPointerCapture = vi.fn();
+	const point = (type: string, x: number, y: number) => act(async () => {
+		surface.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 1, clientX: x, clientY: y, ctrlKey: true }));
+	});
+	await point("pointerdown", 120, 215);
+	await point("pointermove", 125, 220);
+	expect(props.onEditStart).not.toHaveBeenCalled();
+	await point("pointerup", 130, 230);
+	expect(saveLayerEdit).toHaveBeenCalledOnce();
+	expect(layer.style).toMatchObject({ left: "230px", top: "431px" });
+	expect(props.onEditStart).toHaveBeenCalledWith("home");
+	await act(async () => save.resolve(false));
+	expect(layer.style).toMatchObject({ left: "210px", top: "401px" });
 });
 
 it("lets middle-button drags reach the canvas without selecting the layer under the pointer", async () => {

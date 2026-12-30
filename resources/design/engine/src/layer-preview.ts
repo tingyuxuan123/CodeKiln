@@ -10,6 +10,14 @@ export interface LayerPreview {
 	text?: string;
 }
 
+export function onLayerRefresh(hot: { on(event: "vite:beforeUpdate", run: () => void): void }, clear: () => void) {
+	// Vite 通知时新模块尚未加载。紧贴 React 提交前撤回临时样式，避免中间画出旧坐标，
+	// 也避免提交后再撤回时把与预览相同的新值当成草稿。
+	const dev = window as Window & { __registerBeforePerformReactRefresh?: (run: () => void) => void };
+	if (typeof dev.__registerBeforePerformReactRefresh === "function") dev.__registerBeforePerformReactRefresh(clear);
+	else hot.on("vite:beforeUpdate", clear);
+}
+
 export function createLayerPreview(getFrameId: () => string | null) {
 	let restore: (() => void)[] = [];
 	return (input: LayerPreview | readonly LayerPreview[] | null): void => {

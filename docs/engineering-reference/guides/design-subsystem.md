@@ -116,10 +116,16 @@ Open Vetta 的业务代码保留在 `src/renderer/features/design/vetta/`，宿�
   撤销重做串行，已有 `design.fs` 的 `replaceFrameSource` 在 Main 按规范路径排队，核对整份源码后再替换，
   冲突不回退到普通写入。切稿和历史恢复先等待已提交编辑。回归：`layer-editor.test.tsx`、`layer-source.test.ts`、
   `layer-preview.test.ts`、`undo-redo.test.ts`、`src/main/services/design/fs.test.ts`。
+- 图层移动后平移或缩放时若闪回旧位置，同时核对 iframe 内的坐标和外层位图的可见性。`covered` 只说明基础块齐全，
+  选中帧的旧图会等到取消选中后才重截。提交编辑时立即让旧图失效，基础块全部匹配当前版本后才可替代实时画面。
+  新图解码时，有实时画面可用就不能拿上一版已解码的图垫底。回归见 `frame-handoff.test.tsx`。
+  松手后的坐标预览保留到 React 刷新前再清理。升级 `@vitejs/plugin-react` 时复核 `__registerBeforePerformReactRefresh`
+  及缺少该钩子时的 Vite 回退，逐帧检查松手后立即平移。回归见 `frame-raster.test.ts`、`layer-preview.test.ts`、`layer-editor.test.tsx`。
 - 没有静态可编辑层的组件画框通过 `measure-layers` 读取渲染后的元素。空白可绘制画框和月维整图保留原处理。
   图层面板只把位置偏移、白名单样式和用户输入的纯文本写到当前画框末尾的单行 `// @vetd-element-styles` JSON，
-  复用源码比对和撤销。不改共享组件，不用列表截断的名称替代正文。只有无子元素的普通文字标签可以改字，
-  按原始文本计算自身与祖先的指纹，保留 React 文本节点，撤回时不覆盖已更新的条件分支。引擎在开发和导出时都读取这份数据，
+  复用源码比对和撤销。不改共享组件，不用列表截断的名称替代正文。普通文字标签可改字，带独立按钮或无文字图标的
+  标题栏也可编辑唯一一段直属文字。只更新原文本节点，保留按钮和事件，不拼接跨元素的富文本。
+  按原始文本计算自身与祖先的指纹，撤回时不覆盖已更新的条件分支。引擎在开发和导出时都读取这份数据，
   按画框、DOM 路径及内容指纹核对目标，筛选导致同一位置换行时停止应用。新引擎文件同步登记 `engine-files.ts`。
   回归见 `element-styles.test.ts`、`bridge-hub-lifecycle.test.tsx`、`layer-editor.test.tsx` 和 `engine-files.test.ts`。
 - 图层吸附在画框局部坐标按 `4 / zoom` 求解，绘制、移动与缩放的预览和提交共用 `layer-snapping.ts`；

@@ -5,8 +5,17 @@ type TextEdits = Map<Text, { original: string; shown: string }>;
 const labelTags = "a,button,label,span,div,p,b,strong,em,i,u,small,s,li,td,th,dt,dd,h1,h2,h3,h4,h5,h6,code,pre,time,figcaption,summary";
 
 function labelNodes(node: HTMLElement): Text[] {
-	if (node.childElementCount || node.isContentEditable || !node.matches(labelTags)) return [];
-	return Array.from(node.childNodes).filter((child): child is Text => child instanceof Text);
+	if (node.isContentEditable || !node.matches(labelTags)) return [];
+	const direct = Array.from(node.childNodes).filter((child): child is Text => child instanceof Text);
+	if (!node.childElementCount) return direct;
+	// A header can own a single label alongside a close button or an empty icon.
+	// Never join text across elements or include a child's own caption in the edit.
+	const label = direct.filter((text) => originalValue(text).trim());
+	if (label.length !== 1) return [];
+	for (const child of node.children) {
+		if (!child.matches("button,[role=button]") && identityText(child).trim()) return [];
+	}
+	return label;
 }
 
 function originalValue(node: Text) {
@@ -16,7 +25,7 @@ function originalValue(node: Text) {
 
 // Identify both the label and its ancestors using React's original content. A preview
 // must not invalidate its own key, a sibling's saved style, or another edit in this row.
-function identityText(node: HTMLElement) {
+function identityText(node: Element) {
 	if (!active?.text.size) return (node.textContent ?? "").slice(0, 2048);
 	const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
 	let text = "";

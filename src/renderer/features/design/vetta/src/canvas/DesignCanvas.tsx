@@ -2031,7 +2031,7 @@ export function DesignCanvas({
 			{editingLayers && (editedFrame ? (
 				<Suspense fallback={null}>
 					<LayerEditor key={`${session.vetdPath}:${port}:${editedFrame.id}`} locks={layerLocks} frame={manifest.frames.find((f) => f.id === editedFrame.id) ?? editedFrame}
-						handActive={layerHand} onHandChange={setLayerHand}
+						handActive={layerHand} onHandChange={setLayerHand} onEditStart={invalidateRaster}
 						paintTick={paintTicks.get(editedFrame.id) ?? 0}
 						dock={layerDock} importImage={frameAssets.canImportAsset ? frameAssets.importLayerImage : undefined} fitRef={fitLayerFrame}
 						frames={manifest.frames} onFrame={(id) => selectFrame(id, false)} references={references} onReferences={setReferences}

@@ -185,7 +185,7 @@ describe("useFrameRasters", () => {
 		expect(latest.isMounted("a")).toBe(false);
 	});
 
-	it("缓存与指纹对得上时热开不重截", async () => {
+	it("热开时先等指纹核对，再用匹配的缓存平移，不重截", async () => {
 		CACHED.push({
 			frameId: "a",
 			ratio: 1,
@@ -199,7 +199,12 @@ describe("useFrameRasters", () => {
 		});
 		const calls = installCapturing();
 		await mount();
-		await attach([frame("a")], stampsOf("a"));
+		await attach([frame("a")]);
+		await render({ activeFrameId: "a", interacting: true });
+		expect(latest.isLive("a")).toBe(true);
+		await act(async () => latest.setStamps(stampsOf("a")));
+		expect(latest.isParked("a")).toBe(true);
+		await render({ activeFrameId: null });
 		await advance(IDLE_MS * 10);
 		await flushMicrotasks();
 		expect(latest.rasters?.store.snapshot("a")?.covered).toBe(true);
@@ -476,6 +481,43 @@ describe("useFrameRasters", () => {
 		await render({ activeFrameId: "a", interacting: true });
 		expect(latest.isLive("a")).toBe(true);
 		expect(latest.isParked("a")).toBe(false);
+	});
+
+	it("编辑图层后再平移或缩放，选中帧不切回编辑前的位图", async () => {
+		installCapturing();
+		await mount();
+		await attach([frame("a")], stampsOf("a"));
+		await advance(IDLE_MS + 50);
+		await render({ activeFrameId: "a" });
+		// 热更新不改变画框尺寸，上一版的基础块依旧齐全。
+		await act(async () => latest.invalidate("a"));
+		expect(latest.rasters?.store.snapshot("a")?.covered).toBe(true);
+
+		await render({ activeFrameId: "a", interacting: true });
+		expect(latest.isLive("a")).toBe(true);
+		expect(latest.isParked("a")).toBe(false);
+		await render({ activeFrameId: "a" });
+		expect(latest.isLive("a")).toBe(true);
+	});
+
+	it("平移途中源码指纹更新，立即恢复实时画面，重截后可再次使用位图", async () => {
+		installCapturing();
+		await mount();
+		await attach([frame("a")], stampsOf("a"));
+		await advance(IDLE_MS + 50);
+		await render({ activeFrameId: "a", interacting: true });
+		expect(latest.isParked("a")).toBe(true);
+
+		await act(async () => latest.setStamps(new Map([["a", "s2"]])));
+		expect(latest.isLive("a")).toBe(true);
+		expect(latest.isParked("a")).toBe(false);
+
+		await render({ activeFrameId: null });
+		expect(latest.isLive("a")).toBe(true);
+		await advance(IDLE_MS + 50);
+		expect(latest.isLive("a")).toBe(false);
+		await render({ activeFrameId: "a", interacting: true });
+		expect(latest.isParked("a")).toBe(true);
 	});
 
 	it("runLive 期间强制活体，调用结束交回位图", async () => {

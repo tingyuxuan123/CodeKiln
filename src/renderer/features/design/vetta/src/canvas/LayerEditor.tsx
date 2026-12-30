@@ -41,6 +41,7 @@ export interface LayerEditorProps {
 	panActive: boolean;
 	handActive: boolean;
 	onHandChange(active: boolean): void;
+	onEditStart(frameId: string): void;
 	revision: number;
 	paintTick?: number;
 	onClose(): void;
@@ -144,12 +145,16 @@ export function LayerEditor(props: LayerEditorProps) {
 		setSelectedIndices(indices);
 	};
 	const pick = (index: number | null) => pickMany(index === null ? [] : [index]);
-	const replace = (after: string | null, transition?: LayerTransition, nudge?: readonly number[]) => {
-		clearDraft();
+	const replace = (after: string | null, transition?: LayerTransition, edit?: { patches: readonly IndexedPatch[]; kind?: "nudge" }) => {
 		const before = latest.current;
-		if (before === null || before !== source || !mounted.current) return;
-		if (after === null) { notify({ variant: "warning", message: t("layer.invalid") }); return; }
-		if (after === before) return;
+		if (before === null || before !== source || !mounted.current || after === before) return clearDraft();
+		if (after === null) { notify({ variant: "warning", message: t("layer.invalid") }); return clearDraft(); }
+		// 松手坐标可能与最后一次 pointermove 不同。先让旧位图失效，保留最终位置到引擎热更新。
+		props.onEditStart(id);
+		if (edit?.patches.some(({ patch }) => patch.style?.left !== undefined || patch.style?.top !== undefined)) {
+			previewMany(edit.patches, true);
+		} else clearDraft();
+		const nudge = edit?.kind === "nudge" ? edit.patches.map(({ index }) => index) : undefined;
 		if (transition) remap(transition.forward);
 		// Build consecutive edits on the same optimistic source; each write still compares the whole
 		// previous file in the session queue. No iframe event or path can trigger this operation.
@@ -168,15 +173,16 @@ export function LayerEditor(props: LayerEditorProps) {
 			latest.current = null;
 			locks.drop(id);
 			if (!mounted.current) return;
+			clearDraft();
 			setSource(null);
 			setReload((n) => n + 1);
 		}
 	};
 	const commitMany = (patches: readonly IndexedPatch[], kind?: "nudge") => {
 		if (!source || !patches.length || patches.some(({ index }) => locked.has(index))) { clearDraft(); return; }
-		replace(patchLayers(source, patches), undefined, kind === "nudge" ? patches.map(({ index }) => index) : undefined);
+		replace(patchLayers(source, patches), undefined, { patches, kind });
 	};
-	const previewMany = (patches: readonly IndexedPatch[] | null) => {
+	const previewMany = (patches: readonly IndexedPatch[] | null, committed = false) => {
 		if (!patches?.length || source !== latest.current) { clearDraft(); return; }
 		const next = new Map<number, LayerPatch>();
 		const previews = [];
@@ -187,7 +193,7 @@ export function LayerEditor(props: LayerEditorProps) {
 			next.set(index, normalized);
 			previews.push({ ...normalized, index, line: layer.line });
 		}
-		setDrafts(next);
+		setDrafts(committed ? new Map() : next);
 		bridge.previewLayer(id, previews.length === 1 ? previews[0] : previews);
 	};
 	const fit = useLayerFit(frame, view, { left, right, compactTab }, props.fitRef);

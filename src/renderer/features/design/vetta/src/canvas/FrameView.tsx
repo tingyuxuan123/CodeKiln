@@ -119,13 +119,14 @@ const PAINT_FALLBACK_MS = 2_500;
 interface TileImage {
 	url: string;
 	rect: TileRect;
+	generation: number;
 }
 
 function tileImages(layer: RasterLayer | null, indices?: readonly number[]): TileImage[] {
 	if (!layer) return [];
 	return Array.from(indices ?? layer.grid.keys()).flatMap((index) => {
-		const url = layer.tiles[index]?.url;
-		return url ? [{ url, rect: layer.grid[index] }] : [];
+		const tile = layer.tiles[index];
+		return tile?.url ? [{ url: tile.url, rect: layer.grid[index], generation: tile.generation }] : [];
 	});
 }
 
@@ -233,7 +234,7 @@ export const FrameView = memo(function FrameView({
 		};
 	}, []);
 
-	const { selection } = useFrameTiles(rasters, frame.id, frame);
+	const { raster, selection } = useFrameTiles(rasters, frame.id, frame);
 	const [decoded, setDecoded] = useState<ReadonlySet<string>>(() => new Set());
 	const [painted, setPainted] = useState<readonly TileImage[]>([]);
 	const under = tileImages(selection.under);
@@ -243,11 +244,12 @@ export const FrameView = memo(function FrameView({
 		if (wantedPainted) setPainted((previous) => previous.length === wanted.length &&
 			previous.every(({ url }, index) => url === wanted[index]?.url) ? previous : wanted);
 	});
-	// 最新的一层解码完成前，保留之前画好的图（以及更轻的缩略层）在底下。
+	// 新图落库和解码之间，已画好的 iframe 仍可垫底。此时只复用同版图片，防止旧图闪回。
+	const canFallback = ({ generation }: TileImage) => !mounted || !loaded || buildError !== null || generation === raster?.generation;
 	const wantedUrls = new Set(wanted.map(({ url }) => url));
-	const retired = wantedPainted ? [] : painted.filter(({ url }) => !wantedUrls.has(url));
+	const retired = wantedPainted ? [] : painted.filter((tile) => !wantedUrls.has(tile.url) && canFallback(tile));
 	const visibleUrls = new Set([...wanted, ...retired].map(({ url }) => url));
-	const backdrop = tileImages(selection.backdrop).filter(({ url }) => !visibleUrls.has(url));
+	const backdrop = tileImages(selection.backdrop).filter((tile) => !visibleUrls.has(tile.url) && canFallback(tile));
 	const images = backdrop.concat(retired, wanted);
 	const mountedUrls = useRef<ReadonlySet<string>>(new Set());
 	mountedUrls.current = new Set(images.map(({ url }) => url));

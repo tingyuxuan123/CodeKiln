@@ -13,7 +13,7 @@
  *                    | storage | status-bar-kind | layers-measured
  */
 import { pathOfFrame } from "./routes";
-import { createLayerPreview } from "./layer-preview";
+import { createLayerPreview, onLayerRefresh } from "./layer-preview";
 import { measureElementLayers, previewElementStyle } from "./element-layers";
 import { isRoundFrame } from "./round-frame";
 import { watchCustomStatusBar } from "./status-bar-probe";
@@ -667,7 +667,7 @@ export function installBridge(host: BridgeHost): void {
 	});
 
 	if (import.meta.hot) {
-		import.meta.hot.on("vite:beforeUpdate", () => { previewLayer(null); previewElementStyle(null); });
+		onLayerRefresh(import.meta.hot, () => { previewLayer(null); previewElementStyle(null); });
 		import.meta.hot.on("vite:afterUpdate", () => {
 			// Overlays may point at stale rects after an HMR swap.
 			moveOverlay(hoverOverlay, null);

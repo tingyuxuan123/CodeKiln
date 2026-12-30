@@ -1,13 +1,29 @@
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import * as preview from "@design-engine/src/layer-preview";
 
-afterEach(() => { document.body.replaceChildren(); });
+afterEach(() => { document.body.replaceChildren(); vi.unstubAllGlobals(); });
 
 function fixture() {
 	document.body.innerHTML = `<div id="root"><div><div style="left: 1px; position: absolute" data-vetd-source="frames/a.tsx:7">Hi</div><div data-vetd-source="frames/a.tsx:8"><span>Rich</span></div></div></div>`;
 	const element = document.querySelector<HTMLElement>("[data-vetd-source]")!;
 	return { element, show: preview.createLayerPreview(() => "a") };
 }
+
+it.each([true, false])("预览保持到 React 刷新前，缺少刷新钩子时沿用 Vite 清理（钩子可用 %s）", (available) => {
+	const { element, show } = fixture();
+	let viteUpdate = () => {};
+	let reactRefresh = () => {};
+	vi.stubGlobal("__registerBeforePerformReactRefresh", available ? (run: () => void) => { reactRefresh = run; } : undefined);
+	preview.onLayerRefresh({ on: (_, run) => { viteUpdate = run; } }, () => show(null));
+	show({ index: 0, line: 7, style: { left: 45 } });
+	viteUpdate();
+	expect(element.style.left).toBe(available ? "45px" : "1px");
+	reactRefresh();
+	expect(element.style.left).toBe("1px");
+	element.style.left = "45px";
+	show(null);
+	expect(element.style.left).toBe("45px");
+});
 
 it("previews a batch without ever restoring over a newer HMR write; stale or duplicate targets cancel the whole preview", () => {
 	const { element, show } = fixture();

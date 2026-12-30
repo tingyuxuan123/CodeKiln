@@ -198,6 +198,50 @@ it("preserves button identity and behavior through preview, cancel, save and a c
 	expect(button.textContent).toBe("确认接单并冻结");
 });
 
+it.each(['<span class="icon-close"></span>', '×'])("标题旁带关闭按钮时只编辑标题并保留按钮交互（%s）", async (icon) => {
+	document.body.innerHTML = `<div id="root"><div>确认接单<button aria-label="关闭">${icon}</button></div></div>`;
+	const header = document.querySelector<HTMLElement>("#root > div")!;
+	const title = header.firstChild!;
+	const close = header.querySelector("button")!;
+	const clicked = vi.fn();
+	close.addEventListener("click", clicked);
+	vi.spyOn(header, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 545, 750, 104));
+	vi.spyOn(close, "getBoundingClientRect").mockReturnValue(new DOMRect(664, 555, 80, 80));
+	const before = measureElementLayers();
+	expect(parseElementLayers(before)?.[0]).toMatchObject({ kind: "text", text: "确认接单" });
+	const edit = { key: before[0].key, style: { color: "#d80e0e" }, text: "确认订单" };
+	const stop = mountElementStyles("18");
+	cleanups.push(stop);
+	previewElementStyle(edit);
+	expect(title.textContent).toBe(edit.text);
+	previewElementStyle(null);
+	expect(title.textContent).toBe("确认接单");
+	cleanups.push(registerElementStyles("18", [edit]));
+	expect(header.firstChild).toBe(title);
+	expect(title.textContent).toBe(edit.text);
+	expect(measureElementLayers().map(({ key }) => key)).toEqual(before.map(({ key }) => key));
+	expect(header.lastElementChild).toBe(close);
+	expect(close.innerHTML).toBe(icon);
+	close.click();
+	expect(clicked).toHaveBeenCalledOnce();
+	title.textContent = "请输入支付密码";
+	await vi.waitFor(() => expect(measureElementLayers()[0].text).toBe("请输入支付密码"));
+	stop();
+	expect(title.textContent).toBe("请输入支付密码");
+});
+
+it("不拼接图标两侧的文字，也不把子层标题或富文本当作父层正文", () => {
+	document.body.innerHTML = '<div id="root"><div>已接<i></i>订单</div><div><span>标题</span><button>关闭</button></div><div>确认<b>接单</b></div></div>';
+	for (const el of document.querySelectorAll("#root > div")) {
+		vi.spyOn(el, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 750, 104));
+	}
+	const layers = measureElementLayers();
+	expect(layers.map(({ text }) => text)).toEqual([undefined, undefined, undefined]);
+	const original = document.body.innerHTML;
+	cleanups.push(mountElementStyles("18"), registerElementStyles("18", layers.map(({ key }) => ({ key, style: {}, text: "覆盖" }))));
+	expect(document.body.innerHTML).toBe(original);
+});
+
 it("preserves separate React text nodes, sibling instances, mixed markup and form fields", () => {
 	document.body.innerHTML = '<div id="root"><span>订单号 </span><span>订单号 23</span><button>再试<i>一次</i></button><textarea>原文</textarea></div>';
 	const first = document.querySelector("span")!;

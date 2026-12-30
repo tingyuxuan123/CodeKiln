@@ -14,7 +14,7 @@ import { deleteTiles, loadTiles, pruneRasters, readTileBlobs, saveFrameIndex } f
 import { createIngest, decodeDataUrl } from "./raster/ingest";
 import { type CaptureScheduler, createCaptureScheduler } from "./raster/scheduler";
 import { createRasterStore, type RasterStore } from "./raster/store";
-import { BASE_RATIO } from "./raster/types";
+import { BASE_RATIO, type FrameRaster } from "./raster/types";
 import { createRasterView, type RasterView, type SettledView } from "./raster/view";
 import type { Viewport } from "./use-viewport";
 
@@ -104,6 +104,15 @@ function attachFrames(system: RasterSystem, frames: readonly VetdFrameEntry[], p
 
 const SHARP_DISPLAY = 1.05;
 const displayScale = (): number => (window.devicePixelRatio >= SHARP_DISPLAY ? 2 : 1);
+
+// covered 包括过期的占位图。选中帧改稿后要等失焦才重截，期间不能让旧图接管实时画面。
+function freshRaster(store: RasterStore | undefined, id: string): FrameRaster | null {
+	if (!store?.isReady()) return null;
+	const raster = store.snapshot(id);
+	if (!raster?.covered) return null;
+	const base = raster.layers.find((layer) => layer.ratio === BASE_RATIO);
+	return base?.tiles.every((tile) => tile?.generation === raster.generation) ? raster : null;
+}
 
 /** 每次打开的位图库和后台调度，不把像素、队列或视口位置放进 React state。 */
 export function useFrameRasters({ cacheKey, activeFrameId, interacting, suspended, offscreen }: FrameRasterOptions): FrameRasterState {
@@ -273,13 +282,13 @@ export function useFrameRasters({ cacheKey, activeFrameId, interacting, suspende
 	}, [activeFrameId, forced, failures, suspended]);
 	mountedRef.current = mounted;
 	const subscribeCoverage = useCallback((listener: () => void) => system?.store.subscribeCoverage(listener) ?? (() => undefined), [system]);
-	const coverage = useSyncExternalStore(subscribeCoverage, () => JSON.stringify([...mounted].filter((id) => system?.store.snapshot(id)?.covered)));
+	const coverage = useSyncExternalStore(subscribeCoverage, () => JSON.stringify([...mounted].filter((id) => freshRaster(system?.store, id))));
 	const { live, parked } = useMemo(() => {
-		const covered = new Set<string>(JSON.parse(coverage));
+		const fresh = new Set<string>(JSON.parse(coverage));
 		const live = new Set<string>();
 		const parked = new Set<string>();
 		for (const id of mounted) {
-			if (forced.has(id) || !covered.has(id)) live.add(id);
+			if (forced.has(id) || !fresh.has(id)) live.add(id);
 			else if (id === activeFrameId) (interacting ? parked : live).add(id);
 		}
 		return { live, parked };
@@ -350,12 +359,8 @@ export function useFrameRasters({ cacheKey, activeFrameId, interacting, suspende
 		versionOf: useCallback((id: string) => system?.store.isReady() ? system.store.versionOf(id) : null, [system]),
 		cachedHeightOf: useCallback((id: string) => system?.store.snapshot(id)?.height ?? null, [system]),
 		freshCachedHeight: useCallback((frame: VetdFrameEntry): number | null => {
-			const raster = system?.store.snapshot(frame.id);
-			if (!raster?.covered || raster.width !== frame.width || raster.height <= frame.height || !system?.store.isReady()) {
-				return null;
-			}
-			const base = raster.layers.find((layer) => layer.ratio === BASE_RATIO);
-			return base?.tiles.every((tile) => tile !== null && tile.generation === raster.generation) ? raster.height : null;
+			const raster = freshRaster(system?.store, frame.id);
+			return raster && raster.width === frame.width && raster.height > frame.height ? raster.height : null;
 		}, [system]),
 		cachedImage: useCallback((id: string) => systemRef.current?.store.bestImage(id) ?? Promise.resolve(null), []),
 	};
