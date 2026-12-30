@@ -14,12 +14,13 @@ import type { DockDensity } from "./responsive";
 import { NotesVisibilitySwitch } from "./NotesVisibilitySwitch";
 import { DOCK_GAP, DOCK_ICON, dockMagnifyScale, dockTransition, usePrefersReducedMotion } from "./dock-magnify";
 
-export type CanvasTool = "select" | "hand" | "frame" | "note" | "layers";
+export type CanvasTool = "select" | "hand" | "frame" | "note" | "layers" | "sort" | "insert";
 
 interface ControlBarProps {
 	tool: CanvasTool;
 	allowLayers?: boolean;
 	layerDock?(node: HTMLDivElement | null): void;
+	sortTools?: ReactNode;
 	/**
 	 * 缩放读数的来源：一个「当前值 + 订阅」的二元组，而不是一个数。
 	 *
@@ -57,6 +58,7 @@ interface ControlBarProps {
 type DockSlot =
 	| { type: "divider"; key: string }
 	| { type: "layer-tools"; key: string }
+	| { type: "sort-tools"; key: string }
 	| { type: "notes-switch"; key: string }
 	| {
 			type: "item";
@@ -143,6 +145,7 @@ export function ControlBar({
 	tool,
 	allowLayers,
 	layerDock,
+	sortTools,
 	zoom: zoomSource,
 	designSystemsActive,
 	pendingNotes,
@@ -272,11 +275,12 @@ export function ControlBar({
 				content: icons.plus,
 			},
 		];
-		if (layerDock) {
+		if (layerDock || sortTools) {
 			const start = items.findIndex((item) => item.key === "select");
 			const end = items.findIndex((item) => item.key === "divider-zoom");
 			const exit = items.find((item) => item.key === "layers");
-			items.splice(start, end - start, { type: "layer-tools", key: "layer-tools" }, ...(exit ? [exit] : []));
+			if (sortTools) items.splice(start, end - start, { type: "sort-tools", key: "sort-tools" });
+			else items.splice(start, end - start, { type: "layer-tools", key: "layer-tools" }, ...(exit ? [exit] : []));
 		}
 		// 窄档收掉缩放加减：捏合 / 滚轮 / 快捷键都能缩放，百分比按钮还能一键回 100%。
 		return compact ? items.filter((slot) => slot.key !== "zoom-out" && slot.key !== "zoom-in") : items;
@@ -284,6 +288,7 @@ export function ControlBar({
 		compact,
 		allowLayers,
 		layerDock,
+		sortTools,
 		history,
 		designSystemsActive,
 		pendingNotes,
@@ -378,6 +383,7 @@ export function ControlBar({
 					onPointerLeave={resetMagnify}
 				>
 					{slots.map((slot, index) => {
+						if (slot.type === "sort-tools") return <div key={slot.key} className="flex shrink-0 items-center gap-2 self-center px-1">{sortTools}</div>;
 						if (slot.type === "layer-tools") return <div key={slot.key} className="flex shrink-0 items-center gap-0.5 self-center" ref={layerDock} />;
 						if (slot.type === "divider") {
 							return (

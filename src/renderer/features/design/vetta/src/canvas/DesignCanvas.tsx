@@ -42,6 +42,7 @@ import {
 	layoutGrid,
 	OVERVIEW_PADDING,
 	type Placement,
+	prepareFrameMove,
 } from "./arrange";
 import { ArrangeToolbar } from "./ArrangeToolbar";
 import {
@@ -74,6 +75,8 @@ import type { MaterialAction, MaterialProgress } from "./ExportMenu";
 import { byCanvasOrder } from "./frame-order";
 import { useFrameInput } from "./frame-input";
 import { type FrameMenuAnchor, FrameContextMenu } from "./FrameContextMenu";
+import { FrameMoveDialog } from "./FrameMoveDialog";
+import { FrameSortSurface, FrameSortTools } from "./FrameSort";
 import { useFrameRasters } from "./frame-raster";
 import { captureDeliveryShot } from "./delivery-capture";
 import { liveFrameIdOf, type PressHold, pressHoldOrphaned } from "./live-frame";
@@ -448,6 +451,8 @@ export function DesignCanvas({
 		}
 	};
 	const [menuAnchor, setMenuAnchor] = useState<FrameMenuAnchor | null>(null);
+	const [moveDialog, setMoveDialog] = useState(false);
+	const sorting = tool === "sort" || tool === "insert";
 	/** 正在就地重命名的 frame id（标题栏变输入框）。 */
 	const [renamingId, setRenamingId] = useState<string | null>(null);
 	/** 待确认删除的 frame id，非 null 时显示二次确认。 */
@@ -818,7 +823,9 @@ export function DesignCanvas({
 				} else if (outcome.status === "done" && outcome.ids.length > 0) {
 					if (outcome.kind === "layer") setLayerRevision((revision) => revision + 1);
 					// 选中受影响的 frame：用户一眼看到「刚才那一步」落在了哪。
-					setSelection({ kind: "frames", ids: outcome.ids });
+					// 排序可能移动了整份稿件，不能把所有补位者当作下一次移动的选区。
+					setSelection(outcome.kind === "sort" || toolRef.current === "sort" || toolRef.current === "insert"
+						? null : { kind: "frames", ids: outcome.ids });
 				}
 			} catch (error) {
 				notify({ message: t(`undo.failed.${direction}`), error });
@@ -957,14 +964,14 @@ export function DesignCanvas({
 	const bridgeEvents = useMemo<BridgeHubEvents>(
 		() => ({
 			onSelected: (frameId, payload) => {
-				if (toolRef.current === "layers") return;
+				if (toolRef.current !== "select") return;
 				setSelection(payload ? { kind: "dom", frameId, payload } : { kind: "frames", ids: [frameId] });
 			},
 			// 引擎侧 Esc 走到顶：还选着元素就只清元素（frame 仍选中，可以接着点下一个），
 			// 已经什么都没选了才真的退出这个 frame。焦点在 iframe 里时画布层收不到
 			// keydown，这两级都只能从引擎过来。
 			onExitInspect: (frameId, hadSelection) => {
-				if (toolRef.current === "layers") return;
+				if (toolRef.current !== "select") return;
 				setSelection(hadSelection ? { kind: "frames", ids: [frameId] } : null);
 			},
 			onHmrUpdated: (frameId) => {
@@ -1028,6 +1035,11 @@ export function DesignCanvas({
 				event.preventDefault();
 				setSpaceHeld(true);
 			} else if (event.key === "Escape") {
+				if (toolRef.current === "sort" || toolRef.current === "insert") {
+					if (toolRef.current === "insert" || !selectionRef.current) setTool("select");
+					setSelection(null);
+					return;
+				}
 				// 备注态优先逐级退出：草稿 → thread 弹层 → 备注工具本身。
 				if (noteDraftRef.current) {
 					setNoteDraft(null);
@@ -1061,7 +1073,7 @@ export function DesignCanvas({
 		const container = containerRef.current;
 		if (!container) return;
 		const onWheel = (event: WheelEvent): void => {
-			if (event.target instanceof Element && event.target.closest("[data-layer-panel], [data-layer-surface] textarea")) return;
+			if (event.target instanceof Element && event.target.closest("[data-layer-panel], [data-layer-surface] textarea, [data-frame-context-menu]")) return;
 			event.preventDefault();
 			view.applyWheel(event);
 		};
@@ -1102,12 +1114,17 @@ export function DesignCanvas({
 	const onBackgroundPointerDown = (event: ReactPointerEvent<HTMLDivElement>): void => {
 		containerRef.current?.focus();
 		// 右键交给上下文菜单（空白处则什么都不做），别捕获指针起手平移/框选。
-		const middlePan = editingLayers && event.button === 1;
+		const middlePan = (editingLayers || sorting) && event.button === 1;
 		if (event.button !== 0 && !middlePan) return;
 		if (panActive || middlePan) {
 			event.preventDefault();
 			(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
 			view.beginPan(event.pointerId, event.clientX, event.clientY);
+			return;
+		}
+		if (tool === "insert") {
+			setSelection(null);
+			setTool("select");
 			return;
 		}
 		if (editingLayers) {
@@ -1357,7 +1374,8 @@ export function DesignCanvas({
 
 	const resetForReload = useCallback(() => {
 		// 换稿后旧图层草稿、选区和未松手的拖拽都已失效，不能再往新布局上提交。
-		if (toolRef.current === "layers") setTool("select");
+		if (toolRef.current === "layers" || toolRef.current === "sort" || toolRef.current === "insert") setTool("select");
+		setMoveDialog(false);
 		setSelection(null);
 		setAskOpen(false);
 		setMenuAnchor(null);
@@ -1452,6 +1470,63 @@ export function DesignCanvas({
 	const orderedSelection = manifest.frames.filter((frame) => selectedIds.includes(frame.id)).sort(byCanvasOrder);
 	const canCheck = !peek && storedManifest.frames.length > 0 && offscreenRasterSupported() && !!onPreviewViewport;
 	const canArrangeAll = canEditLayers && tool !== "layers" && manifest.frames.length > 1;
+	const frameMove = useMemo(() => canArrangeAll && (sorting || menuAnchor || moveDialog)
+		? prepareFrameMove(manifest.frames, selectedIds) : null,
+	[canArrangeAll, sorting, menuAnchor, moveDialog, manifest.frames, selectedIds]);
+	const canMove = !!frameMove && frameMove.moving.length > 0 && frameMove.before.size > 0;
+	useEffect(() => {
+		if (sorting && (!canArrangeAll || (tool === "insert" && !frameMove?.moving.length))) setTool("select");
+		if (moveDialog && !canMove) setMoveDialog(false);
+	}, [sorting, canArrangeAll, tool, frameMove, moveDialog, canMove]);
+	useEffect(() => {
+		setMoveDialog(false);
+		if (toolRef.current === "sort" || toolRef.current === "insert") {
+			setTool("select");
+			setSelection(null);
+		}
+	}, [session]);
+
+	const beginSort = (next: "sort" | "insert") => {
+		if (!canArrangeAll || dragRef.current || gapDragRef.current || marqueeRef.current) return;
+		setMenuAnchor(null);
+		setOpenNoteId(null);
+		setRenamingId(null);
+		setSelection(selectedIds.length && selectedIds.length < manifest.frames.length ? { kind: "frames", ids: selectedIds } : null);
+		setTool(next);
+		containerRef.current?.focus({ preventScroll: true });
+	};
+	const endSort = () => {
+		setMenuAnchor(null);
+		setTool("select");
+		setSelection(null);
+		containerRef.current?.focus({ preventScroll: true });
+	};
+	const openPosition = () => {
+		setMenuAnchor(null);
+		setMoveDialog(true);
+	};
+	const moveFrames = (index: number) => {
+		setMenuAnchor(null);
+		setMoveDialog(false);
+		containerRef.current?.focus({ preventScroll: true });
+		if (!frameMove || dragRef.current || gapDragRef.current || marqueeRef.current) return;
+		// 保存触发的无变化扫描会按文件名重建数组，但复用未变的条目；不要因数组换引用拒绝下一次移动。
+		const current = new Set(session.manifest.frames);
+		if (current.size !== storedManifest.frames.length || !storedManifest.frames.every((frame) => current.has(frame))) return;
+		const placements = frameMove.placements(index);
+		if (!placements?.size) return;
+		session.updateFramePlacements(placements, "sort");
+		if (tool === "insert") setTool("select");
+		setSelection(tool === "sort" ? null : { kind: "frames", ids: frameMove.moving });
+		// 远距离快移后让用户看见结果；已经能看到落点时不改视角。
+		const first = session.manifest.frames.find(({ id }) => id === frameMove.moving[0]);
+		const size = sizeRef.current;
+		const vp = viewportRef.current;
+		if (first && size.width && size.height && !viewportShowsAnyFrame(vp, size, [{ ...first, height: 1 }])) {
+			view.commitViewport({ zoom: vp.zoom, x: (size.width - first.width * vp.zoom) / 2 - first.x * vp.zoom,
+				y: Math.max(80, (size.height - first.height * vp.zoom) / 2) - first.y * vp.zoom });
+		}
+	};
 	const openCheck = (frameId: string): void => setCheck({ owner: session, frameId, open: true });
 	const closeCheck = (): void => setCheck((current) => current ? { ...current, open: false } : null);
 	const mark = !peek && selection?.kind === "dom" && selection.frameId === menuAnchor?.frameId ? parseRequiredElement(selection.payload) : null;
@@ -1945,7 +2020,7 @@ export function DesignCanvas({
 						port={port}
 						getZoom={getZoom}
 						bridge={bridge}
-						selected={selectedIds.includes(frame.id)}
+						selected={!sorting && selectedIds.includes(frame.id)}
 						referenceOpacity={editedFrame && editedFrame.id !== frame.id ? references ? 0.2 : 0 : undefined}
 						entered={inspectFrameId === frame.id}
 						interactive={tool === "select" && !panActive}
@@ -1975,6 +2050,13 @@ export function DesignCanvas({
 						onRadiusCommit={commitRadius}
 					/>
 				))}
+				{sorting && frameMove && !panActive ? (
+					<FrameSortSurface move={frameMove} visible={renderedFrames} zoom={viewport.zoom} onMove={moveFrames} onMenu={openFrameMenu}
+						onPick={(id) => {
+							containerRef.current?.focus({ preventScroll: true });
+							selectFrame(id, true);
+						}} />
+				) : null}
 				{marquee ? (
 					<div
 						className="absolute border border-[var(--vetd-selected)] vetd-marquee-fill"
@@ -1986,7 +2068,7 @@ export function DesignCanvas({
 					store={notes}
 					frames={manifest.frames}
 					interactive={(tool === "select" || tool === "note") && !panActive && !suspended}
-					visible={notesVisible && !editedFrame}
+					visible={notesVisible && !editedFrame && !sorting}
 					draft={noteDraft}
 					blockedReason={blockedReason}
 					onDraftClose={closeNoteDraft}
@@ -2076,9 +2158,20 @@ export function DesignCanvas({
 			) : (
 				<div className="pointer-events-none absolute bottom-20 left-1/2 z-30 -translate-x-1/2 whitespace-nowrap rounded-full border border-border bg-popover px-3 py-1.5 text-xs text-foreground shadow-sm">{t("layer.pickFrame")}</div>
 			))}
+			{sorting && menuAnchor ? (
+				<div data-sort-menu-shield="" className="absolute inset-0 z-50"
+					onPointerDown={(event) => event.stopPropagation()}
+					onClick={() => setMenuAnchor(null)} />
+			) : null}
 			{menuAnchor ? (
 				<FrameContextMenu
 					anchor={menuAnchor}
+					move={canMove && frameMove && frameMove.moving.includes(menuAnchor.frameId) ? {
+						onPick: () => beginSort(sorting ? tool : "insert"),
+						onFirst: frameMove.canInsert(0) ? () => moveFrames(0) : undefined,
+						onLast: frameMove.canInsert(frameMove.before.size) ? () => moveFrames(frameMove.before.size) : undefined,
+						onPosition: openPosition,
+					} : undefined}
 					onRename={() => startRename(menuAnchor.frameId)}
 					onCopyImage={() => copyFrameImage(menuAnchor.frameId)}
 					onCopyFullImage={offscreenRasterSupported() ? () => copyFrameImage(menuAnchor.frameId, true) : undefined}
@@ -2150,7 +2243,8 @@ export function DesignCanvas({
 						gitSync.open(resetForReload);
 					},
 				} : undefined}
-				onArrangeAll={canArrangeAll ? handleArrangeAll : undefined}
+				sort={canArrangeAll ? { active: sorting, onToggle: sorting ? endSort : () => beginSort("sort") } : undefined}
+				onArrangeAll={canArrangeAll && !sorting ? handleArrangeAll : undefined}
 				onExport={openExport}
 				materials={{
 					selectedCount: orderedSelection.length,
@@ -2258,6 +2352,8 @@ export function DesignCanvas({
 
 			<ControlBar
 				tool={tool}
+				sortTools={sorting && frameMove ? <FrameSortTools move={frameMove} once={tool === "insert"}
+					compact={density.dock !== "full"} onPosition={openPosition} onClose={endSort} /> : undefined}
 				layerDock={editedFrame ? setLayerDock : undefined}
 				allowLayers={canEditLayers && manifest.frames.length > 0}
 				zoom={zoomSource}
@@ -2299,6 +2395,10 @@ export function DesignCanvas({
 	return (
 		<>
 			{canvas}
+			{moveDialog && canMove && frameMove ? (
+				<FrameMoveDialog frames={frameMove.ordered} selectedIds={frameMove.moving}
+					onMove={moveFrames} onClose={() => setMoveDialog(false)} />
+			) : null}
 			{deletingFrame ? (
 				<ConfirmDialog
 					title={t("canvas.frame.delete.title")}

@@ -1,4 +1,5 @@
 import { useTranslation } from "@vetta-org/plugin-sdk";
+import { ArrowDownToLine, ArrowUpToLine, ListOrdered, MousePointer2 } from "lucide-react";
 import { type JSX, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 /** 右键菜单的锚点：frameId + 容器内坐标（不受画布 transform 影响）。 */
@@ -16,6 +17,12 @@ interface FrameContextMenuProps {
 	onExportMockup(): void;
 	assetActions?: { onFill(): void; onUpload(): void; disabled: boolean };
 	requiredAction?: { marked: boolean; onToggle(): void };
+	move?: {
+		onPick(): void;
+		onFirst?: () => void;
+		onLast?: () => void;
+		onPosition(): void;
+	};
 	onDelete(): void;
 	onClose(): void;
 }
@@ -108,6 +115,7 @@ export function FrameContextMenu({
 	onExportMockup,
 	assetActions,
 	requiredAction,
+	move,
 	onDelete,
 	onClose,
 }: FrameContextMenuProps) {
@@ -133,6 +141,8 @@ export function FrameContextMenu({
 	useEffect(() => {
 		const onPointerDown = (event: PointerEvent): void => {
 			if (ref.current?.contains(event.target as Node)) return;
+			// 排序时，遮罩要吃完整次点击，不能按下就卸载、让松手落在下面的插入点上。
+			if (event.target instanceof Element && event.target.hasAttribute("data-sort-menu-shield")) return;
 			onClose();
 		};
 		const onKeyDown = (event: KeyboardEvent): void => {
@@ -143,11 +153,14 @@ export function FrameContextMenu({
 		};
 		window.addEventListener("pointerdown", onPointerDown, true);
 		window.addEventListener("keydown", onKeyDown, true);
-		window.addEventListener("wheel", onClose, true);
+		const onWheel = (event: WheelEvent): void => {
+			if (!ref.current?.contains(event.target as Node)) onClose();
+		};
+		window.addEventListener("wheel", onWheel, true);
 		return () => {
 			window.removeEventListener("pointerdown", onPointerDown, true);
 			window.removeEventListener("keydown", onKeyDown, true);
-			window.removeEventListener("wheel", onClose, true);
+			window.removeEventListener("wheel", onWheel, true);
 		};
 	}, [onClose]);
 
@@ -155,7 +168,8 @@ export function FrameContextMenu({
 		<div
 			ref={ref}
 			// 画布根节点是 select-none，菜单里的文字保持可读的常规样式即可。
-			className="absolute z-40 min-w-40 rounded-xl border border-border bg-card p-1 shadow-xl"
+			data-frame-context-menu=""
+			className="absolute z-50 max-h-[calc(100%-16px)] min-w-40 overflow-y-auto overscroll-contain rounded-xl border border-border bg-card p-1 shadow-xl"
 			style={{ left: position.x, top: position.y }}
 			// 菜单落在画布之上，别让指针手势穿到画布去（平移 / 框选）。
 			onPointerDown={(event) => event.stopPropagation()}
@@ -164,6 +178,16 @@ export function FrameContextMenu({
 			onContextMenu={(event) => event.preventDefault()}
 		>
 			<MenuItem icon={icons.rename} label={t("canvas.frame.menu.rename")} onClick={onRename} />
+			{move ? (
+				<>
+					<div className="my-1 h-px bg-border" />
+					<MenuItem icon={<MousePointer2 className="size-3.5" />} label={t("canvas.sort.pick")} onClick={move.onPick} />
+					<MenuItem icon={<ArrowUpToLine className="size-3.5" />} label={t("canvas.sort.first")} disabled={!move.onFirst} onClick={() => move.onFirst?.()} />
+					<MenuItem icon={<ArrowDownToLine className="size-3.5" />} label={t("canvas.sort.last")} disabled={!move.onLast} onClick={() => move.onLast?.()} />
+					<MenuItem icon={<ListOrdered className="size-3.5" />} label={t("canvas.sort.position")} onClick={move.onPosition} />
+					<div className="my-1 h-px bg-border" />
+				</>
+			) : null}
 			<MenuItem icon={icons.copy} label={t("canvas.frame.menu.copyImage")} onClick={onCopyImage} />
 			{onCopyFullImage ? <MenuItem icon={icons.copy} label={t("canvas.frame.menu.copyFullImage")} onClick={onCopyFullImage} /> : null}
 			<MenuItem icon={icons.mockup} label={t("canvas.frame.menu.exportMockup")} onClick={onExportMockup} />

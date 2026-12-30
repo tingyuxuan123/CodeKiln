@@ -1,6 +1,6 @@
 import type { DesignGitSyncStatus } from "@shared/types/design";
 import { useTranslation } from "@vetta-org/plugin-sdk";
-import { CloudCheck, CloudDownload, CloudOff, CloudUpload, LayoutGrid, Loader2, RefreshCw } from "lucide-react";
+import { CloudCheck, CloudDownload, CloudOff, CloudUpload, LayoutGrid, ListOrdered, Loader2, RefreshCw } from "lucide-react";
 import type { ReactNode } from "react";
 import type { CornerDensity } from "./responsive";
 import { ExportMenu, type MaterialAction, type MaterialProgress } from "./ExportMenu";
@@ -29,6 +29,7 @@ interface CanvasCornerActionsProps {
 	moonvyUpdate?: { onOpen(): void };
 	gitSync?: { status: DesignGitSyncStatus; busy: boolean; onOpen(): void };
 	onArrangeAll?(): void;
+	sort?: { active: boolean; onToggle(): void };
 	onToggleHistory(): void;
 	responsiveCheck?: { open: boolean; onOpen(): void };
 	/** 画布变窄时的档位（见 responsive.ts）；缺省 full。 */
@@ -124,6 +125,7 @@ export function CanvasCornerActions({
 	moonvyUpdate,
 	gitSync,
 	onArrangeAll,
+	sort,
 	onToggleHistory,
 	responsiveCheck,
 	density = "full",
@@ -192,6 +194,11 @@ export function CanvasCornerActions({
 					onClick={moonvyUpdate.onOpen}
 				>
 					{icons.moonvyUpdate}
+				</Action>
+			) : null}
+			{sort ? (
+				<Action label={t("canvas.sort.mode")} showLabel={density === "full"} active={sort.active} onClick={sort.onToggle}>
+					<ListOrdered className="size-4" strokeWidth={1.8} aria-hidden />
 				</Action>
 			) : null}
 			{onArrangeAll ? (

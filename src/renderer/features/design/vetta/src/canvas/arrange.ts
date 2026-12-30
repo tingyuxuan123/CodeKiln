@@ -44,10 +44,10 @@ function median(values: readonly number[]): number | null {
  * 判据是「顶边落在行首 frame 的上半高之内」：同一行的 frame 高度常常不同（一个 375
  * 高、一个 812 高），用中心点或底边都会把它们判成两行。
  */
-function clusterRows(items: readonly ArrangeItem[]): ArrangeItem[][] {
+function clusterRows<T extends ArrangeItem>(items: readonly T[]): T[][] {
 	const sorted = [...items].sort((a, b) => (a.y === b.y ? a.x - b.x : a.y - b.y));
-	const rows: ArrangeItem[][] = [];
-	let current: ArrangeItem[] = [];
+	const rows: T[][] = [];
+	let current: T[] = [];
 	let anchorY = 0;
 	let anchorHeight = 0;
 	for (const item of sorted) {
@@ -72,7 +72,10 @@ function clusterRows(items: readonly ArrangeItem[]): ArrangeItem[][] {
 
 /** 从当前摆放反推网格。items 少于 2 个时列数为 items 长度，间距取默认值。 */
 export function inferGrid(items: readonly ArrangeItem[]): GridSpec {
-	const rows = clusterRows(items);
+	return gridOfRows(clusterRows(items));
+}
+
+function gridOfRows(rows: ArrangeItem[][]): GridSpec {
 	const order = rows.flat().map((item) => item.id);
 	const columns = Math.max(1, ...rows.map((row) => row.length));
 
@@ -137,6 +140,51 @@ export function layoutGrid(items: readonly ArrangeItem[], spec: GridSpec, origin
 		y += (rowHeights[rowIndex] ?? 0) + spec.gapY;
 	});
 	return placements;
+}
+
+/** 画布点选、按序号移动和首尾快移共用同一套位置：先移出选区，再从 0 数插入点。 */
+export function prepareFrameMove<T extends ArrangeItem>(items: readonly T[], selectedIds: readonly string[]) {
+	const rows = clusterRows(items);
+	const grid = gridOfRows(rows);
+	const ordered = rows.flat();
+	const selected = new Set(selectedIds);
+	// 热区用原图的实际间距，只有提交后的网格用推断的统一间距。
+	const gap = (neighbor: ArrangeItem | undefined, distance: number) => {
+		const half = Math.max(0, distance) / 2;
+		// 所选画框只接收取消选择，整条缝由未选侧接管；指示线仍居中。
+		return { extent: neighbor && selected.has(neighbor.id) ? half * 2 : half, half };
+	};
+	const gaps = new Map<string, { before: ReturnType<typeof gap>; after: ReturnType<typeof gap> }>();
+	for (const row of rows) {
+		row.forEach((frame, i) => {
+			const prev = row[i - 1];
+			const next = row[i + 1];
+			gaps.set(frame.id, {
+				before: gap(prev, prev ? frame.x - prev.x - prev.width : 0),
+				after: gap(next, next ? next.x - frame.x - frame.width : 0),
+			});
+		});
+	}
+	const moving = grid.order.filter((id) => selected.has(id));
+	const rest = grid.order.filter((id) => !selected.has(id));
+	const before = new Map(rest.map((id, i) => [id, i]));
+	const start = grid.order.indexOf(moving[0]);
+	const original = moving.every((id, i) => grid.order[start + i] === id) ? start : -1;
+	const valid = moving.length > 0 && moving.length === selected.size && rest.length > 0;
+	const canInsert = (index: number) => valid && Number.isInteger(index) && index >= 0 && index <= rest.length && index !== original;
+	return {
+		ordered, moving, before, gaps, canInsert,
+		placements(index: number): Map<string, Placement> | null {
+			if (!canInsert(index)) return null;
+			const order = [...rest.slice(0, index), ...moving, ...rest.slice(index)];
+			const placements = layoutGrid(items, { ...grid, order }, boundsOf(items)!);
+			for (const frame of items) {
+				const next = placements.get(frame.id)!;
+				if (next.x === frame.x && next.y === frame.y) placements.delete(frame.id);
+			}
+			return placements;
+		},
+	};
 }
 
 /** 整理整份稿件时只沿用视觉顺序和原点。旧横排的巨大间隔不能带进新网格。 */

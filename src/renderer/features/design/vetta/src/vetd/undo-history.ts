@@ -10,7 +10,7 @@ import type { VetdFrameEntry } from "./manifest-types";
  */
 
 /** 一次用户操作的类别；界面据此显示「撤销 xxx」。 */
-export type UndoKind = "move" | "resize" | "arrange" | "radius" | "size" | "expand" | "create" | "delete" | "rename" | "layer";
+export type UndoKind = "move" | "resize" | "arrange" | "sort" | "radius" | "size" | "expand" | "create" | "delete" | "rename" | "layer";
 
 /** manifest 里属于「用户在画布上调的」那几个字段。radius 缺省 = 默认圆角，expanded 缺省 = 收起。 */
 export interface FrameFields {
