@@ -254,6 +254,11 @@ test('Windows Latest 防倒退执行真实 shell：按数字比较，旧版与�
     );
   await run('windows-v0.2.9', 'windows-v0.2.10');
   await run('v0.2.9', 'windows-v0.3.0');
+  // Windows-only releases can follow a combined Windows + Mac Latest.
+  await run('release-v0.3.58', 'windows-v0.3.63');
+  await assert.rejects(run('release-v0.3.63', 'windows-v0.3.63'));
+  await assert.rejects(run('release-v0.3.64', 'windows-v0.3.63'));
+  await assert.rejects(run('personal-v0.3.58', 'windows-v0.3.63'));
   // 迁移到新仓库后还没有 Latest（API 404）时，首个 Windows 版本允许成为 Latest。
   await run('', 'windows-v0.3.2', '404');
   for (const current of ['windows-v0.2.10', 'windows-v0.10.0', 'v1.0.0', 'unexpected'])
