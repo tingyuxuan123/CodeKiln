@@ -236,7 +236,7 @@ export function InteractionView({ port, session, active, trailingSlot, initialCh
 					>
 						{shellKind ? (
 							<div style={{ width: outer.width, height: outer.height, transform: `scale(${scale})`, transformOrigin: "0 0" }}>
-								<DeviceShell kind={shellKind} viewport={viewport} hideIsland={hideIsland}>
+								<DeviceShell kind={shellKind} viewport={viewport} pageScale={pageFit?.scale} hideIsland={hideIsland}>
 									{frameElement}
 								</DeviceShell>
 							</div>

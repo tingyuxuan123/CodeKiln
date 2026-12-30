@@ -101,6 +101,17 @@ describe("InteractionView", () => {
 		expect(home).toMatchObject({ width: 750, height: 1547 });
 	});
 
+	it("13 mini 预览倍图时按页面比例裁圆角，状态栏两端可见，屏幕自身不可滚动", async () => {
+		await render(fakeSession({ frames: [frame("index", 750, 1547)], interactionMode: "mobile", statusBar: "none" }).session);
+		await pickPhone("iPhone 13 mini");
+		const screen = host.querySelector<HTMLElement>(".device-screen")!;
+		expect(screen.style.borderRadius).toBe("24.5px");
+		expect(screen.parentElement!.style.borderRadius).toBe("43.5px");
+		expect(screen.style.overflow).toBe("clip");
+		await pickPhone("interaction.device.follow");
+		expect(host.querySelector<HTMLElement>(".device-screen")!.style.borderRadius).toBe("");
+	});
+
 	it.each(["none", "flat"] as const)("手选刘海机型仍遵守 %s 状态栏设置，普通宽度按设备实际尺寸重排", async (statusBar) => {
 		await render(fakeSession({ frames: [frame("index", 393, 852)], statusBar }).session);
 		await pickPhone("iPhone 14");
