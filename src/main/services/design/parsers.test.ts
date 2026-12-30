@@ -233,3 +233,20 @@ it('仅允许历史提交显式标记同步边界', () => {
   ])
     expect(parseDesignRequest('script', { ...request, payload })).toBeNull();
 });
+
+it('设计仓库导入只收不含凭据的克隆地址，取消不收任务或目录参数', async () => {
+  const { parseProjects } = await import('./parsers');
+  const url = 'https://design.test/org/studio.git';
+  expect(parseProjects({ op: 'importGit', url: ` ${url} ` })).toEqual({ op: 'importGit', url });
+  expect(parseProjects({ op: 'cancelGitImport' })).toEqual({ op: 'cancelGitImport' });
+  for (const bad of [
+    { op: 'cancelGitImport', owner: 5 },
+    { op: 'importGit', url, root },
+    { op: 'importGit', url, path: '/tmp' },
+    { op: 'importGit', url, branch: 'other' },
+    ...[null, 5, 'file:///tmp/work', '-u', 'https://me:token@design.test/org/repo.git'].map(
+      (url) => ({ op: 'importGit', url })
+    ),
+  ])
+    expect(parseProjects(bad)).toBeNull();
+});

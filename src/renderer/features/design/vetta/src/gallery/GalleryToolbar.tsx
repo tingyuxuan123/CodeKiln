@@ -35,15 +35,15 @@ export function GalleryToolbarLeft({ view, count, keyword, onKeywordChange, onBa
 					</svg>
 				</button>
 			) : null}
-			<span className="shrink-0 text-sm font-semibold text-foreground">
+			<span className="hidden shrink-0 text-sm font-semibold text-foreground md:inline">
 				{view === "projects" ? t("gallery.projects.title") : t("gallery.title")}
 			</span>
 			{view === "projects" ? (
-				<span className="shrink-0 rounded-full bg-accent px-2 py-0.5 text-[10px] text-muted-foreground">
+				<span className="hidden shrink-0 rounded-full bg-accent px-2 py-0.5 text-[10px] text-muted-foreground lg:inline">
 					{t("gallery.count", { count })}
 				</span>
 			) : null}
-			<div className="relative ml-1">
+			<div className="relative ml-1 min-w-0">
 				<svg
 					viewBox="0 0 24 24"
 					className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground"
@@ -60,7 +60,7 @@ export function GalleryToolbarLeft({ view, count, keyword, onKeywordChange, onBa
 					onChange={(event) => onKeywordChange(event.target.value)}
 					placeholder={t("gallery.search")}
 					aria-label={t("gallery.search")}
-					className="w-52 rounded-lg border border-transparent bg-accent/60 py-1.5 pl-8 pr-2.5 text-xs text-foreground outline-none transition-colors placeholder:text-muted-foreground focus:border-primary focus:bg-card"
+					className="w-24 max-w-full rounded-lg border border-transparent bg-accent/60 py-1.5 pl-8 pr-2.5 text-xs text-foreground outline-none transition-colors placeholder:text-muted-foreground focus:border-primary focus:bg-card md:w-36 xl:w-52"
 				/>
 			</div>
 		</div>
@@ -74,13 +74,14 @@ export interface GalleryToolbarRightProps {
 	onImport: () => void;
 	onMoonvy: () => void;
 	onPsImport?: () => void;
+	onGitImport?: () => void;
 	onCreate: () => void;
 }
 
-export function GalleryToolbarRight({ loading, busy, onRefresh, onImport, onMoonvy, onPsImport, onCreate }: GalleryToolbarRightProps) {
+export function GalleryToolbarRight({ loading, busy, onRefresh, onImport, onMoonvy, onPsImport, onGitImport, onCreate }: GalleryToolbarRightProps) {
 	const { t } = useTranslation();
 	return (
-		<div className="no-drag flex items-center gap-1.5">
+		<div className="no-drag flex items-center gap-0.5 whitespace-nowrap lg:gap-1.5">
 			<button
 				type="button"
 				onClick={onRefresh}
@@ -109,13 +110,23 @@ export function GalleryToolbarRight({ loading, busy, onRefresh, onImport, onMoon
 				{t("gallery.action.import")}
 			</button>
 			<button type="button" onClick={onMoonvy} disabled={busy}
+				title={t("gallery.moonvy.title")} aria-label={t("gallery.moonvy.title")}
 				className="rounded-lg px-2.5 py-1.5 text-xs text-foreground transition-colors hover:bg-accent disabled:opacity-40">
-				{t("gallery.moonvy.title")}
+				<span className="hidden lg:inline">{t("gallery.moonvy.title")}</span>
+				<span className="lg:hidden">{t("gallery.moonvy.short")}</span>
 			</button>
 			{onPsImport && (
 				<button type="button" onClick={onPsImport} disabled={busy}
+					title={t("gallery.ps.title")} aria-label={t("gallery.ps.title")}
 					className="rounded-lg px-2.5 py-1.5 text-xs text-foreground transition-colors hover:bg-accent disabled:opacity-40">
-					{t("gallery.ps.title")}
+					<span className="hidden lg:inline">{t("gallery.ps.title")}</span>
+					<span className="lg:hidden">{t("gallery.ps.short")}</span>
+				</button>
+			)}
+			{onGitImport && (
+				<button type="button" onClick={onGitImport} disabled={busy}
+					className="rounded-lg px-2.5 py-1.5 text-xs text-foreground transition-colors hover:bg-accent disabled:opacity-40">
+					{t("gallery.git.title")}
 				</button>
 			)}
 			<button

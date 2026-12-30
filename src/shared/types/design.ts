@@ -213,9 +213,24 @@ export interface DesignPsIncomingEvent {
   package: PsHandoffPackageSummary;
 }
 
+export type DesignGitImportError =
+  | 'invalid_url'
+  | 'no_git'
+  | 'auth_failed'
+  | 'network_error'
+  | 'unsafe_path'
+  | 'no_designs'
+  | 'no_remote'
+  | 'busy'
+  | 'cancelled'
+  | 'git_error'
+  | 'registration_failed';
+
 export type DesignProjectsRequest =
   | { op: 'list' }
   | { op: 'create'; name: string }
+  | { op: 'importGit'; url: string }
+  | { op: 'cancelGitImport' }
   | { op: 'setArchived'; projectId: string; archived: boolean };
 export type DesignProjectsResponse =
   | DesignResult<{
@@ -223,7 +238,7 @@ export type DesignProjectsResponse =
       projects: DesignProjectEntry[];
       archivedProjects: DesignProjectEntry[];
     }>
-  | DesignResult<{ project: DesignProjectEntry }>
+  | DesignResult<{ project: DesignProjectEntry; reused?: boolean }>
   | DesignResult;
 
 export interface DesignOpenFilesRequest {

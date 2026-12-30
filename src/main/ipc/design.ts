@@ -82,7 +82,7 @@ export function createDesignHandlers(deps: {
   canvasCwds(cwds: string[]): void;
   /** 独立设计窗口绑定的根会话（Main 权威）；主窗口等其它 sender 返回 null。 */
   dedicatedSession(senderId: number): string | null;
-  projects?: DesignProjectsService;
+  projects?: Pick<DesignProjectsService, 'request' | 'releaseOwner'>;
   gitSync?: Pick<DesignGitSyncService, 'request' | 'releaseOwner'>;
   ps?: DesignPsReceiverService;
   moonvy?(
@@ -120,6 +120,7 @@ export function createDesignHandlers(deps: {
     deps.preview?.releaseOwner(owner);
     deps.ps?.releaseOwner(owner);
     deps.gitSync?.releaseOwner(owner);
+    deps.projects?.releaseOwner(owner);
   };
   const guard =
     (handler: Handler): Handler =>
@@ -203,7 +204,9 @@ export function createDesignHandlers(deps: {
     projects: guard(async (_event, raw) => {
       mainOnly(_event);
       const request = parseProjects(raw);
-      return request && deps.projects ? deps.projects.request(request) : invalid();
+      return request && deps.projects
+        ? deps.projects.request(request, _event.sender.id)
+        : invalid();
     }),
     moonvy: guard(async (event, raw) => {
       mainOnly(event);
@@ -397,6 +400,7 @@ export function registerDesignHandlers(): void {
       capture.dispose();
       scripts.dispose();
       gitSync.dispose();
+      projects.dispose();
       watch.dispose();
       void preview.dispose();
       void ps.dispose();

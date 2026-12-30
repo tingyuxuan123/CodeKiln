@@ -45,10 +45,15 @@ export async function createGalleryRoot(name: string) {
   const result = await window.electronAPI.design.projects({ op: 'create', name });
   if (!result.ok) throw new Error(result.error);
   if (!('project' in result)) throw new Error('Missing created design project');
-  const project = await useSettingsStore.getState().addProject(result.project.path);
+  const projectId = await registerGalleryProject(result.project);
+  return resolveDesignRoot({ kind: 'project', projectId });
+}
+/** New and imported galleries both use the local project identity already registered in Main. */
+export async function registerGalleryProject(entry: DesignProjectEntry) {
+  const project = await useSettingsStore.getState().addProject(entry.path);
   if (!project) throw new Error('Could not register design project');
-  if (project.id !== result.project.projectId) throw new Error('Design project identity changed');
-  return resolveDesignRoot({ kind: 'project', projectId: project.id });
+  if (project.id !== entry.projectId) throw new Error('Design project identity changed');
+  return project.id;
 }
 export async function setGalleryProjectArchived(cwd: string, archived: boolean): Promise<void> {
   const snapshot = await projectSnapshot();

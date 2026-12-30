@@ -3,6 +3,7 @@ import type { PsHandoffPackageSummary } from "@shared/types/design";
 import { useTranslation } from "@vetta-org/plugin-sdk";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { canSyncProject, syncDesignProject } from "../../../host/git-sync";
+import { GitImportDialog } from "../../../mounts/GitImportDialog";
 import { MoonvyImportDialog } from "../../../mounts/MoonvyImportDialog";
 import { PsImportDialog } from "../../../mounts/PsImportDialog";
 import { PsOriginalView } from "../../../mounts/PsOriginalView";
@@ -59,6 +60,7 @@ export function GalleryView() {
 	const [syncProjectId, setSyncProjectId] = useState<string | null>(null);
 	const [creating, setCreating] = useState(false);
 	const [moonvy, setMoonvy] = useState(false);
+	const [gitImport, setGitImport] = useState(false);
 	const [moonvyUpdate, setMoonvyUpdate] = useState<{ cwd: string; design: GalleryDesign } | null>(null);
 	const [menuMoonvyDesigns, setMenuMoonvyDesigns] = useState<GalleryDesign[]>([]);
 	const [psTarget, setPsTarget] = useState<{ projectId: string; cwd: string } | null>(null);
@@ -67,6 +69,8 @@ export function GalleryView() {
 		pkg: null,
 	});
 	const showMoonvy = () => { setBusy(true); setMoonvy(true); };
+	const showGitImport = () => { setBusy(true); setGitImport(true); };
+	const closeGitImport = () => { setGitImport(false); setBusy(false); };
 	const closeMoonvy = () => { setMoonvy(false); setBusy(false); };
 	const closeMoonvyUpdate = () => { setMoonvyUpdate(null); setBusy(false); };
 	const showPsImport = (pkg: PsHandoffPackageSummary | null = null) => {
@@ -433,6 +437,7 @@ export function GalleryView() {
 					onImport={() => void onPickImport()}
 					onMoonvy={showMoonvy}
 					onPsImport={() => showPsImport()}
+					onGitImport={showGitImport}
 					onCreate={() => setCreating(true)}
 				/>
 			),
@@ -460,6 +465,7 @@ export function GalleryView() {
 			onImport={() => void onPickImport()}
 			onMoonvy={showMoonvy}
 			onPsImport={() => showPsImport()}
+			onGitImport={showGitImport}
 			onCreate={() => setCreating(true)}
 			onBrowseStyles={() => stylesRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })}
 		/>
@@ -632,6 +638,16 @@ export function GalleryView() {
 					onConfirm={() => void onArchive(archiveTarget)}
 					onCancel={() => setArchiveTarget(null)}
 				/>
+			) : null}
+
+			{gitImport ? (
+				<GitImportDialog onClose={closeGitImport} onImported={(reused) => {
+					if (!mountedRef.current) return;
+					closeGitImport();
+					setKeyword("");
+					notify({ variant: "success", message: t(reused ? "gallery.git.reused" : "gallery.git.imported") });
+					void refresh();
+				}} />
 			) : null}
 
 			{moonvy ? (

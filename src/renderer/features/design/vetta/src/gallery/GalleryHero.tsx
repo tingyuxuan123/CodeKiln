@@ -7,7 +7,7 @@ import { HeroArtwork } from "./HeroArtwork";
  * 画廊首页的 Hero，同时也是首页唯一的工具栏。
  *
  * 首页刻意不再往宿主页头塞控件：一条系统工具栏 + 一块门面是两套语言，用户先看到的
- * 是「设置界面」而不是「作品墙」。搜索与三个动作直接长在 Hero 里，页头只留窗口拖拽区。
+ * 是「设置界面」而不是「作品墙」。搜索与项目操作直接长在 Hero 里，页头只留窗口拖拽区。
  * 「全部设计」列表页反过来——那里没有 Hero，工具栏仍回到页头（见 GalleryToolbar）。
  *
  * 不做成卡片：Hero 是页面本身的顶部，加了圆角描边就变成「页面里的一个控件」。
@@ -27,6 +27,7 @@ export interface GalleryHeroProps {
 	onImport: () => void;
 	onMoonvy?: () => void;
 	onPsImport?: () => void;
+	onGitImport?: () => void;
 	onCreate: () => void;
 	onBrowseStyles: () => void;
 }
@@ -43,6 +44,7 @@ export function GalleryHero({
 	onImport,
 	onMoonvy,
 	onPsImport,
+	onGitImport,
 	onCreate,
 	onBrowseStyles,
 }: GalleryHeroProps) {
@@ -79,7 +81,7 @@ export function GalleryHero({
 				</p>
 
 				<div className="mt-5 flex flex-wrap items-center gap-2">
-					<div className="relative">
+					<div className="relative max-w-full">
 						<svg
 							viewBox="0 0 24 24"
 							className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
@@ -96,7 +98,7 @@ export function GalleryHero({
 							onChange={(event) => onKeywordChange(event.target.value)}
 							placeholder={t("gallery.search")}
 							aria-label={t("gallery.search")}
-							className="vetd-hero-field h-9 w-64 rounded-xl pl-9 pr-3 text-xs text-foreground outline-none transition-all placeholder:text-muted-foreground focus:w-72"
+							className="vetd-hero-field h-9 w-64 max-w-full rounded-xl pl-9 pr-3 text-xs text-foreground outline-none transition-all placeholder:text-muted-foreground focus:w-72"
 						/>
 					</div>
 
@@ -111,26 +113,6 @@ export function GalleryHero({
 						</svg>
 						{t("gallery.hero.create")}
 					</button>
-					<button
-						type="button"
-						onClick={onImport}
-						disabled={busy}
-						className="vetd-hero-field flex h-9 items-center rounded-xl px-3.5 text-xs text-foreground transition-colors hover:bg-accent/60 disabled:opacity-40"
-					>
-						{t("gallery.action.import")}
-					</button>
-					{onMoonvy && (
-						<button type="button" onClick={onMoonvy} disabled={busy}
-							className="vetd-hero-field flex h-9 items-center rounded-xl px-3.5 text-xs text-foreground transition-colors hover:bg-accent/60 disabled:opacity-40">
-							{t("gallery.moonvy.title")}
-						</button>
-					)}
-					{onPsImport && (
-						<button type="button" onClick={onPsImport} disabled={busy}
-							className="vetd-hero-field flex h-9 items-center rounded-xl px-3.5 text-xs text-foreground transition-colors hover:bg-accent/60 disabled:opacity-40">
-							{t("gallery.ps.title")}
-						</button>
-					)}
 					<button
 						type="button"
 						onClick={onRefresh}
@@ -167,6 +149,35 @@ export function GalleryHero({
 							<path d="M12 5v14M6 13l6 6 6-6" strokeLinecap="round" strokeLinejoin="round" />
 						</svg>
 					</button>
+				</div>
+
+				<div className="mt-2 flex flex-wrap items-center gap-2">
+					<button
+						type="button"
+						onClick={onImport}
+						disabled={busy}
+						className="vetd-hero-field flex h-9 items-center rounded-xl px-3.5 text-xs text-foreground transition-colors hover:bg-accent/60 disabled:opacity-40"
+					>
+						{t("gallery.action.import")}
+					</button>
+					{onMoonvy && (
+						<button type="button" onClick={onMoonvy} disabled={busy}
+							className="vetd-hero-field flex h-9 items-center rounded-xl px-3.5 text-xs text-foreground transition-colors hover:bg-accent/60 disabled:opacity-40">
+							{t("gallery.moonvy.title")}
+						</button>
+					)}
+					{onPsImport && (
+						<button type="button" onClick={onPsImport} disabled={busy}
+							className="vetd-hero-field flex h-9 items-center rounded-xl px-3.5 text-xs text-foreground transition-colors hover:bg-accent/60 disabled:opacity-40">
+							{t("gallery.ps.title")}
+						</button>
+					)}
+					{onGitImport && (
+						<button type="button" onClick={onGitImport} disabled={busy}
+							className="vetd-hero-field flex h-9 items-center rounded-xl px-3.5 text-xs text-foreground transition-colors hover:bg-accent/60 disabled:opacity-40">
+							{t("gallery.git.title")}
+						</button>
+					)}
 				</div>
 
 				{stats.length > 0 ? (

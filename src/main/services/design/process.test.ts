@@ -1,5 +1,5 @@
 import type { ChildProcess } from 'node:child_process';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { allocateFreePort, OutputTail, runCommand } from './process';
 
 it('环形尾巴包括单个超大块，按字节有界且保留末尾', () => {
@@ -49,3 +49,33 @@ it('超时返回前进程已回收，不能在 job 移除后留下后台子进�
   ).rejects.toMatchObject({ code: 'TIMEOUT' });
   expect(child?.exitCode !== null || child?.signalCode !== null).toBe(true);
 });
+
+it('取消导入会结束传输进程及其持有管道的子进程', async () => {
+  const controller = new AbortController();
+  let pid = 0;
+  const job = runCommand(
+    process.execPath,
+    [
+      '-e',
+      `
+   const child=require('node:child_process').spawn(process.execPath,['-e','setTimeout(()=>{},6000)'],{stdio:'inherit'});
+   console.log(child.pid);
+ `,
+    ],
+    {
+      cwd: process.cwd(),
+      timeoutMs: 10000,
+      signal: controller.signal,
+      onOutput(text) {
+        const id = Number(text.trim());
+        if (id > 0) {
+          pid = id;
+          controller.abort();
+        }
+      },
+    }
+  );
+  await expect(job).rejects.toMatchObject({ code: 'ABORTED' });
+  expect(pid).toBeGreaterThan(0);
+  await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow(), { timeout: 2000 });
+}, 15000);

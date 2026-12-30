@@ -1,4 +1,5 @@
 import { isDesignBundleRelPath, isSyncableDesignRelPath } from '@shared/design/gitSync';
+import { parseDesignGitUrl } from '@shared/design/gitUrl';
 import { PS_HANDOFF_MAX_BOARDS, PS_HANDOFF_MAX_BYTES } from '@shared/design/psHandoff';
 import type {
   DesignCanvasPresence,
@@ -131,6 +132,11 @@ export function parsePs(v: unknown): DesignPsRequest | null {
 export function parseProjects(v: unknown): DesignProjectsRequest | null {
   if (!record(v)) return null;
   if (v.op === 'list' && keys(v, ['op'])) return { op: 'list' };
+  if (v.op === 'cancelGitImport' && keys(v, ['op'])) return { op: v.op };
+  if (v.op === 'importGit' && keys(v, ['op', 'url'])) {
+    const remote = parseDesignGitUrl(v.url);
+    return remote ? { op: v.op, url: remote.url } : null;
+  }
   if (v.op === 'create' && validDesignProjectName(v.name) && keys(v, ['op', 'name']))
     return { op: 'create', name: v.name };
   return v.op === 'setArchived' &&

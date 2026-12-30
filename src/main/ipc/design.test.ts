@@ -364,3 +364,28 @@ it('同步沿用窗口身份和会话权限，转发决议并在关闭时取消'
   once.mock.calls[0][1]();
   expect(gitSync.releaseOwner).toHaveBeenCalledWith(7);
 });
+
+it('只有主窗口能按链接导入项目和取消，窗口释放时回收自己的克隆', async () => {
+  const { deps, event, once } = await fixture();
+  const projects = { request: vi.fn(async () => ({ ok: true as const })), releaseOwner: vi.fn() };
+  const { projects: request } = createDesignHandlers({ ...deps, projects });
+  const dedicated = createDesignHandlers({ ...deps, projects, dedicatedSession: () => 's' });
+  const input = { op: 'importGit', url: 'git@design.test:team/studio.git' };
+  expect(await request(event, { ...input, cwd: '/tmp' })).toMatchObject({
+    ok: false,
+    code: 'INVALID_ARGUMENT',
+  });
+  for (const raw of [input, { op: 'cancelGitImport' }]) {
+    expect(await dedicated.projects(event, raw)).toMatchObject({
+      ok: false,
+      code: 'PERMISSION_DENIED',
+    });
+  }
+  expect(projects.request).not.toHaveBeenCalled();
+  expect(await request(event, input)).toEqual({ ok: true });
+  expect(projects.request).toHaveBeenCalledWith(input, 7);
+  await request(event, { op: 'cancelGitImport' });
+  expect(projects.request).toHaveBeenCalledWith({ op: 'cancelGitImport' }, 7);
+  once.mock.calls[0][1]();
+  expect(projects.releaseOwner).toHaveBeenCalledWith(7);
+});

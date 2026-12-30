@@ -1,5 +1,6 @@
 import { type ChildProcess, spawn } from 'node:child_process';
 import { createServer } from 'node:net';
+import { createProcessTreeKiller } from '../../../agent/killTree';
 import { DesignServiceError } from './errors';
 
 export class OutputTail {
@@ -98,12 +99,14 @@ export async function runCommand(
     cwd: string;
     env?: NodeJS.ProcessEnv;
     timeoutMs: number;
+    signal?: AbortSignal;
     onOutput?: (tail: string) => void;
     onChild?: (child: ChildProcess) => void;
     captureStdout?: boolean;
     stdoutLimitBytes?: number;
   }
 ): Promise<string> {
+  if (options.signal?.aborted) throw new DesignServiceError('ABORTED', 'Design command cancelled');
   const child = spawn(file, args, {
     cwd: options.cwd,
     env: commandEnvironment(options.env),
@@ -111,6 +114,13 @@ export async function runCommand(
     stdio: ['ignore', 'pipe', 'pipe'],
     windowsHide: true,
   });
+  // A clone can spawn SSH or a credential helper which keeps its pipes open after Git exits.
+  const tree = options.signal ? createProcessTreeKiller(child) : undefined;
+  const stop = () => {
+    if (tree) tree.kill('SIGKILL');
+    else void stopChild(child);
+  };
+  options.signal?.addEventListener('abort', stop, { once: true });
   options.onChild?.(child);
   const tail = new OutputTail();
   const stdout: Buffer[] = [];
@@ -124,7 +134,7 @@ export async function runCommand(
         stdoutBytes += chunk.length;
         if (stdoutBytes > (options.stdoutLimitBytes ?? 32 * 1024 * 1024)) {
           overflow = true;
-          void stopChild(child);
+          stop();
         } else stdout.push(chunk);
       }
     });
@@ -132,16 +142,23 @@ export async function runCommand(
     let timedOut = false;
     const timer = setTimeout(() => {
       timedOut = true;
-      void stopChild(child);
+      stop();
     }, options.timeoutMs);
     timer.unref();
-    child.once('error', (error) => {
+    const cleanup = () => {
       clearTimeout(timer);
+      options.signal?.removeEventListener('abort', stop);
+      tree?.abandon();
+    };
+    child.once('error', (error) => {
+      cleanup();
       reject(error);
     });
     child.once('close', (code, signal) => {
-      clearTimeout(timer);
-      if (timedOut) reject(new DesignServiceError('TIMEOUT', 'Design command timed out'));
+      cleanup();
+      if (options.signal?.aborted)
+        reject(new DesignServiceError('ABORTED', 'Design command cancelled'));
+      else if (timedOut) reject(new DesignServiceError('TIMEOUT', 'Design command timed out'));
       else if (overflow)
         reject(new DesignServiceError('TOO_LARGE', 'Design script output exceeds limit'));
       else if (code === 0)
