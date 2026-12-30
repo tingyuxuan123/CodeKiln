@@ -70,6 +70,46 @@ describe('design repository paths', () => {
     expect(designSyncChange('frames/_layout.tsx', 'added').kind).toBe('component');
   });
 
+  it('includes nested handoff images and notes without admitting unrelated folders or executable files', () => {
+    const image = '交付/完整设计图/01-角色入口/01．新增-我的-双角色入口.png';
+    const notes = '交付/待产品确认.md';
+    const files = [
+      image,
+      notes,
+      '交付/主流程预览.PNG',
+      '交付/图 1.jpg',
+      '交付/图.jpeg',
+      '交付/动效.gif',
+      '交付/图.avif',
+      '交付/示例.webp',
+      '交付/说明.txt',
+      '交付/评审稿.pdf',
+    ];
+    expect(files.filter(isSyncableDesignRelPath)).toEqual(files);
+    expect(designSyncChange(image, 'added')).toMatchObject({
+      kind: 'asset',
+      label: '01．新增-我的-双角色入口.png',
+    });
+    expect(isDesignSyncText(image)).toBe(false);
+    expect(isDesignSyncText(notes)).toBe(true);
+    expect(
+      [
+        '其他/主流程预览.png',
+        '交付/脚本.js',
+        '交付/预览.png.exe',
+        '交付/页面.html',
+        '交付/密钥.pem',
+        '交付/../预览.png',
+        '交付/.history/图.png',
+        '交付/Node_Modules/x.png',
+        '交付/子目录/.notes.json',
+        '交付/副本.vetd/图.png',
+        '交付/CON.png',
+        '交付/图.png:stream',
+      ].filter(isSyncableDesignRelPath)
+    ).toEqual([]);
+  });
+
   it('rejects private files even deep in a bundle, traversal, aliases and Windows device names', () => {
     expect(
       [

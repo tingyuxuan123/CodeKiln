@@ -27,7 +27,7 @@ const manifest = JSON.stringify({ type: 'vetta-design', version: 1, frames: [] }
 function git(cwd: string, ...args: string[]) {
   return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: 'pipe' }).trim();
 }
-async function add(rel: string, data: string) {
+async function add(rel: string, data: string | Buffer) {
   const file = path.join(source, rel);
   await mkdir(path.dirname(file), { recursive: true });
   await writeFile(file, data);
@@ -84,6 +84,22 @@ afterEach(async () => {
   vi.unstubAllEnvs();
   await rm(root, { recursive: true, force: true });
 });
+it('导入时保留设计交付目录的原始路径、预览图和说明', async () => {
+  const files = new Map([
+    ['交付/主流程预览.png', Buffer.from([137, 80, 78, 71, 0, 255])],
+    ['交付/完整设计图/01-角色入口/01．新增-我的-双角色入口.png', Buffer.from([0, 255, 42])],
+    ['交付/待产品确认.md', Buffer.from('# 待产品确认\n')],
+  ]);
+  await add('a.vetd/design.json', manifest);
+  for (const [rel, data] of files) await add(`a.vetd/${rel}`, data);
+  commit();
+  const result = await run();
+  expect(result).toMatchObject({ ok: true, reused: false });
+  if (!result.ok || !('project' in result)) throw Error('missing project');
+  for (const [rel, data] of files)
+    expect(await readFile(path.join(result.project.path, 'a.vetd', rel))).toEqual(data);
+  expect(git(result.project.path, 'status', '--porcelain')).toBe('');
+}, 30000);
 it('导入根和 designs 下的多份设计，保留上游并按源复用，重试不覆盖未提交修改', async () => {
   await add('README.md', 'team');
   await add('.gitattributes', '*.tsx text eol=lf');
@@ -140,6 +156,9 @@ it.each([
   ['a.vetd/.moonvy.json', 'unsafe_path'],
   ['a.vetd/.notes.json', 'unsafe_path'],
   ['a.vetd/assets/alias.png', 'unsafe_path'],
+  ['a.vetd/交付/alias.png', 'unsafe_path'],
+  ['a.vetd/交付/.history/预览.png', 'unsafe_path'],
+  ['a.vetd/交付/完整设计图/程序.js', 'unsafe_path'],
   ['a.vetd/frames/bad.tsx', 'unsafe_path'],
 ])(
   '不合格项目清理本次创建的目录且不登记 %s',

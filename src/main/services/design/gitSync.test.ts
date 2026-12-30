@@ -99,6 +99,27 @@ afterEach(async () => {
 });
 
 describe('设计同步 · 临时远端与双端克隆', { timeout: 30000 }, () => {
+  it('原样发布和同步交付图片与说明，不带入私有文件和程序', async () => {
+    const files = new Map([
+      ['交付/主流程预览.png', Buffer.from([137, 80, 78, 71, 0, 255])],
+      ['交付/完整设计图/01-角色入口/01．新增-我的-双角色入口.png', Buffer.from([0, 255, 42])],
+      ['交付/待产品确认.md', Buffer.from('# 待产品确认\n')],
+    ]);
+    for (const [rel, data] of files) await edit('ui', rel, data);
+    await edit('ui', '交付/.history/预览.png', 'private');
+    await edit('ui', '交付/完整设计图/程序.js', 'program');
+    const status = success(await call('ui', { op: 'status', designRel })).status;
+    expect(status?.localChanges.map((c) => c.rel).sort()).toEqual([...files.keys()].sort());
+    success(await publish());
+    const plan = await preview();
+    expect(plan.mode).toBe('fast_forward');
+    success(await apply(plan.previewId));
+    for (const [rel, data] of files)
+      expect(await readFile(file('dev', `${designRel}/${rel}`))).toEqual(data);
+    await expect(read('交付/.history/预览.png')).rejects.toMatchObject({ code: 'ENOENT' });
+    await expect(read('交付/完整设计图/程序.js')).rejects.toMatchObject({ code: 'ENOENT' });
+    expect(git('dev', 'status', '--porcelain')).toBe('');
+  });
   it('只发布当前包，保留其他暂存和私有文件，拉取真实图片并推进分支', async () => {
     await put('ui', other, '未完成');
     git('ui', 'add', other);

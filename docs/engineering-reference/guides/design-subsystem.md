@@ -36,6 +36,9 @@ Open Vetta 的业务代码保留在 `src/renderer/features/design/vetta/`，宿�
   先检查 Git 文件树、设计清单和冲突标记，再检出并登记。重复导入同一地址会重新显示已登记的受管项目，
   不拉取或覆盖本地修改。同名但不同源的仓库使用独立目录。导入不会自动打开画布或安装依赖。
   回归见 `gitUrl.test.ts`、`gitImport.test.ts` 和 `GitImportDialog.test.tsx`。
+- 导入、发布、拉取与冲突决议共用 `isSyncableDesignRelPath`。设计包的 `交付/` 可按流程分层放置
+  PNG、JPEG、WebP、GIF、AVIF、Markdown、TXT 和 PDF。各层都要排除私有文件、隐藏目录、嵌套画布
+  和路径别名。Git 文件树仍拒绝符号链接和子模块。
 - `design:git-sync` 只收登记的根和画布相对路径。Main 按仓库串行处理，拒绝超出授权根的父仓库。
   发布用独立索引，只纳入当前包的受控文件，同时检查将要推送的本地提交。快进会推进整条分支，
   所以还要检查其它包和所有受影响的路径。仓库混有代码、私有文件或符号链接的更新时，需先在外部处理。

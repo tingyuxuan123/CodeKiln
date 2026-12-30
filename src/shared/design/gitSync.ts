@@ -46,6 +46,7 @@ function safeParts(rel: string): string[] | null {
 }
 
 const isBundle = (part: string) => /\.vetd(?:\.d|\.migrating)?$/i.test(part);
+const handoffImage = /\.(?:png|jpe?g|webp|gif|avif)$/i;
 
 export function isDesignBundleRelPath(rel: string): boolean {
   const parts = safeParts(rel);
@@ -58,6 +59,8 @@ export function isSyncableDesignRelPath(rel: string): boolean {
   const parts = safeParts(rel);
   if (!parts || parts.length < 2 || parts.some(isBundle)) return false;
   if (parts[0] === 'frames') return parts.length === 2 && parts[1].endsWith('.tsx');
+  // 交付图可按流程分多层存放，所有层级仍须通过上面的路径和私有目录检查。
+  if (parts[0] === '交付') return handoffImage.test(rel) || /\.(?:md|txt|pdf)$/i.test(rel);
   return parts[0] === 'components' || parts[0] === 'assets';
 }
 
@@ -176,7 +179,8 @@ export function mergeDesignManifestThreeWay(
 function changeKind(rel: string): DesignGitSyncFileChange['kind'] {
   if (rel === 'design.json') return 'manifest';
   if (rel === 'theme.css') return 'theme';
-  if (rel.startsWith('assets/')) return 'asset';
+  if (rel.startsWith('assets/') || (rel.startsWith('交付/') && handoffImage.test(rel)))
+    return 'asset';
   if (rel.startsWith('components/') || rel.startsWith('frames/_')) return 'component';
   if (rel.startsWith('frames/')) return 'frame';
   return 'other';
