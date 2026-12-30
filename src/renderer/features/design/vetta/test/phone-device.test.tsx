@@ -2,10 +2,15 @@ import { describe, expect, it } from "vitest";
 import { resolvePhoneDevice } from "../src/interaction/device-shell";
 
 describe("resolvePhoneDevice", () => {
-	it("稿子尺寸对不上任何手机预设：没有设备信息，用 iPhone 17 Pro", () => {
+	it("跟随非预设稿件时只借用机身，保留画框的实际宽高", () => {
 		const device = resolvePhoneDevice({ selectedId: null, home: { width: 375, height: 700 } });
-		expect(device).toEqual({ viewport: { width: 402, height: 874 }, radius: 49, kind: "island" });
-		expect(resolvePhoneDevice({ selectedId: null, home: null }).viewport).toEqual({ width: 402, height: 874 });
+		expect(device).toEqual({ viewport: { width: 375, height: 700 }, radius: 49, kind: "island" });
+	});
+
+	it("缺失或无效的画框尺寸仍回退到默认机型", () => {
+		for (const home of [null, { width: 0, height: 844 }, { width: 750, height: NaN }, { width: Infinity, height: 400 }]) {
+			expect(resolvePhoneDevice({ selectedId: null, home }).viewport).toEqual({ width: 402, height: 874 });
+		}
 	});
 
 	it("尺寸正好是手机预设：视口不变，圆角用外壳自己的", () => {

@@ -115,7 +115,7 @@ export function InteractionView({ port, session, active, trailingSlot, initialCh
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 只在外观类别变化时重算，路径读 ref
 	const src = useMemo(() => (hasFrames ? `http://127.0.0.1:${port}${pathRef.current}` : null), [hasFrames, port, chromeKind]);
 
-	// 移动端按设备走（可能与稿子尺寸不同）；桌面端和其他就是稿子本身的尺寸。
+	// 手选设备预设才覆盖稿件尺寸。
 	// 选的预设与当前设备类型对不上（用户手动切了类型）就先忽略，切回来还在。
 	const phone =
 		chromeKind === "phone"
@@ -136,6 +136,7 @@ export function InteractionView({ port, session, active, trailingSlot, initialCh
 	const radius = checkedSize ? 0 : shellKind ? SHELLS[shellKind].screenRadius : choice ? choice.radius : home ? frameRadius(home) : 0;
 	const touch = isTouchChrome(chromeKind);
 	const hideCutout = chromeKind === "phone";
+	const hideIsland = customStatusBar || (!choice && (session.manifest.statusBar === "none" || session.manifest.statusBar === "flat"));
 	const outer = shellKind
 		? shellOuterSize(shellKind, viewport)
 		: { width: viewport.width + (edge?.width ?? 0) * 2, height: viewport.height + (edge?.width ?? 0) * 2 };
@@ -227,7 +228,7 @@ export function InteractionView({ port, session, active, trailingSlot, initialCh
 					>
 						{shellKind ? (
 							<div style={{ width: outer.width, height: outer.height, transform: `scale(${scale})`, transformOrigin: "0 0" }}>
-								<DeviceShell kind={shellKind} viewport={viewport} hideIsland={customStatusBar}>
+								<DeviceShell kind={shellKind} viewport={viewport} hideIsland={hideIsland}>
 									{frameElement}
 								</DeviceShell>
 							</div>

@@ -67,6 +67,29 @@ async function render(session: DesignSession, active = true): Promise<void> {
 }
 
 describe("InteractionView", () => {
+	it("二倍稿按 750 宽排版，不用灵动岛盖住自带状态栏，手选机型后还能切回原稿", async () => {
+		const home = frame("index", 750, 1547);
+		const { session, modes } = fakeSession({ frames: [home], interactionMode: "mobile", statusBar: "none" });
+		await render(session);
+		const size = () => {
+			const iframe = host.querySelector("iframe")!;
+			return [iframe.style.width, iframe.style.height];
+		};
+		expect(size()).toEqual(["750px", "1547px"]);
+		expect(host.querySelector(".device.vetd-no-island")).not.toBeNull();
+		const pick = async (name: string) => {
+			act(() => host.querySelector<HTMLButtonElement>("[aria-label='interaction.switchDevice']")!.click());
+			const item = [...host.querySelectorAll<HTMLElement>("[role=menuitemradio]")].find((el) => el.textContent?.startsWith(name));
+			await act(async () => item!.click());
+		};
+		await pick("iPhone 17 Pro402");
+		expect(size()).toEqual(["402px", "874px"]);
+		await pick("interaction.device.follow");
+		expect(size()).toEqual(["750px", "1547px"]);
+		expect(modes).toEqual([]);
+		expect(home).toMatchObject({ width: 750, height: 1547 });
+	});
+
 	it("默认进入首页：有 index 就是它，iframe 以首页画框的设计尺寸渲染", async () => {
 		const { session } = fakeSession({ frames: [frame("login", 390, 844), frame("index", 1440, 900, 500)] });
 		await render(session);

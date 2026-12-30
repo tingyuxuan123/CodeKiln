@@ -80,7 +80,7 @@ export function contentFit(kind: ShellKind, viewport: FrameSize): { scale: numbe
 	};
 }
 
-/** 稿子没有设备信息（尺寸对不上任何手机预设）时套用的机型。 */
+/** 没有匹配的预设时借用的机身。只有缺少有效尺寸才使用它的视口。 */
 export const DEFAULT_PHONE_PRESET_ID = "iphone-17-pro";
 
 export interface PhoneDevice {
@@ -96,8 +96,8 @@ export interface PhoneDevice {
  * 圆角一律用外壳自己的，不套画框或预设的：外壳已经确定了屏幕和机身的圆角，再叠一层
  * 画框圆角只会和它对不上。
  *
- * 用户在工具条里选了机型就用它。「跟随设计稿」时：尺寸正好是某个手机预设，就是那台
- * （视口不变）；对不上任何预设说明稿子没有设备信息，用 iPhone 17 Pro。
+ * 手选机型时按机型排版。「跟随设计稿」按首页的设计尺寸排版，舞台负责等比缩放。
+ * 例如 750 宽的二倍稿，直接改成手机预设的 402 宽会让固定像素的元素换行、越界。
  *
  * 机身款式（灵动岛 / 刘海）跟随设计稿时以稿子的状态栏设置为准：默认尺寸 390 × 844
  * 恰好是 iPhone 14（刘海款），但稿子画的是灵动岛，只看尺寸会配出刘海外壳。
@@ -119,11 +119,13 @@ export function resolvePhoneDevice(input: {
 	if (selected) {
 		return deviceOf(selected, { width: selected.width, height: selected.height });
 	}
-	const matched = input.home ? matchPhonePreset(input.home) : null;
-	if (matched && input.home) {
-		return deviceOf(matched, { width: matched.width, height: matched.height }, input.statusBar);
-	}
 	const fallback = byId(DEFAULT_PHONE_PRESET_ID) ?? PHONE_PRESETS[0];
+	if (input.home) {
+		const { width, height } = input.home;
+		if (Number.isFinite(width) && width > 0 && Number.isFinite(height) && height > 0) {
+			return deviceOf(matchPhonePreset(input.home) ?? fallback, { width, height }, input.statusBar);
+		}
+	}
 	return deviceOf(fallback, { width: fallback.width, height: fallback.height }, input.statusBar);
 }
 
