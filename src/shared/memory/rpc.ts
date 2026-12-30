@@ -8,6 +8,12 @@ export type MemoryAction =
   | { type: 'context-remote-query'; tool: string; args: Record<string, unknown> }
   | { type: 'publish-wiki'; consumed: string[]; manifest_revision: number; summary: string };
 export type MemoryRequest = MemoryAction & { identity: SessionIdentity; requestId: string };
+export type MemoryQueryCancel = {
+  type: 'context-remote-query';
+  identity: SessionIdentity;
+  requestId: string;
+  cancel: true;
+};
 export type MemoryResult = {
   type: 'memory-rpc-result';
   identity: SessionIdentity;
@@ -35,6 +41,18 @@ function base(v: Record<string, unknown>) {
   return { identity, requestId: v.requestId };
 }
 const baseKeys = ['type', 'requestId', 'identity'];
+export function parseMemoryQueryCancel(v: unknown): MemoryQueryCancel | null {
+  if (
+    !object(v) ||
+    v.type !== 'context-remote-query' ||
+    v.cancel !== true ||
+    !only(v, [...baseKeys, 'cancel'])
+  )
+    return null;
+  const id = base(v);
+  return id ? { ...id, type: v.type, cancel: true } : null;
+}
+
 export function parseMemoryRequest(v: unknown): MemoryRequest | null {
   if (!object(v)) return null;
   const id = base(v);

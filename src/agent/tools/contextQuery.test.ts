@@ -507,6 +507,20 @@ describe('context query tool execution', () => {
     ).rejects.toThrow(/regex|InvalidArguments/i);
   });
 
+  it('远程搜索将工具的取消信号传到 worker 请求', async () => {
+    const controller = new AbortController();
+    const remote = vi.fn<RemoteQueryBridge>(async () => ({ items: [], total: 0 }));
+    const { tool } = setup({ remote });
+    await tool('search_context').execute(
+      'c',
+      { scope: 'tasks', terms: ['alpha'] } as never,
+      controller.signal,
+      undefined,
+      undefined as never
+    );
+    expect(remote.mock.calls[0][2]).toBe(controller.signal);
+  });
+
   it('routes non-session scopes through the remote bridge and enforces limits', async () => {
     const remote = vi.fn<RemoteQueryBridge>(async () => ({
       items: [],
@@ -522,7 +536,8 @@ describe('context query tool execution', () => {
     });
     expect(remote).toHaveBeenCalledWith(
       'search_context',
-      expect.objectContaining({ project_id: 'proj', scope: 'project_sessions', terms: ['alpha'] })
+      expect.objectContaining({ project_id: 'proj', scope: 'project_sessions', terms: ['alpha'] }),
+      undefined
     );
     expect(search.parsed).toMatchObject({ snapshot_revision: 'remote-rev', total: 0 });
 
@@ -532,17 +547,20 @@ describe('context query tool execution', () => {
       expect.objectContaining({
         scope: 'memory',
         target: { kind: 'object', ref: 'global:n0001' },
-      })
+      }),
+      undefined
     );
     await call(tool('read_delivery'), { project_id: 'proj', task_id: 'task-1' });
     expect(remote).toHaveBeenLastCalledWith(
       'read_delivery',
-      expect.objectContaining({ project_id: 'proj', scope: 'tasks', task_id: 'task-1' })
+      expect.objectContaining({ project_id: 'proj', scope: 'tasks', task_id: 'task-1' }),
+      undefined
     );
     await call(tool('read_delivery'), { task_id: 'missing-local' });
     expect(remote).toHaveBeenLastCalledWith(
       'read_delivery',
-      expect.objectContaining({ scope: 'tasks', task_id: 'missing-local' })
+      expect.objectContaining({ scope: 'tasks', task_id: 'missing-local' }),
+      undefined
     );
 
     const noRemote = setup();

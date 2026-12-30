@@ -2,7 +2,12 @@ import { randomUUID } from 'node:crypto';
 import type { ToolDefinition } from '@earendil-works/pi-coding-agent';
 import type { SessionIdentity } from '@shared/builtinAgents';
 import { parseObjectRef } from '@shared/contextEngine';
-import type { MemoryAction, MemoryRequest, MemoryResult } from '@shared/memory/rpc';
+import type {
+  MemoryAction,
+  MemoryQueryCancel,
+  MemoryRequest,
+  MemoryResult,
+} from '@shared/memory/rpc';
 import { assertNoSecrets } from '@shared/memory/secretScan';
 import type { MemoryWriteRequest } from '@shared/memory/types';
 import { isMemoryReceipt, parseMemoryWriteRequest } from '@shared/memory/validate';
@@ -13,26 +18,36 @@ const isSameGeneration = (a: SessionIdentity, b: SessionIdentity) =>
 export class MemoryClient {
   private readonly pending = new Map<
     string,
-    { identity: SessionIdentity; finish: (result: MemoryResult['result']) => void }
+    {
+      identity: SessionIdentity;
+      finish: (result: MemoryResult['result'], cancel?: boolean) => void;
+    }
   >();
-  constructor(private readonly emit: (event: MemoryRequest) => void) {}
+  constructor(private readonly emit: (event: MemoryRequest | MemoryQueryCancel) => void) {}
   call(identity: SessionIdentity, action: MemoryAction, signal?: AbortSignal): Promise<unknown> {
     if (signal?.aborted) return Promise.reject(new Error('Memory request cancelled'));
     const requestId = randomUUID();
     return new Promise((resolve, reject) => {
-      const finish = (result: MemoryResult['result']) => {
+      const finish = (result: MemoryResult['result'], cancel = false) => {
+        if (!this.pending.delete(requestId)) return;
         clearTimeout(timer);
         signal?.removeEventListener('abort', abort);
-        this.pending.delete(requestId);
+        if (cancel && action.type === 'context-remote-query') {
+          try {
+            this.emit({ type: 'context-remote-query', cancel: true, identity, requestId });
+          } catch {
+            // A closing transport cannot keep the original request pending.
+          }
+        }
         if (result.ok) resolve(result.value);
         else
           reject(
             new Error([result.code, result.error, result.read_with].filter(Boolean).join(': '))
           );
       };
-      const abort = () => finish({ ok: false, error: 'Memory request cancelled' });
+      const abort = () => finish({ ok: false, error: 'Memory request cancelled' }, true);
       const timer = setTimeout(
-        () => finish({ ok: false, error: 'Memory request timed out' }),
+        () => finish({ ok: false, error: 'Memory request timed out' }, true),
         30000
       );
       this.pending.set(requestId, { identity, finish });
@@ -53,7 +68,7 @@ export class MemoryClient {
   release(identity: SessionIdentity) {
     for (const request of this.pending.values())
       if (isSameGeneration(identity, request.identity))
-        request.finish({ ok: false, error: 'Session released' });
+        request.finish({ ok: false, error: 'Session released' }, true);
   }
 }
 

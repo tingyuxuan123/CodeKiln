@@ -50,6 +50,7 @@ export interface MemoryQueryBridgeOptions {
   projectId: string;
   /** True only for Main-owned read-only dream sessions querying their source project. */
   readOnlyProjectSession?: boolean;
+  signal?: AbortSignal;
 }
 
 interface ScannedJournal {
@@ -417,6 +418,7 @@ export class MemoryQueryBridge {
   private readonly registry: MemoryQueryBridgeOptions['registry'];
   private readonly memory: MemoryQueryMemory;
   private readonly sessionRoot: string;
+  private readonly signal?: AbortSignal;
   private readonly projectKey: string;
   private readonly conversationId: string;
   private readonly projectId: string;
@@ -451,6 +453,7 @@ export class MemoryQueryBridge {
     this.registry = options.registry;
     this.memory = options.memory;
     this.sessionRoot = path.resolve(options.sessionRoot);
+    this.signal = options.signal;
     this.projectKey = options.projectKey;
     this.conversationId = options.conversationId;
     this.projectId = options.projectId;
@@ -458,6 +461,7 @@ export class MemoryQueryBridge {
 
   async query(tool: string, args: Record<string, unknown>): Promise<unknown> {
     try {
+      this.signal?.throwIfAborted();
       if (typeof tool !== 'string' || !TOOLS.has(tool)) {
         fail('InvalidArguments', 'unknown query tool');
       }
@@ -1077,6 +1081,7 @@ export class MemoryQueryBridge {
 
   private async scanSnapshot(sessionId: string): Promise<ScannedJournal | undefined> {
     for (;;) {
+      this.signal?.throwIfAborted();
       // Revalidate membership and path on every turn, including after waiting for another read.
       let file: string;
       try {
@@ -1111,6 +1116,8 @@ export class MemoryQueryBridge {
     for (const { conversationId, sessionFile } of conversations) {
       if (!sessionFile) continue;
       const journal = await this.scanSnapshot(conversationId);
+      // A shared read may still be needed by other queries. Stop only this visitor.
+      this.signal?.throwIfAborted();
       if (!journal) continue;
       if (options.proven) for (const id of journal.taskIds) options.proven.add(id);
       if (!journal.snapshot) continue;
@@ -1264,6 +1271,7 @@ export class MemoryQueryBridge {
     if (!TASK_ID.test(taskId)) fail('InvalidArguments', 'invalid task_id');
     if (!proven.has(taskId)) return undefined;
     for (const root of this.taskLogRoots()) {
+      this.signal?.throwIfAborted();
       const rootAbs = path.resolve(root);
       try {
         const info = await lstat(rootAbs);
@@ -1272,6 +1280,7 @@ export class MemoryQueryBridge {
         continue;
       }
       const candidate = path.join(rootAbs, `${taskId}.log`);
+      this.signal?.throwIfAborted();
       try {
         const text = await this.secureReadFile(
           rootAbs,
@@ -1281,6 +1290,7 @@ export class MemoryQueryBridge {
           'UnknownRef',
           'task log'
         );
+        this.signal?.throwIfAborted();
         return { file: candidate, text };
       } catch (error) {
         if (error instanceof MemoryError && error.code === 'UnknownRef') continue;
@@ -1386,6 +1396,7 @@ export class MemoryQueryBridge {
       { proven }
     );
     for (const runId of proven) {
+      this.signal?.throwIfAborted();
       if (seen.has(runId)) continue;
       const log = await this.readTaskLog(runId, proven).catch((error: unknown) => {
         // Isolate corrupt or oversized sibling logs in listings. Never suppress a scope failure.

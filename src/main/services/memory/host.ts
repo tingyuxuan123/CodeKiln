@@ -44,7 +44,7 @@ export class MemoryHost {
     return { project, projectKey: projectKeyForRoot(project.canonicalPath) };
   }
 
-  bind(conversationId: string) {
+  bind(conversationId: string, signal?: AbortSignal) {
     const conversation = this.registry.conversation(conversationId);
     if (conversation?.lifecycle !== 'ready' || conversation.kind !== 'root')
       throw new MemoryError('ScopeDenied', 'Unregistered conversation');
@@ -52,6 +52,7 @@ export class MemoryHost {
     const query = new MemoryQueryBridge({
       registry: this.registry,
       memory: this.memory,
+      signal,
       sessionRoot: join(this.userData, 'agent', 'sessions'),
       projectId: project.projectId,
       conversationId,
@@ -60,11 +61,12 @@ export class MemoryHost {
     return { conversation, project, projectKey, query };
   }
 
-  bindProjectReadOnly(projectId: string, sessionId: string) {
+  bindProjectReadOnly(projectId: string, sessionId: string, signal?: AbortSignal) {
     const { project, projectKey } = this.project(projectId);
     const query = new MemoryQueryBridge({
       registry: this.registry,
       memory: this.memory,
+      signal,
       sessionRoot: join(this.userData, 'agent', 'sessions'),
       projectId: project.projectId,
       conversationId: sessionId,
@@ -74,7 +76,7 @@ export class MemoryHost {
     return { project, projectKey, query };
   }
 
-  async handle(event: MemoryRequest): Promise<MemoryResult> {
+  async handle(event: MemoryRequest, signal?: AbortSignal): Promise<MemoryResult> {
     const { identity, requestId } = event;
     const reply = (result: MemoryResult['result']): MemoryResult => ({
       type: 'memory-rpc-result',
@@ -85,6 +87,7 @@ export class MemoryHost {
     const dreamTarget = this.dream?.getTargetForSession(identity.sessionId);
     const isDream = Boolean(dreamTarget);
     const live = () => {
+      if (signal?.aborted) throw new MemoryError('Unavailable', 'Query cancelled');
       if (isDream) {
         if (!this.dreamSessionAuth?.(identity)) {
           throw new MemoryError('ScopeDenied', 'Stale or foreign dream session');
@@ -97,8 +100,8 @@ export class MemoryHost {
     try {
       live();
       const bound = dreamTarget
-        ? this.bindProjectReadOnly(dreamTarget.projectId, identity.sessionId)
-        : this.bind(identity.sessionId);
+        ? this.bindProjectReadOnly(dreamTarget.projectId, identity.sessionId, signal)
+        : this.bind(identity.sessionId, signal);
       const { projectKey, query } = bound;
       const resolve = async (ref: string) => {
         live();

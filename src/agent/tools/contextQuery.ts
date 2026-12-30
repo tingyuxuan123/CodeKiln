@@ -192,7 +192,8 @@ async function remoteResult(
   options: ContextQueryOptions,
   tool: string,
   args: Record<string, unknown>,
-  hard: ResultLimits
+  hard: ResultLimits,
+  signal?: AbortSignal
 ): Promise<unknown> {
   if (!options.remote) {
     throw new Error(
@@ -200,7 +201,7 @@ async function remoteResult(
     );
   }
   const limits = limitsFor(options, options.snapshot(), hard);
-  const result = await options.remote(tool, args);
+  const result = await options.remote(tool, args, signal);
   if (!result || typeof result !== 'object' || Array.isArray(result)) {
     throw new Error('Remote query returned an invalid result');
   }
@@ -237,7 +238,7 @@ export function createContextQueryTools(options: ContextQueryOptions): ToolDefin
     parameters: OUTLINE_SCHEMA as unknown as ToolDefinition['parameters'],
     prepareArguments: ((args: unknown) =>
       normalizeOutlineArgs(args)) as unknown as ToolDefinition['prepareArguments'],
-    async execute(_toolCallId, rawParams) {
+    async execute(_toolCallId, rawParams, signal) {
       const args = normalizeOutlineArgs(rawParams);
       if (options.restricted?.()) {
         if (args.scope && args.scope !== 'session')
@@ -252,7 +253,8 @@ export function createContextQueryTools(options: ContextQueryOptions): ToolDefin
             options,
             'context_outline',
             { ...args, scope: args.scope },
-            RESULT_LIMITS.outline
+            RESULT_LIMITS.outline,
+            signal
           )
         );
       }
@@ -274,7 +276,7 @@ export function createContextQueryTools(options: ContextQueryOptions): ToolDefin
     parameters: SEARCH_SCHEMA as unknown as ToolDefinition['parameters'],
     prepareArguments: ((args: unknown) =>
       normalizeSearchArgs(args)) as unknown as ToolDefinition['prepareArguments'],
-    async execute(_toolCallId, rawParams) {
+    async execute(_toolCallId, rawParams, signal) {
       const args = normalizeSearchArgs(rawParams);
       if (args.scope && args.scope !== 'session') {
         return output(
@@ -282,7 +284,8 @@ export function createContextQueryTools(options: ContextQueryOptions): ToolDefin
             options,
             'search_context',
             { ...args, scope: args.scope },
-            RESULT_LIMITS.search
+            RESULT_LIMITS.search,
+            signal
           )
         );
       }
@@ -304,7 +307,7 @@ export function createContextQueryTools(options: ContextQueryOptions): ToolDefin
     parameters: READ_SCHEMA as unknown as ToolDefinition['parameters'],
     prepareArguments: ((args: unknown) =>
       normalizeReadArgs(args)) as unknown as ToolDefinition['prepareArguments'],
-    async execute(_toolCallId, rawParams) {
+    async execute(_toolCallId, rawParams, signal) {
       const args = normalizeReadArgs(rawParams);
       let scope = args.scope;
       if ((!scope || scope === 'session') && args.target.kind === 'object') {
@@ -321,7 +324,13 @@ export function createContextQueryTools(options: ContextQueryOptions): ToolDefin
       }
       if (scope && scope !== 'session') {
         return output(
-          await remoteResult(options, 'read_context', { ...args, scope }, RESULT_LIMITS.read)
+          await remoteResult(
+            options,
+            'read_context',
+            { ...args, scope },
+            RESULT_LIMITS.read,
+            signal
+          )
         );
       }
       const snapshot = options.snapshot();
@@ -340,7 +349,7 @@ export function createContextQueryTools(options: ContextQueryOptions): ToolDefin
     parameters: DELIVERY_SCHEMA as unknown as ToolDefinition['parameters'],
     prepareArguments: ((args: unknown) =>
       normalizeDeliveryArgs(args)) as unknown as ToolDefinition['prepareArguments'],
-    async execute(_toolCallId, rawParams) {
+    async execute(_toolCallId, rawParams, signal) {
       const args = normalizeDeliveryArgs(rawParams);
       if (args.project_id) {
         return output(
@@ -348,7 +357,8 @@ export function createContextQueryTools(options: ContextQueryOptions): ToolDefin
             options,
             'read_delivery',
             { ...args, scope: 'tasks' },
-            RESULT_LIMITS.delivery
+            RESULT_LIMITS.delivery,
+            signal
           )
         );
       }
@@ -363,7 +373,8 @@ export function createContextQueryTools(options: ContextQueryOptions): ToolDefin
               options,
               'read_delivery',
               { ...args, scope: 'tasks' },
-              RESULT_LIMITS.delivery
+              RESULT_LIMITS.delivery,
+              signal
             )
           );
         }

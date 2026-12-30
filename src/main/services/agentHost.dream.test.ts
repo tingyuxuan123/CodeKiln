@@ -68,8 +68,10 @@ vi.mock('./modelDirectory', () => ({
 }));
 vi.mock('../ipc/agent', () => ({ getSourceAuthorityRegistry: () => ({}) }));
 vi.mock('../ipc/capabilities', () => ({ agentSessionIndex: {} }));
+const handleQuery = vi.fn();
 vi.mock('./memory/host', () => ({
   MemoryHost: class {
+    handle = handleQuery;
     setDreamRunner() {}
   },
 }));
@@ -91,6 +93,41 @@ beforeAll(async () => {
 afterAll(() => {
   stopAgentWorker();
   rmSync(root, { recursive: true, force: true });
+});
+
+it('取消帧只停止同一会话、代次、请求的查询，不回传已取消的结果', async () => {
+  const request = {
+    type: 'context-remote-query',
+    identity: {
+      sessionId: '33333333-3333-4333-8333-333333333333',
+      generation: '44444444-4444-4444-8444-444444444444',
+    },
+    requestId: 'query-1',
+  };
+  const deferred = Promise.withResolvers<unknown>();
+  handleQuery.mockReturnValueOnce(deferred.promise);
+  worker.emit('message', {
+    ...request,
+    tool: 'search_context',
+    args: { scope: 'tasks', terms: ['xyz'] },
+  });
+  await vi.waitFor(() => expect(handleQuery).toHaveBeenCalledOnce());
+  const signal = handleQuery.mock.calls[0][1] as AbortSignal;
+  expect(signal?.aborted).toBe(false);
+  worker.emit('message', {
+    ...request,
+    cancel: true,
+    identity: { ...request.identity, generation: '55555555-5555-4555-8555-555555555555' },
+  });
+  worker.emit('message', { ...request, cancel: true, requestId: 'query-2' });
+  expect(signal.aborted).toBe(false);
+  worker.emit('message', { ...request, cancel: true });
+  await vi.waitFor(() => expect(signal.aborted).toBe(true));
+  deferred.resolve({ type: 'memory-rpc-result', requestId: request.requestId });
+  await new Promise((resolve) => setImmediate(resolve));
+  expect(worker.postMessage).not.toHaveBeenCalledWith(
+    expect.objectContaining({ requestId: request.requestId })
+  );
 });
 
 async function spawn(sessionId?: string) {

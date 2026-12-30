@@ -12,7 +12,11 @@ import {
 } from '@shared/contextEngine';
 import type { LedgerMessage, SessionContextSnapshot } from './ledger';
 
-export type RemoteQueryBridge = (tool: string, args: Record<string, unknown>) => Promise<unknown>;
+export type RemoteQueryBridge = (
+  tool: string,
+  args: Record<string, unknown>,
+  signal?: AbortSignal
+) => Promise<unknown>;
 
 export interface ResultLimits {
   tokens: number;

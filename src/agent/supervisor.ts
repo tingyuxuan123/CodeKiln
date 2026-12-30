@@ -2985,8 +2985,12 @@ export class SessionSupervisor {
             manager,
             resident: async () =>
               residentSnapshot(await this.memoryClient.call(identity, { type: 'memory-resident' })),
-            remote: (tool, args) =>
-              this.memoryClient.call(identity, { type: 'context-remote-query', tool, args }),
+            remote: (tool, args, signal) =>
+              this.memoryClient.call(
+                identity,
+                { type: 'context-remote-query', tool, args },
+                signal
+              ),
             config: () => {
               const current = (managedRef && limitsModelOf(managedRef.session)) ?? piModel;
               const level = managedRef?.session.thinkingLevel ?? sessionLevel;

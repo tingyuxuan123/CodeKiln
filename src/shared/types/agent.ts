@@ -80,8 +80,10 @@ import { parsePluginToolName } from '../extensionPlugins/toolName';
 import type { PluginEventPlan, PluginToolDescriptor } from '../extensionPlugins/types';
 import { parseMaxActiveCoworkers } from '../maxActiveCoworkers';
 import {
+  type MemoryQueryCancel,
   type MemoryRequest,
   type MemoryResult,
+  parseMemoryQueryCancel,
   parseMemoryRequest,
   parseMemoryResult,
 } from '../memory/rpc';
@@ -2060,6 +2062,7 @@ export type PluginInterceptRequest =
 
 export type AgentWorkerEvent =
   | MemoryRequest
+  | MemoryQueryCancel
   | {
       type: 'plugin-event';
       identity: SessionIdentity;
@@ -4698,6 +4701,8 @@ const isOptionalTimestamp = (value: unknown): boolean =>
 
 export function parseAgentWorkerEvent(value: unknown): AgentWorkerEvent | null {
   if (!isRecord(value) || !isNonEmptyString(value.type)) return null;
+  if (value.type === 'context-remote-query' && 'cancel' in value)
+    return parseMemoryQueryCancel(value);
   if (
     value.type === 'context-remote-query' ||
     value.type === 'memory-resident' ||

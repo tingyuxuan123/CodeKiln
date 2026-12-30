@@ -750,6 +750,7 @@ export function startAgentWorker(): void {
   });
   worker = child;
   workerExited = false;
+  const activeQueries = new Map<string, AbortController>();
 
   child.once('spawn', () => {
     diagnostics.spawned(child.pid);
@@ -790,9 +791,22 @@ export function startAgentWorker(): void {
         event.type === 'context-remote-query' ||
         event.type === 'publish-wiki'
       ) {
+        const key =
+          event.type === 'context-remote-query'
+            ? JSON.stringify([event.identity.sessionId, event.identity.generation, event.requestId])
+            : undefined;
+        if ('cancel' in event) {
+          if (key) activeQueries.get(key)?.abort();
+          return;
+        }
+        // Register before loading the host: cancellation may arrive during the dynamic imports.
+        if (key && activeQueries.has(key)) return;
+        const controller = key ? new AbortController() : undefined;
+        if (key && controller) activeQueries.set(key, controller);
         void getMemoryHost()
           .then((host) => {
-            if (worker === child) return host.handle(event);
+            if (worker === child && !controller?.signal.aborted)
+              return host.handle(event, controller?.signal);
           })
           .catch(
             () =>
@@ -804,7 +818,8 @@ export function startAgentWorker(): void {
               }) satisfies AgentCommand
           )
           .then((reply) => {
-            if (worker === child && reply) child.postMessage(reply);
+            if (key) activeQueries.delete(key);
+            if (worker === child && reply && !controller?.signal.aborted) child.postMessage(reply);
           });
         return;
       }
@@ -847,6 +862,8 @@ export function startAgentWorker(): void {
     }
   });
   child.once('exit', (code) => {
+    for (const query of activeQueries.values()) query.abort();
+    activeQueries.clear();
     diagnostics.exited(code, requestedWorkerStops.has(child));
     if (worker && worker !== child) return;
     if (worker === child) {

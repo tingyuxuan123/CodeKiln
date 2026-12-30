@@ -752,6 +752,70 @@ describe('MemoryQueryBridge', () => {
     expect(readFileSync(currentFile, 'utf8')).toBe(before);
   });
 
+  it.each(['project_sessions', 'tasks'])('取消 %s 扫描后不再打开下一份文件', async (scope) => {
+    const { conversations, memory, sessionRoot } = setup();
+    const controller = new AbortController();
+    const bridge = new MemoryQueryBridge({
+      registry: registry(conversations),
+      memory,
+      sessionRoot,
+      projectKey: KEY,
+      projectId: PROJECT,
+      conversationId: CURRENT,
+      signal: controller.signal,
+    });
+    const original = fsPromises.open;
+    const open = vi.spyOn(fsPromises, 'open').mockImplementationOnce((...args) => {
+      controller.abort();
+      return original(...args);
+    });
+    try {
+      await expect(bridge.query('context_outline', { scope })).rejects.toMatchObject({
+        code: 'Unavailable',
+      });
+      expect(open).toHaveBeenCalledTimes(1);
+    } finally {
+      open.mockRestore();
+    }
+  });
+
+  it('取消共享读取的一方，另一方仍能读完会话和任务日志', async () => {
+    const { conversations, memory, sessionRoot, root } = setup();
+    const logs = path.join(root, 'agent', 'task-logs');
+    mkdirSync(logs);
+    writeFileSync(path.join(logs, 'task-log-1.log'), 'test');
+    const controller = new AbortController();
+    const options = {
+      registry: registry(conversations),
+      memory,
+      sessionRoot,
+      projectKey: KEY,
+      projectId: PROJECT,
+      conversationId: CURRENT,
+    };
+    const first = new MemoryQueryBridge({ ...options, signal: controller.signal });
+    const second = new MemoryQueryBridge(options);
+    const original = fsPromises.open;
+    const open = vi.spyOn(fsPromises, 'open').mockImplementationOnce((...args) => {
+      controller.abort();
+      return original(...args);
+    });
+    try {
+      const args = { scope: 'tasks' };
+      const answers = await Promise.allSettled([
+        first.query('context_outline', args),
+        second.query('context_outline', args),
+      ]);
+      expect(answers).toMatchObject([
+        { status: 'rejected', reason: { code: 'Unavailable' } },
+        { status: 'fulfilled', value: { total: 2 } },
+      ]);
+      expect(open).toHaveBeenCalledTimes(3);
+    } finally {
+      open.mockRestore();
+    }
+  });
+
   it('does not leak unknown exception messages or paths', async () => {
     const { bridge, memory } = setup();
     memory.list.mockRejectedValueOnce(new Error('/secret/path/leak'));

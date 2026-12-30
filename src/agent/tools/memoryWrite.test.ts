@@ -97,6 +97,17 @@ it('never echoes a secret field and never marks an invalid Main receipt as a suc
   }
 });
 it('RPCs carry exact identities, reject unknown fields and unsafe operations', () => {
+  const cancel = { type: 'context-remote-query', cancel: true, identity, requestId };
+  expect(parseAgentWorkerEvent(cancel)).toEqual(cancel);
+  for (const bad of [
+    { cancel: false },
+    { identity: { sessionId: identity.sessionId } },
+    { requestId: '' },
+    { args: {} },
+    { tool: 'search_context' },
+  ]) {
+    expect(parseAgentWorkerEvent({ ...cancel, ...bad })).toBeNull();
+  }
   for (const item of [
     { type: 'memory-write', request },
     { type: 'memory-resident' },
@@ -199,6 +210,48 @@ it('late or wrong-generation replies cannot resolve another request; abort revok
   await expect(pending).rejects.toThrow();
   expect(rpc.resolve({ ...reply, requestId: emit.mock.calls[1][0].requestId })).toBe(false);
 });
+it.each(['timeout', 'abort', 'release'])(
+  '查询 %s 时通知 Main 停止同代请求，迟到回执无效',
+  async (reason) => {
+    vi.useFakeTimers();
+    try {
+      const emit = vi.fn();
+      const client = new mod.MemoryClient(emit);
+      const controller = new AbortController();
+      const active = client.call(
+        identity,
+        {
+          type: 'context-remote-query',
+          tool: 'search_context',
+          args: { scope: 'tasks', terms: ['test'] },
+        },
+        controller.signal
+      );
+      const { requestId } = emit.mock.calls[0][0];
+      const rejected = expect(active).rejects.toThrow();
+      if (reason === 'timeout') vi.advanceTimersByTime(30_000);
+      if (reason === 'abort') controller.abort();
+      if (reason === 'release') client.release(identity);
+      await rejected;
+      controller.abort();
+      client.release(identity);
+      expect(emit.mock.calls.slice(1)).toEqual([
+        [{ type: 'context-remote-query', cancel: true, identity, requestId }],
+      ]);
+      expect(
+        client.resolve({
+          type: 'memory-rpc-result',
+          identity,
+          requestId,
+          result: { ok: true, value: {} },
+        })
+      ).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  }
+);
+
 it('rewind protects successful durable writes only from the selected turn forwards', () => {
   expect(mod).toBeDefined();
   const write = {
