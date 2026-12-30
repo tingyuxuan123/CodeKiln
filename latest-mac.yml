@@ -1,24 +1,36 @@
-version: 0.3.60
+version: 0.3.62
 files:
-  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.60/CodeKiln-0.3.60-arm64-mac.zip
-    sha512: lOG8gmmHRo/OKawzrT3MggfcRgnjc3xVzBh01ZoGh0xVbDuiqjrcHc7jB6Jj+RTgAG0raKyh/6PW0GO8O5xcVg==
-    size: 185596615
-  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.60/CodeKiln-0.3.60-arm64.dmg
-    sha512: PVZzzzTnwWUEi1Rsycq1BkM0SHXNnIzamjQQbbBMBc/jJvxK0MEov+0jfHB7UBtgJLNFORxLKXGMIt6VsGnlnw==
-    size: 179846793
-path: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.60/CodeKiln-0.3.60-arm64-mac.zip
-sha512: lOG8gmmHRo/OKawzrT3MggfcRgnjc3xVzBh01ZoGh0xVbDuiqjrcHc7jB6Jj+RTgAG0raKyh/6PW0GO8O5xcVg==
-releaseDate: 2026-12-29T00:38:06.341Z
-releaseName: CodeKiln 0.3.60 — 个人测试
-releaseNotes: |
-  # CodeKiln 0.3.60
+  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.62/CodeKiln-0.3.62-arm64-mac.zip
+    sha512: CSQA52G4Y22StT0BRjv8/8YSgDobU1cGquK5oUdl5WELiphXIp0YiC9vryxF1yvszpAUzl+C8lxCdqp5tY4dtg==
+    size: 185611384
+  - url: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.62/CodeKiln-0.3.62-arm64.dmg
+    sha512: Pk5miG5FdRXx/CqXSqayaALoXjNPRxWp9z1dlRoegsEPRDwpjGiKk/hliddCNnI3EwXatuPmB8Bw4fhqaerBag==
+    size: 179851216
+path: https://github.com/tingyuxuan123/CodeKiln/releases/download/personal-v0.3.62/CodeKiln-0.3.62-arm64-mac.zip
+sha512: CSQA52G4Y22StT0BRjv8/8YSgDobU1cGquK5oUdl5WELiphXIp0YiC9vryxF1yvszpAUzl+C8lxCdqp5tY4dtg==
+releaseDate: 2026-12-30T00:59:33.915Z
+releaseName: CodeKiln 0.3.62 — 个人测试
+releaseNotes: >
+  # CodeKiln 0.3.62
 
-  - 新增「蜂群（Swarm）」多代理协作：在聊天中切换执行模式或使用 `/skill:swarm`，协调者把任务拆分给多名工蜂，在独立工作副本中并行执行；支持暂停、继续、结束与重启后自动暂停恢复，并可在任务清单、消息板、蜂巢视图和落盘记录中查看进度与历史。
-  - 支持给工蜂直接发消息、按通用执行 / 只读调研 / 核实验证角色配置默认模型或由协调者指定模型；设置中可开关蜂群并调整同时活跃工蜂与单次蜂群上限。独立副本隔离文件工具，Shell 仍按当前审批模式在本机执行。
-  - 工蜂改动合入工作区前可逐个查看、处理冲突、保留工作区版本、放弃或全部合入，并支持撤销落盘；重启区分工蜂名与 child 会话，避免旧回合结果串入新蜂群。
-  - 桌面设计画布支持直接编辑月维静态图层：选框选与多选、对齐分布、移动/旋转/缩放、圆角、渐变、描边、效果、调色、文字和图片适配，支持图层增删、复制和排序，以及吸附测距、快捷键、跨画框临时锁定与保留选区的逐步撤销/重做。
-  - 修复设计画布切回画框时漏读外部改稿、宿主热更新后调色板草稿无法确认或取消，以及撤销回放后 iframe 仍显示旧值的问题；宿主热更新与文件写回之间会安全重放操作。
+
+  - 桌面主会话新增 Fast 闪电开关。支持的模型可开启优先处理，设置只对当前会话选用的服务商和模型生效，不改变思考档位。
+
+  - 设计画布新增「整理全部」，可将散落的画框重新排列并缩放至全览，支持一次撤销。新增画框会自动换行，拖手工具移到选择和编辑图层之间。
+
+  -
+  手机交互预览选择「跟随设计稿」时保留首页原始尺寸。手选机型时，常见二倍、三倍手机竖稿按原稿宽度排版后等比缩放，修复圆角裁掉状态栏图标和聚焦时页面偏移的问题。
+
+  - 回复下方可展开查看待复核的待办，点击「继续执行」接着处理。交付前自查只关注当前请求，续办和后台唤醒会保留原有范围。
+
+  -
+  蜂群设置支持为各角色选择默认思考档位。工蜂和梦境会话会按模型能力调整档位，梦境推理偏好仅保存在本机。蜂群模式按会话记忆，恢复会话时若状态核验失败会保留草稿。
+
+  - 优化会话切换与流式回复，减少时间线重绘和重复同步。侧栏按需加载并保留未保存的编辑内容，隐藏时暂停浏览器位置测量、终端刷新和 Git 轮询，降低后台占用。
+
 
   ---
 
-  个人测试通道 0.3.60：仅供信任 EnsoCode Local Signing 证书的 Mac arm64 使用。不是正式发布（latest），未公证。安装与重启由用户操作。
+
+  个人测试通道 0.3.62：仅供信任 EnsoCode Local Signing 证书的 Mac arm64
+  使用。不是正式发布（latest），未公证。安装与重启由用户操作。
