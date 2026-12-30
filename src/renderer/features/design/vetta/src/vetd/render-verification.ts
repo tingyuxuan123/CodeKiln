@@ -1,4 +1,5 @@
 import type { PluginFsApi } from "@vetta-org/plugin-sdk";
+import { verificationHash } from "@design-engine/src/source-revision";
 import type { SourceIssue } from "./check-sources";
 import { collectSources } from "./inspect";
 
@@ -41,15 +42,7 @@ export function resolveScreenshotSelection(
 	return { frameIds, single: typeof input.frame === "string" && frameIds.length === 1 };
 }
 
-/** 小而稳定的非密码学指纹；只用于判断两次本地验证输入是否相同。 */
-export function verificationHash(value: string): string {
-	let hash = 0x811c9dc5;
-	for (let index = 0; index < value.length; index += 1) {
-		hash ^= value.charCodeAt(index);
-		hash = Math.imul(hash, 0x01000193);
-	}
-	return (hash >>> 0).toString(16).padStart(8, "0");
-}
+export { verificationHash };
 
 /**
  * 逐帧计算验证输入：改某个页面只让它自己的截图过期；改共享 layout、component、主题

@@ -27,6 +27,8 @@ export interface EditableLayer {
 	line: number;
 	kind: "text" | "shape" | "image" | "group";
 	style: LayerStyle;
+	/** 实测的可见范围。编辑几何仍以未裁切的矩形为准。 */
+	clip?: { left: number; top: number; width: number; height: number };
 	/** 裁剪图只有 objectFit 取自内图，位置和尺寸始终属于外框。 */
 	crop?: boolean;
 	name?: string;
@@ -193,7 +195,7 @@ function readCrop(image: Element, assets: ReadonlyMap<string, string>): StyleSou
 	return css;
 }
 
-function readLayer(element: Element, index: number, assets: ReadonlyMap<string, string>): LayerSource | null {
+function readLayer(element: Element, index: number, assets: ReadonlyMap<string, string>, source: string): LayerSource | null {
 	const css = readStyle(element);
 	if (!css) return null;
 	const { style } = css;
@@ -227,15 +229,18 @@ function readLayer(element: Element, index: number, assets: ReadonlyMap<string, 
 			return { element, layer, css, crop };
 		}
 		layer.kind = "group";
-	} else if (literal?.type === "StringLiteral" || (literal?.type === "JSXText" && !literal.value.includes("\n"))) {
+	} else if (literal?.type === "StringLiteral" || literal?.type === "JSXText") {
 		layer.kind = "text";
 		layer.text = literal.value;
-		return {
-			element,
-			layer,
-			css,
-			text: { start: literal.start!, end: literal.end!, raw: literal.type === "JSXText" },
-		};
+		const text = { start: literal.start!, end: literal.end!, raw: literal.type === "JSXText" };
+		if (text.raw && /[\r\n]/.test(layer.text)) {
+			// AST value 已解实体且 CRLF 被折叠，不能用它的长度推回源码区间。
+			const raw = source.slice(text.start, text.end);
+			text.start += /^\s*[\r\n][ \t]*/.exec(raw)?.[0].length ?? 0;
+			text.end -= /[ \t]*[\r\n]\s*$/.exec(raw)?.[0].length ?? 0;
+			layer.text = layer.text.split(/\r\n?|\n/).map((line) => line.trim()).filter(Boolean).join(" ");
+		}
+		return { element, layer, css, text };
 	} else if (children.length) {
 		layer.kind = "group";
 	}
@@ -264,7 +269,7 @@ function scanFrame(source: string, tokens = false) {
 			const name = tag(child);
 			if (!name || name[0] < "a" || name[0] > "z" || ["title", "meta", "link", "style", "script"].includes(name))
 				return null;
-			const item = readLayer(child, index++, assets);
+			const item = readLayer(child, index++, assets, source);
 			if (item) layers.push(item);
 		}
 		return { source, file, root, layers, assets, count: index };
@@ -290,7 +295,8 @@ export function inspectLayerSource(source: string | null) {
 	const layers = frame?.layers.map(({ layer }) => layer) ?? [];
 	const structural = !!asStructure(frame);
 	const flatImage = frame?.count === 1 && frame.root.children.some((child) => child.type === "JSXElement" && tag(child) === "img");
-	return { layers, structural, rendered: source !== null && !structural && !layers.length && !flatImage };
+	const rendered = source !== null && !structural && !flatImage && (!frame || layers.length < frame.count);
+	return { layers: rendered ? [] : layers, structural, rendered };
 }
 
 export function normalizeLayerPatch(layer: EditableLayer, patch: LayerPatch): LayerPatch {

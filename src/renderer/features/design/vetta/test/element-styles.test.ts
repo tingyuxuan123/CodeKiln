@@ -1,12 +1,64 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { parse } from "@babel/parser";
-import { elementRules, parseElementLayers, updateElementRule } from "@design-engine/src/element-styles";
+import { composeTranslate, elementRules, parseElementHits, parseElementLayers, updateElementRule, validElementRule } from "@design-engine/src/element-styles";
 import { measureElementLayers, mountElementStyles, previewElementStyle, registerElementStyles } from "@design-engine/src/element-layers";
 import { inspectLayerSource } from "../src/vetd/layer-source";
 
 const source = 'export const frame = {width: 750, height: 2400};\r\nexport default function Screen() { return <Orders id="closed" />; }\r\n';
 const key = "1.2.3:ad298e22";
 const style = { left: -18, top: 22, color: "#1188aa" };
+
+it("流式样式只接受可编辑值，测量专用字体与几何不可混入写回", () => {
+	const patch = { width: "auto", height: 48, paddingTop: 0, paddingRight: 4.5, paddingBottom: 4, paddingLeft: 8, lineHeight: "20px", textAlign: "center", fontStyle: "italic", textDecoration: "underline", visibility: "hidden", border: "1px solid #eee", boxShadow: "0 2px 4px #0003", background: "rgb(12 34 56 / 50%)" };
+	expect(elementRules(updateElementRule(source, key, patch) ?? "")).toEqual([{ key, style: patch }]);
+	expect(validElementRule({ key, style: { width: 1, height: "auto", lineHeight: "normal" } })).toBe(true);
+	for (const invalid of [{ width: 0 }, { height: -1 }, { width: "100%" }, { paddingTop: -1 }, { paddingLeft: "5px" }, { paddingBottom: Infinity }, { paddingRight: 100001 }, { lineHeight: 20 }, { lineHeight: "1.5" }, { fontFamily: "Arial" }, { visibility: "collapse" }, { background: "linear-gradient(#000,#fff)" }, { boxShadow: "url(foo)" }, { border: "1px solid var(--ink)" }]) {
+		expect(validElementRule({ key, style: invalid }), JSON.stringify(invalid)).toBe(false);
+	}
+});
+
+it("只读测量透传安全层级和来源，旧来源、旧帧或污染字段不能冒充单实例源码", () => {
+	const old = { key, kind: "text", name: "Label", text: "Label", style: { ...style, width: 60, height: 40, fontFamily: '"PingFang SC", sans-serif' } };
+	const meta = { parentKey: null, simple: false, source: "frames/home.tsx:19:0", revision: "a1df093c", instances: 2, tag: "input", placeholder: true, translate: "calc(-50% + 8px) 0px", inline: false, clip: { left: 0, top: 22, width: 42, height: 40 } };
+	expect(parseElementLayers([{ ...old, ...meta }])).toEqual([{ ...old, ...meta }]);
+	expect(parseElementLayers([{ ...old, source: "components/ui/Icon.tsx:1:2" }])).toEqual([{ ...old, source: "components/ui/Icon.tsx:1:2" }]);
+	for (const source of [undefined, "frames/Home.tsx:3", "frames/foo.tsx:0:1", "frames/x.tsx:1:-2", "/frames/a.tsx:1:2", "frames/../a.tsx:1:1", "components/../a.tsx:1:2", "other/file.tsx:1:2", "frames/a.tsx:1:2#bad"]) {
+		expect(parseElementLayers([{ ...old, source, instances: 1, revision: "a1df093c", extra: "do not copy" }])).toEqual([old]);
+	}
+	expect(parseElementLayers([{ ...old, source: meta.source, revision: "BAD", instances: -1 }])).toEqual([{ ...old, source: meta.source }]);
+	for (const extra of [{ parentKey: "body" }, { parentKey: key }, { simple: 1 }, { inline: "yes" }, { placeholder: {} }, { tag: "SVG" }, { tag: "input onclick" }, { translate: "var(--bad)" }, { clip: { ...meta.clip, width: 0 } }, { clip: { ...meta.clip, top: Infinity } }, { style: { ...old.style, width: "auto" } }]) {
+		expect(parseElementLayers([{ ...old, ...extra }])).toBeNull();
+	}
+});
+
+it("命中栈只接受有界唯一的真实图层 key，并保留视觉顺序", () => {
+	expect(parseElementHits).toBeTypeOf("function");
+	expect(parseElementHits([key, "1:00000000"])).toEqual([key, "1:00000000"]);
+	expect(parseElementHits([])).toEqual([]);
+	for (const bad of [null, {}, [key, key], ["body"], [key, 1], Array(1), Array.from({ length: 1501 }, (_, i) => `${i + 1}:01234567`)]) expect(parseElementHits(bad)).toBeNull();
+});
+
+it("合成位移支持百分比居中和重复拖拽，绝不把任意 CSS 拼回源码", () => {
+	expect(composeTranslate).toBeTypeOf("function");
+	expect(composeTranslate("none", 12, -8)).toBe("12px -8px");
+	expect(composeTranslate("-50%", 12, 0)).toBe("calc(-50% + 12px) 0px");
+	expect(composeTranslate("-50% 10%", 0, -3)).toBe("-50% calc(10% - 3px)");
+	expect(composeTranslate("calc(-50% + 12px) calc(10% - 3px)", -20, 3)).toBe("calc(-50% - 8px) 10%");
+	expect(composeTranslate("-0.5px 12px", 1, -2)).toBe("0.5px 10px");
+	for (const base of ["", "none;opacity:0", "0px 0px 1px", "-50% var(--y)", "calc(-50% + var(--x))", "999999px", "NaNpx", "url(foo)", "5em", "0px\n"]) expect(composeTranslate(base, 1, 1), base).toBeNull();
+	expect(composeTranslate("none", 1, NaN)).toBeNull();
+	expect(composeTranslate("1px", 100000, 0)).toBeNull();
+});
+
+it("三分量 translate 仅折叠字面零 Z，不放行百分比、表达式或额外分量", () => {
+	expect(composeTranslate("-50% 8px 0px", 12, -6)).toBe("calc(-50% + 12px) 2px");
+	expect(composeTranslate("calc(-50% + 12px) 8% 0", -5, -2)).toBe("calc(-50% + 7px) calc(8% - 2px)");
+	for (const z of ["0%", "0em", "1px", "-1px", "var(--z)", "calc(0px)", "calc(0% + 0px)", "0px 0px", "0px;display:none"]) {
+		expect(composeTranslate(`-50% 8px ${z}`, 3, 4), z).toBeNull();
+	}
+	expect(composeTranslate("var(--x) 8px 0px", 3, 4)).toBeNull();
+	expect(composeTranslate("-50% calc(0px + var(--y)) 0px", 3, 4)).toBeNull();
+});
 
 it("stores literal text separately from styles and keeps the frame executable unchanged", () => {
 	const text = "确认\n</script><b>🪴</b>\u2028alert(1)\u2029// @vetd-element-styles $&";
@@ -166,7 +218,7 @@ it("preserves button identity and behavior through preview, cancel, save and a c
 	const listener = vi.fn();
 	button.addEventListener("click", listener);
 	for (const el of document.querySelectorAll("#root *")) {
-		vi.spyOn(el, "getBoundingClientRect").mockReturnValue(new DOMRect(24, 1411, 702, 92));
+		vi.spyOn(el, "getBoundingClientRect").mockReturnValue(new DOMRect(24, 411, 702, 92));
 	}
 	const before = measureElementLayers();
 	const target = before[1];

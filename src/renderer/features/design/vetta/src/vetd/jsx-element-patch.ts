@@ -1,0 +1,370 @@
+import { parse } from "@babel/parser";
+import { composeTranslate, type ElementLayer, validElementRule, validElementSource, validElementText } from "@design-engine/src/element-styles";
+import { literal } from "./layer-mutations";
+import type { LayerPatch, LayerStyle } from "./layer-source";
+
+type Statement = ReturnType<typeof parse>["program"]["body"][number];
+type Expression = Extract<Statement, { type: "ExpressionStatement" }>["expression"];
+type Tree = Extract<Expression, { type: "JSXElement" | "JSXFragment" }>;
+type Element = Extract<Tree, { type: "JSXElement" }>;
+type Attribute = Extract<Element["openingElement"]["attributes"][number], { type: "JSXAttribute" }>;
+type Attributes = Map<string, Attribute>;
+type Range = { start: number; end: number };
+type Edit = Range & { value: string };
+type Label = Range & { text: string; wrap: boolean };
+type Action = "delete" | "earlier" | "later";
+
+function range(node: { start?: number | null; end?: number | null }): Range {
+	return { start: node.start!, end: node.end! };
+}
+
+function tag(element: Element) {
+	const { name } = element.openingElement;
+	return name.type === "JSXIdentifier" ? name.name : "";
+}
+
+function intrinsic(element: Element) {
+	const name = tag(element);
+	return !element.openingElement.typeParameters && /^[a-z][a-z0-9]*$/.test(name) &&
+		!/^(script|style|title|meta|link|base|iframe|object|embed|template|noscript|html|head|body)$/.test(name);
+}
+
+function attributes(element: Element): Attributes | null {
+	const attrs: Attributes = new Map();
+	for (const attr of element.openingElement.attributes) {
+		if (attr.type !== "JSXAttribute" || attr.name.type !== "JSXIdentifier") return null;
+		const name = attr.name.name;
+		if (attrs.has(name) || ["data-vetd-source", "data-vetd-revision", "children", "dangerouslySetInnerHTML"].includes(name)) return null;
+		attrs.set(name, attr);
+	}
+	return attrs;
+}
+
+function attrValue(attr?: Attribute) {
+	return attr?.value?.type === "JSXExpressionContainer" ? attr.value.expression : attr?.value;
+}
+
+// 不遍历任意 JS 子树：默认导出函数可以先声明状态、调用 hooks，但只接受无分支的直接返回。
+// 不进入属性、表达式或回调，即使 map 本次只渲染了一条也不能改写模板。
+function frameTree(source: string): Tree | null {
+	const { program } = parse(source, { sourceType: "module", plugins: ["jsx", "typescript"], attachComment: false });
+	const fn = program.body.find((s) => s.type === "ExportDefaultDeclaration")?.declaration;
+	if (!fn || (fn.type !== "FunctionDeclaration" && fn.type !== "FunctionExpression" && fn.type !== "ArrowFunctionExpression")) return null;
+	if (fn.async || fn.generator) return null;
+	let expr = fn.body;
+	if (expr.type === "BlockStatement") {
+		const last = expr.body.at(-1);
+		if (last?.type !== "ReturnStatement" || !last.argument) return null;
+		if (expr.body.slice(0, -1).some((node) => !["VariableDeclaration", "FunctionDeclaration", "ExpressionStatement",
+			"TSTypeAliasDeclaration", "TSInterfaceDeclaration", "EmptyStatement"].includes(node.type))) return null;
+		expr = last.argument;
+	}
+	return expr.type === "JSXElement" || expr.type === "JSXFragment" ? expr : null;
+}
+
+type Target = { element: Element; attrs: Attributes; parent?: Tree };
+
+function locate(source: string, frameId: string, item: ElementLayer): Target | null {
+	if (!validElementSource(item?.source) || item.instances !== 1 || !item.tag) return null;
+	if (typeof frameId !== "string" || !frameId || frameId.startsWith("_")) return null;
+	const file = `frames/${frameId}.tsx:`;
+	if (!item.source.startsWith(file)) return null;
+	function visit(node: Tree, parent?: Tree, componentSlot = false): Target | null {
+		if (node.type === "JSXElement") {
+			const native = intrinsic(node);
+			const { name } = node.openingElement;
+			if (!native && name.type !== "JSXMemberExpression" && !(name.type === "JSXIdentifier" && /^[A-Z]/.test(name.name))) return null;
+			const attrs = attributes(node);
+			if (!attrs) return null;
+			// Babel 中每个开标签独占一个行列对（行从 1、UTF-16 列从 0 开始）。
+			const { line, column } = node.openingElement.loc!.start;
+			if (`${file}${line}:${column}` === item.source) {
+				if (!native || tag(node) !== item.tag) return null;
+				return { element: node, attrs, parent: componentSlot ? undefined : parent };
+			}
+			// 组件只允许下钻显式 children，不改变传入的数量与顺序。Fragment 不重置这个边界。
+			componentSlot = !native;
+		}
+		for (const child of node.children) {
+			if (child.type !== "JSXElement" && child.type !== "JSXFragment") continue;
+			const found = visit(child, node, componentSlot);
+			if (found) return found;
+		}
+		return null;
+	}
+	try {
+		const root = frameTree(source);
+		return root && visit(root);
+	} catch {
+		return null;
+	}
+}
+
+// 与 JSX 编译时的行折叠一致。空白缩进行不属于文案，改写时仍保留在原处。
+function jsxText(value: string) {
+	const lines = value.replaceAll("\t", " ").split(/\r\n?|\n/);
+	return lines.map((line, i) => {
+		if (i) line = line.replace(/^ +/, "");
+		if (i < lines.length - 1) line = line.replace(/ +$/, "");
+		return line;
+	}).filter(Boolean).join(" ");
+}
+
+function labels(source: string, { element, attrs }: Target, item: ElementLayer): Label[] | null {
+	if (!validElementText(item.text) || attrs.has("contentEditable")) return null;
+	if (item.placeholder) {
+		if (tag(element) !== "input" && tag(element) !== "textarea") return null;
+		const attr = attrs.get("placeholder");
+		const value = attrValue(attr);
+		return value?.type === "StringLiteral" && value.value === item.text
+			? [{ ...range(value), text: value.value, wrap: value === attr?.value }] : null;
+	}
+	if (tag(element) === "input" || tag(element) === "textarea") return null;
+	const slots: Label[] = [];
+	let line = 0;
+	for (const child of element.children) {
+		if (child.type === "JSXElement") {
+			if (tag(child) === "br") line++;
+			else if (!child.openingElement.selfClosing && !["button", "svg"].includes(tag(child)) && child.children.length) return null;
+			continue;
+		}
+		const node = child.type === "JSXExpressionContainer" ? child.expression : child;
+		if (node.type === "JSXEmptyExpression") continue;
+		if (node.type !== "StringLiteral" && node.type !== "JSXText") return null;
+		const wrap = node.type === "JSXText";
+		const text = wrap ? jsxText(node.value) : node.value;
+		if (!text.trim()) continue;
+		if (slots.length !== line) return null;
+		let { start, end } = range(node);
+		if (wrap) {
+			const raw = source.slice(start, end);
+			start += /^[ \t\r\n]*[\r\n][ \t]*/.exec(raw)?.[0].length ?? 0;
+			end -= /[ \t]*[\r\n][ \t\r\n]*$/.exec(raw)?.[0].length ?? 0;
+		}
+		slots.push({ start, end, text, wrap });
+	}
+	return slots.length === line + 1 && slots.map((s) => s.text).join("\n") === item.text ? slots : null;
+}
+
+function textEdits(slots: Label[] | null, text: string): Edit[] | null {
+	if (!slots) return null;
+	const lines = slots.length === 1 ? [text] : text.split(/\r\n?|\n/);
+	if (lines.length !== slots.length) return null;
+	const edits: Edit[] = [];
+	for (const [i, slot] of slots.entries()) {
+		if (slot.text === lines[i]) continue;
+		// 旧稿读取器按子串找 footer，用户文案中的相同片段不能伪造标记。
+		const value = literal(lines[i]).replaceAll("// @vetd-element-styles ", "\\u002f/ @vetd-element-styles ");
+		edits.push({ ...slot, value: slot.wrap ? `{${value}}` : value });
+	}
+	return edits;
+}
+
+function simpleValue(value: { type: string }) {
+	return value.type === "StringLiteral" || value.type === "NumericLiteral";
+}
+
+// 不重印对象；与本次修改无关的值可以是表达式，目标值则必须是可单独替换的字面量。
+function readStyle(attrs: Attributes) {
+	const classValue = attrValue(attrs.get("className"));
+	const className = classValue?.type === "StringLiteral" ? classValue : null;
+	if (attrs.has("className") && !className) return null;
+	const style = attrValue(attrs.get("style"));
+	const values = new Map<string, Range & { current: string | number | undefined }>();
+	if (!attrs.has("style")) return { className, values, tail: null };
+	if (style?.type !== "ObjectExpression") return null;
+	let tail = style.start! + 1;
+	for (const prop of style.properties) {
+		if (prop.type !== "ObjectProperty" || prop.computed || prop.shorthand) return null;
+		const { key, value } = prop;
+		const field = key.type === "Identifier" ? key.name : key.type === "StringLiteral" ? key.value : null;
+		if (!field || field === "__proto__" || values.has(field)) return null;
+		let current: string | number | undefined;
+		if (value.type === "StringLiteral" || value.type === "NumericLiteral") current = value.value;
+		else if (value.type === "UnaryExpression" && value.operator === "-" && value.argument.type === "NumericLiteral" &&
+			value.argument.start === value.start! + 1) current = -value.argument.value;
+		values.set(field, { ...range(value), current });
+		tail = prop.end!;
+	}
+	return { className, values, tail };
+}
+
+// 只认画框脚手架和 Tailwind 主题中的语义颜色。bg-base 是底色，text-base 却是字号。
+const themeColors = new Set([
+	"background", "bg", "canvas", "foreground", "surface", "surface-raised", "surface-foreground", "panel", "danger",
+	"primary", "primary-foreground", "secondary", "secondary-foreground", "muted", "muted-foreground",
+	"accent", "accent-foreground", "card", "card-foreground", "destructive", "destructive-foreground",
+	"popover", "popover-foreground", "border", "ring", "input", "input-bar-bg", "chart-1", "chart-2", "chart-3", "chart-4", "chart-5",
+]);
+// 仅命中 Tailwind 默认色族的标准色阶；text-body-14 等自定义字号也会以数字结尾。
+const paletteShade = /^(?:red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose|slate|gray|zinc|neutral|stone|mauve|olive|mist|taupe)-(?:50|[1-9]00|950)$/;
+
+function themeConflict(base: string, style: LayerStyle) {
+	const match = /^(text|bg)-([a-z0-9-]+)(?:\/.+)?$/.exec(base);
+	if (!match) return false;
+	const [, prefix, token] = match;
+	const color = themeColors.has(token) || paletteShade.test(token);
+	if (prefix === "text") return style.color !== undefined && color;
+	return style.background !== undefined && (token === "base" || color);
+}
+
+// 只清理明确冲突的基础工具类；不把 text-left 误作颜色，也不删除 hover:/md: 等变体。
+const utilities: Record<string, RegExp> = {
+	color: /^text-(?:black|white|transparent|current|inherit|\[(?:#|color:|rgb|hsl|oklch).+\])(?:\/.+)?$/,
+	background: /^(?:bg-(?:black|white|transparent|current|inherit|\[(?:#|color:|rgb|hsl|oklch|(?:linear|radial)-gradient).+\])(?:\/.+)?|bg-(?:gradient-to-|linear-|radial|conic-).*|(?:from|via|to)-.+)$/,
+	fontSize: /^text-(?:xs|sm|base|lg|\d?xl|\[(?:length:)?[\d.]+(?:px|rem|em|%)\])$/,
+	fontWeight: /^font-(?:thin|extralight|light|normal|medium|semibold|bold|extrabold|black|\[\d+\])$/,
+	letterSpacing: /^-?tracking-.+$/, opacity: /^opacity-.+$/, borderRadius: /^rounded(?:-.+)?$/,
+	visibility: /^(visible|invisible|collapse)$/, textAlign: /^text-(left|right|center|justify|start|end)$/,
+	lineHeight: /^leading-.+$/, fontStyle: /^(?:not-)?italic$/, textDecoration: /^(?:underline|overline|line-through|no-underline)$/,
+	border: /^border(?:-(?!collapse|separate|spacing).+)?$/, boxShadow: /^shadow(?:-.+)?$/,
+	width: /^w-.+$/, height: /^h-.+$/, paddingLeft: /^pl-.+$/, paddingRight: /^pr-.+$/, paddingTop: /^pt-.+$/, paddingBottom: /^pb-.+$/,
+};
+
+function cleanClasses(value: string, style: LayerStyle) {
+	const patterns = Object.keys(style).map((field) => utilities[field]).filter(Boolean);
+	const x = style.paddingLeft !== undefined && style.paddingRight !== undefined;
+	const y = style.paddingTop !== undefined && style.paddingBottom !== undefined;
+	if (x) patterns.push(/^px-.+$/);
+	if (y) patterns.push(/^py-.+$/);
+	if (x && y) patterns.push(/^p-.+$/);
+	if (style.width !== undefined && style.height !== undefined) patterns.push(/^size-.+$/);
+	return value.replace(/[^\r\n]+/g, (line) => {
+		const next = line.replace(/\S+[ \t]?/g, (token) => {
+			const base = token.trimEnd().replace(/^!|!$/g, "");
+			return themeConflict(base, style) || patterns.some((pattern) => pattern.test(base)) ? "" : token;
+		});
+		return next === line ? line : next.trimEnd();
+	});
+}
+
+function styleEdits(source: string, { element, attrs }: Target, item: ElementLayer, style: LayerStyle): Edit[] | null {
+	const css = readStyle(attrs);
+	if (!css) return null;
+	const { left = 0, top = 0, background, ...fields } = style;
+	if (left || top) {
+		if (item.inline || typeof item.translate !== "string") return null;
+		const translate = composeTranslate(item.translate, Number(left), Number(top));
+		if (!translate) return null;
+		const existing = css.values.get("translate");
+		if (existing && (typeof existing.current !== "string" ||
+			composeTranslate(existing.current, 0, 0) !== composeTranslate(item.translate, 0, 0))) return null;
+		fields.translate = translate;
+	}
+	if (background !== undefined) {
+		if (css.values.has("background")) fields.background = background;
+		if (!css.values.has("background") || css.values.has("backgroundColor")) fields.backgroundColor = background;
+		fields.backgroundImage = "none";
+	}
+	const edits: Edit[] = [];
+	if (css.className) {
+		const node = css.className;
+		const value = cleanClasses(node.value, style);
+		if (value !== node.value) {
+			const start = node.start! + 1, end = node.end! - 1;
+			// 转义序列或实体不能按解码后的字符下标切原文。
+			if (source.slice(start, end) !== node.value) return null;
+			edits.push({ start, end, value });
+		}
+	}
+	const additions: string[] = [];
+	for (const [key, value] of Object.entries(fields)) {
+		const entry = css.values.get(key);
+		if (!entry) {
+			additions.push(`${key}: ${literal(value)}`);
+			continue;
+		}
+		// 在原处写入会被后面的简写覆盖，不能通过重排用户的属性来改变优先级。
+		const shorthand = key.startsWith("padding") ? "padding" : /^(font|lineHeight)/.test(key) ? "font" : "";
+		if (entry.current === undefined || (css.values.get(shorthand)?.start ?? 0) > entry.start) return null;
+		if (entry.current !== value) edits.push({ ...entry, value: literal(value) });
+	}
+	if (additions.length) {
+		const at = css.tail ?? element.openingElement.name.end!;
+		const body = additions.join(", ");
+		const value = css.tail === null ? ` style={{ ${body} }}` : (css.values.size ? ", " : "") + body;
+		edits.push({ start: at, end: at, value });
+	}
+	return edits;
+}
+
+function isStatic(element: Element): boolean {
+	const attrs = attributes(element);
+	if (!attrs || !intrinsic(element)) return false;
+	for (const [name, attr] of attrs) {
+		const value = attrValue(attr);
+		if (!value || simpleValue(value) || value.type === "BooleanLiteral") continue;
+		if (name !== "style") return false;
+		const css = readStyle(attrs);
+		if (!css || [...css.values.values()].some((v) => v.current === undefined)) return false;
+	}
+	return element.children.every((child) => child.type === "JSXText" ||
+		(child.type === "JSXExpressionContainer" && (child.expression.type === "JSXEmptyExpression" || simpleValue(child.expression))) ||
+		(child.type === "JSXElement" && isStatic(child)));
+}
+
+function siblings({ element, parent }: Target) {
+	if (!parent) return null;
+	const nodes: Element[] = [];
+	for (const child of parent.children) {
+		if (child.type === "JSXText" && !child.value.trim()) continue;
+		if (child.type === "JSXExpressionContainer" && child.expression.type === "JSXEmptyExpression") continue;
+		if (child.type !== "JSXElement" || !isStatic(child)) return null;
+		nodes.push(child);
+	}
+	const index = nodes.indexOf(element);
+	return { earlier: nodes[index - 1], later: nodes[index + 1] };
+}
+
+export function jsxElementCapabilities(source: string, frameId: string, item: ElementLayer) {
+	const target = locate(source, frameId, item);
+	const group = target && siblings(target);
+	const text = !!target && !!labels(source, target, item);
+	// 这里只说明有哪些编辑通道；实际写入前还得检查具体样式键是否是动态表达式。
+	const direct = text || !!group || (!!target && !!readStyle(target.attrs));
+	return { direct, text, delete: !!group, earlier: !!group?.earlier, later: !!group?.later };
+}
+
+function dataOnly(obj: unknown) {
+	if (!obj || typeof obj !== "object" || Object.getPrototypeOf(obj) !== Object.prototype) return false;
+	return Reflect.ownKeys(obj).every((key) => {
+		const field = Object.getOwnPropertyDescriptor(obj, key);
+		return typeof key === "string" && field?.enumerable && "value" in field;
+	});
+}
+
+/** 只接受宿主手势的白名单补丁。测量结果不提供文件路径、源码区间或可拼接的 CSS。 */
+export function patchJsxElement(source: string, frameId: string, item: ElementLayer, patch: LayerPatch | Action): string | null {
+	const target = locate(source, frameId, item);
+	if (!target) return null;
+	const edits: Edit[] = [];
+	if (typeof patch === "string") {
+		const group = siblings(target);
+		if (!group) return null;
+		const a = range(target.element);
+		if (patch === "delete") return source.slice(0, a.start) + source.slice(a.end);
+		if (patch !== "earlier" && patch !== "later") return null;
+		const other = group[patch];
+		if (!other) return null;
+		const b = range(other);
+		edits.push({ ...a, value: source.slice(b.start, b.end) }, { ...b, value: source.slice(a.start, a.end) });
+	} else {
+		if (!dataOnly(patch) || Object.keys(patch).some((key) => key !== "text" && key !== "style")) return null;
+		if (patch.style !== undefined && !dataOnly(patch.style)) return null;
+		if (!validElementRule({ key: item.key, style: {}, ...patch })) return null;
+		if (patch.text !== undefined) {
+			const text = textEdits(labels(source, target, item), patch.text);
+			if (!text) return null;
+			edits.push(...text);
+		}
+		if (patch.style && Object.keys(patch.style).length) {
+			const styles = styleEdits(source, target, item, patch.style);
+			if (!styles) return null;
+			edits.push(...styles);
+		}
+	}
+	for (const { start, end, value } of edits.sort((a, b) => b.start - a.start)) {
+		source = source.slice(0, start) + value + source.slice(end);
+	}
+	return source;
+}

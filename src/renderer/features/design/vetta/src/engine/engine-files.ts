@@ -9,6 +9,7 @@ import engineLayerPreview from "@design-engine/src/layer-preview.ts?raw";
 import engineLayerStyle from "@design-engine/src/layer-style.ts?raw";
 import engineElementLayers from "@design-engine/src/element-layers.ts?raw";
 import engineElementStyles from "@design-engine/src/element-styles.ts?raw";
+import engineSourceRevision from "@design-engine/src/source-revision.ts?raw";
 import engineCrossDrive from "@design-engine/src/cross-drive.ts?raw";
 import engineIosStatusBar from "@design-engine/src/ios/StatusBar.tsx?raw";
 import engineMain from "@design-engine/src/main.tsx?raw";
@@ -41,6 +42,7 @@ export const ENGINE_FILES: Record<string, string> = {
 	"src/layer-style.ts": engineLayerStyle,
 	"src/element-layers.ts": engineElementLayers,
 	"src/element-styles.ts": engineElementStyles,
+	"src/source-revision.ts": engineSourceRevision,
 	"src/cross-drive.ts": engineCrossDrive,
 	"src/round-frame.ts": engineRoundFrame,
 	"src/routes.ts": engineRoutes,

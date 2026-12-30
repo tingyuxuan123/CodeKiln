@@ -2,6 +2,22 @@ import { describe, expect, it } from "vitest";
 import { ENGINE_FILES } from "../src/engine/engine-files";
 import { formatFills, formatShadows, parseFills, parseShadows, parseStroke, formatTransform, parseTransform, validStyle } from "../src/vetd/layer-style";
 
+it("颜色接受透明和有界 CSS Color 4 数值，不接受变量、外链或嵌套表达式", () => {
+	for (const color of ["transparent", "rgba(12,\t34,56,0.5)", "rgb(0 128 255 / 0.5)", "rgba(10% 20% 30%/25%)", "hsl(245deg 60% 50%)", "oklch(62.3% 0.214 259.815)", "oklab(.7 -.1 0 / 40%)", "lab(38.5 3 -6)", "lch(45% 60 180)", "color(srgb 1 0 .5 / .6)", "color(display-p3 1 0 0)"]) {
+		expect(validStyle("color", color), color).toBe(true);
+		expect(parseFills(color)).toEqual([{ kind: "solid", color }]);
+	}
+	for (const bad of ["transparent; display:none", "rgb(0 0 256)", "rgb(0 0 0 / 120%)", "rgb(0 0 0 / -.2)", "rgb(1, 2 3)", "rgb(0 0 0 / 1 / 1)", "rgb(0 0 0) !important", "oklch(100% -1 220)", "oklab(200% 0 0)", "lab(100% var(--a) 0)", "color(--custom 1 0 1)", "color(srgb 1 2)", "url(file)", "color(srgb 1 0 0);background:url(x)", "rgb(1 2 calc(3))"]) {
+		expect(validStyle("color", bad), bad).toBe(false);
+	}
+});
+
+it("测量兼容浏览器将颜色置前、inset 置后的阴影序列化", () => {
+	const css = "rgba(0, 0, 0, 0.2) 0px 2px 6px 0px inset";
+	expect(parseShadows(css)?.[0]).toEqual({ inset: true, color: "rgba(0, 0, 0, 0.2)", x: 0, y: 2, blur: 6, spread: 0 });
+	expect(formatShadows(parseShadows(css)!)).toBe(css);
+});
+
 it("parses editable strokes with exactly the border and outline whitelist, except explicit removal", () => {
 	const css = ".5px  dotted rgba(1, 2, 3, .25)";
 	expect(parseStroke(css)).toEqual({ width: 0.5, kind: "dotted", color: "rgba(1, 2, 3, .25)" });

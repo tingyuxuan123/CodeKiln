@@ -92,24 +92,31 @@ it("45° 拖边保持世界坐标中的对边中点，Alt+Shift 缩放保持中�
 	expect(style.top + style.height / 2).toBeCloseTo(80);
 });
 
+it.each([[47, 80], [80, 47]])("小图层 %d × %d 不露出内部圆角点，保留旋转和缩放", (width, height) => {
+	const { surface } = mount({ width, height });
+	expect(surface.querySelectorAll("[data-layer-radius]")).toHaveLength(0);
+	expect(surface.querySelectorAll("[data-layer-rotate]")).toHaveLength(4);
+	expect(surface.querySelectorAll("[data-layer-handle]")).toHaveLength(8);
+});
+
 it.each(["50%", 200])("从有效圆角 %s 向外拖动，按短边夹紧，Alt 只改一角且不复制", (borderRadius) => {
-	const { pointer, commit, preview, duplicate, surface } = mount({ borderRadius });
+	const { pointer, commit, preview, duplicate, surface } = mount({ borderRadius, height: 48 });
 	expect(surface.querySelectorAll("[data-layer-radius]")).toHaveLength(4);
 	pointer("pointerdown", 50, 70, {}, '[data-layer-radius="nw"]');
 	pointer("pointermove", 44, 64);
-	expect(preview).toHaveBeenLastCalledWith({ style: { borderRadius: 14 } });
+	expect(preview).toHaveBeenLastCalledWith({ style: { borderRadius: 18 } });
 	pointer("pointerup", 20, 40, { altKey: true });
-	expect(commit).toHaveBeenCalledExactlyOnceWith({ style: { borderRadius: "0px 20px 20px 20px" } });
+	expect(commit).toHaveBeenCalledExactlyOnceWith({ style: { borderRadius: "0px 24px 24px 24px" } });
 	expect(duplicate).not.toHaveBeenCalled();
 });
 
 it("旋转翻转的分角半径映射回正确 CSS 角，受短边约束", () => {
-	const { pointer, commit, preview } = mount({ transform: rotated, borderRadius: "2px 4px 8px 10px" });
+	const { pointer, commit, preview } = mount({ transform: rotated, borderRadius: "2px 4px 8px 10px", height: 48 });
 	pointer("pointerdown", 110, 30, {}, '[data-layer-radius="nw"]');
 	pointer("pointermove", 104, 36);
 	expect(preview).toHaveBeenLastCalledWith({ style: { borderRadius: "2px 10px 8px 10px" } });
 	pointer("pointerup", 80, 60);
-	expect(commit).toHaveBeenCalledExactlyOnceWith({ style: { borderRadius: "2px 20px 8px 10px" } });
+	expect(commit).toHaveBeenCalledExactlyOnceWith({ style: { borderRadius: "2px 24px 8px 10px" } });
 });
 
 it("组可旋转而无圆角，失焦或切选撤销预览并忽略旧松手", () => {
@@ -134,7 +141,7 @@ it("Alt 量距采用旋转后的外接框，翻转不改变间距", () => {
 });
 
 it("圆角按下松开不改椭圆，Escape、移出、取消后不写入旧预览", () => {
-	const { pointer, preview, commit, surface } = mount({ borderRadius: "50%" });
+	const { pointer, preview, commit, surface } = mount({ borderRadius: "50%", height: 48 });
 	const control = '[data-layer-radius="nw"]';
 	pointer("pointerdown", 50, 70, {}, control);
 	pointer("pointerup", 50, 70);
@@ -145,7 +152,7 @@ it("圆角按下松开不改椭圆，Escape、移出、取消后不写入旧预�
 	]) {
 		pointer("pointerdown", 50, 70, {}, control);
 		pointer("pointermove", 40, 60);
-		expect(preview).toHaveBeenLastCalledWith({ style: { borderRadius: 10 } });
+		expect(preview).toHaveBeenLastCalledWith({ style: { borderRadius: 14 } });
 		cancel();
 		pointer("pointerup", 40, 60);
 		expect(preview).toHaveBeenLastCalledWith(null);

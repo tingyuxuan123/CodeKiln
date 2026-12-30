@@ -1,26 +1,49 @@
-import { ELEMENT_LIMIT, type ElementLayer, type ElementRule, type ElementStyle, validElementRule, validElementText } from "./element-styles";
-import { validStyle } from "./layer-style";
+import {
+	ELEMENT_LIMIT, type ElementLayer, type ElementRule, type ElementStyle, composeTranslate, validElementRevision,
+	validElementRule, validElementSource, validElementTag, validElementText, validElementValue,
+} from "./element-styles";
+import { formatShadows, parseShadows, parseStroke, validStyle } from "./layer-style";
 
-type TextEdits = Map<Text, { original: string; shown: string }>;
+type LabelNode = Text | HTMLInputElement | HTMLTextAreaElement;
+type TextEdits = Map<LabelNode, { original: string; shown: string }>;
+type Offset = { left: number; top: number; translate: string };
 const labelTags = "a,button,label,span,div,p,b,strong,em,i,u,small,s,li,td,th,dt,dd,h1,h2,h3,h4,h5,h6,code,pre,time,figcaption,summary";
 
-function labelNodes(node: HTMLElement): Text[] {
-	if (node.isContentEditable || !node.matches(labelTags)) return [];
-	const direct = Array.from(node.childNodes).filter((child): child is Text => child instanceof Text);
-	if (!node.childElementCount) return direct;
-	// A header can own a single label alongside a close button or an empty icon.
-	// Never join text across elements or include a child's own caption in the edit.
-	const label = direct.filter((text) => originalValue(text).trim());
-	if (label.length !== 1) return [];
-	for (const child of node.children) {
-		if (!child.matches("button,[role=button]") && identityText(child).trim()) return [];
-	}
-	return label;
+function hasPlaceholder(node: Element): node is HTMLInputElement | HTMLTextAreaElement {
+	return (node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement) && node.hasAttribute("placeholder");
 }
 
-function originalValue(node: Text) {
+// Keep a separate slot on each side of <br>. An icon or an independent close button
+// may accompany one label, but never concatenate text across arbitrary inline markup.
+function labelNodes(node: Element): LabelNode[][] {
+	if (!(node instanceof HTMLElement)) return [];
+	if (hasPlaceholder(node)) return [[node]];
+	if (node.isContentEditable || !node.matches(labelTags)) return [];
+	const lines: Text[][] = [[]];
+	for (const child of node.childNodes) {
+		if (child instanceof Text) {
+			if (!node.childElementCount || originalValue(child).trim()) lines.at(-1)!.push(child);
+		} else if (child instanceof Element) {
+			if (child.matches("br")) lines.push([]);
+			else if (child.matches("svg") && !child.querySelector("text,foreignObject")) continue;
+			else if (!child.matches("button,[role=button]") && identityText(child).trim()) return [];
+		}
+	}
+	return lines.every((line) => line.length && (!node.childElementCount || line.length === 1)) ? lines : [];
+}
+
+function valueOf(node: LabelNode) {
+	return node instanceof Text ? node.data : node.placeholder;
+}
+
+function setLabel(node: LabelNode, value: string) {
+	if (node instanceof Text) node.data = value;
+	else node.placeholder = value;
+}
+
+function originalValue(node: LabelNode) {
 	const edit = active?.text.get(node);
-	return edit && node.data === edit.shown ? edit.original : node.data;
+	return edit && valueOf(node) === edit.shown ? edit.original : valueOf(node);
 }
 
 // Identify both the label and its ancestors using React's original content. A preview
@@ -36,37 +59,39 @@ function identityText(node: Element) {
 }
 
 // Keep React's nodes and handlers intact. Never restore over a newer conditional label.
-function syncText(edits: TextEdits, next: Map<Text, string>) {
+function syncText(edits: TextEdits, next: Map<LabelNode, string>) {
 	for (const [node, edit] of edits) {
 		if (next.has(node)) continue;
-		if (node.data === edit.shown) node.data = edit.original;
+		if (valueOf(node) === edit.shown && (node instanceof Text || node.hasAttribute("placeholder"))) setLabel(node, edit.original);
 		edits.delete(node);
 	}
 	for (const [node, shown] of next) {
 		const original = originalValue(node);
-		if (node.data !== shown) node.data = shown;
+		if (valueOf(node) !== shown) setLabel(node, shown);
 		edits.set(node, { original, shown });
 	}
 }
 
 // A sibling index alone can target another order after filtering. Include the rendered
 // content of repeated containers, without saving any customer text in the frame source.
-function elementKey(element: HTMLElement, root: HTMLElement) {
+function elementKey(element: Element, root: HTMLElement, legacy = false) {
 	const path: number[] = [];
 	let hash = 2166136261;
 	const add = (token: string) => {
 		for (let i = 0; i < token.length; i++) hash = Math.imul(hash ^ token.charCodeAt(i), 16777619);
 		hash = Math.imul(hash ^ 255, 16777619);
 	};
-	let node: HTMLElement | null = element;
+	let node: Element | null = element;
 	while (node && node !== root) {
-		const parent: HTMLElement | null = node.parentElement;
+		const parent: Element | null = node.parentElement;
 		if (!parent || path.length >= 48) return null;
 		const siblings = Array.from(parent.children);
-		path.unshift(siblings.indexOf(node) + 1);
+		const index = siblings.indexOf(node) + 1;
+		if (!index || index > 99999) return null;
+		path.unshift(index);
 		add(node.tagName);
 		add(node.id);
-		add(node.className);
+		add(node.getAttribute("class") ?? "");
 		add(node.getAttribute("aria-label") ?? "");
 		add(node.getAttribute("href") ?? "");
 		const tag = node.tagName;
@@ -76,55 +101,260 @@ function elementKey(element: HTMLElement, root: HTMLElement) {
 		}
 		node = parent;
 	}
+	// Input placeholders are not textContent. Fingerprint only their original label,
+	// never the user's value or the preview that the current rule just applied.
+	if (!legacy && hasPlaceholder(element)) add(originalValue(element));
 	return path.join(".") + ":" + (hash >>> 0).toString(16).padStart(8, "0");
 }
 
 const round = (n: number) => Number(n.toFixed(2));
 
+let editing = false;
+let screenshots = 0;
+let editSheet: HTMLStyleElement | undefined;
+
+function syncEditSheet() {
+	if (!editing || screenshots) {
+		editSheet?.remove();
+		editSheet = undefined;
+	} else if (!editSheet) {
+		editSheet = document.createElement("style");
+		editSheet.textContent = "#root,#root *,#root *::before,#root *::after{transition:none!important;animation:none!important}";
+		document.head.append(editSheet);
+	}
+}
+
+export function setLayerEditActive(active: boolean): void {
+	editing = active;
+	syncEditSheet();
+}
+
+export function suspendLayerEdit(): () => void {
+	screenshots++;
+	syncEditSheet();
+	let released = false;
+	return () => {
+		if (released) return;
+		released = true;
+		screenshots--;
+		syncEditSheet();
+	};
+}
+
+// Hover is high frequency. Resolve only nodes on the browser's paint stack, against
+// the current measured set. Weak keys leave no markers or listeners on the artwork.
+let measuredKeys = new WeakMap<Element, string>();
+
+export function hitElementLayers(x: number, y: number): string[] {
+	const root = document.getElementById("root");
+	if (!root || !Number.isFinite(x) || !Number.isFinite(y) || x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) return [];
+	const inert = [document.documentElement, root].filter((node) => node.inert).map((node) => [node, node.getAttribute("inert") ?? ""] as const);
+	try {
+		for (const [node] of inert) node.inert = false;
+		const keys = new Set<string>();
+		// Unlike visibility, opacity:0 still participates in browser hit testing. A
+		// preview can change it between measurements. Check only live hit ancestors.
+		const visible = new Map<Element, boolean>();
+		function painted(node: Element): boolean {
+			const known = visible.get(node);
+			if (known !== undefined) return known;
+			const result = getComputedStyle(node).opacity !== "0" && (node === root || !!node.parentElement && painted(node.parentElement));
+			visible.set(node, result);
+			return result;
+		}
+		for (let node of document.elementsFromPoint(x, y)) {
+			if (!root.contains(node) || node === root) continue;
+			// A path/group may be the only hit; climb to its measured outer SVG.
+			while (node instanceof SVGElement && !measuredKeys.has(node) && node.parentElement instanceof SVGElement) node = node.parentElement;
+			const key = measuredKeys.get(node);
+			if (key && painted(node)) keys.add(key);
+		}
+		return [...keys];
+	} catch {
+		return [];
+	} finally {
+		for (const [node, value] of inert) node.setAttribute("inert", value);
+	}
+}
+
+type Bounds = { left: number; top: number; right: number; bottom: number };
+
+function intersect(a: Bounds, b: Bounds, x = true, y = true): Bounds {
+	return {
+		left: x ? Math.max(a.left, b.left) : a.left, right: x ? Math.min(a.right, b.right) : a.right,
+		top: y ? Math.max(a.top, b.top) : a.top, bottom: y ? Math.min(a.bottom, b.bottom) : a.bottom,
+	};
+}
+
+const clips = new Set(["hidden", "clip", "scroll", "auto"]);
+
+function childBounds(outer: Bounds, node: Element, rect: DOMRect, css: CSSStyleDeclaration): Bounds {
+	const x = clips.has(css.overflowX || css.overflow), y = clips.has(css.overflowY || css.overflow);
+	if (!x && !y) return outer;
+	// Use the scrollport (padding box), not the outer border or the scrolled contents.
+	const left = rect.left + node.clientLeft, top = rect.top + node.clientTop;
+	return intersect(outer, { left, top, right: left + (node.clientWidth || rect.width), bottom: top + (node.clientHeight || rect.height) }, x, y);
+}
+
+function inlineOffset(node: Element, css: CSSStyleDeclaration) {
+	return css.display === "inline" && !node.matches("img,svg,input,textarea,select,button,video,audio,canvas,iframe,object,embed");
+}
+
+function simpleWrapper(node: Element, css: CSSStyleDeclaration, text: string | undefined) {
+	if (!node.matches("div:not([role],[aria-label],[tabindex])") || node.childElementCount !== 1 || text ||
+		Array.from(node.childNodes).some((child) => child instanceof Text && originalValue(child).trim())) return false;
+	return (!css.backgroundColor || /^(?:transparent|rgba\(0, 0, 0, 0\)|#0000)$/.test(css.backgroundColor)) &&
+		(!css.opacity || css.opacity === "1") && css.visibility !== "hidden" &&
+		[css.backgroundImage, css.boxShadow, css.outlineStyle, css.filter].every((value) => !value || value === "none") &&
+		[css.borderTopWidth, css.borderBottomWidth, css.borderLeftWidth, css.borderRightWidth].every((value) => !Number.parseFloat(value));
+}
+
+// Canvas resolves Chromium's computed oklch/lab/color(...) in sRGB. Read each distinct
+// colour only once per measurement, without inserting probes into the React subtree.
+function colorReader() {
+	const cache = new Map<string, string>();
+	let ctx: CanvasRenderingContext2D | null | undefined;
+	return (color: string): string => {
+		if (color === "transparent") return "rgba(0, 0, 0, 0)";
+		if (!color || color.startsWith("#") || /^rgba?\([^)]*,/.test(color)) return color;
+		const known = cache.get(color);
+		if (known) return known;
+		if (!validStyle("color", color)) return "";
+		try {
+			if (ctx === undefined) {
+				const canvas = document.createElement("canvas");
+				canvas.width = canvas.height = 1;
+				ctx = canvas.getContext("2d", { willReadFrequently: true });
+			}
+			if (!ctx) return color;
+			// Convert straight RGB without premultiplied-alpha rounding, even for alpha 0.
+			const alpha = /\s*\/\s*([\d.]+(?:e[+-]?\d+)?)(%?)\s*\)$/i.exec(color);
+			const ink = alpha ? color.slice(0, alpha.index) + ")" : color;
+			// Canvas silently ignores unsupported colours, retaining its previous fill.
+			// Retry against a different baseline to distinguish that from the same RGB.
+			const previous = ctx.fillStyle;
+			ctx.fillStyle = ink;
+			if (ctx.fillStyle === previous) {
+				ctx.fillStyle = previous === "#000000" ? "#ffffff" : "#000000";
+				const baseline = ctx.fillStyle;
+				ctx.fillStyle = ink;
+				if (ctx.fillStyle === baseline) return color;
+			}
+			ctx.clearRect(0, 0, 1, 1);
+			ctx.fillRect(0, 0, 1, 1);
+			const [r, g, b, a] = ctx.getImageData(0, 0, 1, 1).data;
+			const opacity = alpha ? Number(alpha[1]) / (alpha[2] ? 100 : 1) : Number((a / 255).toFixed(3));
+			const normalized = opacity === 1 ? "#" + [r, g, b].map((n) => n.toString(16).padStart(2, "0")).join("") :
+				`rgba(${r}, ${g}, ${b}, ${opacity})`;
+			cache.set(color, normalized);
+			return normalized;
+		} catch {
+			// Restricted canvases still get the ordinary style allowlist, not a failed frame.
+			ctx = null;
+			return color;
+		}
+	};
+}
+
+function measuredStyle(style: ElementStyle, css: CSSStyleDeclaration, color: (value: string) => string) {
+	const align = css.textAlign;
+	const textAlign = align === "start" || align === "end" ? ((align === "start") === (css.direction !== "rtl") ? "left" : "right") : align;
+	// Parse the whole paint before touching a colour. The shared parser understands
+	// Chromium's colour-first shadows, nested commas and Tailwind's transparent slots.
+	const stroke = parseStroke(css.border);
+	const border = stroke ? css.border.replace(stroke.color, color(stroke.color)) : css.border;
+	const shadows = parseShadows(css.boxShadow);
+	if (shadows) for (const shadow of shadows) shadow.color = color(shadow.color);
+	for (const [name, value] of Object.entries({
+		color: color(css.color), background: color(css.backgroundColor), opacity: Number.parseFloat(css.opacity),
+		fontSize: Number.parseFloat(css.fontSize), fontWeight: Number.parseFloat(css.fontWeight), fontFamily: css.fontFamily,
+		letterSpacing: Number.parseFloat(css.letterSpacing), borderRadius: Number.parseFloat(css.borderTopLeftRadius),
+		fontStyle: css.fontStyle, textAlign, textDecoration: css.textDecorationLine, lineHeight: css.lineHeight,
+		paddingTop: Number.parseFloat(css.paddingTop), paddingBottom: Number.parseFloat(css.paddingBottom),
+		paddingLeft: Number.parseFloat(css.paddingLeft), paddingRight: Number.parseFloat(css.paddingRight),
+		visibility: css.visibility, border, boxShadow: shadows?.length ? formatShadows(shadows) : css.boxShadow,
+	})) if (validElementValue(name, value, true)) style[name] = value;
+}
+
 export function measureElementLayers(): ElementLayer[] {
 	const root = document.getElementById("root");
+	measuredKeys = new WeakMap();
 	if (!root) return [];
-	const offsets = new Map(saved.get(active?.id ?? "")?.map(({ key, style }) => [key, style]));
-	if (active?.draft) offsets.set(active.draft.key, active.draft.style);
+	// Count before clipping or limiting rows: a hidden, repeated or portalled component
+	// still prevents treating its source as a single writable JSX instance.
+	const counts = new Map<string, number>();
+	for (const node of document.querySelectorAll("[data-vetd-source]")) {
+		const source = node.getAttribute("data-vetd-source");
+		if (validElementSource(source)) counts.set(source, (counts.get(source) ?? 0) + 1);
+	}
+	const color = colorReader();
 	const layers: ElementLayer[] = [];
-	const hidden = new Set<Element>();
+	const viewport = { left: 0, top: 0, right: innerWidth, bottom: innerHeight };
+	const contexts = new Map<Element, { key: string | null; bounds: Bounds }>();
+	contexts.set(root, { key: null, bounds: childBounds(viewport, root, root.getBoundingClientRect(), getComputedStyle(root)) });
 	for (const node of root.querySelectorAll("*")) {
 		if (layers.length >= ELEMENT_LIMIT) break;
-		if (!(node instanceof HTMLElement)) continue;
-		if (node.parentElement && hidden.has(node.parentElement)) {
-			hidden.add(node);
-			continue;
-		}
+		const parent = node.parentElement && contexts.get(node.parentElement);
+		if (!parent || !(node instanceof HTMLElement || node instanceof SVGSVGElement)) continue;
 		const computed = getComputedStyle(node);
-		if (computed.opacity === "0" || computed.display === "none") hidden.add(node);
+		if (computed.display === "none") continue;
 		const rect = node.getBoundingClientRect();
-		if (!(rect.width > 0 && rect.height > 0)) continue;
-		if (computed.visibility === "hidden" || computed.display === "none") continue;
+		// An unmeasurable wrapper can have visible descendants. Propagate the nearest
+		// emitted parent and clipping bounds even when the wrapper itself is skipped.
+		const context = { key: parent.key, bounds: childBounds(parent.bounds, node, rect, computed) };
+		if (node instanceof HTMLElement && computed.opacity !== "0") contexts.set(node, context);
+		const visible = intersect(parent.bounds, rect);
+		const width = round(visible.right - visible.left), height = round(visible.bottom - visible.top);
+		if (!(width > 0 && height > 0)) continue;
 		const key = elementKey(node, root);
 		if (!key) continue;
-		const offset = offsets.get(key);
-		if (hidden.has(node) && !offset) continue;
+		const offset = active?.offsets.get(key);
+		const source = node.getAttribute("data-vetd-source");
+		// Direct JSX edits have no persisted rule once HMR clears the preview. Keep
+		// their row recoverable, without re-enabling traversal into an invisible tree.
+		if (computed.opacity === "0" && !active?.styled.has(key) && counts.get(source ?? "") !== 1) continue;
 		const style: ElementStyle = {
-			left: round(rect.x - Number(offset?.left ?? 0)), top: round(rect.y - Number(offset?.top ?? 0)),
+			left: round(rect.left - (offset?.left ?? 0)), top: round(rect.top - (offset?.top ?? 0)),
 			width: round(rect.width), height: round(rect.height),
 		};
 		if (!Object.entries(style).every(([field, value]) => validStyle(field, value))) continue;
-		for (const [name, value] of Object.entries({
-			color: computed.color, background: computed.backgroundColor, opacity: Number.parseFloat(computed.opacity),
-			fontSize: Number.parseFloat(computed.fontSize), fontWeight: Number.parseFloat(computed.fontWeight),
-			letterSpacing: Number.parseFloat(computed.letterSpacing), borderRadius: Number.parseFloat(computed.borderTopLeftRadius),
-		})) if (validStyle(name === "background" ? "color" : name, value)) style[name] = value;
-		const content = labelNodes(node).map(originalValue).join("");
-		const text = content.trim() && validElementText(content) ? content : undefined;
+		measuredStyle(style, computed, color);
+		const lines = labelNodes(node);
+		const placeholder = lines[0]?.[0] === node;
+		const content = lines.map((line) => line.map(originalValue).join("")).join("\n");
+		const text = (placeholder || content.trim()) && validElementText(content) ? content : undefined;
 		const label = node.getAttribute("aria-label") || node.getAttribute("alt") || node.getAttribute("placeholder");
-		const kind = node instanceof HTMLImageElement ? "image" : text ? "text" : node.childElementCount ? "group" : "shape";
-		const name = text?.trim() || label || (node.textContent ?? "").trim().replace(/\s+/g, " ");
-		layers.push({ key, kind, name: name.slice(0, 120), style, ...(text === undefined ? {} : { text }) });
+		const kind = node instanceof HTMLImageElement || node instanceof SVGSVGElement ? "image" : text !== undefined ? "text" : node.childElementCount ? "group" : "shape";
+		const container = kind === "group" && (node.childElementCount > 1 || node.matches("main,section,article,header,aside,footer,nav,form,ul,ol"));
+		const name = text?.trim() || label || (container ? node.id || node.localName : (node.textContent ?? "").trim().replace(/\s+/g, " "));
+		const layer: ElementLayer = { key, kind, name: name.slice(0, 120), style, parentKey: parent.key };
+		if (text !== undefined) layer.text = text;
+		if (placeholder && text !== undefined) {
+			layer.placeholder = true;
+			const legacy = active?.legacyKeys.get(key);
+			if (legacy) layer.legacyKey = legacy;
+		}
+		if (simpleWrapper(node, computed, text)) layer.simple = true;
+		layer.inline = inlineOffset(node, computed);
+		const translate = offset?.translate ?? (computed.translate || "none");
+		if (composeTranslate(translate, 0, 0) !== null) layer.translate = translate;
+		if (validElementTag(node.localName)) layer.tag = node.localName;
+		if (width !== style.width || height !== style.height) layer.clip = { left: round(visible.left), top: round(visible.top), width, height };
+		if (validElementSource(source)) {
+			layer.source = source;
+			layer.instances = counts.get(source);
+			const revision = node.getAttribute("data-vetd-revision");
+			if (validElementRevision(revision)) layer.revision = revision;
+		}
+		layers.push(layer);
+		context.key = key;
+		measuredKeys.set(node, key);
 	}
 	return layers;
 }
 
-function ruleCss(root: HTMLElement, { key, style, text }: ElementRule, labels: Map<Text, string>) {
+function ruleCss(root: HTMLElement, rule: ElementRule, labels: Map<LabelNode, string>, state: MountedStyles) {
+	const { key, style, text } = rule;
 	const path = key.split(":")[0].split(".").map(Number);
 	let node: Element = root;
 	for (const n of path) {
@@ -132,22 +362,44 @@ function ruleCss(root: HTMLElement, { key, style, text }: ElementRule, labels: M
 		if (!child) return "";
 		node = child;
 	}
-	if (!(node instanceof HTMLElement) || elementKey(node, root) !== key) return "";
+	if (!(node instanceof HTMLElement || node instanceof SVGSVGElement)) return "";
+	const current = elementKey(node, root);
+	if (!current) return "";
+	// Before placeholders were editable these controls only had style rules. Their
+	// old hash is read-only: never accept text, a preview or a different DOM path.
+	if (current !== key && (rule === state.draft || text !== undefined || !hasPlaceholder(node) ||
+		!validElementRule(rule) || elementKey(node, root, true) !== key)) return "";
+	if (current !== key) state.legacyKeys.set(current, key);
+	state.styled.add(current);
 	if (text !== undefined) {
-		const nodes = labelNodes(node);
-		for (const [index, child] of nodes.entries()) labels.set(child, index ? "" : text);
+		const lines = labelNodes(node);
+		const parts = lines.length === 1 ? [text] : text.split(/\r\n?|\n/);
+		for (const [index, line] of lines.entries()) {
+			const shown = index === lines.length - 1 ? parts.slice(index).join("\n") : parts[index] ?? "";
+			for (const [i, child] of line.entries()) labels.set(child, i ? "" : shown);
+		}
 	}
 	const css = document.createElement("div").style;
 	const set = (name: string, value: string) => css.setProperty(name, value, "important");
 	// Relative to the live layout, not a frozen left/top. Inline text boxes do not support translate.
 	if (style.left || style.top) {
-		const x = (style.left ?? 0) + "px", y = (style.top ?? 0) + "px";
-		if (getComputedStyle(node).display === "inline" && !(node instanceof HTMLImageElement)) {
+		const left = Number(style.left ?? 0), top = Number(style.top ?? 0);
+		const computed = getComputedStyle(node);
+		const translate = computed.translate || "none";
+		if (inlineOffset(node, computed)) {
 			set("position", "relative");
-			set("left", x);
-			set("top", y);
-		} else set("translate", x + " " + y);
+			set("left", left + "px");
+			set("top", top + "px");
+			state.offsets.set(current, { left, top, translate });
+		} else {
+			const next = composeTranslate(translate, left, top);
+			if (next) {
+				set("translate", next);
+				state.offsets.set(current, { left, top, translate });
+			}
+		}
 	}
+	if (style.background !== undefined) set("background-image", "none");
 	for (const [name, value] of Object.entries(style)) {
 		if (name === "left" || name === "top") continue;
 		const prop = name === "background" ? "background-color" : name.replace(/[A-Z]/g, (c) => "-" + c.toLowerCase());
@@ -158,7 +410,11 @@ function ruleCss(root: HTMLElement, { key, style, text }: ElementRule, labels: M
 }
 
 const saved = new Map<string, ElementRule[]>();
-let active: { id: string; refresh(): void; draft: ElementRule | null; text: TextEdits } | undefined;
+type MountedStyles = {
+	id: string; refresh(): void; draft: ElementRule | null; text: TextEdits;
+	offsets: Map<string, Offset>; styled: Set<string>; legacyKeys: Map<string, string>;
+};
+let active: MountedStyles | undefined;
 
 export function registerElementStyles(id: string, rules: ElementRule[]) {
 	saved.set(id, rules);
@@ -170,7 +426,7 @@ export function registerElementStyles(id: string, rules: ElementRule[]) {
 	};
 }
 
-export function previewElementStyle(draft: ElementRule | null) {
+export function previewElementStyle(draft: unknown) {
 	if (!active) return;
 	active.draft = validElementRule(draft) ? draft : null;
 	active.refresh();
@@ -181,26 +437,32 @@ export function mountElementStyles(id: string | null) {
 	const root = document.getElementById("root");
 	if (!id || !root) return () => {};
 	const sheet = document.createElement("style");
-	const state = { id, draft: null as ElementRule | null, refresh, text: new Map<Text, { original: string; shown: string }>() };
+	const state: MountedStyles = { id, draft: null, refresh, text: new Map(), offsets: new Map(), styled: new Set(), legacyKeys: new Map() };
 	const observer = new MutationObserver(refresh);
 	function refresh() {
 		const rules = saved.get(state.id) ?? [];
 		const draft = state.draft;
-		const labels = new Map<Text, string>();
+		const labels = new Map<LabelNode, string>();
+		// Read native translate without this frame's previous offset. Detach only the
+		// owned sheet and reapply synchronously, never touch React's inline styles.
+		if (state.offsets.size) sheet.remove();
+		state.offsets.clear();
+		state.styled.clear();
+		state.legacyKeys.clear();
 		if (!rules.length && !draft) {
 			observer.disconnect();
 			syncText(state.text, labels);
 			sheet.remove();
 			return;
 		}
-		const css = rules.filter((rule) => rule.key !== draft?.key).map((rule) => ruleCss(root!, rule, labels)).join("\n") +
-			(draft ? ruleCss(root!, draft, labels) : "");
+		const apply = (rule: ElementRule) => ruleCss(root!, rule, labels, state);
+		const css = rules.filter((rule) => rule.key !== draft?.key).map(apply).join("\n") + (draft ? apply(draft) : "");
 		syncText(state.text, labels);
 		observer.takeRecords();
 		if (sheet.textContent !== css) sheet.textContent = css;
 		if (!sheet.isConnected) {
 			document.head.append(sheet);
-			observer.observe(root!, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["class", "id", "href", "aria-label"] });
+			observer.observe(root!, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["class", "id", "href", "aria-label", "placeholder", "style"] });
 		}
 	}
 	active = state;

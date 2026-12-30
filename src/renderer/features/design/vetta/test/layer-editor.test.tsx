@@ -5,7 +5,8 @@ import { moonvyFrame } from "@shared/design/moonvyLayers";
 import { LayerEditor, type LayerEditorProps } from "../src/canvas/LayerEditor";
 import { LayerLocks } from "../src/canvas/layer-locks";
 import { parseLayers } from "../src/vetd/layer-source";
-import { elementRules, type ElementLayer } from "@design-engine/src/element-styles";
+import { elementRules, updateElementRule, type ElementLayer } from "@design-engine/src/element-styles";
+import { elementRevision } from "@design-engine/src/source-revision";
 import { createLayerPreview } from "@design-engine/src/layer-preview";
 import type { LayerRemap, LayerTransition } from "../src/vetd/layer-remap";
 
@@ -686,6 +687,378 @@ const dynamic = 'export default function Screen() { return <Orders id="closed" /
 const elements: ElementLayer[] = [0, 1].map((i) => ({
 	key: `1.${i + 1}.2:12345678`, kind: "text", name: "保证金", style: { left: 300, top: 420 + i * 80, width: 150, height: 30, fontSize: 24, color: "#123456" },
 }));
+
+it.each([true, false])("切换选区不撤回已提交文字，未提交草稿仍可撤回（静态 %s）", async (fixed) => {
+	const { props, host, row, read } = await mount(fixed ? source : dynamic, undefined, false, undefined, elements.map((e) => ({ ...e, text: e.name })));
+	const preview = fixed ? props.bridge.previewLayer : props.bridge.previewElementStyle;
+	act(() => row(1).click());
+	const input = host.querySelector("textarea")!;
+	type(input, "已提交");
+	await command(input, "Enter");
+	expect(read()).toContain("已提交");
+	act(() => row(0).click());
+	expect(preview).toHaveBeenLastCalledWith("home", expect.objectContaining({ text: "已提交" }));
+	const field = fieldOf(host, "left");
+	type(field, "373");
+	act(() => row(1).click());
+	expect(preview).toHaveBeenLastCalledWith("home", null);
+});
+
+it("动态方向键传入连续微调标识，撤销同时清理 iframe 和未完成的属性输入", async () => {
+	const { props, world, host, row, saveLayerEdit, read, replay } = await mount(dynamic, undefined, false, undefined, elements);
+	act(() => row(1).click());
+	const surface = world.querySelector<HTMLElement>("[data-layer-surface]")!;
+	await command(surface, "ArrowRight");
+	await command(surface, "ArrowRight");
+	expect(elementRules(read())?.[0].style.left).toBe(2);
+	expect(saveLayerEdit.mock.lastCall?.[3]?.nudge).toEqual([1]);
+	type(fieldOf(host, "fontSize"), "36");
+	replay(dynamic);
+	expect(props.bridge.previewElementStyle).toHaveBeenLastCalledWith("home", null);
+	expect(fieldOf(host, "fontSize").value).toBe("24");
+});
+
+it("渲染树按 DOM 顺序精简、可展开完整路径，选中后能沿面包屑回到祖先", async () => {
+	const items = [
+		{ ...elements[0], name: "Page", key: "1:11111111", parentKey: null },
+		{ ...elements[0], name: "Wrapper", key: "1.1:22222222", parentKey: "1:11111111", simple: true },
+		{ ...elements[0], name: "Submit", key: "1.1.1:33333333", parentKey: "1.1:22222222" },
+		{ ...elements[1], name: "Footer", key: "1.2:44444444", parentKey: "1:11111111" },
+	];
+	const { host, row, world } = await mount(dynamic, undefined, false, undefined, items);
+	const names = () => [...host.querySelectorAll("[data-layer-row]")].map((el) => el.textContent);
+	expect(names()).toEqual(["Page", "Submit", "Footer"]);
+	await pressButton(host, "simplify");
+	expect(names()).toEqual(["Page", "Wrapper", "Submit", "Footer"]);
+	await pressButton(host, "collapseBranch");
+	expect(names()).toEqual(["Page"]);
+	const surface = world.querySelector<HTMLElement>("[data-layer-surface]")!;
+	surface.setPointerCapture = vi.fn();
+	for (const type of ["pointerdown", "pointerup"]) await act(async () => {
+		surface.dispatchEvent(new PointerEvent(type, { clientX: 156, clientY: 215, bubbles: true, pointerId: 8 }));
+	});
+	expect(row(2)?.getAttribute("aria-pressed")).toBe("true");
+	const path = host.querySelector('nav[aria-label="layer.path"]')!;
+	expect([...path.querySelectorAll("button")].map((e) => e.textContent)).toEqual(["Page", "Wrapper", "Submit"]);
+	act(() => path.querySelector("button")!.click());
+	expect(row(0).getAttribute("aria-pressed")).toBe("true");
+	await pressButton(host, "collapseBranch");
+	type(fieldOf(host, "search"), "Submit");
+	expect(names()).toEqual(["Submit"]);
+});
+
+it("完整高度切换沿用画布动作，尺寸变化后重测底部元素", async () => {
+	const { props, host, row, render, world } = await mount(dynamic, undefined, false, undefined, elements);
+	props.expandAction = "expand";
+	props.onToggleExpanded = vi.fn();
+	await render(0);
+	await pressButton(host, "expandHeight");
+	expect(props.onToggleExpanded).toHaveBeenCalledWith("home");
+	props.expandAction = "collapse";
+	props.frame = { ...props.frame, height: 3220, expanded: true };
+	vi.mocked(props.bridge.readElementLayers).mockResolvedValueOnce([...elements, { ...elements[0], key: "3:abcdef01", name: "底部按钮", style: { ...elements[0].style, top: 3000 } }]);
+	await render(0);
+	expect(row(2)?.textContent).toBe("底部按钮");
+	act(() => row(2).click());
+	expect(world.querySelector<HTMLElement>("[data-layer-selection]")?.style.top).toBe("3000px");
+	await pressButton(host, "collapseHeight");
+	expect(props.onToggleExpanded).toHaveBeenCalledTimes(2);
+});
+
+it("展开后即使首次测量仍是旧高度，iframe resize 也会重新测量，旧回包不能覆盖底部图层", async () => {
+	const { props, render, row, world, close, saveLayerEdit } = await mount(dynamic, undefined, false, undefined, elements);
+	const resized = new Set<() => void>();
+	props.bridge.onLayerResize = (frameId, handler) => {
+		expect(frameId).toBe("home");
+		resized.add(handler);
+		return () => { resized.delete(handler); };
+	};
+	const reads = vi.spyOn(props.session, "readFrameSource");
+	props.frame = { ...props.frame, height: 3200, expanded: true };
+	await render(0);
+	expect(row(2)).toBeNull();
+	const early = Promise.withResolvers<ElementLayer[]>();
+	vi.mocked(props.bridge.readElementLayers).mockReturnValueOnce(early.promise).mockResolvedValueOnce([
+		...elements, { ...elements[0], key: "3:abcd1234", name: "长页底部", style: { ...elements[0].style, top: 3100 } },
+	]);
+	const resize = () => act(async () => { for (const fn of resized) fn(); });
+	await resize();
+	await resize();
+	expect(row(2)?.textContent).toBe("长页底部");
+	act(() => row(2).click());
+	await act(async () => early.resolve(elements));
+	expect(world.querySelector<HTMLElement>("[data-layer-selection]")?.style.top).toBe("3100px");
+	expect(reads).not.toHaveBeenCalled();
+	expect(saveLayerEdit).not.toHaveBeenCalled();
+	expect(resized.size).toBe(1);
+	close();
+	expect(resized.size).toBe(0);
+});
+
+it("重测时只移动下标不丢选中项的输入草稿和面板状态；切换元素才重置", async () => {
+	const target = { ...elements[0], text: "保存" };
+	const { props, host, row, render, saveLayerEdit } = await mount(dynamic, undefined, false, undefined, [target]);
+	act(() => row(0).click());
+	await pressButton(host, "splitPadding");
+	const input = host.querySelector("textarea")!;
+	type(input, "未完成草稿");
+	vi.mocked(props.bridge.readElementLayers).mockResolvedValue([{ ...elements[1], text: "上方元素" }, target]);
+	props.frame = { ...props.frame, height: 3200, expanded: true };
+	await render(0);
+	expect(row(1).getAttribute("aria-pressed")).toBe("true");
+	expect(host.querySelector("textarea")?.value).toBe("未完成草稿");
+	expect(host.querySelector("textarea")).toBe(input);
+	expect(fieldOf(host, "paddingLeft")).toBeTruthy();
+	act(() => row(0).click());
+	expect(host.querySelector("textarea")?.value).toBe("上方元素");
+	expect(saveLayerEdit).not.toHaveBeenCalled();
+});
+
+it.each(["Enter", "Escape"])("resize 读到未提交的透明度预览时，%s 仍以原稿为准", async (finish) => {
+	const target = { ...elements[0], style: { ...elements[0].style, opacity: 0.8 } };
+	const { props, render, row, host, saveLayerEdit, read } = await mount(dynamic, undefined, false, undefined, [target]);
+	act(() => row(0).click());
+	const input = fieldOf(host, "opacity");
+	act(() => input.focus());
+	type(input, "50");
+	expect(props.bridge.previewElementStyle).toHaveBeenLastCalledWith("home", { key: target.key, style: { opacity: 0.5 } });
+	vi.mocked(props.bridge.readElementLayers).mockResolvedValue([{ ...target, style: { ...target.style, opacity: 0.5, width: 210 } }]);
+	props.frame = { ...props.frame, width: 950 };
+	await render(0);
+	expect(fieldOf(host, "opacity")).toBe(input);
+	expect(input.value).toBe("50");
+	expect(fieldOf(host, "width").value).toBe("210");
+	await command(input, finish);
+	expect(saveLayerEdit).toHaveBeenCalledTimes(finish === "Enter" ? 1 : 0);
+	expect(elementRules(read())).toEqual(finish === "Enter" ? [{ key: target.key, style: { opacity: 0.5 } }] : []);
+	expect(input.value).toBe(finish === "Enter" ? "50" : "80");
+});
+
+it("Esc 发生在 resize 回包前时丢弃旧预览，并以取消后的画框布局重新测量", async () => {
+	const target = { ...elements[0], style: { ...elements[0].style, opacity: 0.8 } };
+	const { props, render, row, host, saveLayerEdit } = await mount(dynamic, undefined, false, undefined, [target]);
+	act(() => row(0).click());
+	const input = fieldOf(host, "opacity");
+	act(() => input.focus());
+	type(input, "50");
+	const old = Promise.withResolvers<ElementLayer[]>();
+	vi.mocked(props.bridge.readElementLayers).mockReturnValueOnce(old.promise).mockResolvedValueOnce([
+		{ ...target, style: { ...target.style, width: 215 } },
+	]);
+	props.frame = { ...props.frame, width: 950 };
+	await render(0);
+	await command(input, "Escape");
+	await act(async () => old.resolve([{ ...target, style: { ...target.style, width: 160, opacity: 0.5 } }]));
+	expect(input.value).toBe("80");
+	expect(fieldOf(host, "width").value).toBe("215");
+	expect(saveLayerEdit).not.toHaveBeenCalled();
+});
+
+it("流式盒模型只显式改尺寸，支持恢复自动、四边内距、描边、阴影和排版", async () => {
+	const { host, row, read } = await mount(dynamic, undefined, false, undefined, elements);
+	act(() => row(0).click());
+	const style = () => elementRules(read())?.[0]?.style;
+	await enterField(fieldOf(host, "width"), "220");
+	expect(style()).toEqual({ width: 220 });
+	await pressButton(host, "autoWidth");
+	await enterField(fieldOf(host, "padding"), "12");
+	await pressButton(host, "splitPadding");
+	await enterField(fieldOf(host, "paddingLeft"), "16");
+	await enterField(fieldOf(host, "lineHeight"), "28");
+	await pressButton(host, "alignCenter");
+	await pressButton(host, "italic");
+	await pressButton(host, "underline");
+	await enterField(fieldOf(host, "strokeWidth"), "2");
+	await pressButton(host, "addShadow");
+	expect(style()).toMatchObject({ width: "auto", paddingLeft: 16, paddingRight: 12, paddingTop: 12, paddingBottom: 12,
+		lineHeight: "28px", textAlign: "center", fontStyle: "italic", textDecoration: "underline", border: "2px solid #000000", boxShadow: expect.stringContaining("12px") });
+	expect(style()).not.toHaveProperty("height");
+	await command(row(0), "ArrowLeft");
+	expect(style()?.left).toBe(-1);
+	expect(style()?.width).toBe("auto");
+	await pressButton(host, "hide", 1);
+	expect(elementRules(read())?.[1]).toEqual({ key: elements[1].key, style: { visibility: "hidden" } });
+	await pressButton(host, "show");
+	expect(elementRules(read())?.[1].style.visibility).toBe("visible");
+});
+
+it("无效字段给出校验提示，不能写入或保留错误预览", async () => {
+	const { host, row, saveLayerEdit } = await mount(dynamic, undefined, false, undefined, elements);
+	act(() => row(0).click());
+	const input = fieldOf(host, "opacity");
+	type(input, "200");
+	expect(input.getAttribute("aria-invalid")).toBe("true");
+	expect(host.querySelector('[role="alert"]')?.textContent).toBe("layer.invalidOpacity");
+	await command(input, "Enter");
+	expect(saveLayerEdit).not.toHaveBeenCalled();
+});
+
+const authored = 'export default function Home(){return <main><button>甲</button><button className="text-sm">提交</button></main>}';
+function compiled(code: string, text: string, key = elements[0].key): ElementLayer {
+	return { ...elements[0], key, tag: "button", name: text, text, translate: "none", instances: 1,
+		revision: elementRevision(code), source: `frames/home.tsx:1:${code.lastIndexOf("<button")}` };
+}
+
+it("单实例连续改字改色与方向键直写同一 JSX，HMR 键变化后仍选中原节点", async () => {
+	const item = compiled(authored, "提交");
+	const { host, row, props, read, saveLayerEdit, render, replay } = await mount(authored, undefined, false, undefined, [item]);
+	act(() => row(0).click());
+	expect(host.textContent).toContain("layer.directSource");
+	const input = host.querySelector("textarea")!;
+	type(input, "确认");
+	await command(input, "Enter");
+	expect(read()).toBe(authored.replace("提交", '{"确认"}'));
+	expect(host.querySelector("textarea")!.value).toBe("确认");
+	await enterField(fieldOf(host, "fontSize"), "32");
+	await command(row(0), "ArrowRight");
+	await command(row(0), "ArrowRight");
+	expect(read()).toMatch(/<button>甲<\/button><button[^>]+fontSize: 32/);
+	expect(read()).toContain('translate: "2px 0px"');
+	expect(read()).not.toContain("text-sm");
+	expect(elementRules(read())).toEqual([]);
+	expect(saveLayerEdit.mock.calls[0]?.slice(0, 2)).toEqual(["home", authored]);
+	for (const [i, call] of saveLayerEdit.mock.calls.slice(1).entries()) expect(call[1]).toBe(saveLayerEdit.mock.calls[i][2]);
+	const current = { ...compiled(read(), "确认", "1.1.2:98765432"), style: { ...item.style, fontSize: 32, left: 302 }, translate: "2px" };
+	vi.mocked(props.bridge.readElementLayers).mockResolvedValue([current]);
+	await render(1);
+	expect(row(0).getAttribute("aria-pressed")).toBe("true");
+	expect(fieldOf(host, "left").value).toBe("302");
+	vi.mocked(props.bridge.readElementLayers).mockResolvedValue([item]);
+	replay(authored);
+	await render(2);
+	expect(host.querySelector("textarea")?.value).toBe("提交");
+});
+
+it("旧版本精确坐标不能覆盖新版同位置元素，也不能退回新建旧规则", async () => {
+	const { host, row, saveLayerEdit, read } = await mount(authored, undefined, false, undefined, [{ ...compiled(authored, "提交"), revision: "ffabcdef" }]);
+	act(() => row(0).click());
+	expect(host.textContent).toContain("layer.waitRefresh");
+	await command(row(0), "Delete");
+	await command(row(0), "ArrowRight");
+	expect(saveLayerEdit).not.toHaveBeenCalled();
+	expect(read()).toBe(authored);
+});
+
+it.each(["delete", "earlier", "hide"])("只有静态兄弟可直接调整或删除；显隐写进 JSX：%s", async (name) => {
+	const { host, row, read, saveLayerEdit } = await mount(authored, undefined, false, undefined, [compiled(authored, "提交")]);
+	act(() => row(0).click());
+	await pressButton(host, name);
+	expect(saveLayerEdit).toHaveBeenCalledOnce();
+	expect(read()).toContain("<button>甲</button>");
+	if (name === "delete") expect(read()).not.toContain("提交");
+	if (name === "earlier") expect(read().indexOf("提交")).toBeLessThan(read().indexOf("甲"));
+	if (name === "hide") expect(read()).toContain('visibility: "hidden"');
+	expect(elementRules(read())).toEqual([]);
+});
+
+it.each(["frames/home.tsx:1:61", "components/OrderCard.tsx:3:4"])('共享或循环项 %s 按实例保存且可显式提交带来源的统一修改备注', async (location) => {
+	const { props, host, row, read, render, saveLayerEdit } = await mount(authored, undefined, false, undefined,
+		[{ ...compiled(authored, "提交"), source: location, instances: 4 }]);
+	const submit = vi.fn();
+	props.onEditShared = submit;
+	await render(0);
+	act(() => row(0).click());
+	expect(host.textContent).toContain(location.split(":")[0]);
+	expect(host.textContent).toContain("layer.repeated");
+	await pressButton(host, "onlyHere");
+	await enterField(fieldOf(host, "fontSize"), "25");
+	expect(elementRules(read())).toEqual([{ key: elements[0].key, style: { fontSize: 25 } }]);
+	await pressButton(host, "editShared");
+	expect(submit).not.toHaveBeenCalled();
+	expect(notify).not.toHaveBeenCalled();
+	expect(host.querySelector('form button[type="submit"]')?.textContent).toBe("layer.addSharedNote");
+	const input = host.querySelector<HTMLTextAreaElement>("form textarea")!;
+	type(input, "把所有按钮改成红色");
+	await command(input, "Enter");
+	expect(submit).toHaveBeenCalledWith(expect.objectContaining({ kind: "element", frameId: "home", element: expect.objectContaining({ source: location, tag: "button" }) }), "把所有按钮改成红色");
+	expect(notify).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ variant: "success", message: "layer.sharedNoteAdded" }));
+	expect(notify.mock.invocationCallOrder[0]).toBeGreaterThan(submit.mock.invocationCallOrder[0]);
+	expect(saveLayerEdit).toHaveBeenCalledOnce();
+});
+
+it("已有规则先保留实例覆盖，重置按字节恢复原稿", async () => {
+	const original = updateElementRule(authored, elements[0].key, { left: 6 }, "历史")!;
+	const { host, row, read } = await mount(original, undefined, false, undefined, [compiled(original, "提交")]);
+	act(() => row(0).click());
+	expect(host.querySelector("textarea")!.value).toBe("历史");
+	await enterField(fieldOf(host, "fontSize"), "28");
+	expect(read().startsWith(authored)).toBe(true);
+	expect(elementRules(read())?.[0]).toMatchObject({ style: { left: 6, fontSize: 28 }, text: "历史" });
+	await pressButton(host, "resetElement");
+	expect(read()).toBe(authored);
+});
+
+it("同一父层有实例覆盖时，改相邻文字不能让已保存的内容指纹失效", async () => {
+	const original = updateElementRule(authored, "1.1.1:abcd1234", { color: "#abcdef" })!;
+	const { host, row, read } = await mount(original, undefined, false, undefined, [compiled(original, "提交")]);
+	act(() => row(0).click());
+	const input = host.querySelector("textarea")!;
+	type(input, "保存");
+	await command(input, "Enter");
+	expect(read().startsWith(authored)).toBe(true);
+	expect(elementRules(read())).toEqual([{ key: "1.1.1:abcd1234", style: { color: "#abcdef" } }, { key: elements[0].key, style: {}, text: "保存" }]);
+});
+
+it.each([true, false])("旧 placeholder 样式可重置，首次改字才将样式与新键一并保存：%s", async (edit) => {
+	const legacyKey = "1.1.2:fedc1234";
+	const original = updateElementRule(dynamic, legacyKey, { left: 6, color: "#aabbcc" })!;
+	const item = { ...elements[0], tag: "input", placeholder: true, legacyKey, text: "姓名" };
+	const { host, row, read } = await mount(original, undefined, false, undefined, [item]);
+	act(() => row(0).click());
+	expect(fieldOf(host, "left").value).toBe("306");
+	expect(read()).toBe(original);
+	if (edit) {
+		const input = host.querySelector("textarea")!;
+		type(input, "发件人");
+		await command(input, "Enter");
+		expect(elementRules(read())).toEqual([{ key: item.key, style: { left: 6, color: "#aabbcc" }, text: "发件人" }]);
+	}
+	await pressButton(host, "resetElement");
+	expect(read()).toBe(dynamic);
+});
+
+it("循环暂时只剩一项也可请求统一修改，不能改写模板或删除", async () => {
+	const code = 'export default () => <main>{items.map(i => <button>{i.label}</button>)}</main>';
+	const { host, row, props, render, read } = await mount(code, undefined, false, undefined, [compiled(code, "提交")]);
+	props.onEditShared = vi.fn();
+	await render(0);
+	act(() => row(0).click());
+	expect(host.querySelector('button[aria-label="layer.delete"]')).toBeNull();
+	expect(host.textContent).toContain("layer.template");
+	await enterField(fieldOf(host, "fontSize"), "21");
+	expect(elementRules(read())).toEqual([{ key: elements[0].key, style: { fontSize: 21 } }]);
+	await pressButton(host, "editShared");
+	expect(host.querySelector("form textarea")).not.toBeNull();
+	expect(read().startsWith(code)).toBe(true);
+});
+
+it("外部源码换代时同键不续接选区，未完成的草稿不能写回", async () => {
+	const { host, props, row, external, render, saveLayerEdit } = await mount(authored, undefined, false, undefined, [compiled(authored, "提交")]);
+	act(() => row(0).click());
+	const old = host.querySelector("textarea")!;
+	type(old, "未提交");
+	const edited = authored.replace("提交", "外部");
+	external(edited);
+	vi.mocked(props.bridge.readElementLayers).mockResolvedValue([compiled(edited, "外部")]);
+	await render(1);
+	expect(row(0).getAttribute("aria-pressed")).toBe("false");
+	expect(host.querySelector("textarea")).toBeNull();
+	await command(old, "Enter");
+	expect(saveLayerEdit).not.toHaveBeenCalled();
+	expect(props.bridge.previewElementStyle).toHaveBeenLastCalledWith("home", null);
+});
+
+it("输入越界的圆角或字重时提示有效范围，移动不会写入无效坐标", async () => {
+	const { host, row, saveLayerEdit } = await mount(dynamic, undefined, false, undefined, elements);
+	act(() => row(0).click());
+	for (const [name, value, hint] of [["fontWeight", "1001", "invalidWeight"], ["borderRadius", "-1", "invalidRadius"], ["left", "1000001", "invalidPosition"]]) {
+		const input = fieldOf(host, name);
+		type(input, value);
+		expect(host.querySelector('[role="alert"]')?.textContent).toBe(`layer.${hint}`);
+		await command(input, "Enter");
+	}
+	expect(saveLayerEdit).not.toHaveBeenCalled();
+});
 
 it.each(["static", "rendered"])("allows hand panning and switching back without losing the %s layer selection", async (mode) => {
 	const { world, host, row, props, saveLayerEdit } = await mount(mode === "static" ? source : dynamic, undefined, false, undefined, elements);

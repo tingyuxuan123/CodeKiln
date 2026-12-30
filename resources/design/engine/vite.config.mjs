@@ -9,6 +9,7 @@ import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 import { absolutizeCrossDriveImports, contentTypeOf, crossDriveFsPath } from "./src/cross-drive.ts";
 import { elementRules, stringifyElementRules } from "./src/element-styles.ts";
+import { elementRevision } from "./src/source-revision.ts";
 
 const engineRoot = dirname(fileURLToPath(import.meta.url));
 const designRoot = resolve(process.env.VETD_SRC ?? resolve(process.cwd(), "design"));
@@ -37,7 +38,7 @@ if (import.meta.hot) import.meta.hot.dispose(__vetdDisposeStyles);
 
 /**
  * Babel plugin: tag every JSX element in design sources with
- * `data-vetd-source="frames/login.tsx:42"` so the canvas can map a selected DOM
+ * `data-vetd-source="frames/login.tsx:42:8"` so the canvas can map a selected DOM
  * node back to its exact source location. Dev-serve only — production/export
  * builds stay clean.
  */
@@ -47,16 +48,18 @@ function vetdSourceAttr({ types: t }) {
 		visitor: {
 			JSXOpeningElement(path, state) {
 				const filename = state.filename ? state.filename.replaceAll("\\", "/") : null;
-				if (!filename || !filename.startsWith(designRootPosix)) return;
+				if (!filename || !filename.startsWith(designRootPosix + "/")) return;
 				const loc = path.node.loc;
 				if (!loc) return;
 				const already = path.node.attributes.some(
-					(attr) => t.isJSXAttribute(attr) && attr.name.name === "data-vetd-source",
+					(attr) => t.isJSXAttribute(attr) && ["data-vetd-source", "data-vetd-revision"].includes(attr.name.name),
 				);
 				if (already) return;
 				const rel = relative(designRoot, state.filename).replaceAll("\\", "/");
+				state.vetdRevision ??= elementRevision(state.file.code);
 				path.node.attributes.push(
-					t.jsxAttribute(t.jsxIdentifier("data-vetd-source"), t.stringLiteral(`${rel}:${loc.start.line}`)),
+					t.jsxAttribute(t.jsxIdentifier("data-vetd-source"), t.stringLiteral(`${rel}:${loc.start.line}:${loc.start.column}`)),
+					t.jsxAttribute(t.jsxIdentifier("data-vetd-revision"), t.stringLiteral(state.vetdRevision)),
 				);
 			},
 		},

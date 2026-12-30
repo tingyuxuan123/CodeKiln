@@ -10,6 +10,32 @@ export interface LayerPreview {
 	text?: string;
 }
 
+/** Chromium reports file:// in ancestorOrigins but serializes its postMessage origin as "null". */
+export function layerEditorMessage(event: Pick<MessageEvent, "source" | "origin">, parent: Window, origin?: string) {
+	return event.source === parent && !!origin && origin !== "null" &&
+		(event.origin === origin || (origin === "file://" && event.origin === "null"));
+}
+
+/** The host can change the iframe size before Chromium applies it in the frame process. */
+export function watchLayerViewport(changed: () => void) {
+	let width = window.innerWidth, height = window.innerHeight;
+	let queued: number | undefined;
+	const resize = () => {
+		if (width === window.innerWidth && height === window.innerHeight) return;
+		width = window.innerWidth;
+		height = window.innerHeight;
+		queued ??= requestAnimationFrame(() => {
+			queued = undefined;
+			changed();
+		});
+	};
+	window.addEventListener("resize", resize);
+	return () => {
+		window.removeEventListener("resize", resize);
+		if (queued !== undefined) cancelAnimationFrame(queued);
+	};
+}
+
 export function onLayerRefresh(hot: { on(event: "vite:beforeUpdate", run: () => void): void }, clear: () => void) {
 	// Vite 通知时新模块尚未加载。紧贴 React 提交前撤回临时样式，避免中间画出旧坐标，
 	// 也避免提交后再撤回时把与预览相同的新值当成草稿。
@@ -32,7 +58,10 @@ export function createLayerPreview(getFrameId: () => string | null) {
 		for (const draft of drafts) {
 			if (!draft || !Number.isSafeInteger(draft.index) || draft.index < 0 || draft.index >= root.childElementCount || !Number.isSafeInteger(draft.line)) return;
 			const node = root.children.item(draft.index);
-			if (!(node instanceof HTMLElement) || targets.has(node) || node.dataset.vetdSource !== `frames/${id}.tsx:${draft.line}`) return;
+			if (!(node instanceof HTMLElement) || targets.has(node)) return;
+			const location = node.dataset.vetdSource;
+			const line = `frames/${id}.tsx:${draft.line}`;
+			if (location !== line && !(location?.startsWith(line + ":") && /^\d+$/.test(location.slice(line.length + 1)))) return;
 			if (draft.text !== undefined && (typeof draft.text !== "string" || node.childElementCount)) return;
 			if (draft.style && Object.entries(draft.style).some(([key, value]) => !validStyle(key, value))) return;
 			if (draft.style?.objectFit !== undefined && !(node instanceof HTMLImageElement) && !cropImage(node)) return;

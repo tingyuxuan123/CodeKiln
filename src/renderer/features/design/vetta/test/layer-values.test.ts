@@ -1,5 +1,13 @@
 import { expect, it } from "vitest";
 import * as values from "../src/canvas/layer-values";
+import { pickerColor } from "../src/canvas/layer-gestures";
+
+it("keeps modern RGB channels separate from slash opacity", () => {
+	expect(values.colorAlpha("transparent")).toBe(0);
+	expect(values.colorAlpha("rgb(10 32 255 / 0.5)")).toBe(0.5);
+	expect(pickerColor("rgb(10 32 255 / 0.5)")).toBe("#0a20ff");
+	expect(values.withPickerColor("rgb(10 32 255 / 0.5)", "#000011")).toBe("rgba(0,0,17,0.5)");
+});
 
 it("accepts signed positions, relative adjustments and bounded arithmetic, never JavaScript", () => {
 	for (const [raw, result] of [["-12.25", -12.25], ["+16", 116], ["375 / 2", 187.5], ["12+3*2", 18], ["2*-3", -6], ["/4", 25], [".2+.1", 0.3]] as const) {

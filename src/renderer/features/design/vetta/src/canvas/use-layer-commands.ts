@@ -25,9 +25,10 @@ interface Commands {
 	commitMany(patches: readonly IndexedPatch[], kind?: "nudge"): void;
 	pickMany(indices: readonly number[]): void;
 	zoom(command: LayerZoom): void;
+	onElementKey?(event: KeyboardEvent): boolean;
 }
 
-export function useLayerCommands({ props, source, layers, ordered, structural, selectedIndices, locked, setLocked, clearDraft, replace, commitMany, pickMany, zoom }: Commands) {
+export function useLayerCommands({ props, source, layers, ordered, structural, selectedIndices, locked, setLocked, clearDraft, replace, commitMany, pickMany, zoom, onElementKey }: Commands) {
 	const { t } = useTranslation();
 	const { frame, session, view: { containerRef }, panActive, handActive, onHandChange, importImage } = props;
 	const [tool, setTool] = useState<LayerTool>("select");
@@ -119,6 +120,9 @@ export function useLayerCommands({ props, source, layers, ordered, structural, s
 	};
 	const shortcut = useEffectEvent((event: KeyboardEvent) => {
 		if ((panActive && !handActive) || !(event.target instanceof HTMLElement) || event.target.closest("input,textarea,select,[contenteditable=true],[data-layer-menu]")) return;
+		if (!handActive && !event.defaultPrevented && !event.isComposing && !event.ctrlKey && !event.metaKey && !event.altKey && onElementKey?.(event)) {
+			event.preventDefault(); event.stopPropagation(); return;
+		}
 		if (!handActive && tool === "select" && !event.ctrlKey && !event.metaKey && !event.altKey && !event.isComposing && !event.defaultPrevented &&
 			event.key.startsWith("Arrow") && event.target.closest("[data-layer-row]")) {
 			const selected = new Set(selectedIndices);

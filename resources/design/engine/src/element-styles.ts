@@ -3,11 +3,29 @@ import { validStyle } from "./layer-style";
 /** Frame-local styles and plain text only. Never accept code, file paths or CSS selectors. */
 export type ElementStyle = Record<string, string | number>;
 export type ElementRule = { key: string; style: ElementStyle; text?: string };
-export type ElementLayer = ElementRule & { kind: "text" | "shape" | "image" | "group"; name: string };
+export type ElementLayer = ElementRule & {
+	kind: "text" | "shape" | "image" | "group";
+	name: string;
+	parentKey?: string | null;
+	simple?: boolean;
+	source?: string;
+	revision?: string;
+	instances?: number;
+	tag?: string;
+	placeholder?: boolean;
+	/** Read-only compatibility alias for a matched, pre-placeholder style. */
+	legacyKey?: string;
+	translate?: string;
+	inline?: boolean;
+	/** Visible frame-local box, including any active offset. Omitted when the whole box is visible. */
+	clip?: { left: number; top: number; width: number; height: number };
+};
 export const ELEMENT_LIMIT = 1500;
 const marker = "// @vetd-element-styles ";
 const maxData = 256 * 1024;
-const fields = new Set(["left", "top", "color", "background", "opacity", "borderRadius", "fontWeight", "fontSize", "letterSpacing"]);
+const fields = new Set(["left", "top", "width", "height", "color", "background", "opacity", "borderRadius", "fontWeight", "fontSize", "letterSpacing",
+	"border", "boxShadow", "visibility", "textAlign", "lineHeight", "fontStyle", "textDecoration"]);
+const padding = new Set(["paddingTop", "paddingRight", "paddingBottom", "paddingLeft"]);
 
 function validKey(key: unknown): key is string {
 	return typeof key === "string" && /^[1-9]\d{0,4}(?:\.[1-9]\d{0,4}){0,47}:[a-f0-9]{8}$/.test(key);
@@ -17,11 +35,52 @@ function record(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null && !Array.isArray(value) && Object.getPrototypeOf(value) === Object.prototype;
 }
 
+export function validElementValue(field: string, value: unknown, measured = false): boolean {
+	if (padding.has(field)) return typeof value === "number" && value >= 0 && validStyle("left", value);
+	if ((field === "width" || field === "height") && !measured && value === "auto") return true;
+	if (field === "lineHeight" && typeof value !== "string") return false;
+	return (fields.has(field) || measured && field === "fontFamily") && validStyle(field === "background" ? "color" : field, value);
+}
+
 function validValues(style: unknown, measured = false): style is ElementStyle {
-	if (!record(style)) return false;
-	return Object.entries(style).every(([field, value]) =>
-		(fields.has(field) || (measured && (field === "width" || field === "height"))) &&
-		validStyle(field === "background" ? "color" : field, value));
+	return record(style) && Object.entries(style).every(([field, value]) => validElementValue(field, value, measured));
+}
+
+export function validElementSource(source: unknown): source is string {
+	return typeof source === "string" && source.length <= 256 && !source.includes("..") &&
+		/^(?:frames|components(?:\/[\p{L}\p{N}_-][\p{L}\p{N}_.-]*)*)\/[\p{L}\p{N}_-][\p{L}\p{N}_.-]*\.tsx:[1-9]\d{0,7}:(?:0|[1-9]\d{0,7})$/u.test(source);
+}
+
+export function validElementRevision(revision: unknown): revision is string {
+	return typeof revision === "string" && /^[a-f0-9]{8}$/.test(revision);
+}
+
+export function validElementTag(tag: unknown): tag is string {
+	return typeof tag === "string" && /^[a-z][a-z0-9-]{0,63}$/.test(tag);
+}
+
+// Accept a single px/% value per axis or our own canonical percentage + pixel sum.
+// Folding previous sums prevents nested calc() after successive source edits.
+function translateAxis(token: string, delta: number): string | null {
+	const sum = /^calc\((-?(?:\d+|\d*\.\d+))% ([+-]) (\d+|\d*\.\d+)px\)$/.exec(token);
+	const literal = /^(-?(?:\d+|\d*\.\d+))(px|%)$/.exec(token);
+	if (!sum && !literal && token !== "0") return null;
+	const percent = sum ? Number(sum[1]) : literal?.[2] === "%" ? Number(literal[1]) : 0;
+	const px = sum ? Number(sum[3]) * (sum[2] === "-" ? -1 : 1) : literal?.[2] === "px" ? Number(literal[1]) : 0;
+	const total = Number((px + delta).toFixed(6));
+	if (![percent, px, total].every((n) => validStyle("left", n))) return null;
+	if (!percent) return `${total}px`;
+	return total ? `calc(${percent}% ${total < 0 ? "-" : "+"} ${Math.abs(total)}px)` : `${percent}%`;
+}
+
+export function composeTranslate(base: string, dx: number, dy: number): string | null {
+	if (typeof base !== "string" || base.length > 128 || !validStyle("left", dx) || !validStyle("top", dy)) return null;
+	const axes = base === "none" ? ["0"] : base.split(/ +(?![^()]*\))/);
+	// Tailwind can emit an explicit zero Z. Only that identity transform is safe to drop.
+	if (axes.length === 3 && (axes[2] === "0" || axes[2] === "0px")) axes.pop();
+	if (axes.length > 2) return null;
+	const x = translateAxis(axes[0], dx), y = translateAxis(axes[1] ?? "0", dy);
+	return x && y ? `${x} ${y}` : null;
 }
 
 export function validElementText(value: unknown): value is string {
@@ -37,19 +96,70 @@ function unique(items: ElementRule[]) {
 	return new Set(items.map(({ key }) => key)).size === items.length;
 }
 
+export function parseElementHits(value: unknown): string[] | null {
+	if (!Array.isArray(value) || value.length > ELEMENT_LIMIT) return null;
+	const hits = new Set<string>();
+	for (const key of value) {
+		if (!validKey(key) || hits.has(key)) return null;
+		hits.add(key);
+	}
+	return [...hits];
+}
+
+function validClip(value: unknown): value is NonNullable<ElementLayer["clip"]> {
+	return record(value) && Object.keys(value).length === 4 && ["left", "top", "width", "height"].every((field) =>
+		typeof value[field] === "number" && value[field] >= 0 && validStyle(field, value[field]));
+}
+
 export function parseElementLayers(value: unknown): ElementLayer[] | null {
 	if (!Array.isArray(value) || value.length > ELEMENT_LIMIT) return null;
 	const layers: ElementLayer[] = [];
+	const seen = new Set<string>();
 	for (const item of value) {
 		if (!record(item)) return null;
-		const { key, style, name, kind, text } = item;
-		if (!validKey(key) || !validValues(style, true) || typeof name !== "string" || name.length > 120 ||
+		const { key, style, name, kind, text, parentKey, tag, clip, translate, source, instances, revision } = item;
+		if (!validKey(key) || seen.has(key) || !validValues(style, true) || typeof name !== "string" || name.length > 120 ||
 			(kind !== "text" && kind !== "image" && kind !== "shape" && kind !== "group") ||
 			![style.left, style.top, style.width, style.height].every(Number.isFinite)) return null;
 		if (text !== undefined && (kind !== "text" || !validElementText(text))) return null;
-		layers.push({ key, style, name, kind, ...(text === undefined ? {} : { text }) });
+		const layer: ElementLayer = { key, style, name, kind, ...(text === undefined ? {} : { text }) };
+		// DOM order means an ancestor must already have been measured. Never forward cycles.
+		if (parentKey !== undefined) {
+			if (parentKey !== null && (!validKey(parentKey) || !seen.has(parentKey))) return null;
+			layer.parentKey = parentKey;
+		}
+		for (const field of ["simple", "inline", "placeholder"] as const) {
+			if (item[field] === undefined) continue;
+			if (typeof item[field] !== "boolean") return null;
+			layer[field] = item[field];
+		}
+		if (tag !== undefined) {
+			if (!validElementTag(tag)) return null;
+			layer.tag = tag;
+		}
+		if (item.legacyKey !== undefined) {
+			if (!layer.placeholder || (tag !== "input" && tag !== "textarea") || !validKey(item.legacyKey) ||
+				item.legacyKey === key || item.legacyKey.split(":")[0] !== key.split(":")[0]) return null;
+			layer.legacyKey = item.legacyKey;
+		}
+		if (clip !== undefined) {
+			if (!validClip(clip)) return null;
+			layer.clip = clip;
+		}
+		if (translate !== undefined) {
+			if (typeof translate !== "string" || composeTranslate(translate, 0, 0) === null) return null;
+			layer.translate = translate;
+		}
+		// Old line-only markers and invalid instrumentation downgrade just this row to local edits.
+		if (validElementSource(source)) {
+			layer.source = source;
+			if (validElementRevision(revision)) layer.revision = revision;
+			if (typeof instances === "number" && Number.isSafeInteger(instances) && instances > 0) layer.instances = instances;
+		}
+		seen.add(key);
+		layers.push(layer);
 	}
-	return unique(layers) ? layers : null;
+	return layers;
 }
 
 // A data-only footer leaves the original React tree and its source locations untouched.

@@ -1,6 +1,6 @@
 import { useTranslation } from "@vetta-org/plugin-sdk";
 import { Contrast } from "lucide-react";
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { isValidLayerPatch, type LayerPatch } from "../vetd/layer-source";
 import { validStyle } from "../vetd/layer-style";
 import { layerColor } from "./layer-colors";
@@ -12,6 +12,7 @@ import { useLayerScrub } from "./use-layer-scrub";
 export { LayerPaletteProvider } from "./LayerColorSwatch";
 
 export interface LayerActions {
+	accepts?(patch: LayerPatch): boolean;
 	preview(patch: LayerPatch | null): void;
 	commit(patch: LayerPatch): void;
 }
@@ -30,12 +31,13 @@ function useDraft(value: string | null, patch: (raw: string) => LayerPatch, acti
 	const [draft, setDraft] = useState<string | null>(null);
 	const settled = useRef(false);
 	const shown = draft ?? value ?? "";
-	const invalid = draft !== null && !isValidLayerPatch(patch(shown));
+	const accepts = actions.accepts ?? isValidLayerPatch;
+	const invalid = draft !== null && !accepts(patch(shown));
 	const preview = (next: string) => {
 		settled.current = false;
 		setDraft(next);
 		const proposed = patch(next);
-		actions.preview(isValidLayerPatch(proposed) ? proposed : null);
+		actions.preview(accepts(proposed) ? proposed : null);
 	};
 	const finish = (reason: DraftEnd) => {
 		if (settled.current) return;
@@ -61,7 +63,7 @@ function useDraft(value: string | null, patch: (raw: string) => LayerPatch, acti
 				if (!Number.isFinite(current) && !Number.isFinite(base)) return;
 				const delta = step * (event.shiftKey ? 10 : event.altKey ? 0.1 : 1) * (event.key === "ArrowUp" ? 1 : -1);
 				const next = String(Number(((Number.isFinite(current) ? current : base) + delta).toFixed(6)));
-				if (isValidLayerPatch(patch(next))) preview(next);
+				if (accepts(patch(next))) preview(next);
 				return;
 			}
 			if (event.key !== "Escape" && (event.key !== "Enter" || event.shiftKey)) return;
@@ -131,12 +133,19 @@ export function Field({ name, value, actions, patch, short, unit, step, stepBase
 	const base = value === null || field.value === "" || field.value !== String(value) ? NaN : stepBase ?? Number(value);
 	const scrub = useLayerScrub(name, base, step, patch, actions);
 	const label = t(`layer.${name}`);
+	const errorId = useId();
+	const invalid = field["aria-invalid"];
+	const hint = name === "opacity" || name === "alpha" ? "invalidOpacity" : color ? "invalidColor" :
+		name === "fontWeight" ? "invalidWeight" : name === "borderRadius" ? "invalidRadius" :
+		name === "left" || name === "top" ? "invalidPosition" :
+		["width", "height", "fontSize", "lineHeight"].includes(name) ? "invalidSize" : name.startsWith("padding") ? "invalidPadding" : "invalid";
 	return (
-		<div className={control} title={label}>
+		<div className={`${control} relative ${invalid ? "mb-6" : ""}`} title={label}>
 			{short !== "" && <span {...scrub.bind} className="shrink-0 select-none text-[11px] text-muted-foreground">{short ?? label}</span>}
 			{color && <LayerColorSwatch {...color} label={label} actions={actions} displayed={field.value} />}
-			<input {...field} value={scrub.value ?? field.value} aria-label={label} className={inputClass} inputMode={step ? "decimal" : "text"} placeholder={value === null ? t("layer.mixed") : "—"} />
+			<input {...field} value={scrub.value ?? field.value} aria-label={label} aria-describedby={invalid ? errorId : undefined} className={inputClass} inputMode={step ? "decimal" : "text"} placeholder={value === null ? t("layer.mixed") : "—"} />
 			{unit ? <span {...(short === "" ? scrub.bind : undefined)} className="select-none text-[10px] text-muted-foreground">{unit}</span> : null}
+			{invalid && <p id={errorId} role="alert" className="absolute top-full inset-x-0 mt-1 text-[11px] leading-tight text-destructive">{t(`layer.${hint}`)}</p>}
 		</div>
 	);
 }
@@ -156,7 +165,7 @@ export function ColorField({ name, value, actions, patch, children }: Pick<Field
 			<Field name={name} short="" color={{ value, patch }} value={rgb ?? value} actions={actions} patch={(raw) => {
 				const next = raw.trim();
 				// Only an explicit alpha (#rgba, #rrggbbaa, rgba) replaces the separate percent field.
-				const plain = /^(?:#(?:[\da-f]{3}|[\da-f]{6})$|rgb\()/i.test(next) && validStyle("color", next);
+				const plain = /^(?:#(?:[\da-f]{3}|[\da-f]{6})$|rgb\()/i.test(next) && !next.includes("/") && validStyle("color", next);
 				const replacement = plain ? pickerColor(next) : null;
 				return patch(replacement ? replace(replacement) : next);
 			}} />

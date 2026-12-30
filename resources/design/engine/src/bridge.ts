@@ -8,13 +8,14 @@
  * Message contract (both directions carry `{ vetd: true }`):
  *   parent → iframe: set-mode | show-frame | navigate | reload | clear-selection | capture
  *                    | resolve-element | interaction-config | frame-radius | layer-preview | measure-layers | element-style-preview
+ *                    | hit-layers | layer-edit-active
  *   iframe → parent: ready | rendered | selected | exit-inspect | captured | hmr-updated
  *                    | frame-error | context-menu | navigated | wheel | space | element-resolved
- *                    | storage | status-bar-kind | layers-measured
+ *                    | storage | status-bar-kind | layers-measured | layers-hit | layers-resized
  */
 import { pathOfFrame } from "./routes";
-import { createLayerPreview, onLayerRefresh } from "./layer-preview";
-import { measureElementLayers, previewElementStyle } from "./element-layers";
+import { createLayerPreview, layerEditorMessage, onLayerRefresh, watchLayerViewport } from "./layer-preview";
+import { hitElementLayers, measureElementLayers, previewElementStyle, setLayerEditActive, suspendLayerEdit } from "./element-layers";
 import { isRoundFrame } from "./round-frame";
 import { watchCustomStatusBar } from "./status-bar-probe";
 import { setTouchMode } from "./touch";
@@ -32,7 +33,7 @@ export interface SelectedElementPayload {
 	classes: string;
 	text: string;
 	rect: { x: number; y: number; width: number; height: number };
-	/** `frames/login.tsx:42` from compile-time instrumentation; null in prod builds. */
+	/** `frames/login.tsx:42:8` (legacy `:42`) from compile-time instrumentation; null in prod builds. */
 	source: string | null;
 }
 
@@ -538,21 +539,40 @@ export function installBridge(host: BridgeHost): void {
 	);
 
 	const previewLayer = createLayerPreview(() => host.getFrameId());
+	// Chromium exposes the embedding origin even when the file:// shell sends no referrer.
+	const parentOrigin = window.location.ancestorOrigins?.[0];
+	let stopLayerResize: (() => void) | undefined;
+	const fromEditor = (event: MessageEvent) => import.meta.env.DEV && window.parent !== window &&
+		layerEditorMessage(event, window.parent, parentOrigin);
 	window.addEventListener("message", (event: MessageEvent) => {
 		const data = event.data as Record<string, unknown> | null;
 		if (!data || data.vetd !== true) return;
 		switch (data.type) {
+			case "layer-edit-active":
+			case "hit-layers":
 			case "measure-layers":
 			case "element-style-preview": {
-				if (!import.meta.env.DEV || event.source !== window.parent || window.parent === window || data.frameId !== host.getFrameId()) return;
-				if (data.type === "element-style-preview") previewElementStyle(event.data.draft);
-				else if (typeof data.requestId === "string") {
-					post({ type: "layers-measured", requestId: data.requestId, payload: measureElementLayers() });
+				const { frameId, requestId, x, y } = data;
+				if (!fromEditor(event) || typeof frameId !== "string" || !frameId || frameId !== host.getFrameId()) return;
+				if (data.type === "layer-edit-active") {
+					if (typeof data.active === "boolean" && data.active !== !!stopLayerResize) {
+						setLayerEditActive(data.active);
+						stopLayerResize?.();
+						stopLayerResize = data.active ? watchLayerViewport(() => {
+							if (host.getFrameId() === frameId) post({ type: "layers-resized", frameId });
+						}) : undefined;
+					}
+				} else if (data.type === "element-style-preview") previewElementStyle(data.draft);
+				else if (typeof requestId === "string" && requestId) {
+					if (data.type === "measure-layers") post({ type: "layers-measured", frameId, requestId, payload: measureElementLayers() });
+					else if (typeof x === "number" && Number.isFinite(x) && typeof y === "number" && Number.isFinite(y)) {
+						post({ type: "layers-hit", frameId, requestId, payload: hitElementLayers(x, y) });
+					}
 				}
 				return;
 			}
 			case "layer-preview":
-				if (import.meta.env.DEV && event.source === window.parent && window.parent !== window) {
+				if (fromEditor(event)) {
 					previewLayer(event.data.draft);
 				}
 				return;
@@ -652,9 +672,13 @@ export function installBridge(host: BridgeHost): void {
 				// 信号那边已经等过一次（见 main.tsx 的 FramePainted），这里再挡一道：
 				// 交付物那条路（vetd_screenshot / 导出 / 复制）不经过那个信号。
 				Promise.all([document.fonts.ready, import("html-to-image")])
-					.then(([, encoder]) => {
-						const restore = pinSingleLineText();
-						return encode(encoder).finally(restore);
+					.then(async ([, encoder]) => {
+						const resume = suspendLayerEdit();
+						try {
+							const restore = pinSingleLineText();
+							try { return await encode(encoder); }
+							finally { restore(); }
+						} finally { resume(); }
 					})
 					.then((dataUrl) => post({ type: "captured", requestId, dataUrl }))
 					.catch((error: unknown) => post({ type: "captured", requestId, error: describeCaptureError(error) }))
@@ -667,7 +691,15 @@ export function installBridge(host: BridgeHost): void {
 	});
 
 	if (import.meta.hot) {
-		onLayerRefresh(import.meta.hot, () => { previewLayer(null); previewElementStyle(null); });
+		onLayerRefresh(import.meta.hot, () => {
+			previewLayer(null);
+			previewElementStyle(null);
+			// afterUpdate runs before React's debounced Fast Refresh. A sibling FramePainted
+			// need not render again: ask the editor to measure the committed DOM as well.
+			if (stopLayerResize) requestAnimationFrame(() => {
+				if (stopLayerResize) post({ type: "hmr-updated", frameId: host.getFrameId() });
+			});
+		});
 		import.meta.hot.on("vite:afterUpdate", () => {
 			// Overlays may point at stale rects after an HMR swap.
 			moveOverlay(hoverOverlay, null);

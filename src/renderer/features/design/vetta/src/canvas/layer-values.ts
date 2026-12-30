@@ -33,11 +33,14 @@ function hexAlpha(css: string): string | null {
 }
 
 export function colorAlpha(css: string): number {
+	if (css.toLowerCase() === "transparent") return 0;
 	const hex = hexAlpha(css);
 	if (hex !== null) return parseInt(hex, 16) / 255;
 	// The shared parser also accepts alpha in exponential notation (e.g. 1e-7).
-	if (!/^rgba\(/i.test(css) || !validStyle("color", css)) return 1;
-	return Number(css.slice(css.lastIndexOf(",") + 1, -1));
+	if (!validStyle("color", css)) return 1;
+	const alpha = css.includes("/") ? css.slice(css.lastIndexOf("/") + 1, -1).trim()
+		: /^rgba\(/i.test(css) && css.includes(",") ? css.slice(css.lastIndexOf(",") + 1, -1).trim() : "1";
+	return alpha.endsWith("%") ? Number.parseFloat(alpha) / 100 : Number(alpha);
 }
 
 export function withAlpha(rgb: string, alpha: number): string {

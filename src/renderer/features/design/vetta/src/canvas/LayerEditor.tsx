@@ -1,12 +1,13 @@
 import { useTranslation } from "@vetta-org/plugin-sdk";
-import { ChevronDown, Frame, Layers, PanelLeft, PanelRight, X, PanelsTopLeft } from "lucide-react";
+import { ChevronDown, FoldVertical, Frame, Layers, PanelLeft, PanelRight, UnfoldVertical, X, PanelsTopLeft } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { notify } from "../plugin-context";
 import type { DesignSession } from "../vetd/design-session";
+import type { NoteAnchor } from "../notes/types";
 import { acceptsPatch, layerOrder, normalizeLayerPatch, inspectLayerSource, patchLayers, renameLayer, type EditableLayer, type IndexedPatch, type LayerPatch } from "../vetd/layer-source";
 import { remapLocks, type LayerRemap, type LayerTransition } from "../vetd/layer-remap";
-import { LayerList } from "./LayerList";
+import { LayerList, LayerPath } from "./LayerList";
 import { ElementProperties, useElementLayers } from "./ElementLayers";
 import { LayerContextMenu, type LayerMenuAnchor, type OpenLayerMenu } from "./LayerContextMenu";
 import { useLayerCommands } from "./use-layer-commands";
@@ -29,6 +30,9 @@ export interface LayerEditorProps {
 	frame: VetdFrameEntry;
 	frames?: readonly VetdFrameEntry[];
 	onFrame?(id: string): void;
+	expandAction?: "expand" | "collapse" | null;
+	onToggleExpanded?(id: string): void;
+	onEditShared?(anchor: NoteAnchor, instruction: string): void;
 	references?: boolean;
 	onReferences?(visible: boolean): void;
 	dock?: HTMLDivElement | null;
@@ -36,7 +40,7 @@ export interface LayerEditorProps {
 	locks: LayerLocks;
 	importImage?(id: string, file: File, valid: () => boolean): Promise<string | null>;
 	session: Pick<DesignSession, "readFrameSource" | "saveLayerEdit" | "onLayerReplay">;
-	bridge: Pick<BridgeHub, "previewLayer" | "readElementLayers" | "previewElementStyle">;
+	bridge: Pick<BridgeHub, "previewLayer" | "readElementLayers" | "previewElementStyle"> & Partial<Pick<BridgeHub, "hitElementLayers" | "setLayerEditActive" | "onLayerResize">>;
 	view: EditorView;
 	panActive: boolean;
 	handActive: boolean;
@@ -70,8 +74,10 @@ export function LayerEditor(props: LayerEditorProps) {
 	const [renaming, setRenaming] = useState<number | null>(null);
 	const [locked, setLocked] = useState<ReadonlySet<number>>(() => new Set());
 	const [drafts, setDrafts] = useState<ReadonlyMap<number, LayerPatch>>(() => new Map());
+	const hasDraft = useRef(false);
 	const [pending, setPending] = useState(0);
 	const [replayVersion, setReplayVersion] = useState(0);
+	const [externalVersion, setExternalVersion] = useState(0);
 	const [left, setLeft] = useState(true);
 	const [right, setRight] = useState(true);
 	const [compactTab, setCompactTab] = useState<"layers" | "properties" | null>("layers");
@@ -94,7 +100,12 @@ export function LayerEditor(props: LayerEditorProps) {
 	};
 	useEffect(() => {
 		mounted.current = true;
-		return () => { mounted.current = false; bridge.previewLayer(id, null); };
+		bridge.setLayerEditActive?.(id, true);
+		return () => {
+			mounted.current = false;
+			bridge.previewLayer(id, null);
+			bridge.setLayerEditActive?.(id, false);
+		};
 	}, [bridge, id]);
 	useEffect(() => {
 		const handle = session.onLayerReplay((frameId, before, after, mapping) => {
@@ -103,9 +114,11 @@ export function LayerEditor(props: LayerEditorProps) {
 			latestRead.current++;
 			latest.current = after;
 			setSource(after);
+			hasDraft.current = false;
 			setDrafts(new Map());
 			setReplayVersion((value) => value + 1);
 			bridge.previewLayer(id, null);
+			bridge.previewElementStyle?.(id, null);
 		});
 		return () => handle.dispose();
 	}, [session, id, bridge]);
@@ -118,13 +131,16 @@ export function LayerEditor(props: LayerEditorProps) {
 		const token = ++latestRead.current;
 		void session.readFrameSource(id).then((file) => {
 			if (!mounted.current || token !== latestRead.current || file === latest.current) return;
+			if (latest.current !== null) setExternalVersion((n) => n + 1);
 			latest.current = file;
 			setFailed(false);
 			setSource(file);
 			setLocked(locks.read(id, file));
 			setSelectedIndices([]);
+			hasDraft.current = false;
 			setDrafts(new Map());
 			bridge.previewLayer(id, null);
+			bridge.previewElementStyle?.(id, null);
 		}).catch(() => {
 			if (!mounted.current || token !== latestRead.current) return;
 			latest.current = null;
@@ -136,7 +152,12 @@ export function LayerEditor(props: LayerEditorProps) {
 		});
 	}, [session, id, bridge, revision, paintTick, reload, locks]);
 
-	const clearDraft = () => { bridge.previewLayer(id, null); setDrafts((current) => current.size ? new Map() : current); };
+	const clearDraft = () => {
+		if (!hasDraft.current) return;
+		hasDraft.current = false;
+		bridge.previewLayer(id, null);
+		setDrafts(new Map());
+	};
 	const pickMany = (indices: readonly number[]) => {
 		if (indices.length === selectedIndices.length && indices.every((index, i) => selectedIndices[i] === index)) return;
 		clearDraft();
@@ -145,15 +166,14 @@ export function LayerEditor(props: LayerEditorProps) {
 		setSelectedIndices(indices);
 	};
 	const pick = (index: number | null) => pickMany(index === null ? [] : [index]);
-	const replace = (after: string | null, transition?: LayerTransition, edit?: { patches: readonly IndexedPatch[]; kind?: "nudge" }) => {
+	const replace = (after: string | null, transition?: LayerTransition, edit?: { patches: readonly IndexedPatch[]; kind?: "nudge"; rendered?: boolean }) => {
 		const before = latest.current;
 		if (before === null || before !== source || !mounted.current || after === before) return clearDraft();
 		if (after === null) { notify({ variant: "warning", message: t("layer.invalid") }); return clearDraft(); }
 		// 松手坐标可能与最后一次 pointermove 不同。先让旧位图失效，保留最终位置到引擎热更新。
 		props.onEditStart(id);
-		if (edit?.patches.some(({ patch }) => patch.style?.left !== undefined || patch.style?.top !== undefined)) {
-			previewMany(edit.patches, true);
-		} else clearDraft();
+		if (edit && !edit.rendered) previewMany(edit.patches, true);
+		else clearDraft();
 		const nudge = edit?.kind === "nudge" ? edit.patches.map(({ index }) => index) : undefined;
 		if (transition) remap(transition.forward);
 		// Build consecutive edits on the same optimistic source; each write still compares the whole
@@ -173,7 +193,10 @@ export function LayerEditor(props: LayerEditorProps) {
 			latest.current = null;
 			locks.drop(id);
 			if (!mounted.current) return;
-			clearDraft();
+			bridge.previewLayer(id, null);
+			bridge.previewElementStyle?.(id, null);
+			hasDraft.current = false;
+			setDrafts(new Map());
 			setSource(null);
 			setReload((n) => n + 1);
 		}
@@ -193,11 +216,13 @@ export function LayerEditor(props: LayerEditorProps) {
 			next.set(index, normalized);
 			previews.push({ ...normalized, index, line: layer.line });
 		}
+		hasDraft.current = !committed;
 		setDrafts(committed ? new Map() : next);
 		bridge.previewLayer(id, previews.length === 1 ? previews[0] : previews);
 	};
 	const fit = useLayerFit(frame, view, { left, right, compactTab }, props.fitRef);
-	const elements = useElementLayers(props, rendered ? source : null, replace);
+	const elements = useElementLayers(props, rendered ? source : null, (after, nudge) => replace(after, undefined,
+		nudge ? { patches: [nudge], kind: "nudge", rendered: true } : undefined), replayVersion, externalVersion);
 	const current = rendered ? elements.selected : selected;
 	const emptyHint = failed ? "layer.readFailed" : elements.failed ? "layer.measureFailed" :
 		source === null || elements.loading ? "layer.loading" : structural ? "layer.drawHint" : "layer.unsupported";
@@ -209,7 +234,8 @@ export function LayerEditor(props: LayerEditorProps) {
 		const box = selection.length > 1 ? selectionBounds(selection) : rotatedBounds(layerBox(current.style), layerAngle(current.style));
 		fit({ x: frame.x + box.left, y: frame.y + box.top, width: box.width, height: box.height });
 	};
-	const commands = useLayerCommands({ props, source, layers, ordered, structural, selectedIndices, locked, setLocked, clearDraft, replace, commitMany, pickMany, zoom });
+	const commands = useLayerCommands({ props, source, layers, ordered, structural, selectedIndices, locked, setLocked, clearDraft, replace, commitMany, pickMany, zoom,
+		onElementKey: rendered ? elements.handleKey : undefined });
 	const closeMenu = useCallback(() => setMenu(null), []);
 	useEffect(() => { setMenu(null); setRenaming(null); }, [layers, panActive]);
 	const openMenu: OpenLayerMenu = (index, event) => {
@@ -248,14 +274,17 @@ export function LayerEditor(props: LayerEditorProps) {
 		}
 	};
 	const close = <button type="button" className={button} title={t("layer.close")} aria-label={t("layer.close")} onClick={onClose}><X size={15} /></button>;
+	const heightLabel = t(props.expandAction === "expand" ? "layer.expandHeight" : "layer.collapseHeight");
 	const referenceToggle = <button type="button" className={`${button} aria-pressed:bg-accent aria-pressed:text-foreground`} aria-pressed={references}
 		aria-label={t("layer.references")} title={t("layer.references")} onClick={() => onReferences?.(!references)}><PanelsTopLeft size={15} /></button>;
 	const properties = () => {
 		if (!layerCount && !structural) return <p className="p-3 leading-relaxed text-muted-foreground">{t(emptyHint)}</p>;
 		if (rendered) {
-			if (!elements.selected) return <p className="p-3 leading-relaxed text-muted-foreground">{t("layer.pickElement")}</p>;
+			if (!elements.selected || !elements.item) return <p className="p-3 leading-relaxed text-muted-foreground">{t("layer.pickElement")}</p>;
 			return <LayerPaletteProvider layers={elements.layers}>
-				<ElementProperties layer={elements.selected} actions={elements.actions} reset={elements.reset} />
+				<LayerPath tree={elements.tree} layers={elements.layers} index={elements.selected.index} onPick={locate} />
+				<ElementProperties key={replayVersion} layer={elements.selected} actions={elements.actions} reset={elements.reset} item={elements.item}
+					caps={elements.caps} waiting={elements.waiting} structure={elements.structure} editShared={elements.editShared} />
 			</LayerPaletteProvider>;
 		}
 		if (!selected || selectedIndices.some((index) => locked.has(index))) {
@@ -284,6 +313,7 @@ export function LayerEditor(props: LayerEditorProps) {
 			{dock && createPortal(<LayerTools tool={props.handActive ? "hand" : commands.tool} structural={structural} choose={commands.choose} onFile={props.importImage && commands.loadImage} />, dock)}
 			{elements.layers.length > 0 && view.worldRef.current && createPortal(
 				<LayerSurface frame={frame} layers={elements.layers} panActive={panActive} locked={locked} selected={elements.selected}
+					hitStack={elements.hitStack} parentOf={elements.parentOf} commitMany={elements.commitMany}
 					containerRef={containerRef} moveOnly getZoom={() => view.viewportRef.current.zoom} draft={elements.draft}
 					actions={elements.actions} pick={elements.pick} onClose={onClose} />,
 				view.worldRef.current,
@@ -302,16 +332,22 @@ export function LayerEditor(props: LayerEditorProps) {
 						{referenceToggle}
 						<button type="button" className={button} aria-label={t("layer.collapse")} onClick={() => compact ? setCompactTab(null) : setLeft(false)}><PanelLeft size={15} /></button>
 					</header>
-					<label className="relative mx-2 mt-1 flex h-8 shrink-0 items-center rounded-md px-1.5 font-medium hover:bg-accent">
+					<div className="mx-2 mt-1 flex shrink-0 items-center gap-1">
+					<label className="relative flex h-8 min-w-0 flex-1 items-center rounded-md px-1.5 font-medium hover:bg-accent">
 						<Frame size={14} className="shrink-0" />
 						<select data-layer-frame="" aria-label={t("layer.switchFrame")} value={frame.id} onChange={(e) => onFrame?.(e.target.value)} className="h-full min-w-0 flex-1 cursor-pointer appearance-none truncate bg-transparent pl-2 pr-5">
 							{frames.map((item) => <option key={item.id} value={item.id}>{item.title || item.id}</option>)}
 						</select>
 						<ChevronDown size={13} className="pointer-events-none absolute right-1.5" />
 					</label>
+					{props.expandAction && <button type="button" className={button} aria-label={heightLabel} title={heightLabel} onClick={() => props.onToggleExpanded?.(id)}>
+						{props.expandAction === "expand" ? <UnfoldVertical size={15} /> : <FoldVertical size={15} />}
+					</button>}
+					</div>
+					{props.expandAction === "expand" && <button type="button" className="mx-2 shrink-0 rounded-md px-1.5 py-1 text-left text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground" onClick={() => props.onToggleExpanded?.(id)}>{t("layer.belowFold")}</button>}
 					{!layerCount && <p className="px-3 pb-3 pt-1 leading-relaxed text-muted-foreground">{t(emptyHint)}</p>}
 					{elements.layers.length > 0 && <LayerList layers={elements.layers} selectedIndices={current ? [current.index] : []}
-						structural={false} locked={locked} onPick={locate} renaming={null} setRenaming={setRenaming} />}
+						tree={elements.tree} onVisibility={elements.toggleVisibility} structural={false} locked={locked} onPick={locate} renaming={null} setRenaming={setRenaming} />}
 					{layers.length > 0 && <LayerList layers={ordered} selectedIndices={selectedIndices} structural={structural} locked={locked} onPick={locate}
 						onMenu={openMenu} renaming={renaming} setRenaming={setRenaming}
 						onReorder={commands.reorder} onCommand={(index, command) => commands.execute(command, [index])}
@@ -331,7 +367,7 @@ export function LayerEditor(props: LayerEditorProps) {
 						{t("layer.properties")}
 						<span className="ml-auto text-[11px] font-normal text-muted-foreground" role="status">{t(pending ? "layer.saving" : "layer.autosave")}</span>{close}
 					</header>
-					<div className="min-h-0 overflow-y-auto overscroll-contain" key={rendered ? "element-" + current?.index : selectedIndices.join(",")}>
+					<div className="min-h-0 overflow-y-auto overscroll-contain" key={rendered ? "element-" + elements.item?.key : selectedIndices.join(",")}>
 						{properties()}
 					</div>
 				</Panel>

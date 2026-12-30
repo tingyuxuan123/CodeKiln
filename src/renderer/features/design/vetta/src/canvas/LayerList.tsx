@@ -1,9 +1,11 @@
 import { useTranslation } from "@vetta-org/plugin-sdk";
-import { Circle, Eye, EyeOff, Group, Image, Lock, LockOpen, Minus, Search, Square, Type } from "lucide-react";
-import { useEffect, useRef, useState, type DragEvent } from "react";
+import { ChevronRight, Circle, Eye, EyeOff, Group, Image, ListFilter, Lock, LockOpen, Minus, Search, Square, Type } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState, type DragEvent } from "react";
 import type { OpenLayerMenu } from "./LayerContextMenu";
 import type { EditableLayer } from "../vetd/layer-source";
 import { dropTarget, type LayerCommand } from "./layer-commands";
+
+export type ElementTree = { key: string; path: number[]; simple?: boolean; branch: boolean }[];
 
 interface Props {
 	layers: readonly EditableLayer[];
@@ -17,6 +19,8 @@ interface Props {
 	onRename?(index: number, name: string): void;
 	onReorder?(from: number, to: number): void;
 	onCommand?(index: number, action: LayerCommand): void;
+	tree?: ElementTree;
+	onVisibility?(index: number): void;
 }
 
 const icons = { text: Type, shape: Square, group: Group, image: Image, ellipse: Circle, line: Minus };
@@ -48,23 +52,56 @@ function Rename({ initial, commit }: { initial: string; commit(name?: string): v
 		}} />;
 }
 
-export function LayerList({ layers, selectedIndices, locked, structural, onPick, onMenu, renaming, setRenaming, onRename, onReorder, onCommand }: Props) {
+export function LayerPath({ layers, tree, index, onPick }: Pick<Props, "layers" | "onPick"> & { tree: ElementTree; index: number }) {
+	const { t } = useTranslation();
+	const path = tree[index]?.path;
+	if (!path?.length) return null;
+	return <nav aria-label={t("layer.path")} className="flex flex-wrap items-center gap-x-0.5 gap-y-1 px-2 pt-2 text-[11px] text-muted-foreground">
+		{[...path, index].map((i, step) => {
+			const layer = layers[i];
+			const label = layer.name || layer.text || t(`layer.${layer.kind}`);
+			return <span key={i} className="inline-flex min-w-0 items-center">
+				{step > 0 && <ChevronRight size={11} className="shrink-0" />}
+				<button type="button" title={label} aria-current={i === index ? "location" : undefined} className="max-w-28 truncate rounded px-1 py-0.5 hover:bg-accent hover:text-foreground aria-current:text-foreground"
+					onClick={() => onPick(layer, false)}>{label}</button>
+			</span>;
+		})}
+	</nav>;
+}
+
+export function LayerList({ layers, selectedIndices, locked, structural, onPick, onMenu, renaming, setRenaming, onRename, onReorder, onCommand, tree, onVisibility }: Props) {
 	const { t } = useTranslation();
 	const [query, setQuery] = useState("");
+	const [simple, setSimple] = useState(true);
+	const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
 	const [drop, setDrop] = useState<{ index: number; above: boolean } | null>(null);
 	const drag = useRef<number | null>(null);
 	const list = useRef<HTMLDivElement>(null);
 	const selected = selectedIndices.at(-1);
 	const needle = query.trim().toLowerCase();
-	const entries = [...layers].reverse().map((layer) => {
+	const simplify = (i: number) => simple && !needle && i !== selected && tree?.[i].simple && layers[i].style.visibility !== "hidden";
+	const entries = (tree ? layers : [...layers].reverse()).filter(({ index }) => {
+		if (!tree || needle) return true;
+		return !simplify(index) && !tree[index].path.some((i) => !simplify(i) && collapsed.has(tree[i].key));
+	}).map((layer) => {
 		const type = layerType(layer);
 		const name = layer.name || layer.text?.trim() || `${t(`layer.${type}`)} ${layer.index + 1}`;
 		return { layer, type, name };
 	}).filter(({ name, layer, type }) => !needle || layer.index === renaming || [name, layer.text, type, t(`layer.${type}`), layer.kind, t(`layer.${layer.kind}`),
 		type === "shape" ? t("layer.rect") : ""].join(" ").toLowerCase().includes(needle));
+	useLayoutEffect(() => {
+		if (!tree || selected === undefined) return;
+		setCollapsed((old) => {
+			const keys = tree[selected]?.path.map((i) => tree[i].key) ?? [];
+			if (!keys.some((key) => old.has(key))) return old;
+			const next = new Set(old);
+			for (const key of keys) next.delete(key);
+			return next;
+		});
+	}, [tree, selected]);
 	useEffect(() => {
 		if (selected !== undefined) list.current?.querySelector(`[data-layer-row="${selected}"]`)?.scrollIntoView({ block: "nearest" });
-	}, [selected]);
+	}, [selected, collapsed, simple, needle]);
 	const endDrag = () => { drag.current = null; setDrop(null); };
 	useEffect(() => { endDrag(); }, [layers]);
 	useEffect(() => {
@@ -78,10 +115,14 @@ export function LayerList({ layers, selectedIndices, locked, structural, onPick,
 		return { index, above };
 	};
 	return <>
-		<label className="mx-2 mt-1 flex h-7 shrink-0 items-center gap-1.5 rounded-md bg-muted/60 px-2 text-muted-foreground focus-within:ring-1 focus-within:ring-[var(--vetd-selected)]">
+		<div className="mx-2 mt-1 flex shrink-0 items-center gap-1">
+		<label className="flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-md bg-muted/60 px-2 text-muted-foreground focus-within:ring-1 focus-within:ring-[var(--vetd-selected)]">
 			<Search size={13} /><input type="search" aria-label={t("layer.search")} placeholder={t("layer.search")} value={query}
 				onChange={(e) => setQuery(e.target.value)} className="min-w-0 flex-1 select-text bg-transparent text-foreground outline-none" />
 		</label>
+		{tree && <button type="button" aria-pressed={simple} title={t("layer.simplify")} aria-label={t("layer.simplify")}
+			className={`${button} aria-pressed:bg-selection aria-pressed:text-selection-foreground`} onClick={() => setSimple(!simple)}><ListFilter size={14} /></button>}
+		</div>
 		<div className="min-h-0 overflow-y-auto overscroll-contain p-1.5" ref={list}>
 			{!entries.length && needle && <p className="p-2 text-muted-foreground">{t("layer.noMatches")}</p>}
 			{entries.map(({ layer, name, type }) => {
@@ -90,7 +131,12 @@ export function LayerList({ layers, selectedIndices, locked, structural, onPick,
 				const frozen = locked.has(index);
 				const Icon = icons[type];
 				const active = selectedIndices.includes(index);
-				return <div key={index} className={`group relative flex h-8 items-center rounded-md pl-2 pr-1 ${active ? "bg-[var(--selection)]" : "hover:bg-accent"}`}
+				const node = tree?.[index];
+				const depth = node && !needle ? node.path.filter((i) => !simplify(i)).length : 0;
+				const expanded = !node || !collapsed.has(node.key);
+				const toggle = expanded ? "layer.collapseBranch" : "layer.expandBranch";
+				return <div key={node?.key ?? index} style={node ? { paddingLeft: 2 + Math.min(7, depth) * 10 } : undefined}
+					className={`group relative flex h-8 items-center rounded-md pl-2 pr-1 ${active ? "bg-selection text-selection-foreground" : "hover:bg-accent"}`}
 					draggable={structural && !needle && !frozen && renaming === null}
 					onDragStart={(event) => {
 						if (frozen || !structural || needle) return;
@@ -109,6 +155,12 @@ export function LayerList({ layers, selectedIndices, locked, structural, onPick,
 					}}
 					onContextMenu={(event) => { if (renaming !== index) onMenu?.(index, event); }}>
 					{drop?.index === index && <div data-insertion="" className={`pointer-events-none absolute inset-x-0 z-10 h-0.5 bg-[var(--vetd-selected)] ${drop.above ? "top-0" : "bottom-0"}`} />}
+					{node && !needle && (node.branch ? <button type="button" aria-expanded={expanded} aria-label={t(toggle)} title={t(toggle)} className={`${button} w-4`}
+						onClick={() => {
+							const next = new Set(collapsed);
+							if (expanded) next.add(node.key); else next.delete(node.key);
+							setCollapsed(next);
+						}}><ChevronRight size={13} className={`motion-safe:transition-transform motion-safe:duration-150 ${expanded ? "rotate-90" : ""}`} /></button> : <span className="w-4 shrink-0" />)}
 					{renaming === index ? <Rename initial={name} commit={(next) => { setRenaming(null); if (next && next !== name) onRename?.(index, next); }} /> :
 						<button type="button" title={name} aria-pressed={active} data-layer-row={index}
 							className={`flex h-full min-w-0 flex-1 items-center gap-2 text-left ${hidden ? "opacity-45" : ""}`}
@@ -118,10 +170,10 @@ export function LayerList({ layers, selectedIndices, locked, structural, onPick,
 					{onCommand && <><button type="button" className={`${button} ${frozen ? "" : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100"}`}
 						title={t(frozen ? "layer.unlock" : "layer.lock")} aria-label={t(frozen ? "layer.unlock" : "layer.lock")} onClick={() => onCommand(index, "lock")}>
 						{frozen ? <Lock size={13} /> : <LockOpen size={13} />}
-					</button>
-					<button type="button" className={button} disabled={frozen} title={t(hidden ? "layer.show" : "layer.hide")} aria-label={t(hidden ? "layer.show" : "layer.hide")} onClick={() => onCommand(index, "visibility")}>
-						{hidden ? <EyeOff size={14} /> : <Eye size={14} />}
 					</button></>}
+					{(onVisibility || onCommand) && <button type="button" className={button} disabled={frozen} title={t(hidden ? "layer.show" : "layer.hide")} aria-label={t(hidden ? "layer.show" : "layer.hide")} onClick={() => onVisibility ? onVisibility(index) : onCommand?.(index, "visibility")}>
+						{hidden ? <EyeOff size={14} /> : <Eye size={14} />}
+					</button>}
 				</div>;
 			})}
 		</div>

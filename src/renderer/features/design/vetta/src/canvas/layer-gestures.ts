@@ -44,8 +44,9 @@ export function hitLayer(layers: readonly EditableLayer[], x: number, y: number,
 	let best: number | null = null;
 	let highest = -Infinity;
 	for (let i = layers.length - 1; i >= 0; i--) {
-		const { index, style } = layers[i];
+		const { index, style, clip } = layers[i];
 		if (!layerVisible(style) || locked.has(index)) continue;
+		if (clip && (x < clip.left || x >= clip.left + clip.width || y < clip.top || y >= clip.top + clip.height)) continue;
 		const box = layerBox(style);
 		const angle = layerAngle(style);
 		if (angle) {
@@ -127,6 +128,6 @@ export function pickerColor(value: string): string | null {
 	if (/^#[\da-f]{3,4}$/i.test(value)) return `#${[...value.slice(1, 4)].map((c) => c + c).join("")}`.toLowerCase();
 	if (/^#[\da-f]{6}([\da-f]{2})?$/i.test(value)) return value.slice(0, 7).toLowerCase();
 	if (!/^rgba?\(/i.test(value) || !validStyle("color", value)) return null;
-	const rgb = value.slice(value.indexOf("(") + 1, -1).split(",", 3);
-	return `#${rgb.map((n) => Number(n).toString(16).padStart(2, "0")).join("")}`;
+	const rgb = value.slice(value.indexOf("(") + 1, -1).trim().split(/[,\s/]+/, 3);
+	return `#${rgb.map((n) => Math.round(n.endsWith("%") ? Number.parseFloat(n) * 255 / 100 : Number(n)).toString(16).padStart(2, "0")).join("")}`;
 }

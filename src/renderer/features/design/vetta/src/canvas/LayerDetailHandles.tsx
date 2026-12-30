@@ -20,6 +20,7 @@ function cssIndex(corner: RadiusCorner, transform: LayerTransform) {
 function radii(layer: EditableLayer) {
 	if (layer.kind === "group") return null;
 	const { width, height } = layerBox(layer.style);
+	if (width < 48 || height < 48) return null;
 	const raw = layer.style.borderRadius ?? 0;
 	const values = cornerRadii(raw, width, height);
 	if (!values || values.some((value) => !Number.isFinite(value) || value < 0)) return null;

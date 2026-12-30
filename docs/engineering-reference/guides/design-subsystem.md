@@ -121,13 +121,28 @@ Open Vetta 的业务代码保留在 `src/renderer/features/design/vetta/`，宿�
   新图解码时，有实时画面可用就不能拿上一版已解码的图垫底。回归见 `frame-handoff.test.tsx`。
   松手后的坐标预览保留到 React 刷新前再清理。升级 `@vitejs/plugin-react` 时复核 `__registerBeforePerformReactRefresh`
   及缺少该钩子时的 Vite 回退，逐帧检查松手后立即平移。回归见 `frame-raster.test.ts`、`layer-preview.test.ts`、`layer-editor.test.tsx`。
-- 没有静态可编辑层的组件画框通过 `measure-layers` 读取渲染后的元素。空白可绘制画框和月维整图保留原处理。
-  图层面板只把位置偏移、白名单样式和用户输入的纯文本写到当前画框末尾的单行 `// @vetd-element-styles` JSON，
-  复用源码比对和撤销。不改共享组件，不用列表截断的名称替代正文。普通文字标签可改字，带独立按钮或无文字图标的
-  标题栏也可编辑唯一一段直属文字。只更新原文本节点，保留按钮和事件，不拼接跨元素的富文本。
-  按原始文本计算自身与祖先的指纹，撤回时不覆盖已更新的条件分支。引擎在开发和导出时都读取这份数据，
-  按画框、DOM 路径及内容指纹核对目标，筛选导致同一位置换行时停止应用。新引擎文件同步登记 `engine-files.ts`。
-  回归见 `element-styles.test.ts`、`bridge-hub-lifecycle.test.tsx`、`layer-editor.test.tsx` 和 `engine-files.test.ts`。
+- 流式、组件和只解析出部分绝对定位层的混排画框统一用渲染态编辑，不叠两套选区。空白可绘制画框和月维整图保留原处理。
+  `measure-layers` 只读返回 DOM 顺序、可见框及未裁切的编辑几何，列表按 `parentKey` 建树，精简只影响显示。展开长页复用画布
+  既有的高度测量和 `expanded` 状态。跨进程画框可能在宿主提交尺寸之后才更新 `innerHeight`；编辑时由 iframe 按帧合并
+  `layers-resized`，只重测对应画框的 DOM，不冒充 HMR。旧测量不得覆盖新回包。属性面板按元素键而非下标保持草稿，
+  未提交样式不作为提交和取消时的基准。描边、阴影与前景、背景共用浏览器颜色归一化，保留各层透明度。
+  点击、悬停、穿透向该画框查询 `hit-layers`，按 `elementsFromPoint` 返回的栈选取，
+  SVG 子图形归并到图标根。空栈表示空白，超时、换框或过期回包不能当作空白或改写当前选区。`layer-edit-active` 只在编辑期间关闭过渡，
+  截图临时撤除。父子窗按注册窗口与来源校验；Electron 的 `file://` 父页可发出 origin 为字符串 `null` 的消息，仅在
+  `ancestorOrigins[0]` 确认为 `file://` 且来源确为直接父窗口时兼容。不要把这个例外扩到网络父页或宿主收包。
+- 开发引擎将 `data-vetd-source` 精确到 `frames/home.tsx:42:8`（行从 1、UTF-16 列从 0 开始），并附 `data-vetd-revision`。
+  版本指纹不含规则尾注，只用于丢弃 React 刷新前的旧坐标，不能替代全文条件写。`vite:afterUpdate` 可能早于 React 提交，
+  编辑中要在 Fast Refresh 提交后再次测量。`jsx-element-patch.ts` 对当前文件、同版本、全 DOM 唯一实例的静态节点再核对 AST
+  位置和标签，局部改字面量、样式及冲突的基础 Tailwind 类，含已知主题色的 `!` 修饰；不凭数字后缀判定自定义字号为色阶。
+  可穿过包装组件的显式 JSX children，但不进入属性或表达式，也不编辑组件自身。仅全静态同级允许删除或换序，组件直接
+  接收的子节点（含仅隔 Fragment）不开放删排。图标、独立按钮及 `br` 不摊平；表单只改原有 placeholder，不读写 value。
+  位移在原生 translate 上累加，三分量只折叠零 Z，不把拖拽矩形误写成固定尺寸。撤销、外部改稿及写入冲突清理草稿。
+- 循环模板、共享组件、旧引擎或无法安全直写的字段只写当前帧单行 `// @vetd-element-styles` JSON。统一修改添加元素备注，
+  在图层态提示已添加而非已派发；交付沿用现有备注流程，
+  不由编辑器跨文件重构。开发和导出按 DOM 路径及原始内容指纹回放，改文本或祖先类名可能破坏其他规则时保留实例覆盖；存在覆盖时
+  不重排结构。兼容旧占位框纯样式键，允许重置，首次编辑才换为含原始 placeholder 的键。新引擎文件同步登记 `engine-files.ts`。
+  回归见 `element-layers.test.ts`、`element-styles.test.ts`、`bridge-hub-lifecycle.test.tsx`、`layer-hit-stack.test.tsx`、
+  `jsx-element-patch.test.ts`、`layer-editor.test.tsx` 和 `engine-files.test.ts`。用真实 Chromium 核对命中、选框、iframe 计算样式和落盘原文。
 - 图层吸附在画框局部坐标按 `4 / zoom` 求解，绘制、移动与缩放的预览和提交共用 `layer-snapping.ts`；
   Shift 锁轴或保比例，Alt 悬停测距或从中心缩放，Ctrl / Cmd 临时关闭吸附。红线复用 PS 原稿的 `measureGuides`，
   传入的是设计像素，不再乘画布缩放比例。只有本地撤销/重做写回成功且操作前源码完全匹配时，才保留或重映射选区和临时锁；

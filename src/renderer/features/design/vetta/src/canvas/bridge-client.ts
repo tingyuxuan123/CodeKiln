@@ -5,7 +5,7 @@
  */
 import { parseStorageEntries, type StorageEntries } from "@design-engine/src/storage-sync";
 import type { LayerPreview } from "@design-engine/src/layer-preview";
-import { parseElementLayers, type ElementLayer, type ElementRule } from "@design-engine/src/element-styles";
+import { parseElementHits, parseElementLayers, type ElementLayer, type ElementRule } from "@design-engine/src/element-styles";
 import { designFrameOrigin } from "../shared/frame-origin";
 
 export interface SelectedElementPayload {
@@ -73,7 +73,7 @@ interface PendingCapture {
 
 interface PendingResolve {
 	frameId: string;
-	reply: "layers-measured" | "element-resolved";
+	reply: "layers-measured" | "layers-hit" | "element-resolved";
 	resolve(payload: unknown): void;
 	timer: number;
 }
@@ -90,6 +90,9 @@ export class BridgeHub {
 	private captureCounter = 0;
 	/** frameId → 期望的检查模式，供 iframe 重新挂载后补发。 */
 	private readonly modes = new Map<string, "inspect">();
+	/** An editing session can outlive its on-demand iframe. */
+	private readonly editing = new Set<string>();
+	private readonly layerResizes = new Map<string, Set<() => void>>();
 	/** 各画框当前的圆角；iframe 重载 / 按需挂载后要补发。 */
 	private readonly radii = new Map<string, number>();
 	/** 已经报过 ready（bridge 装好、能应答消息）的 frame。 */
@@ -102,7 +105,7 @@ export class BridgeHub {
 		const data = event.data as Record<string, unknown> | null;
 		if (!data || data.vetd !== true) return;
 		const frameId = this.frameIdForMessage(event);
-		if (!frameId) return;
+		if (!frameId || (data.frameId !== undefined && data.frameId !== frameId)) return;
 		switch (data.type) {
 			case "ready": {
 				if (!frameId) return;
@@ -119,6 +122,7 @@ export class BridgeHub {
 				// 按需挂载的 frame：装好 bridge 后把它错过的模式补上。
 				const wanted = this.modes.get(frameId);
 				if (wanted) this.post(frameId, { type: "set-mode", mode: wanted });
+				if (this.editing.has(frameId)) this.post(frameId, { type: "layer-edit-active", frameId, active: true });
 				const radius = this.radii.get(frameId);
 				if (radius !== undefined) this.post(frameId, { type: "frame-radius", radius });
 				return;
@@ -167,14 +171,22 @@ export class BridgeHub {
 			case "hmr-updated":
 				this.events?.onHmrUpdated(frameId);
 				return;
+			case "layers-resized": {
+				if (data.frameId !== frameId || !this.editing.has(frameId) || !this.rendered.has(frameId)) return;
+				const listeners = this.layerResizes.get(frameId);
+				if (listeners) for (const resize of listeners) resize();
+				return;
+			}
 			case "storage": {
 				if (!frameId) return;
 				const entries = parseStorageEntries(data.entries);
 				if (entries) this.events?.onStorage(frameId, entries, data.user === true);
 				return;
 			}
+			case "layers-hit":
 			case "layers-measured":
 			case "element-resolved": {
+				if (data.type === "layers-hit" && data.frameId !== frameId) return;
 				const requestId = typeof data.requestId === "string" ? data.requestId : "";
 				const pending = this.resolves.get(requestId);
 				if (!pending || pending.frameId !== frameId || pending.reply !== data.type) return;
@@ -216,6 +228,8 @@ export class BridgeHub {
 			pending.resolve(null);
 		}
 		this.resolves.clear();
+		for (const id of this.editing) this.setLayerEditActive(id, false);
+		this.layerResizes.clear();
 		this.frames.clear();
 		this.origins.clear();
 		this.ready.clear();
@@ -232,17 +246,23 @@ export class BridgeHub {
 
 	register(frameId: string, iframe: HTMLIFrameElement | null): void {
 		const origin = iframe ? designFrameOrigin(iframe.src) : null;
+		if (this.frames.has(frameId) && (this.frames.get(frameId) !== iframe || this.origins.get(frameId) !== origin)) {
+			if (this.editing.has(frameId)) this.post(frameId, { type: "layer-edit-active", frameId, active: false });
+			this.frames.delete(frameId);
+			this.origins.delete(frameId);
+			this.ready.delete(frameId);
+			this.rendered.delete(frameId);
+			this.abortCaptures(frameId, "the frame's iframe was unmounted while capturing");
+			for (const listeners of [this.readyWaiters, this.renderedWaiters]) {
+				const waiters = listeners.get(frameId);
+				listeners.delete(frameId);
+				if (waiters) for (const waiter of waiters) waiter();
+			}
+		}
 		if (iframe && origin) {
 			this.frames.set(frameId, iframe);
 			this.origins.set(frameId, origin);
-			return;
 		}
-		this.frames.delete(frameId);
-		this.origins.delete(frameId);
-		// iframe 卸了，下次挂上是全新的文档，得重新等它报 ready。
-		this.ready.delete(frameId);
-		this.rendered.delete(frameId);
-		this.abortCaptures(frameId, "the frame's iframe was unmounted while capturing");
 	}
 
 	/**
@@ -359,6 +379,28 @@ export class BridgeHub {
 		this.post(frameId, { type: "element-style-preview", frameId, draft });
 	}
 
+	setLayerEditActive(frameId: string, active: boolean): void {
+		if (active) this.editing.add(frameId);
+		else this.editing.delete(frameId);
+		if (this.ready.has(frameId)) this.post(frameId, { type: "layer-edit-active", frameId, active });
+	}
+	/** A viewport change invalidates DOM geometry only, not the frame source or bitmap. */
+	onLayerResize(frameId: string, resize: () => void) {
+		const listeners = this.layerResizes.get(frameId) ?? new Set<() => void>();
+		listeners.add(resize);
+		this.layerResizes.set(frameId, listeners);
+		return () => {
+			listeners.delete(resize);
+			if (!listeners.size && this.layerResizes.get(frameId) === listeners) this.layerResizes.delete(frameId);
+		};
+	}
+
+	async hitElementLayers(frameId: string, x: number, y: number): Promise<string[] | null> {
+		if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+		const result = await this.queryFrame(frameId, { type: "hit-layers", frameId, x, y }, "layers-hit", 1_000);
+		return parseElementHits(result);
+	}
+
 	async readElementLayers(frameId: string): Promise<ElementLayer[] | null> {
 		const result = await this.queryFrame(frameId, { type: "measure-layers", frameId }, "layers-measured", 5_000);
 		return parseElementLayers(result);
@@ -373,14 +415,17 @@ export class BridgeHub {
 	}
 
 	private async queryFrame(frameId: string, message: Record<string, unknown>, reply: PendingResolve["reply"], timeoutMs: number): Promise<unknown> {
-		const frame = this.frames.get(frameId);
-		if (!frame) return null;
+		// The editor can mount before FrameView registers its iframe. Only accept that first
+		// registration; a request tied to an existing document must not cross a remount.
+		const original = this.frames.get(frameId);
 		if (!(await this.waitReady(frameId, READY_TIMEOUT_MS))) return null;
+		const frame = this.frames.get(frameId);
+		if (!frame || (original && frame !== original)) return null;
 		if (!(await this.waitFrameState(frameId, this.rendered, this.renderedWaiters, READY_TIMEOUT_MS))) return null;
-		if (this.frames.get(frameId) !== frame) return null;
+		if (this.frames.get(frameId) !== frame || !this.rendered.has(frameId)) return null;
 		this.captureCounter += 1;
 		const requestId = `res-${this.captureCounter}`;
-		return new Promise<SelectedElementPayload | null>((resolve) => {
+		return new Promise<unknown>((resolve) => {
 			const timer = window.setTimeout(() => {
 				this.resolves.delete(requestId);
 				resolve(null);

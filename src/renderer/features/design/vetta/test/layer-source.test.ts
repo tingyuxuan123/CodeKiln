@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
 	acceptsPatch,
 	duplicateLayers,
+	inspectLayerSource,
 	isValidLayerPatch,
 	type LayerStyle,
 	normalizeLayerPatch,
@@ -17,6 +18,21 @@ const shape = `<div style={{${box}}} />`;
 const root = (body: string, style = `position:'relative',width:750,height:1547`) =>
 	`<div style={{${style}}}>${body}</div>`;
 const frame = (body: string) => `export default function Frame() { return (${root(body)}); }`;
+
+it("混排只有一套渲染态选区，不拿局部静态图层覆盖流式内容", () => {
+	const mixed = frame(shape + "<nav><button>确认</button></nav>");
+	expect(inspectLayerSource(mixed)).toEqual({ layers: [], structural: false, rendered: true });
+	expect(parseLayers(mixed)).toHaveLength(1);
+	expect(inspectLayerSource(frame(shape))).toMatchObject({ structural: true, rendered: false });
+});
+
+it("保留格式化 JSXText 的缩进、实体前后的源码与 CRLF", () => {
+	const original = frame(`<div style={{${box}}}>\r\n    确认 &amp; 继续\r\n  </div>`);
+	expect(parseLayers(original)[0].text).toBe("确认 & 继续");
+	const updated = patchLayer(original, 0, { text: "<保存>" });
+	expect(updated).toBe(original.replace("确认 &amp; 继续", '{"\\u003c保存>"}'));
+	expect(parseLayers(updated!)[0].text).toBe("<保存>");
+});
 
 it("中心旋转与翻转可回读、克隆；富文本组仅增加 transform 权限", () => {
 	const transform = "rotate(15deg) scaleX(-1) scaleY(-1)";

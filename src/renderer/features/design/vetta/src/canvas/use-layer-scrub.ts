@@ -43,7 +43,7 @@ export function useLayerScrub(name: string, base: number, step: number | undefin
 			if (!delta) return;
 			const next = Number((current + delta).toFixed(6));
 			const proposed = patch(String(next));
-			if (!isValidLayerPatch(proposed)) return;
+			if (!(actions.accepts ?? isValidLayerPatch)(proposed)) return;
 			current = next;
 			last = next === base ? null : proposed;
 			setValue(last ? next : null);

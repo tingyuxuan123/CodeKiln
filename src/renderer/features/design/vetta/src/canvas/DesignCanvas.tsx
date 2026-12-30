@@ -2031,6 +2031,11 @@ export function DesignCanvas({
 			{editingLayers && (editedFrame ? (
 				<Suspense fallback={null}>
 					<LayerEditor key={`${session.vetdPath}:${port}:${editedFrame.id}`} locks={layerLocks} frame={manifest.frames.find((f) => f.id === editedFrame.id) ?? editedFrame}
+						expandAction={expandActionOf(editedFrame.id)} onToggleExpanded={toggleExpanded}
+						onEditShared={(anchor, instruction) => {
+							notes.addNote(anchor, `${t("layer.sharedInstruction")}\n${instruction}`);
+							showNotes();
+						}}
 						handActive={layerHand} onHandChange={setLayerHand} onEditStart={invalidateRaster}
 						paintTick={paintTicks.get(editedFrame.id) ?? 0}
 						dock={layerDock} importImage={frameAssets.canImportAsset ? frameAssets.importLayerImage : undefined} fitRef={fitLayerFrame}

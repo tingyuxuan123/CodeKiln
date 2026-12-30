@@ -51,6 +51,142 @@ afterEach(() => {
 	vi.useRealTimers();
 });
 
+it("先请求读取再冷挂画框，等到同一画框 ready + rendered 才发测量", async () => {
+	vi.useFakeTimers();
+	const bridge = new BridgeHub(), iframe = fakeFrame();
+	const post = vi.spyOn(iframe.contentWindow!, "postMessage");
+	bridge.start(events());
+	try {
+		const pending = bridge.readElementLayers("home");
+		bridge.register("home", null);
+		await vi.advanceTimersByTimeAsync(50);
+		bridge.register("home", iframe);
+		fromFrame(iframe, { type: "ready", frameId: "home" });
+		fromFrame(iframe, { type: "rendered", frameId: "other" });
+		await vi.advanceTimersByTimeAsync(50);
+		expect(post).not.toHaveBeenCalled();
+		fromFrame(iframe, { type: "rendered", frameId: "home" });
+		await vi.advanceTimersByTimeAsync(1);
+		expect(post).toHaveBeenCalledExactlyOnceWith({ vetd: true, type: "measure-layers", frameId: "home", requestId: expect.any(String) }, ORIGIN);
+		const { requestId } = post.mock.calls[0][0] as { requestId: string };
+		fromFrame(iframe, { type: "layers-measured", frameId: "home", requestId, payload: [] });
+		await expect(pending).resolves.toEqual([]);
+		const missing = bridge.readElementLayers("missing");
+		await vi.advanceTimersByTimeAsync(8_001);
+		await expect(missing).resolves.toBeNull();
+	} finally { bridge.stop(); }
+});
+
+it("冷挂、重载和重新挂载补发编辑状态，退出和停止后不再启用", () => {
+	const bridge = new BridgeHub(), first = fakeFrame(), next = fakeFrame();
+	const enabled = { type: "layer-edit-active", frameId: "home", active: true, vetd: true };
+	const post = vi.spyOn(next.contentWindow!, "postMessage");
+	bridge.start(events());
+	try {
+		expect(bridge.setLayerEditActive).toBeTypeOf("function");
+		bridge.setLayerEditActive("home", true);
+		bridge.register("home", first);
+		fromFrame(first, { type: "ready", frameId: "other" });
+		expect(first.contentWindow!.postMessage).not.toHaveBeenCalled();
+		for (let i = 1; i <= 2; i++) {
+			fromFrame(first, { type: "ready", frameId: "home" });
+			expect(first.contentWindow!.postMessage).toHaveBeenNthCalledWith(i, enabled, ORIGIN);
+		}
+		bridge.register("home", null);
+		bridge.register("home", next);
+		fromFrame(next, { type: "ready", frameId: "home" });
+		expect(post).toHaveBeenCalledExactlyOnceWith(enabled, ORIGIN);
+		bridge.setLayerEditActive("home", false);
+		expect(post).toHaveBeenLastCalledWith({ ...enabled, active: false }, ORIGIN);
+		post.mockClear();
+		fromFrame(next, { type: "ready", frameId: "home" });
+		expect(post).not.toHaveBeenCalled();
+		bridge.setLayerEditActive("home", true);
+		bridge.stop();
+		expect(post).toHaveBeenLastCalledWith({ ...enabled, active: false }, ORIGIN);
+		post.mockClear();
+		bridge.start(events());
+		bridge.register("home", next);
+		fromFrame(next, { type: "ready", frameId: "home" });
+		expect(post).not.toHaveBeenCalled();
+	} finally { bridge.stop(); }
+});
+
+it("尺寸通知只送达已注册且正在编辑的同源同窗画框，不冒充 HMR 或重新绘制", () => {
+	const bridge = new BridgeHub(), frame = fakeFrame(), other = fakeFrame();
+	const resized = vi.fn(), onHmrUpdated = vi.fn(), onRendered = vi.fn();
+	const notice = { type: "layers-resized", frameId: "home" };
+	bridge.start(events({ onHmrUpdated, onRendered }));
+	try {
+		bridge.register("home", frame);
+		bridge.register("other", other);
+		const stop = bridge.onLayerResize("home", resized);
+		fromFrame(frame, { type: "ready", frameId: "home" });
+		fromFrame(frame, { type: "rendered", frameId: "home" });
+		onRendered.mockClear();
+		fromFrame(frame, notice);
+		bridge.setLayerEditActive("home", true);
+		fromFrame(other, notice);
+		fromFrame(frame, notice, "https://different.invalid");
+		fromFrame(frame, { type: "layers-resized" });
+		fromFrame(frame, { ...notice, frameId: "other" });
+		expect(resized).not.toHaveBeenCalled();
+		fromFrame(frame, notice);
+		expect(resized).toHaveBeenCalledOnce();
+		bridge.setLayerEditActive("home", false);
+		fromFrame(frame, notice);
+		bridge.setLayerEditActive("home", true);
+		stop();
+		fromFrame(frame, notice);
+		expect(resized).toHaveBeenCalledOnce();
+		expect(onHmrUpdated).not.toHaveBeenCalled();
+		expect(onRendered).not.toHaveBeenCalled();
+	} finally { bridge.stop(); }
+});
+
+it("命中栈只收同源同窗口同画框的匹配请求；空栈、非法数据和重载可区分", async () => {
+	vi.useFakeTimers();
+	const bridge = new BridgeHub(), iframe = fakeFrame(), other = fakeFrame();
+	const post = vi.spyOn(iframe.contentWindow!, "postMessage");
+	bridge.start(events());
+	bridge.register("home", iframe);
+	bridge.register("other", other);
+	fromFrame(iframe, { type: "ready" });
+	fromFrame(iframe, { type: "rendered" });
+	const request = async () => {
+		post.mockClear();
+		const pending = bridge.hitElementLayers("home", 15.25, 30);
+		await vi.advanceTimersByTimeAsync(1);
+		expect(post).toHaveBeenCalledExactlyOnceWith({ vetd: true, type: "hit-layers", frameId: "home", x: 15.25, y: 30, requestId: expect.any(String) }, ORIGIN);
+		const { requestId } = post.mock.calls[0][0] as { requestId: string };
+		return { pending, reply: { type: "layers-hit", frameId: "home", requestId, payload: [] } };
+	};
+	try {
+		expect(bridge.hitElementLayers).toBeTypeOf("function");
+		await expect(bridge.hitElementLayers("home", Infinity, 1)).resolves.toBeNull();
+		expect(post).not.toHaveBeenCalled();
+		const first = await request();
+		fromFrame(other, first.reply);
+		fromFrame(iframe, first.reply, "https://example.org");
+		fromFrame(iframe, { ...first.reply, frameId: "other" });
+		fromFrame(iframe, { ...first.reply, frameId: undefined });
+		fromFrame(iframe, { ...first.reply, type: "layers-measured" });
+		const payload = ["2:abcdef12", "1.2:01234567"];
+		fromFrame(iframe, { ...first.reply, payload });
+		await expect(first.pending).resolves.toEqual(payload);
+		const empty = await request();
+		fromFrame(iframe, empty.reply);
+		await expect(empty.pending).resolves.toEqual([]);
+		const invalid = await request();
+		fromFrame(iframe, { ...invalid.reply, payload: ["body"] });
+		await expect(invalid.pending).resolves.toBeNull();
+		const stale = await request();
+		fromFrame(iframe, { type: "ready" });
+		fromFrame(iframe, stale.reply);
+		await expect(stale.pending).resolves.toBeNull();
+	} finally { bridge.stop(); }
+});
+
 it("waits for rendered content, not just the bridge's ready message, before resolving note anchors", async () => {
 	const bridge = new BridgeHub();
 	const iframe = fakeFrame();

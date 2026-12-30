@@ -99,7 +99,7 @@ function lineHeightPx({ style }: EditableLayer) {
 		: typeof line === "string" && line.endsWith("px") ? line.slice(0, -2) : line ?? "";
 }
 
-function Typography({ layers, actions }: SelectionProps) {
+export function Typography({ layers, actions, flow }: SelectionProps & { flow?: boolean }) {
 	const { t } = useTranslation();
 	const linePx = common(layers, lineHeightPx);
 	const textCase = sharedStyle(layers, "textTransform", "none");
@@ -109,8 +109,8 @@ function Typography({ layers, actions }: SelectionProps) {
 	return (
 		<section className="flex flex-col gap-2">
 			<h4 className="font-medium">{t("layer.text")}</h4>
-			<LayerText value={common(layers, ({ text }) => text ?? "")} actions={actions} />
-			<Field name="fontFamily" value={sharedStyle(layers, "fontFamily")} actions={actions} patch={(raw) => ({ style: { fontFamily: raw.trim() } })} />
+			{(!flow || layers[0].text !== undefined) && <LayerText value={common(layers, ({ text }) => text ?? "")} actions={actions} />}
+			{!flow && <Field name="fontFamily" value={sharedStyle(layers, "fontFamily")} actions={actions} patch={(raw) => ({ style: { fontFamily: raw.trim() } })} />}
 			<div className="grid grid-cols-2 gap-2">
 				<NumberField name="fontSize" value={sharedStyle(layers, "fontSize")} actions={actions} patch={(fontSize) => ({ style: { fontSize } })} />
 				<NumberField name="fontWeight" value={sharedStyle(layers, "fontWeight", 400)} step={100} actions={actions} patch={(fontWeight) => ({ style: { fontWeight } })} />
@@ -131,11 +131,11 @@ function Typography({ layers, actions }: SelectionProps) {
 					return <ToolButton key={value} name={name} active={active} onClick={() => actions.commit({ style: { textDecoration: active === true ? "none" : value } })}><Icon size={14} /></ToolButton>;
 				})}
 			</div>
-			<select className={`${control} w-full text-xs`} aria-label={t("layer.textCase")} value={textCase ?? ""}
+			{!flow && <select className={`${control} w-full text-xs`} aria-label={t("layer.textCase")} value={textCase ?? ""}
 				onChange={(event) => actions.commit({ style: { textTransform: event.currentTarget.value } })}>
 				{textCase === null && <option value="" disabled>{t("layer.mixed")}</option>}
 				{["none", "uppercase", "lowercase", "capitalize"].map((mode) => <option key={mode} value={mode}>{t(`layer.case.${mode}`)}</option>)}
-			</select>
+			</select>}
 			<ColorField name="color" value={common(layers, ({ style }) => String(style.color ?? ""))} actions={actions} patch={(color) => ({ style: { color } })} />
 		</section>
 	);
@@ -154,17 +154,17 @@ function layerStroke(layer: EditableLayer) {
 	return { property, width, kind, color, line };
 }
 
-function StrokeFields({ layer, actions }: Props) {
+export function StrokeFields({ layer, actions, flow }: Props & { flow?: boolean }) {
 	const { t } = useTranslation();
 	const { property, width, kind, color, line } = layerStroke(layer);
 	return (
 		<section className="grid grid-cols-2 gap-2">
-			<h4 className="self-center font-medium">{t("layer.stroke")}</h4>
-			<select className={`${control} text-xs`} aria-label={t("layer.strokePosition")} value={property === "border" ? "inside" : "outside"}
+			<h4 className={`self-center font-medium ${flow ? "col-span-2" : ""}`}>{t("layer.stroke")}</h4>
+			{!flow && <select className={`${control} text-xs`} aria-label={t("layer.strokePosition")} value={property === "border" ? "inside" : "outside"}
 				onChange={(e) => actions.commit(line(width || 1, kind, color, e.currentTarget.value === "inside" ? "border" : "outline"))}>
 				<option value="inside">{t("layer.strokeInside")}</option>
 				<option value="outside">{t("layer.strokeOutside")}</option>
-			</select>
+			</select>}
 			<NumberField name="strokeWidth" value={width} actions={actions} patch={(next) => line(next, kind, color)} unit="px" />
 			<select className={`${control} text-xs`} aria-label={t("layer.strokeStyle")} value={kind}
 				onChange={(e) => actions.commit(line(width || 1, e.currentTarget.value, color))}>

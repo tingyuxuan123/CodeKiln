@@ -54,14 +54,41 @@ function scalar(token: string, unit = ""): number {
 
 function color(value: string): boolean {
 	if (typeof value !== "string" || value.length > 128) return false;
-	if (/^#(?:[\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})$/i.test(value)) return true;
-	const match = /^(rgba?)\(([^()]*)\)$/i.exec(value);
+	if (/^(?:transparent|#(?:[\da-f]{3,4}|[\da-f]{6}|[\da-f]{8}))$/i.test(value)) return true;
+	const match = /^([a-z]+)\(([a-z0-9.,%+\s/-]+)\)$/.exec(value.toLowerCase());
 	if (!match) return false;
-	const parts = match[2].split(",").map((part) => part.trim());
-	if (parts.length !== (match[1].length === 4 ? 4 : 3)) return false;
-	return parts.every((part, i) =>
-		i === 3 ? scalar(part) >= 0 && Number(part) <= 1 : /^\d{1,3}$/.test(part) && Number(part) <= 255,
-	);
+	const [, fn, body] = match;
+	const channel = (part: string, max: number, signed = false) => {
+		const percent = part.endsWith("%");
+		const n = scalar(part, percent ? "%" : "");
+		return (signed || n >= 0) && Math.abs(n) <= (percent ? 100 : max);
+	};
+	if (body.includes(",")) {
+		const parts = body.split(",").map((part) => part.trim());
+		if (fn !== "rgb" && fn !== "rgba" || parts.length !== (fn === "rgba" ? 4 : 3)) return false;
+		return parts.every((part, i) => i === 3 ? channel(part, 1) : /^\d{1,3}$/.test(part) && Number(part) <= 255);
+	}
+	// Only literal channels. Don't accept relative colours, var(), arbitrary colour profiles or calc().
+	const [channels, alpha, extra] = body.split("/");
+	if (extra !== undefined || alpha !== undefined && !channel(alpha.trim(), 1)) return false;
+	const values = channels.trim().split(/\s+/);
+	if (fn === "color") {
+		return values.length === 4 && /^(?:srgb|srgb-linear|display-p3|a98-rgb|prophoto-rgb|rec2020|xyz|xyz-d50|xyz-d65)$/.test(values[0]) &&
+			values.slice(1).every((v) => channel(v, 1));
+	}
+	if (values.length !== 3) return false;
+	const [a, b, c] = values;
+	const hue = (v: string) => Number.isFinite(scalar(v, v.endsWith("deg") ? "deg" : ""));
+	switch (fn) {
+		case "rgb": case "rgba": return values.every((v) => channel(v, 255));
+		case "hsl": case "hsla": case "hwb":
+			return hue(a) && [b, c].every((v) => v.endsWith("%") && channel(v, 100));
+		case "lab": case "oklab":
+			return channel(a, fn === "lab" ? 100 : 1) && [b, c].every((v) => channel(v, fn === "lab" ? 160 : 1, true));
+		case "lch": case "oklch":
+			return channel(a, fn === "lch" ? 100 : 1) && channel(b, fn === "lch" ? 230 : 1) && hue(c);
+		default: return false;
+	}
 }
 
 // 只在当前层分隔，保留渐变和 rgba(...) 内的逗号、空格。拒绝空项和过深嵌套。
@@ -120,9 +147,11 @@ function readFill(css: string, bottom: boolean): Fill | null {
 function readShadow(css: string): LayerShadow | null {
 	const tokens = parts(css, 6, true);
 	if (!tokens) return null;
-	const inset = tokens[0] === "inset";
-	if (inset) tokens.shift();
-	const ink = tokens.pop();
+	const inset = tokens[0] === "inset" || tokens.at(-1) === "inset";
+	if (tokens[0] === "inset") tokens.shift();
+	else if (inset) tokens.pop();
+	// Chromium serializes computed shadows with colour first, inset last.
+	const ink = color(tokens[0]) ? tokens.shift() : tokens.pop();
 	if (!ink || !color(ink) || tokens.length < 2 || tokens.length > 4) return null;
 	const sizes = tokens.map((value) => (value === "0" ? 0 : scalar(value, "px")));
 	const [x, y, blur = 0, spread = 0] = sizes;
