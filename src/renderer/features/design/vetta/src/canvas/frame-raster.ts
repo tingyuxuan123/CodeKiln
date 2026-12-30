@@ -9,6 +9,7 @@ import {
 	offscreenRasterSupported,
 	onVerificationPreview,
 	releaseOffscreenRasterSession,
+	reloadOffscreenDocument,
 } from "./offscreen-raster";
 import { deleteTiles, loadTiles, pruneRasters, readTileBlobs, saveFrameIndex } from "./raster-cache";
 import { createIngest, decodeDataUrl } from "./raster/ingest";
@@ -51,7 +52,7 @@ export interface FrameRasterState {
 	runLive<T>(frameId: string, run: () => Promise<T>): Promise<T>;
 	withCaptureLock<T>(run: () => Promise<T>): Promise<T>;
 	refreshAll(): void;
-	reloadAll(): void;
+	reloadAll(reason?: "sync"): void;
 	storageChanged(sourceFrameId: string): void;
 	reloadNonceOf(frameId: string): number;
 	syncFrames(frames: readonly VetdFrameEntry[], provisional?: ReadonlySet<string>): void;
@@ -247,8 +248,11 @@ export function useFrameRasters({ cacheKey, activeFrameId, interacting, suspende
 		setFailures(EMPTY_IDS);
 		systemRef.current?.scheduler.invalidateAll();
 	}, []);
-	const reloadAll = useCallback((): void => {
-		if (offscreenActive) releaseOffscreenRasterSession(port);
+	const reloadAll = useCallback((reason?: "sync"): void => {
+		if (offscreenActive) {
+			if (reason === "sync") reloadOffscreenDocument(port);
+			else releaseOffscreenRasterSession(port);
+		}
 		refreshAll();
 		setReloadNonce((value) => value + 1);
 	}, [offscreenActive, port, refreshAll]);

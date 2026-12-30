@@ -21,6 +21,7 @@ export interface GalleryDesign {
 /** 原稿没有 .vetd 路径，不可作为编辑、迁移或导出的目标。 */
 export type GalleryProject = {
 	cwd: string;
+	projectId?: string;
 	name: string;
 	modifiedAt: number;
 } & (
@@ -102,8 +103,7 @@ function legacyDesignPathOf(
 }
 
 async function describeDesign(fs: PluginFsApi, vetdPath: string, fallbackModifiedAt: number): Promise<GalleryDesign> {
-	// 取 design.json 的 mtime 而不是目录的：目录 mtime 只在增删文件时变，而拖画框、
-	// 平移视口这些「画布上刚干过的事」写的正是 manifest。
+	// 拖动画框时只有 design.json 的 mtime 会更新，目录 mtime 只在增删文件时变。
 	const manifestStat = await fs.stat(`${vetdPath}/${MANIFEST_FILE}`).catch(() => null);
 	return {
 		vetdPath,
@@ -114,13 +114,14 @@ async function describeDesign(fs: PluginFsApi, vetdPath: string, fallbackModifie
 
 /** 按最近改动倒序的 .vetd 合为一张卡，卡面代表最近改动的那份。 */
 export function toGalleryProject(
-	project: { path: string; name?: string },
+	project: { path: string; name?: string; projectId?: string },
 	designs: readonly GalleryDesign[],
 ) {
 	const cover = designs[0];
 	if (!cover) return null;
 	return {
 		cwd: project.path,
+		projectId: project.projectId,
 		name: project.name?.trim() || basenameOf(project.path),
 		designs: [...designs],
 		cover,

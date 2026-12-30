@@ -2,6 +2,7 @@ import { isPsHandoffFileName, PS_HANDOFF_MAX_BYTES } from "@shared/design/psHand
 import type { PsHandoffPackageSummary } from "@shared/types/design";
 import { useTranslation } from "@vetta-org/plugin-sdk";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { canSyncProject, syncDesignProject } from "../../../host/git-sync";
 import { MoonvyImportDialog } from "../../../mounts/MoonvyImportDialog";
 import { PsImportDialog } from "../../../mounts/PsImportDialog";
 import { PsOriginalView } from "../../../mounts/PsOriginalView";
@@ -55,6 +56,7 @@ export function GalleryView() {
 	const [loading, setLoading] = useState(!getCachedSnapshot());
 	const [keyword, setKeyword] = useState("");
 	const [menu, setMenu] = useState<CardMenuAnchor | null>(null);
+	const [syncProjectId, setSyncProjectId] = useState<string | null>(null);
 	const [creating, setCreating] = useState(false);
 	const [moonvy, setMoonvy] = useState(false);
 	const [moonvyUpdate, setMoonvyUpdate] = useState<{ cwd: string; design: GalleryDesign } | null>(null);
@@ -337,6 +339,27 @@ export function GalleryView() {
 	}, []);
 
 	useEffect(() => {
+		setSyncProjectId(null);
+		const id = menu?.card.projectId;
+		if (!id || !menu.card.designs.length || busy) return;
+		let cancelled = false;
+		void canSyncProject(id).then((available) => {
+			if (!cancelled && available) setSyncProjectId(id);
+		});
+		return () => { cancelled = true; };
+	}, [menu, busy]);
+
+	const syncProject = async (projectId: string) => {
+		setMenu(null);
+		setBusy(true);
+		try {
+			if (await syncDesignProject(projectId) && mountedRef.current) await refresh();
+		} finally {
+			if (mountedRef.current) setBusy(false);
+		}
+	};
+
+	useEffect(() => {
 		if (!menu || menu.card.designs.length === 0 || !window.electronAPI?.design?.moonvy) {
 			setMenuMoonvyDesigns([]);
 			return;
@@ -542,6 +565,8 @@ export function GalleryView() {
 			{menu ? (
 				<CardContextMenu
 					anchor={menu}
+					onSyncProject={syncProjectId && syncProjectId === menu.card.projectId && !busy
+						? () => void syncProject(syncProjectId) : undefined}
 					moonvyDesigns={menuMoonvyDesigns}
 					onMoonvyUpdate={(design) => {
 						const cwd = menu.card.cwd;

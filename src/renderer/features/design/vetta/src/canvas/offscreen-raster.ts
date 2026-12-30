@@ -132,12 +132,19 @@ export function setOffscreenStorageSeed(port: number, entries: StorageEntries): 
 	return changed;
 }
 
+// 同步换稿后让所有槽位重新导航。窗口和隔离分区仍属于同一引擎，避免逐个重启 Chromium。
+const documentVersions = new Map<number, number>();
+export function reloadOffscreenDocument(port: number): void {
+	documentVersions.set(port, (documentVersions.get(port) ?? 0) + 1);
+}
+
 /**
  * 离屏窗口要加载的引擎地址：恒为根路径，带上离屏标记（引擎据此切帧不走 transition，见
  * engine/src/main.tsx）和画布状态的快照（有的话）。
  */
 export function offscreenEngineUrl(port: number): string {
-	const base = `http://127.0.0.1:${port}/?${OFFSCREEN_PARAM}=1`;
+	const version = documentVersions.get(port);
+	const base = `http://127.0.0.1:${port}/?${OFFSCREEN_PARAM}=1${version ? `&vetd-reload=${version}` : ""}`;
 	const seed = storageSeeds.get(port);
 	return seed ? `${base}&${STORAGE_SEED_PARAM}=${encodeURIComponent(seed)}` : base;
 }
@@ -322,7 +329,7 @@ export async function captureFrameOffscreen(
 		deps.capture(
 			withReloadRearm({
 				// 恒定加载根路径，切帧走 show-frame 消息（bridge 的既有协议）：url 不变
-				// 才能命中宿主的窗口复用，免掉每帧一次整页加载。只有存储快照变了地址才变。
+				// 才能免掉每帧一次整页加载。存储快照变化或同步换稿时更新地址。
 				url: offscreenEngineUrl(request.port),
 				width: request.width,
 				height: viewportHeight,
@@ -552,6 +559,7 @@ export function captureTileOffscreen(
  * 池里每个槽位都是独立会话，漏掉任何一个都会让那一格继续拿旧页面出图。
  */
 export function releaseOffscreenRasterSession(port: number): void {
+	documentVersions.delete(port);
 	try {
 		const capture = getPluginCtx().capture;
 		if (!capture) return;

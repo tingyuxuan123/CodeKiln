@@ -26,6 +26,20 @@ Open Vetta 的业务代码保留在 `src/renderer/features/design/vetta/`，宿�
   按全部画框的显示尺寸排版，单次撤销只还原坐标。全览用 `fitViewport`，空白视口恢复另有可读性限制。
   回归见 `arrange-all.test.ts`、`design-session.test.ts` 和 `undo-redo.test.ts`。
 
+## 设计仓库同步
+
+- 团队使用单独的设计仓库。两端安装系统 Git、设置姓名和邮箱，用凭据管理器登录并克隆到本地。
+  在 CodeKiln 中打开克隆根目录，当前分支需跟踪远端分支。建议仓库用 `.gitattributes` 指定源码 LF 换行。
+  画布顶栏负责发布和同步，画廊项目右键「同步设计仓库」可拉取新画布。没有上游时隐藏入口。
+- `design:git-sync` 只收登记的根和画布相对路径。Main 按仓库串行处理，拒绝超出授权根的父仓库。
+  发布用独立索引，只纳入当前包的受控文件，同时检查将要推送的本地提交。快进会推进整条分支，
+  所以还要检查其它包和所有受影响的路径。仓库混有代码、私有文件或符号链接的更新时，需先在外部处理。
+- 比较共同祖先、磁盘和远端的内容，不在工作区生成冲突标记。`design.json` 按画框 ID 合并，
+  删除冲突中的源码和布局共用决议。应用时重验预览指纹，分叉用临时索引生成双亲提交，发布仍需手动确认。
+  同步期间暂停目录对账并等待编辑写完，前后在 `.history` 留检查点。平移缩放只写本机视口，
+  外部清单变更会重载并清除失效的选择与撤销记录。回归见 `gitSync.test.ts`、`host/git-sync.test.ts`
+  和 `design-session.test.ts`。
+
 ## 分享与预览
 
 - `src/shared/design/archive.ts` 统一解码规则；Main 和 standalone runner 不只信 ZIP 声明

@@ -158,3 +158,23 @@ it("拖入 .psvet 须先确认，成功后直接打开返回的原稿，不等�
 	expect(fake.navigation).not.toHaveBeenCalled();
 	expect(fake.openCanvas).not.toHaveBeenCalled();
 });
+
+it("设计卡按项目标识同步并刷新画廊，原稿和无远端的项目不显示入口", async () => {
+	const gitSync = vi.fn(async ({ op }) => op === "status" ? { ok: true, status: { state: "behind" } } : { ok: true });
+	vi.stubGlobal("electronAPI", { design: { gitSync } });
+	const menu = (element: Element) => act(async () => {
+		element.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+	});
+	await menu(button("gallery.ps.original"));
+	expect(gitSync).not.toHaveBeenCalled();
+	const editable = host.querySelector('img[src="data:image/jpeg;cached"]')!.closest("button")!;
+	await menu(editable);
+	const project = { kind: "project", projectId: "alpha" };
+	expect(gitSync).toHaveBeenCalledWith({ op: "status", root: project });
+	await click("gallery.menu.syncProject");
+	expect(gitSync).toHaveBeenCalledWith({ op: "pullProject", root: project });
+	expect(fake.list).toHaveBeenCalledTimes(2);
+	gitSync.mockResolvedValueOnce({ ok: true, status: { state: "unavailable" } });
+	await menu(editable);
+	expect(host.textContent).not.toContain("gallery.menu.syncProject");
+});

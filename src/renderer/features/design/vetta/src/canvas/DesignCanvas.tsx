@@ -51,6 +51,8 @@ import {
 	type FrameWheel,
 	type SelectedElementPayload,
 } from "./bridge-client";
+import { useDesignGitSync } from "../../../host/git-sync";
+import { DesignGitSyncDialog } from "../../../mounts/DesignGitSyncDialog";
 import { MoonvyImportDialog } from "../../../mounts/MoonvyImportDialog";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { CanvasDotGlow } from "./CanvasDotGlow";
@@ -393,7 +395,9 @@ export function DesignCanvas({
 	const [isMoonvyBundle, setIsMoonvyBundle] = useState(false);
 	const [moonvyUpdateOpen, setMoonvyUpdateOpen] = useState(false);
 	const [layerRevision, setLayerRevision] = useState(0);
-	const canEditLayers = !peek && !peekBusy && !suspended && !moonvyUpdateOpen && !historyOpen;
+	const gitSync = useDesignGitSync(session);
+	const { filesChanged } = gitSync;
+	const canEditLayers = !peek && !peekBusy && !suspended && !moonvyUpdateOpen && !historyOpen && !gitSync.blockEdits;
 	const editingLayers = canEditLayers && tool === "layers";
 	// The global hand clears frame selection. Keep the layer editor mounted while panning.
 	const [layerHand, setLayerHand] = useState(false);
@@ -826,7 +830,7 @@ export function DesignCanvas({
 	usePluginShortcutScope(registerShortcutScope, {
 		id: "undo-redo",
 		kind: "surface",
-		enabled: () => peek === null && !peekBusy && !suspended && !moonvyUpdateOpen && !historyOpen,
+		enabled: () => canEditLayers,
 		bindings: [
 			{ key: "mod+z", when: "not-editable", run: () => void runHistory("undo") },
 			{ key: "mod+shift+z", when: "not-editable", run: () => void runHistory("redo") },
@@ -890,6 +894,7 @@ export function DesignCanvas({
 			}
 		};
 		const queueScan = (): void => {
+			filesChanged();
 			pending = true;
 			if (running || disposed || timer !== undefined) return;
 			timer = setTimeout(() => { timer = undefined; void scan(); }, 150);
@@ -911,7 +916,7 @@ export function DesignCanvas({
 			offManifest.dispose();
 			for (const handle of handles.values()) handle.dispose();
 		};
-	}, [session, setStamps]);
+	}, [session, setStamps, filesChanged]);
 
 	/**
 	 * 元素选择跟着 inspectFrameId 走：开在新的那个上，同时关掉上一个。
@@ -1350,28 +1355,30 @@ export function DesignCanvas({
 		invalidateRaster(resize.frameId);
 	}, [session, invalidateRaster, updateRasterInteraction, dragInput]);
 
+	const resetForReload = useCallback(() => {
+		// 换稿后旧图层草稿、选区和未松手的拖拽都已失效，不能再往新布局上提交。
+		if (toolRef.current === "layers") setTool("select");
+		setSelection(null);
+		setAskOpen(false);
+		setMenuAnchor(null);
+		setRenamingId(null);
+		setDeletingId(null);
+		gapDragRef.current = null;
+		setActiveGap(null);
+		setLayoutOverride(null);
+		marqueeRef.current = null;
+		marqueeLatest.current = null;
+		setMarquee(null);
+		dragRef.current = null;
+		commitDrag();
+		reloadAll("sync");
+	}, [commitDrag, reloadAll]);
 	useEffect(() => {
 		const handle = session.on((change) => {
-			if (change !== "externalReload") return;
-			// 换稿后旧图层草稿、选区和未松手的拖拽都已失效，不能再往新布局上提交。
-			if (toolRef.current === "layers") setTool("select");
-			setSelection(null);
-			setAskOpen(false);
-			setMenuAnchor(null);
-			setRenamingId(null);
-			setDeletingId(null);
-			gapDragRef.current = null;
-			setActiveGap(null);
-			setLayoutOverride(null);
-			marqueeRef.current = null;
-			marqueeLatest.current = null;
-			setMarquee(null);
-			dragRef.current = null;
-			commitDrag();
-			reloadAll();
+			if (change === "externalReload") resetForReload();
 		});
 		return () => handle.dispose();
-	}, [session, commitDrag, reloadAll]);
+	}, [session, resetForReload]);
 
 	/** 圆角手柄松手：只落 manifest（圆角是画布显示，不改 tsx）。 */
 	const commitRadius = useCallback(
@@ -1896,6 +1903,7 @@ export function DesignCanvas({
 	const canvas = (
 		<div
 			ref={containerRef}
+			inert={gitSync.blockEdits}
 			data-layer-backdrop={editedFrame && !panActive ? "" : undefined}
 			// select-none：画布外壳（frame 标题、尺寸标注等）不参与文本选择，
 			// 否则拖动平移会把它们刷成蓝色高亮，看着像选中了 frame。
@@ -2149,6 +2157,14 @@ export function DesignCanvas({
 				offsetTop={peek ? PEEK_BANNER_HEIGHT : 0}
 				historyOpen={historyOpen}
 				density={density.corner}
+				gitSync={gitSync.status && !peek && !peekBusy && !suspended && !moonvyUpdateOpen ? {
+					status: gitSync.status,
+					busy: gitSync.busy,
+					onOpen: () => {
+						if (editingLayers) changeTool("select");
+						gitSync.open(resetForReload);
+					},
+				} : undefined}
 				onArrangeAll={canArrangeAll ? handleArrangeAll : undefined}
 				onExport={openExport}
 				materials={{
@@ -2298,6 +2314,16 @@ export function DesignCanvas({
 	return (
 		<>
 			{canvas}
+			{gitSync.dialog ? (
+				<DesignGitSyncDialog
+					name={session.name}
+					dialog={gitSync.dialog}
+					busy={gitSync.busy}
+					onClose={gitSync.close}
+					onPublish={gitSync.publish}
+					onApply={(choices) => gitSync.apply(choices, resetForReload)}
+				/>
+			) : null}
 			{checkFrame && onPreviewViewport ? (
 				<ResponsiveCheckDialog
 					key={`${port}:${checkFrame.id}`}

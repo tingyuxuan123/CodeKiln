@@ -1,5 +1,6 @@
+import type { DesignGitSyncStatus } from "@shared/types/design";
 import { useTranslation } from "@vetta-org/plugin-sdk";
-import { LayoutGrid } from "lucide-react";
+import { CloudCheck, CloudDownload, CloudOff, CloudUpload, LayoutGrid, Loader2, RefreshCw } from "lucide-react";
 import type { ReactNode } from "react";
 import type { CornerDensity } from "./responsive";
 import { ExportMenu, type MaterialAction, type MaterialProgress } from "./ExportMenu";
@@ -26,6 +27,7 @@ interface CanvasCornerActionsProps {
 	};
 	/** 月维来源设计：重新读取月维画板并对比更新。 */
 	moonvyUpdate?: { onOpen(): void };
+	gitSync?: { status: DesignGitSyncStatus; busy: boolean; onOpen(): void };
 	onArrangeAll?(): void;
 	onToggleHistory(): void;
 	responsiveCheck?: { open: boolean; onOpen(): void };
@@ -120,6 +122,7 @@ export function CanvasCornerActions({
 	materials,
 	implement,
 	moonvyUpdate,
+	gitSync,
 	onArrangeAll,
 	onToggleHistory,
 	responsiveCheck,
@@ -127,6 +130,13 @@ export function CanvasCornerActions({
 	trailing,
 }: CanvasCornerActionsProps) {
 	const { t } = useTranslation();
+	const sync = gitSync?.status.state === "unavailable" ? undefined : gitSync;
+	const state = sync?.status.state;
+	const SyncIcon = sync?.busy ? Loader2 : state === "offline" ? CloudOff : state === "behind" ? CloudDownload
+		: state === "ahead" ? CloudUpload : state === "diverged" ? RefreshCw : CloudCheck;
+	const syncLabel = sync?.busy ? t("gitSync.busy") : sync && t(`gitSync.${state}`, { count: sync.status.behindCount });
+	const syncHint = state === "offline" ? t(`gitSync.error.${sync?.status.reason ?? "network_error"}`)
+		: state === "ahead" ? t("gitSync.publish") : state === "synced" ? t("gitSync.check") : t("gitSync.pull");
 	const implementDisabled =
 		implement !== undefined && (implement.totalCount === 0 || Boolean(implement.disabledReason));
 	const implementTitle =
@@ -150,6 +160,18 @@ export function CanvasCornerActions({
 		>
 			{/* 按钮随稿件来源、语言和宽度变化，标题占剩余空间。中间空白留给画布手势。 */}
 			<div className="mr-auto flex min-w-0 items-center gap-1">{titleSlot}</div>
+			{sync && syncLabel ? (
+				<Action
+					label={syncLabel}
+					title={`${syncLabel} · ${syncHint}`}
+					showLabel={density !== "minimal"}
+					active={false}
+					disabled={sync.busy || historyOpen}
+					onClick={sync.onOpen}
+				>
+					<SyncIcon aria-hidden strokeWidth={1.8} className={`size-4 ${sync.busy ? "animate-spin" : state === "offline" ? "text-muted-foreground" : state === "synced" ? "" : "text-primary"}`} />
+				</Action>
+			) : null}
 			{implement ? (
 				<Action
 					label={t("canvas.implement.label")}

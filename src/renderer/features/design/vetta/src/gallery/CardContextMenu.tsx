@@ -1,4 +1,5 @@
 import { useTranslation } from "@vetta-org/plugin-sdk";
+import { CloudDownload } from "lucide-react";
 import { type JSX, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { GalleryDesign } from "./gallery-model";
 import type { GalleryCard } from "./gallery-store";
@@ -14,6 +15,7 @@ interface CardContextMenuProps {
 	anchor: CardMenuAnchor;
 	moonvyDesigns?: GalleryDesign[];
 	onMoonvyUpdate?: (design: GalleryDesign) => void;
+	onSyncProject?: () => void;
 	onExport(design: GalleryDesign): void;
 	onReveal(): void;
 	onArchive(): void;
@@ -82,6 +84,7 @@ export function CardContextMenu({
 	anchor,
 	moonvyDesigns = [],
 	onMoonvyUpdate,
+	onSyncProject,
 	onExport,
 	onReveal,
 	onArchive,
@@ -91,6 +94,7 @@ export function CardContextMenu({
 	const ref = useRef<HTMLDivElement | null>(null);
 	const [position, setPosition] = useState({ x: anchor.x, y: anchor.y });
 	const designs = anchor.card.designs;
+	const canSync = !!onSyncProject;
 
 	useLayoutEffect(() => {
 		const element = ref.current;
@@ -100,7 +104,7 @@ export function CardContextMenu({
 			x: Math.max(EDGE_GAP, Math.min(anchor.x, parent.clientWidth - element.offsetWidth - EDGE_GAP)),
 			y: Math.max(EDGE_GAP, Math.min(anchor.y, parent.clientHeight - element.offsetHeight - EDGE_GAP)),
 		});
-	}, [anchor.x, anchor.y, moonvyDesigns.length]);
+	}, [anchor.x, anchor.y, moonvyDesigns.length, canSync]);
 
 	useEffect(() => {
 		const onPointerDown = (event: PointerEvent): void => {
@@ -129,6 +133,9 @@ export function CardContextMenu({
 			style={{ left: position.x, top: position.y }}
 			onContextMenu={(event) => event.preventDefault()}
 		>
+			{onSyncProject ? (
+				<MenuItem icon={<CloudDownload className="size-3.5" aria-hidden />} label={t("gallery.menu.syncProject")} onClick={onSyncProject} />
+			) : null}
 			{onMoonvyUpdate && moonvyDesigns.length === 1 ? (
 				<MenuItem
 					icon={icons.moonvyUpdate}

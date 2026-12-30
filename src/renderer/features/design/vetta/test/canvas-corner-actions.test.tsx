@@ -162,3 +162,35 @@ it("renders the moonvy update action when provided and dispatches clicks", () =>
 	act(() => root.unmount());
 	host.remove();
 });
+
+it("非同步项目无入口，有更新时提供同步，忙碌或查看历史时禁用", () => {
+	const host = document.createElement("div");
+	document.body.appendChild(host);
+	const root = createRoot(host);
+	const onOpen = vi.fn();
+	const renderStatus = (state: "unavailable" | "behind", busy = false, historyOpen = false) => act(() => {
+		root.render(
+			<CanvasCornerActions
+				offsetTop={0}
+				historyOpen={historyOpen}
+				onExport={() => {}}
+				materials={{ selectedCount: 0, totalCount: 1, progress: null, onPick: () => {} }}
+				gitSync={{ status: { state, checkedAt: 0, behindCount: 1, aheadCount: 0, localChanges: [] }, busy, onOpen }}
+				onToggleHistory={() => {}}
+			/>,
+		);
+	});
+	const button = () => host.querySelector<HTMLButtonElement>('button[aria-label^="gitSync."]');
+	renderStatus("unavailable");
+	expect(button()).toBeNull();
+	renderStatus("behind");
+	expect(button()?.textContent).toContain("gitSync.behind");
+	act(() => button()?.click());
+	expect(onOpen).toHaveBeenCalledOnce();
+	renderStatus("behind", true);
+	expect(button()?.disabled).toBe(true);
+	renderStatus("behind", false, true);
+	expect(button()?.disabled).toBe(true);
+	act(() => root.unmount());
+	host.remove();
+});
