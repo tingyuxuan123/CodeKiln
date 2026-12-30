@@ -17,7 +17,14 @@ describe("mergeIgnoreLines", () => {
 	it("只补缺的那几行，保留用户已有内容", () => {
 		// 老设计的现状：只有截图那一行，.history/ 从来没被写进去过。
 		const merged = mergeIgnoreLines("# 我自己加的\n.snapshots/\ndrafts/\n");
-		expect(merged).toBe("# 我自己加的\n.snapshots/\ndrafts/\n.history/\n.vetd-build/\nnode_modules/\n.notes.json\n");
+		expect(merged).toBe("# 我自己加的\n.snapshots/\ndrafts/\n.history/\n.vetd-build/\nnode_modules/\n.notes.json\n.moonvy.json\n.DS_Store\nThumbs.db\n");
+	});
+
+	it("旧设计补齐月维本机状态与系统缓存后不重复追加", () => {
+		const old = ".history/\r\n.snapshots/\r\n.vetd-build/\r\nnode_modules/\r\n.notes.json\r\n";
+		const merged = mergeIgnoreLines(old);
+		expect(merged).toBe(`${old}.moonvy.json\n.DS_Store\nThumbs.db\n`);
+		expect(mergeIgnoreLines(merged)).toBeNull();
 	});
 
 	it("原文件没有结尾换行也不会把两行粘在一起", () => {

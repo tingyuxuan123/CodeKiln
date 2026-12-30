@@ -535,7 +535,7 @@ export function DesignCanvas({
 	 */
 	const rasterDemandRef = useRef<(vp: Viewport, size: { width: number; height: number }, moving: boolean) => void>(() => {});
 	const view = useViewport({
-		initial: { ...session.manifest.canvas },
+		initial: session.viewport,
 		onCommit: (next) => { if (!editingLayers) session.saveViewport(next); },
 		onPaint: (vp, size, moving) => {
 			syncCullRect(vp, size);
@@ -1349,6 +1349,29 @@ export function DesignCanvas({
 		// 的糊图——重新排队截一张。
 		invalidateRaster(resize.frameId);
 	}, [session, invalidateRaster, updateRasterInteraction, dragInput]);
+
+	useEffect(() => {
+		const handle = session.on((change) => {
+			if (change !== "externalReload") return;
+			// 换稿后旧图层草稿、选区和未松手的拖拽都已失效，不能再往新布局上提交。
+			if (toolRef.current === "layers") setTool("select");
+			setSelection(null);
+			setAskOpen(false);
+			setMenuAnchor(null);
+			setRenamingId(null);
+			setDeletingId(null);
+			gapDragRef.current = null;
+			setActiveGap(null);
+			setLayoutOverride(null);
+			marqueeRef.current = null;
+			marqueeLatest.current = null;
+			setMarquee(null);
+			dragRef.current = null;
+			commitDrag();
+			reloadAll();
+		});
+		return () => handle.dispose();
+	}, [session, commitDrag, reloadAll]);
 
 	/** 圆角手柄松手：只落 manifest（圆角是画布显示，不改 tsx）。 */
 	const commitRadius = useCallback(

@@ -1,5 +1,6 @@
 import type { Disposable, PluginContext } from "@vetta-org/plugin-sdk";
 import { isFrameFile } from "@design-engine/src/routes";
+import { toDesignSdkPath } from "@shared/design/paths";
 import { bootstrapHistory } from "../history/history-bootstrap";
 import { type ParsedFrameMeta, parseFrameMeta, sameMeta, sanitizeFrameTitle, withFrameTitle } from "./frame-meta";
 import { FALLBACK_FRAME_SIZE, resolveFrameSizes } from "./frame-size";
@@ -29,7 +30,12 @@ import {
 
 export const FRAME_GAP = 80;
 const RECONCILE_DEBOUNCE_MS = 150;
-const VIEWPORT_SAVE_DEBOUNCE_MS = 800;
+
+interface ManifestSnapshot {
+	readonly fingerprint: string;
+	readonly manifest: VetdManifest;
+	readonly needsRepair: boolean;
+}
 
 interface RecoveredFrameEntry {
 	readonly frame: VetdFrameEntry;
@@ -42,6 +48,26 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function finiteNumber(value: unknown): value is number {
 	return typeof value === "number" && Number.isFinite(value);
+}
+
+function validViewport(value: unknown): VetdCanvasViewport | null {
+	if (!isRecord(value) || !finiteNumber(value.x) || !finiteNumber(value.y) || !finiteNumber(value.zoom) || value.zoom <= 0) {
+		return null;
+	}
+	return { x: value.x, y: value.y, zoom: value.zoom };
+}
+
+function viewportKey(dirPath: string): string {
+	return `vetd:viewport:${toDesignSdkPath(dirPath)}`;
+}
+
+function readViewport(dirPath: string): VetdCanvasViewport | null {
+	try {
+		const raw = localStorage.getItem(viewportKey(dirPath));
+		return raw ? validViewport(JSON.parse(raw)) : null;
+	} catch {
+		return null;
+	}
 }
 
 /** Converts externally edited manifest data into the complete internal frame contract. */
@@ -83,7 +109,7 @@ function recoverFrameEntry(value: unknown): RecoveredFrameEntry | null {
 	};
 }
 
-export type DesignChange = "frames" | "theme" | "history";
+export type DesignChange = "frames" | "theme" | "history" | "externalReload";
 type LayerReplay = (id: string, before: string, after: string, remap?: LayerRemap) => void;
 
 /** 撤销 / 重做的结果：done 带上受影响且仍存在的 frame（画布据此选中）；conflict = 这一步已被改动过，无法执行。 */
@@ -106,6 +132,8 @@ export class DesignSession {
 	readonly manifestPath: string;
 	readonly name: string;
 	manifest: VetdManifest = emptyManifest();
+	/** 当前用户的浏览位置只在首次打开时回退到旧包的 canvas，重载不改变它。 */
+	viewport: VetdCanvasViewport = this.manifest.canvas;
 
 	private readonly ctx: PluginContext;
 	private readonly listeners = new Set<(change: DesignChange) => void>();
@@ -113,9 +141,13 @@ export class DesignSession {
 	private readonly watchHandles: Disposable[] = [];
 	private readonly pendingPlacements = new Map<string, { x: number; y: number }>();
 	private reconcileTimer: number | null = null;
+	private reconcilePauses = 0;
+	private watchGeneration = 0;
+	private watchQueue = Promise.resolve();
 	/** 上一次读到的 theme.css，用来把「真的改了色板」从自触发的监听事件里分出来。 */
 	private lastThemeCss: string | null = null;
-	private viewportTimer: number | null = null;
+	private manifestFingerprint: string | null = null;
+	private revision = 0;
 	private disposed = false;
 	private writing = Promise.resolve();
 	private manifestNeedsRepair = false;
@@ -150,57 +182,68 @@ export class DesignSession {
 		for (const listener of this.listeners) listener(change);
 	}
 
-	private async loadManifest(): Promise<void> {
+	private async readManifest(): Promise<ManifestSnapshot | null> {
 		try {
 			const raw = await this.ctx.fs.readFile(this.manifestPath);
-			const parsed = JSON.parse(raw.content) as unknown;
+			const parsed: unknown = JSON.parse(raw.content);
 			if (isRecord(parsed) && parsed.type === "vetta-design" && Array.isArray(parsed.frames)) {
 				const recovered = parsed.frames.map(recoverFrameEntry);
 				const frames = recovered.filter((entry): entry is RecoveredFrameEntry => entry !== null);
-				this.manifestNeedsRepair =
-					frames.length !== parsed.frames.length || frames.some((entry) => entry.repaired);
-				this.manifest = {
-					...emptyManifest(),
-					...parsed,
-					canvas: { ...emptyManifest().canvas, ...(isRecord(parsed.canvas) ? parsed.canvas : {}) },
-					frames: frames.map((entry) => entry.frame),
+				return {
+					fingerprint: JSON.stringify(parsed),
+					needsRepair: frames.length !== parsed.frames.length || frames.some((entry) => entry.repaired),
+					manifest: {
+						...emptyManifest(),
+						...parsed,
+						canvas: validViewport(parsed.canvas) ?? emptyManifest().canvas,
+						frames: frames.map((entry) => entry.frame),
+					},
 				};
-				return;
 			}
 		} catch {
-			// Corrupt/missing manifest: rebuild from the bundle sources (frames re-place).
+			// 打开时可以从源码重建，监听期间则保留上一次可用的布局。
 		}
-		this.manifest = emptyManifest();
-		this.manifestNeedsRepair = false;
+		return null;
 	}
 
-	/**
-	 * 整份重载。给「恢复到某个历史版本」用（ADR-0069）：那一步在磁盘上整份换掉了
-	 * 源码和 design.json，而目录监听走的是增量对账，认不出「manifest 自己被换了」
-	 * ——画框位置会停在旧值上。
-	 */
-	async reload(): Promise<void> {
+	private adoptManifest(snapshot: ManifestSnapshot | null): void {
+		this.manifestFingerprint = snapshot?.fingerprint ?? null;
+		this.manifestNeedsRepair = snapshot?.needsRepair ?? false;
+		this.manifest = snapshot?.manifest ?? emptyManifest();
+	}
+
+	reload(): Promise<void> {
+		return this.reloadBundle();
+	}
+
+	/** 历史恢复、同步和外部更新共用整份重载。监听已核验过的快照不再二次读盘。 */
+	private async reloadBundle(external?: ManifestSnapshot): Promise<void> {
 		if (this.disposed) return;
+		const revision = ++this.revision;
+		this.watchGeneration++;
 		this.edits.abort();
 		if (this.reconcileTimer !== null) {
 			window.clearTimeout(this.reconcileTimer);
 			this.reconcileTimer = null;
 		}
 		await this.writing;
-		if (this.disposed) return;
+		const snapshot = external ?? (await this.readManifest());
+		if (this.disposed || revision !== this.revision) return;
 		// 整份内容被换掉（版本恢复、进出历史预览）：栈里的前后状态全部作废。
 		this.undoHistory.clear();
 		this.emit("history");
-		await this.loadManifest();
+		this.adoptManifest(snapshot);
 		await this.reconcile();
-		if (this.disposed) return;
+		if (this.disposed || revision !== this.revision) return;
 		this.edits = new AbortController();
 		this.emit("frames");
+		if (external) this.emit("externalReload");
 		await this.emitThemeIfChanged();
 	}
 
 	async open(): Promise<void> {
-		await this.loadManifest();
+		this.adoptManifest(await this.readManifest());
+		this.viewport = readViewport(this.dirPath) ?? this.manifest.canvas;
 		await this.reconcile();
 		// 版本历史在这里接上（ADR-0069）。放在 reconcile 之后：基础版本应该包含
 		// 已经收敛的 design.json，而不是打开瞬间的中间态。不等它——历史不可用
@@ -218,25 +261,59 @@ export class DesignSession {
 		for (const handle of this.watchHandles) handle.dispose();
 		this.watchHandles.length = 0;
 		if (this.reconcileTimer !== null) window.clearTimeout(this.reconcileTimer);
-		if (this.viewportTimer !== null) window.clearTimeout(this.viewportTimer);
 		this.listeners.clear();
 		this.layerReplays.clear();
 	}
 
+	/** 批量换稿时先暂停目录监听，再 waitForEdits 等在途操作结束。解锁时补扫一次。 */
+	pauseReconcile(): () => void {
+		this.reconcilePauses++;
+		this.watchGeneration++;
+		let released = false;
+		return () => {
+			if (released) return;
+			released = true;
+			if (--this.reconcilePauses === 0) this.scheduleReconcile();
+		};
+	}
+
 	/**
 	 * 目录监听回调。manifest 就在被监听的包里（ADR-0066），所以**我们自己**的每一次
-	 * 落盘（拖动、平移视口）都会绕回这里；宿主的事件只带被监听的目录路径，认不出
+	 * 落盘（如拖动画框）都会绕回这里；宿主的事件只带被监听的目录路径，认不出
 	 * 是哪个文件变的。因此对外的通知一律按「内容真的变了」再发：reconcile 只在
 	 * frame 集合/声明变化时 emit，theme 按内容比对。否则拖一下画框就会全画布重渲染
 	 * 加一次重截图。
 	 */
 	private scheduleReconcile(): void {
-		if (this.disposed) return;
+		if (this.disposed || this.reconcilePauses > 0) return;
+		const generation = ++this.watchGeneration;
 		if (this.reconcileTimer !== null) window.clearTimeout(this.reconcileTimer);
 		this.reconcileTimer = window.setTimeout(() => {
 			this.reconcileTimer = null;
-			void this.reconcile().then(() => this.emitThemeIfChanged());
+			this.watchQueue = this.watchQueue
+				.then(() => this.reconcileWatchedFiles(generation))
+				.catch((error: unknown) => console.error("vetd reconcile failed", error));
 		}, RECONCILE_DEBOUNCE_MS);
+	}
+
+	private async reconcileWatchedFiles(generation: number): Promise<void> {
+		await this.drainEdits();
+		if (this.disposed || generation !== this.watchGeneration) return;
+		const queue = this.editQueue;
+		const writing = this.writing;
+		const snapshot = await this.readManifest();
+		if (this.disposed || generation !== this.watchGeneration) return;
+		if (this.edits.signal.aborted || queue !== this.editQueue || writing !== this.writing) {
+			this.scheduleReconcile();
+			return;
+		}
+		if (snapshot && snapshot.fingerprint !== this.manifestFingerprint) {
+			// 外部正在改写的残缺数据不能触发修复并反写；等下一次有效通知。
+			if (!snapshot.needsRepair) await this.reloadBundle(snapshot);
+			return;
+		}
+		if (snapshot || this.manifestFingerprint === null) await this.reconcile();
+		await this.emitThemeIfChanged();
 	}
 
 	private async emitThemeIfChanged(): Promise<void> {
@@ -250,6 +327,7 @@ export class DesignSession {
 	/** Scan `frames/*.tsx`, apply the meta/manifest ownership rules, persist if changed. */
 	async reconcile(): Promise<void> {
 		if (this.disposed) return;
+		const revision = this.revision;
 		let files: { name: string; path: string }[] = [];
 		try {
 			const entries = await this.ctx.fs.readDir(`${this.dirPath}/frames`);
@@ -276,7 +354,7 @@ export class DesignSession {
 			parsedFiles.push({ file, id, parsed: parseFrameMeta(source, id) });
 		}
 		// 逐页读取期间用户仍可整理画布。读完后再取当前坐标，避免旧快照覆盖刚完成的操作。
-		if (this.disposed) return;
+		if (this.disposed || revision !== this.revision) return;
 		const known = new Map(this.manifest.frames.map((frame) => [frame.id, frame]));
 		const nextFrames: VetdFrameEntry[] = [];
 		const unplaced = new Set<VetdFrameEntry>();
@@ -359,6 +437,7 @@ export class DesignSession {
 	 * 在 {@link transact} 里调用时只抓字段，由外层事务统一入栈（一次用户动作 = 一条记录）。
 	 */
 	private tracked(kind: UndoKind, ids: Iterable<string>, mutate: () => void): void {
+		if (this.edits.signal.aborted) return;
 		const owner = this.txn === null;
 		const txn = this.txn ?? { kind, before: new Map<string, FrameFields>() };
 		for (const id of ids) {
@@ -439,8 +518,18 @@ export class DesignSession {
 
 	/** 切换工作区内容前，先停止接收新编辑，再等已经发出的写入结束。 */
 	async waitForEdits(): Promise<void> {
-		await this.editQueue;
-		await this.writing;
+		await this.watchQueue;
+		await this.drainEdits();
+	}
+
+	private async drainEdits(): Promise<void> {
+		for (;;) {
+			const queue = this.editQueue;
+			await queue;
+			const writing = this.writing;
+			await writing;
+			if (queue === this.editQueue && writing === this.writing) return;
+		}
 	}
 
 	private frameSourcePath(id: string): string | null {
@@ -577,19 +666,22 @@ export class DesignSession {
 	 * 而且只影响交互模式怎么呈现，撤销键不该回滚它。
 	 */
 	setInteractionMode(mode: InteractionMode): void {
-		if (this.manifest.interactionMode === mode) return;
+		if (this.edits.signal.aborted || this.manifest.interactionMode === mode) return;
 		this.manifest = { ...this.manifest, interactionMode: mode };
 		this.emit("frames");
 		void this.persist();
 	}
 
 	saveViewport(viewport: VetdCanvasViewport): void {
-		this.manifest = { ...this.manifest, canvas: viewport };
-		if (this.viewportTimer !== null) window.clearTimeout(this.viewportTimer);
-		this.viewportTimer = window.setTimeout(() => {
-			this.viewportTimer = null;
-			void this.persist();
-		}, VIEWPORT_SAVE_DEBOUNCE_MS);
+		const next = validViewport(viewport);
+		if (!next || this.disposed) return;
+		this.viewport = next;
+		try {
+			// useViewport 仅在交互落定时提交。立刻保存，避免关闭画布时丢失最后一次位置。
+			localStorage.setItem(viewportKey(this.dirPath), JSON.stringify(next));
+		} catch {
+			// 本机存储不可用时仍保留内存视口。
+		}
 	}
 
 	/**
@@ -845,8 +937,17 @@ export class DesignSession {
 	private persist(): Promise<void> {
 		// Serialize writes so rapid drag updates cannot interleave.
 		const snapshot = `${JSON.stringify(this.manifest, null, "\t")}\n`;
+		const fingerprint = JSON.stringify(this.manifest);
 		this.writing = this.writing
-			.then(() => this.ctx.fs.writeFile(this.manifestPath, snapshot))
+			.then(async () => {
+				// 目录通知有防抖延迟。此时旧布局的拖拽落盘不能覆盖已被外部换掉的文件。
+				if (this.manifestFingerprint !== null && (await this.readManifest())?.fingerprint !== this.manifestFingerprint) {
+					this.scheduleReconcile();
+					return;
+				}
+				await this.ctx.fs.writeFile(this.manifestPath, snapshot);
+				this.manifestFingerprint = fingerprint;
+			})
 			.catch((error: unknown) => {
 				console.error("vetd manifest write failed", error);
 			});

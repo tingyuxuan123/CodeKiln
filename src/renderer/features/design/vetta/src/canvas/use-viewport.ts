@@ -172,10 +172,10 @@ export function resetZoomViewport(
 }
 
 interface UseViewportOptions {
-	/** 初始视口（编辑态从 manifest.canvas 读回，只读画布进来时 fit 一次）。 */
+	/** 初始视口（编辑态从本机读回，只读画布进来时 fit 一次）。 */
 	initial: Viewport;
 	/**
-	 * 视口落定时调用一次（松手、滚停、缩放、直接落值）。编辑态用它写回 manifest；
+	 * 视口落定时调用一次（松手、滚停、缩放、直接落值）。编辑态用它保存本机视口；
 	 * 只读画布不传——分享包不该被预览改写。
 	 */
 	onCommit?: (viewport: Viewport) => void;

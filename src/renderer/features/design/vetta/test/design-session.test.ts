@@ -7,8 +7,10 @@
  * watchDirectory 在 reconcile 之后才注册，于是文件监听一次都没挂上：此后 agent
  * 写多少 frame 画布都不动，点「重试」只是再崩一次。
  */
-import { expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DesignSession } from "../src/vetd/design-session";
+
+vi.mock("../src/history/history-bootstrap", () => ({ bootstrapHistory: async () => {} }));
 
 interface FakeFile {
 	content: string;
@@ -37,7 +39,7 @@ function fakeCtx(files: Record<string, string>) {
 			if (names.size === 0) throw new Error(`ENOENT: ${dir}`);
 			return [...names].map((name) => ({ name, path: `${dir}/${name}`, isDirectory: false }));
 		}),
-		watchDirectory: vi.fn(() => ({ dispose: vi.fn() })),
+		watchDirectory: vi.fn((_path: string, _listener: () => void) => ({ dispose: vi.fn() })),
 	};
 	return { ctx: { fs } as never, fs, written };
 }
@@ -48,6 +50,171 @@ const MANIFEST = `${VETD}/design.json`;
 
 const frameSource = (title: string) =>
 	`export const frame = { width: 390, height: 844, title: "${title}" };\nexport default function F() { return null; }\n`;
+
+describe("本机视口和外部画布更新", () => {
+	const legacy = { x: 40, y: -50, zoom: 0.5 };
+	const local = { x: -88, y: 108, zoom: 1.25 };
+	const meta = { width: 390, height: 844, title: "首页" };
+	const index = { id: "index", file: "frames/index.tsx", x: 10, y: 20, ...meta, meta };
+	const manifest = { type: "vetta-design", version: 1, canvas: legacy, frames: [index] };
+	const cache = new Map<string, string>();
+	beforeEach(() => {
+		vi.useFakeTimers();
+		vi.stubGlobal("localStorage", {
+			getItem: (key: string) => cache.get(key) ?? null,
+			setItem: (key: string, value: string) => cache.set(key, value),
+		});
+	});
+	afterEach(() => {
+		cache.clear();
+		vi.useRealTimers();
+		vi.unstubAllGlobals();
+	});
+
+	async function open() {
+		const { ctx, fs, written } = fakeCtx({
+			[MANIFEST]: JSON.stringify(manifest),
+			[`${DIR}/frames/index.tsx`]: frameSource("首页"),
+		});
+		const session = new DesignSession(ctx, VETD);
+		await session.open();
+		const changes: string[] = [];
+		session.on((change) => changes.push(change));
+		const notify = fs.watchDirectory.mock.calls[0][1];
+		return { ctx, fs, written, session, notify, changes };
+	}
+
+	it("平移缩放不改清单，重开同一目录优先恢复本机视口，编辑仍保留原始 canvas", async () => {
+		const { session, fs, written, ctx } = await open();
+		session.saveViewport(local);
+		await vi.advanceTimersByTimeAsync(1000);
+		expect(fs.writeFile).not.toHaveBeenCalled();
+		expect(session.manifest.canvas).toEqual(legacy);
+		session.updateFramePlacement("index", { x: 99 });
+		await session.waitForEdits();
+		expect(JSON.parse(written[MANIFEST]).canvas).toEqual(legacy);
+		session.dispose();
+		const reopened = new DesignSession(ctx, VETD);
+		await reopened.open();
+		expect(reopened.viewport).toEqual(local);
+		reopened.dispose();
+		const other = new DesignSession(ctx, "/other/demo.vetd");
+		await other.open();
+		expect(other.viewport).toEqual({ x: 0, y: 0, zoom: 1 });
+		other.dispose();
+	});
+
+	it("本机无记录或记录不合法时使用旧包视口，非法缩放不落本机", async () => {
+		const { session, ctx } = await open();
+		expect(session.viewport).toEqual(legacy);
+		session.saveViewport({ ...local, zoom: 0 });
+		session.saveViewport({ ...local, x: NaN });
+		expect(cache.size).toBe(0);
+		session.saveViewport(local);
+		session.dispose();
+		for (const bad of ["[", '{"x":0,"y":0,"zoom":-1}', '{"x":1e400,"y":0,"zoom":1}']) {
+			for (const key of cache.keys()) cache.set(key, bad);
+			const reopened = new DesignSession(ctx, VETD);
+			await reopened.open();
+			expect(reopened.viewport).toEqual(legacy);
+			reopened.dispose();
+		}
+	});
+
+	it("自身写入与换行变更不触发重载，外部修改清空旧撤销栈并保留视口", async () => {
+		const { session, notify, written, changes } = await open();
+		session.saveViewport(local);
+		session.updateFramePlacement("index", { x: 500 });
+		await session.waitForEdits();
+		written[MANIFEST] = written[MANIFEST].replaceAll("\n", "\r\n");
+		notify();
+		await vi.advanceTimersByTimeAsync(200);
+		expect(changes).not.toContain("externalReload");
+		expect(session.undoHistory.canUndo).toBe(true);
+		written[MANIFEST] = JSON.stringify({ ...manifest, frames: [{ ...index, x: 765 }] });
+		notify();
+		notify();
+		await vi.advanceTimersByTimeAsync(200);
+		expect(session.manifest.frames[0].x).toBe(765);
+		expect(session.viewport).toEqual(local);
+		expect(session.undoHistory.canUndo).toBe(false);
+		expect(changes.filter((change) => change === "externalReload")).toHaveLength(1);
+		session.dispose();
+	});
+
+	it("外部更换清单时先等待已排队图层读取，半写清单不会覆盖当前布局", async () => {
+		const { session, fs, notify, written, changes } = await open();
+		for (const bad of ["{", '{"type":"vetta-design","frames":[null]}']) {
+			written[MANIFEST] = bad;
+			notify();
+			await vi.advanceTimersByTimeAsync(200);
+			expect(session.manifest.frames[0].x).toBe(10);
+			expect(written[MANIFEST]).toBe(bad);
+		}
+		const pending = Promise.withResolvers<FakeFile>();
+		fs.readFile.mockImplementationOnce(() => pending.promise);
+		const reading = session.readFrameSource("index");
+		written[MANIFEST] = JSON.stringify({ ...manifest, frames: [{ ...index, y: 789 }] });
+		notify();
+		await vi.advanceTimersByTimeAsync(200);
+		expect(changes).not.toContain("externalReload");
+		pending.resolve({ content: "source" });
+		await expect(reading).resolves.toBe("source");
+		await vi.advanceTimersByTimeAsync(200);
+		expect(session.manifest.frames[0].y).toBe(789);
+		expect(changes).toContain("externalReload");
+		session.dispose();
+	});
+
+	it("监听防抖期间排队的旧布局不会反写覆盖外部清单", async () => {
+		const { session, notify, written } = await open();
+		const external = JSON.stringify({ ...manifest, frames: [{ ...index, x: 1000 }] });
+		written[MANIFEST] = external;
+		notify();
+		session.updateFramePlacement("index", { y: 999 });
+		await session.waitForEdits();
+		await vi.advanceTimersByTimeAsync(200);
+		expect(written[MANIFEST]).toBe(external);
+		expect(session.manifest.frames[0].x).toBe(1000);
+		session.dispose();
+	});
+
+	it("同步期间暂停监听，显式重载后不再重复重载，失败解锁也会补读错过的变动", async () => {
+		const { session, notify, written, changes } = await open();
+		const resume = session.pauseReconcile();
+		written[MANIFEST] = JSON.stringify({ ...manifest, frames: [{ ...index, x: 123 }] });
+		notify();
+		await vi.advanceTimersByTimeAsync(200);
+		expect(session.manifest.frames[0].x).toBe(10);
+		await session.reload();
+		resume();
+		await vi.advanceTimersByTimeAsync(200);
+		expect(session.manifest.frames[0].x).toBe(123);
+		expect(changes).not.toContain("externalReload");
+		const release = session.pauseReconcile();
+		written[MANIFEST] = JSON.stringify({ ...manifest, frames: [{ ...index, x: 456 }] });
+		notify();
+		release();
+		await vi.advanceTimersByTimeAsync(200);
+		expect(session.manifest.frames[0].x).toBe(456);
+		expect(changes).toContain("externalReload");
+		session.dispose();
+	});
+
+	it("监听尚在读取旧副本时收到更新的通知，最终采用最新内容", async () => {
+		const { session, fs, notify, written } = await open();
+		const pending = Promise.withResolvers<FakeFile>();
+		fs.readFile.mockImplementationOnce(() => pending.promise);
+		notify();
+		await vi.advanceTimersByTimeAsync(200);
+		written[MANIFEST] = JSON.stringify({ ...manifest, frames: [{ ...index, x: 999 }] });
+		notify();
+		pending.resolve({ content: JSON.stringify({ ...manifest, frames: [{ ...index, x: 555 }] }) });
+		await vi.advanceTimersByTimeAsync(200);
+		expect(session.manifest.frames[0].x).toBe(999);
+		session.dispose();
+	});
+});
 
 it("连续发现新画框会按行放置，换行越过高画框，再次扫描不移动旧画框", async () => {
 	const files: Record<string, string> = {};
