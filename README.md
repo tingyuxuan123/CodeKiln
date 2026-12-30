@@ -240,9 +240,12 @@ pnpm dev
 # Build the application bundles
 pnpm build
 
-# Checks before submitting changes
-pnpm typecheck && pnpm lint && pnpm test
+# During development / before committing
+pnpm test:affected
+pnpm check:affected
 ```
+
+In a shared checkout, pass the complete file list for your change or use `--staged` to check just the index. `--list` previews the plan without running it. Branch pushes, pull requests and releases keep the full suite (`pnpm test`). See the [testing guide](docs/engineering-reference/testing.md).
 
 `pnpm dev` also prepares the design engine, device helpers and Slipwing. `pnpm build` prepares device helpers after Vite finishes. Android work lives in [`android/`](android/README.md) and additionally runs `./gradlew check` there.
 

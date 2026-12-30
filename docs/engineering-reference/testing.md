@@ -1,11 +1,31 @@
 # 测试规范
 
-用 Vitest。配置在 `vitest.config.ts`，测试文件与被测模块**同目录同名**加 `.test.ts`。
+桌面端用 Vitest（`vitest.config.ts`，通常与被测模块**同目录同名**加 `.test.ts` / `.test.tsx`）和 Node 测试（构建脚本、插件的 `.test.mjs`）。
+
+## 选哪条命令
 
 ```bash
-pnpm test          # 单次运行
-pnpm test:watch    # 监听模式
+pnpm test:affected                    # 开发：默认所有尚未提交的改动
+pnpm test:affected src/main/services/design/engine.ts src/main/services/design/engine.test.ts
+pnpm check:affected --list            # 只预览，不算验收；related 的最终依赖由 Vitest 运行时展开
+pnpm check:affected --staged          # 提交：只验暂存内容，即使同一个文件又有未暂存修改
+pnpm check:affected                   # 提交：验全部工作树改动，含 Git 未忽略的新增文件
+pnpm test                             # 手动完整回归；不是每个 Agent 的日常命令
+pnpm test:watch                       # 人工交互监听，不参与任务调度
 ```
+
+| 场景 | 验收范围 |
+| --- | --- |
+| L0 仅普通文档 | 提交前检查知识库链接，不启动桌面测试或类型检查。运行时技能和资源不一概当成文档。 |
+| L1 开发 | 先跑改到的测试、同名用例和场景变体；找不到同名用例才查反向依赖。脚本、打包、IPC 和插件另有显式映射。 |
+| L2 提交 | 提交者跑一次完整 `pnpm typecheck`、改动文件 Biome、必要的颜色扫描，以及 Node 专项 / Vitest 反向依赖和显式用例。 |
+| L3 全量 | 依赖、全局配置、关键共享协议、删除和未知范围自动升级。代码推送和 PR 运行 `Desktop full checks`（类型、全仓 lint、Node 和 Vitest）；发布仍走 `pnpm release:check`。 |
+
+- **范围**：并行开发时，各子任务只做 L1。提交者在 `check:affected` 后传本次的全部仓库相对文件名（源码、测试、新文件、改名两端等），或确认暂存区只含本次改动后用 `--staged`。不要替其他会话暂存或撤销。默认验工作树最终内容，不等于部分暂存的提交；没有改动、只预览、或只提示其他平台命令都不是测试通过的证据。
+- **隔离**：增量命令和本地 `pnpm test`（含 `--fresh`）从 HEAD 加所选文件或 Git 索引生成临时源码副本，复用当前已安装依赖，不改真实索引；不复制被忽略的本地配置。需要新的依赖先 `pnpm install --frozen-lockfile`。验证期间输入变化会报错，请以新版本重验。CI 全量、转发 Vitest 参数的全量（如 `pnpm test --coverage`）和无 `.git` 的全量在原目录运行。
+- **资源**：同一用户最多两个增量任务，每个最多两个并行测试 worker；全量独占，默认三个 worker。相同输入、命令和环境的增量任务共用成功结果，最多 60 秒；全量仅合并重叠请求。`--fresh`、CI 和发版不复用，失败不缓存。临时锁在 `~/.cache/codekiln/tests-v1/`，异常退出后过期自动回收。直接调用 `vitest`、`node --test` 或监听命令不经过调度。
+- **边界**：`related` 不识别所有动态读文件、跨进程和运行时调用。零匹配会失败，补测试或显式跑全量，不用 `--passWithNoTests` 放行。新增非静态边界时同步维护 `scripts/test-plan.mjs` 和对应测试。Android、Go、真机与模型验收仍按各自要求执行。
+- **CI**：分支推送、PR 和手动运行由 `.github/workflows/desktop-checks.yml` 负责，同一 ref 取消过时检查，不处理发布 tag。要强制阻止未通过的 PR 合并，仓库管理员需在分支保护或 ruleset 中将 `Desktop full checks` 设为必需状态检查。
 
 ## 流程：测试先行（TDD）
 
@@ -14,7 +34,7 @@ pnpm test:watch    # 监听模式
 1. RED：写一个最小失败测试，运行确认它**因功能缺失而失败**——直接通过说明
    测的是既有行为，报错（而非断言失败）说明测试本身有问题，都要先修正；
 2. GREEN：写最小实现让它通过，不顺手加功能、不夹带重构；
-3. 全量 `pnpm test` 绿色后提交；重构在绿色基础上单独进行、单独提交。
+3. `pnpm check:affected` 验收本次提交范围；重构在绿色基础上单独进行、单独提交。
 
 修 bug 同理：先写复现失败的测试，修好后它就是回归防线。没有失败过的
 测试不能证明任何东西。

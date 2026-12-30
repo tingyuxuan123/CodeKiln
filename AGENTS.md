@@ -17,7 +17,7 @@
 
 1. 先写测试并确认它因缺少功能而失败；
 2. 写最小实现使测试通过；
-3. 跑全量测试后再提交。
+3. 开发时用 `pnpm test:affected` 跑相关测试，提交前按下方分级验收。
 
 重点覆盖身份/去重定义、字符串拼接与解析、安全边界、坏配置和脏输入。文件读取测试使用临时目录，不依赖开发机真实配置。测试应断言可观察行为，而不是只断言内部调用或错误文案。
 
@@ -26,8 +26,12 @@
 ## 提交前检查
 
 ```bash
-pnpm typecheck && pnpm lint && pnpm test
+pnpm check:affected
 ```
+
+默认检查全部未提交改动。多 Agent 共用工作区时，传本次完整文件列表（含新增测试、删除和改名两端），或只验本次暂存的 `pnpm check:affected --staged`。子任务只跑专项，由提交者统一验收，不要各自跑全量。`--list` 只预览，不算通过。
+
+高风险改动由脚本升级全量。分支推送、PR 和发版保留全量；显式 `pnpm test` 仍跑全套。范围、隔离与重测见[测试规范](docs/engineering-reference/testing.md)。
 
 修改 `android/` 时还需在该目录运行 `./gradlew check`；有模拟器或真机时另跑
 `./gradlew :app:connectedDebugAndroidTest`。Windows 使用 `gradlew.bat`。

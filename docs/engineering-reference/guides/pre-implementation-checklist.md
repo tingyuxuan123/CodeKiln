@@ -63,10 +63,10 @@
 ## 6. 收尾
 
 ```bash
-pnpm typecheck && pnpm lint && pnpm test
+pnpm check:affected
 ```
 
-三者干净，且没有调试残留：
+按[测试规范](../testing.md)验收本次范围，且没有调试残留：
 
 ```bash
 command grep -rn "TEMP-DEBUG\|remote-debugging-port\|console.log(" src/

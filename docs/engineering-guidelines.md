@@ -32,7 +32,7 @@
 
 1. 先写能因缺少功能而失败的测试。
 2. 写最小实现使其通过。
-3. 跑全量测试，再提交。
+3. 开发时跑 `pnpm test:affected`，提交者统一执行下方检查。
 
 重点覆盖：身份/去重定义、字符串拼接与解析、安全边界、坏配置和脏输入。文件读取测试使用临时目录，不依赖开发机上的真实配置。测试应断言可观察行为，不要只断言内部函数调用或错误文案。
 
@@ -41,8 +41,10 @@
 提交前运行：
 
 ```bash
-pnpm typecheck && pnpm lint && pnpm test
+pnpm check:affected
 ```
+
+多 Agent 同时开发，传本次完整文件列表或 `--staged` 做快照验收，不要让每个子任务都跑全量。涉及依赖、全局配置等高风险改动自动升级全量。分支推送和 PR 由 CI 完整检查，发版仍执行 `pnpm release:check`。详见[测试规范](engineering-reference/testing.md)。
 
 手机端 PWA 包（原 `@enso/phone`）已移除，不要再按 `pnpm --filter @enso/phone` 验收：pnpm 匹配不到包时
 不会失败，过滤命令退出 0 不代表目标包跑过脚本。现存客户端是 `android/` 原生 Kotlin 工程（自带配对实现），

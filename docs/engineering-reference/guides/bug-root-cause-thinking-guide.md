@@ -41,8 +41,8 @@
 不要凭"应该修好了"结束。本仓库的验证手段：
 
 ```bash
-pnpm typecheck && pnpm lint     # 静态
-pnpm test                       # 已有用例
+pnpm test:affected              # 开发中的相关用例
+pnpm check:affected             # 提交前静态检查和相关回归
 ```
 
 行为类问题用真机 CDP 验证：读计算样式、读 IPC 返回值、读 `settings.json`、截图。

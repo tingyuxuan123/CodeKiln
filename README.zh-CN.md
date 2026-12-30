@@ -240,9 +240,12 @@ pnpm dev
 # 构建应用代码
 pnpm build
 
-# 提交前检查
-pnpm typecheck && pnpm lint && pnpm test
+# 开发时 / 提交前
+pnpm test:affected
+pnpm check:affected
 ```
+
+共享工作区时传本次完整文件列表，或用 `--staged` 仅验暂存区。`--list` 只预览计划。分支推送、PR 和发版仍跑全量（`pnpm test`）。详见[测试规范](docs/engineering-reference/testing.md)。
 
 `pnpm dev` 会准备设计引擎、设备 helper 和 Slipwing；`pnpm build` 在 Vite 输出完成后准备设备 helper。Android 相关改动在 [`android/`](android/README.md) 中进行，并在该目录另外运行 `./gradlew check`。
 
