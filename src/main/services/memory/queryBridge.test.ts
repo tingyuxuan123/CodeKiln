@@ -1,11 +1,16 @@
+import { execFile } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import * as fsPromises from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { promisify } from 'node:util';
 import type { MemoryEntry, MemoryResident, StoredEntry, StoredPage } from '@shared/memory/types';
 import { MemoryError, type Scope } from '@shared/memory/types';
 import type { ConversationAuthority, ProjectAuthority } from '@shared/types/agent';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MemoryQueryBridge } from './queryBridge';
+
+vi.mock('node:fs/promises', async (original) => ({ ...(await original<typeof fsPromises>()) }));
 
 const KEY = 'a'.repeat(64);
 const OTHER_KEY = 'b'.repeat(64);
@@ -348,6 +353,138 @@ describe('MemoryQueryBridge', () => {
     expect(first).toMatchObject({ total: 215, next_cursor: expect.any(String) });
     const outline = await bridge.query('context_outline', { scope: 'project_sessions', limit: 10 });
     expect(outline).toMatchObject({ total: 219, next_cursor: expect.any(String) });
+  });
+
+  it('并发查询大项目时只保留当前页，两次扫描都能在小堆中完成', async () => {
+    // 安装版曾在两次并发查询时各自常驻整个项目。隔离 V8 堆，避免回归拖垮测试进程。
+    const { root, sessionRoot, conversations } = setup();
+    const file = sessionFile(sessionRoot, 'large', [
+      {
+        id: 'large',
+        parentId: null,
+        message: { role: 'user', content: `needle${'字'.repeat(512 * 1024)}` },
+      },
+    ]);
+    // 每次从同一份临时文件独立解析，避免在磁盘上也创建上百 MiB 的夹具。
+    for (let i = 0; i < 80; i++) conversations.push(conversation(`bulk-${i}`, PROJECT, file));
+    const fixture = path.join(root, 'registry.json');
+    writeFileSync(
+      fixture,
+      JSON.stringify({
+        conversations,
+        sessionRoot,
+        projectId: PROJECT,
+        projectKey: KEY,
+        conversationId: CURRENT,
+      })
+    );
+    // 用子进程参数覆盖 CI 的 NODE_OPTIONS 堆上限。Vite 仅负责加载 TS，不监听端口。
+    const { stdout } = await promisify(execFile)(
+      process.execPath,
+      [
+        '--max-old-space-size=128',
+        '--input-type=module',
+        '--eval',
+        `
+        import { readFileSync } from 'node:fs';
+        import path from 'node:path';
+        import { createServer } from 'vite';
+        const { conversations, ...options } = JSON.parse(readFileSync(process.argv[1], 'utf8'));
+        const server = await createServer({
+          configFile: false, envFile: false, cacheDir: path.dirname(process.argv[1]), logLevel: 'silent',
+          server: { middlewareMode: true, watch: null, hmr: false },
+          resolve: { alias: { '@shared': path.resolve('src/shared') } },
+          optimizeDeps: { noDiscovery: true },
+        });
+        try {
+          const { MemoryQueryBridge } = await server.ssrLoadModule('/src/main/services/memory/queryBridge.ts');
+          const registry = {
+            project: () => ({ state: 'active' }),
+            conversation: id => conversations.find(c => c.conversationId === id),
+            projection: () => ({ conversations }),
+          };
+          const bridge = () => new MemoryQueryBridge({ ...options, registry });
+          const scope = 'project_sessions';
+          const pages = await Promise.all([
+            bridge().query('search_context', { scope, terms: ['needle'], limit: 2 }),
+            bridge().query('context_outline', { scope, limit: 3 }),
+          ]);
+          console.log(JSON.stringify(pages));
+        } finally {
+          await server.close();
+        }
+      `,
+        fixture,
+      ],
+      { timeout: 25_000, windowsHide: true }
+    );
+    const pages = JSON.parse(stdout);
+    expect(pages).toMatchObject([
+      { total: 80, items: { length: 2 }, next_cursor: expect.any(String) },
+      { total: 85, items: { length: 3 }, next_cursor: expect.any(String) },
+    ]);
+  }, 30_000);
+
+  it('同项目不同请求只共用正在读的文件，下一次查询可见改写后的历史', async () => {
+    const { conversations, memory, sessionRoot, currentFile, siblingFile } = setup();
+    const authority = registry(conversations);
+    const request = (terms: string[]) =>
+      new MemoryQueryBridge({
+        registry: authority,
+        memory,
+        sessionRoot,
+        projectKey: KEY,
+        projectId: PROJECT,
+        conversationId: 'dream-test',
+        readOnlyProjectSession: true,
+      }).query('search_context', { scope: 'project_sessions', terms });
+    const open = vi.spyOn(fsPromises, 'open');
+    try {
+      const results = await Promise.all([request(['alpha']), request(['sibling'])]);
+      expect(results).toMatchObject([{ total: 3 }, { total: 1 }]);
+      expect(open.mock.calls.map(([file]) => path.basename(String(file)))).toEqual([
+        path.basename(currentFile),
+        path.basename(siblingFile),
+      ]);
+      sessionFile(sessionRoot, 'sibling', [
+        { id: 'updated', parentId: null, message: { role: 'user', content: 'updated' } },
+      ]);
+      await expect(request(['updated'])).resolves.toMatchObject({ total: 1 });
+    } finally {
+      open.mockRestore();
+    }
+  });
+
+  it('跨会话翻页保留总数和原顺序，跳过坏文件，后方会话变化使旧游标过期', async () => {
+    const { bridge, sessionRoot, conversations } = setup();
+    const invalid = path.join(sessionRoot, 'broken.jsonl');
+    writeFileSync(invalid, '{');
+    conversations.push(conversation('39', PROJECT, invalid));
+    const args = { scope: 'project_sessions', terms: ['alpha'], sort: 'oldest', limit: 2 };
+    const first = (await bridge.query('search_context', args)) as { next_cursor: string };
+    expect(first).toMatchObject({
+      total: 3,
+      items: [
+        { identity: { ref: `s${CURRENT}/m00001` } },
+        { identity: { ref: `s${CURRENT}/m00002` } },
+      ],
+      next_cursor: expect.any(String),
+    });
+    const next = { ...args, cursor: first.next_cursor };
+    await expect(bridge.query('search_context', next)).resolves.toMatchObject({
+      total: 3,
+      next_cursor: null,
+      items: [{ identity: { ref: `s${SIBLING}/m00001` } }],
+    });
+    await expect(
+      bridge.query('search_context', { ...next, terms: ['note'] })
+    ).rejects.toMatchObject({ code: 'InvalidArguments' });
+    sessionFile(sessionRoot, 'sibling', [
+      { id: 'changed', parentId: null, message: { role: 'user', content: 'alpha' } },
+    ]);
+    await expect(bridge.query('search_context', next)).rejects.toMatchObject({
+      code: 'InvalidArguments',
+    });
   });
 
   it('rejects unsupported memory search filters with an explicit minimal example', async () => {

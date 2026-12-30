@@ -52,6 +52,13 @@ export interface MemoryQueryBridgeOptions {
   readOnlyProjectSession?: boolean;
 }
 
+// Each RPC gets a fresh bridge. Only overlap reads within one authority registry and discard
+// the promise before consumers run, so a later query always reopens the journal.
+const projectReads = new WeakMap<
+  MemoryQueryBridgeOptions['registry'],
+  { key: string; pending: Promise<SessionContextSnapshot | undefined> }
+>();
+
 const MAX_SESSION_BYTES = 64 * 1024 * 1024;
 const MAX_TASK_LOG_BYTES = 16 * 1024 * 1024;
 const TOOLS = new Set(['context_outline', 'search_context', 'read_context', 'read_delivery']);
@@ -169,8 +176,7 @@ function querySignature(tool: string, args: object): string {
   return digest({ tool, args: copy });
 }
 
-function cursorPosition(cursor: string | undefined, revision: string, signature: string): number {
-  if (!cursor) return 0;
+function decodeCursor(cursor: string, signature: string): { pos: number; revision: string } {
   let parsed: unknown;
   try {
     parsed = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8'));
@@ -180,7 +186,7 @@ function cursorPosition(cursor: string | undefined, revision: string, signature:
   if (
     !isPlain(parsed) ||
     parsed.v !== 1 ||
-    parsed.revision !== revision ||
+    typeof parsed.revision !== 'string' ||
     parsed.signature !== signature ||
     typeof parsed.pos !== 'number' ||
     !Number.isSafeInteger(parsed.pos) ||
@@ -188,7 +194,7 @@ function cursorPosition(cursor: string | undefined, revision: string, signature:
   ) {
     fail('InvalidArguments', 'CursorExpired: stale or invalid cursor');
   }
-  return parsed.pos;
+  return { pos: parsed.pos, revision: parsed.revision };
 }
 
 interface SearchSnippet {
@@ -246,6 +252,24 @@ function matchSearchText(text: string, args: SearchArgs): SearchMatch | null {
   return { match_count: matchCount, matched_terms: matched.size, snippets };
 }
 
+function pageWindow(args: { cursor?: string; limit?: number }, tool: string, defaultLimit: number) {
+  const signature = querySignature(tool, args);
+  const cursor = args.cursor ? decodeCursor(args.cursor, signature) : undefined;
+  const start = cursor?.pos ?? 0;
+  const end = start + (args.limit ?? defaultLimit);
+  return {
+    start,
+    end,
+    // Project scans only know their aggregate revision once the last session has been read.
+    finish(revision: string, total: number) {
+      if (cursor && cursor.revision !== revision)
+        fail('InvalidArguments', 'CursorExpired: stale or invalid cursor');
+      if (start > total) fail('InvalidArguments', 'CursorExpired: cursor position');
+      return end < total ? encodeCursor(revision, signature, end) : null;
+    },
+  };
+}
+
 function paginate<T>(
   items: T[],
   args: { cursor?: string; limit?: number },
@@ -253,13 +277,9 @@ function paginate<T>(
   revision: string,
   defaultLimit: number
 ): { page: T[]; next_cursor: string | null } {
-  const signature = querySignature(tool, args);
-  const pos = cursorPosition(args.cursor, revision, signature);
-  if (pos > items.length) fail('InvalidArguments', 'CursorExpired: cursor position');
-  const limit = args.limit ?? defaultLimit;
-  const page = items.slice(pos, pos + limit);
-  const next = pos + limit < items.length ? encodeCursor(revision, signature, pos + limit) : null;
-  return { next_cursor: next, page };
+  const window = pageWindow(args, tool, defaultLimit);
+  const next_cursor = window.finish(revision, items.length);
+  return { next_cursor, page: items.slice(window.start, window.end) };
 }
 
 function lineWindow(
@@ -814,7 +834,7 @@ export class MemoryQueryBridge {
       .sort((left, right) => left.conversationId.localeCompare(right.conversationId));
   }
 
-  private async resolveSessionFile(sessionId: string): Promise<string> {
+  private resolveSessionFile(sessionId: string): string {
     if (
       typeof sessionId !== 'string' ||
       !/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,255}$/.test(sessionId) ||
@@ -822,19 +842,7 @@ export class MemoryQueryBridge {
     ) {
       fail('InvalidArguments', 'invalid session id');
     }
-    const projection = this.registry.projection();
-    const direct = projection.conversations.find(
-      (conversation) => conversation.conversationId === sessionId
-    );
-    if (direct) {
-      if (direct.projectId !== this.projectId || direct.superAssistant) {
-        fail('ScopeDenied', 'session belongs to another project');
-      }
-      if (typeof direct.sessionFile !== 'string' || !direct.sessionFile) {
-        fail('UnknownRef', 'session has no file');
-      }
-      return direct.sessionFile;
-    }
+    // Recheck the current record without copying the entire registry for each file.
     const known = this.registry.conversation(sessionId);
     if (known) {
       if (known.projectId !== this.projectId || known.superAssistant) {
@@ -1009,7 +1017,7 @@ export class MemoryQueryBridge {
   }
 
   private async loadSessionEntries(sessionId: string): Promise<SessionEntry[]> {
-    const file = await this.resolveSessionFile(sessionId);
+    const file = this.resolveSessionFile(sessionId);
     const raw = await this.secureReadFile(
       this.sessionRoot,
       file,
@@ -1050,105 +1058,106 @@ export class MemoryQueryBridge {
     }
   }
 
-  private async loadProjectSnapshots(): Promise<
-    Array<{ sessionId: string; snapshot: SessionContextSnapshot }>
-  > {
-    const conversations = this.sameProjectConversations().filter(
-      (conversation) => typeof conversation.sessionFile === 'string' && conversation.sessionFile
-    );
-    const out: Array<{ sessionId: string; snapshot: SessionContextSnapshot }> = [];
-    for (const conversation of conversations) {
+  private async scanSnapshot(sessionId: string): Promise<SessionContextSnapshot | undefined> {
+    for (;;) {
+      // Revalidate membership and path on every turn, including after waiting for another read.
+      let file: string;
       try {
-        out.push({
-          sessionId: conversation.conversationId,
-          snapshot: await this.loadSnapshot(conversation.conversationId),
-        });
+        file = this.resolveSessionFile(sessionId);
       } catch {
-        // A broken sibling file must not hide readable same-project sessions.
+        return undefined;
       }
+      const key = JSON.stringify([this.sessionRoot, this.projectId, sessionId, file]);
+      const active = projectReads.get(this.registry);
+      if (!active) {
+        const pending = this.loadSnapshotQuiet(sessionId).finally(() => {
+          projectReads.delete(this.registry);
+        });
+        projectReads.set(this.registry, { key, pending });
+        return pending;
+      }
+      if (active.key === key) return active.pending;
+      await active.pending;
     }
-    return out;
+  }
+
+  /** A result ends the scan, including for current-session-first delivery. */
+  private async scanProjectSnapshots<T>(
+    visit: (sessionId: string, snapshot: SessionContextSnapshot) => T | undefined,
+    currentFirst = false
+  ): Promise<T | undefined> {
+    const conversations = this.sameProjectConversations();
+    if (currentFirst) {
+      const index = conversations.findIndex((item) => item.conversationId === this.conversationId);
+      if (index > 0) conversations.unshift(...conversations.splice(index, 1));
+    }
+    for (const { conversationId, sessionFile } of conversations) {
+      if (!sessionFile) continue;
+      const snapshot = await this.scanSnapshot(conversationId);
+      if (!snapshot) continue;
+      const result = visit(conversationId, snapshot);
+      if (result !== undefined) return result;
+    }
   }
 
   private qualifyMessageRef(sessionId: string, ref: string): string {
     return isMessageRef(ref) ? `s${sessionId}/${ref}` : ref;
   }
 
-  private async searchProjectSessions(args: SearchArgs): Promise<unknown> {
-    const snapshots = await this.loadProjectSnapshots();
-    const { scope: _scope, project_id: _projectId, cursor: _cursor, limit: _limit, ...base } = args;
-    const items: Array<{
-      identity: {
-        ref: string;
-        record_type: string;
-        origin: string;
-        visibility: string;
-        covered_by?: string;
-        tool_name?: string;
-        call_id?: string;
-        timestamp?: number;
-      };
-      matched_terms: number;
-      match_count: number;
-      snippets: SearchSnippet[];
-    }> = [];
-    for (const { sessionId, snapshot } of snapshots) {
-      let result: Awaited<ReturnType<typeof searchContext>>;
-      try {
-        result = searchContext(snapshot, base, 'aggregate');
-      } catch (error) {
-        if (error instanceof Error && error.message.startsWith('CursorExpired')) continue;
-        throw error;
+  private async projectPage<T>(
+    tool: 'search_context' | 'context_outline',
+    args: SearchArgs | OutlineArgs,
+    select: (snapshot: SessionContextSnapshot) => T[],
+    qualify: (sessionId: string, item: T) => T
+  ) {
+    const window = pageWindow(args, tool, tool === 'search_context' ? 20 : 50);
+    const revisions: Array<[string, string]> = [];
+    const items: T[] = [];
+    let total = 0;
+    await this.scanProjectSnapshots((sessionId, snapshot) => {
+      revisions.push([sessionId, snapshot.revision]);
+      const rows = select(snapshot);
+      const start = Math.max(0, window.start - total);
+      const end = Math.min(rows.length, window.end - total);
+      for (let i = start; i < end; i++) {
+        // V8 slices used by snippets/previews can otherwise pin a multi-MiB source string.
+        items.push(structuredClone(qualify(sessionId, rows[i])));
       }
-      for (const item of result.items) {
-        items.push({
-          ...item,
-          identity: {
-            ...item.identity,
-            ref: this.qualifyMessageRef(sessionId, item.identity.ref),
-          },
-        });
-      }
-    }
-    const revision = digest(
-      snapshots.map(({ sessionId, snapshot }) => [sessionId, snapshot.revision])
-    );
-    const { page, next_cursor } = paginate(items, args, 'search_context', revision, 20);
-    return { items: page, next_cursor, snapshot_revision: revision, total: items.length };
+      total += rows.length;
+    });
+    const revision = digest(revisions);
+    const next_cursor = window.finish(revision, total);
+    return { items, next_cursor, snapshot_revision: revision, total };
   }
 
-  private async outlineProjectSessions(args: OutlineArgs): Promise<unknown> {
-    const snapshots = await this.loadProjectSnapshots();
+  private searchProjectSessions(args: SearchArgs): Promise<unknown> {
     const { scope: _scope, project_id: _projectId, cursor: _cursor, limit: _limit, ...base } = args;
-    const items: Array<{
-      ref: string;
-      record_type: string;
-      origin: string;
-      visibility: string;
-      preview: string;
-      covered_by?: string;
-      tool_name?: string;
-      call_id?: string;
-      timestamp?: number;
-      user_turn_id?: string | null;
-    }> = [];
-    for (const { sessionId, snapshot } of snapshots) {
-      let result: ReturnType<typeof outlineContext>;
-      try {
-        result = outlineContext(snapshot, base, 'aggregate');
-      } catch (error) {
-        if (error instanceof Error && error.message.startsWith('UnknownRef')) continue;
-        throw error;
-      }
-      for (const item of result.items) {
-        items.push({ ...item, ref: this.qualifyMessageRef(sessionId, item.ref) });
-      }
-    }
-    const revision = digest(
-      snapshots.map(({ sessionId, snapshot }) => [sessionId, snapshot.revision])
+    return this.projectPage(
+      'search_context',
+      args,
+      (snapshot) => searchContext(snapshot, base, 'aggregate').items,
+      (sessionId, item) => ({
+        ...item,
+        identity: { ...item.identity, ref: this.qualifyMessageRef(sessionId, item.identity.ref) },
+      })
     );
-    const { page, next_cursor } = paginate(items, args, 'context_outline', revision, 50);
-    return { items: page, next_cursor, snapshot_revision: revision, total: items.length };
+  }
+
+  private outlineProjectSessions(args: OutlineArgs): Promise<unknown> {
+    const { scope: _scope, project_id: _projectId, cursor: _cursor, limit: _limit, ...base } = args;
+    return this.projectPage(
+      'context_outline',
+      args,
+      (snapshot) => {
+        try {
+          return outlineContext(snapshot, base, 'aggregate').items;
+        } catch (error) {
+          if (error instanceof Error && error.message.startsWith('UnknownRef')) return [];
+          throw error;
+        }
+      },
+      (sessionId, item) => ({ ...item, ref: this.qualifyMessageRef(sessionId, item.ref) })
+    );
   }
 
   private parseSessionMessage(
@@ -1280,15 +1289,8 @@ export class MemoryQueryBridge {
     taskId: string,
     args: { field?: DeliveryArgs['field']; cursor?: string }
   ): Promise<(DeliveryResult & { source_ref?: string }) | undefined> {
-    const snapshots = await this.loadProjectSnapshots();
-    const ordered = [
-      ...snapshots.filter(({ sessionId }) => sessionId === this.conversationId),
-      ...snapshots.filter(({ sessionId }) => sessionId !== this.conversationId),
-    ];
-    for (const { sessionId, snapshot } of ordered) {
-      if (!snapshot.messages.some((entry) => entry.taskIds?.includes(taskId))) {
-        continue;
-      }
+    return this.scanProjectSnapshots((sessionId, snapshot) => {
+      if (!snapshot.messages.some((entry) => entry.taskIds?.includes(taskId))) return;
       const result = readDelivery(snapshot, {
         task_id: taskId,
         ...(args.field ? { field: args.field } : {}),
@@ -1299,8 +1301,7 @@ export class MemoryQueryBridge {
         ref: `t${taskId}/delivery`,
         source_ref: `s${sessionId}/${result.ref}`,
       };
-    }
-    return undefined;
+    }, true);
   }
 
   private async readDeliveryTask(
@@ -1336,8 +1337,7 @@ export class MemoryQueryBridge {
 
   private async buildTaskRecords(): Promise<TaskRecord[]> {
     const records = new Map<string, TaskRecord>();
-    const snapshots = await this.loadProjectSnapshots();
-    for (const { sessionId, snapshot } of snapshots) {
+    await this.scanProjectSnapshots((sessionId, snapshot) => {
       for (const entry of snapshot.messages) {
         for (const runId of entry.taskIds ?? []) {
           if (!runId || records.has(runId)) continue;
@@ -1363,7 +1363,7 @@ export class MemoryQueryBridge {
           });
         }
       }
-    }
+    });
     const proven = await this.provenTaskIds();
     for (const taskId of proven) {
       if (records.has(taskId)) continue;
@@ -1457,15 +1457,14 @@ export class MemoryQueryBridge {
       const lines = log.text.split(/\r?\n/);
       return lines[sequence - 1];
     }
-    const snapshots = await this.loadProjectSnapshots();
-    const messages: string[] = [];
-    for (const { snapshot } of snapshots) {
+    let index = 0;
+    return this.scanProjectSnapshots((_sessionId, snapshot) => {
       for (const entry of snapshot.messages) {
         if (!entry.taskIds?.includes(runId)) continue;
-        messages.push(this.taskDeliveryTextFromMessage(entry.message));
+        index += 1;
+        if (index === sequence) return this.taskDeliveryTextFromMessage(entry.message);
       }
-    }
-    return messages[sequence - 1];
+    });
   }
 
   private async readTask(args: ReadArgs): Promise<unknown> {
