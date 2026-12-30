@@ -14,6 +14,7 @@ import {
 	BARE_EDGES,
 	chromeKindOf,
 	isTouchChrome,
+	phonePageFit,
 	resolvePhoneDevice,
 	SHELLS,
 	type ShellKind,
@@ -115,7 +116,7 @@ export function InteractionView({ port, session, active, trailingSlot, initialCh
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 只在外观类别变化时重算，路径读 ref
 	const src = useMemo(() => (hasFrames ? `http://127.0.0.1:${port}${pathRef.current}` : null), [hasFrames, port, chromeKind]);
 
-	// 手选设备预设才覆盖稿件尺寸。
+	// 手选设备预设才覆盖屏幕尺寸。
 	// 选的预设与当前设备类型对不上（用户手动切了类型）就先忽略，切回来还在。
 	const phone =
 		chromeKind === "phone"
@@ -130,13 +131,15 @@ export function InteractionView({ port, session, active, trailingSlot, initialCh
 	const viewport = checkedSize ?? phone?.viewport ?? choice?.size ?? (home
 		? { width: home.width, height: longPage ? CHECK_PRESETS.desktop.height : home.height }
 		: CHECK_PRESETS.phone);
+	// 手选手机时区分设备屏幕和倍图的排版宽度。自定义 CSS 视口与响应式检查仍按实测尺寸重排。
+	const pageFit = phone && choice ? phonePageFit(home, viewport) : null;
 	// 有机身的外观（手机 / iPad / 手表）；桌面和纸张只有一圈边框。
 	const shellKind: ShellKind | null = phone ? phone.kind : chromeKind === "ipad" || chromeKind === "watch" ? chromeKind : null;
 	const edge = chromeKind === "desktop" || chromeKind === "paper" ? BARE_EDGES[chromeKind] : null;
 	const radius = checkedSize ? 0 : shellKind ? SHELLS[shellKind].screenRadius : choice ? choice.radius : home ? frameRadius(home) : 0;
 	const touch = isTouchChrome(chromeKind);
 	const hideCutout = chromeKind === "phone";
-	const hideIsland = customStatusBar || (!choice && (session.manifest.statusBar === "none" || session.manifest.statusBar === "flat"));
+	const hideIsland = customStatusBar || session.manifest.statusBar === "none" || session.manifest.statusBar === "flat";
 	const outer = shellKind
 		? shellOuterSize(shellKind, viewport)
 		: { width: viewport.width + (edge?.width ?? 0) * 2, height: viewport.height + (edge?.width ?? 0) * 2 };
@@ -168,7 +171,12 @@ export function InteractionView({ port, session, active, trailingSlot, initialCh
 			title={t("interaction.title")}
 			src={src ?? undefined}
 			className="block border-0"
-			style={{ width: viewport.width, height: viewport.height }}
+			style={{
+				width: pageFit?.width ?? viewport.width,
+				height: pageFit?.height ?? viewport.height,
+				transform: pageFit ? `scale(${pageFit.scale})` : undefined,
+				transformOrigin: pageFit ? "0 0" : undefined,
+			}}
 			onLoad={() => {
 				configure({ touch, hideCutout });
 				setRadius(radius);

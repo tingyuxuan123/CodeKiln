@@ -91,13 +91,30 @@ export interface PhoneDevice {
 }
 
 /**
+ * 手机倍图（如按 750 设计单位编写的小程序）按稿宽排版，等比铺满所选手机。
+ * 用屏幕比例反推页面高度，让固定栏贴住上下边，长内容仍由页面自身滚动。
+ * 旧稿没有倍率字段，只对常见 320–440 宽手机的两倍、三倍竖稿启用。
+ */
+export function phonePageFit(home: FrameSize | null, screen: FrameSize): (FrameSize & { scale: number }) | null {
+	if (!home || !Number.isFinite(home.width) || !Number.isFinite(home.height)) return null;
+	const { width, height } = home;
+	const phonePixels = [2, 3].some((density) => width >= 320 * density && width <= 440 * density);
+	if (!phonePixels || height < width * 1.6) return null;
+	return {
+		width,
+		height: Math.ceil(screen.height * width / screen.width),
+		scale: screen.width / width,
+	};
+}
+
+/**
  * 移动端交互时实际用哪台设备。
  *
  * 圆角一律用外壳自己的，不套画框或预设的：外壳已经确定了屏幕和机身的圆角，再叠一层
  * 画框圆角只会和它对不上。
  *
- * 手选机型时按机型排版。「跟随设计稿」按首页的设计尺寸排版，舞台负责等比缩放。
- * 例如 750 宽的二倍稿，直接改成手机预设的 402 宽会让固定像素的元素换行、越界。
+ * 手选机型时使用对应屏幕，倍图的页面布局由 phonePageFit 换算。
+ * 「跟随设计稿」按首页的设计尺寸排版，舞台负责等比缩放。
  *
  * 机身款式（灵动岛 / 刘海）跟随设计稿时以稿子的状态栏设置为准：默认尺寸 390 × 844
  * 恰好是 iPhone 14（刘海款），但稿子画的是灵动岛，只看尺寸会配出刘海外壳。

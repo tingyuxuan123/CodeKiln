@@ -1,5 +1,24 @@
 import { describe, expect, it } from "vitest";
-import { resolvePhoneDevice } from "../src/interaction/device-shell";
+import { phonePageFit, resolvePhoneDevice } from "../src/interaction/device-shell";
+
+describe("phonePageFit", () => {
+	const screen = { width: 440, height: 956 };
+
+	it.each([[750, 1547], [780, 1688], [1080, 2400], [1179, 2556]])("按 %i × %i 手机稿的原宽排版，使用设备的长宽比", (width, height) => {
+		const fit = phonePageFit({ width, height }, screen)!;
+		expect(fit.width).toBe(width);
+		expect(fit.width * fit.scale).toBeCloseTo(screen.width);
+		expect(fit.height * fit.scale).toBeGreaterThanOrEqual(screen.height - 0.01);
+		expect(fit.height * fit.scale).toBeLessThan(screen.height + 1);
+	});
+
+	it("常规手机、平板、桌面和无效尺寸不按倍图缩放", () => {
+		for (const home of [null, { width: 375, height: 812 }, { width: 820, height: 1180 }, { width: 1440, height: 900 },
+			{ width: 1440, height: 3000 }, { width: NaN, height: 1547 }, { width: 750, height: Infinity }]) {
+			expect(phonePageFit(home, screen)).toBeNull();
+		}
+	});
+});
 
 describe("resolvePhoneDevice", () => {
 	it("跟随非预设稿件时只借用机身，保留画框的实际宽高", () => {

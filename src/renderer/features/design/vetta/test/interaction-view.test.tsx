@@ -66,28 +66,62 @@ async function render(session: DesignSession, active = true): Promise<void> {
 	});
 }
 
+async function pickPhone(name: string): Promise<void> {
+	act(() => host.querySelector<HTMLButtonElement>("[aria-label='interaction.switchDevice']")!.click());
+	const item = [...host.querySelectorAll<HTMLElement>("[role=menuitemradio]")].find((el) => el.textContent?.startsWith(name));
+	await act(async () => item!.click());
+}
+
 describe("InteractionView", () => {
-	it("二倍稿按 750 宽排版，不用灵动岛盖住自带状态栏，手选机型后还能切回原稿", async () => {
+	it("二倍稿切换手机时按屏宽等比适配，高度跟随设备，切回原稿保留页面", async () => {
 		const home = frame("index", 750, 1547);
 		const { session, modes } = fakeSession({ frames: [home], interactionMode: "mobile", statusBar: "none" });
 		await render(session);
-		const size = () => {
-			const iframe = host.querySelector("iframe")!;
-			return [iframe.style.width, iframe.style.height];
-		};
+		const iframe = host.querySelector("iframe")!;
+		const size = () => [iframe.style.width, iframe.style.height];
 		expect(size()).toEqual(["750px", "1547px"]);
 		expect(host.querySelector(".device.vetd-no-island")).not.toBeNull();
-		const pick = async (name: string) => {
-			act(() => host.querySelector<HTMLButtonElement>("[aria-label='interaction.switchDevice']")!.click());
-			const item = [...host.querySelectorAll<HTMLElement>("[role=menuitemradio]")].find((el) => el.textContent?.startsWith(name));
-			await act(async () => item!.click());
-		};
-		await pick("iPhone 17 Pro402");
-		expect(size()).toEqual(["402px", "874px"]);
-		await pick("interaction.device.follow");
+		for (const [name, w, h] of [["iPhone 17 Pro Max", 440, 956], ["iPhone 17 Pro402", 402, 874], ["iPhone SE", 375, 667]] as const) {
+			await pickPhone(name);
+			const screen = host.querySelector<HTMLElement>(".device-screen")!;
+			expect([screen.style.width, screen.style.height]).toEqual([`${w}px`, `${h}px`]);
+			expect(host.querySelector("iframe")).toBe(iframe);
+			expect(iframe.style.width).toBe("750px");
+			const scale = Number(iframe.style.transform.match(/^scale\((.+)\)$/)?.[1]);
+			expect(scale * 750).toBeCloseTo(w);
+			expect(parseFloat(iframe.style.height) * scale).toBeGreaterThanOrEqual(h - 0.01);
+			expect(parseFloat(iframe.style.height) * scale).toBeLessThan(h + 1);
+			if (name !== "iPhone SE") expect(host.querySelector(".device.vetd-no-island")).not.toBeNull();
+			expect(host.querySelector(`[aria-label="responsiveCheck.viewport ${w}×${h}"]`)).not.toBeNull();
+		}
+		await pickPhone("interaction.device.follow");
 		expect(size()).toEqual(["750px", "1547px"]);
+		expect(iframe.style.transform).toBe("");
 		expect(modes).toEqual([]);
 		expect(home).toMatchObject({ width: 750, height: 1547 });
+	});
+
+	it.each(["none", "flat"] as const)("手选刘海机型仍遵守 %s 状态栏设置，普通宽度按设备实际尺寸重排", async (statusBar) => {
+		await render(fakeSession({ frames: [frame("index", 393, 852)], statusBar }).session);
+		await pickPhone("iPhone 14");
+		const iframe = host.querySelector("iframe")!;
+		expect([iframe.style.width, iframe.style.height, iframe.style.transform]).toEqual(["390px", "844px", ""]);
+		expect(host.querySelector(".device-iphone-14.vetd-no-island")).not.toBeNull();
+	});
+
+	it("二倍稿的自定义视口仍按原始 CSS 像素检查，切回默认预览恢复手机适配", async () => {
+		await render(fakeSession({ frames: [frame("index", 750, 1547)], interactionMode: "mobile" }).session);
+		await pickPhone("iPhone 17 Pro Max");
+		const changeViewport = async (size: string, action: string) => {
+			act(() => host.querySelector<HTMLButtonElement>(`[aria-label='responsiveCheck.viewport ${size}']`)!.click());
+			const item = [...host.querySelectorAll("button")].find((el) => el.textContent?.startsWith(action));
+			await act(async () => item!.click());
+		};
+		await changeViewport("440×956", "responsiveCheck.preset.phone");
+		const iframe = host.querySelector("iframe")!;
+		expect([iframe.style.width, iframe.style.height, iframe.style.transform]).toEqual(["390px", "844px", ""]);
+		await changeViewport("390×844", "responsiveCheck.defaultViewport");
+		expect(host.querySelector("iframe")?.style.width).toBe("750px");
 	});
 
 	it("默认进入首页：有 index 就是它，iframe 以首页画框的设计尺寸渲染", async () => {
