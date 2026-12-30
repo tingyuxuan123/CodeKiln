@@ -19,6 +19,11 @@ function persistOne(conversation: PersistableConversation): PersistableConversat
   const {
     messages: _messages,
     requestBody: _requestBody,
+    occupancy: _occupancy,
+    usageTotals: _usageTotals,
+    contextWindow: _contextWindow,
+    contextWindowEstimated: _contextWindowEstimated,
+    activeMs: _activeMs,
     historyBaseIndex: _historyBaseIndex,
     commands: _commands,
     customEntries: _customEntries,
@@ -56,9 +61,7 @@ function persistOne(conversation: PersistableConversation): PersistableConversat
     // 与 worker-exited、快照回空共用同一份运行态清理清单。
     ...settledRunFields(),
     lastActiveAt:
-      conversation.messages.at(-1)?.timestamp ??
-      conversation.lastActiveAt ??
-      conversation.createdAt,
+      conversation.lastActiveAt ?? conversation.messages[0]?.timestamp ?? conversation.createdAt,
     messages: [],
     historyBaseIndex: undefined,
     commands: [],

@@ -2118,3 +2118,91 @@ describe('background-tasks-level', () => {
 });
 
 import { formatSkillChain } from '@shared/skillCommands';
+
+describe('文件变更版本', () => {
+  type Message = SessionProjection['messages'][number];
+  const call = (name: string, path = 'a'): Message => ({
+    role: 'assistant',
+    content: [{ type: 'toolCall', name, id: 'f', arguments: { path } }],
+  });
+  const result: Message = { role: 'toolResult', toolCallId: 'f', content: [] };
+  const upsert = (state: SessionProjection, index: number, message: Message) =>
+    applyAgentEvent(state, 's1', {
+      type: 'message-upsert',
+      identity: identity(),
+      seq: state.lastSeq + 1,
+      index,
+      message,
+    });
+
+  it.each(['edit', 'write'])('%s 仅在成功落地、改写或移除完成记录时刷新', (name) => {
+    expect(base.fileMutationRev).toBe(0);
+    const args = upsert(upsert(base, 0, call(name)), 0, call(name, 'b'));
+    const output = applyAgentEvent(args, 's1', {
+      type: 'tool-output',
+      identity: identity(),
+      seq: 3,
+      toolCallId: 'f',
+      output: 'partial',
+    });
+    const failed = upsert(output, 1, { ...result, isError: true });
+    expect(failed.fileMutationRev).toBe(0);
+    const done = upsert(failed, 1, result);
+    expect(done.fileMutationRev).toBe(1);
+    const stream = upsert(upsert(done, 2, assistant('a')), 2, assistant('ab'));
+    expect(stream.fileMutationRev).toBe(1);
+    expect(upsert(stream, 0, call(name, 'c')).fileMutationRev).toBe(2);
+    expect(upsert(stream, 0, assistant('gone')).fileMutationRev).toBe(2);
+    expect(upsert(stream, 1, { ...result, isError: true }).fileMutationRev).toBe(2);
+    expect(upsert(stream, 7, result).fileMutationRev).toBe(1);
+    expect(
+      applyAgentEvent(stream, 's1', {
+        type: 'message-upsert',
+        identity: identity(),
+        seq: 1,
+        index: 1,
+        message: assistant('stale'),
+      })
+    ).toBe(stream);
+  });
+
+  it('apply_patch 即使失败也按实际落盘记录刷新，兼容先结果后调用', () => {
+    const failed = { ...result, toolName: 'apply_patch', isError: true };
+    const partial: Message = {
+      ...failed,
+      fileChanges: [{ path: 'b', type: 'add', oldText: '', newText: 'b' }],
+    };
+    const noChange = upsert(upsert(base, 0, call('apply_patch')), 1, failed);
+    expect(noChange.fileMutationRev).toBe(0);
+    const done = upsert(noChange, 1, partial);
+    expect(done.fileMutationRev).toBe(1);
+    expect(upsert(done, 1, failed).fileMutationRev).toBe(2);
+    const early = upsert(base, 0, partial);
+    expect(upsert(early, 1, call('apply_patch')).fileMutationRev).toBeGreaterThan(
+      early.fileMutationRev
+    );
+  });
+
+  it('旧投影缺省为零，快照、相接分页、窗口内截断和清空尾窗都递增', () => {
+    const old = { ...base };
+    Reflect.deleteProperty(old, 'fileMutationRev');
+    const snap = applyAgentEvent(old, 's1', {
+      type: 'snapshot',
+      sessions: [{ ...snapshot(40), messages: [result] }],
+    });
+    expect(snap.fileMutationRev).toBe(1);
+    const page = applyHistoryPage(snap, { baseIndex: 39, messages: [call('write')] });
+    expect(page.fileMutationRev).toBe(2);
+    const truncate = (state: SessionProjection, length: number) =>
+      applyAgentEvent(state, 's1', {
+        type: 'messages-truncated',
+        identity: identity(),
+        seq: state.lastSeq + 1,
+        length,
+      });
+    expect(truncate(page, 41).fileMutationRev).toBe(2);
+    const cut = truncate(page, 40);
+    expect(cut.fileMutationRev).toBe(3);
+    expect(truncate(cut, 0).fileMutationRev).toBe(4);
+  });
+});

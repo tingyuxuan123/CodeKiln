@@ -29,6 +29,9 @@ export interface MentionEditorState {
   /** 是否含提及卡片 */
   hasMentions: boolean;
   segments: MentionSegment[];
+}
+
+export interface EditorQueries {
   /** 光标处的 @query(null = 无活动 token) */
   mentionQuery: string | null;
   /** 光标处的 /query(仅编辑器首节点文本;null = 无) */
@@ -64,6 +67,7 @@ interface MentionEditorProps {
   disabled?: boolean;
   className?: string;
   onStateChange: (state: MentionEditorState) => void;
+  onQueryChange?: (queries: EditorQueries) => void;
   onKeyDown: (event: React.KeyboardEvent) => void;
   onPaste: (event: React.ClipboardEvent) => void;
   /** 纯文本粘贴拦截:返回 true 表示已接管,不再插入正文 */
@@ -304,6 +308,7 @@ export const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>
       disabled,
       className,
       onStateChange,
+      onQueryChange,
       onKeyDown,
       onPaste,
       onPasteText,
@@ -319,50 +324,14 @@ export const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>
     /** 最近一次落在编辑器内文本节点上的光标，选区被 IME 推出去时用它拉回 */
     const lastCaretRef = useRef<{ node: Text; offset: number } | null>(null);
 
-    // 修复 iOS IME 光标键的两种越界形态（见 normalizedCaretRange 注释）。
-    // 用户点击编辑器外会先转移焦点，activeElement 守卫保证不干扰正常交互。
-    useEffect(() => {
-      const handler = () => {
-        const root = rootRef.current;
-        if (!root || document.activeElement !== root) return;
-        const selection = window.getSelection();
-        if (!selection || selection.rangeCount === 0 || !selection.isCollapsed) return;
-        const anchor = selection.anchorNode;
-        if (anchor && (anchor === root || root.contains(anchor))) {
-          const normalized = normalizedCaretRange(root, selection);
-          if (normalized) {
-            selection.removeAllRanges();
-            selection.addRange(normalized);
-          } else if (anchor.nodeType === Node.TEXT_NODE) {
-            lastCaretRef.current = { node: anchor as Text, offset: selection.anchorOffset };
-          }
-          return;
-        }
-        // 焦点还在编辑器而选区已在外面：IME 把光标推出去了，拉回最近位置
-        const last = lastCaretRef.current;
-        const range = document.createRange();
-        if (last?.node.isConnected && root.contains(last.node)) {
-          range.setStart(last.node, Math.min(last.offset, last.node.length));
-          range.collapse(true);
-        } else {
-          range.selectNodeContents(root);
-          range.collapse(true);
-        }
-        selection.removeAllRanges();
-        selection.addRange(range);
-      };
-      document.addEventListener('selectionchange', handler);
-      return () => document.removeEventListener('selectionchange', handler);
-    }, []);
+    const composing = useRef(false);
+    const committed = useRef<MentionSegment[] | null>(null);
+    const lastQueries = useRef<EditorQueries | null>(null);
 
-    const emitState = useCallback(() => {
+    // selectionchange、keyup 和 mouseup 只读取光标所在节点，不重新遍历正文。
+    const emitQueries = useCallback(() => {
       const root = rootRef.current;
-      if (!root) return;
-      const segments = walkSegments(root);
-      const plainText = segments
-        .map((segment) => (segment.type === 'text' ? segment.text : '\uFFFC'))
-        .join('');
-      const hasMentions = segments.some((segment) => segment.type !== 'text');
+      if (!root || composing.current || !onQueryChange) return;
       let mentionQuery: string | null = null;
       let slashQuery: string | null = null;
       let skillQuery: string | null = null;
@@ -381,16 +350,83 @@ export const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>
             literalNodes.current.has(caret.node)
           );
       }
-      onStateChange({
-        plainText,
-        hasMentions,
-        segments,
-        mentionQuery,
-        slashQuery,
-        skillQuery,
-        pluginQuery,
-      });
-    }, [onStateChange]);
+      const last = lastQueries.current;
+      if (
+        last &&
+        last.mentionQuery === mentionQuery &&
+        last.slashQuery === slashQuery &&
+        last.skillQuery === skillQuery &&
+        last.pluginQuery === pluginQuery
+      )
+        return;
+      lastQueries.current = { mentionQuery, slashQuery, skillQuery, pluginQuery };
+      onQueryChange(lastQueries.current);
+    }, [onQueryChange]);
+
+    const emitState = useCallback(
+      (source: 'input' | 'compositionend' | 'command' = 'command') => {
+        const root = rootRef.current;
+        if (!root) return;
+        const segments = walkSegments(root);
+        // Chromium 可能在 compositionend 后为同一份 DOM 再发一次 input。
+        const previous = committed.current;
+        committed.current = source === 'compositionend' ? segments : null;
+        if (
+          source === 'input' &&
+          previous &&
+          JSON.stringify(previous) === JSON.stringify(segments)
+        ) {
+          emitQueries();
+          return;
+        }
+        const plainText = segments
+          .map((segment) => (segment.type === 'text' ? segment.text : '\uFFFC'))
+          .join('');
+        const hasMentions = segments.some((segment) => segment.type !== 'text');
+        onStateChange({ plainText, hasMentions, segments });
+        emitQueries();
+      },
+      [onStateChange, emitQueries]
+    );
+
+    // 修复 iOS IME 光标键的两种越界形态（见 normalizedCaretRange 注释）。
+    // 用户点击编辑器外会先转移焦点，activeElement 守卫保证不干扰正常交互。
+    useEffect(() => {
+      const handler = () => {
+        const root = rootRef.current;
+        if (!root || document.activeElement !== root || composing.current) return;
+        const selection = window.getSelection();
+        if (!selection || selection.rangeCount === 0 || !selection.isCollapsed)
+          return emitQueries();
+        const anchor = selection.anchorNode;
+        if (anchor && (anchor === root || root.contains(anchor))) {
+          const normalized = normalizedCaretRange(root, selection);
+          if (normalized) {
+            selection.removeAllRanges();
+            selection.addRange(normalized);
+          } else if (anchor.nodeType === Node.TEXT_NODE) {
+            lastCaretRef.current = { node: anchor as Text, offset: selection.anchorOffset };
+          }
+          emitQueries();
+          return;
+        }
+        // 焦点还在编辑器而选区已在外面：IME 把光标推出去了，拉回最近位置
+        const last = lastCaretRef.current;
+        const range = document.createRange();
+        if (last?.node.isConnected && root.contains(last.node)) {
+          range.setStart(last.node, Math.min(last.offset, last.node.length));
+          range.collapse(true);
+        } else {
+          range.selectNodeContents(root);
+          range.collapse(true);
+        }
+        selection.removeAllRanges();
+        selection.addRange(range);
+        emitQueries();
+      };
+      document.addEventListener('selectionchange', handler);
+      return () => document.removeEventListener('selectionchange', handler);
+    }, [emitQueries]);
 
     /** 光标处活动 token 的范围(@、/ 或 $) */
     const activeTokenRange = useCallback(
@@ -552,9 +588,12 @@ export const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>
         aria-placeholder={placeholder}
         data-placeholder={placeholder}
         {...ariaProps}
-        onInput={emitState}
+        onInput={() => {
+          if (!composing.current) emitState('input');
+        }}
         onKeyDown={(event) => {
           if (
+            !composing.current &&
             !event.nativeEvent.isComposing &&
             (event.key === 'Backspace' || event.key === 'Delete')
           ) {
@@ -583,9 +622,9 @@ export const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>
           if (segment) onChipActivate(segment);
         }}
         onKeyUp={(event) => {
-          if (event.key !== 'Escape') emitState();
+          if (event.key !== 'Escape') emitQueries();
         }}
-        onMouseUp={emitState}
+        onMouseUp={emitQueries}
         onPaste={(event) => {
           if (event.clipboardData.files.length > 0) {
             onPaste(event);
@@ -598,10 +637,14 @@ export const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>
           if (onPasteText?.(text)) return;
           document.execCommand('insertText', false, text);
         }}
-        onCompositionStart={onCompositionStart}
+        onCompositionStart={() => {
+          composing.current = true;
+          onCompositionStart();
+        }}
         onCompositionEnd={() => {
+          composing.current = false;
           onCompositionEnd();
-          emitState();
+          emitState('compositionend');
         }}
         className={cn(
           // min-h-10 对齐旧 textarea rows={2}（text-sm 行高 20px × 2）

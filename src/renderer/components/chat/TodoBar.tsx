@@ -3,7 +3,7 @@ import { Circle, CircleCheck, CircleDot } from 'lucide-react';
 import { useMemo } from 'react';
 import { latestPinnedTodos } from '@/lib/pinnedTodos';
 import { cn } from '@/lib/utils';
-import { useSessionsStore } from '@/stores/sessions';
+import { type Conversation, useSessionsStore } from '@/stores/sessions';
 import { useSettingsStore } from '@/stores/settings';
 
 /** ✓/●/○ 清单；时间线 todo 行与输入框上方「当前进度」弹层共用 */
@@ -49,9 +49,30 @@ export function TodoList({ todos }: { todos: TodoItem[] }) {
  */
 export function usePinnedTodos(conversationId: string): { id: string; todos: TodoItem[] } | null {
   const enabled = useSettingsStore((s) => s.pinUnfinishedTodos);
-  const messages = useSessionsStore((s) => s.conversations[conversationId]?.messages);
-  return useMemo(
-    () => (enabled && messages ? latestPinnedTodos(messages) : null),
-    [enabled, messages]
-  );
+  const select = useMemo(() => {
+    let previous: ReturnType<typeof latestPinnedTodos> = null;
+    let lastMessages: Conversation['messages'] | undefined;
+    return (state: { conversations: Record<string, Conversation> }) => {
+      const messages = enabled ? state.conversations[conversationId]?.messages : undefined;
+      if (messages === lastMessages) return previous;
+      lastMessages = messages;
+      const next = messages ? latestPinnedTodos(messages) : null;
+      // 快照会重建整表，内容与顺序相同就复用上次的选择结果。
+      const before = previous?.todos;
+      if (
+        next &&
+        before &&
+        next.id === previous?.id &&
+        (next.todos === before ||
+          (next.todos.length === before.length &&
+            next.todos.every(
+              (item, i) => item.content === before[i].content && item.status === before[i].status
+            )))
+      )
+        return previous;
+      previous = next;
+      return next;
+    };
+  }, [conversationId, enabled]);
+  return useSessionsStore(select);
 }

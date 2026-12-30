@@ -4,7 +4,12 @@ import {
   restoreSkillCommands,
 } from '@shared/skillCommands';
 import { describe, expect, it } from 'vitest';
-import { PROJECTED_FILE_CHANGE_LIMIT, PROJECTED_TEXT_LIMIT, projectMessage } from './projection';
+import {
+  hasAssistantOutput,
+  PROJECTED_FILE_CHANGE_LIMIT,
+  PROJECTED_TEXT_LIMIT,
+  projectMessage,
+} from './projection';
 
 describe('projectMessage', () => {
   it.each(['string', 'parts'])(
@@ -833,5 +838,119 @@ describe('projectMessage', () => {
       type: 'text',
       text: `Read image file [image/png]\n\n${resizeHint}`,
     });
+  });
+});
+
+describe('流式思考结束标记', () => {
+  it.each([
+    { content: 'text' },
+    { content: [{ type: 'thinking', thinking: 'wait' }] },
+    { content: [{ type: 'text', text: ' \n\t' }] },
+    { content: [{ type: 'text', text: '<memory_snapshot>hidden</memory_snapshot>' }] },
+    { content: [{ type: 'text', text: ' '.repeat(PROJECTED_TEXT_LIMIT + 1) }] },
+    { content: [{ type: 'toolCall', arguments: { nested: true } }] },
+    { content: [{ type: 'image', data: 'data', mimeType: 'image/png' }] },
+    { content: [{ type: 'image', data: 'missing mime' }] },
+    { content: [null, { type: 'thinking' }, { type: 'text', text: 'answer' }] },
+  ])('与 assistant 正文投影一致 #%#', ({ content }) => {
+    const raw = { role: 'assistant', content };
+    const visible = projectMessage(raw)?.content.some(
+      (part) =>
+        (part.type === 'text' && part.text.trim()) ||
+        part.type === 'toolCall' ||
+        part.type === 'image'
+    );
+    expect(hasAssistantOutput(raw)).toBe(visible);
+  });
+});
+
+describe('工具参数的 JSON 安全投影', () => {
+  function args(value: unknown, name = 'read') {
+    const part = projectMessage({
+      role: 'assistant',
+      content: [{ type: 'toolCall', id: 'call', name, arguments: value }],
+    })?.content[0];
+    if (part?.type !== 'toolCall') throw new Error('missing tool call');
+    return part.arguments;
+  }
+
+  it('只截断祖先循环，保留共享子树和数组位置', () => {
+    const shared = { text: 'kept' };
+    const list: unknown[] = [shared];
+    list.push(list);
+    const source: Record<string, unknown> = { a: shared, b: shared, list };
+    source.self = source;
+    const result = args(source);
+    expect(result).toStrictEqual({ a: shared, b: shared, list: [shared, null] });
+    expect(JSON.stringify(result)).toContain('kept');
+    expect(args({ ...source, ref: 'global:secret' }, 'read_context')).toMatchObject({
+      ref: 'global:redacted',
+      a: shared,
+    });
+    expect(
+      args({ ...source, scope: 'global', entry: { body: 'private' } }, 'memory_write')
+    ).toBeDefined();
+    expect(
+      JSON.stringify(
+        args({ ...source, scope: 'global', entry: { body: 'private' } }, 'memory_write')
+      )
+    ).not.toContain('private');
+  });
+
+  it('丢弃不可表示的属性，数组原位补 null，异常 toJSON 不影响兄弟键', () => {
+    const invalid = [
+      1n,
+      () => 1,
+      Symbol('x'),
+      undefined,
+      {
+        toJSON() {
+          throw new Error('bad');
+        },
+      },
+    ];
+    for (const item of invalid) expect(args(item)).toBeUndefined();
+    const result = args({
+      ...invalid,
+      list: [...invalid, NaN, Infinity, -Infinity],
+      n: NaN,
+      flag: false,
+      empty: null,
+      at: new Date(0),
+      invalidDate: new Date(NaN),
+      nested: { toJSON: (key: string) => ({ key }) },
+    });
+    expect(result).toStrictEqual({
+      list: Array(8).fill(null),
+      n: null,
+      flag: false,
+      empty: null,
+      at: new Date(0).toISOString(),
+      invalidDate: null,
+      nested: { key: 'nested' },
+    });
+    expect(JSON.parse(JSON.stringify(result))).toEqual(result);
+  });
+
+  it('只复制自有可枚举键，不能经 __proto__ 注入原型', () => {
+    const source = { ['__proto__']: { injected: true }, own: 42 };
+    Object.setPrototypeOf(source, { inherited: 1 });
+    Object.defineProperty(source, 'hidden', { value: 2 });
+    const result = args(source);
+    expect(result).toMatchObject({ own: 42 });
+    expect(result).not.toHaveProperty('injected');
+    expect(result).not.toHaveProperty('inherited');
+    expect(result).not.toHaveProperty('hidden');
+    expect({}).not.toHaveProperty('injected');
+  });
+
+  it('超深嵌套截断后保留外层', () => {
+    let nested: unknown = 'bottom';
+    for (let i = 0; i < 10000; i++) nested = { nested };
+    const result = args({ nested, keep: 'outer' });
+    expect(result).toMatchObject({ keep: 'outer' });
+    const json = JSON.stringify(result);
+    expect(json).not.toContain('bottom');
+    expect(json.match(/nested/g)?.length).toBeLessThanOrEqual(32);
   });
 });

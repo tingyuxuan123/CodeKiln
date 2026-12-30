@@ -190,6 +190,7 @@ export function applyHistoryPage(
   return {
     ...state,
     messages: [...page.messages, ...state.messages],
+    fileMutationRev: nextFileMutationRev(state),
     historyBaseIndex: page.baseIndex,
   };
 }
@@ -254,6 +255,8 @@ export interface SessionProjection {
   status: NodeStatus;
   error?: string;
   messages: TimelineMessage[];
+  /** 会话内已完成的文件操作或权威窗口变化时递增，供 Dock 低成本订阅。 */
+  fileMutationRev: number;
   draftText?: string;
   draftImages?: AttachedImage[];
   draftAppend?: boolean;
@@ -303,6 +306,7 @@ export interface SessionProjection {
 export const emptyProjection: SessionProjection = {
   status: 'idle',
   messages: [],
+  fileMutationRev: 0,
   customEntries: [],
   commands: [],
   dispatchMainEvents: {},
@@ -314,6 +318,56 @@ export const emptyProjection: SessionProjection = {
   subagents: [],
   toolOutputs: {},
 };
+
+export function nextFileMutationRev(state: SessionProjection): number {
+  return (state.fileMutationRev ?? 0) + 1;
+}
+
+// 与 completedEditWriteFingerprint 同口径。只检查被替换的调用或结果，
+// 文本帧不访问历史，参数流在收到结果前不触发刷新。
+function touchesCompletedFileTool(
+  message: ProjectedMessage | undefined,
+  messages: readonly ProjectedMessage[]
+): boolean {
+  if (message?.role === 'assistant') {
+    return message.content.some((part) => {
+      if (part.type !== 'toolCall' || !part.id) return false;
+      if (part.name === 'apply_patch') {
+        return messages.some(
+          (m) =>
+            m.role === 'toolResult' &&
+            m.toolCallId === part.id &&
+            m.toolName === 'apply_patch' &&
+            m.fileChanges?.length
+        );
+      }
+      if (part.name !== 'edit' && part.name !== 'write') return false;
+      return messages.some(
+        (m) => m.role === 'toolResult' && m.toolCallId === part.id && !m.isError
+      );
+    });
+  }
+  if (message?.role !== 'toolResult' || !message.toolCallId) return false;
+  const id = message.toolCallId;
+  // edit/write 只按调用 ID 配对（旧结果可以没有 toolName）。重复 ID 的失败结果
+  // 也可能遮住之前的成功结果，删除失败结果则会重新露出成功记录。
+  return Boolean(
+    messages.findLast(
+      (m) =>
+        m.role === 'assistant' &&
+        m.content.some((part) => {
+          if (part.type !== 'toolCall' || part.id !== id) return false;
+          if (part.name === 'apply_patch')
+            return message.toolName === 'apply_patch' && message.fileChanges?.length;
+          if (part.name !== 'edit' && part.name !== 'write') return false;
+          return (
+            !message.isError ||
+            messages.some((r) => r.role === 'toolResult' && r.toolCallId === id && !r.isError)
+          );
+        })
+    )
+  );
+}
 
 const eventIdentity = (event: RendererAgentEvent): SessionIdentity | null => {
   if (event.type === 'worker-exited' || event.type === 'snapshot') return null;
@@ -344,6 +398,7 @@ export function applyAgentEvent(
 ): SessionProjection {
   // persist 旧数据可能缺后加字段，入口统一归一，避免事件处理访问 undefined。
   const state: SessionProjection =
+    rawState.fileMutationRev != null &&
     rawState.pendingApprovals &&
     rawState.pendingAsks &&
     rawState.backgroundTasks &&
@@ -354,6 +409,7 @@ export function applyAgentEvent(
       ? rawState
       : {
           ...rawState,
+          fileMutationRev: rawState.fileMutationRev ?? 0,
           toolOutputs: rawState.toolOutputs ?? {},
           toolStartedAt: rawState.toolStartedAt ?? {},
           customEntries: rawState.customEntries ?? [],
@@ -419,6 +475,7 @@ export function applyAgentEvent(
       deliveryReview:
         sameGeneration && snapshot.status === 'idle' ? state.deliveryReview : undefined,
       messages: tail.length > 0 ? [...authoritative, ...tail] : authoritative,
+      fileMutationRev: nextFileMutationRev(state),
       customEntries: snapshot.customEntries ?? [],
       commands: snapshot.commands,
       requestBody: snapshot.requestBody,
@@ -647,7 +704,8 @@ export function applyAgentEvent(
         // 丢正文只推 seq：不能续 lastOutputAt，否则 stall watchdog 把脱节心跳当成输出
         return { ...current, lastSeq: event.seq, snapshotOutOfSync: true };
       }
-      const hasOutput = isVisibleGenerationOutput(event.message, authoritative[localIndex]);
+      const previous = authoritative[localIndex];
+      const hasOutput = isVisibleGenerationOutput(event.message, previous);
       authoritative[localIndex] = event.message;
       // 同文本的 user upsert 到达 = 回显对应的真消息落地，消费掉避免重复
       if (event.message.role === 'user' && tail.length > 0) {
@@ -674,6 +732,11 @@ export function applyAgentEvent(
       return {
         ...current,
         messages: [...authoritative, ...tail],
+        fileMutationRev:
+          touchesCompletedFileTool(previous, current.messages) ||
+          touchesCompletedFileTool(event.message, authoritative)
+            ? nextFileMutationRev(current)
+            : current.fileMutationRev,
         ...(settledTool
           ? {
               toolOutputs: omitKeys(current.toolOutputs, settledTool),
@@ -824,6 +887,7 @@ export function applyAgentEvent(
           ...current,
           deliveryReview: undefined,
           messages: current.messages.slice(0, localKeep),
+          fileMutationRev: nextFileMutationRev(current),
           lastSeq: event.seq,
         };
       }
@@ -831,6 +895,7 @@ export function applyAgentEvent(
         ...current,
         deliveryReview: undefined,
         messages: current.messages.filter((message) => message.optimistic),
+        fileMutationRev: nextFileMutationRev(current),
         historyBaseIndex: undefined,
         snapshotOutOfSync: localKeep < 0 || current.snapshotOutOfSync,
         lastSeq: event.seq,

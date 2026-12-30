@@ -1,6 +1,6 @@
 import { LoaderCircle, ShieldAlert } from 'lucide-react';
 import type { ReactNode } from 'react';
-import { useMemo } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { useI18n } from '@/i18n';
 import { cn } from '@/lib/utils';
 import { useSessionsStore } from '@/stores/sessions';
@@ -13,8 +13,7 @@ import { summarizeWorkbench } from './statusBarSummary';
  */
 export function StatusBar({ className }: { className?: string }) {
   const { t } = useI18n();
-  const conversations = useSessionsStore((s) => s.conversations);
-  const summary = useMemo(() => summarizeWorkbench(conversations), [conversations]);
+  const summary = useSessionsStore(useShallow((s) => summarizeWorkbench(s.conversations)));
 
   if (summary.waiting === 0 && summary.running === 0) return null;
 

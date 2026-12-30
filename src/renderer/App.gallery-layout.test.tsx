@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useDesignRegistry } from '@/features/design/host/registry';
 import { GALLERY_VIEW_ID } from '@/features/design/vetta/src/tab-ids';
 import { useImageStudioStore } from '@/features/imageStudio/store';
+import { IS_MAC } from '@/lib/keybindings';
 import { useSessionsStore } from '@/stores/sessions';
 import { useSettingsStore } from '@/stores/settings';
 import { useSidebarStore } from '@/stores/sidebar';
@@ -49,6 +50,8 @@ const shell = vi.hoisted(() => {
     });
   const api = withFallback({
     env: { platform: 'darwin' },
+    browser: { listSearchableTabs: async () => [] },
+    sshConnections: { list: async () => [] },
     settings: { read: async () => ({}), writeKey: async () => true },
     sourceAuthority: {
       read: async () => ({ projects: [], conversations: [] }),
@@ -57,6 +60,7 @@ const shell = vi.hoisted(() => {
   });
   (window as unknown as { electronAPI: unknown }).electronAPI = api;
   return {
+    search: vi.fn(),
     sidebar: { width: undefined as number | undefined, collapsed: false, mounts: 0 },
     mark: (slot: string) => () => <div data-slot={slot} />,
   };
@@ -118,9 +122,16 @@ vi.mock('@/components/oauth/OauthCredentialBootstrap', () => ({
   OauthCredentialBootstrap: () => null,
 }));
 vi.mock('@/components/onboarding/Onboarding', () => ({ Onboarding: () => null }));
-vi.mock('@/components/search/WorkspaceSearchDialog', () => ({
-  WorkspaceSearchDialog: () => null,
-}));
+vi.mock('@/components/search/WorkspaceSearchDialog', async (original) => {
+  const { WorkspaceSearchDialog } =
+    await original<typeof import('@/components/search/WorkspaceSearchDialog')>();
+  return {
+    WorkspaceSearchDialog: (props: React.ComponentProps<typeof WorkspaceSearchDialog>) => {
+      shell.search(props.open);
+      return <WorkspaceSearchDialog {...props} />;
+    },
+  };
+});
 vi.mock('@/features/imageStudio/ImageStudio', () => ({ ImageStudio: shell.mark('image-studio') }));
 vi.mock('@/features/design/DesignRuntimeHost', () => ({ DesignRuntimeHost: () => null }));
 vi.mock('@/features/design/DesignWindowRelay', () => ({ DesignWindowRelay: () => null }));
@@ -434,4 +445,39 @@ it('经典布局保留独立标题栏，不把会话页签条当作窗口标题�
     container.querySelector('[data-slot="app-rail"] [data-slot="update-rail"]')
   ).not.toBeNull();
   expect(container.querySelectorAll('[data-slot="update-rail"]')).toHaveLength(1);
+});
+
+it('关闭时不挂载搜索，Mod+K 直接打开，Escape 卸载后重新打开为空查询', async () => {
+  shell.search.mockClear();
+  await mountApp();
+  expect(shell.search).not.toHaveBeenCalled();
+  const key = (key: string) =>
+    act(async () => {
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key,
+          metaKey: IS_MAC && key === 'k',
+          ctrlKey: !IS_MAC && key === 'k',
+        })
+      );
+    });
+  const input = () => document.querySelector<HTMLInputElement>('[role="dialog"] input');
+  await key('k');
+  expect(shell.search).toHaveBeenCalledWith(true);
+  const first = input()!;
+  expect(first.value).toBe('');
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(
+      first,
+      'needle'
+    );
+    first.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  expect(first.value).toBe('needle');
+  await key('Escape');
+  expect(input()).toBeNull();
+  expect(shell.search).not.toHaveBeenCalledWith(false);
+  await key('k');
+  expect(input()).not.toBe(first);
+  expect(input()?.value).toBe('');
 });

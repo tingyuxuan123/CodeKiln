@@ -134,6 +134,7 @@ import {
   canWithdrawMessage,
   emptyProjection,
   isVisibleGenerationOutput,
+  nextFileMutationRev,
   rewindTruncatedNeedsSnapshotResync,
   type SessionProjection,
   type TimelineMessage,
@@ -280,7 +281,7 @@ export interface Conversation extends SessionProjection {
   /** 静音：不再发系统通知和配对推送（归档/删除时清掉）。随 partialize 持久化 */
   muted?: boolean;
   /**
-   * 最后活跃时刻（最后一条消息的 timestamp）。partialize 剥离 messages 前写入，
+   * 最后活跃时刻。首条消息和轮末推进，流式续写不刷新，
    * 重启后侧栏排序靠它——否则回落 createdAt，「昨晚建、今早用」的会话会掉序消失
    */
   lastActiveAt?: number;
@@ -851,7 +852,10 @@ export const useSessionsStore = create<SessionsState>()(
             conversationId,
             patch(state, conversationId, {
               ...(keep !== null && keep < current.messages.length
-                ? { messages: current.messages.slice(0, keep) }
+                ? {
+                    messages: current.messages.slice(0, keep),
+                    fileMutationRev: nextFileMutationRev(current),
+                  }
                 : {}),
               rewinding: true,
               historyLoadAttempted: true,
@@ -893,6 +897,7 @@ export const useSessionsStore = create<SessionsState>()(
             rewindKeepAbsolute.delete(conversationId);
             return patch(state, conversationId, {
               messages: before.messages,
+              fileMutationRev: nextFileMutationRev(current),
               historyBaseIndex: before.historyBaseIndex,
               rewinding: undefined,
               restoringFiles: undefined,
@@ -1092,6 +1097,7 @@ export const useSessionsStore = create<SessionsState>()(
           set((state) =>
             patch(state, conversationId, {
               messages: timeline.messages,
+              fileMutationRev: nextFileMutationRev(state.conversations[conversationId]),
               customEntries: timeline.customEntries,
               historyBaseIndex: result.source === 'tail' ? result.baseIndex : undefined,
               historyPartial: result.source === 'history' ? result.projection.partial : undefined,
@@ -1351,16 +1357,19 @@ export const useSessionsStore = create<SessionsState>()(
                   title,
                   compaction: snapshot.compaction,
                   compactionNoticeAt: snapshot.compactionNoticeAt,
+                  lastActiveAt:
+                    next.status === 'running'
+                      ? (conversation.lastActiveAt ?? next.messages[0]?.timestamp)
+                      : bodyLastActiveAt(
+                          next.messages,
+                          bodyLastActiveAt(conversation.messages, conversation.lastActiveAt)
+                        ),
                   ...(keepBody
                     ? {}
                     : {
                         messages: [],
                         customEntries: [],
                         snapshotOutOfSync: true,
-                        lastActiveAt: bodyLastActiveAt(
-                          next.messages,
-                          bodyLastActiveAt(conversation.messages, conversation.lastActiveAt)
-                        ),
                         historyBaseIndex: undefined,
                         historyLoading: undefined,
                         ...(droppingBody ? { historyLoadAttempted: undefined } : {}),
@@ -1427,6 +1436,7 @@ export const useSessionsStore = create<SessionsState>()(
                     hasAuthoritativeMessages(conversation.messages)
                       ? {
                           messages: [],
+                          fileMutationRev: nextFileMutationRev(conversation),
                           customEntries: [],
                           lastActiveAt: bodyLastActiveAt(
                             conversation.messages,
@@ -1481,6 +1491,7 @@ export const useSessionsStore = create<SessionsState>()(
             if (existing?.generation === event.identity.generation) return state;
             let child: Conversation = {
               ...emptyProjection,
+              fileMutationRev: existing ? nextFileMutationRev(existing) : 0,
               generation: event.identity.generation,
               lastSeq: event.seq,
               id: childId,
@@ -1662,6 +1673,7 @@ export const useSessionsStore = create<SessionsState>()(
                   }
                 : {
                     ...emptyProjection,
+                    fileMutationRev: existing ? nextFileMutationRev(existing) : 0,
                     ...(metadata
                       ? {
                           generation: metadata.childGeneration,
@@ -1880,14 +1892,21 @@ export const useSessionsStore = create<SessionsState>()(
           }
           // 正文不落地，但可见输出仍要续心跳，否则 watchdog 会把后台仍在跑的会话当卡死。
           // 没有旧正文可比对，重复快照也算；代价只是最多每 5s 一次写入。
-          // 新消息的时间戳推进 lastActiveAt，流式续写同一条消息不重复写
+          // 冷会话没有正文可比。只在首条建立时记时间，之后由轮末事件推进。
           const now = Date.now();
           const heartbeat =
             event.type === 'message-upsert' &&
             currentConversation.status === 'running' &&
             now - (currentConversation.lastOutputAt ?? 0) >= COLD_HEARTBEAT_INTERVAL_MS &&
             isVisibleGenerationOutput(event.message);
-          const activeAt = event.type === 'message-upsert' ? event.message.timestamp : undefined;
+          const activeAt =
+            event.type === 'message-upsert' &&
+            event.index === 0 &&
+            (event.seq === 1 ||
+              !currentConversation.lastActiveAt ||
+              currentConversation.lastActiveAt === currentConversation.createdAt)
+              ? event.message.timestamp
+              : undefined;
           const advance =
             activeAt !== undefined && activeAt > (currentConversation.lastActiveAt ?? 0);
           if (heartbeat || advance) {
@@ -1939,8 +1958,23 @@ export const useSessionsStore = create<SessionsState>()(
               });
             }
           }
+          const firstMessage =
+            event.type === 'message-upsert' &&
+            event.index === 0 &&
+            !hasAuthoritativeMessages(conversation.messages);
+          const settled =
+            event.type === 'turn-completed' ||
+            event.type === 'turn-failed' ||
+            (conversation.status === 'running' && next.status !== 'running');
           return patch(state, id, {
             ...next,
+            ...(next !== conversation && (firstMessage || settled)
+              ? {
+                  lastActiveAt: next.messages.length
+                    ? bodyLastActiveAt(next.messages, conversation.lastActiveAt)
+                    : Date.now(),
+                }
+              : {}),
             ...(event.type === 'turn-completed' && next !== conversation
               ? {
                   deliveryReview: deliveryReviewForTurn(
@@ -2027,6 +2061,7 @@ export const useSessionsStore = create<SessionsState>()(
             (next.messages.length > 0 || next.customEntries.length > 0)
               ? {
                   messages: [],
+                  fileMutationRev: nextFileMutationRev(next),
                   customEntries: [],
                   lastActiveAt: bodyLastActiveAt(next.messages, conversation.lastActiveAt),
                   historyBaseIndex: undefined,
@@ -3445,6 +3480,7 @@ export const useSessionsStore = create<SessionsState>()(
               started: false,
               sessionFile: undefined,
               messages: [],
+              fileMutationRev: nextFileMutationRev(state.conversations[id] ?? conversation),
               queuedMessages: [],
               pendingApprovals: [],
               pendingAsks: [],
@@ -3945,6 +3981,7 @@ export const useSessionsStore = create<SessionsState>()(
                   ? state
                   : patch(state, id, {
                       ...next,
+                      fileMutationRev: nextFileMutationRev(next),
                       // 手动重读只替换正文等部分字段，不能代替自动快照恢复全部投影。
                       snapshotOutOfSync: true,
                       historyLoadAttempted: true,
@@ -4708,6 +4745,17 @@ export const useSessionsStore = create<SessionsState>()(
       storage: createElectronPersistStorage(),
       // 只存元数据：messages 由 worker snapshot 补回（刷新场景）；app 重启后拿不回则标结束
       partialize: (state) => cachedPartializeSessions(state),
+      // persist 默认只浅合并顶层，冷会话不会经过 emptyProjection。缺少累计计时会让首轮结算变成 NaN。
+      merge: (persisted, current) => {
+        const state = { ...current, ...(persisted as Partial<SessionsState>) };
+        state.conversations = Object.fromEntries(
+          Object.entries(state.conversations).map(([id, row]) => [
+            id,
+            row.activeMs == null ? { ...row, activeMs: 0 } : row,
+          ])
+        );
+        return state;
+      },
       onRehydrateStorage: () => (_state, error) => {
         if (!error) openPersistWriteGate('enso-conversations');
         // 刷新时 worker 仍活着：只补当前正在看的会话正文。其它会话点开再 snapshot。
@@ -4803,6 +4851,7 @@ async function hydrateParentHistoryTail(conversationId: string): Promise<void> {
         [conversationId]: {
           ...latest,
           messages: optimistic.length > 0 ? [...result.messages, ...optimistic] : result.messages,
+          fileMutationRev: nextFileMutationRev(latest),
           snapshotOutOfSync: true,
           historyBaseIndex: result.baseIndex > 0 ? result.baseIndex : undefined,
         },
@@ -4825,6 +4874,20 @@ function markParentHistoryAttempted(conversationId: string): void {
   });
 }
 
+function publishEvictedBodies(
+  previous: Record<string, Conversation>,
+  next: Record<string, Conversation>,
+  candidates: object = next
+): void {
+  if (next === previous) return;
+  // 驱逐函数只复制被清空的会话，发布前同步推进这些会话的文件版本。
+  for (const id of Object.keys(candidates)) {
+    if (next[id] !== previous[id])
+      next[id] = { ...next[id], fileMutationRev: nextFileMutationRev(previous[id]) };
+  }
+  useSessionsStore.setState({ conversations: next });
+}
+
 function sweepColdMessages(current = useSessionsStore.getState()): void {
   const next = evictColdMessages(
     current.conversations,
@@ -4834,7 +4897,7 @@ function sweepColdMessages(current = useSessionsStore.getState()): void {
     MESSAGE_CACHE_TTL_MS,
     hotSessionIds(current.conversations)
   );
-  if (next !== current.conversations) useSessionsStore.setState({ conversations: next });
+  publishEvictedBodies(current.conversations, next);
 }
 
 function sweepExpiredStamps(current = useSessionsStore.getState()): void {
@@ -4846,7 +4909,7 @@ function sweepExpiredStamps(current = useSessionsStore.getState()): void {
     MESSAGE_CACHE_TTL_MS,
     hotSessionIds(current.conversations)
   );
-  if (next !== current.conversations) useSessionsStore.setState({ conversations: next });
+  publishEvictedBodies(current.conversations, next, lastViewedAt);
 }
 
 /** 只等待最早到期的离开时间。已过期的由 sweep 立刻清，不排 0 延迟以免空转。 */

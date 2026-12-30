@@ -58,11 +58,15 @@ describe('usePacedStreamingText', () => {
   let nextFrame = 1;
   let now = 0;
   let committedTexts: string[];
+  let committedTimes: number[];
+  let renders: number;
 
   function Host({ text, streaming }: { text: string; streaming: boolean }) {
+    renders++;
     const displayed = usePacedStreamingText(text, streaming);
     useLayoutEffect(() => {
       committedTexts.push(displayed);
+      committedTimes.push(now);
     }, [displayed]);
     return createElement('div', { 'data-out': '' }, displayed);
   }
@@ -71,12 +75,16 @@ describe('usePacedStreamingText', () => {
     await act(async () => {
       const cbs = [...frames.values()];
       frames.clear();
+      vi.advanceTimersByTime(dtMs);
       now += dtMs;
       for (const cb of cbs) cb(now);
     });
   }
 
   beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    renders = 0;
+    committedTimes = [];
     frames = new Map();
     nextFrame = 1;
     now = 0;
@@ -99,6 +107,7 @@ describe('usePacedStreamingText', () => {
   afterEach(async () => {
     await act(async () => root.unmount());
     container.remove();
+    vi.useRealTimers();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
@@ -112,6 +121,8 @@ describe('usePacedStreamingText', () => {
     expect(container.textContent).toBe('已有文本');
     expect(frames.size).toBeGreaterThan(0);
 
+    await flushOneFrame(16);
+    expect(container.textContent).toBe('已有文本');
     await flushOneFrame(16);
     const afterOne = container.textContent ?? '';
     expect(afterOne.length).toBeGreaterThan('已有文本'.length);
@@ -137,7 +148,9 @@ describe('usePacedStreamingText', () => {
       await flushOneFrame(8);
     }
     expect(committedTexts.length).toBeGreaterThan(0);
-    expect(committedTexts.length).toBeLessThanOrEqual(20);
+    for (let i = 1; i < committedTimes.length; i++) {
+      expect(committedTimes[i] - committedTimes[i - 1]).toBeGreaterThanOrEqual(24);
+    }
     expect(container.textContent).toBe(full);
     expect(frames.size).toBe(0);
     for (let index = 0; index < committedTexts.length; index += 1) {
@@ -156,6 +169,40 @@ describe('usePacedStreamingText', () => {
     await flushOneFrame(8);
     expect(container.textContent).toBe('AB');
     expect(frames.size).toBe(0);
+  });
+
+  it.each(['A短', 'A未'])(
+    '积压期间即使仍共享已显示前缀，目标切换到 %s 也立即同步',
+    async (next) => {
+      const render = (text: string) =>
+        act(async () => root.render(createElement(Host, { text, streaming: true })));
+      await render('A');
+      await render('A未完成的消息');
+      renders = 0;
+      await render(next);
+      expect(renders).toBeLessThanOrEqual(2);
+      renders = 0;
+      await render(next);
+      expect(renders).toBe(1);
+      expect(container.textContent).toBe(next);
+      expect(frames.size).toBe(0);
+      await render(`${next}！`);
+      expect(container.textContent).toBe(next);
+      await flushOneFrame(24);
+      expect(container.textContent).toBe(`${next}！`);
+      expect(frames.size).toBe(0);
+    }
+  );
+
+  it('按会话 key 切换时间线时清除旧帧，新会话同前缀文本立即显示', async () => {
+    const render = (key: string, text: string) =>
+      act(async () => root.render(createElement(Host, { key, text, streaming: true })));
+    await render('first', '相同');
+    await render('first', '相同前缀');
+    expect(frames.size).toBe(1);
+    await render('second', '相同前缀新会话');
+    expect(frames.size).toBe(0);
+    expect(container.textContent).toBe('相同前缀新会话');
   });
 
   it('disables pacing under prefers-reduced-motion: reduce', async () => {

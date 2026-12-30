@@ -57,7 +57,7 @@ import { fileViewerKey, pluginFileViewersFor, usePluginFileViewers } from '@/plu
 import { PluginFrame } from '@/plugins/PluginView';
 import { useSessionsStore } from '@/stores/sessions';
 import { hasAuthoritativeMessages } from '@/stores/sessions/messageCache';
-import { buildTimeline, completedEditWriteFingerprint } from '@/stores/sessions/timeline';
+import { buildTimeline } from '@/stores/sessions/timeline';
 import { sessionWorkspaceCwd } from '@/stores/sessions/workspaceCwd';
 import { useSettingsStore } from '@/stores/settings';
 import { FileExternalOpenButton } from './FileExternalOpenButton';
@@ -171,9 +171,10 @@ const EMPTY_MESSAGES: ProjectedMessage[] = [];
 interface FilesViewProps {
   conversationId: string;
   projectId: string;
+  visible?: boolean;
 }
 
-export function FilesView({ conversationId, projectId }: FilesViewProps) {
+export function FilesView({ conversationId, projectId, visible = true }: FilesViewProps) {
   const { t } = useI18n();
   const pluginViewers = usePluginFileViewers();
   const [wordWrap, setWordWrap] = useState<boolean>(() => readWordWrapPreference());
@@ -699,11 +700,12 @@ export function FilesView({ conversationId, projectId }: FilesViewProps) {
   const historyBaseIndex = useSessionsStore(
     (s) => s.conversations[conversationId]?.historyBaseIndex
   );
-  const editWriteKey = useSessionsStore((s) =>
-    completedEditWriteFingerprint(s.conversations[conversationId]?.messages ?? EMPTY_MESSAGES)
+  const fileMutationRev = useSessionsStore((s) =>
+    visible ? (s.conversations[conversationId]?.fileMutationRev ?? 0) : 0
   );
   const completedTimeline = useMemo(() => {
-    void editWriteKey;
+    if (!visible) return null;
+    void fileMutationRev;
     const conversation = useSessionsStore.getState().conversations[conversationId];
     return buildTimeline(
       conversation?.messages ?? EMPTY_MESSAGES,
@@ -711,17 +713,17 @@ export function FilesView({ conversationId, projectId }: FilesViewProps) {
       conversation?.customEntries ?? [],
       root
     );
-  }, [conversationId, editWriteKey, root, running]);
+  }, [conversationId, fileMutationRev, root, running, visible]);
   // 已完成的 edit/write 路径按次序折成字符串 key（不去重，同文件再改一次 key 也变）
   const editedRelsKey = useMemo(
     () =>
       completedTimeline
-        .flatMap((item) => {
+        ?.flatMap((item) => {
           if (item.kind !== 'tool' || item.state !== 'ok') return [];
           if (item.name !== 'edit' && item.name !== 'write') return [];
           return item.summary ? [item.summary] : [];
         })
-        .join('\n'),
+        .join('\n') ?? '',
     [completedTimeline]
   );
   useEffect(() => {
@@ -753,6 +755,7 @@ export function FilesView({ conversationId, projectId }: FilesViewProps) {
   }, [applyDisk, applyDiskImage, readFile, readImageFile, editedRelsKey]);
 
   const seenWritesRef = useRef<Set<string> | null>(null);
+  const hiddenBeforeBaseline = useRef(false);
   const seenWritesSessionRef = useRef(conversationId);
   const seenWritesEpochRef = useRef(historyBaseIndex);
 
@@ -847,11 +850,20 @@ export function FilesView({ conversationId, projectId }: FilesViewProps) {
       seenWritesEpochRef.current = epoch;
       seenWritesRef.current = null;
     }
+    if (!completedTimeline) {
+      hiddenBeforeBaseline.current = seenWritesRef.current === null;
+      return;
+    }
     const { refreshRels, nextSeen } = applyCompletedWrites(
       completedTimeline,
       seenWritesRef.current,
       hasAuthoritativeMessages(conversation?.messages ?? [])
     );
+    // 首次隐藏挂载时目录树已读盘，尚未建立 write 基线。补读目录，不展开历史路径。
+    if (hiddenBeforeBaseline.current && nextSeen) {
+      hiddenBeforeBaseline.current = false;
+      if (nextSeen.size > 0) bumpTree();
+    }
     seenWritesRef.current = nextSeen;
     if (refreshRels.length === 0) return;
     expandDirs(refreshRels.flatMap(ancestorDirs));

@@ -896,7 +896,7 @@ export default function App() {
         </DndContext>
       </div>
       {!onboarded && <Onboarding />}
-      <WorkspaceSearchDialog open={searchOpen} onOpenChange={setSearchOpen} />
+      {searchOpen && <WorkspaceSearchDialog open={searchOpen} onOpenChange={setSearchOpen} />}
       <AlertDialog
         open={closeRequestId !== null}
         onOpenChange={(open) => {

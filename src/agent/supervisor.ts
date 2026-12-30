@@ -250,7 +250,7 @@ import { PluginInjectionReceiver } from './pluginInjection';
 import { PluginMcpGateway } from './pluginMcpGateway';
 import { progressPreambleExtension } from './progressPreamble';
 import { createProjectSettingsManager } from './projectCode';
-import { projectMessage } from './projection';
+import { hasAssistantOutput, projectMessage } from './projection';
 import { promptCatalogExtension } from './promptCatalog';
 import { applyWorkerProxyEnv } from './proxyEnv';
 import {
@@ -491,9 +491,8 @@ interface ManagedSession {
   toolStartAt: Map<string, number>;
   designToolCalls: Map<string, DesignActivityCall[]>;
   toolTimings: Map<string, { durationMs: number; completedAt: number }>;
-  /** 流式增量合并窗口：窗口内只记下待发下标，窗口结束或遇到其他事件时发最新正文 */
-  upsertTimer?: ReturnType<typeof setTimeout>;
-  upsertPending?: number;
+  /** 只保留最近一次更新的原始消息，发送时才做投影。 */
+  streamingUpsert?: StreamWindow<{ index: number; raw: unknown }>;
   gate: ApprovalGate;
   asks: AskManager;
   pendingTaskReminders: string[];
@@ -1613,19 +1612,21 @@ export class SessionSupervisor {
         if (
           ifSynced?.generation === managed.identity.generation &&
           ifSynced.lastSeq === managed.seq &&
-          managed.upsertPending === undefined &&
+          !managed.streamingUpsert?.hasPending &&
           !managed.compaction &&
           // 热禁用 Plan 会移除 controller；inactive 时没有对应的状态事件。
           !managed.builtinDisabledTools?.includes('plan') &&
           !backgroundTasks.length
         )
           return;
+        // snapshotSession 会排空待发正文，水位必须在它之后读取。
+        const snapshot = this.snapshotSession(managed, backgroundTasks);
         this.options.emit({
           type: 'snapshot',
           sessionId,
           partial: true,
           snapshotSeq: managed.seq,
-          sessions: [this.snapshotSession(managed, backgroundTasks)],
+          sessions: [snapshot],
         });
         return;
       }
@@ -2566,6 +2567,7 @@ export class SessionSupervisor {
       }
       case 'rewind': {
         const managed = this.must(command.identity);
+        this.flushStreamingUpsert(managed);
         if (managed.status === 'running') {
           this.rejectRewind(managed, command.restoreFiles);
           return;
@@ -4530,9 +4532,13 @@ export class SessionSupervisor {
       ...(opts.checkpoints ? { checkpoints: opts.checkpoints } : {}),
       unsubscribe: () => {},
     };
-    managed.unsubscribe = session.subscribe((event) => {
+    const unsubscribe = session.subscribe((event) => {
       this.onSessionEvent(managed, event);
     });
+    managed.unsubscribe = () => {
+      unsubscribe();
+      this.flushStreamingUpsert(managed);
+    };
     this.sessions.set(identity.sessionId, managed);
     if (session.extensionRunner) {
       bindExtensionUI(
@@ -5078,6 +5084,7 @@ export class SessionSupervisor {
         );
       if (command.systemPrompt) parts.push(`<role>\n${command.systemPrompt}\n</role>`);
       if (command.context !== 'none' && !fork) {
+        this.flushStreamingUpsert(parent);
         const snapshot = snapshotMainConversation(parent.messages);
         if (snapshot) parts.push(`<conversation>\n${snapshot}\n</conversation>`);
       }
@@ -5488,22 +5495,18 @@ export class SessionSupervisor {
       case 'message_update': {
         const index = managed.messages.length - 1;
         const timing = managed.timings[index];
-        const projected = projectMessage(event.message);
         if (timing) {
-          if (timing.firstTokenMs === undefined) timing.firstTokenMs = Date.now();
-          if (
-            timing.thinkingEndMs === undefined &&
-            projected?.content.some(
-              (part) =>
-                (part.type === 'text' && part.text.trim()) ||
-                part.type === 'toolCall' ||
-                part.type === 'image'
-            )
-          ) {
-            timing.thinkingEndMs = Date.now();
+          timing.firstTokenMs ??= managed.lastActivityAt;
+          if (timing.thinkingEndMs === undefined && hasAssistantOutput(event.message)) {
+            timing.thinkingEndMs = managed.lastActivityAt;
           }
         }
-        this.replaceLastMessage(managed, projected, true);
+        managed.streamingUpsert ??= new StreamWindow(({ index, raw }) => {
+          if (this.sessions.get(managed.identity.sessionId) !== managed) return;
+          if (index !== managed.messages.length - 1) return;
+          this.replaceLastMessage(managed, projectMessage(raw));
+        });
+        managed.streamingUpsert.push({ index, raw: event.message });
         return;
       }
       case 'message_end': {
@@ -5907,11 +5910,7 @@ export class SessionSupervisor {
     });
   }
 
-  private replaceLastMessage(
-    managed: ManagedSession,
-    message: ProjectedMessage | null,
-    streaming = false
-  ): void {
+  private replaceLastMessage(managed: ManagedSession, message: ProjectedMessage | null): void {
     if (!message) return;
     if (managed.messages.length === 0) {
       this.upsertLocalMessage(managed, message);
@@ -5919,37 +5918,11 @@ export class SessionSupervisor {
     }
     const index = managed.messages.length - 1;
     managed.messages[index] = this.withTiming(managed, index, message);
-    if (!streaming) {
-      this.emitUpsert(managed, index);
-      return;
-    }
-    // 每次增量都下发整条消息：长回复的 IPC 体积与 renderer 重算随长度平方增长，按窗口合并
-    if (managed.upsertTimer) {
-      managed.upsertPending = index;
-      return;
-    }
     this.emitUpsert(managed, index);
-    this.armUpsertWindow(managed);
-  }
-
-  private armUpsertWindow(managed: ManagedSession): void {
-    managed.upsertTimer = setTimeout(() => {
-      managed.upsertTimer = undefined;
-      const index = managed.upsertPending;
-      if (index === undefined) return;
-      managed.upsertPending = undefined;
-      if (this.sessions.get(managed.identity.sessionId) !== managed) return;
-      this.emitUpsert(managed, index);
-      this.armUpsertWindow(managed);
-    }, STREAM_UPSERT_WINDOW_MS);
   }
 
   private flushStreamingUpsert(managed: ManagedSession): void {
-    if (managed.upsertTimer) clearTimeout(managed.upsertTimer);
-    managed.upsertTimer = undefined;
-    const index = managed.upsertPending;
-    managed.upsertPending = undefined;
-    if (index !== undefined) this.emitUpsert(managed, index);
+    managed.streamingUpsert?.flush();
   }
 
   private emitUpsert(managed: ManagedSession, index: number): void {
@@ -6038,6 +6011,7 @@ export class SessionSupervisor {
 
   /** 回退后只对齐长度，不把前缀逐条 upsert 回去。 */
   private replaceMessagesAfterRewind(managed: ManagedSession): void {
+    this.flushStreamingUpsert(managed);
     const projected = this.transcript(managed)
       .map(projectMessage)
       .filter((message): message is ProjectedMessage => message !== null)
@@ -6215,6 +6189,7 @@ export class SessionSupervisor {
   }
 
   private failTurn(managed: ManagedSession, error: string, undelivered = false): void {
+    this.flushStreamingUpsert(managed);
     // 中止后的失败收口同样要带上那条 Run id，否则 Main 侧 Run 停在 running
     const turnId = managed.currentTurnId ?? managed.pendingAbortRunId ?? randomUUID();
     managed.pendingAbortRunId = undefined;
@@ -6425,6 +6400,7 @@ export class SessionSupervisor {
   }
 
   private emitSessionMeta(managed: ManagedSession): void {
+    this.flushStreamingUpsert(managed);
     const limitsModel = limitsModelOf(managed.session);
     const contextWindow = positiveContextWindow(limitsModel);
     // 兜底 128K 与「端点声明 1M」在 UI 上必须能区分，否则占比看起来是精确值
@@ -6484,6 +6460,7 @@ export class SessionSupervisor {
     managed: ManagedSession,
     backgroundTasks = this.bgTasks.snapshot(managed.identity.sessionId)
   ): SessionSnapshot {
+    this.flushStreamingUpsert(managed);
     const pendingApprovals = managed.gate.snapshot();
     const pendingAsks = managed.asks.snapshot();
     const designToolActivity = [...managed.designToolCalls.values()].flat().slice(0, 128);
@@ -6525,11 +6502,13 @@ export class SessionSupervisor {
   /** worker 退出前 fail-closed 清理挂起 capability，并断开 MCP 子进程。 */
   shutdown(): Promise<void> {
     for (const controller of this.pluginAgentRuns.values()) controller.abort();
+    for (const controller of this.completeTextAborts.values()) controller.abort();
     this.pendingBuiltinTools.clear();
     clearInterval(this.evictionTimer);
     this.workspaceSwitch.clear();
     this.bgTasks.stopAll();
     for (const managed of this.sessions.values()) {
+      managed.unsubscribe();
       this.codeSearch.cancelSession(managed.identity.sessionId);
       cancelContinuousMemory(managed.session.sessionManager);
       managed.ensoApp?.cancelAll('Enso worker shutdown');
@@ -6609,6 +6588,7 @@ export class SessionSupervisor {
       const owner = [...this.sessions.values()].find((session) =>
         session.gate.snapshot().some((item) => item.requestId === info.requestId)
       );
+      if (owner) this.flushStreamingUpsert(owner);
       const recentMessages = recentReviewMessages(owner?.messages ?? []);
       if (owner?.reviewSecrets === null)
         return {
@@ -6704,6 +6684,7 @@ export class SessionSupervisor {
     try {
       if (!current() || !info.actionHash) return fallback('invalid');
       if (owner?.reviewSecrets === null) return fallback('error');
+      if (owner) this.flushStreamingUpsert(owner);
       const request = buildApprovalClassifierRequest(
         {
           actionHash: info.actionHash,
@@ -6925,21 +6906,7 @@ export class SessionSupervisor {
     markStreamed: () => void
   ) {
     const stream = runtime.streamSimple(model, context, options);
-    for await (const event of stream) {
-      if (options.signal.aborted) break;
-      if (!event || typeof event !== 'object') continue;
-      const type = (event as { type?: unknown }).type;
-      if (
-        type !== 'text_delta' &&
-        type !== 'thinking_delta' &&
-        type !== 'text_start' &&
-        type !== 'thinking_start' &&
-        type !== 'text_end' &&
-        type !== 'thinking_end'
-      ) {
-        continue;
-      }
-      const live = liveCompletionText((event as { partial?: unknown }).partial);
+    const updates = new StreamWindow<ReturnType<typeof liveCompletionText>>((live) => {
       markStreamed();
       this.options.emit({
         type: 'text-delta',
@@ -6947,6 +6914,29 @@ export class SessionSupervisor {
         text: live.text,
         ...(live.thinking ? { thinking: live.thinking } : {}),
       });
+    });
+    const flush = () => updates.flush();
+    options.signal.addEventListener('abort', flush, { once: true });
+    try {
+      for await (const event of stream) {
+        if (options.signal.aborted) break;
+        if (!event || typeof event !== 'object') continue;
+        const type = (event as { type?: unknown }).type;
+        if (
+          type !== 'text_delta' &&
+          type !== 'thinking_delta' &&
+          type !== 'text_start' &&
+          type !== 'thinking_start' &&
+          type !== 'text_end' &&
+          type !== 'thinking_end'
+        ) {
+          continue;
+        }
+        updates.push(liveCompletionText((event as { partial?: unknown }).partial));
+      }
+    } finally {
+      options.signal.removeEventListener('abort', flush);
+      flush();
     }
     return stream.result();
   }
@@ -7021,8 +7011,41 @@ export class SessionSupervisor {
 
 /** 投影 idle 但 pi 仍 streaming 时，等它真正空闲的上限；超时视为僵尸轮 */
 const ZOMBIE_TURN_WAIT_MS = 5_000;
-/** 流式增量下发间隔：约 20 帧/秒，肉眼连贯，长回复的 IPC 与 markdown 重算降一个量级 */
 const STREAM_UPSERT_WINDOW_MS = 32;
+
+/** 首帧立即发，窗口内只保留最新累计值。空窗口自行停止，结构边界同步排空。 */
+class StreamWindow<T extends object> {
+  private timer?: ReturnType<typeof setTimeout>;
+  private pending?: T;
+
+  constructor(private readonly emit: (value: T) => void) {}
+
+  get hasPending(): boolean {
+    return this.pending !== undefined;
+  }
+
+  push(value: T): void {
+    if (this.timer) {
+      this.pending = value;
+      return;
+    }
+    this.timer = setTimeout(() => {
+      this.timer = undefined;
+      const latest = this.pending;
+      this.pending = undefined;
+      if (latest) this.push(latest);
+    }, STREAM_UPSERT_WINDOW_MS);
+    this.emit(value);
+  }
+
+  flush(): void {
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = undefined;
+    const latest = this.pending;
+    this.pending = undefined;
+    if (latest) this.emit(latest);
+  }
+}
 
 /** 限时等 pi 空闲；true = 已空闲，false = 超时仍在跑 */
 export function waitIdleBounded(

@@ -28,6 +28,7 @@ vi.mock('./Markdown', () => ({ Markdown: () => null }));
 vi.mock('./EditDiff', () => ({ EditDiff: () => null }));
 vi.mock('./ReadFileView', () => ({ ReadFileView: () => null }));
 vi.mock('./snippetHighlighter', () => ({
+  cachedSnippet: () => undefined,
   codeToHtml: vi.fn(async () => '<pre><code>const x = 1</code></pre>'),
 }));
 
@@ -296,4 +297,49 @@ describe('conversation process beautification', () => {
     expect(renderTool('device_tap')).toContain('lucide-smartphone');
     expect(renderTool('tool_search')).toContain('lucide-search');
   });
+});
+
+it('keeps historical patches closed and lists stats before opening individual files', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const item: Extract<TimelineItem, { kind: 'tool' }> = {
+    kind: 'tool',
+    key: 'patch',
+    name: 'apply_patch',
+    summary: 'patch',
+    output: null,
+    state: 'ok',
+    edits: null,
+    writeContent: null,
+    todos: null,
+    durationMs: null,
+    agentMeta: null,
+    fileChanges: Array.from({ length: 20 }, (_, i) => ({
+      type: 'update',
+      path: `src/${i}.ts`,
+      oldText: 'a',
+      newText: 'b',
+      stats: { added: 40 + i, removed: 11, firstChangedLine: 1 },
+    })),
+  };
+  try {
+    await act(async () => root.render(<TimelineRow item={item} />));
+    expect(host.querySelector('[data-slot="tool-details"]')).toBeNull();
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>('button.group\\/tool-summary')?.click()
+    );
+    const files = host.querySelectorAll<HTMLButtonElement>(
+      '[data-slot="tool-details"] button[aria-expanded="false"]'
+    );
+    expect(files).toHaveLength(20);
+    expect(files[0].textContent).toContain('src/0.ts');
+    expect(files[0].textContent).toContain('+40');
+    expect(files[0].textContent).toContain('-11');
+    await act(async () => files[0].click());
+    expect(files[0].getAttribute('aria-expanded')).toBe('true');
+    expect(files[1].getAttribute('aria-expanded')).toBe('false');
+  } finally {
+    await act(async () => root.unmount());
+  }
 });

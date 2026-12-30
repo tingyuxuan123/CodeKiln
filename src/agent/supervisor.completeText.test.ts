@@ -253,10 +253,59 @@ describe('SessionSupervisor.completeText：stream 增量', () => {
     expect(mocks.streamSimple.mock.calls[0]?.[2]).toMatchObject({ reasoning: 'high' });
     expect(events).toEqual([
       { type: 'text-delta', requestId: 'btw-1', text: '', thinking: 'hmm' },
-      { type: 'text-delta', requestId: 'btw-1', text: 'hel', thinking: 'hmm' },
       { type: 'text-delta', requestId: 'btw-1', text: 'hello', thinking: 'hmm' },
       { type: 'text-completed', requestId: 'btw-1', text: 'hello' },
     ]);
+  });
+
+  it('快速 20 块只推首尾累计值，尾帧与最终结果一致', async () => {
+    const chunks = Array.from({ length: 20 }, (_, i) => String(i));
+    mocks.streamSimple.mockImplementationOnce(streaming(chunks));
+    const timers = vi.getTimerCount();
+    supervisor.handleCommand(complete([candidate('fast')]));
+    await flush();
+    expect(events).toMatchObject([
+      { type: 'text-delta', text: chunks[0] },
+      { type: 'text-delta', text: chunks.join('') },
+      { type: 'text-completed', text: chunks.join('') },
+    ]);
+    expect(vi.getTimerCount()).toBe(timers);
+  });
+
+  it.each(['error', 'abort', 'shutdown'])('%s 前同步排空最后的累计值，不留计时器', async (kind) => {
+    const finish = Promise.withResolvers<void>();
+    mocks.streamSimple.mockImplementationOnce((_model, _context, { signal }) => ({
+      async *[Symbol.asyncIterator]() {
+        for (const value of ['a', 'ab', 'abc'])
+          yield { type: 'text_delta', delta: value.at(-1), partial: live(value) };
+        await finish.promise;
+        yield { type: 'text_delta', delta: 'd', partial: live('abcd') };
+        yield { type: 'text_delta', delta: 'e', partial: live('abcde') };
+        if (kind === 'error') throw new Error('boom');
+        await new Promise((resolve) => signal.addEventListener('abort', resolve, { once: true }));
+      },
+      result: async () => text('', 'aborted'),
+    }));
+    const timers = vi.getTimerCount();
+    supervisor.handleCommand(complete([candidate('fast')]));
+    await flush();
+    await vi.advanceTimersByTimeAsync(31);
+    expect(events).toMatchObject([{ type: 'text-delta', text: 'a' }]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(events.at(-1)).toMatchObject({ type: 'text-delta', text: 'abc' });
+    finish.resolve();
+    await flush();
+    if (kind === 'shutdown') await supervisor.shutdown();
+    if (kind === 'abort')
+      supervisor.handleCommand({ type: 'abort-complete-text', requestId: 'btw-1' });
+    await flush();
+    expect(events).toMatchObject([
+      { type: 'text-delta', text: 'a' },
+      { type: 'text-delta', text: 'abc' },
+      { type: 'text-delta', text: 'abcde' },
+      { type: 'text-failed' },
+    ]);
+    expect(vi.getTimerCount()).toBe(kind === 'shutdown' ? 0 : timers);
   });
 
   it('用户中止流式补全后立刻 aborted，不再试下一个候选', async () => {

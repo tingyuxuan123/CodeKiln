@@ -324,6 +324,8 @@ import { createFileCitationGestureGate } from './fileCitationGesture';
 
 const useCitationGesture = globalThis.window ? createFileCitationGestureGate(window) : () => false;
 
+let agentEventListeners = 0;
+
 const electronAPI = {
   imageStudio: {
     list: (): Promise<ImageStudioResult<ImageStudioSummary[]>> =>
@@ -1021,7 +1023,15 @@ const electronAPI = {
     onEvent: (callback: (event: RendererAgentEvent) => void): (() => void) => {
       const listener = (_: unknown, event: RendererAgentEvent) => callback(event);
       ipcRenderer.on(IPC_CHANNELS.AGENT_EVENT, listener);
-      return () => ipcRenderer.removeListener(IPC_CHANNELS.AGENT_EVENT, listener);
+      if (++agentEventListeners === 1) ipcRenderer.send(IPC_CHANNELS.AGENT_EVENT_SUBSCRIBE, true);
+      let active = true;
+      return () => {
+        if (!active) return;
+        active = false;
+        ipcRenderer.removeListener(IPC_CHANNELS.AGENT_EVENT, listener);
+        if (--agentEventListeners === 0)
+          ipcRenderer.send(IPC_CHANNELS.AGENT_EVENT_SUBSCRIBE, false);
+      };
     },
   },
 

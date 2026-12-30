@@ -7,6 +7,7 @@ import './index';
 const mocks = vi.hoisted(() => ({
   exposeInMainWorld: vi.fn(),
   invoke: vi.fn(),
+  send: vi.fn(),
   on: vi.fn(),
   removeListener: vi.fn(),
 }));
@@ -15,6 +16,7 @@ vi.mock('electron', () => ({
   contextBridge: { exposeInMainWorld: mocks.exposeInMainWorld },
   ipcRenderer: {
     invoke: mocks.invoke,
+    send: mocks.send,
     on: mocks.on,
     removeListener: mocks.removeListener,
   },
@@ -171,4 +173,22 @@ it('扩展页导航只消费 Main 校验后的待处理深链，通知可清理�
   expect(callback).toHaveBeenCalledExactlyOnceWith();
   off();
   expect(mocks.removeListener).toHaveBeenCalledWith(IPC_CHANNELS.EXTENSIONS_DEEP_LINK, listener);
+});
+
+it('聊天监听先安装再登记，重复取消和多个监听只在首尾通知 Main', () => {
+  mocks.send.mockClear();
+  mocks.on.mockClear();
+  mocks.removeListener.mockClear();
+  const first = electronAPI.agent.onEvent(vi.fn());
+  const second = electronAPI.agent.onEvent(vi.fn());
+  expect(mocks.on.mock.invocationCallOrder[0]).toBeLessThan(mocks.send.mock.invocationCallOrder[0]);
+  first();
+  first();
+  expect(mocks.send.mock.calls).toEqual([[IPC_CHANNELS.AGENT_EVENT_SUBSCRIBE, true]]);
+  second();
+  expect(mocks.send.mock.calls).toEqual([
+    [IPC_CHANNELS.AGENT_EVENT_SUBSCRIBE, true],
+    [IPC_CHANNELS.AGENT_EVENT_SUBSCRIBE, false],
+  ]);
+  expect(mocks.removeListener.mock.calls).toEqual(mocks.on.mock.calls);
 });

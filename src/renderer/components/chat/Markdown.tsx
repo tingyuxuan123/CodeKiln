@@ -65,10 +65,11 @@ import { CopyButton } from './CopyButton';
 import { highlightNode } from './highlightQuery';
 import { MarkdownImage, MediaUnder } from './MediaBlocks';
 import { MermaidRenderer } from './MermaidRenderer';
-import { splitMarkdownChunks } from './markdownChunks';
+import { type MarkdownChunks, splitMarkdownChunks } from './markdownChunks';
 import { MarkdownLinkContext, type MarkdownLinkContextValue } from './markdownContext';
 import { normalizeMathDelimiters, remarkMath } from './markdownMath';
 import { MediaClaims, MediaClaimsContext } from './markdownMedia';
+import { prefersReducedMotion } from './streamPacer';
 import { createWordReveal, initialWordRevealState } from './streamWords';
 
 // KaTeX、其样式与字体随首个公式懒加载，不进每条回复的渲染路径
@@ -161,7 +162,8 @@ function remarkGithubAlerts() {
 const FILE_PATH_RE =
   /^(?:[\w.@-]+\/)+[\w.@-]+\.\w{1,8}(?::\d+(?:-\d+)?)?$|^[\w.-]+\.\w{1,8}:\d+(?:-\d+)?$/;
 
-const REMARK_PLUGINS = [remarkGfm, remarkGithubAlerts, remarkMath];
+const LIVE_PLUGINS = [remarkGfm, remarkGithubAlerts];
+const REMARK_PLUGINS = [...LIVE_PLUGINS, remarkMath];
 
 /** 导出给 Files 面板 Markdown 预览复用（`filePreviewMarkdown.tsx`），聊天渲染路径不受影响 */
 export const MarkdownCtx = createContext<{
@@ -870,7 +872,7 @@ export const markdownComponents: Components = {
       codeNode?.type === 'element' ? codeNode.data?.meta : undefined
     );
     // 扩展名只用于高亮；文件片段即使叫 foo.math 或 foo.mermaid 也应保留源码。
-    if (info === 'math') {
+    if (info === 'math' && !streaming) {
       return (
         <Suspense fallback={<CodeBlock code={source} language={undefined} streaming={streaming} />}>
           <MathBlockLazy tex={source} />
@@ -968,12 +970,11 @@ function MarkdownStream({
   activeNth: number;
   urlTransform: (value: string, key: string) => string;
 }) {
-  const [split, setSplit] = useState(() => ({ input: text, ...splitMarkdownChunks(text) }));
-  let current = split;
-  if (split.input !== text) {
-    current = { input: text, ...splitMarkdownChunks(text, split) };
-    setSplit(current);
-  }
+  const previous = useRef<MarkdownChunks>(undefined);
+  const current = useMemo(() => splitMarkdownChunks(text, previous.current), [text]);
+  useLayoutEffect(() => {
+    previous.current = current;
+  }, [current]);
   return (
     <>
       {current.chunks.map((chunk, i) => (
@@ -981,6 +982,7 @@ function MarkdownStream({
           // biome-ignore lint/suspicious/noArrayIndexKey: 按位置是刻意的——尾块 settle 时留在原索引，其已渲染的块不重建
           key={i}
           text={chunk}
+          fence={streaming && i === current.chunks.length - 1 ? current.openFence : undefined}
           live={streaming && i === current.chunks.length - 1}
           searchQuery={searchQuery}
           activeNth={activeNth}
@@ -991,50 +993,109 @@ function MarkdownStream({
   );
 }
 
-/**
- * 一个 chunk。词级揭示插件常驻（settle 后也不摘除，避免整块 DOM 重建）：
- * 新挂载的 chunk 以 shown=MAX 起步——已在场的文本不动画，只有其后到达的词逐词浮现；
- * 提交后把 shown 同步为本轮词数，下一批新词从 0 重新错峰。
- */
+/** 选中时维持包装边界。Chrome 在修改纯文本或定稿删除 span 时仍可能折叠选区，
+ * 仅当原文前缀没变时，按 UTF-16 偏移在提交后恢复这两个端点。 */
+function captureSelection(container: HTMLElement | null) {
+  if (!container) return;
+  const selection = window.getSelection?.();
+  if (!selection || selection.isCollapsed || !selection.rangeCount) return;
+  if (!selection.getRangeAt(0).intersectsNode(container)) return;
+  const { anchorNode, anchorOffset, focusNode, focusOffset } = selection;
+  if (!anchorNode || !focusNode) return;
+
+  const capture = (node: Node, offset: number) => {
+    if (!container.contains(node)) return () => (node.isConnected ? { node, offset } : null);
+    const range = document.createRange();
+    range.selectNodeContents(container);
+    range.setEnd(node, offset);
+    const prefix = range.toString();
+    return () => {
+      if (!container.textContent?.startsWith(prefix)) return null;
+      const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
+      let remaining = prefix.length;
+      for (let text = walker.nextNode(); text; text = walker.nextNode()) {
+        const length = text.textContent?.length ?? 0;
+        if (remaining <= length) return { node: text, offset: remaining };
+        remaining -= length;
+      }
+      return null;
+    };
+  };
+  const anchor = capture(anchorNode, anchorOffset);
+  const focus = capture(focusNode, focusOffset);
+  return () => {
+    if (
+      anchorNode.isConnected &&
+      focusNode.isConnected &&
+      selection.anchorNode === anchorNode &&
+      selection.anchorOffset === anchorOffset &&
+      selection.focusNode === focusNode &&
+      selection.focusOffset === focusOffset
+    )
+      return;
+    const a = anchor();
+    const f = focus();
+    if (a && f) selection.setBaseAndExtent(a.node, a.offset, f.node, f.offset);
+  };
+}
+
+/** 以提交后的文本长度为揭示起点。搜索、减弱动效、定稿只关闭变换，始终复用组件树。 */
 const MarkdownChunk = memo(function MarkdownChunk({
   text,
+  fence,
   live,
   searchQuery,
   activeNth,
   urlTransform,
 }: {
   text: string;
+  fence?: MarkdownChunks['openFence'];
   live: boolean;
   searchQuery: string;
   activeNth: number;
   urlTransform: (value: string, key: string) => string;
 }) {
+  const normalized = useMemo(() => (live ? text : normalizeMathDelimiters(text)), [text, live]);
   const ctx = useMemo(
-    () => ({ text, streaming: live, searchQuery, activeNth, leafSlot: null }),
-    [text, live, searchQuery, activeNth]
+    () => ({ text: normalized, streaming: live, searchQuery, activeNth, leafSlot: null }),
+    [normalized, live, searchQuery, activeNth]
   );
-  const wordState = useRef(initialWordRevealState());
-  const searching = searchQuery.trim() !== '';
-  // rehype 插件是「返回 transformer 的工厂」；transformer 闭包持有该 chunk 的揭示状态
-  // 搜索需要原始连续文本才能匹配跨词短语；只暂停词包装，不更换 chunk/代码/图片组件树。
-  const rehypePlugins = useMemo(
-    () => (searching ? [] : [() => createWordReveal(wordState.current)]),
-    [searching]
-  );
+  // 仅解析开围栏行及其前文，把缓存值填回同一个 code 节点。保留原有语言、
+  // 文件名、插件和 pre 组件映射，闭合或定稿后自然恢复完整解析。
+  const plugins = useMemo(() => {
+    if (!live) return REMARK_PLUGINS;
+    if (!fence) return LIVE_PLUGINS;
+    return [
+      ...LIVE_PLUGINS,
+      () => (tree: Root) => {
+        const code = tree.children.at(-1);
+        if (code?.type === 'code') code.value = fence.value;
+      },
+    ];
+  }, [live, fence]);
+  const container = useRef<HTMLDivElement>(null);
+  const committed = useRef(initialWordRevealState());
+  const next = { ...committed.current };
+  const reveal = live && !searchQuery.trim() && !prefersReducedMotion();
+  const restoreSelection = captureSelection(container.current);
   useLayoutEffect(() => {
-    if (searching) wordState.current = initialWordRevealState();
-    else wordState.current.shown = wordState.current.count;
+    committed.current = { ...next, shown: next.count };
+    restoreSelection?.();
   });
   return (
     <MarkdownCtx.Provider value={ctx}>
-      <div className="markdown-chunk not-first:mt-2.5" data-stream-tail={live ? '' : undefined}>
+      <div
+        ref={container}
+        className="markdown-chunk not-first:mt-2.5"
+        data-stream-tail={live ? '' : undefined}
+      >
         <ReactMarkdown
-          remarkPlugins={REMARK_PLUGINS}
-          rehypePlugins={rehypePlugins}
+          remarkPlugins={plugins}
+          rehypePlugins={[() => createWordReveal(next, reveal, !!restoreSelection)]}
           components={markdownComponents}
           urlTransform={urlTransform}
         >
-          {text}
+          {fence?.header ?? normalized}
         </ReactMarkdown>
       </div>
     </MarkdownCtx.Provider>
@@ -1057,8 +1118,17 @@ function MarkdownView({
 }) {
   const linkContext = useContext(MarkdownLinkContext);
   const allowLocalMarkdownLinks = linkContext !== null;
-  // \(...\) / \[...\] 定界符归一；表格复制等按 offset 取原文的路径都用归一后的文本
-  const normalized = useMemo(() => normalizeMathDelimiters(text), [text]);
+  // 流结束后保留分块树；直接打开历史或提供插件叶节点时使用整篇偏移。
+  const hasStreamed = useRef(false);
+  useLayoutEffect(() => {
+    if (streaming) hasStreamed.current = true;
+  }, [streaming]);
+  const chunked = (streaming || hasStreamed.current) && !leafSlot;
+  // 分块前保留原文，定稿块自行归一化，避免每次追加都重扫历史。
+  const normalized = useMemo(
+    () => (chunked || streaming ? text : normalizeMathDelimiters(text)),
+    [text, chunked, streaming]
+  );
   const ctx = useMemo(
     () => ({ text: normalized, streaming, searchQuery, activeNth, leafSlot }),
     [normalized, streaming, searchQuery, activeNth, leafSlot]
@@ -1069,10 +1139,6 @@ function MarkdownView({
   );
   // 每条消息一份图片挂载权登记：同路径只在首个提到的块下展示一次
   const [claims] = useState(() => new MediaClaims());
-  // 一旦进入流式路径，完成后仍保留相同的 chunk 树，避免丢失图片/图表的交互状态。
-  // 直接打开历史消息则继续走不包词的普通渲染路径。
-  const [hasStreamed, setHasStreamed] = useState(streaming);
-  if (streaming && !hasStreamed) setHasStreamed(true);
   return (
     <MediaClaimsContext.Provider value={claims}>
       <MarkdownCtx.Provider value={ctx}>
@@ -1081,7 +1147,7 @@ function MarkdownView({
           style={chatBodyTypographyStyle}
           className={streaming ? 't-stream-live' : undefined}
         >
-          {(streaming || hasStreamed) && !leafSlot ? (
+          {chunked ? (
             <MarkdownStream
               text={normalized}
               streaming={streaming}
@@ -1091,7 +1157,7 @@ function MarkdownView({
             />
           ) : (
             <ReactMarkdown
-              remarkPlugins={REMARK_PLUGINS}
+              remarkPlugins={streaming ? LIVE_PLUGINS : REMARK_PLUGINS}
               components={leafSlot ? leafMarkdownComponents : markdownComponents}
               urlTransform={urlTransform}
             >

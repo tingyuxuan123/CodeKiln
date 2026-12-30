@@ -9,6 +9,15 @@ import {
 } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { type Conversation, useSessionsStore } from '@/stores/sessions';
+import {
+  applyAgentEvent,
+  applyHistoryPage,
+  emptyProjection,
+  type SessionProjection,
+} from '@/stores/sessions/reducer';
+import { buildTimeline, completedEditWriteFingerprint } from '@/stores/sessions/timeline';
+import { ChangesView } from './ChangesView';
 import { FilesView } from './FilesView';
 
 const harness = vi.hoisted(() => ({
@@ -46,16 +55,23 @@ const harness = vi.hoisted(() => ({
     options?: { useTokenTransformer?: boolean; overflow?: string };
   }>,
   t: (key: string) => key,
-  state: {
-    workspaceRevisionByConversation: {},
-    conversations: { owner: { messages: [], status: 'idle' } },
-  },
+  changes: vi.fn(),
 }));
 vi.mock('@/i18n', () => ({ useI18n: () => ({ t: harness.t }) }));
-vi.mock('@/stores/sessions', () => ({
-  useSessionsStore: Object.assign((select: (state: unknown) => unknown) => select(harness.state), {
-    getState: () => harness.state,
-  }),
+vi.mock('@/stores/sessions', async () => {
+  const { create } = await import('zustand');
+  return {
+    useSessionsStore: create(() => ({
+      workspaceRevisionByConversation: {},
+      conversations: { owner: { messages: [], status: 'idle' } },
+    })),
+  };
+});
+vi.mock('./GitChangesView', () => ({
+  GitChangesView: ({ editWriteKey }: { editWriteKey: string }) => {
+    harness.changes(editWriteKey);
+    return <span data-edit-key={editWriteKey} />;
+  },
 }));
 vi.mock('@/stores/settings', () => ({
   useSettingsStore: (select: (state: unknown) => unknown) =>
@@ -75,11 +91,14 @@ vi.mock('@/features/design/mounts/DesignFilePreview', () => ({
     </div>
   ),
 }));
-vi.mock('@/stores/sessions/timeline', () => ({
-  buildTimeline: () => [],
-  completedEditWriteFingerprint: () => '',
-}));
-vi.mock('@/stores/sessions/messageCache', () => ({ hasAuthoritativeMessages: () => false }));
+vi.mock('@/stores/sessions/timeline', async (original) => {
+  const timeline = await original<typeof import('@/stores/sessions/timeline')>();
+  return {
+    ...timeline,
+    buildTimeline: vi.fn(timeline.buildTimeline),
+    completedEditWriteFingerprint: vi.fn(timeline.completedEditWriteFingerprint),
+  };
+});
 vi.mock('@/lib/sidePanelDock', () => ({
   pinSidePanelDock: harness.pinDock,
   addSidePanelBrowser: harness.addSidePanelBrowser,
@@ -742,4 +761,102 @@ describe('FilesView 文件链接预览', () => {
     expect(container.querySelector('[data-viewer="source"]')).not.toBeNull();
     expect(harness.addToast).not.toHaveBeenCalled();
   });
+});
+
+it('隐藏 Dock 跳过时间线，显示后按最新写入、补页及快照刷新，文本流不重算文件指纹', async () => {
+  const identity = { sessionId: 'owner', generation: 'g' };
+  const current = () => useSessionsStore.getState().conversations.owner;
+  const publish = (projection: SessionProjection) =>
+    act(async () => {
+      const owner: Conversation = {
+        id: 'owner',
+        projectId: 'project',
+        createdAt: 1,
+        started: true,
+        spawning: false,
+        title: '',
+        ...projection,
+      };
+      useSessionsStore.setState({ conversations: { owner } });
+    });
+  const show = (visible: boolean) =>
+    act(async () =>
+      root.render(
+        <>
+          <FilesView conversationId="owner" projectId="project" visible={visible} />
+          <ChangesView conversationId="owner" projectId="project" visible={visible} />
+        </>
+      )
+    );
+  const upsert = (index: number, message: Conversation['messages'][number]) =>
+    publish(
+      applyAgentEvent(current(), 'owner', {
+        type: 'message-upsert',
+        identity,
+        seq: current().lastSeq + 1,
+        index,
+        message,
+      })
+    );
+  const stream = async () => {
+    for (let i = 1; i <= 50; i++)
+      await upsert(4, { role: 'assistant', content: [{ type: 'text', text: 'a'.repeat(i) }] });
+  };
+  const change = (name: string, id: string): Conversation['messages'] => [
+    {
+      role: 'assistant',
+      content: [{ type: 'toolCall', id, name, arguments: { path: 'README.md', content: 'new' } }],
+    },
+    { role: 'toolResult', toolName: name, toolCallId: id, content: [{ type: 'text', text: 'ok' }] },
+  ];
+  const reset = () => {
+    harness.changes.mockClear();
+    harness.read.mockClear();
+    vi.mocked(buildTimeline).mockClear();
+  };
+  await publish({ ...emptyProjection, status: 'running', historyBaseIndex: 4 });
+  reset();
+  vi.mocked(completedEditWriteFingerprint).mockClear();
+  await show(false);
+  await stream();
+  const [edit, result] = change('edit', 'e');
+  await upsert(5, edit);
+  await upsert(6, result);
+  const [hiddenWrite, hiddenReceipt] = change('write', 'hidden');
+  await upsert(7, hiddenWrite);
+  await upsert(8, hiddenReceipt);
+  expect.soft(completedEditWriteFingerprint).not.toHaveBeenCalled();
+  expect.soft(buildTimeline).not.toHaveBeenCalled();
+  expect.soft(harness.changes).toHaveBeenCalledTimes(1);
+  await open(1, 'text');
+  reset();
+  harness.listDir.mockClear();
+  await show(true);
+  expect(harness.listDir).toHaveBeenCalledOnce();
+  expect(harness.read).toHaveBeenCalledOnce();
+  expect(harness.changes).toHaveBeenLastCalledWith('2');
+  reset();
+  await stream();
+  expect(buildTimeline).not.toHaveBeenCalled();
+  expect(harness.changes).not.toHaveBeenCalled();
+  const [write, receipt] = change('write', 'w');
+  await upsert(9, write);
+  expect(harness.read).not.toHaveBeenCalled();
+  await upsert(10, receipt);
+  expect(harness.read).toHaveBeenCalledOnce();
+  expect(harness.changes).toHaveBeenLastCalledWith('3');
+  await publish(applyHistoryPage(current(), { baseIndex: 2, messages: change('write', 'older') }));
+  expect(harness.read).toHaveBeenCalledTimes(2);
+  expect(harness.changes).toHaveBeenLastCalledWith('4');
+  await publish(
+    applyAgentEvent(current(), 'owner', {
+      type: 'snapshot',
+      sessions: [
+        { identity, status: 'running', messages: change('edit', 'replacement'), commands: [] },
+      ],
+    })
+  );
+  expect(harness.read).toHaveBeenCalledTimes(3);
+  expect(harness.changes).toHaveBeenLastCalledWith('5');
+  expect(completedEditWriteFingerprint).not.toHaveBeenCalled();
 });

@@ -1,13 +1,17 @@
-import { parseDiffFromFile } from '@pierre/diffs';
 import { FileDiff } from '@pierre/diffs/react';
-import { useEffect, useMemo, useState } from 'react';
+import type { ProjectedEditDiff } from '@shared/types/fileChanges';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useCodeHighlightOptions } from '@/hooks/useColorScheme';
 import { useI18n } from '@/i18n';
-import { diffCacheKey } from '@/lib/diffCacheKey';
-import { fileLanguage } from '@/lib/fileLanguage';
 import { reconstructOld } from '@/lib/sessionChanges';
 import type { EditBlock } from '@/stores/sessions/timeline';
-import { CODE_THEME, ensureHighlighter } from './codeHighlighter';
+import { CODE_THEME } from './codeHighlighter';
+import type { DiffInput, DiffResult } from './inlineDiff';
+import DiffWorker from './inlineDiff.worker?worker';
+import { scheduleVisible } from './nearViewport';
+import { renderWorker } from './renderWorker';
+
+const parseDiff = renderWorker<DiffInput, DiffResult>(() => new DiffWorker());
 
 /** 主题跟随应用明暗，split 左右分栏 + 词级高亮，纯 JS 高亮器（免 WASM）；高亮走根部 DiffWorkerPool */
 const DIFF_OPTIONS = {
@@ -20,97 +24,109 @@ const DIFF_OPTIONS = {
   overflow: 'wrap',
 } as const;
 
-type Loaded =
-  | { kind: 'loading' }
-  | { kind: 'full'; oldText: string; newText: string }
-  | { kind: 'blocks' };
+type Props = { path: string; blocks: EditBlock[]; snapshot?: ProjectedEditDiff };
 
-/** 用 @pierre/diffs 渲染 edit 工具的改动：优先读实际文件给出真实行号+上下文，否则回退片段 diff */
-export function EditDiff({
-  path,
-  blocks,
-  snapshot,
-}: {
-  path: string;
-  blocks: EditBlock[];
-  /** 已知的前后完整文本；用于历史结果，避免按当前磁盘重建原始 diff */
-  snapshot?: EditBlock;
-}) {
-  const { t } = useI18n();
-  const name = path.split('/').pop() || 'file';
-  const [state, setState] = useState<Loaded>({ kind: 'loading' });
+export function EditDiff({ path, blocks, snapshot }: Props) {
+  if (snapshot) return <DiffView path={path} block={snapshot} />;
+  return <LocalDiff path={path} blocks={blocks} />;
+}
 
+function LocalDiff({ path, blocks }: Props) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [loaded, setLoaded] = useState<{ path: string; blocks: EditBlock[]; full?: EditBlock }>();
   useEffect(() => {
+    if (!ref.current) return;
     let alive = true;
-    if (snapshot) {
-      setState({ kind: 'loading' });
-      ensureHighlighter()
-        .then(() => {
-          if (alive) {
-            setState({ kind: 'full', oldText: snapshot.oldText, newText: snapshot.newText });
-          }
-        })
-        .catch(() => {
-          if (alive) setState({ kind: 'blocks' });
-        });
-      return () => {
-        alive = false;
-      };
-    }
-    Promise.all([ensureHighlighter(), window.electronAPI.files.read(path)])
-      .then(([, current]) => {
+    const cancel = scheduleVisible(ref.current, async () => {
+      try {
+        const current = await window.electronAPI.files.read(path);
         if (!alive) return;
-        // 读不到（手机端无本机文件系统）或还原失败时退成片段 diff
-        const old = typeof current === 'string' ? reconstructOld(current, blocks) : null;
-        setState(
-          old != null && typeof current === 'string'
-            ? { kind: 'full', oldText: old, newText: current }
-            : { kind: 'blocks' }
-        );
-      })
-      // 没有这个兜底，任何一步抛错都会让链断掉、永远停在「加载 diff…」
-      .catch(() => {
-        if (alive) setState({ kind: 'blocks' });
-      });
+        if (typeof current === 'string' && current.length <= 512_000 && blocks.length <= 64) {
+          const old = reconstructOld(current, blocks);
+          if (old != null) {
+            setLoaded({ path, blocks, full: { oldText: old, newText: current } });
+            return;
+          }
+        }
+      } catch {
+        /* 无本地文件系统时回退到逐块预览。 */
+      }
+      if (alive) setLoaded({ path, blocks });
+    });
     return () => {
       alive = false;
+      cancel();
     };
-  }, [path, blocks, snapshot]);
-
-  if (state.kind === 'loading') {
-    return (
-      <div className="border-t border-border/60 px-3 py-2 text-[calc(11rem/14)] text-muted-foreground">
-        {t('Loading diff…')}
-      </div>
-    );
-  }
-
+  }, [path, blocks]);
   return (
-    <div className="border-t border-border/60 text-[calc(11rem/14)]">
-      {state.kind === 'full' ? (
-        <DiffView name={name} oldText={state.oldText} newText={state.newText} />
+    <div ref={ref}>
+      {loaded?.path !== path || loaded.blocks !== blocks ? (
+        <Loading />
+      ) : loaded.full ? (
+        <DiffView path={path} block={loaded.full} />
       ) : (
-        // 读不到文件时的兜底：每个替换块单独一段片段 diff（无真实行号/上下文）
         blocks.map((block, index) => (
           // biome-ignore lint/suspicious/noArrayIndexKey: edits 随消息整体快照替换，无独立 id
-          <DiffView key={index} name={name} oldText={block.oldText} newText={block.newText} />
+          <DiffView key={index} path={path} block={block} />
         ))
       )}
     </div>
   );
 }
 
-function DiffView({ name, oldText, newText }: { name: string; oldText: string; newText: string }) {
+function Loading() {
+  const { t } = useI18n();
+  return <div className="px-3 py-2 text-muted-foreground">{t('Loading diff…')}</div>;
+}
+
+function DiffView({ path, block }: { path: string; block: ProjectedEditDiff }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const { t } = useI18n();
   const options = useCodeHighlightOptions(DIFF_OPTIONS);
-  const fileDiff = useMemo(() => {
-    const lang = fileLanguage(name);
-    const diff = parseDiffFromFile(
-      { name, contents: oldText, lang },
-      { name, contents: newText, lang }
-    );
-    // 同一文件多条 edit 同名不同内容，默认按名缓存会串高亮
-    diff.cacheKey = diffCacheKey(name, oldText, newText);
-    return diff;
-  }, [name, oldText, newText]);
-  return <FileDiff fileDiff={fileDiff} options={options} />;
+  const { oldText, newText, stats, truncated } = block;
+  const input = useMemo(
+    () => ({ path, oldText, newText, stats, truncated }),
+    [path, oldText, newText, stats, truncated]
+  );
+  const [loaded, setLoaded] = useState<{ input: DiffInput; result: DiffResult | null }>();
+  useEffect(() => {
+    if (!ref.current) return;
+    const controller = new AbortController();
+    const cancel = scheduleVisible(ref.current, async () => {
+      const result = input.truncated ? null : await parseDiff(input, controller.signal);
+      if (!controller.signal.aborted) setLoaded({ input, result });
+    });
+    return () => {
+      cancel();
+      controller.abort();
+    };
+  }, [input]);
+  const result = loaded?.input === input ? loaded.result : undefined;
+  const preview = result?.preview ?? input;
+  return (
+    <div ref={ref} className="border-t border-border/60 text-[calc(11rem/14)]">
+      {result?.replacement && (
+        <p className="px-3 py-1 text-muted-foreground">
+          {t('Large rewrites are shown as a single replacement.')}
+        </p>
+      )}
+      {result === undefined ? (
+        <Loading />
+      ) : result?.fileDiff ? (
+        <FileDiff key={result.fileDiff.cacheKey} fileDiff={result.fileDiff} options={options} />
+      ) : (
+        <div className="px-3 py-2">
+          <p className="text-muted-foreground">{t('Truncated preview')}</p>
+          {preview.oldText && (
+            <pre className="overflow-auto text-destructive">
+              - {preview.oldText.slice(0, 32768)}
+            </pre>
+          )}
+          {preview.newText && (
+            <pre className="overflow-auto text-success">+ {preview.newText.slice(0, 32768)}</pre>
+          )}
+        </div>
+      )}
+    </div>
+  );
 }

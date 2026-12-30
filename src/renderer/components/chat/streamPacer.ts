@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 
 /**
  * Exponential catch-up time constant (ms) for frame-paced streaming text reveal.
@@ -9,9 +9,8 @@ export const STREAM_PACE_TAU_MS = 45;
 const STREAM_PACE_BURST_THRESHOLD = 180;
 const STREAM_PACE_BURST_TAU_MS = 22;
 const STREAM_PACE_COMMIT_MS = 24;
-const STREAM_PACE_COMMIT_CHARS = 2;
 
-function prefersReducedMotion(): boolean {
+export function prefersReducedMotion(): boolean {
   return (
     typeof window !== 'undefined' &&
     typeof window.matchMedia === 'function' &&
@@ -56,20 +55,18 @@ export function usePacedStreamingText(text: string, streaming: boolean): string 
   const pacedLengthRef = useRef(text.length);
   const lastCommitMsRef = useRef(0);
 
-  targetRef.current = text;
-
   const shouldBypass =
     !streaming ||
     typeof requestAnimationFrame !== 'function' ||
     prefersReducedMotion() ||
-    !text.startsWith(displayed);
+    // 目标可能在尚未显示的积压部分缩短或被替换，也必须立即同步。
+    !text.startsWith(targetRef.current);
 
-  if (shouldBypass && displayed !== text) {
-    displayedRef.current = text;
-    setDisplayed(text);
-  }
+  // 仅在重置且状态不同步时派生一次，下一轮 displayed === text。
+  if (shouldBypass && displayed !== text) setDisplayed(text);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    targetRef.current = text;
     const cancel = () => {
       if (rafRef.current !== 0) {
         cancelAnimationFrame(rafRef.current);
@@ -81,6 +78,7 @@ export function usePacedStreamingText(text: string, streaming: boolean): string 
     };
 
     if (shouldBypass) {
+      displayedRef.current = text;
       cancel();
       return;
     }
@@ -113,10 +111,7 @@ export function usePacedStreamingText(text: string, streaming: boolean): string 
       );
       pacedLengthRef.current = nextLen;
       // 每帧推进内部进度，但量化 React 提交，避免 Markdown 尾块跟着 120Hz 重解析。
-      if (
-        now - lastCommitMsRef.current >= STREAM_PACE_COMMIT_MS ||
-        nextLen - current.length >= STREAM_PACE_COMMIT_CHARS
-      ) {
+      if (now - lastCommitMsRef.current >= STREAM_PACE_COMMIT_MS) {
         const next = target.slice(0, nextLen);
         displayedRef.current = next;
         setDisplayed(next);
@@ -133,7 +128,7 @@ export function usePacedStreamingText(text: string, streaming: boolean): string 
     rafRef.current = requestAnimationFrame(tick);
   }, [shouldBypass, text]);
 
-  useEffect(
+  useLayoutEffect(
     () => () => {
       if (rafRef.current !== 0) {
         cancelAnimationFrame(rafRef.current);

@@ -47,51 +47,59 @@ describe('tokenizeWords', () => {
 
 describe('createWordReveal', () => {
   it('新词按 6ms 错峰得到动画延迟', () => {
-    const state = { shown: 0, count: 0, delays: [] };
+    const state = { shown: 0, count: 0 };
     const tree = paragraph('a b c');
     createWordReveal(state)(tree);
     const words = spans(tree);
     expect(words).toHaveLength(3);
     expect(words.map(delayOf)).toEqual([0, 6, 12]);
-    expect(state.count).toBe(3);
+    expect(state.count).toBe('a b c'.length);
     expect(words[0]?.properties.className).toEqual(['t-word-in']);
   });
 
-  it('已揭示的词保持出生延迟，只有新词重新错峰', () => {
-    const state = { shown: 0, count: 0, delays: [] };
+  it('已揭示的词合为连续文本，只有新词重新错峰', () => {
+    const state = { shown: 0, count: 0 };
     const reveal = createWordReveal(state);
     reveal(paragraph('a b c'));
     state.shown = state.count;
     const tree = paragraph('a b c d e');
     reveal(tree);
-    expect(spans(tree).map(delayOf)).toEqual([0, 6, 12, 0, 6]);
+    expect(spans(tree).map(delayOf)).toEqual([0, 6]);
+    expect((tree.children[0] as Element).children[0]).toEqual({ type: 'text', value: 'a b c ' });
   });
 
   it('积压超过上限时延迟封顶 60ms', () => {
-    const state = { shown: 0, count: 0, delays: [] };
+    const state = { shown: 0, count: 0 };
     const text = Array.from({ length: 30 }, (_, i) => `w${i}`).join(' ');
     const tree = paragraph(text);
     createWordReveal(state)(tree);
     expect(delayOf(spans(tree).at(-1)!)).toBe(60);
   });
 
-  it('code/pre 子树不包词也不计数', () => {
-    const state = { shown: 0, count: 0, delays: [] };
+  it('大批次在整棵树共用上限，尾部不切开 emoji', () => {
+    const tree = paragraph('文'.repeat(2000));
+    tree.children.push(...paragraph(`🚀${'字'.repeat(63)}`).children);
+    createWordReveal({ shown: 0, count: 0 })(tree);
+    const words = spans(tree);
+    expect(words.length).toBeLessThanOrEqual(64);
+    expect(words.length).toBeGreaterThan(0);
+    for (const node of tree.children as Element[]) {
+      for (const child of node.children) {
+        if (child.type === 'text') expect(child.value).not.toMatch(/[\uD800-\uDBFF]$/);
+      }
+    }
+  });
+
+  it.each(['pre', 'code', 'table', 'svg', 'math'])('%s 子树不包词也不计数', (tagName) => {
+    const state = { shown: 0, count: 0 };
     const tree: Root = {
       type: 'root',
       children: [
         {
           type: 'element',
-          tagName: 'pre',
+          tagName,
           properties: {},
-          children: [
-            {
-              type: 'element',
-              tagName: 'code',
-              properties: {},
-              children: [{ type: 'text', value: 'let a = 1' }],
-            },
-          ],
+          children: [{ type: 'text', value: 'let a = 1' }],
         },
       ],
     };
@@ -100,16 +108,11 @@ describe('createWordReveal', () => {
     expect(state.count).toBe(0);
   });
 
-  it('挂载时已在场的文本（shown=MAX）包成无动画 span', () => {
+  it('挂载时已在场的文本保持纯文本', () => {
     const state = initialWordRevealState();
     const tree = paragraph('已有的 文本');
     createWordReveal(state)(tree);
-    const words = spans(tree);
-    expect(words.length).toBeGreaterThan(0);
-    for (const span of words) {
-      expect(span.properties.className).toBeUndefined();
-      expect(delayOf(span)).toBe(-1);
-    }
+    expect(spans(tree)).toHaveLength(0);
     // 提交后 shown 同步，再来的新词恢复动画（新(0ms) 词(6ms)）
     state.shown = state.count;
     const grown = paragraph('已有的 文本 新词');
