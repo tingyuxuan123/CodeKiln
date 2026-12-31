@@ -188,7 +188,7 @@ export function LayerList({ layers, selectedIndices, locked, structural, onPick,
 				onChange={(e) => setQuery(e.target.value)} className="min-w-0 flex-1 select-text bg-transparent text-foreground outline-none" />
 		</label>
 		{tree && <button type="button" aria-pressed={simple} title={t("layer.simplify")} aria-label={t("layer.simplify")}
-			className={`${button} aria-pressed:bg-selection aria-pressed:text-selection-foreground`} onClick={() => setSimple(!simple)}><ListFilter size={14} /></button>}
+			className={simple ? "inline-flex size-6 shrink-0 items-center justify-center rounded-md bg-selection text-selection-foreground" : button} onClick={() => setSimple(!simple)}><ListFilter size={14} /></button>}
 		</div>}
 		<div className={studio ? "min-w-0" : "min-h-0 overflow-y-auto overscroll-contain p-1.5"} ref={list}>
 			{!studio && !entries.length && needle && <p className="p-2 text-muted-foreground">{t("layer.noMatches")}</p>}

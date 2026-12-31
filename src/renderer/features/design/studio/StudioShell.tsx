@@ -20,6 +20,7 @@ export interface StudioShell {
   trailing?: HTMLDivElement | null;
   projectName?: string;
   onSelectionChange?(selection: StudioSelectionContext | null): void;
+  onPreviewChange?(active: boolean): void;
   toggle?(side: 'left' | 'right'): void;
   left: number;
   right: number;

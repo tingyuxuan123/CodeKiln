@@ -9,7 +9,7 @@ import { validStyle } from "../vetd/layer-style";
 import { layerColor } from "./layer-colors";
 import { pickerColor } from "./layer-gestures";
 import { fieldNumber, withAlpha } from "./layer-values";
-import { LayerColorSwatch } from "./LayerColorSwatch";
+import { LayerColorSwatch, type PaintModeControl } from "./LayerColorSwatch";
 import { useLayerScrub } from "./use-layer-scrub";
 
 export { LayerPaletteProvider } from "./LayerColorSwatch";
@@ -179,7 +179,7 @@ export function NumberField({ value, patch, step = 1, ...props }: Omit<FieldProp
 	return <Field {...props} value={value} step={step} patch={(raw) => patch(fieldNumber(raw, fieldBase(value)))} />;
 }
 
-export function ColorField({ name, value, actions, patch, children, ...paint }: Pick<FieldProps, "name" | "actions" | "patch"> & { value: string | null; children?: ReactNode; hidden?: boolean; onToggle?():void; onRemove?():void; removeLabel?:string; toggleLabel?:string }) {
+export function ColorField({ name, value, actions, patch, children, ...paint }: Pick<FieldProps, "name" | "actions" | "patch"> & { value: string | null; children?: ReactNode; hidden?: boolean; paintMode?: PaintModeControl; onToggle?():void; onRemove?():void; removeLabel?:string; toggleLabel?:string }) {
 	const { t } = useTranslation();
 	const studio = useIsStudio();
 	if (studio) return <>

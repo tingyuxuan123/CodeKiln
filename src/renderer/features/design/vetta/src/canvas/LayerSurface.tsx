@@ -598,7 +598,7 @@ export function LayerSurface({
 				<div key={layer.index} data-layer-member={layer.index} className="pointer-events-none absolute opacity-70" style={{ ...layerBox(layer.style), outline, transform: rotation(layerAngle(layer.style)) }} />
 			))}
 			{tool === "select" && !panActive && hoverLayer && <div data-layer-hover={hoverLayer.index} className="pointer-events-none absolute opacity-70" style={{ ...layerBox(hoverLayer.style), outline, transform: rotation(layerAngle(hoverLayer.style)) }}>
-				{studio && <span className="absolute bottom-full left-0 mb-1 max-w-64 origin-bottom-left truncate rounded-sm bg-[var(--vetd-selected)] px-1.5 py-0.5 text-[11px] text-white tabular-nums" style={{ transform: `scale(${scale})` }}>{hoverLayer.name ?? hoverLayer.text ?? t(`layer.${hoverLayer.kind}`)} · {Math.round(+hoverLayer.style.width)} × {Math.round(+hoverLayer.style.height)}</span>}
+				{studio && <span className="absolute bottom-full left-0 mb-1 max-w-64 origin-bottom-left truncate rounded-sm bg-[var(--vetd-selected)] px-1.5 py-0.5 text-[11px] text-[var(--brand-foreground)] tabular-nums" style={{ transform: `scale(${scale})` }}>{hoverLayer.name ?? hoverLayer.text ?? t(`layer.${hoverLayer.kind}`)} · {Math.round(+hoverLayer.style.width)} × {Math.round(+hoverLayer.style.height)}</span>}
 			</div>}
 			{!panActive && !marquee && editable && box && tool === "select" ? (
 				<div data-layer-selection={selection} data-layer-angle={angle} className="pointer-events-none absolute" style={{ ...box, outline, transform: rotation(angle) }}>

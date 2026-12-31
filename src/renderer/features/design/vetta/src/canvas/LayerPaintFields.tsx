@@ -144,21 +144,32 @@ export function FillFields({ css, actions }: PaintProps) {
 				return (
 					<div key={index} {...row} className="relative flex flex-col gap-1.5">
 						{mark}
-						<div className="flex items-center gap-1">
-							{grip}
-							<LayerChoice className="flex-1" label={t("layer.fillType")} value={fill.kind} options={["solid", "linear", "radial"].map(value=>({value,label:t(`layer.fill.${value}`)}))}
-								onChange={value => actions.commit(patch(switchFill(fill, value)))} />
-							{fill.kind === "linear" && <div className="w-16"><NumberField name="angle" short="" value={fill.angle} unit="°" actions={actions} patch={(angle) => patch({ ...fill, angle })} /></div>}
-							{(!studio || fill.kind !== "solid") && <>
-								<PaintEye hidden={fill.hidden} toggle={() => actions.commit(patch({ ...fill, hidden: !fill.hidden }))} />
-								<ToolButton name="removeFill" onClick={() => actions.commit(update(fills.filter((_, i) => i !== index)))}><Minus size={14} /></ToolButton>
-							</>}
-						</div>
-						{fill.kind === "solid"
-							? <ColorField name="background" value={fill.color} actions={actions} patch={(color) => patch({ ...fill, color })}
-								hidden={fill.hidden} onToggle={() => actions.commit(patch({ ...fill, hidden: !fill.hidden }))}
-								onRemove={() => actions.commit(update(fills.filter((_, i) => i !== index)))} />
-							: <GradientFields fill={fill} actions={actions} patch={patch} />}
+						{studio && fill.kind === "solid" ? (
+							<div className="flex items-center gap-1">
+								{grip}
+								<div className="min-w-0 flex-1">
+									<ColorField name="background" value={fill.color} actions={actions} patch={(color) => patch({ ...fill, color })}
+										hidden={fill.hidden}
+										paintMode={{ value: fill.kind, onChange: (kind) => actions.commit(patch(switchFill(fill, kind))) }}
+										onToggle={() => actions.commit(patch({ ...fill, hidden: !fill.hidden }))}
+										onRemove={() => actions.commit(update(fills.filter((_, i) => i !== index)))} />
+								</div>
+							</div>
+						) : (
+							<>
+								<div className="flex items-center gap-1">
+									{grip}
+									<LayerChoice className="flex-1" label={t("layer.fillType")} value={fill.kind} options={["solid", "linear", "radial"].map(value=>({value,label:t(`layer.fill.${value}`)}))}
+										onChange={value => actions.commit(patch(switchFill(fill, value)))} />
+									{fill.kind === "linear" && <div className="w-16"><NumberField name="angle" short="" value={fill.angle} unit="°" actions={actions} patch={(angle) => patch({ ...fill, angle })} /></div>}
+									<PaintEye hidden={fill.hidden} toggle={() => actions.commit(patch({ ...fill, hidden: !fill.hidden }))} />
+									<ToolButton name="removeFill" onClick={() => actions.commit(update(fills.filter((_, i) => i !== index)))}><Minus size={14} /></ToolButton>
+								</div>
+								{fill.kind === "solid"
+									? <ColorField name="background" value={fill.color} actions={actions} patch={(color) => patch({ ...fill, color })} />
+									: <GradientFields fill={fill} actions={actions} patch={patch} />}
+							</>
+						)}
 					</div>
 				);
 			})}

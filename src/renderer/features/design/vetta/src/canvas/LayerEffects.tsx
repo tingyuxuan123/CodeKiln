@@ -1,10 +1,10 @@
 import { useTranslation } from "@vetta-org/plugin-sdk";
-import { FlipHorizontal2, FlipVertical2, ImagePlus } from "lucide-react";
-import { useRef } from "react";
+import { FlipHorizontal2, FlipVertical2, ImagePlus, Minus, Plus } from "lucide-react";
+import { useRef, useState } from "react";
 import { parseFilters, formatFilters } from "@design-engine/src/layer-style";
 import { ImageCropSection } from "../../../studio/ImageCropSection";
 import { useIsStudio } from "../../../studio/ThemeTokensContext";
-import { StudioSelect } from "../../../studio/controls";
+import { StudioSelect, studioAction } from "../../../studio/controls";
 import { FRAME_ASSET_ACCEPT } from "../assets/frame-assets";
 import type { EditableLayer, IndexedPatch } from "../vetd/layer-source";
 import { blendModes, blurRadius, formatTransform, parseTransform, type LayerTransform } from "../vetd/layer-style";
@@ -77,17 +77,63 @@ function Choice({ name, options, value, actions }: {
 export function LayerEffects({ layers, actions }: Props) {
 	const { t } = useTranslation();
 	const studio=useIsStudio();
+	const [open, setOpen] = useState(false);
 	const filters = layers.map(({style}) => parseFilters(String(style.filter ?? "none")));
 	const common = same(filters.map(filter => filter && formatFilters({ ...filter, blur: 0 })));
+	const layerBlur = common ? same(filters.map(filter => filter!.blur)) : undefined;
+	const backdropBlur = same(layers.map(({ style }) => blurRadius(String(style.backdropFilter ?? "none"))));
+	const hasEffect = (layerBlur !== undefined && (layerBlur === null || layerBlur > 0)) || backdropBlur === null || backdropBlur > 0;
+	if (studio && !hasEffect && !open) {
+		return (
+			<div className="flex items-center justify-between">
+				<h4 className="font-medium">{t("layer.effects")}</h4>
+				<button
+					type="button"
+					data-add-effect=""
+					className={studioAction}
+					aria-label={t("layer.effects")}
+					title={t("layer.effects")}
+					onClick={() => {
+						setOpen(true);
+						if (common) actions.commit({ style: { filter: formatFilters({ ...filters[0]!, blur: 4 }) } });
+					}}
+				>
+					<Plus size={15} />
+				</button>
+			</div>
+		);
+	}
 	return <section className="grid grid-cols-2 gap-2">
-		<h4 className="col-span-2 font-medium">{t("layer.effects")}</h4>
+		<div className="col-span-2 flex items-center justify-between">
+			<h4 className="font-medium">{t("layer.effects")}</h4>
+			{studio && (
+				<button
+					type="button"
+					data-clear-effect=""
+					className={studioAction}
+					aria-label={t("layer.clear")}
+					title={t("layer.clear")}
+					onClick={() => {
+						setOpen(false);
+						actions.commit({
+							style: {
+								...(common ? { filter: formatFilters({ ...filters[0]!, blur: 0 }) } : {}),
+								backdropFilter: "none",
+							},
+						});
+					}}
+				>
+					<Minus size={14} />
+				</button>
+			)}
+		</div>
 		{!studio && <>
 			<Choice name="mixBlendMode" options={blendModes} value={same(layers.map(({ style }) => String(style.mixBlendMode ?? "normal")))} actions={actions} />
 			<Choice name="overflow" options={["visible", "hidden"]} value={same(layers.map(({ style }) => String(style.overflow ?? "visible")))} actions={actions} />
 		</>}
-		{common && <NumberField name="layerBlur" value={same(filters.map(filter => filter!.blur))} unit="px" actions={actions}
+		{common && <NumberField name="layerBlur" value={layerBlur!} unit="px" actions={actions}
 			patch={(blur) => ({ style: { filter: formatFilters({ ...filters[0]!, blur }) } })} />}
-		<NumberField name="backgroundBlur" value={same(layers.map(({ style }) => blurRadius(String(style.backdropFilter ?? "none"))))} unit="px" actions={actions}
+		<NumberField name="backgroundBlur" value={backdropBlur} unit="px" actions={actions}
 			patch={(radius) => ({ style: { backdropFilter: radius === 0 ? "none" : `blur(${radius}px)` } })} />
 	</section>;
 }

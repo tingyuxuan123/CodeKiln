@@ -240,3 +240,40 @@ it('crop action targets the current image only and Escape retires its overlay', 
   });
   expect(overlay()).toBeNull();
 });
+
+it('solid fills stay single-row and switch to gradient from the color popover, while empty effects stay collapsed', async () => {
+  const commit = vi.fn();
+  const host = await mount(
+    <LayerProperties
+      layer={{ ...layer, kind: 'shape', style: { ...layer.style, boxShadow: 'none' } }}
+      actions={{ preview: vi.fn(), commit }}
+    />
+  );
+  // Solid fill renders directly as one color row without a separate fillType dropdown above it.
+  expect(host.querySelector('[aria-label="layer.fillType"]')).toBeNull();
+  expect(host.querySelector('[aria-label="宽度模式"]')?.getAttribute('aria-haspopup')).toBe(
+    'listbox'
+  );
+  // Open the fill color swatch popover and switch solid -> linear gradient.
+  const fillSwatch = host.querySelector<HTMLButtonElement>(
+    '[data-studio-color] button[aria-haspopup="dialog"]'
+  );
+  await click(fillSwatch);
+  const linear = document.querySelector<HTMLButtonElement>(
+    '[role="dialog"] [aria-label="layer.fill.linear"]'
+  );
+  expect(linear).toBeTruthy();
+  await click(linear);
+  expect(commit).toHaveBeenCalledWith(
+    expect.objectContaining({ style: { background: expect.stringMatching(/^linear-gradient\(/) } })
+  );
+  // Empty effects collapse to a single + trigger; clicking it adds blur and reveals the inputs + clear button.
+  expect(host.querySelector('[data-clear-effect]')).toBeNull();
+  await click(host.querySelector('[data-add-effect]'));
+  expect(commit).toHaveBeenLastCalledWith({ style: { filter: 'blur(4px)' } });
+  expect(host.querySelector('[data-clear-effect]')).toBeTruthy();
+  await click(host.querySelector('[data-clear-effect]'));
+  expect(commit).toHaveBeenLastCalledWith({
+    style: { filter: 'none', backdropFilter: 'none' },
+  });
+});

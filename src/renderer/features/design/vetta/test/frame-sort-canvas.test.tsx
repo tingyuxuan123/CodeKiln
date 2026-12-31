@@ -37,14 +37,16 @@ afterEach(async () => {
 	vi.unstubAllGlobals();
 });
 
-async function setup(studio = false) {
+async function setup(studio = false, withTrailing = false) {
 	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 	const host = document.createElement("div");
 	document.body.append(host);
 	const root = createRoot(host);
 	const top = document.createElement('div');
+	const trailing = withTrailing ? document.createElement('div') : undefined;
 	const selection=vi.fn();
-	const shell = studio ? { top, left: 260, right: 260, widths: initialWidths, resize: vi.fn(), onSelectionChange:selection } : null;
+	const previewChange=vi.fn();
+	const shell = studio ? { top, trailing, left: 260, right: 260, widths: initialWidths, resize: vi.fn(), onSelectionChange:selection, onPreviewChange:previewChange } : null;
 	cleanup = async () => { await act(async () => root.unmount()); host.remove(); };
 	const session = new DesignSession(ctx, "/w/demo.vetd");
 	const bridge = new BridgeHub();
@@ -59,7 +61,8 @@ async function setup(studio = false) {
 	const render = (suspended: boolean) => act(async () => root.render(
 		<StudioContext.Provider value={shell}>
 		<DesignCanvas session={session} bridge={bridge} port={5173} cwd="/w" notes={notes} notesVisible suspended={suspended}
-			captureRef={captureRef} resolveNoteElementsRef={resolveNoteElementsRef} titleSlot={null}
+			captureRef={captureRef} resolveNoteElementsRef={resolveNoteElementsRef} titleSlot={<span data-test-title="">Demo</span>}
+			modeToggle={<button type="button" data-test-preview="">Preview</button>}
 			onEngineUnavailable={vi.fn()} onPreviewViewport={vi.fn()} showNotes={vi.fn()} onToggleNotes={vi.fn()} />
 		</StudioContext.Provider>,
 	));
@@ -78,7 +81,7 @@ async function setup(studio = false) {
 		canvas.querySelector(`[data-vetd-frame="${id}"]`)!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true }));
 	});
 	const escape = () => act(async () => { canvas.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
-	return { host, top, session, bridge, captureRef, resolveNoteElementsRef, canvas, menu, button, render, sortFrame, click, escape,selection, order: () => inferGrid(session.manifest.frames).order.join("") };
+	return { host, top, trailing, previewChange, session, bridge, captureRef, resolveNoteElementsRef, canvas, menu, button, render, sortFrame, click, escape,selection, order: () => inferGrid(session.manifest.frames).order.join("") };
 }
 
 it('顶栏 I 未预选时定位画板，中文检索插入内联 SVG，不引入外部包',async()=>{
@@ -478,4 +481,19 @@ it("右键点选移动是一次性的；Esc、进入预览均取消，恢复后�
 	expect(button("canvas.sort.mode")).toBeUndefined();
 	await render(false);
 	expect(button("canvas.sort.mode")?.getAttribute("aria-pressed")).toBe("false");
+});
+
+it("独立窗口预览态保持预览切换按钮在右上 trailing 槽位且通知隐藏属性栏开关", async () => {
+	const { top, trailing, previewChange, render } = await setup(true, true);
+	expect(trailing?.querySelector("[data-test-preview]")).toBeTruthy();
+	expect(top.querySelector("[data-test-preview]")).toBeNull();
+	expect(previewChange).toHaveBeenLastCalledWith(false);
+	await render(true);
+	expect(trailing?.querySelector("[data-test-preview]")).toBeTruthy();
+	expect(top.querySelector("[data-test-preview]")).toBeNull();
+	expect(top.querySelector("[data-test-title]")).toBeTruthy();
+	expect(previewChange).toHaveBeenLastCalledWith(true);
+	await render(false);
+	expect(trailing?.querySelector("[data-test-preview]")).toBeTruthy();
+	expect(previewChange).toHaveBeenLastCalledWith(false);
 });

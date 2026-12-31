@@ -3,12 +3,8 @@ import {
   ArrowDown,
   ArrowRight,
   FlipHorizontal,
-  LockKeyhole,
-  Maximize2,
-  Minimize2,
   Plus,
   Rows3,
-  Scaling,
   Scan,
   WrapText,
   X,
@@ -22,7 +18,7 @@ import { useStudioStrings } from './useStudioStrings';
 
 export type LayerControlProps = { layer: EditableLayer; actions: LayerActions };
 export const optionClass =
-  'inline-flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-[var(--vetd-selected)] aria-pressed:bg-selection aria-pressed:text-selection-foreground';
+  'inline-flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground [&:not([aria-pressed=true])]:hover:bg-accent [&:not([aria-pressed=true])]:hover:text-foreground focus-visible:outline-[var(--vetd-selected)] aria-pressed:bg-selection aria-pressed:text-selection-foreground';
 
 export function SizeModes({
   layer,
@@ -31,8 +27,6 @@ export function SizeModes({
   heightMode,
 }: LayerControlProps & { widthMode?: string; heightMode?: string }) {
   const { t } = useStudioStrings();
-  const studio = useIsStudio();
-  const Modes = studio ? StudioSegmented : LayerChoice;
   return (
     <>
       {(['width', 'height'] as const).map((axis) => {
@@ -41,7 +35,7 @@ export function SizeModes({
         const mode =
           (width ? widthMode : heightMode) ?? (typeof size === 'number' ? 'fixed' : size);
         return (
-          <Modes
+          <LayerChoice
             key={axis}
             label={t(width ? 'Width mode' : 'Height mode')}
             value={String(mode)}
@@ -49,11 +43,10 @@ export function SizeModes({
               {
                 value: 'fixed',
                 label: t(width ? 'Fixed width' : 'Fixed height'),
-                icon: <LockKeyhole size={12} />,
               },
-              { value: '100%', label: t('Fill container'), icon: <Maximize2 size={12} /> },
-              { value: 'fit-content', label: t('Fit content'), icon: <Minimize2 size={12} /> },
-              { value: 'auto', label: t('Auto'), icon: <Scaling size={12} /> },
+              { value: '100%', label: t('Fill container') },
+              { value: 'fit-content', label: t('Fit content') },
+              { value: 'auto', label: t('Auto') },
             ]}
             onChange={(next) => {
               actions.commit({ style: { [axis]: next === 'fixed' ? size : next } });

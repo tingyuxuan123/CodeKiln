@@ -173,7 +173,7 @@ export function ImageCropSection({ layer, actions }: LayerControlProps) {
       ) : (
         <button
           type="button"
-          className="flex h-7 items-center justify-center gap-1.5 rounded-md bg-muted/65 hover:bg-accent aria-pressed:bg-selection aria-pressed:text-selection-foreground"
+          className={`flex h-7 items-center justify-center gap-1.5 rounded-md ${open ? 'bg-selection text-selection-foreground' : 'bg-muted/65 hover:bg-accent'}`}
           aria-label={t(open ? 'Finish cropping' : 'Crop image')}
           aria-pressed={open}
           onClick={() => setOpen(!open)}

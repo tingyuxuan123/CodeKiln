@@ -1,6 +1,7 @@
 import { useTranslation } from "@vetta-org/plugin-sdk";
 import { Pipette } from "lucide-react";
 import { themeReference } from "@design-engine/src/layer-style";
+import { StudioSegmented } from "../../../studio/controls";
 import { useThemeTokens } from "../../../studio/ThemeTokensContext";
 import { useStudioStrings } from "../../../studio/useStudioStrings";
 import { createContext, useContext, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -24,7 +25,12 @@ export function LayerPaletteProvider({ layers, children }: { layers: readonly Ed
 	return <FrameLayers.Provider value={layers}>{children}</FrameLayers.Provider>;
 }
 
-type Props = { value: string | null; label: string; actions: LayerActions; patch(css: string): LayerPatch; studio?: boolean; disabled?: boolean; allowVariables?: boolean };
+export type PaintModeControl = {
+	value: "solid" | "linear" | "radial";
+	onChange(kind: "solid" | "linear" | "radial"): void;
+};
+
+type Props = { value: string | null; label: string; actions: LayerActions; patch(css: string): LayerPatch; studio?: boolean; disabled?: boolean; allowVariables?: boolean; paintMode?: PaintModeControl };
 type Dropper = new () => { open(options: { signal: AbortSignal }): Promise<{ sRGBHex: string }> };
 
 const clamp = (n: number) => Math.max(0, Math.min(1, n));
@@ -70,7 +76,7 @@ function useThemeInk(value: string | null) {
 	return { colors, ref, resolved };
 }
 
-function Picker({ value, label, actions, patch, anchor, close, allowVariables = true }: Props & { anchor: HTMLButtonElement; close(): void }) {
+function Picker({ value, label, actions, patch, anchor, close, allowVariables = true, studio: isStudio, paintMode }: Props & { anchor: HTMLButtonElement; close(): void }) {
 	const { t } = useTranslation();
 	const { t: studio } = useStudioStrings();
 	const { colors, ref, resolved } = useThemeInk(value);
@@ -180,6 +186,23 @@ function Picker({ value, label, actions, patch, anchor, close, allowVariables = 
 			className="fixed z-[1010] flex max-h-[calc(100vh-16px)] w-[248px] max-w-[calc(100vw-16px)] flex-col gap-3 overflow-y-auto overscroll-contain rounded-xl border border-border bg-popover p-3 text-xs text-popover-foreground shadow-xl outline-none"
 			onPointerDown={(e) => e.stopPropagation()} onPointerMove={(e) => e.stopPropagation()} onPointerUp={(e) => e.stopPropagation()}
 			onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()} onWheel={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+			{isStudio && paintMode && (
+				<StudioSegmented
+					label={t("layer.fillType")}
+					value={paintMode.value}
+					options={(["solid", "linear", "radial"] as const).map((kind) => ({
+						value: kind,
+						label: t(`layer.fill.${kind}`),
+					}))}
+					onChange={(next) => {
+						if (next === paintMode.value) return;
+						settled.current = true;
+						actions.preview(null);
+						close();
+						paintMode.onChange(next);
+					}}
+				/>
+			)}
 			<Shade hsv={hsv} set={shade} />
 			<input type="range" className={`${rail} shrink-0`} min={0} max={360} step={1} value={hsv.h} aria-label={t("layer.picker.hue")}
 				style={{ backgroundImage: "linear-gradient(to right,#f00,#ff0,#0f0,#0ff,#00f,#f0f,#f00)" }} onChange={(e) => {

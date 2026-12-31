@@ -45,6 +45,7 @@ export function DesignWorkbench({
   const [trailing, setTrailing] = useState<HTMLDivElement | null>(null);
   const [widths, setWidths] = useState(initialWidths);
   const [floating, setFloating] = useState(false);
+  const [previewing, setPreviewing] = useState(false);
   const [size, setSize] = useState(() => ({
     actual: window.innerWidth,
     window: window.innerWidth,
@@ -169,13 +170,15 @@ export function DesignWorkbench({
                 ref={setTrailing}
                 className="flex items-center"
               />
-              <StudioButton
-                title={t('Show inspector')}
-                active={right > 0}
-                onClick={() => toggle('right')}
-              >
-                <PanelRight size={16} />
-              </StudioButton>
+              {!previewing && (
+                <StudioButton
+                  title={t('Show inspector')}
+                  active={right > 0}
+                  onClick={() => toggle('right')}
+                >
+                  <PanelRight size={16} />
+                </StudioButton>
+              )}
             </>
           }
         />
@@ -193,6 +196,7 @@ export function DesignWorkbench({
               toggle,
               projectName,
               onSelectionChange,
+              onPreviewChange: setPreviewing,
             }}
           >
             {tab && (

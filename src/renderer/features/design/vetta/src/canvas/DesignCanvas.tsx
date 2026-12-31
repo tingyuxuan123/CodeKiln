@@ -668,6 +668,11 @@ export function DesignCanvas({
 	 */
 	const inspectFrameId = !studio && tool === "select" && !panActive && !suspended ? activeFrameId : null;
 	const editedFrame = editingLayers || studioEditing ? storedManifest.frames.find((frame) => frame.id === activeFrameId) : undefined;
+	const onPreviewChange = studio?.onPreviewChange;
+	useLayoutEffect(() => {
+		onPreviewChange?.(suspended);
+		return () => onPreviewChange?.(false);
+	}, [onPreviewChange, suspended]);
 	const onSelectionChange = studio?.onSelectionChange;
 	useLayoutEffect(()=>{
 		if (!onSelectionChange) return;
@@ -2698,7 +2703,7 @@ export function DesignCanvas({
 		<>
 			{studio ? <ThemeTokensProvider session={session}><StudioLayerTreeProvider><StudioInspectorActionContext.Provider value={inspectAction}>
 				<div data-studio-body="" className="flex h-full min-h-0 min-w-0 overflow-clip" onKeyDownCapture={studioKey}>
-					{studio.top && createPortal(suspended ? <div className="flex items-center gap-2">{titleSlot}{modeToggle}</div> :
+					{studio.top && createPortal(suspended ? <div className="flex items-center gap-2">{titleSlot}{!studio.trailing && modeToggle}</div> :
 						<StudioTopBar actions={corner} files={fileActions} saveState={saveState} tool={creation.tool??tool}
 							canEdit={canEditLayers} canImport={frameAssets.canImportAsset} canAsk={askActive} canUndo={undoState.canUndo} canRedo={undoState.canRedo}
 							pending={pendingNoteCount} notesVisible={notesVisible} onToggleNotes={onToggleNotes} onFocus={focusCanvas}
@@ -2714,6 +2719,7 @@ export function DesignCanvas({
 								else if(action==='autoLayout'&&!studioLayer)inspectorRequest('layoutRequest');
 								else if(activeFrameId)creation.setCommand({type:action,frameId:activeFrameId});
 							}}/>,studio.top)}
+					{suspended && studio.trailing && modeToggle && createPortal(modeToggle, studio.trailing)}
 					<StudioLeftRail session={session} manifest={storedManifest} selected={selectedIds} activity={activity} editable={canEditLayers}
 						activeFrameId={editedFrame?.id??null} activeLayerTargets={studioLayer?.targets} variablesRequest={variablesRequest}
 						sourceRevision={treeRevision} onOpenDesignSystem={()=>setDesignDialogOpen(true)} onFitLayer={()=>studioZoom('focus',true)}

@@ -22,22 +22,22 @@ html:has([data-design-studio]) {
 }
 [data-studio-project], [data-studio-context-menu] { display: none; }
 [data-studio-context] { display: flex; }
-@media (width >= 1024px) {
-  [data-studio-heading] { max-width: calc(50vw - 350px); }
+@media (width >= 1280px) {
+  [data-studio-heading] { max-width: calc(50vw - 368px); }
   [data-studio-creation] {
     position: absolute;
     left: 50%;
     transform: translateX(-50%);
   }
 }
-@media (width >= 1260px) {
-  [data-studio-project] { display: inline-block; }
+@media (width >= 1360px) {
+  [data-studio-project] { display: inline-flex; }
 }
-@media (width < 1024px) {
+@media (width < 1120px) {
   [data-studio-context] { display: none; }
   [data-studio-context-menu] { display: inline-flex; }
 }
-@media (width < 800px) {
+@media (width < 880px) {
   [data-studio-creation] button:not([data-studio-shapes]) { width: 26px; }
   [data-studio-creation] > span { margin-inline: 2px; }
 }

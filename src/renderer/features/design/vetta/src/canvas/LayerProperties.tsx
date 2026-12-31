@@ -295,10 +295,8 @@ export function LayerProperties({ layer, layers: selection, actions, onAlign, on
 			{(canFill||!!flow)&&<StudioSection><SelectionFill layers={layers} actions={actions}/></StudioSection>}
 			{(flow?flow.tag==="img":kind==="image")&&<StudioSection><ImageFields layers={layers} actions={actions} onReplace={onReplace}/></StudioSection>}
 			{paint&&<StudioSection>{sameStroke?<StrokeFields layer={layer} actions={actions}/>:<MixedPaint name="stroke" layers={layers} actions={actions} batch={batch}/>}</StudioSection>}
-			{paint&&<StudioSection>
-				<LayerEffects layers={layers} actions={actions}/>
-				{shadow===null?<MixedPaint name="shadow" layers={layers} actions={actions} batch={batch}/>:<ShadowFields css={shadow} actions={actions}/>}
-			</StudioSection>}
+			{paint&&<StudioSection>{shadow===null?<MixedPaint name="shadow" layers={layers} actions={actions} batch={batch}/>:<ShadowFields css={shadow} actions={actions}/>}</StudioSection>}
+			{paint&&<StudioSection><LayerEffects layers={layers} actions={actions}/></StudioSection>}
 		</>;
 	}
 	return (

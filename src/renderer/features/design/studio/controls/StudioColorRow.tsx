@@ -3,7 +3,7 @@ import { useTranslation } from '@vetta-org/plugin-sdk';
 import { Eye, EyeOff, Minus, X } from 'lucide-react';
 import { useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
 import { cn } from '@/lib/utils';
-import { LayerColorSwatch } from '../../vetta/src/canvas/LayerColorSwatch';
+import { LayerColorSwatch, type PaintModeControl } from '../../vetta/src/canvas/LayerColorSwatch';
 import { layerColor } from '../../vetta/src/canvas/layer-colors';
 import { withAlpha } from '../../vetta/src/canvas/layer-values';
 import { useThemeTokens } from '../ThemeTokensContext';
@@ -17,6 +17,7 @@ export interface StudioColorRowProps {
   onChange(value: string): void;
   onPreview?(value: string | null): void;
   allowVariables?: boolean;
+  paintMode?: PaintModeControl;
   hidden?: boolean;
   onToggle?(): void;
   onRemove?(): void;
@@ -32,6 +33,7 @@ export function StudioColorRow({
   onChange,
   onPreview,
   allowVariables = false,
+  paintMode,
   hidden,
   onToggle,
   onRemove,
@@ -86,6 +88,7 @@ export function StudioColorRow({
           displayed={draft === null ? value : (parse(draft) ?? value)}
           studio
           allowVariables={allowVariables}
+          paintMode={paintMode}
           disabled={disabled}
           actions={{
             preview: (patch) => onPreview?.(patch ? String(patch.style?.color) : null),

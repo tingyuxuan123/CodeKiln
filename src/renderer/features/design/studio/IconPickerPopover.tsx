@@ -1,6 +1,6 @@
 import { icons, Search } from 'lucide-react';
-import { useLayoutEffect, useRef, useState } from 'react';
-import { PluginPortal } from '../vetta/src/plugin-portal';
+import { useRef, useState } from 'react';
+import { StudioPopup } from './controls/StudioSelect';
 import { useStudioStrings } from './useStudioStrings';
 
 const labels: Record<string, string> = {
@@ -92,51 +92,27 @@ export default function IconPickerPopover({
   );
   const panel = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
-  useLayoutEffect(() => {
-    const node = panel.current!;
-    const position = () => {
-      const rect = anchor.getBoundingClientRect();
-      node.style.left = `${Math.max(6, Math.min(innerWidth - node.offsetWidth - 6, rect.right + 8))}px`;
-      node.style.top = `${Math.max(6, Math.min(innerHeight - node.offsetHeight - 6, rect.top))}px`;
-    };
-    const outside = (e: PointerEvent) => {
-      if (e.target instanceof Node && !node.contains(e.target) && !anchor.contains(e.target))
-        close();
-    };
-    position();
-    input.current?.focus({ preventScroll: true });
-    window.addEventListener('pointerdown', outside, true);
-    window.addEventListener('resize', position);
-    return () => {
-      window.removeEventListener('pointerdown', outside, true);
-      window.removeEventListener('resize', position);
-    };
-  }, [anchor, close]);
   const finish = () => {
     close();
     anchor.focus({ preventScroll: true });
   };
   return (
-    <PluginPortal>
-      <div
-        ref={panel}
-        data-studio-icons=""
-        role="dialog"
-        aria-label={t('Insert icon')}
-        className="fixed z-[1010] flex h-[328px] max-h-[calc(100vh-12px)] w-[260px] flex-col gap-2 rounded-lg border border-border bg-popover p-2 text-xs text-popover-foreground shadow-lg"
-        onPointerDown={(event) => event.stopPropagation()}
-        onKeyDown={(event) => {
-          event.stopPropagation();
-          if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-          if (event.key === 'Escape') {
-            event.preventDefault();
-            finish();
-          }
-          if (event.key === 'Enter' && event.target === input.current)
-            panel.current?.querySelector('button')?.click();
-        }}
-      >
-        <label className="flex h-8 shrink-0 items-center gap-2 rounded-md bg-muted/60 px-2 text-muted-foreground focus-within:ring-1 focus-within:ring-ring">
+    <StudioPopup
+      anchor={anchor}
+      label={t('Insert icon')}
+      onDismiss={close}
+      maxHeight={344}
+      className="w-[260px] overflow-hidden p-2"
+      onKeyDown={(event) => {
+        if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+        if (event.key === 'Enter' && event.target === input.current) {
+          event.preventDefault();
+          panel.current?.querySelector('button')?.click();
+        }
+      }}
+    >
+      <div ref={panel} data-studio-icons="" className="flex h-[312px] flex-col gap-2">
+        <label className="flex h-[28px] shrink-0 items-center gap-2 rounded-[6px] bg-muted/65 px-2 text-muted-foreground focus-within:ring-1 focus-within:ring-brand">
           <Search size={14} />
           <input
             ref={input}
@@ -152,7 +128,7 @@ export default function IconPickerPopover({
         </label>
         <div
           key={needle}
-          className="grid min-h-0 grid-cols-6 gap-1 overflow-y-auto overscroll-contain"
+          className="grid min-h-0 flex-1 grid-cols-6 content-start gap-1 overflow-y-auto overscroll-contain"
           onScroll={({ currentTarget: list }) => {
             if (
               list.scrollTop + list.clientHeight > list.scrollHeight - 64 &&
@@ -191,6 +167,6 @@ export default function IconPickerPopover({
           )}
         </div>
       </div>
-    </PluginPortal>
+    </StudioPopup>
   );
 }

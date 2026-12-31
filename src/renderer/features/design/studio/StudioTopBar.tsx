@@ -113,7 +113,7 @@ interface Item {
   id?: string;
 }
 const toolButton =
-  'inline-flex size-8 shrink-0 items-center justify-center rounded-[6px] outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-35 aria-pressed:bg-brand aria-pressed:text-brand-foreground aria-expanded:bg-muted';
+  'inline-flex size-8 shrink-0 items-center justify-center rounded-[6px] outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-35';
 const divider = <span className="mx-2 h-4 w-px shrink-0 bg-border" />;
 
 function CommandMenu({
@@ -300,7 +300,10 @@ export function StudioTopBar(props: Props) {
         title={`${label} (${hotkeys[name]})`}
         aria-label={label}
         aria-pressed={active}
-        className={toolButton}
+        className={cn(
+          toolButton,
+          active ? 'bg-brand text-brand-foreground hover:brightness-95' : 'hover:bg-accent'
+        )}
         disabled={!canEdit && name !== 'hand' && name !== 'select'}
         onClick={() => onChange(active ? 'select' : name)}
       >
@@ -446,6 +449,11 @@ export function StudioTopBar(props: Props) {
       },
     ],
   ];
+  const sync = a.gitSync && a.gitSync.status.state !== 'unavailable' ? a.gitSync : undefined;
+  const syncNotice = sync && sync.status.state !== 'synced' ? sync.status.state : undefined;
+  const syncLabel = sync
+    ? t(`gitSync.${sync.status.state}`, { count: sync.status.behindCount })
+    : undefined;
   const trailing = (
     <div className="flex items-center gap-1">
       {a.trailing}
@@ -464,21 +472,42 @@ export function StudioTopBar(props: Props) {
           type="button"
           data-studio-menu=""
           aria-label={t('studio.menu')}
-          title={t('studio.menu')}
+          title={syncNotice && syncLabel ? `${t('studio.menu')} · ${syncLabel}` : t('studio.menu')}
           aria-haspopup="menu"
           aria-expanded={menu?.kind === 'file'}
-          className={toolButton}
+          className={cn(
+            toolButton,
+            'relative',
+            menu?.kind === 'file' ? 'bg-muted' : 'hover:bg-accent'
+          )}
           onClick={(e) => open('file', e.currentTarget)}
         >
           <Menu size={17} />
+          {syncNotice && (
+            <span
+              data-studio-sync-dot={syncNotice}
+              aria-hidden="true"
+              className={cn(
+                'absolute top-1 right-1 size-1.5 rounded-full',
+                syncNotice === 'diverged'
+                  ? 'bg-warning'
+                  : syncNotice === 'offline'
+                    ? 'bg-muted-foreground'
+                    : 'bg-brand'
+              )}
+            />
+          )}
         </button>
         {shell.projectName && (
           <span
             data-studio-project=""
-            className="min-w-0 max-w-28 truncate text-muted-foreground"
+            className="min-w-0 max-w-32 items-center gap-1 text-muted-foreground"
             title={shell.projectName}
           >
-            {shell.projectName} /
+            <span className="min-w-0 truncate">{shell.projectName}</span>
+            <span aria-hidden="true" className="shrink-0">
+              /
+            </span>
           </span>
         )}
         <div className="min-w-0 max-w-44">{a.titleSlot}</div>
@@ -514,7 +543,11 @@ export function StudioTopBar(props: Props) {
             data-studio-shapes=""
             aria-label={t('studio.shapes')}
             title={t('studio.shapes')}
-            className={cn(toolButton, 'w-4')}
+            className={cn(
+              toolButton,
+              'w-4',
+              menu?.kind === 'shapes' ? 'bg-muted' : 'hover:bg-accent'
+            )}
             disabled={!canEdit}
             aria-haspopup="menu"
             aria-expanded={menu?.kind === 'shapes'}
@@ -556,7 +589,7 @@ export function StudioTopBar(props: Props) {
         <button
           type="button"
           data-studio-context-menu=""
-          className={toolButton}
+          className={cn(toolButton, menu?.kind === 'context' ? 'bg-muted' : 'hover:bg-accent')}
           aria-label={t('layer.properties')}
           aria-expanded={menu?.kind === 'context'}
           disabled={!canEdit}

@@ -116,6 +116,7 @@ export function StudioLeftRail({
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
   const [groupState, setGroupState] = useState<ReadonlyMap<string, boolean>>(() => new Map());
   const dragging = useRef<string | null>(null);
+  const [draggingId, setDraggingId] = useState<string | null>(null);
   const [drop, setDrop] = useState<string | null>(null);
   const groups = manifest.frameGroups ?? [];
   const needle = query.trim().toLowerCase();
@@ -192,6 +193,7 @@ export function StudioLeftRail({
         event.stopPropagation();
         setDrop(null);
         dragging.current = null;
+        setDraggingId(null);
         if (before === id) return;
         session.setFrameGroups(moveToGroup(groups, id, group, before));
         if (group === null) {
@@ -287,11 +289,13 @@ export function StudioLeftRail({
               onDragStart={(event) => {
                 if (!editable || needle) return;
                 dragging.current = id;
+                setDraggingId(id);
                 event.dataTransfer.effectAllowed = 'move';
                 event.dataTransfer.setData('text/plain', title || id);
               }}
               onDragEnd={() => {
                 dragging.current = null;
+                setDraggingId(null);
                 setDrop(null);
               }}
               onClick={(event) =>
@@ -541,7 +545,7 @@ export function StudioLeftRail({
                 drop === 'g:' && 'bg-selection'
               )}
             >
-              {dragging.current && t('Ungrouped artboards')}
+              {draggingId && t('Ungrouped artboards')}
             </div>
           )}
           {!frames.size && (

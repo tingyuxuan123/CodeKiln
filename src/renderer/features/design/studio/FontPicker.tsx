@@ -153,9 +153,10 @@ export function FontPicker({
         }
       }}
     >
-      <div className="flex items-center gap-1">
+      <div className="flex items-center gap-1 [&>div:first-child]:flex-1">
         <Field
           name="fontFamily"
+          short={studio ? '' : undefined}
           value={value}
           actions={actions}
           patch={(raw) => ({ style: { fontFamily: raw.trim() } })}
@@ -164,7 +165,11 @@ export function FontPicker({
           type="button"
           aria-label={t('Search fonts')}
           aria-expanded={open}
-          className={optionClass}
+          className={
+            studio
+              ? 'inline-flex h-[28px] w-7 shrink-0 items-center justify-center rounded-[6px] bg-muted/65 text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-1 focus-visible:ring-brand'
+              : optionClass
+          }
           onClick={(e) => {
             setAnchor(e.currentTarget);
             setOpen(!open);
