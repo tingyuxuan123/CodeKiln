@@ -978,6 +978,39 @@ describe('SessionSupervisor failTurn compaction cleanup', () => {
     parentSession.emit({ type: 'agent_settled' });
   }
 
+  it('失败轮已收束后手动压缩立即执行，不等待不存在的下一轮', async () => {
+    const events: AgentWorkerEvent[] = [];
+    const dir = mkdtempSync(path.join(tmpdir(), 'enso-failed-compact-'));
+    const supervisor = new SessionSupervisor({
+      emit: (e) => events.push(e),
+      agentDir: dir,
+      sessionDir: dir,
+    });
+    try {
+      supervisor.handleCommand({ type: 'spawn-parent', identity: parent, cwd: dir, model });
+      await waitFor(events, 'parent-ready');
+      const live = mocks.sessions[0] as ReturnType<typeof session>;
+      live.emit({ type: 'agent_start' });
+      failTurnViaAgentEnd(live);
+      await waitFor(events, 'turn-failed');
+      live.compact.mockImplementation(async () => {
+        live.emit({ type: 'compaction_start' });
+        live.emit({ type: 'compaction_end' });
+      });
+      events.length = 0;
+      supervisor.handleCommand({ type: 'compact', identity: parent });
+      await settle();
+      expect(events.flatMap((e) => (e.type === 'compaction' ? [e.state] : []))).toEqual([
+        'start',
+        'end',
+      ]);
+      expect(events.some((e) => e.type === 'turn-completed')).toBe(false);
+    } finally {
+      await supervisor.shutdown();
+      await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 30 });
+    }
+  });
+
   it('忙碌中 compact 进入 queued 后轮次失败：emit compaction end（无 error）并清掉 queued', async () => {
     const events: AgentWorkerEvent[] = [];
     const supervisor = new SessionSupervisor({

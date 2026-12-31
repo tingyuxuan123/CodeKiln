@@ -205,6 +205,43 @@ it('occupancy recomputes against the latest model config instead of returning st
   expect(engine.occupancy()?.report.capacity).toBe(1_000_000 - 32_768);
 });
 
+it('publishes the compacted branch budget at manual compaction end, without another prompt', async () => {
+  const { session, engine, manager } = await sdk(
+    ['done', 'short summary'],
+    100_000,
+    'old '.repeat(12_000)
+  );
+  vi.spyOn(session.settingsManager, 'getCompactionKeepRecentTokens').mockReturnValue(64);
+  await session.prompt('keep this recent input '.repeat(20));
+  const before = engine.occupancy()!.report;
+  const lastSent = engine.status().lastSent;
+  const beforeCompact = manager.getLeafId()!;
+  let atEnd: ReturnType<typeof engine.occupancy>;
+  session.subscribe((event) => {
+    if (event.type === 'compaction_end' && event.result) atEnd = engine.occupancy();
+  });
+
+  await session.compact();
+
+  const preview = engine.status().nextPreview!;
+  expect(preview.budget.estimate).toBeLessThan(before.estimate);
+  expect(atEnd?.report).toEqual(preview.budget);
+  expect(atEnd?.restricted).toBe(preview.restricted);
+  expect(engine.status().lastSent).toEqual(lastSent);
+  const build = vi.spyOn(manager, 'buildSessionContext');
+  expect(engine.occupancy()?.report).toEqual(preview.budget);
+  expect(build).not.toHaveBeenCalled();
+  // Background journal metadata may land before the user asks anything else.
+  manager.appendCustomEntry('test-metadata', { note: 'no change to the model context' });
+  expect(engine.occupancy()?.report).toEqual(preview.budget);
+  // A sibling branch can have identical message refs but not contain this compaction.
+  manager.branch(beforeCompact);
+  manager.appendCustomEntry('test-metadata', { note: 'sibling branch' });
+  expect(engine.status().nextPreview!.budget.localEstimate).toBeGreaterThan(
+    preview.budget.localEstimate
+  );
+});
+
 it('does not dispatch maintenance on a first prompt with no history to compress', async () => {
   // The limited request fits; the full tool declarations do not. Outlining
   // this one protected message can only create maintenance history of its own.

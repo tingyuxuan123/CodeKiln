@@ -32,6 +32,9 @@ const BUCKET_COLORS: Record<Exclude<ContextOccupancyBucketId, 'projectMemory'>, 
 function CompactButton({ conversationId }: { conversationId: string }) {
   const { t } = useI18n();
   const compaction = useSessionsStore((s) => s.conversations[conversationId]?.compaction);
+  const workspaceMigrating = useSessionsStore(
+    (s) => s.conversations[conversationId]?.workspaceMigrating
+  );
   const started = useSessionsStore((s) => s.conversations[conversationId]?.started);
   if (!started) return null;
   const label =
@@ -43,7 +46,7 @@ function CompactButton({ conversationId }: { conversationId: string }) {
   return (
     <button
       type="button"
-      disabled={Boolean(compaction)}
+      disabled={Boolean(compaction || workspaceMigrating)}
       className="w-full rounded-[6px] border border-border px-2.5 py-1.5 text-[calc(11.5rem/14)] font-medium text-foreground/90 transition-colors hover:bg-muted disabled:cursor-default disabled:text-muted-foreground disabled:hover:bg-transparent"
       onClick={() => useSessionsStore.getState().compact(conversationId)}
     >

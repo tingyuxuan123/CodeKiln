@@ -17,17 +17,13 @@ import { createCompressContextTool } from '../tools/compressContext';
 import { createContextQueryTools } from '../tools/contextQuery';
 import { createContextStatusTool } from '../tools/contextStatus';
 import { createWorkingStateUpdateTool } from '../tools/workingStateUpdate';
-import { ContextLedger } from './ledger';
+import { ContextLedger, type SessionContextSnapshot } from './ledger';
 import {
   budgetBlocked,
   formatBudgetBlockedMessage,
   maintenanceResponse,
 } from './maintenanceStream';
-import {
-  type MemoryProjection,
-  type MemoryRequestCandidate,
-  memoryCandidate,
-} from './memoryPrefix';
+import { committedMemory, type MemoryRequestCandidate, memoryCandidate } from './memoryPrefix';
 import { budgetBodyTokens } from './messageBudget';
 import { type ProjectContextResult, projectContextMessages } from './projector';
 import { CONTEXT_ENGINE_PROMPT } from './prompt';
@@ -74,37 +70,51 @@ export function contextEngineInlineExtension(options: Options) {
   let cacheReadRatio: number | undefined;
   let full = { overhead: 0, toolTokens: 0 };
   let limited = full;
-  let nextMemory: MemoryProjection | undefined;
   let prepared: RequestManifest | undefined;
+  let compactedPreview:
+    | { state: SessionContextSnapshot; configId: string; next: RequestManifest }
+    | undefined;
   let dispatched: RequestManifest | undefined;
   let failed = false;
   let candidate: MemoryRequestCandidate | undefined;
-  const preview = (): RequestManifest | undefined => {
+  const preview = (current: SessionContextSnapshot): RequestManifest | undefined => {
     if (!measured || failed) return undefined;
-    const current = snapshot();
     const messages = options.manager
       .buildSessionContext()
       .messages.filter((m) => m.role !== 'system');
     const config = options.config();
+    const memory = options.resident ? committedMemory(options.manager, current) : undefined;
     const build = (restricted: boolean) =>
       projectContextMessages(messages, current, {
         config,
         cwd: options.cwd,
         restricted,
         ...(restricted ? limited : full),
-        memory: nextMemory,
-        memoryErrors: nextMemory?.warnings,
+        memory,
       });
     const normal = build(false);
     const restricted = gate.requiresMaintenance(normal.report.allowed);
     return manifest(current.revision, restricted ? build(true) : normal, restricted);
   };
-  const hasStaleConfig = () =>
-    measuredConfigId !== undefined && modelConfigIdentity(options.config()) !== measuredConfigId;
+  const refreshCompactedPreview = (state: SessionContextSnapshot, configId: string) => {
+    const next = preview(state);
+    compactedPreview = next && { state, configId, next };
+    return next;
+  };
+  const currentPreview = (state: SessionContextSnapshot) => {
+    const configId = modelConfigIdentity(options.config());
+    if (compactedPreview) {
+      // The ledger snapshot tracks the exact branch leaf, unlike the search-cursor revision.
+      return compactedPreview.state === state && compactedPreview.configId === configId
+        ? compactedPreview.next
+        : refreshCompactedPreview(state, configId);
+    }
+    return measuredConfigId !== configId ? preview(state) : state.nextPreview;
+  };
   const status = () => {
     if (!measured) throw new Error('No context projection for this session yet');
     const current = snapshot();
-    const nextPreview = hasStaleConfig() ? preview() : (current.nextPreview ?? preview());
+    const nextPreview = currentPreview(current) ?? preview(current);
     return {
       report: nextPreview?.budget ?? measured.report,
       top: nextPreview?.largest ?? measured.top,
@@ -141,6 +151,7 @@ export function contextEngineInlineExtension(options: Options) {
         event.systemPromptOptions.sections.context_engine = CONTEXT_ENGINE_PROMPT;
       });
       pi.on('context', async (event, ctx) => {
+        compactedPreview = undefined;
         candidate = undefined;
         prepared = undefined;
         dispatched = undefined;
@@ -182,7 +193,6 @@ export function contextEngineInlineExtension(options: Options) {
           measured = { report, top };
           measuredConfigId = modelConfigIdentity(config);
           candidate = memory;
-          nextMemory = memory;
           // Restricted declarations are smaller than the baseline cost used to decide
           // when to restore them. Never calibrate normal requests with that sample.
           sampleConfig = gate.restricted ? undefined : config;
@@ -265,7 +275,7 @@ export function contextEngineInlineExtension(options: Options) {
           });
         }
         sampleConfig = undefined;
-        const nextPreview = preview();
+        const nextPreview = preview(snapshot());
         if (nextPreview) measuredConfigId = modelConfigIdentity(options.config());
         ledger.recordRequest({
           version: 1,
@@ -279,13 +289,18 @@ export function contextEngineInlineExtension(options: Options) {
         dispatched = undefined;
         prepared = undefined;
         normalBudget = undefined;
-        nextMemory = undefined;
         gate.reset();
         sampleConfig = undefined;
       };
       pi.on('agent_settled', restore);
       pi.on('session_shutdown', restore);
       pi.on('session_start', restore);
+      // Pi has committed the summary and kept tail before session_compact, then publishes
+      // compaction_end. Refresh once, not on every streamed message or tool result.
+      pi.on('session_compact', () => {
+        if (measured && !failed)
+          refreshCompactedPreview(snapshot(), modelConfigIdentity(options.config()));
+      });
     },
   };
   return {
@@ -352,17 +367,7 @@ export function contextEngineInlineExtension(options: Options) {
     occupancy: () => {
       if (!measured || failed) return undefined;
       const state = snapshot();
-      if (hasStaleConfig()) {
-        const fresh = preview();
-        if (fresh) {
-          return {
-            report: fresh.budget,
-            restricted: fresh.restricted,
-            snapshot: state,
-          };
-        }
-      }
-      const current = state.nextPreview ?? prepared;
+      const current = currentPreview(state) ?? prepared;
       return {
         report: current?.budget ?? measured.report,
         restricted: current?.restricted ?? gate.restricted,

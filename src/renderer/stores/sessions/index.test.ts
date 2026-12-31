@@ -1,6 +1,7 @@
 import type { ChildSessionIdentity } from '@shared/builtinAgents';
 import type { CapabilityAskRequest } from '@shared/capabilities/types';
 import type {
+  AgentActionResult,
   AuthorityMutationResult,
   ChildHistoryResult,
   ConversationAuthorityProjection,
@@ -146,6 +147,7 @@ const dismissCoworker = vi.fn(
 );
 const summarizeTitle = vi.fn(async (): Promise<{ ok: boolean; error?: string }> => ({ ok: true }));
 const agentAbort = vi.fn(async (_id: string) => ({ ok: true }));
+const agentCompact = vi.fn(async (): Promise<AgentActionResult> => ({ ok: true }));
 const agentRelease = vi.fn(async (_id: string) => ({ ok: true }));
 const agentSetSessionMuted = vi.fn((_id: string, _muted: boolean) => undefined);
 const btwSpawn = vi.fn(async () => ({ ok: true }));
@@ -207,6 +209,7 @@ vi.stubGlobal('window', {
       spawn: agentSpawn,
       dismissCoworker,
       abort: agentAbort,
+      compact: agentCompact,
       release: agentRelease,
       rewind: agentRewind,
       fork: agentFork,
@@ -4414,7 +4417,7 @@ describe('typed Agent child projection', () => {
     });
   });
 
-  describe('放弃排队压缩：清进度但不重钉锚点', () => {
+  describe('上下文压缩：手动请求与 worker 生命周期', () => {
     function seedCompaction(over: Record<string, unknown> = {}) {
       sessionsModule.useSessionsStore.setState((state) => ({
         conversations: {
@@ -4440,6 +4443,177 @@ describe('typed Agent child projection', () => {
         },
       }));
     }
+
+    it('手动压缩被 Main 拒绝时向聊天框投影可清除的错误，不改进度或成功锚点', async () => {
+      seedCompaction({ compaction: undefined });
+      const store = sessionsModule.useSessionsStore;
+      agentCompact.mockResolvedValueOnce({ ok: false, error: 'worker unavailable' });
+      store.getState().compact('parent');
+      await Promise.resolve();
+
+      expect(selectChatChrome(store.getState())?.compactionError).toBe('worker unavailable');
+      expect(store.getState().conversations.parent.compaction).toBeUndefined();
+      expect(store.getState().conversations.parent.compactionNoticeAt).toBe(3);
+      store.getState().clearCompactionError('parent');
+      expect(selectChatChrome(store.getState())?.compactionError).toBeUndefined();
+    });
+
+    it('/compact 的 IPC 异常也走同一错误提示，不插入用户消息', async () => {
+      seedCompaction({ compaction: undefined });
+      const store = sessionsModule.useSessionsStore;
+      agentCompact.mockRejectedValueOnce(new Error('IPC disconnected'));
+      await store.getState().send('/compact keep plans', {
+        providerId: 'p',
+        modelId: 'm',
+        cwd: '/workspace',
+      });
+
+      expect(agentCompact).toHaveBeenCalledWith('parent', 'keep plans');
+      expect(selectChatChrome(store.getState())?.compactionError).toBe('IPC disconnected');
+      expect(store.getState().conversations.parent.messages).toHaveLength(5);
+      expect(store.getState().conversations.parent.compactionNoticeAt).toBe(3);
+    });
+
+    it('迟到的失败不写入同 id 的新一代会话', async () => {
+      seedCompaction({ compaction: undefined });
+      const store = sessionsModule.useSessionsStore;
+      const pending = Promise.withResolvers<AgentActionResult>();
+      agentCompact.mockReturnValueOnce(pending.promise);
+      store.getState().compact('parent');
+      seedCompaction({ generation: 'pg2', compaction: 'running' });
+      pending.resolve({ ok: false, error: 'stale generation' });
+      await pending.promise;
+
+      expect(store.getState().conversations.parent.compactionError).toBeUndefined();
+      expect(store.getState().conversations.parent.compaction).toBe('running');
+    });
+
+    it('来源会话删除后，迟到的 IPC 异常不复活原会话或污染新会话', async () => {
+      seedCompaction({ compaction: undefined });
+      const store = sessionsModule.useSessionsStore;
+      agentCompact.mockRejectedValueOnce(new Error('disconnected'));
+      store.getState().compact('parent');
+      store.setState(({ conversations }) => ({
+        conversations: { next: { ...conversations.parent, id: 'next' } },
+        order: ['next'],
+        activeId: 'next',
+      }));
+      await Promise.resolve();
+
+      expect(store.getState().conversations.parent).toBeUndefined();
+      expect(store.getState().conversations.next.compactionError).toBeUndefined();
+    });
+
+    it('忙碌时允许手动压缩，IPC 受理后仍等 worker 事件才显示排队', async () => {
+      seedCompaction({ compaction: undefined, status: 'running' });
+      const store = sessionsModule.useSessionsStore;
+      agentCompact.mockClear();
+      store.getState().compact('parent');
+      await Promise.resolve();
+      expect(agentCompact).toHaveBeenCalledTimes(1);
+      expect(store.getState().conversations.parent.compaction).toBeUndefined();
+      expect(store.getState().conversations.parent.compactionError).toBeUndefined();
+      expect(store.getState().conversations.parent.compactionNoticeAt).toBe(3);
+      onAgentEvent?.({
+        type: 'compaction',
+        identity: { sessionId: 'parent', generation: 'pg1' },
+        seq: 1,
+        state: 'queued',
+      });
+      expect(store.getState().conversations.parent.compaction).toBe('queued');
+      store.getState().compact('parent');
+      expect(agentCompact).toHaveBeenCalledTimes(1);
+    });
+
+    it('失败轮压缩中只投递首条新输入一次，压完不重发旧队列或并发投递下一条', async () => {
+      const old = { id: 'old', text: 'queued before failure' };
+      seedCompaction({
+        status: 'failed',
+        error: 'model down',
+        compaction: 'running',
+        queuedMessages: [old],
+      });
+      const store = sessionsModule.useSessionsStore;
+      const target = { providerId: 'p', modelId: 'm', cwd: '/workspace' };
+      expect(await store.getState().send('new input', target)).toBeNull();
+      const first = store.getState().conversations.parent;
+      const echo = first.messages.at(-1);
+      expect(agentPrompt).toHaveBeenCalledExactlyOnceWith(
+        'parent',
+        'new input',
+        undefined,
+        echo?.deliveryId
+      );
+      expect(echo).toMatchObject({ optimistic: true, deliveryId: expect.any(String) });
+      expect(first.queuedMessages).toEqual([old]);
+
+      expect(await store.getState().send('next input', target)).toBeNull();
+      onAgentEvent?.({
+        type: 'compaction',
+        identity: { sessionId: 'parent', generation: 'pg1' },
+        seq: 1,
+        state: 'end',
+      });
+      const after = store.getState().conversations.parent;
+      expect(agentPrompt).toHaveBeenCalledTimes(1);
+      expect(after).toMatchObject({ status: 'failed', error: 'model down' });
+      expect(after.compaction).toBeUndefined();
+      expect(after.queuedMessages).toEqual([old, expect.objectContaining({ text: 'next input' })]);
+      expect(after.messages.filter((message) => message.optimistic)).toHaveLength(1);
+    });
+
+    it('失败轮压缩中已明确拒收的旧回显不算在途，不拦新输入', async () => {
+      const rejected = {
+        role: 'user',
+        content: [{ type: 'text', text: 'old input' }],
+        optimistic: true,
+        deliveryId: 'rejected',
+        deliveryRejected: true,
+      };
+      seedCompaction({ status: 'failed', compaction: 'running', messages: [rejected] });
+      const store = sessionsModule.useSessionsStore;
+      await store
+        .getState()
+        .send('new input', { providerId: 'p', modelId: 'm', cwd: '/workspace' });
+      expect(agentPrompt).toHaveBeenCalledExactlyOnceWith(
+        'parent',
+        'new input',
+        undefined,
+        expect.any(String)
+      );
+      expect(store.getState().conversations.parent.messages[0]).toEqual(rejected);
+    });
+
+    it.each([
+      { queue: [], error: undefined },
+      { queue: [], error: 'compact failed' },
+      { queue: [{ id: 'old', text: 'queued before failure' }], error: undefined },
+    ])(
+      '失败轮压缩结束不自动续跑目标或投递失败前的队列：$queue，压缩错误：$error',
+      ({ queue, error }) => {
+        const goal = { text: 'ship it', status: 'active', autoTurns: 1, noProgressRuns: 0 };
+        seedCompaction({
+          status: 'failed',
+          error: 'model down',
+          compaction: 'running',
+          queuedMessages: queue,
+          goal,
+        });
+        onAgentEvent?.({
+          type: 'compaction',
+          identity: { sessionId: 'parent', generation: 'pg1' },
+          seq: 1,
+          state: 'end',
+          error,
+        });
+        expect(agentPrompt).toHaveBeenCalledTimes(0);
+        const after = sessionsModule.useSessionsStore.getState().conversations.parent;
+        expect(after).toMatchObject({ status: 'failed', error: 'model down', goal });
+        expect(after.compactionError).toBe(error);
+        expect(after.queuedMessages).toEqual(queue);
+        expect(after.messages).toHaveLength(5);
+      }
+    );
 
     it('abandoned end 清掉 compaction 进度，但不更新 compactionNoticeAt，也不产生 compactionError', () => {
       seedCompaction();

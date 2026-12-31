@@ -23,6 +23,12 @@
 - 模型目录的 `maxTokens`（如 384K）表示单次输出天花板，底层 `pi-ai` 发包时会按 `clampMaxTokensToContext` 动态收缩 `max_tokens`。预算门禁通过 `effectiveOutputReserve` 将输出预留封顶为 `min(maxTokens, 32K, contextWindow * 25%)`（受限压缩轮 `recovery = true` 封顶 8K），防止高输出上限或倒挂配置把输入容量挤空或卡死压缩请求；`BudgetBlocked` 报错直接输出估算值、有效容量、窗口与输出预留并提示 `/compact`。
 - 自主引擎下，底栏圆环、`ContextInspector`、`ContextProjectionModal`、侧边栏与配对目录统一以 `autonomous.capacity` 为有效分母并沿用预算引擎百分比/警戒态；切模型后 `setModel` 立即刷新 `session-meta`，`contextEngine.occupancy()` 在模型配置变化时按当前配置重算预览，不复用旧模型缓存。
 
+### 手动压缩完成，底栏却要再问一次才刷新
+
+`compaction_end` 原本就会推送 `session-meta`；问题不是漏通知。压缩条目使上次请求的 `nextPreview` 失效，自主引擎却回退到压缩前的 `measured`。应在 Pi 的 `session_compact` 成功钩子里按摘要、保留尾段和已提交的记忆重建预览，供随后的 `compaction_end` 直接读取。不要伪造 `lastSent`、改累计用量或在每个工具结果结束时重算整个历史。
+
+验收时只点按钮，不再发消息：依次观察 `compaction:start → session-meta（新占用）→ compaction:end`、底栏和时间线摘要。`session.sdk.test.ts` 还覆盖回退到压缩前分支；`memoryPrefix.sdk.test.ts` 验证冻结前缀仍计入、已摘要掉的通知不再占用。若没有开始事件，先查手动压缩的 IPC 拒绝回执，不要仅凭 Windows/macOS 平台差异判断根因。
+
 ## 回归防线
 
 - 只读复算用 `buildSessionProjection` 的有效分支，不累加整个 JSONL。对比最近的 `enso.budget-calibration`、`enso.context-request` 和切换后第一轮的发送证据。

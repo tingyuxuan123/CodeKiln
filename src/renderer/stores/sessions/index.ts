@@ -1827,10 +1827,13 @@ export const useSessionsStore = create<SessionsState>()(
           );
           // 压缩不发 turn-completed：成功结束后再泵队列，否则排队消息会卡住
           if (event.state === 'end') {
+            const conversation = get().conversations[id];
+            // 压缩收口不是失败轮恢复成功，不能借此投递旧队列或续跑目标。
+            if (!conversation || conversation.status === 'failed') return;
             // 放弃（中断 / 轮失败）不泵；中断标记留给被中断轮的收束消费，这里抢先清会让那一轮把队列泵出去
-            if (event.abandoned || get().conversations[id]?.abortRequested) return;
+            if (event.abandoned || conversation.abortRequested) return;
             // 已有投递在途（worker 等压完才起轮）：再泵就是并发 prompt，交给那一轮收束时泵
-            if (get().conversations[id]?.messages.some((message) => message.optimistic)) return;
+            if (conversation.messages.some((message) => message.optimistic)) return;
             resumeAfterTurn(id);
           }
           return;
@@ -3652,11 +3655,16 @@ export const useSessionsStore = create<SessionsState>()(
             text = `${workspaceNote}\n\n${text}`;
             set((state) => patch(state, id, { pendingWorkspaceNote: undefined }));
           }
-          // agent 干活或压缩中消息进队列(不打断);收束后自动投递。压缩时 status 仍是 idle，
-          // 立刻 prompt 会撞上 isStreaming 僵尸轮报错。
+          // 失败轮压完仍是 failed，不会泵队列。首条新输入照常投递，由 worker 串行等压完；
+          // 已有投递在途时，后续输入仍排队等新轮收束。
+          const sendDuringFailedCompaction =
+            conversation.status === 'failed' &&
+            conversation.compaction === 'running' &&
+            !conversation.messages.some((m) => m.optimistic && !m.deliveryRejected);
           if (
             conversation.started &&
-            (conversation.status === 'running' || conversation.compaction)
+            (conversation.status === 'running' ||
+              (conversation.compaction && !sendDuringFailedCompaction))
           ) {
             const queuedId = crypto.randomUUID();
             set((state) =>
@@ -4518,7 +4526,21 @@ export const useSessionsStore = create<SessionsState>()(
           const conversation = get().conversations[conversationId];
           if (!conversation?.started || conversation.workspaceMigrating || conversation.compaction)
             return;
-          void window.electronAPI.agent.compact(conversationId, instructions);
+          const generation = conversation.generation;
+          const reportFailure = (error: unknown) => {
+            const current = get().conversations[conversationId];
+            if (!current?.started || current.generation !== generation) return;
+            const message = error instanceof Error ? error.message : error;
+            const compactionError =
+              typeof message === 'string' && message.trim()
+                ? message
+                : 'Could not request context compaction.';
+            set((state) => patch(state, conversationId, { compactionError }));
+          };
+          // IPC 受理只代表命令已投递，排队、进度和结果仍由 worker 事件驱动。
+          void window.electronAPI.agent.compact(conversationId, instructions).then((result) => {
+            if (!result.ok) reportFailure(result.error);
+          }, reportFailure);
         },
 
         clearCompactionError(conversationId) {

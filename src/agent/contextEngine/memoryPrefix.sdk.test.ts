@@ -51,6 +51,36 @@ function bodies(request: TranscriptContext) {
 function prefix(request: TranscriptContext) {
   return bodies(request).find((text) => text.includes('<memory_snapshot>'));
 }
+it('a completed native compaction still counts the frozen prefix and only retained notices', async () => {
+  const { load, add } = setup();
+  await add('frozen preference');
+  const scan = vi.fn(load);
+  const { session, engine } = await sdk(
+    ['one', 'two', 'three', 'summary'],
+    100_000,
+    undefined,
+    scan
+  );
+  vi.spyOn(session.settingsManager, 'getCompactionKeepRecentTokens').mockReturnValue(64);
+  const memoryTokens = () =>
+    engine.status().nextPreview!.partitions.find((p) => p.name === 'memory')?.tokens ?? 0;
+  await session.prompt('first');
+  const prefixOnly = memoryTokens();
+  await add('notice on the old input');
+  await session.prompt('old input '.repeat(60));
+  await add('notice on the retained input');
+  await session.prompt('recent input '.repeat(60));
+  const before = memoryTokens();
+  const scans = scan.mock.calls.length;
+
+  await session.compact();
+
+  const after = memoryTokens();
+  expect(after).toBeGreaterThan(prefixOnly);
+  expect(after).toBeLessThan(before);
+  expect(scan).toHaveBeenCalledTimes(scans);
+});
+
 it('real Pi requests freeze the first resident bytes and replay one committed tail notice after a disk change', async () => {
   const { load, add } = setup();
   await add('initial preference');

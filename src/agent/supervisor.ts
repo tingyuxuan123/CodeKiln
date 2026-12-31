@@ -2539,7 +2539,13 @@ export class SessionSupervisor {
       }
       case 'compact': {
         const managed = this.must(command.identity);
-        if (managed.status !== 'idle') {
+        // 失败轮已经收束时没有下一次 turn-completed 可等；但不能打断正在起步的重试。
+        const settledFailure =
+          managed.status === 'failed' &&
+          managed.session.isIdle &&
+          !managed.promptDelivery &&
+          !managed.currentTurnId;
+        if (managed.status !== 'idle' && !settledFailure) {
           // 忙碌时排队：不打断当前轮次，turn 收束后由 runCompaction 接手
           managed.pendingCompact = command.instructions
             ? { instructions: command.instructions }

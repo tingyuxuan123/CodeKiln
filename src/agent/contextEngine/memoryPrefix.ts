@@ -58,15 +58,10 @@ export function residentSnapshot(value: unknown): MemoryResident {
   return { rules, wikis, warnings, failedRuleRefs };
 }
 
-/** Only persisted projection entries count as delivered. A failed measurement, aborted
- * turn, or restricted maintenance request must not acknowledge a newly computed diff. */
-export async function memoryCandidate(
-  manager: SessionManager,
-  snapshot: SessionContextSnapshot,
-  load: () => Promise<MemoryResident>
-): Promise<MemoryRequestCandidate> {
-  const branch = manager.getBranch();
-  const leaf = branch.at(-1)?.id;
+function replayMemory(
+  branch: ReturnType<SessionManager['getBranch']>,
+  snapshot: SessionContextSnapshot
+) {
   const prefixEntry = branch.findLast(
     (e) => e.type === 'custom' && e.customType === 'enso.memory-prefix'
   );
@@ -128,6 +123,30 @@ export async function memoryCandidate(
     });
   }
   if (prefix.state === 'frozen') projection.text = prefix.text;
+  return { prefix, projection, visible, hidden, unanswered, anchor };
+}
+
+/** A preview replays only committed memory. Reading a gauge must never scan for new rules. */
+export function committedMemory(
+  manager: SessionManager,
+  snapshot: SessionContextSnapshot
+): MemoryProjection {
+  return replayMemory(manager.getBranch(), snapshot).projection;
+}
+
+/** Only persisted projection entries count as delivered. A failed measurement, aborted
+ * turn, or restricted maintenance request must not acknowledge a newly computed diff. */
+export async function memoryCandidate(
+  manager: SessionManager,
+  snapshot: SessionContextSnapshot,
+  load: () => Promise<MemoryResident>
+): Promise<MemoryRequestCandidate> {
+  const branch = manager.getBranch();
+  const leaf = branch.at(-1)?.id;
+  const { prefix, projection, visible, hidden, unanswered, anchor } = replayMemory(
+    branch,
+    snapshot
+  );
   let resident: MemoryResident;
   try {
     resident = await load();

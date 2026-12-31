@@ -14,7 +14,12 @@ vi.mock('@/i18n', () => ({
 vi.mock('@/stores/sessions', () => {
   const useSessionsStore = Object.assign(
     (selector: (state: { conversations: Record<string, unknown> }) => unknown) =>
-      selector({ conversations: {} }),
+      selector({
+        conversations: {
+          migrating: { started: true, workspaceMigrating: true },
+          busy: { started: true, status: 'running' },
+        },
+      }),
     { getState: () => ({ compact: vi.fn(), forkFromEntry: vi.fn() }) }
   );
   return { useSessionsStore };
@@ -41,6 +46,19 @@ function occupancy(patch: Record<string, unknown> = {}): ContextOccupancy {
     ...patch,
   } as unknown as ContextOccupancy;
 }
+
+describe('ContextInspector 手动压缩', () => {
+  it('工作区迁移中禁用压缩按钮，普通忙碌时仍可点击排队', () => {
+    const render = (conversationId: string) =>
+      renderToStaticMarkup(
+        createElement(ContextInspector, { occupancy: occupancy(), conversationId })
+      );
+    expect(render('migrating')).toMatch(/<button[^>]* disabled=""[^>]*>Compact context<\/button>/);
+    const busy = render('busy');
+    expect(busy).toContain('>Compact context</button>');
+    expect(busy).not.toMatch(/<button[^>]* disabled=""[^>]*>Compact context<\/button>/);
+  });
+});
 
 describe('ContextInspector microcompaction 统计', () => {
   it('展示当前分支已清除的结果数与字符数', () => {
