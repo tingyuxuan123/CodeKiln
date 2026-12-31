@@ -211,8 +211,12 @@ export function useLayerCommands({ props, source, layers, ordered, structural, s
 			if (valid()) notify({ message: t("canvas.assets.uploadFailed"), error });
 		}
 	};
-	const draw = (kind: DrawTool, box: LayerBox) => {
-		const extra = kind === "image" ? { asset: image.current ?? "" } : kind === "text" ? { text: t("layer.text") } : {};
+	const draw = (kind: DrawTool, box: LayerBox, options?: { text?: string; textSizing?: LayerSpec["textSizing"] }) => {
+		const extra = kind === "image"
+			? { asset: image.current ?? "" }
+			: kind === "text"
+				? { text: options?.text ?? t("layer.text"), ...(options?.textSizing ? { textSizing: options.textSizing } : {}) }
+				: {};
 		if (studioActions?.insert) { studioActions.insert({ kind, ...box, ...extra }); choose("select"); return; }
 		const next = source && insertLayer(source, { kind, ...box, ...extra });
 		if (source) append(next);

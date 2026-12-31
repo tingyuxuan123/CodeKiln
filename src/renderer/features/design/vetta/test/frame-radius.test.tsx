@@ -12,6 +12,7 @@ vi.mock("@vetta-org/plugin-sdk", () => ({
 
 import { act } from "react";
 import { createRoot } from "react-dom/client";
+import { renderToStaticMarkup } from "react-dom/server";
 import { FrameRadiusHandles, radiusFromDrag } from "../src/canvas/FrameRadiusHandles";
 import { DEFAULT_FRAME_RADIUS, frameRadius } from "../src/vetd/manifest-types";
 
@@ -40,6 +41,25 @@ function pointer(type: string, init: { clientX: number; clientY: number; pointer
 	Object.defineProperty(event, "pointerId", { value: init.pointerId ?? 1 });
 	return event as PointerEvent;
 }
+
+it("Studio 仅右上圆角沿对角线让开问 AI 按钮，缩放时保留屏幕间距，Code Dock 不偏移", () => {
+	// happy-dom 的 CSSOM 会丢掉嵌套的 max/calc，直接核对 React 输出的定位表达式。
+	const styles = (studio: boolean) => {
+		const host = document.createElement("div");
+		host.innerHTML = renderToStaticMarkup(
+			<FrameRadiusHandles studio={studio} radius={12} max={100} getZoom={() => 0.5} onDraft={vi.fn()} onCommit={vi.fn()} />,
+		);
+		return (corner: string) => host.querySelector(`[data-vetd-radius-handle="${corner}"]`)!.getAttribute("style");
+	};
+	const dock = styles(false);
+	const studio = styles(true);
+	for (const corner of ["nw", "sw", "se"]) expect(studio(corner)).toBe(dock(corner));
+	for (const axis of ["right", "top"]) {
+		expect(dock("ne")).toContain(`${axis}:max(12px, calc(16px * var(--vetd-lscale, 1)))`);
+		expect(studio("ne")).toContain(`${axis}:max(12px, calc(36px * var(--vetd-lscale, 1)))`);
+	}
+	expect(radiusFromDrag(12, "ne", -8, 8, 0.5, 100)).toBe(28);
+});
 
 it("renders four handles, labels the hovered one, and commits only on release", () => {
 	const host = document.createElement("div");

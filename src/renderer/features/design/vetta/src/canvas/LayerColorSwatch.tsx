@@ -69,7 +69,7 @@ function Shade({ hsv, set }: { hsv: Hsv; set(next: Hsv): void }) {
 	</div>;
 }
 
-function useThemeInk(value: string | null) {
+export function useThemeInk(value: string | null) {
 	const { colors } = useThemeTokens();
 	const ref = themeReference(value ?? "");
 	const resolved = ref ? colors.find(token => token.name === ref.name)?.value ?? ref.fallback ?? null : value;

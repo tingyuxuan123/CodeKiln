@@ -80,10 +80,12 @@ function render({
 	open = true,
 	target = selection,
 	slot = null,
-}: { blockedReason?: string | null; open?: boolean; target?: CanvasSelection; slot?: HTMLElement | null } = {}): void {
+	studio = false,
+}: { blockedReason?: string | null; open?: boolean; target?: CanvasSelection; slot?: HTMLElement | null; studio?: boolean } = {}): void {
 	act(() => {
 		root.render(
 			<SelectionAskBadge
+				studio={studio ? { x: 0, y: 0, width: 800, height: 600, zoom: 3 } : undefined}
 				notes={store}
 				selection={target}
 				frames={frames}
@@ -99,6 +101,16 @@ function render({
 		);
 	});
 }
+
+it("Studio 元素的追问按钮与上沿留 10 屏幕像素，画板内和 Code Dock 沿用原间距", () => {
+	const transform = () => host.querySelector<HTMLElement>("[data-selection-ask]")!.style.transform;
+	render({ open: false });
+	expect(transform()).toContain("-100% - 4px");
+	render({ open: false, studio: true });
+	expect(transform()).toContain("-100% - 10px");
+	render({ open: false, studio: true, target: { kind: "frames", ids: ["login"] } });
+	expect(transform()).toContain("-100% - 4px");
+});
 
 /** 在 popover 的输入框里打字并提交。 */
 function type(text: string): void {

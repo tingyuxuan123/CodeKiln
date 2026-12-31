@@ -9,6 +9,7 @@ export type LayerSpec = {
 	height: number;
 	text?: string;
 	asset?: string;
+	textSizing?: "hug" | "wrap";
 };
 
 type Node = LayerFrame["layers"][number];
@@ -304,10 +305,11 @@ export function insert(frame: Structure, spec: LayerSpec, at = frame.count): str
 
 /** Free and flow insertion share the asset whitelist, import naming and literal encoder. */
 export function createLayerNode(frame: Pick<Structure, "assets" | "file" | "eol">, spec: LayerSpec, absolute: boolean, order?: number) {
-	const { kind, left, top, width, height, asset, text } = spec;
+	const { kind, left, top, width, height, asset, text, textSizing } = spec;
 	if (![left, top, width, height].every(Number.isFinite) || !validStyle("left", left) || !validStyle("top", top) || !validStyle("width", width) || !validStyle("height", height)) return null;
 	if (asset !== undefined && kind !== "image") return null;
 	if (text !== undefined && (kind !== "text" || typeof text !== "string")) return null;
+	if (textSizing !== undefined && (kind !== "text" || (textSizing !== "hug" && textSizing !== "wrap"))) return null;
 	const style: LayerStyle = absolute ? { position: "absolute", left, top, width, height } : { width, height };
 	if (order !== undefined) style.zIndex = order;
 	const paths = imports(frame);
@@ -320,7 +322,16 @@ export function createLayerNode(frame: Pick<Structure, "assets" | "file" | "eol"
 			break;
 		}
 		case "text":
-			Object.assign(style, { fontSize: 16, whiteSpace: "pre-wrap", color: "#111827" });
+			if (textSizing === "hug") {
+				style.width = "fit-content";
+				style.height = "auto";
+				Object.assign(style, { fontSize: 16, lineHeight: "22px", whiteSpace: "pre", overflowWrap: "normal", color: "#111827" });
+			} else if (textSizing === "wrap") {
+				style.height = "auto";
+				Object.assign(style, { fontSize: 16, lineHeight: "22px", whiteSpace: "pre-wrap", overflowWrap: "anywhere", color: "#111827" });
+			} else {
+				Object.assign(style, { fontSize: 16, whiteSpace: "pre-wrap", color: "#111827" });
+			}
 			jsx = `<div style={${JSON.stringify(style)}}>{${literal(text ?? "")}}</div>`;
 			break;
 		case "ellipse":

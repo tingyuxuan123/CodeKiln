@@ -24,6 +24,8 @@ export interface SnapGuide {
 	position: number;
 	from: number;
 	to: number;
+	/** Studio 拖动时，同一条线上的各个参与边界。 */
+	marks?: number[];
 }
 
 /** 吸上之后与参考 frame 的缝隙。`axis: "y"` 是竖直方向的缝，画在 x = at 处。 */
@@ -32,6 +34,8 @@ export interface SnapGap {
 	at: number;
 	from: number;
 	to: number;
+	/** 斜向相邻时量到目标边的投影，虚线连回真实边界。 */
+	ext?: { x1: number; y1: number; x2: number; y2: number };
 }
 
 export interface SnapAxis {
@@ -49,6 +53,8 @@ export interface SnapSolution {
 export interface SnapDecoration {
 	guides: SnapGuide[];
 	gaps: SnapGap[];
+	/** 移动测距时的最终包围盒；拉框和缩放只展示已吸附的活动边。 */
+	moving?: SnapRect;
 }
 
 export const NO_SNAP: SnapSolution = { x: null, y: null };
@@ -66,7 +72,7 @@ function sizeOf(rect: SnapRect, axis: Axis): number {
 	return axis === "x" ? rect.width : rect.height;
 }
 
-function lineOf(rect: SnapRect, axis: Axis, edge: SnapEdge): number {
+export function lineOf(rect: SnapRect, axis: Axis, edge: SnapEdge): number {
 	const start = startOf(rect, axis);
 	if (edge === "start") return start;
 	const size = sizeOf(rect, axis);

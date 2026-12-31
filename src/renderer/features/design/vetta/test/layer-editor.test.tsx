@@ -3,6 +3,7 @@ import { act, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { moonvyFrame } from "@shared/design/moonvyLayers";
 import { LayerEditor, type LayerEditorProps } from "../src/canvas/LayerEditor";
+import { StudioLayerTreeProvider } from "../../studio/StudioLayerTreeProvider";
 import { LayerLocks } from "../src/canvas/layer-locks";
 import { parseLayers } from "../src/vetd/layer-source";
 import { elementRules, updateElementRule, type ElementLayer } from "@design-engine/src/element-styles";
@@ -66,8 +67,9 @@ async function mount(initial = source, slowSave?: Promise<boolean>, unmeasured: 
 	}
 	function Harness({ id, revision }: { id: string; revision: number }) {
 		const [hand, setHand] = useState(false);
-		return <LayerEditor key={id} {...props} frame={{ ...props.frame, id }} revision={revision}
+		const editor = <LayerEditor key={id} {...props} frame={{ ...props.frame, id }} revision={revision}
 			handActive={hand} onHandChange={setHand} panActive={hand || props.panActive} />;
+		return studio ? <StudioLayerTreeProvider>{editor}</StudioLayerTreeProvider> : editor;
 	}
 	const render = (revision: number, id = "home") => act(async () => { root.render(<Harness id={id} revision={revision} />); });
 	await render(0);
@@ -85,7 +87,7 @@ function studioHost() {
 	return { left, right, onSelection: vi.fn(), onAsk: vi.fn(), onBusyChange: vi.fn(), onCommandDone: vi.fn() };
 }
 
-it("studios portal without fitting or taking over frame gestures, consume each local pick once and retire the inspector on Escape", async () => {
+it("Studio keeps the active layer surface interactive, consumes local picks once and retires the inspector on Escape", async () => {
 	const studio = studioHost();
 	const { view, props, host, world, render } = await mount(source, undefined, false, undefined, [], studio);
 	const surface = world.querySelector<HTMLElement>("[data-layer-surface]")!;
@@ -94,25 +96,70 @@ it("studios portal without fitting or taking over frame gestures, consume each l
 	expect(studio.left.querySelectorAll("[data-layer-row]")).toHaveLength(2);
 	expect(host.querySelector('[data-layer-tool]')).toBeNull();
 	expect(studio.right.childElementCount).toBe(0);
-	expect(surface.style.pointerEvents).toBe("none");
+	expect(surface.style.pointerEvents).toBe("auto");
 	props.studio!.pick = { x: 302, y: 423, deep: true, nonce: 1, hover: true };
 	await render(0);
 	expect(surface.querySelector('[data-layer-hover="1"]')).toBeTruthy();
 	expect(studio.right.childElementCount).toBe(0);
-	props.studio!.pick = { x: 302, y: 423, deep: true, nonce: 2 };
+	props.studio!.pick = { x: 302, y: 423, deep: false, nonce: 2 };
 	await render(0);
+	expect(surface.querySelector("textarea")).toBeNull();
+	const textBox = surface.querySelector<HTMLElement>('[data-layer-selection="1"]')!;
+	expect(textBox.querySelector('[data-layer-size]')?.textContent).toBe('150 × 30');
+	expect(textBox.querySelectorAll('.vetd-studio-handle')).toHaveLength(4);
+	expect(textBox.querySelector('.vetd-text-guide')).toBeNull();
 	expect(studio.onSelection).toHaveBeenLastCalledWith({ fileVersion: verificationHash(source), targets: [expect.stringContaining("frames/home.tsx:")], box: { x: 300, y: 420, width: 150, height: 30 }, anchor: expect.objectContaining({ kind: "element", frameId: "home", element: expect.objectContaining({ text: "立即查询", source: expect.stringContaining("frames/home.tsx:") }) }) });
 	expect(surface.style.pointerEvents).toBe("auto");
 	expect(studio.right.childElementCount).toBe(1);
 	act(() => { surface.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
 	await render(0);
 	expect(studio.onSelection).toHaveBeenLastCalledWith(null);
-	expect(surface.style.pointerEvents).toBe("none");
+	expect(surface.style.pointerEvents).toBe("auto");
 	expect(studio.right.childElementCount).toBe(0);
+	props.studio!.pick = { x: 302, y: 423, deep: false, nonce: 3, enter: true };
+	await render(0);
+	expect(surface.querySelector("textarea")?.value).toBe("立即查询");
 });
 
 const studioKey = (el: HTMLElement, key: string, extra: KeyboardEventInit = {}) => act(async () => {
 	el.dispatchEvent(new KeyboardEvent("keydown", { key, ...extra, bubbles: true, cancelable: true }));
+});
+
+it("Studio hides the measured artboard wrapper and skips it on Escape from a layer row", async () => {
+	const studio = studioHost();
+	const file = 'export default () => <main className="flex"><div><section><span>Hello</span></section></div></main>';
+	const items: ElementLayer[] = ["main", "div", "section", "span"].map((tag, i) => ({
+		tag, key: `1.${i + 1}:abcd1234`, parentKey: i ? `1.${i}:abcd1234` : null, kind: i === 3 ? "text" : "group", name: tag, simple: i === 1,
+		style: i ? { left: 20, top: 25, width: 160, height: 64 } : { left: 0, top: 0, width: 750, height: 1547 },
+	}));
+	const { props, render, world } = await mount(file, undefined, false, undefined, items, studio);
+	props.bridge = { ...props.bridge, hitElementLayers: async (_, x) => x < 180 ? items.map((item) => item.key).reverse() : [items[0].key] };
+	const row = (i: number) => studio.left.querySelector<HTMLButtonElement>(`[data-layer-row="${i}"]`);
+	props.studio!.pick = { x: 30, y: 40, deep: false, nonce: 1 };
+	await render(0);
+	expect(row(0)).toBeNull();
+	expect(row(1)).toBeNull();
+	expect(row(2)?.getAttribute("aria-pressed")).toBe("true");
+	expect(row(2)?.parentElement?.style.paddingLeft).toBe("14px");
+	await studioKey(row(2)!, "Escape");
+	expect(studio.onSelection).toHaveBeenLastCalledWith(null);
+	props.studio!.pick = { x: 30, y: 40, deep: true, nonce: 2 };
+	await render(0);
+	expect(row(3)?.getAttribute("aria-pressed")).toBe("true");
+	props.studio!.pick = { x: 300, y: 40, deep: false, nonce: 3 };
+	await render(0);
+	expect(world.querySelector("[data-layer-selection]")).toBeNull();
+});
+
+it("Studio 不把点击空画板的落点重放到后来添加的图层上", async () => {
+	const studio = { ...studioHost(), pick: { x: 302, y: 423, deep: false, nonce: 1 } };
+	const blank = 'export default () => <div style={{position:"relative",width:"100%",height:"100%"}}></div>';
+	const { external, render, world } = await mount(blank, undefined, false, undefined, [], studio);
+	expect(world.querySelector<HTMLElement>("[data-layer-surface]")?.style.pointerEvents).toBe("none");
+	external(source);
+	await render(1);
+	expect(studio.left.querySelectorAll("[data-layer-row]")).toHaveLength(2);
+	expect(world.querySelector("[data-layer-selection]")).toBeNull();
 });
 
 it.each(["g", "A"])("runs %s from a portal layer row as a single structural edit", async (key) => {
@@ -395,6 +442,174 @@ function type(input: HTMLInputElement | HTMLTextAreaElement, value: string) {
 async function command(el: HTMLElement, key: string, init: KeyboardEventInit = {}) {
 	await act(async () => { el.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...init })); });
 }
+
+const tightText = `export default () => <div style={{position:"relative"}}>
+	<div style={{position:"absolute",left:120,top:80,width:62,height:29,fontSize:28,lineHeight:"29px",whiteSpace:"pre",textAlign:"center",color:"#123456"}}>重置</div>
+</div>`;
+
+async function editTightText() {
+	const studio = studioHost();
+	const ui = await mount(tightText, undefined, false, undefined, [], studio);
+	const surface = ui.world.querySelector<HTMLElement>("[data-layer-surface]")!;
+	await act(async () => { surface.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, clientX: 70, clientY: 45 })); });
+	const input = surface.querySelector("textarea")!;
+	return { ...ui, surface, studio, input, editor: input.closest<HTMLElement>("[data-inline-text-frame]") };
+}
+
+it("Studio 内联文字遮住底图字色而不遮背景，按未缩放宽度对称增长，IME 和 Shift+Enter 不误提交", async () => {
+	const { studio, editor, input, surface, previewLayer, saveLayerEdit, read, replay } = await editTightText();
+	expect(document.activeElement).toBe(input);
+	expect(input.getAttribute("rows")).toBe("1");
+	expect(input.getAttribute("wrap")).toBe("off");
+	expect(input.style).toMatchObject({ overflow: "hidden", backgroundColor: "transparent", caretColor: "#123456", fontSize: "28px" });
+	expect(editor!.style.boxShadow).toContain("calc(1px * var(--vetd-lscale, 1))");
+	expect(editor!.style).toMatchObject({ left: "120px", width: "62px", height: "29px" });
+	expect(studio.onBusyChange).toHaveBeenLastCalledWith(true);
+	expect(surface.querySelector("[data-layer-handle],.vetd-text-guide,[data-layer-size]")).toBeNull();
+	expect(studio.right.querySelector("textarea")?.getAttribute("rows")).toBe("2");
+	expect(previewLayer).toHaveBeenLastCalledWith("home", expect.objectContaining({ index: 0, style: { color: "transparent" } }));
+	const mirror = editor!.querySelector<HTMLElement>('[aria-hidden="true"]')!;
+	Object.defineProperties(mirror, {
+		offsetWidth: { get: () => input.value.includes("re") ? 135 : 114 },
+		offsetHeight: { get: () => input.value.includes("\n") ? 58 : 29 },
+	});
+	act(() => { input.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true })); });
+	type(input, "43 rerere");
+	act(() => { input.dispatchEvent(new CompositionEvent("compositionupdate", { data: "rerere", bubbles: true })); });
+	expect(editor!.style.width).toBe("137px");
+	await command(input, "Enter", { isComposing: true });
+	await command(input, "Enter", { keyCode: 229 });
+	expect(document.activeElement).toBe(input);
+	act(() => { input.dispatchEvent(new CompositionEvent("compositionend", { data: "热热热", bubbles: true })); });
+	type(input, "43 热热热");
+	expect(editor!.style).toMatchObject({ width: "116px", left: "93px" });
+	await command(input, "Enter", { shiftKey: true });
+	expect(saveLayerEdit).not.toHaveBeenCalled();
+	expect(input.isConnected).toBe(true);
+	type(input, "43 热热热\n");
+	expect(editor!.style.height).toBe("58px");
+	expect(mirror.textContent).toBe("43 热热热\n\u200b");
+	type(input, "43 热热热");
+	expect(previewLayer).toHaveBeenLastCalledWith("home", expect.objectContaining({ text: "43 热热热", style: { color: "transparent" } }));
+	expect(read()).toBe(tightText);
+	await command(input, "Enter", { metaKey: true });
+	expect(document.activeElement).toBe(surface);
+	expect(studio.onBusyChange).toHaveBeenLastCalledWith(false);
+	expect(surface.querySelector("[data-inline-text-frame]")).toBeNull();
+	expect(surface.querySelector("[data-layer-handle=ne]")).toBeTruthy();
+	expect(saveLayerEdit).toHaveBeenCalledOnce();
+	expect(parseLayers(read())[0]).toMatchObject({ text: "43 热热热", style: { left: 93, width: 116, color: "#123456" } });
+	expect(read()).not.toContain("transparent");
+	expect(previewLayer.mock.calls.at(-1)?.[1]?.style?.color).not.toBe("transparent");
+	replay(tightText);
+	expect(read()).toBe(tightText);
+	expect(surface.querySelector("textarea")).toBeNull();
+});
+
+it.each(["Escape", "unmount", "switch", "blur"])("Studio 编辑退出（%s）清除遮色，失焦只提交一次", async (reason) => {
+	const { input, previewLayer, read, saveLayerEdit, close, render, surface } = await editTightText();
+	type(input, "确定");
+	expect(previewLayer).toHaveBeenLastCalledWith("home", expect.objectContaining({ style: { color: "transparent" } }));
+	if (reason === "Escape") await command(input, reason);
+	if (reason === "unmount") close();
+	if (reason === "switch") await render(0, "next");
+	if (reason === "blur") await act(async () => input.blur());
+	expect(saveLayerEdit).toHaveBeenCalledTimes(reason === "blur" ? 1 : 0);
+	if (reason === "blur") expect(parseLayers(read())[0].text).toBe("确定");
+	else {
+		expect(read()).toBe(tightText);
+		expect(previewLayer).toHaveBeenCalledWith("home", null);
+	}
+	expect(input.isConnected).toBe(false);
+	expect(previewLayer.mock.calls.filter(([id]) => id === "home").at(-1)?.[1]?.style?.color).not.toBe("transparent");
+	if (reason === "Escape") expect(document.activeElement).toBe(surface);
+});
+
+it.each([false, true])("Studio 同版 HMR 恢复当前内联遮色和草稿但不重置焦点，退出后迟到的重绘不重放（流式 %s）", async (flow) => {
+	const file = flow ? dynamic : tightText;
+	const items = flow ? [{ ...elements[0], text: "重置" }] : [];
+	const studio = { ...studioHost(), pick: { x: flow ? 310 : 134, y: flow ? 425 : 91, deep: false, enter: true, nonce: 1 } };
+	const { render, props, world, saveLayerEdit, read } = await mount(file, undefined, false, undefined, items, studio);
+	const preview = vi.mocked(flow ? props.bridge.previewElementStyle : props.bridge.previewLayer);
+	const input = world.querySelector("textarea")!;
+	preview.mockClear();
+	props.paintTick = 1;
+	await render(0);
+	expect(preview).toHaveBeenLastCalledWith("home", expect.objectContaining({ style: { color: "transparent" } }));
+	type(input, "未提交");
+	input.setSelectionRange(1, 2);
+	preview.mockClear();
+	await render(1);
+	expect(preview).toHaveBeenLastCalledWith("home", expect.objectContaining({ text: "未提交", style: { color: "transparent" } }));
+	expect(world.querySelector("textarea")).toBe(input);
+	expect(document.activeElement).toBe(input);
+	expect([input.selectionStart, input.selectionEnd]).toEqual([1, 2]);
+	const paint = Promise.withResolvers<string>();
+	props.session.readFrameSource = () => paint.promise;
+	await render(2);
+	await command(input, "Escape");
+	preview.mockClear();
+	await act(async () => { paint.resolve(file); });
+	expect(preview).not.toHaveBeenCalled();
+	expect(saveLayerEdit).not.toHaveBeenCalled();
+	expect(read()).toBe(file);
+});
+
+it("Studio 描边和内距计入单行文字的原子扩宽，不挤掉末字", async () => {
+	const file = tightText.replace('whiteSpace:"pre"', 'border:"4px solid #111",boxSizing:"border-box",paddingLeft:3,overflow:"hidden"');
+	const { world, saveLayerEdit, read } = await mount(file, undefined, false, undefined, [], studioHost());
+	const surface = world.querySelector<HTMLElement>("[data-layer-surface]")!;
+	await act(async () => { surface.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, clientX: 70, clientY: 45 })); });
+	const frame = surface.querySelector<HTMLElement>("[data-inline-text-frame]")!;
+	const mirror = frame.querySelector<HTMLElement>('[aria-hidden="true"]')!;
+	Object.defineProperty(mirror, "offsetWidth", { value: 112 });
+	const input = frame.querySelector("textarea")!;
+	type(input, "重置筛选");
+	expect(frame.style.width).toBe("125px");
+	await command(input, "Enter");
+	expect(saveLayerEdit).toHaveBeenCalledOnce();
+	expect(parseLayers(read())[0]).toMatchObject({ text: "重置筛选", style: { left: 88.5, width: 125, color: "#123456" } });
+});
+
+it("Studio 的 39px 行高在 29px 居中框中保持原字形位置，后续行只向下延展", async () => {
+	const file = tightText.replace('lineHeight:"29px"', 'lineHeight:"39px",display:"flex",alignItems:"center"');
+	const { world } = await mount(file, undefined, false, undefined, [], studioHost());
+	const surface = world.querySelector<HTMLElement>("[data-layer-surface]")!;
+	const height = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(function (this: HTMLElement) {
+		return this.closest("[data-inline-text-frame]") && this.textContent?.includes("\n") ? 78 : 39;
+	});
+	try {
+		await act(async () => { surface.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, clientX: 70, clientY: 45 })); });
+		const frame = surface.querySelector<HTMLElement>("[data-inline-text-frame]")!;
+		expect(frame.style).toMatchObject({ top: "75px", height: "39px" });
+		type(frame.querySelector("textarea")!, "重置\n筛选");
+		expect(frame.style).toMatchObject({ top: "75px", height: "78px" });
+	} finally { height.mockRestore(); }
+});
+
+it.each(["100%", "fit-content"])("Studio 流式 %s 文字保留布局，固定宽纵向增长，提交仅修改内容", async (widthMode) => {
+	const layer = { ...elements[0], widthMode, heightMode: "auto", text: "重置", style: {
+		...elements[0].style, display: "flex", alignItems: "center", justifyContent: "center", paddingLeft: 8, paddingRight: 8, height: 44,
+	} };
+	const studio = studioHost();
+	const { props, world, read, saveLayerEdit, render } = await mount(dynamic, undefined, false, undefined, [layer], studio);
+	props.studio!.pick = { x: 310, y: 425, deep: false, nonce: 1, enter: true };
+	await render(0);
+	const editor = world.querySelector<HTMLElement>("[data-inline-text-frame]")!;
+	expect(editor?.style).toMatchObject({ paddingLeft: "8px", justifyContent: "center", boxSizing: "border-box" });
+	const input = editor.querySelector("textarea")!;
+	expect(input.style.textAlign).toBe("center");
+	const mirror = editor.querySelector<HTMLElement>('[aria-hidden="true"]')!;
+	Object.defineProperties(mirror, { offsetWidth: { value: 180 }, offsetHeight: { value: 64 } });
+	type(input, "这是更长的按钮文案");
+	expect(editor.style.width).toBe(widthMode === "100%" ? "150px" : "198px");
+	expect(editor.style.height).toBe("64px");
+	expect(input.getAttribute("wrap")).toBe(widthMode === "100%" ? "soft" : "off");
+	expect(props.bridge.previewElementStyle).toHaveBeenLastCalledWith("home", { key: layer.key, style: { color: "transparent" }, text: input.value });
+	await command(input, "Enter");
+	expect(saveLayerEdit).toHaveBeenCalledOnce();
+	expect(elementRules(read())).toEqual([{ key: layer.key, style: {}, text: "这是更长的按钮文案" }]);
+});
 
 it("selects only visible unlocked layers and leaves text input alone", async () => {
 	const extra = ["opacity:0", "visibility:'hidden'", "display:'none'", "opacity:0.4", "opacity:1"].map((v) =>

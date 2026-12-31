@@ -1,6 +1,7 @@
 import { act, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
+import type { StudioLayerHost } from "../src/canvas/LayerEditor";
 import { LayerSurface } from "../src/canvas/LayerSurface";
 import type { EditableLayer, LayerPatch } from "../src/vetd/layer-source";
 
@@ -163,4 +164,226 @@ it("取消或切选清除吸附，不把旧预览写到新选中项", () => {
 		expect(preview).toHaveBeenLastCalledWith(null);
 		expect(commit).not.toHaveBeenCalled();
 	}
+});
+
+function studioSurface(options: { empty?: boolean; backdrop?: EditableLayer["style"]; geometric?: boolean; rejectColor?: boolean; snap?: boolean } = {}) {
+	const host = document.createElement("div");
+	document.body.append(host);
+	const root = createRoot(host);
+	cleanup = () => { act(() => root.unmount()); host.remove(); };
+	const card = { left: 20, top: 25, width: 120, height: 100 };
+	const items: EditableLayer[] = options.empty ? [] : [
+		{ index: 0, line: 1, kind: "group", style: { left: 1, top: 1, width: 398, height: 298, background: "#fff" } },
+		{ index: 1, line: 2, kind: "group", style: options.backdrop ?? { ...card } },
+		{ index: 2, line: 3, kind: "group", style: { ...card, background: "#44aaff" } },
+		{ index: 3, line: 4, kind: "text", text: "Card", style: box },
+		{ index: 4, line: 5, kind: "text", text: "文字", style: { ...box, left: 180 } },
+	];
+	const tree = [[], [0], [0, 1], [0, 1, 2], [0]].map((path, i) => ({ key: String(i), branch: i < 3, simple: !options.backdrop && i === 1, path }));
+	const hitStack = vi.fn(async (x: number) => x < 20 || x > 220 ? (options.backdrop ? [1, 0] : [0]) : x < 140 ? [3, 2, 1, 0] : [4, 0]);
+	const commit = vi.fn(), commitMany = vi.fn(), close = vi.fn(), preview = vi.fn();
+	const locked = new Set<number>();
+	const studio: StudioLayerHost = { left: null, right: null, onSelection: vi.fn(), onAsk: vi.fn(), snap: options.snap ?? false };
+	function Harness({ pan }: { pan: boolean }) {
+		const [indices, select] = useState<readonly number[]>([]);
+		const selected = items.find(({ index }) => index === indices.at(-1));
+		return <LayerSurface frame={frame} studio={studio} layers={items} tree={tree} locked={locked} selected={selected} selectedIndices={indices}
+			panActive={pan} getZoom={() => 0.5} draft={null} hitStack={options.geometric ? undefined : hitStack} moveOnly resizeFlow
+			pickMany={select} commitMany={commitMany} pick={(index) => select(index === null ? [] : [index])} onClose={close}
+			actions={{ preview, accepts: (patch) => !options.rejectColor || !patch.style?.color, commit: (patch) => commit(selected?.index, patch) }} />;
+	}
+	const render = (pan = false) => act(() => root.render(<Harness pan={pan} />));
+	render();
+	const surface = host.querySelector<HTMLElement>("[data-layer-surface]")!;
+	surface.setPointerCapture = vi.fn();
+	const pointer = (type: string, x: number, y = 50, keys: PointerEventInit = {}) => {
+		surface.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 1, clientX: x / 2, clientY: y / 2, ...keys }));
+	};
+	const click = (x: number, keys: PointerEventInit = {}) => act(async () => {
+		pointer("pointerdown", x, 50, keys);
+		pointer("pointerup", x, 50, keys);
+	});
+	const key = (key: string, metaKey = false) => act(async () => {
+		surface.dispatchEvent(new KeyboardEvent(key === "Meta" && !metaKey ? "keyup" : "keydown", { bubbles: true, key, metaKey }));
+	});
+	const selection = () => surface.querySelector<HTMLElement>("[data-layer-selection]")?.dataset.layerSelection;
+	const hover = () => surface.querySelector<HTMLElement>("[data-layer-hover]")?.dataset.layerHover;
+	return { studio, card, surface, pointer, click, key, render, selection, hover, commit, commitMany, close, hitStack, preview };
+}
+
+it("Studio 流式图层拖动实时吸附同级；移动测距、临时旁路、取消与松手写回共用最终几何", async () => {
+	const { surface, pointer, key, preview, commit, card } = studioSurface({ snap: true });
+	const guides = () => surface.querySelector<HTMLElement>("[data-studio-guides]");
+	await act(async () => pointer("pointerdown", 40));
+	await act(async () => pointer("pointermove", 44));
+	expect(guides()).toBeNull();
+	await act(async () => { await new Promise<void>((done) => window.requestAnimationFrame(() => done())); });
+	await act(async () => pointer("pointermove", 52, 62));
+	const snapped = { style: { ...card, left: 32, top: 40 } };
+	expect(preview).toHaveBeenLastCalledWith(snapped);
+	expect(guides()?.querySelector('[data-studio-distance="x"]')?.textContent).toBe("28");
+	expect(guides()?.querySelector('[data-studio-line="y"]')).toBeTruthy();
+	expect(guides()?.querySelector('[data-studio-marks]')).toBeTruthy();
+	expect(guides()?.getAttribute('aria-hidden')).toBe('true');
+	expect(surface.querySelector('[data-layer-size]')).toBeNull();
+	await key("Meta", true);
+	expect(guides()).toBeNull();
+	expect(preview).toHaveBeenLastCalledWith({ style: { ...card, left: 32, top: 37 } });
+	await key("Meta");
+	expect(guides()).toBeTruthy();
+	await act(async () => pointer("pointercancel", 52, 62));
+	expect(guides()).toBeNull();
+	expect(commit).not.toHaveBeenCalled();
+	await act(async () => pointer("pointerdown", 40));
+	await act(async () => pointer("pointerup", 52, 62));
+	expect(commit).toHaveBeenCalledExactlyOnceWith(2, snapped);
+	expect(guides()).toBeNull();
+	expect(surface.querySelector('[data-layer-size]')).toBeTruthy();
+});
+
+it("Studio 非空画板即使没有选层也接管指针，悬停预告点选层，原地按下和松开 Cmd 切换穿透", async () => {
+	const { surface, pointer, key, hover, render } = studioSurface();
+	expect(surface.style.pointerEvents).toBe("auto");
+	await act(async () => pointer("pointermove", 40));
+	expect(hover()).toBe("2");
+	await key("Meta", true);
+	expect(hover()).toBe("3");
+	await key("Meta");
+	expect(hover()).toBe("2");
+	await act(async () => pointer("pointermove", 300));
+	expect(hover()).toBeUndefined();
+	render(true);
+	expect(surface.style.pointerEvents).toBe("none");
+});
+
+it("Studio 零图层的空画板将主体拖动交还画板", () => {
+	expect(studioSurface({ empty: true }).surface.style.pointerEvents).toBe("none");
+});
+
+it.each([true, false])("Studio 全幅透明无描边容器不挡子层或框选（几何回退 %s）", async (geometric) => {
+	const backdrop = { left: 0, top: 0, width: 400, height: 300, background: "rgba(0, 0, 0, 0)", border: "0px solid #000" };
+	const { pointer, selection, hover, click, key, commit } = studioSurface({ backdrop, geometric });
+	await act(async () => pointer("pointermove", 40));
+	expect(hover()).toBe("2");
+	await click(40);
+	expect(selection()).toBe("2");
+	await key("Escape");
+	expect(selection()).toBeUndefined();
+	await click(300);
+	expect(selection()).toBeUndefined();
+	await act(async () => pointer("pointerdown", 300, 200));
+	await act(async () => pointer("pointerup", 10, 10));
+	expect(selection()).toBe("2 4");
+	expect(commit).not.toHaveBeenCalled();
+});
+
+it.each([["background", "#fff"], ["borderLeft", "1px solid #333"]])("Studio 保留有视觉特征的非根全幅容器 %s", async (key, value) => {
+	const { pointer, selection, commit } = studioSurface({ backdrop: { left: 0, top: 0, width: 400, height: 300, [key]: value } });
+	await act(async () => pointer("pointerdown", 300));
+	await act(async () => pointer("pointerup", 310));
+	expect(selection()).toBe("1");
+	expect(commit).toHaveBeenCalledOnce();
+});
+
+it("Studio 首次按住卡片直接移动它，即使松手早于命中回包；死区按屏幕 3px 计算", async () => {
+	const { card, pointer, selection, commit } = studioSurface();
+	await act(async () => {
+		pointer("pointerdown", 40);
+		pointer("pointermove", 60, 65);
+		pointer("pointerup", 80, 80);
+	});
+	expect(selection()).toBe("2");
+	expect(commit).toHaveBeenCalledExactlyOnceWith(2, { style: { ...card, left: 60, top: 55 } });
+	for (const dx of [4, 6]) {
+		await act(async () => pointer("pointerdown", 190));
+		await act(async () => pointer("pointerup", 190 + dx));
+		expect(commit).toHaveBeenCalledTimes(dx === 4 ? 1 : 2);
+	}
+	expect(commit).toHaveBeenLastCalledWith(4, { style: { ...box, left: 186 } });
+});
+
+it("Studio 双击下钻或编辑文字，单击、穿透和 Escape 不会误开编辑或选根壳", async () => {
+	const { surface, pointer, click, key, selection, close } = studioSurface();
+	await click(40);
+	expect(selection()).toBe("2");
+	await act(async () => pointer("dblclick", 40));
+	expect(selection()).toBeUndefined();
+	expect(surface.querySelector("textarea")?.value).toBe("Card");
+	await act(async () => { surface.querySelector("textarea")!.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Escape" })); });
+	expect(selection()).toBe("3");
+	await click(190);
+	expect(selection()).toBe("4");
+	expect(surface.querySelector("textarea")).toBeNull();
+	await click(40, { ctrlKey: true });
+	expect(selection()).toBe("3");
+	expect(surface.querySelector("textarea")).toBeNull();
+	await key("Escape");
+	expect(selection()).toBe("2");
+	await key("Escape");
+	expect(selection()).toBeUndefined();
+	expect(close).not.toHaveBeenCalled();
+	await key("Escape");
+	expect(selection()).toBeUndefined();
+	expect(close).toHaveBeenCalledOnce();
+});
+
+it("Studio 空白点击回画板，框选预览和松手都排除近全幅根及 simple 壳", async () => {
+	const { surface, pointer, click, selection } = studioSurface();
+	await click(190);
+	await click(300);
+	expect(selection()).toBeUndefined();
+	await act(async () => pointer("pointerdown", 0, 0));
+	await act(async () => pointer("pointermove", 400, 300));
+	expect(surface.querySelector("[data-layer-marquee]")).toBeTruthy();
+	expect(Array.from(surface.querySelectorAll<HTMLElement>("[data-layer-member]"), (node) => node.dataset.layerMember)).toEqual(["2", "4"]);
+	await act(async () => pointer("pointerup", 400, 300));
+	expect(selection()).toBe("2 4");
+});
+
+it("Studio 迟到的跨画板单击不能覆盖随后完成的新点击", async () => {
+	const { studio, hitStack, render, click, selection } = studioSurface();
+	const delayed = Promise.withResolvers<number[]>();
+	hitStack.mockReturnValueOnce(delayed.promise);
+	studio.pick = { x: 40, y: 50, deep: false, nonce: 1 };
+	render();
+	await click(190);
+	await act(async () => delayed.resolve([3, 2, 1, 0]));
+	expect(selection()).toBe("4");
+});
+
+it("Studio 冷双击补足尚未解析的第一次单击，不停在卡片上", async () => {
+	const { studio, render, selection, surface } = studioSurface();
+	studio.pick = { x: 40, y: 50, deep: false, enter: true, nonce: 2 };
+	await act(async () => { render(); });
+	expect(selection()).toBeUndefined();
+	expect(surface.querySelector("textarea")?.value).toBe("Card");
+});
+
+it("Studio 不能预览颜色时使用不透明底，仍然可以编辑并提交文字", async () => {
+	const { pointer, surface, preview, commit, selection } = studioSurface({ rejectColor: true });
+	await act(async () => pointer("dblclick", 190));
+	const input = surface.querySelector("textarea")!;
+	expect(input.style.backgroundColor).toBe("var(--popover)");
+	act(() => {
+		Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(input, "可提交");
+		input.dispatchEvent(new Event("input", { bubbles: true }));
+	});
+	expect(preview).not.toHaveBeenCalledWith(expect.objectContaining({ style: { color: "transparent" } }));
+	act(() => { input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+	expect(commit).toHaveBeenCalledExactlyOnceWith(4, { text: "可提交" });
+	expect(selection()).toBe("4");
+});
+
+it("Studio 深层多选后拖动其中一项，保留整个选区而非改拖父卡片", async () => {
+	const { pointer, click, selection, hover, commit, commitMany } = studioSurface();
+	await click(40, { metaKey: true });
+	await click(190, { shiftKey: true });
+	expect(selection()).toBe("3 4");
+	await act(async () => pointer("pointermove", 40));
+	expect(hover()).toBeUndefined();
+	await act(async () => pointer("pointerdown", 40));
+	await act(async () => pointer("pointerup", 60));
+	expect(selection()).toBe("3 4");
+	expect(commit).not.toHaveBeenCalled();
+	expect(commitMany.mock.calls[0]?.[0]).toMatchObject([{ index: 3, patch: { style: { left: 50 } } }, { index: 4, patch: { style: { left: 200 } } }]);
 });

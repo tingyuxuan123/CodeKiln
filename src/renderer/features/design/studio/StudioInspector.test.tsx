@@ -2,6 +2,7 @@
 import { act, type ComponentProps, type ReactNode, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
+import { StudioInlineText } from '../vetta/src/canvas/LayerFields';
 import { LayerProperties } from '../vetta/src/canvas/LayerProperties';
 import type { DesignSession } from '../vetta/src/vetd/design-session';
 import type { EditableLayer } from '../vetta/src/vetd/layer-source';
@@ -127,6 +128,24 @@ const layer: EditableLayer = {
     boxShadow: '0 1px 4px #456',
   },
 };
+
+it('inline text and caret resolve the design theme rather than a host variable or its fallback', async () => {
+  const themed = { ...session, readThemeCss: async () => '@theme { --color-on-dark: #fefefe; }' };
+  const host = await mount(
+    <ThemeTokensProvider session={themed as DesignSession}>
+      <StudioInlineText
+        layer={{ ...layer, style: { ...layer.style, color: 'var(--color-on-dark, #000)' } }}
+        box={{ left: 10, top: 5, width: 80, height: 40 }}
+        actions={{ preview: vi.fn(), commit: vi.fn() }}
+        flow={false}
+        onFinish={vi.fn()}
+      />
+    </ThemeTokensProvider>
+  );
+  const input = host.querySelector('textarea')!;
+  expect(input.style.color).toBe('#fefefe');
+  expect(input.style.caretColor).toBe('#fefefe');
+});
 it.each(['text', 'image', 'shape'] as const)(
   'Studio %s inspector uses custom controls for all paints and sections',
   async (kind) => {

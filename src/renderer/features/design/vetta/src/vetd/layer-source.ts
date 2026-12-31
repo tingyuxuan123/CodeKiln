@@ -423,7 +423,7 @@ export function replaceLayerImage(source: string, index: number, asset: string):
 }
 
 export function insertLayer(source: string, spec: LayerSpec, atIndex?: number): string | null {
-	if (!validFields(spec, (key) => GEOMETRY.includes(key) || ["kind", "text", "asset"].includes(key))) return null;
+	if (!validFields(spec, (key) => GEOMETRY.includes(key) || ["kind", "text", "asset", "textSizing"].includes(key))) return null;
 	if (!GEOMETRY.every((key) => typeof Reflect.get(spec, key) === "number" && validStyle(key, Reflect.get(spec, key)))) return null;
 	const frame = asStructure(scanFrame(source, true));
 	return frame && insert(frame, spec, atIndex);

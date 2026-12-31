@@ -109,3 +109,57 @@ it("serializes only whitelisted Lucide geometry, never arbitrary SVG attributes 
 		expect(tree(blank).insertIcon("", geom, 0, 0)).toBeNull();
 	}
 });
+
+it("text leaves are not containers; sibling reorder and pixel-translated reparent/group succeed", () => {
+	const file =
+		'export default () => <div style={{position:"relative",width:840,height:1547,border:"1px solid #eee"}}>' +
+		'<div style={{position:"absolute",left:202.5,top:119,width:435,height:92,translate:"-27px 9px"}} />' +
+		'<div style={{position:"absolute",left:240,top:150,width:"fit-content",height:"auto",whiteSpace:"pre"}}>{"空间看"}</div>' +
+		"</div>";
+	const rev = elementRevision(file);
+	const rootCol = file.indexOf("<div");
+	const pillCol = file.indexOf("<div", rootCol + 1);
+	const textCol = file.indexOf("<div", pillCol + 1);
+	const measured: ElementLayer[] = [
+		{ key: "1:11111111", name: "root", kind: "group", tag: "div", style: { left: 0, top: 0, width: 840, height: 1547 }, source: `frames/home.tsx:1:${rootCol}`, instances: 1, revision: rev },
+		{ key: "1.1:22222222", name: "div", kind: "shape", tag: "div", style: { left: 175.5, top: 128, width: 435, height: 92 }, source: `frames/home.tsx:1:${pillCol}`, instances: 1, revision: rev },
+		{ key: "1.2:33333333", name: "空间看", kind: "text", tag: "div", text: "空间看", style: { left: 240, top: 150, width: 48, height: 22 }, source: `frames/home.tsx:1:${textCol}`, instances: 1, revision: rev },
+	];
+	const ast = layerTree(file, "home", measured)!;
+
+	// Text leaf must never be treated as an insertable/drop-inside container.
+	expect(ast.canInsert("0")).toBe(true);
+	expect(ast.canInsert("1")).toBe(false);
+	expect(ast.reparentLayer("0", "1", "inside")).toBeNull();
+
+	// Reordering siblings under the same parent succeeds even with root border, fit-content, and translate.
+	expect(ast.reparentLayer("0", "1", "before")).toBe(file);
+	expect(ast.reparentLayer("1", "0", "after")).toBe(file);
+	const swapped = ast.reparentLayer("0", "1", "after")!;
+	expect(swapped.indexOf("空间看")).toBeLessThan(swapped.indexOf("435"));
+	const swapped2 = ast.reparentLayer("1", "0", "before")!;
+	expect(swapped2.indexOf("空间看")).toBeLessThan(swapped2.indexOf("435"));
+
+	// Moving a pixel-translated element into a container or grouping folds translate into coordinates.
+	const clean = file.replace(',border:"1px solid #eee"', "");
+	const cleanRev = elementRevision(clean);
+	const cleanRoot = clean.indexOf("<div");
+	const cleanPill = clean.indexOf("<div", cleanRoot + 1);
+	const cleanText = clean.indexOf("<div", cleanPill + 1);
+	const cleanMeasured: ElementLayer[] = [
+		{ ...measured[0], source: `frames/home.tsx:1:${cleanRoot}`, revision: cleanRev },
+		{ ...measured[1], source: `frames/home.tsx:1:${cleanPill}`, revision: cleanRev },
+		{ ...measured[2], source: `frames/home.tsx:1:${cleanText}`, revision: cleanRev },
+	];
+	const cleanAst = layerTree(clean, "home", cleanMeasured)!;
+	const grouped = cleanAst.groupLayers(["0", "1"])!;
+	expect(grouped).toContain('translate:"none"');
+	expect(grouped).toContain("left:0");
+	expect(grouped).toContain("top:0");
+
+	// Percentage translates remain safely rejected when reparenting across containers.
+	const pct = clean.replace('translate:"-27px 9px"', 'translate:"-50% 0px"');
+	const pctRev = elementRevision(pct);
+	const pctAst = layerTree(pct, "home", cleanMeasured.map((item) => ({ ...item, revision: pctRev })))!;
+	expect(pctAst.groupLayers(["0", "1"])).toBeNull();
+});

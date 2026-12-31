@@ -10,6 +10,7 @@ import { BridgeHub } from "../src/canvas/bridge-client";
 import { DesignCanvas, type FrameCapture } from "../src/canvas/DesignCanvas";
 import * as delivery from "../src/canvas/delivery-capture";
 import type { CanvasController } from "../src/canvas/design-runtime";
+import * as raster from "../src/canvas/frame-raster";
 import * as offscreen from "../src/canvas/offscreen-raster";
 import { NotesStore } from "../src/notes/notes-store";
 import { DesignSession } from "../src/vetd/design-session";
@@ -34,10 +35,11 @@ vi.mock("../src/canvas/live-frame", () => ({ liveFrameIdOf: () => null, pressHol
 let cleanup: () => Promise<void>;
 afterEach(async () => {
 	await cleanup();
+	vi.restoreAllMocks();
 	vi.unstubAllGlobals();
 });
 
-async function setup(studio = false, withTrailing = false) {
+async function setup(studio = false, withTrailing = false, viewport?: DesignSession["viewport"]) {
 	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 	const host = document.createElement("div");
 	document.body.append(host);
@@ -49,6 +51,7 @@ async function setup(studio = false, withTrailing = false) {
 	const shell = studio ? { top, trailing, left: 260, right: 260, widths: initialWidths, resize: vi.fn(), onSelectionChange:selection, onPreviewChange:previewChange } : null;
 	cleanup = async () => { await act(async () => root.unmount()); host.remove(); };
 	const session = new DesignSession(ctx, "/w/demo.vetd");
+	if (viewport) session.viewport = viewport;
 	const bridge = new BridgeHub();
 	const captureRef = { current: null as FrameCapture | null };
 	const resolveNoteElementsRef = { current: null as CanvasController["resolveNoteElements"] | null };
@@ -83,6 +86,271 @@ async function setup(studio = false, withTrailing = false) {
 	const escape = () => act(async () => { canvas.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
 	return { host, top, trailing, previewChange, session, bridge, captureRef, resolveNoteElementsRef, canvas, menu, button, render, sortFrame, click, escape,selection, order: () => inferGrid(session.manifest.frames).order.join("") };
 }
+
+const cardSource = 'export default () => <div style={{position:"relative"}}><div data-layer-name="Card" style={{position:"absolute",left:40,top:32,width:120,height:70}} /></div>';
+
+async function frameGestures(studio = true, source = Promise.resolve(cardSource)) {
+	const ui = await setup(studio, false, { x: 34, y: 18, zoom: 0.5 });
+	vi.spyOn(ui.session, "readFrameSource").mockReturnValue(source);
+	await act(async () => { await import("../src/canvas/LayerEditor"); });
+	// Observe the handoff without replacing the actual editor, surface or selection logic.
+	const surface = vi.spyOn(await import("../src/canvas/LayerSurface"), "LayerSurface");
+	const picks = () => [...new Set(surface.mock.calls.flatMap(([{ studio }]) => studio?.pick ? [studio.pick] : []))];
+	const frame = ui.canvas.querySelector<HTMLElement>('[data-vetd-frame="b"]')!;
+	const body = frame.querySelector<HTMLElement>("[data-frame-hit]")!;
+	const title = frame.querySelector("button")!;
+	const board = () => ui.session.manifest.frames.find(({ id }) => id === "b")!;
+	// (296,50) = viewport origin + (frame origin + (54,64)) * 0.5. Each event
+	// gets its own React commit: pointer capture must outlive the editor mounting.
+	const send = (target: HTMLElement, type: string, init: PointerEventInit = {}) => act(async () => {
+		if (type === "pointerdown") target.setPointerCapture = vi.fn();
+		const EventType = type === "click" || type === "dblclick" ? MouseEvent : PointerEvent;
+		const options: PointerEventInit = { bubbles: true, cancelable: true, button: 0, pointerId: 7,
+			buttons: type === "pointerdown" || type === "pointermove" ? 1 : 0, clientX: 296, clientY: 50, ...init };
+		target.dispatchEvent(new EventType(type, options));
+	});
+	const release = async (target: HTMLElement, init: PointerEventInit = {}) => {
+		await send(target, "pointerup", init);
+		await send(target, "lostpointercapture", init);
+		await send(target, "click", init);
+	};
+	return { ...ui, frame, body, board, title, send, release, picks };
+}
+
+it("Studio 未激活主体按下先选板，松手才按起点选层；屏幕抖动不写历史", async () => {
+	const { canvas, body, frame, send, release, picks, session, selection } = await frameGestures();
+	await send(body, "pointerdown");
+	expect(body.setPointerCapture).toHaveBeenCalledWith(7);
+	expect(frame.querySelector("[data-frame-hit]")).toBe(body);
+	expect(canvas.querySelector("[data-layer-surface]")).toBeTruthy();
+	expect(picks()).toEqual([]);
+	await send(body, "pointermove", { clientX: 298, clientY: 52 });
+	expect(frame.style.transform).toBe("");
+	await release(body, { clientX: 298, clientY: 52 });
+	expect(picks()).toEqual([{ x: 54, y: 64, deep: false, nonce: expect.any(Number) }]);
+	expect(picks()[0]).not.toHaveProperty("enter");
+	expect(selection).toHaveBeenLastCalledWith(expect.objectContaining({ frameId: "b", layerName: "Card" }));
+	expect(frame.querySelector("[data-frame-handle],[data-vetd-radius-handle]")).toBeNull();
+	expect(session.undoHistory.canUndo).toBe(false);
+});
+
+it("Studio 空选时图层面接管左键，但右键仍由画板菜单处理", async () => {
+	const { host, canvas, click } = await frameGestures();
+	await click(host.querySelector('[data-studio-frame="b"]'));
+	const surface = canvas.querySelector<HTMLElement>("[data-layer-surface]")!;
+	const rightClick = () => act(async () => {
+		surface.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: 25, clientY: 20 }));
+	});
+	await rightClick();
+	expect(canvas.querySelector("[data-frame-context-menu]")).toBeTruthy();
+	expect(canvas.querySelector("[data-layer-selection]")).toBeNull();
+	await click(host.querySelector('[data-layer-row="0"]'));
+	await rightClick();
+	expect(canvas.querySelector("[data-frame-context-menu]")).toBeNull();
+	expect(document.querySelector("[data-layer-menu]")).toBeTruthy();
+});
+
+it.each([false, true])("Studio 冷挂载连点只在收到原生双击时编辑文本：%s", async (double) => {
+	const delayed = Promise.withResolvers<string>();
+	const { body, canvas, send, release, picks, session } = await frameGestures(true, delayed.promise);
+	for (const detail of [1, 2]) {
+		await send(body, "pointerdown");
+		await release(body, { detail });
+	}
+	if (double) await send(body, "dblclick", { detail: 2 });
+	await act(async () => delayed.resolve('export default () => <div style={{position:"relative"}}><div style={{position:"absolute",left:40,top:32,width:120,height:70}}>文字</div></div>'));
+	expect(picks()).toHaveLength(1);
+	expect(picks()[0]).toMatchObject({ x: 54, y: 64, deep: false });
+	if (double) expect(picks()[0]).toHaveProperty("enter", true);
+	else expect(picks()[0]).not.toHaveProperty("enter");
+	expect(!!canvas.querySelector("[data-layer-selection]")).toBe(!double);
+	expect(!!canvas.querySelector("[data-selection-ask]")).toBe(!double);
+	expect(canvas.querySelector<HTMLTextAreaElement>("[data-layer-surface] textarea")?.value).toBe(double ? "文字" : undefined);
+	expect(session.undoHistory.canUndo).toBe(false);
+});
+
+it.each(["drag", "pointercancel"])("Studio 冷挂载期间第二下改为 %s 不重放首击或误触双击", async (kind) => {
+	const delayed = Promise.withResolvers<string>();
+	const { body, send, release, picks } = await frameGestures(true, delayed.promise);
+	await send(body, "pointerdown");
+	await release(body);
+	await send(body, "pointerdown");
+	if (kind === "drag") await send(body, "pointermove", { clientX: 306 });
+	else await send(body, "pointercancel");
+	await act(async () => delayed.resolve(cardSource));
+	await release(body);
+	await send(body, "dblclick", { detail: 2 });
+	expect(picks()).toEqual([]);
+});
+
+it("Studio 冷挂载同板先点 A 再点 B，编辑器就绪时只选择最后的 B", async () => {
+	const delayed = Promise.withResolvers<string>();
+	const { body, send, release, picks, selection } = await frameGestures(true, delayed.promise);
+	for (const clientX of [296, 386]) {
+		await send(body, "pointerdown", { clientX });
+		await release(body, { clientX });
+	}
+	await act(async () => delayed.resolve(`export default () => <div style={{position:"relative"}}>
+		<div data-layer-name="A" style={{position:"absolute",left:40,top:32,width:120,height:70}} />
+		<div data-layer-name="B" style={{position:"absolute",left:220,top:32,width:120,height:70}} />
+	</div>`));
+	expect(picks()).toEqual([{ x: 234, y: 64, deep: false, nonce: expect.any(Number) }]);
+	expect(selection).toHaveBeenLastCalledWith(expect.objectContaining({ frameId: "b", layerName: "B" }));
+});
+
+it.each(["move", "up", "return"])("Studio 主体到达 3 屏幕像素后只拖画板，回到原位也不是点击：%s", async (path) => {
+	const { body, send, release, picks, board, session } = await frameGestures();
+	await send(body, "pointerdown");
+	if (path !== "up") await send(body, "pointermove", { clientX: 299 });
+	if (path === "return") await send(body, "pointermove");
+	await release(body, { clientX: path === "return" ? 296 : 299 });
+	await send(body, "dblclick", { detail: 2 });
+	expect(board().x).toBe(path === "return" ? 470 : 476);
+	expect(session.undoHistory.canUndo).toBe(path !== "return");
+	expect(picks()).toEqual([]);
+});
+
+it("Studio 移动画板时显示多条对齐线与成对间距，临时旁路再恢复，松手清理且不写无效历史", async () => {
+	// Exercise the real viewport and drag pipeline, not Electron's offscreen raster scheduler.
+	const useRasters = raster.useFrameRasters;
+	const setViewport = vi.fn();
+	vi.spyOn(raster, "useFrameRasters").mockImplementation((opts) => ({ ...useRasters(opts), setViewport }));
+	vi.stubGlobal("ResizeObserver", class {
+		constructor(private readonly update: (entries: ResizeObserverEntry[]) => void) {}
+		observe(target: HTMLElement) {
+			if (!target.hasAttribute("data-studio-surface")) return;
+			Object.defineProperties(target, { clientWidth: { value: 820 }, clientHeight: { value: 475 } });
+			this.update([]);
+		}
+		disconnect() {}
+	});
+	const { body, frame, canvas, send, release, session } = await frameGestures();
+	const labels = () => Array.from(canvas.querySelectorAll('[data-studio-distance="x"]'), (n) => n.textContent);
+	await send(body, "pointerdown");
+	await send(body, "pointermove", { clientX: 300, clientY: 52 });
+	expect(labels()).toEqual(["80", "80"]);
+	expect(canvas.querySelectorAll('[data-studio-line="y"]')).toHaveLength(3);
+	expect(frame.querySelector('[data-frame-size]')).toBeNull();
+	for (const down of [true, false]) {
+		await act(async () => {
+			window.dispatchEvent(new KeyboardEvent(down ? 'keydown' : 'keyup', { key: 'Meta', metaKey: down }));
+			await new Promise<void>((done) => window.requestAnimationFrame(() => done()));
+		});
+		expect(labels()).toEqual(down ? [] : ["80", "80"]);
+	}
+	await release(body, { clientX: 300, clientY: 52 });
+	expect(canvas.querySelector('[data-studio-guides]')).toBeNull();
+	expect(session.undoHistory.canUndo).toBe(false);
+	await send(body, "pointerdown");
+	await send(body, "pointermove", { clientX: 326, clientY: 50 });
+	expect(labels()).toEqual(["20"]);
+	await act(async () => { canvas.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+	expect(canvas.querySelector('[data-studio-guides]')).toBeNull();
+	await release(body, { clientX: 326, clientY: 50 });
+	expect(session.undoHistory.canUndo).toBe(false);
+});
+
+it.each(["pointercancel", "lostpointercapture", "switch"])("Studio 取消或切走再切回后松手不重放主体落点：%s", async (reason) => {
+	const { body, host, click, send, release, picks, session } = await frameGestures();
+	await send(body, "pointerdown");
+	if (reason === "switch") {
+		for (const id of ["a", "b"]) await click(host.querySelector(`[data-studio-frame="${id}"]`));
+	} else await send(body, reason);
+	await release(body);
+	expect(picks()).toEqual([]);
+	expect(session.undoHistory.canUndo).toBe(false);
+});
+
+it.each(["ctrlKey", "metaKey"])("Studio %s 按下即穿透且不重复派发，Shift 多选不选层", async (modifier) => {
+	const { host, body, send, release, picks } = await frameGestures();
+	const keys = { [modifier]: true };
+	await send(body, "pointerdown", keys);
+	expect(picks()).toEqual([expect.objectContaining({ x: 54, y: 64, deep: true })]);
+	expect(body.setPointerCapture).not.toHaveBeenCalled();
+	await release(body, keys);
+	await send(body, "dblclick", keys);
+	const other = host.querySelector<HTMLElement>('[data-vetd-frame="a"] [data-frame-hit]')!;
+	await send(other, "pointerdown", { shiftKey: true });
+	await release(other, { shiftKey: true });
+	expect(host.querySelectorAll('[data-studio-frame][aria-pressed="true"]')).toHaveLength(2);
+	expect(picks()).toHaveLength(1);
+});
+
+it("Studio 点击同板标题清除 B 的选区，保留渲染树中 A 的锁定状态", async () => {
+	const file = 'export default () => <main className="flex"><span>A</span><span>B</span></main>';
+	const { bridge, host, canvas, title, send, release, click } = await frameGestures(true, Promise.resolve(file));
+	vi.spyOn(bridge, "readElementLayers").mockResolvedValue(["A", "B"].map((name, index) => ({
+		key: `1.${index + 1}:abcd1234`, parentKey: null, kind: "text", tag: "span", name, text: name,
+		style: { left: index * 150, top: 10, width: 100, height: 40 },
+	})));
+	await click(host.querySelector('[data-studio-frame="b"]'));
+	const lock = (action: "lock" | "unlock") => host.querySelector<HTMLElement>('[data-layer-row="0"]')?.parentElement
+		?.querySelector<HTMLButtonElement>(`[aria-label="${translate(`layer.${action}`)}"]`);
+	await click(lock("lock"));
+	await click(host.querySelector('[data-layer-row="1"]'));
+	expect(lock("unlock")).toBeTruthy();
+	expect(canvas.querySelector('[data-layer-selection="1"]')).toBeTruthy();
+	const surface = canvas.querySelector("[data-layer-surface]");
+	await send(title, "pointerdown");
+	await release(title);
+	expect(canvas.querySelector("[data-layer-selection]")).toBeNull();
+	expect(host.querySelector('[data-layer-row][aria-pressed="true"]')).toBeNull();
+	expect(lock("unlock")).toBeTruthy();
+	expect(canvas.querySelector("[data-layer-surface]") === surface).toBe(true);
+});
+
+it("Studio 标题从已选层切回画板，轻点、双击重命名和拖动都不选层", async () => {
+	const { host, frame, board, title, send, release, picks, session, click } = await frameGestures();
+	await click(host.querySelector('[data-studio-frame="b"]'));
+	await click(host.querySelector('[data-layer-row="0"]'));
+	expect(host.querySelector("[data-layer-selection]")).toBeTruthy();
+	await send(title, "pointerdown");
+	expect(host.querySelector("[data-layer-selection]")).toBeNull();
+	for (const selector of ["[data-frame-handle]", "[data-vetd-radius-handle]"]) {
+		expect(frame.querySelectorAll(`${selector}.z-30`)).toHaveLength(4);
+	}
+	await send(title, "pointermove", { clientX: 298 });
+	await release(title, { clientX: 298 });
+	await send(title, "pointerdown");
+	await release(title);
+	await send(title, "dblclick", { detail: 2 });
+	const input = frame.querySelector("input")!;
+	expect(input.value).toBe("Page b");
+	expect(session.undoHistory.canUndo).toBe(false);
+	await act(async () => { input.focus(); input.blur(); });
+	const renamed = frame.querySelector("button")!;
+	await send(renamed, "pointerdown");
+	await send(renamed, "pointermove", { clientX: 320 });
+	await release(renamed, { clientX: 320 });
+	expect(board().x).toBe(518);
+	expect(picks()).toEqual([]);
+});
+
+it("Studio 已激活空板可拖主体，缩放和圆角只改各自属性，平移时让位", async () => {
+	const { body, frame, board, title, canvas, send, release, picks } = await frameGestures(true, Promise.resolve(blankFrameSource("Blank", 390, 844)));
+	await send(title, "pointerdown");
+	await release(title);
+	await send(body, "pointerdown");
+	await release(body);
+	for (const target of [body, frame.querySelector<HTMLElement>('[data-frame-handle="se"]')!, frame.querySelector<HTMLElement>('[data-vetd-radius-handle="nw"]')!]) {
+		await send(target, "pointerdown");
+		await send(target, "pointermove", { clientX: 300, clientY: 54 });
+		await release(target, { clientX: 300, clientY: 54 });
+	}
+	expect(board()).toMatchObject({ x: 478, y: 8, width: 398, height: 852, radius: 20 });
+	expect(picks()).toEqual([]);
+	await act(async () => { canvas.dispatchEvent(new KeyboardEvent("keydown", { code: "Space", bubbles: true })); });
+	expect(frame.querySelector("[data-frame-handle],[data-vetd-radius-handle]")).toBeNull();
+});
+
+it("Code Dock 仍按原有微小位移拖动画板，手柄保持原层级", async () => {
+	const { body, frame, board, send, release } = await frameGestures(false);
+	await send(body, "pointerdown");
+	await send(body, "pointermove", { clientX: 298 });
+	await release(body, { clientX: 298 });
+	expect(board().x).toBe(474);
+	expect(frame.querySelectorAll("[data-vetd-radius-handle].z-10")).toHaveLength(4);
+});
 
 it('顶栏 I 未预选时定位画板，中文检索插入内联 SVG，不引入外部包',async()=>{
 	const {canvas,session}=await setup(true);

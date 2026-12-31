@@ -15,6 +15,7 @@ import { type RasterView, tileInView, useFrameTiles } from "./raster/view";
 type ResizeEdge = "nw" | "ne" | "sw" | "se" | "e" | "s";
 /** 一次拖拽在改什么：整体位置，还是某条边/某个角。 */
 export type FrameDragEdge = ResizeEdge | "move";
+export type FrameDragResult = "click" | "cancel" | "drag";
 
 /**
  * 回调一律 frameId 优先、且由画布侧用 useCallback 固定住引用。
@@ -94,7 +95,7 @@ interface FrameViewProps {
 	 */
 	onDragStart(frameId: string, edge: FrameDragEdge, additive: boolean): void;
 	onDragDelta(dx: number, dy: number, bypassSnap: boolean): void;
-	onDragEnd(): void;
+	onDragEnd(result?: FrameDragResult): void;
 	/** 圆角手柄松手：画布落盘。拖拽中的实时值只在本组件里，不上报。 */
 	onRadiusCommit(frameId: string, radius: number): void;
 }
@@ -104,6 +105,8 @@ interface DragState {
 	startX: number;
 	startY: number;
 	edge: FrameDragEdge;
+	moved: boolean;
+	last?: { dx: number; dy: number };
 }
 
 /**
@@ -310,15 +313,52 @@ export const FrameView = memo(function FrameView({
 			startX: event.clientX,
 			startY: event.clientY,
 			edge,
+			moved: false,
 		};
 		dragCleanup.current?.();
-		const onWindowUp = (event: PointerEvent): void => finishRef.current(event.pointerId);
+		// 只有捕获目标上的正常松手可以算单击。失焦、丢失捕获和窗口兜底均不能补选图层。
+		const onWindowUp = (event: PointerEvent): void => finishRef.current(event.pointerId,
+			studio && event.type !== "pointerup" ? "cancel" : "drag");
+		const onBlur = () => finishRef.current(event.pointerId, "cancel");
+		const onKey = (key: KeyboardEvent) => {
+			const drag = dragRef.current;
+			if (!drag || key.repeat || key.isComposing) return;
+			if (key.key === "Escape" && key.type === "keydown") {
+				key.preventDefault();
+				key.stopPropagation();
+				finishRef.current(drag.pointerId, "cancel");
+			} else if (drag.last && (key.key === "Meta" || key.key === "Control")) {
+				onDragDelta(drag.last.dx, drag.last.dy, key.metaKey || key.ctrlKey);
+			}
+		};
 		window.addEventListener("pointerup", onWindowUp);
 		window.addEventListener("pointercancel", onWindowUp);
+		if (studio) {
+			window.addEventListener("lostpointercapture", onWindowUp);
+			window.addEventListener("blur", onBlur);
+			window.addEventListener("keydown", onKey, true);
+			window.addEventListener("keyup", onKey, true);
+		}
 		dragCleanup.current = () => {
 			window.removeEventListener("pointerup", onWindowUp);
 			window.removeEventListener("pointercancel", onWindowUp);
+			window.removeEventListener("lostpointercapture", onWindowUp);
+			window.removeEventListener("blur", onBlur);
+			window.removeEventListener("keydown", onKey, true);
+			window.removeEventListener("keyup", onKey, true);
 		};
+	};
+
+	const applyDrag = (drag: DragState, event: ReactPointerEvent): void => {
+		const dx = event.clientX - drag.startX;
+		const dy = event.clientY - drag.startY;
+		// 在屏幕坐标判断，越过死区后即使回到原点也仍然是拖动。
+		if (studio && !drag.moved && Math.hypot(dx, dy) < 3) return;
+		drag.moved = true;
+		const zoom = getZoom();
+		// 不取整：整数化与吸附都在画布侧，命中吸附时结果可能带小数（中线对齐）。
+		drag.last = { dx: dx / zoom, dy: dy / zoom };
+		onDragDelta(drag.last.dx, drag.last.dy, event.metaKey || event.ctrlKey);
 	};
 
 	const moveDrag = (event: ReactPointerEvent): void => {
@@ -330,26 +370,29 @@ export const FrameView = memo(function FrameView({
 			finishDrag(event.pointerId);
 			return;
 		}
-		const zoom = getZoom();
-		// 不取整：整数化与吸附都在画布侧，命中吸附时结果可能带小数（中线对齐）。
-		onDragDelta(
-			(event.clientX - drag.startX) / zoom,
-			(event.clientY - drag.startY) / zoom,
-			event.metaKey || event.ctrlKey,
-		);
+		applyDrag(drag, event);
 	};
 
-	const finishDrag = (pointerId: number): void => {
+	const finishDrag = (pointerId: number, result: FrameDragResult = "drag"): void => {
 		const drag = dragRef.current;
 		if (!drag || pointerId !== drag.pointerId) return;
 		dragRef.current = null;
 		dragCleanup.current?.();
 		dragCleanup.current = null;
 		setDragging(false);
-		onDragEnd();
+		if (studio) onDragEnd(result);
+		else onDragEnd();
 	};
 
-	const endDrag = (event: ReactPointerEvent): void => finishDrag(event.pointerId);
+	const endDrag = (event: ReactPointerEvent): void => {
+		const drag = dragRef.current;
+		if (!drag || drag.pointerId !== event.pointerId) return;
+		if (!studio) return finishDrag(event.pointerId);
+		if (!interactive || event.button !== 0) return finishDrag(event.pointerId, "cancel");
+		// 浏览器可合并移动事件，最后一次越界也可能只在 pointerup 上可见。
+		applyDrag(drag, event);
+		finishDrag(event.pointerId, drag.moved ? "drag" : "click");
+	};
 
 	/**
 	 * 兜底收尾：拖拽起手的那个元素有可能在松手之前就消失（例如按下遮罩会让 frame
@@ -392,6 +435,7 @@ export const FrameView = memo(function FrameView({
 				width: rect.width, height: rect.height,
 				transform: moveDelta && !resizeRect ? `translate(${moveDelta.dx}px, ${moveDelta.dy}px)` : undefined }}
 			data-vetd-frame={frame.id}
+			data-studio-moving={studio && moveDelta ? "" : undefined}
 			// 标题栏、遮罩、手柄都在这层里，右键落在 frame 任意处都算命中。检查态下
 			// 事件被跨源 iframe 吃掉，那时本来就该用 iframe 自己的菜单。
 			onContextMenu={(event) => {
@@ -425,6 +469,7 @@ export const FrameView = memo(function FrameView({
 				) : (
 					<button
 						type="button"
+						data-frame-title={studio ? "" : undefined}
 						// min-w-0：flex item 默认 min-width:auto，不给 0 的话 truncate 永远不会触发。
 						className={`min-w-0 cursor-pointer truncate font-medium ${
 							selected ? "text-[var(--vetd-selected)]" : "text-muted-foreground"
@@ -564,7 +609,7 @@ export const FrameView = memo(function FrameView({
 						// 多选态下双击某一个 frame：收敛成只选它，也就直接开了元素选择。
 						onDoubleClick={(event) => {
 							event.stopPropagation();
-							if (interactive) onSelect(frame.id, false);
+							if (!studio && interactive) onSelect(frame.id, false);
 						}}
 					/>
 				}
@@ -576,7 +621,7 @@ export const FrameView = memo(function FrameView({
 
 			{/* 尺寸标签（Figma 行为）：只在选中时出现在 frame 正下方，平时不占视觉噪音。
 			    和标题栏一样反向缩放，任何缩放下都是同样大小。 */}
-			{selected && studio ? <div data-frame-size="" className="vetd-dimension">{Math.round(rect.width)} × {Math.round(rect.height)}</div> : selected ? (
+			{selected && studio ? !moveDelta && <div data-frame-size="" className="vetd-dimension">{Math.round(rect.width)} × {Math.round(rect.height)}</div> : selected ? (
 				<div
 					className="pointer-events-none absolute left-1/2 whitespace-nowrap rounded-[4px] bg-primary px-1.5 py-0.5 text-[10px] font-medium leading-none text-primary-foreground"
 					style={{
@@ -600,6 +645,7 @@ export const FrameView = memo(function FrameView({
 			{/* 圆角手柄：和缩放手柄一样只对单独选中的 frame 出现，落在角的内侧。 */}
 			{selected && resizable && interactive ? (
 				<FrameRadiusHandles
+					studio={studio}
 					radius={radius}
 					max={maxRadius}
 					getZoom={getZoom}
@@ -609,13 +655,13 @@ export const FrameView = memo(function FrameView({
 			) : null}
 
 			{/* 手柄在元素选择开着时也要留：画面区已经归 iframe 了，缩放只剩这一条路。 */}
-			{selected && resizable
+			{selected && resizable && (!studio || interactive)
 				? handles.map(({ edge, className }) => (
 						// biome-ignore lint/a11y/noStaticElementInteractions: resize handle
 						<div
 							key={edge}
 							data-frame-handle={studio && (edge.length===2 || frame.expanded)?edge:undefined}
-							className={`absolute z-10 size-2 ${studio ? edge.length===2 || frame.expanded ? 'vetd-studio-handle' : 'opacity-0' : 'rounded-full border border-[var(--vetd-selected)] bg-white'} ${className}`}
+							className={`absolute size-2 ${studio ? edge.length === 2 || frame.expanded ? "z-30 vetd-studio-handle" : "z-10 opacity-0" : "z-10 rounded-full border border-[var(--vetd-selected)] bg-white"} ${className}`}
 							style={{ transform: `scale(${labelScale})` }}
 							onPointerDown={(event) => beginDrag(event, edge)}
 							onPointerMove={moveDrag}

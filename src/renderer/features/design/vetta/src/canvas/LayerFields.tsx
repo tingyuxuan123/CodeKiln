@@ -1,15 +1,18 @@
 import { useTranslation } from "@vetta-org/plugin-sdk";
 import { StudioColorRow, StudioNumberPill, studioPill, StudioSelect, type StudioSelectProps } from "../../../studio/controls";
 import { useIsStudio } from "../../../studio/ThemeTokensContext";
+import { anchoredTextRect, buildInlineTextStyle, resolveTextBoxMode, textCommitPatch } from "../../../studio/inline-text";
+import type { TextDraftIntent } from "../../../studio/useStudioCreation";
+import { useStudioStrings } from "../../../studio/useStudioStrings";
 import { themeReference } from "@design-engine/src/layer-style";
 import { Contrast } from "lucide-react";
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { isValidLayerPatch, type LayerPatch } from "../vetd/layer-source";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { isValidLayerPatch, type EditableLayer, type LayerPatch } from "../vetd/layer-source";
 import { validStyle } from "../vetd/layer-style";
 import { layerColor } from "./layer-colors";
-import { pickerColor } from "./layer-gestures";
+import { pickerColor, type LayerBox } from "./layer-gestures";
 import { fieldNumber, withAlpha } from "./layer-values";
-import { LayerColorSwatch, type PaintModeControl } from "./LayerColorSwatch";
+import { LayerColorSwatch, useThemeInk, type PaintModeControl } from "./LayerColorSwatch";
 import { useLayerScrub } from "./use-layer-scrub";
 
 export { LayerPaletteProvider } from "./LayerColorSwatch";
@@ -102,6 +105,239 @@ export function ToolButton({ name, active, onClick, children, disabled }: {
 			className={`inline-flex size-6 shrink-0 items-center justify-center rounded-[5px] focus-visible:outline-[var(--vetd-selected)] disabled:opacity-40 aria-[pressed=mixed]:border aria-[pressed=mixed]:border-dashed aria-[pressed=mixed]:border-border ${active === true ? "bg-selection text-selection-foreground" : "text-muted-foreground hover:bg-accent hover:text-foreground"}`}>
 			{children}
 		</button>
+	);
+}
+
+interface StudioTextProps {
+	layer: EditableLayer;
+	box: LayerBox;
+	transform?: string;
+	flow: boolean;
+	widthMode?: string;
+	heightMode?: string;
+	refreshInline?: RefObject<(() => void) | null>;
+	actions: LayerActions;
+	onFinish(reason: DraftEnd): void;
+}
+
+const hideInk: LayerPatch = { style: { color: "transparent" } };
+
+/** Only the canvas uses this mirror. The inspector and Code Dock retain their native fields. */
+export function StudioInlineText({ layer, box, transform, flow, widthMode, heightMode, refreshInline, actions, onFinish }: StudioTextProps) {
+	const { t } = useTranslation();
+	const input = useRef<HTMLTextAreaElement>(null);
+	const mirror = useRef<HTMLSpanElement>(null);
+	const [composition, setComposition] = useState<string | null>(null);
+	const [measurement, setMeasurement] = useState<{ width: number; height: number; originalWidth?: number; originalHeight?: number }>({ width: 0, height: 0 });
+	const { editorStyle, wrapperStyle } = buildInlineTextStyle(layer.style, true);
+	const { resolved: ink } = useThemeInk(editorStyle.color ?? null);
+	const horizontal = wrapperStyle.paddingLeft + wrapperStyle.paddingRight;
+	const vertical = wrapperStyle.paddingTop + wrapperStyle.paddingBottom;
+	const mode = resolveTextBoxMode(layer.style, widthMode, heightMode, layer.text, flow, measurement.originalWidth);
+	const auto = mode === "auto-width";
+	const rect = anchoredTextRect(box, measurement.width + horizontal, measurement.height + vertical, mode, editorStyle.textAlign);
+	// Some imported labels have a line taller than their box (e.g. 39px in 29px).
+	// Preserve the original flex overflow offset, not the height of subsequent lines.
+	const overflow = Math.max(0, Math.min(measurement.originalHeight ?? 0, rect.height) - box.height);
+	if (wrapperStyle.justifyContent === "center") rect.top -= overflow / 2;
+	if (wrapperStyle.justifyContent === "flex-end") rect.top -= overflow;
+	const mask = actions.accepts?.(hideInk) ?? true;
+	const field = useDraft(layer.text ?? "", (text) => ({ text }), {
+		accepts: actions.accepts,
+		preview(patch) {
+			// Invalid drafts can still be displayed in the editor without revealing the original glyphs.
+			actions.preview(mask ? { ...patch, ...hideInk } : patch);
+		},
+		commit({ text }) {
+			if (text === undefined) return;
+			// Clear the temporary paint before the editor installs its committed preview for HMR.
+			actions.preview(null);
+			const patch = textCommitPatch(text, box, measurement.width + horizontal, mode, layer, flow);
+			actions.commit(actions.accepts && !actions.accepts(patch) ? { text } : patch);
+		},
+	}, { onFinish });
+	const shown = composition ?? field.value;
+	// A flow measurement can change as the iframe lays out the preview. Keep the
+	// original single-line test stable while editing, even as the draft grows.
+	useLayoutEffect(() => {
+		const node = mirror.current;
+		if (!node) return;
+		const width = node.offsetWidth;
+		const height = node.offsetHeight;
+		if (measurement.originalWidth === undefined || measurement.width !== width || measurement.height !== height) {
+			setMeasurement({ width, height, originalWidth: measurement.originalWidth ?? width + horizontal,
+				originalHeight: measurement.originalHeight ?? height + vertical });
+		}
+		if (input.current) {
+			input.current.scrollLeft = 0;
+			input.current.scrollTop = 0;
+		}
+	});
+	useLayoutEffect(() => {
+		if (!refreshInline || !mask) return;
+		refreshInline.current = () => {
+			const patch = field["aria-invalid"] || field.value === layer.text ? hideInk : { ...hideInk, text: field.value };
+			if (!actions.accepts || actions.accepts(patch)) actions.preview(patch);
+		};
+		return () => { refreshInline.current = null; };
+	}, [refreshInline, mask, actions, field.value, field["aria-invalid"], layer.text]);
+	useLayoutEffect(() => {
+		if (mask) actions.preview(hideInk);
+		input.current?.focus({ preventScroll: true });
+		input.current?.select();
+		// The surface recreates its action closures on every preview. This lifetime
+		// is the keyed editor's, not an individual render's.
+		return () => actions.preview(null);
+	}, []);
+	const typography: CSSProperties = {
+		...editorStyle, color: ink ?? undefined, caretColor: ink ?? "var(--vetd-selected)",
+		whiteSpace: auto ? "pre" : "pre-wrap", overflowWrap: auto ? "normal" : "anywhere",
+	};
+	// Chromium rounds outline widths to device pixels *before* the world transform.
+	// A zero-blur spread preserves the fractional layout pixel at 300–400% zoom.
+	return <div data-inline-text-frame="" className="absolute z-20 flex overflow-visible"
+		style={{ ...rect, ...wrapperStyle, transform, boxShadow: "0 0 0 calc(1px * var(--vetd-lscale, 1)) var(--vetd-selected)" }}
+		onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}>
+		<span ref={mirror} aria-hidden="true" className="pointer-events-none invisible absolute top-0 left-0"
+			style={{ ...typography, width: auto ? "max-content" : Math.max(1, box.width - horizontal) }}>
+			{(shown || " ") + (shown.endsWith("\n") ? "\u200b" : "")}
+		</span>
+		<textarea {...field} ref={input} aria-label={t("layer.text")} maxLength={8192} rows={1} wrap={auto ? "off" : "soft"}
+			className="m-0 block w-full min-w-0 shrink-0 resize-none border-0 p-0 outline-none select-text"
+			style={{ ...typography, backgroundColor: mask ? "transparent" : "var(--popover)", overflow: "hidden", height: measurement.height || undefined }}
+			onCompositionUpdate={(e) => setComposition(e.currentTarget.value)} onCompositionEnd={() => setComposition(null)}
+			onChange={(e) => { if (composition !== null) setComposition(e.currentTarget.value); field.onChange(e); }}
+			onKeyDown={(e) => { if (composition === null) field.onKeyDown(e); }} />
+	</div>;
+}
+
+const DRAFT_FONT_SIZE = 16;
+const DRAFT_LINE_HEIGHT = 22;
+const DRAFT_COLOR = "#111827";
+
+interface StudioDraftTextProps {
+	draft: TextDraftIntent;
+	onCommit(text: string, size: { width: number; height: number }, reason: DraftEnd): void;
+	onCancel(reason: DraftEnd): void;
+}
+
+/** Newly clicked/dragged Studio text starts pre-selected with default copy and hugs text width; accidental blur commits instead of discarding. */
+export function StudioDraftText({ draft, onCommit, onCancel }: StudioDraftTextProps) {
+	const { t } = useTranslation();
+	const { t: st } = useStudioStrings();
+	const input = useRef<HTMLTextAreaElement>(null);
+	const mirror = useRef<HTMLSpanElement>(null);
+	const settled = useRef(false);
+	const composing = useRef(false);
+	const [value, setValue] = useState(() => st("Enter text"));
+	const [composition, setComposition] = useState<string | null>(null);
+	const [measurement, setMeasurement] = useState({ width: 0, height: DRAFT_LINE_HEIGHT });
+	const auto = draft.sizing === "hug";
+	const shown = composition ?? value;
+	const width = auto
+		? shown === "" ? 4 : Math.max(2, Math.ceil(measurement.width) + 2)
+		: Math.max(16, draft.width ?? 16);
+	const minHeight = auto ? DRAFT_LINE_HEIGHT : Math.max(DRAFT_LINE_HEIGHT, draft.height ?? DRAFT_LINE_HEIGHT);
+	const height = Math.max(minHeight, Math.ceil(measurement.height));
+	useLayoutEffect(() => {
+		const node = mirror.current;
+		if (!node) return;
+		const nextWidth = node.offsetWidth;
+		const nextHeight = node.offsetHeight;
+		if (measurement.width !== nextWidth || measurement.height !== nextHeight) {
+			setMeasurement({ width: nextWidth, height: nextHeight });
+		}
+		if (input.current) {
+			input.current.scrollLeft = 0;
+			input.current.scrollTop = 0;
+		}
+	});
+	useLayoutEffect(() => {
+		input.current?.focus({ preventScroll: true });
+		input.current?.select();
+	}, []);
+	const finish = (reason: DraftEnd) => {
+		if (settled.current) return;
+		settled.current = true;
+		const finalText = input.current?.value ?? value;
+		if (finalText.trim() !== "") {
+			onCommit(finalText, { width, height }, reason);
+		} else {
+			onCancel(reason);
+		}
+	};
+	const typography: CSSProperties = {
+		fontSize: DRAFT_FONT_SIZE,
+		lineHeight: `${DRAFT_LINE_HEIGHT}px`,
+		color: DRAFT_COLOR,
+		caretColor: shown === "" ? "var(--vetd-selected)" : DRAFT_COLOR,
+		whiteSpace: auto ? "pre" : "pre-wrap",
+		overflowWrap: auto ? "normal" : "anywhere",
+	};
+	return (
+		<div
+			data-inline-text-frame="draft"
+			data-text-sizing={draft.sizing}
+			className="absolute z-20 flex overflow-visible"
+			style={{
+				left: draft.left,
+				top: draft.top,
+				width,
+				height,
+				boxSizing: "border-box",
+				display: "flex",
+				flexDirection: "column",
+				justifyContent: "flex-start",
+				boxShadow: "0 0 0 calc(1px * var(--vetd-lscale, 1)) var(--vetd-selected)",
+			}}
+			onPointerDown={(e) => e.stopPropagation()}
+			onDoubleClick={(e) => e.stopPropagation()}
+		>
+			<span
+				ref={mirror}
+				aria-hidden="true"
+				className="pointer-events-none invisible absolute top-0 left-0"
+				style={{ ...typography, width: auto ? "max-content" : width }}
+			>
+				{shown === "" ? "\u200b" : shown + (shown.endsWith("\n") ? "\u200b" : "")}
+			</span>
+			<textarea
+				ref={input}
+				aria-label={t("layer.text")}
+				maxLength={8192}
+				rows={1}
+				wrap={auto ? "off" : "soft"}
+				value={value}
+				className="m-0 block w-full min-w-0 shrink-0 resize-none border-0 bg-transparent p-0 outline-none select-text"
+				style={{ ...typography, backgroundColor: "transparent", overflow: "hidden", height }}
+				onCompositionStart={(e) => {
+					composing.current = true;
+					setComposition(e.currentTarget.value);
+				}}
+				onCompositionUpdate={(e) => {
+					composing.current = true;
+					setComposition(e.currentTarget.value);
+				}}
+				onCompositionEnd={(e) => {
+					composing.current = false;
+					setComposition(null);
+					setValue(e.currentTarget.value);
+				}}
+				onChange={(e) => {
+					if (composing.current) setComposition(e.currentTarget.value);
+					setValue(e.currentTarget.value);
+				}}
+				onKeyDown={(e) => {
+					if (composing.current || e.nativeEvent.isComposing || e.keyCode === 229) return;
+					if (e.key !== "Escape" && (e.key !== "Enter" || e.shiftKey)) return;
+					e.preventDefault();
+					e.stopPropagation();
+					finish(e.key);
+					e.currentTarget.blur();
+				}}
+				onBlur={() => finish("blur")}
+			/>
+		</div>
 	);
 }
 

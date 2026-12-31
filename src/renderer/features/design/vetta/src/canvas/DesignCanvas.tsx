@@ -15,6 +15,7 @@ import { restoreView } from "../../../studio/document-tools";
 import { QuickExportSection } from "../../../studio/QuickExportSection";
 import { studioEscape, studioShortcut } from "../../../studio/layout";
 import { studioCheckpoints } from "../../../studio/checkpoint";
+import { solveStudioMove } from "../../../studio/smart-guides";
 import { commitHistory } from "../history/history-client";
 import { notifyHistoryChanged } from "../history/history-events";
 import type { StudioLayerHost } from "./LayerEditor";
@@ -105,7 +106,7 @@ import { adoptScan, frameStamps, scanSourceMtimes } from "./raster/stamps";
 import { useBridgeEvents } from "./use-bridge-events";
 import { displayFrames, isExpandable, useFrameExtents } from "./frame-extent";
 import { offscreenRasterSupported, setOffscreenStorageSeed } from "./offscreen-raster";
-import { type FrameDragEdge, FrameView } from "./FrameView";
+import { type FrameDragEdge, type FrameDragResult, FrameView } from "./FrameView";
 import { GapHandles } from "./GapHandles";
 import { useImplementHandoff } from "./implement-handoff";
 import { HistoryDrawer } from "../history/HistoryDrawer";
@@ -208,6 +209,12 @@ interface Rect {
 	y: number;
 	width: number;
 	height: number;
+}
+
+interface StudioFramePoint {
+	frameId: string;
+	x: number;
+	y: number;
 }
 
 /** Below this the marquee counts as a click, not a drag. */
@@ -383,12 +390,18 @@ export function DesignCanvas({
 	const [options, setOptions] = useState(defaultOptions);
 	const [layerTarget, setLayerTarget] = useState<Parameters<StudioLayerHost["onSelection"]>[0]>(null);
 	const [layerBusy, setLayerBusy] = useState(false);
-	const [pick, setPick] = useState<(NonNullable<StudioLayerHost["pick"]> & { frameId: string }) | undefined>();
+	const [pick, setPick] = useState<{ frameId: string; point: NonNullable<StudioLayerHost["pick"]> }>();
 	const pickNonce = useRef(0);
+	// Capture the local point before FrameView selects the board. It owns pointer
+	// capture and the drag threshold, even if LayerSurface mounts before release.
+	const studioPress = useRef<{
+		at: StudioFramePoint;
+		repeated: boolean;
+		released: boolean;
+	} | null>(null);
 	const [findOpen, setFindOpen] = useState(false);
 	const [findOrigin, setFindOrigin] = useState<FindOrigin | null>(null);
 	const [restore, setRestore] = useState<NonNullable<StudioLayerHost['restore']> & {frameId:string; owner?:DesignSession}>();
-	const [editorKey, setEditorKey] = useState(0);
 	/**
 	 * manifest 原样（frame 是标准设计尺寸）。画布上的几何一律用下面派生的 `manifest`
 	 * ——展开的 frame 在那里换成了完整内容高度（见 frame-extent）；只有写回尺寸、
@@ -507,7 +520,7 @@ export function DesignCanvas({
 	const [resizeRect, setResizeRect] = useState<{ frameId: string; rect: SnapRect } | null>(null);
 	const resizeRectRef = useRef(resizeRect);
 	/** 当前要画的吸附引导线与缝隙标注，只在拖拽/拉框期间非 null。 */
-	const [snapView, setSnapView] = useState<SnapDecoration | null>(null);
+	const [snapView, setSnapView] = useState<(SnapDecoration & { visible?: SnapRect }) | null>(null);
 	/**
 	 * 用户在宫格里选定的列数。null 表示跟着当前摆放推断——只有明确选过才固定下来，
 	 * 否则「自动排列」会把用户上一秒亲手摆出的行列关系抹掉。
@@ -547,6 +560,7 @@ export function DesignCanvas({
 		originBounds: SnapRect;
 		primaryId: string;
 		targets: SnapRect[];
+		visible: SnapRect;
 	} | null>(null);
 	/**
 	 * 当前允许渲染的世界矩形（可见区域 + CULL_MARGIN_SCREENS 屏预留）。null 表示还
@@ -1181,26 +1195,23 @@ export function DesignCanvas({
 		return () => container.removeEventListener("wheel", onWheel);
 	}, [view.applyWheel]);
 
-	/**
-	 * 吸附候选：当前可见视口内、且不在 exclude 里的 frame。
-	 *
-	 * 只取看得见的（不是 cullRect 那一圈预留）——被屏幕外的东西隔空拽走，用户既看不到
-	 * 引导线的另一端，也不知道为什么位置跳了。拖拽期间视口不动，起手快照一次即可。
-	 */
-	const snapTargetsOf = useCallback((exclude: ReadonlySet<string>): SnapRect[] => {
-		if (inStudio && !options.snap) return [];
+	const snapViewport = useCallback((): SnapRect => {
 		const vp = viewportRef.current;
 		const { width, height } = sizeRef.current;
-		const visible: Rect = {
+		return {
 			x: -vp.x / vp.zoom,
 			y: -vp.y / vp.zoom,
 			width: width / vp.zoom,
 			height: height / vp.zoom,
 		};
+	}, [viewportRef, sizeRef]);
+	// 仅快照起手时可见的画板（不含 cullRect 预留），避免屏幕外的东西隔空拽走选区。
+	const snapTargetsOf = useCallback((exclude: ReadonlySet<string>, visible = snapViewport()): SnapRect[] => {
+		if (inStudio && !options.snap) return [];
 		return manifestRef.current.frames
 			.filter((frame) => !exclude.has(frame.id) && intersects(visible, frame))
 			.map((frame) => ({ x: frame.x, y: frame.y, width: frame.width, height: frame.height }));
-	}, [inStudio, options.snap]);
+	}, [inStudio, options.snap, snapViewport]);
 
 	/** 世界单位的吸附容差（屏幕像素 ÷ 当前缩放）。 */
 	const snapThreshold = useCallback((): number => SNAP_THRESHOLD_PX / viewportRef.current.zoom, []);
@@ -1396,17 +1407,19 @@ export function DesignCanvas({
 			}
 			const originBounds = boundsOf([...origins.values()]);
 			if (!originBounds) return;
+			const visible = snapViewport();
 			dragRef.current = {
 				edge,
 				origins,
 				originBounds,
 				primaryId: frameId,
-				targets: snapTargetsOf(new Set(origins.keys())),
+				visible,
+				targets: snapTargetsOf(new Set(origins.keys()), visible),
 			};
 			setPressHold({ frameId, liveFrameId: liveFrameIdRef.current });
 			updateRasterInteraction(true);
 		},
-		[selectFrame, snapTargetsOf, updateRasterInteraction, inStudio],
+		[selectFrame, snapTargetsOf, snapViewport, updateRasterInteraction, inStudio],
 	);
 
 	/**
@@ -1420,6 +1433,13 @@ export function DesignCanvas({
 		if (!drag) return;
 		const threshold = snapThreshold();
 		if (drag.edge === "move") {
+			if (inStudio && !bypassSnap && drag.targets.length) {
+				const result = solveStudioMove(drag.originBounds, dx, dy, drag.targets, threshold, { scale: 1 / viewportRef.current.zoom });
+				moveDeltaRef.current = { dx: result.dx, dy: result.dy };
+				setMoveDelta(moveDeltaRef.current);
+				setSnapView(result.snap && { ...result.snap, visible: drag.visible });
+				return;
+			}
 			const moved = { ...drag.originBounds, x: drag.originBounds.x + dx, y: drag.originBounds.y + dy };
 			const snap = bypassSnap ? NO_SNAP : solveSnap({ moving: moved, targets: drag.targets, threshold });
 			const finalDx = snap.x ? dx + snap.x.offset : Math.round(dx);
@@ -1444,8 +1464,16 @@ export function DesignCanvas({
 		dragInput.push({ dx, dy, bypassSnap });
 	}, [dragInput]);
 
-	const commitDrag = useCallback((): void => {
-		dragInput.flush();
+	const sendStudioPick = useCallback(({ frameId, x, y }: StudioFramePoint, kind: "click" | "deep" | "enter") => {
+		const ids = selectedFrameIds(selectionRef.current);
+		if (ids.length !== 1 || ids[0] !== frameId) selectFrame(frameId, false);
+		setRestore(undefined);
+		setPick({ frameId, point: { x, y, deep: kind === "deep", ...(kind === "enter" ? { enter: true } : {}), nonce: ++pickNonce.current } });
+	}, [selectFrame]);
+
+	const commitDrag = useCallback((result?: FrameDragResult): void => {
+		if (result === "cancel") dragInput.cancel();
+		else dragInput.flush();
 		const drag = dragRef.current;
 		dragRef.current = null;
 		setPressHold(null);
@@ -1457,7 +1485,15 @@ export function DesignCanvas({
 		setMoveDelta(null);
 		setResizeRect(null);
 		setSnapView(null);
-		if (!drag) return;
+		const press = studioPress.current;
+		if (result === "click" && press && !press.released && press.at.frameId === drag?.primaryId) {
+			press.released = true;
+			sendStudioPick(press.at, "click");
+		} else if (press) {
+			studioPress.current = null;
+			setPick(undefined);
+		}
+		if (!drag || result === "cancel") return;
 		if (drag.edge === "move") {
 			if (!delta || (delta.dx === 0 && delta.dy === 0)) return;
 			const patches = new Map<string, Placement>();
@@ -1475,7 +1511,7 @@ export function DesignCanvas({
 		// 位图是按旧尺寸截的，改完尺寸再显示就是被 object-cover 拉伸裁剪
 		// 的糊图——重新排队截一张。
 		invalidateRaster(resize.frameId);
-	}, [session, invalidateRaster, updateRasterInteraction, dragInput]);
+	}, [session, invalidateRaster, updateRasterInteraction, dragInput, sendStudioPick]);
 
 	const resetForReload = useCallback(() => {
 		// 换稿后旧图层草稿、选区和未松手的拖拽都已失效，不能再往新布局上提交。
@@ -1953,7 +1989,17 @@ export function DesignCanvas({
 	const creation = useStudioCreation({enabled:inStudio && canEditLayers && tool==='select' && !panActive,active:activeFrameId,
 		frames:canvasFrames,view,snap:options.snap,select:selectFrame});
 	const drawing = !!creation.tool;
-	const cursor = panActive ? "grab" : drawing || tool === "frame" || tool === "note" ? "crosshair" : "default";
+	const frameInteractive = tool === "select" && !panActive && !drawing && (!studio || canEditLayers);
+	useLayoutEffect(() => {
+		const press = studioPress.current;
+		if (!press || (inStudio && frameInteractive && selectedIds.includes(press.at.frameId))) return;
+		if (!press.released) commitDrag("cancel");
+		else {
+			studioPress.current = null;
+			setPick(undefined);
+		}
+	}, [inStudio, frameInteractive, selectedIds, commitDrag]);
+	const cursor = panActive ? "grab" : creation.tool === "text" ? "text" : drawing || tool === "frame" || tool === "note" ? "crosshair" : "default";
 
 	/**
 	 * 整理相关的浮层出不出。拖动/改尺寸期间收起来：那时选区每帧都在动，工具条跟着
@@ -2154,6 +2200,11 @@ export function DesignCanvas({
 		const vp = fitViewport(region ?? boundsOf(frames), size, 48, region ? 2 : 1);
 		if (vp) (animate ? view.flyTo : view.commitViewport)(vp);
 	};
+	const clearStudioLayer = () => {
+		setPick(undefined);
+		// Clear the selection in place: a remount would drop the measured layers' locks.
+		setRestore(activeFrameId && studioLayer ? { frameId: activeFrameId, nonce: ++pickNonce.current, targets: [] } : undefined);
+	};
 	const locate = (id: string, additive = false, fit=true) => {
 		const frame = manifestRef.current.frames.find((entry) => entry.id === id);
 		if (!frame) return;
@@ -2161,7 +2212,7 @@ export function DesignCanvas({
 		containerRef.current?.focus({ preventScroll: true });
 		setTool("select");
 		setLayerHand(false);
-		if (id === activeFrameId && studioLayer) { setPick(undefined); setRestore(undefined); setLayerTarget(null); setEditorKey((key) => key + 1); }
+		if (id === activeFrameId && studioLayer) clearStudioLayer();
 		selectFrame(id, additive);
 		if (!additive && (fit || !viewportShowsAnyFrame(viewportRef.current,sizeRef.current,[frame]))) fitStudio([frame],undefined,fit);
 	};
@@ -2241,22 +2292,44 @@ export function DesignCanvas({
 		consume();
 	};
 	const studioPoint = (event: ReactMouseEvent) => {
-		if (!inStudio || !canEditLayers || tool !== "select" || panActive || !(event.target instanceof Element) || !event.target.closest("[data-frame-hit]")) return;
+		if (!inStudio || !frameInteractive || !(event.target instanceof Element) || !event.target.closest("[data-frame-hit]")) return;
 		const frameId = event.target.closest<HTMLElement>("[data-vetd-frame]")?.dataset.vetdFrame;
 		const frame = manifestRef.current.frames.find((entry) => entry.id === frameId);
 		if (!frame) return;
 		const at = toWorld(event.clientX, event.clientY);
 		return {frameId: frame.id, x: at.x - frame.x, y: at.y - frame.y};
 	};
-	const pickStudio = (event: ReactMouseEvent, deep: boolean) => {
-		if (event.button !== 0 || (deep && !(event.metaKey || event.ctrlKey))) return;
+	const pickStudio = (event: ReactMouseEvent, enter = false) => {
+		const previous = studioPress.current;
+		studioPress.current = null;
+		if (!frameInteractive || event.button !== 0 || event.shiftKey) return;
+		if (!enter && event.target instanceof Element && event.target.closest("[data-frame-title]")) {
+			clearStudioLayer();
+			return;
+		}
 		const at = studioPoint(event);
 		if (!at) return;
-		setRestore(undefined);
+		const deep = event.metaKey || event.ctrlKey;
+		if (enter) {
+			// Only a native dblclick after two clean body presses may enter a cold
+			// board. A mounted surface handles its own double click instead.
+			if (deep || !previous?.released || !previous.repeated || previous.at.frameId !== at.frameId) return;
+		} else if (!deep) {
+			// Selection precedes the cold surface. Until it mounts, the latest clean
+			// press wins; an already mounted empty surface passes through to frame drag.
+			if (activeFrameId === at.frameId && worldRef.current?.querySelector("[data-layer-surface]")) {
+				setPick(undefined);
+				return;
+			}
+			studioPress.current = {
+				at, released: false,
+				repeated: !!previous?.released && previous.at.frameId === at.frameId,
+			};
+			return;
+		}
 		event.preventDefault(); event.stopPropagation();
 		containerRef.current?.focus({ preventScroll: true });
-		selectFrame(at.frameId, false);
-		setPick({ ...at, deep, nonce: ++pickNonce.current });
+		sendStudioPick(at, enter ? "enter" : "deep");
 	};
 	const [hovered, setHovered] = useState<{ frameId: string; payload: SelectedElementPayload } | null>(null);
 	const [hoverAt, setHoverAt] = useState<{ frameId: string; x: number; y: number } | null>(null);
@@ -2291,7 +2364,9 @@ export function DesignCanvas({
 		left: leftSlot, right: rightSlot, snap: options.snap,
 		layers:creation.layers,command:creation.command?.frameId===activeFrameId?creation.command:undefined,
 		onCommandDone:()=>creation.cancel(),onCapabilities:setLayerActions,onFit:box=>fitStudio([],box,true),
-		pick: pick?.frameId === activeFrameId ? pick : undefined,
+		// If a second body press beats the cold editor, do not replay the first
+		// point while the user may already be dragging the board.
+		pick: !pressHold && pick && pick.frameId === activeFrameId ? pick.point : undefined,
 		restore: restore?.frameId === activeFrameId && (!restore.owner || restore.owner === session) ? restore : undefined,
 		onRestoreDone: nonce => setRestore(current => current?.nonce === nonce ? undefined : current),
 		onSelection: setLayerTarget, onAsk: () => setAskOpen(true), onBusyChange: setLayerBusy,
@@ -2348,12 +2423,20 @@ export function DesignCanvas({
 			role="application"
 			// 画布是自己的操作面，任何位置都不弹浏览器原生菜单；frame 上的右键由
 			// FrameView 拦截并上报（它会 stopPropagation，到不了这里）。
+			onContextMenuCapture={studio && frameInteractive && activeFrameId && !studioLayer ? (event) => {
+				// The surface now takes left presses before a layer is selected. A right
+				// press still belongs to the frame, just as it did on data-frame-hit.
+				if (!(event.target instanceof Element) || !event.target.closest("[data-layer-surface]")) return;
+				event.preventDefault();
+				event.stopPropagation();
+				openFrameMenu(activeFrameId, event.clientX, event.clientY);
+			} : undefined}
 			onContextMenu={(event) => {
 				event.preventDefault();
 				setMenuAnchor(null);
 			}}
-			onPointerDownCapture={studio ? (e) => { setHoverAt(null); if(!creation.press(e)) pickStudio(e, true); } : undefined}
-			onDoubleClickCapture={studio && !drawing ? (e) => pickStudio(e, false) : undefined}
+			onPointerDownCapture={studio ? (e) => { hoverInput.cancel(); setHoverAt(null); if (!creation.press(e)) pickStudio(e); } : undefined}
+			onDoubleClickCapture={studio && !drawing ? (e) => pickStudio(e, true) : undefined}
 			onPointerMoveCapture={studio ? (e) => { if (!creation.drag(e) && !e.buttons) hoverInput.push((e.metaKey || e.ctrlKey) ? studioPoint(e) ?? null : null); } : undefined}
 			onPointerUpCapture={studio ? (e)=>creation.drag(e,true):undefined}
 			onLostPointerCaptureCapture={studio ? creation.lost:undefined}
@@ -2386,7 +2469,7 @@ export function DesignCanvas({
 						selected={!sorting && !studioLayer && !drawing && selectedIds.includes(frame.id)}
 						referenceOpacity={staged.has(frame.id) ? 0 : !studio && editedFrame && editedFrame.id !== frame.id ? references ? 0.2 : 0 : undefined}
 						entered={inspectFrameId === frame.id}
-						interactive={tool === "select" && !panActive && !drawing && (!studio || canEditLayers)}
+						interactive={frameInteractive}
 						resizable={selectedIds.length === 1 && !editingLayers && !studioLayer && !drawing && (!studio || canEditLayers)}
 						menuItems={frame.id === menuFrameId ? frameMenuItems : null}
 						onMenuSlot={handleMenuSlot}
@@ -2431,7 +2514,7 @@ export function DesignCanvas({
 					/>
 				) : null}
 				{creation.overlay}
-				{snapView ? <SnapGuides guides={snapView.guides} gaps={snapView.gaps} scale={1 / viewport.zoom} /> : null}
+				{snapView ? <SnapGuides {...snapView} studio={inStudio} scale={1 / viewport.zoom} /> : null}
 				<NotesLayer
 					store={notes}
 					frames={canvasFrames}
@@ -2512,7 +2595,7 @@ export function DesignCanvas({
 			/>
 			{(editingLayers || studioEditing) && (editedFrame ? (
 				<Suspense fallback={null}>
-					<LayerEditor studio={studioHost} key={`${session.vetdPath}:${port}:${editedFrame.id}:${editorKey}`} locks={layerLocks} frame={canvasFrames.find((f) => f.id === editedFrame.id) ?? editedFrame}
+					<LayerEditor studio={studioHost} key={`${session.vetdPath}:${port}:${editedFrame.id}`} locks={layerLocks} frame={canvasFrames.find((f) => f.id === editedFrame.id) ?? editedFrame}
 						expandAction={expandActionOf(editedFrame.id)} onToggleExpanded={toggleExpanded}
 						onEditShared={(anchor, instruction) => {
 							notes.addNote(anchor, `${t("layer.sharedInstruction")}\n${instruction}`);

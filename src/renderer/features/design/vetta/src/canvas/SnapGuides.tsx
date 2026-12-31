@@ -1,6 +1,9 @@
-import type { SnapDecoration, SnapGap, SnapGuide } from "./snap";
+import { StudioGuides } from "../../../studio/StudioGuides";
+import type { SnapDecoration, SnapGap, SnapGuide, SnapRect } from "./snap";
 
 interface SnapGuidesProps extends SnapDecoration {
+	studio?: boolean;
+	visible?: SnapRect;
 	/**
 	 * 1 / zoom。线宽、端帽、数字都按它反向缩放，任何缩放下都是同样粗细的一根线。
 	 *
@@ -19,7 +22,8 @@ const CAP = 4;
  * z-20 是必需的：FrameView 的根节点没有 z-index，同级后画虽然本来就在上层，但 frame
  * 内部的手柄是 z-10，不抬上去会被手柄压住。
  */
-export function SnapGuides({ guides, gaps, scale }: SnapGuidesProps) {
+export function SnapGuides({ guides, gaps, moving, scale, studio, visible }: SnapGuidesProps) {
+	if (studio) return <StudioGuides guides={guides} gaps={gaps} moving={moving} scale={scale} visible={visible} />;
 	const thickness = scale;
 	return (
 		<div className="pointer-events-none absolute left-0 top-0 z-20">

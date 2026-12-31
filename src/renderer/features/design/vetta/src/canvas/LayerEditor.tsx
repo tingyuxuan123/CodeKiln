@@ -1,11 +1,11 @@
 import { useTranslation } from "@vetta-org/plugin-sdk";
 import { ChevronDown, FoldVertical, Frame, Layers, PanelLeft, PanelRight, UnfoldVertical, X, PanelsTopLeft } from "lucide-react";
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
-import { layerSelection, refreshNamedLayer, restoreLayers } from "../../../studio/selection-controller";
+import { layerSelection, refreshNamedLayer, restoreLayers, studioParentOf, studioSelectionTree } from "../../../studio/selection-controller";
 import { useStudioStrings } from "../../../studio/useStudioStrings";
 import { StudioElementProperties } from "../../../studio/StudioElementProperties";
 import type { StudioCapabilities } from "../../../studio/StudioTopBar";
-import type { StudioCommand } from "../../../studio/useStudioCreation";
+import type { StudioCommand, TextDraftIntent } from "../../../studio/useStudioCreation";
 import { createPortal } from "react-dom";
 import { notify } from "../plugin-context";
 import type { DesignSession } from "../vetd/design-session";
@@ -44,7 +44,7 @@ export interface StudioLayerHost {
 	onCapabilities?(state: StudioCapabilities): void;
 	layers?: RefObject<readonly EditableLayer[]>;
 	onFit?(box: {x:number;y:number;width:number;height:number}): void;
-	pick?: { x: number; y: number; deep: boolean; nonce: number; hover?: boolean };
+	pick?: { x: number; y: number; deep: boolean; nonce: number; hover?: boolean; enter?: boolean };
 	restore?: { nonce: number; targets: string[]; fit?: boolean; fileVersion?: string };
 	onRestoreDone?(nonce: number): void;
 	onSelection(selection: { anchor: NoteAnchor; box: { x: number; y: number; width: number; height: number }; targets?: string[]; fileVersion?: string } | null): void;
@@ -119,6 +119,7 @@ export function LayerEditor(props: LayerEditorProps) {
 	const latest = useRef<string | null>(null);
 	const mounted = useRef(false);
 	const latestRead = useRef(0);
+	const refreshInline = useRef<(() => void) | null>(null);
 	const { id } = frame;
 	useLayoutEffect(() => {
 		if (source !== null) locks.save(id, source, locked);
@@ -159,7 +160,10 @@ export function LayerEditor(props: LayerEditorProps) {
 	useEffect(() => {
 		const token = ++latestRead.current;
 		void session.readFrameSource(id).then((file) => {
-			if (!mounted.current || token !== latestRead.current || file === latest.current) return;
+			if (!mounted.current || token !== latestRead.current) return;
+			// Fast Refresh clears both iframe previews, including a newer text draft.
+			// Only a matching source may reapply the currently mounted editor's mask.
+			if (file === latest.current) return refreshInline.current?.();
 			const next = latest.current !== null ? externalSelection(file) : [];
 			if (latest.current !== null) setExternalVersion((n) => n + 1);
 			latest.current = file;
@@ -289,6 +293,13 @@ export function LayerEditor(props: LayerEditorProps) {
 	const consumedPick = useRef<number | undefined>(undefined);
 	const activeLocks = rendered ? elements.locked : locked;
 	const activeLayers = rendered ? elements.layers : layers;
+	// A confirmed empty frame has no hit to deliver. Never apply this click to a
+	// later insertion or HMR, but wait for the initial source and DOM measurement.
+	useLayoutEffect(() => {
+		if (studio?.pick && source !== null && !activeLayers.length && (!rendered || elements.measured)) consumedPick.current = studio.pick.nonce;
+	}, [studio?.pick, source, activeLayers, rendered, elements.measured]);
+	const studioTree = useMemo(() => studio && rendered ? studioSelectionTree(elements.layers, elements.tree, frame) : undefined,
+		[!!studio, rendered, elements.layers, elements.tree, frame.width, frame.height]);
 	const layerRef = studio?.layers;
 	useLayoutEffect(() => {
 		if (!layerRef) return;
@@ -327,7 +338,7 @@ export function LayerEditor(props: LayerEditorProps) {
 	const externalSelection = useEffectEvent((file: string): number[] => {
 		if (!studio) return [];
 		const focus = document.activeElement;
-		if (hasDraft.current || elements.draft || elements.drafts || renaming !== null ||
+		if (hasDraft.current || elements.draft || elements.drafts || renaming !== null || textDraft !== null ||
 			(studio.right?.contains(focus) && focus?.matches("input,textarea,[contenteditable=true]")) ||
 			(view.worldRef.current?.contains(focus) && focus?.matches("[data-layer-surface] textarea"))) {
 			notify({ variant: "warning", message: t("layer.conflict") });
@@ -386,7 +397,7 @@ export function LayerEditor(props: LayerEditorProps) {
 			insert: rendered && canInsert ? (spec) => changeTree(ast?.insertLayer(insertPath!, spec), appendPath) : undefined,
 			replaceImage: imagePath === undefined ? undefined : (asset) => changeTree(ast?.replaceImage(imagePath, asset), imagePath),
 			command: treeCommand,
-			escape: () => rendered ? elements.pick(activeIndices.length === 1 ? elements.parentOf(activeIndices[0]) : null) : pick(null),
+			escape: () => studioTree ? elements.pick(activeIndices.length === 1 ? studioParentOf(activeIndices[0], studioTree.rows, studioTree.rootIndex) : null) : pick(null),
 		} : undefined,
 		pickMany: rendered ? elements.pickMany : pickMany, zoom,
 		onElementKey: rendered ? (event) => {
@@ -404,6 +415,42 @@ export function LayerEditor(props: LayerEditorProps) {
 	useLayoutEffect(() => { reportCapabilities(); }, [canGroup,canUngroup,groupable,canCrop,current?.name]);
 	const consumedCommand = useRef<StudioCommand | undefined>(undefined);
 	const [textRequest, setTextRequest] = useState<{ index: number }>();
+	const [textDraft, setTextDraft] = useState<(TextDraftIntent & { key: number }) | null>(null);
+	const draftNonce = useRef(0);
+	const cancelTextDraft = useCallback(() => setTextDraft(null), []);
+	const commitTextDraft = (text: string, size: { width: number; height: number }) => {
+		const draft = textDraft;
+		setTextDraft(null);
+		if (!draft || !text.trim() || !source || source !== latest.current) return;
+		const spec = {
+			kind: "text" as const,
+			left: Math.round(draft.left),
+			top: Math.round(draft.top),
+			width: Math.max(1, Math.round(draft.sizing === "wrap" && draft.width !== undefined ? draft.width : size.width)),
+			height: Math.max(1, Math.round(size.height)),
+			text,
+			textSizing: draft.sizing,
+		};
+		let targetPath: string | undefined;
+		if (rendered && selectedPath !== undefined && ast?.canInsert(selectedPath)) {
+			const node = ast.target(selectedPath);
+			const area = node && ast.box(node);
+			if (area && draft.left >= area.left && draft.top >= area.top &&
+				draft.left <= area.left + area.width && draft.top <= area.top + area.height) {
+				targetPath = selectedPath;
+			}
+		}
+		if (targetPath === undefined) {
+			if (ast?.canInsert("")) targetPath = "";
+			else if (canInsert) targetPath = insertPath;
+		}
+		if (ast && targetPath !== undefined && ast.canInsert(targetPath)) {
+			const nextPath = `${targetPath ? `${targetPath}.` : ""}${ast.nodes.get(targetPath)?.children.length ?? 0}`;
+			changeTree(ast.insertLayer(targetPath, spec), nextPath);
+			return;
+		}
+		commands.draw("text", { left: spec.left, top: spec.top, width: spec.width, height: spec.height }, { text, textSizing: draft.sizing });
+	};
 	const perform = useEffectEvent(() => {
 		const request = studio?.command;
 		if (!request || request.frameId !== id || request === consumedCommand.current) return;
@@ -416,6 +463,11 @@ export function LayerEditor(props: LayerEditorProps) {
 				if (!commands.drawable) return unavailable();
 				const index = commands.draw(request.tool, request.box);
 				if (request.tool === 'text' && typeof index === 'number') setTextRequest({ index });
+				break;
+			}
+			case 'draftText': {
+				if (!commands.drawable) return unavailable();
+				setTextDraft({ ...request.draft, key: ++draftNonce.current });
 				break;
 			}
 			case 'icon': {
@@ -437,6 +489,7 @@ export function LayerEditor(props: LayerEditorProps) {
 	useEffect(() => { perform(); }, [studio?.command,source,failed,rendered,elements.measured,elements.loading]);
 	const closeMenu = useCallback(() => setMenu(null), []);
 	useEffect(() => { setMenu(null); setRenaming(null); }, [layers, panActive]);
+	useEffect(() => { if (panActive) setTextDraft(null); }, [panActive]);
 	const openMenu: OpenLayerMenu = (index, event) => {
 		event.preventDefault(); event.stopPropagation();
 		if (panActive || !activeLayers.some((layer) => layer.index === index)) return;
@@ -514,12 +567,12 @@ export function LayerEditor(props: LayerEditorProps) {
 	const sourceVersion = useMemo(()=>studio && source ? elementRevision(source):undefined,[!!studio,source]);
 	const list = <>
 		{!layerCount && (!studio || failed || elements.failed) && <p className="px-3 pb-3 pt-1 leading-relaxed text-muted-foreground">{t(emptyHint)}</p>}
-		{elements.layers.length > 0 && <LayerList layers={elements.layers} selectedIndices={elements.selectedIndices}
+		{elements.layers.length > 0 && <LayerList layers={elements.layers} selectedIndices={elements.selectedIndices} artboardRoot={studioTree?.rootIndex}
 			sourceVersion={sourceVersion}
 			sourceOf={(i)=>elements.measured?.[i]?.source??undefined} tagOf={(i)=>elements.measured?.[i]?.tag}
-			tree={elements.tree} onVisibility={elements.toggleVisibility} structural={false} locked={activeLocks} onPick={locate} renaming={renaming} setRenaming={setRenaming}
+			tree={studioTree?.rows ?? elements.tree} onVisibility={elements.toggleVisibility} structural={false} locked={activeLocks} onPick={locate} renaming={renaming} setRenaming={setRenaming}
 			onMenu={studio && openMenu} onCommand={studio && ((index, command) => commands.execute(command, [index]))}
-			onMove={studio && drop} canMove={(i) => !!pathOf(i)} canContain={(i) => ast?.canInsert(pathOf(i) ?? "-") ?? false}
+			onMove={studio && drop} canMove={(i) => !!pathOf(i)} canContain={(i) => elements.layers[i]?.kind !== "text" && (ast?.canInsert(pathOf(i) ?? "-") ?? false)}
 			onRename={studio && ((index, name) => { const path = pathOf(index); if (path !== undefined) changeTree(ast?.renameLayer(path, name), path); })} />}
 		{layers.length > 0 && <LayerList layers={ordered} selectedIndices={selectedIndices} structural={structural} locked={locked} onPick={locate}
 			sourceVersion={sourceVersion}
@@ -547,18 +600,21 @@ export function LayerEditor(props: LayerEditorProps) {
 			{studio?.right && current && createPortal(<div data-layer-panel="" className="h-full min-h-0 overflow-y-auto overscroll-contain text-xs text-foreground" key={rendered ? "element-" + elements.item?.key : selectedIndices.join(",")}>
 				{properties()}
 			</div>, studio.right)}
-			{elements.layers.length > 0 && view.worldRef.current && createPortal(
-				<LayerSurface studio={studio} consumedPick={consumedPick} frame={frame} layers={elements.layers} panActive={panActive} locked={activeLocks} selected={elements.selected}
+			{(elements.layers.length > 0 || (rendered && !!textDraft)) && view.worldRef.current && createPortal(
+				<LayerSurface studio={studio} textDraft={textDraft} onCommitTextDraft={commitTextDraft} onCancelTextDraft={cancelTextDraft}
+					consumedPick={consumedPick} frame={frame} layers={elements.layers} panActive={panActive} locked={activeLocks} selected={elements.selected}
 					onMenu={studio && openMenu} tool={studio && commands.tool} onDraw={studio && commands.draw}
-					tree={elements.tree} selectedIndices={elements.selectedIndices} pickMany={elements.pickMany} drafts={elements.drafts} previewMany={elements.previewMany}
+					tree={elements.tree} studioTree={studioTree} selectedIndices={elements.selectedIndices} pickMany={elements.pickMany} drafts={elements.drafts} previewMany={elements.previewMany}
 					hitStack={elements.hitStack} parentOf={elements.parentOf} commitMany={elements.commitMany}
 					containerRef={containerRef} moveOnly getZoom={() => view.viewportRef.current.zoom} draft={elements.draft}
+					widthMode={elements.item?.widthMode} heightMode={elements.item?.heightMode} refreshInline={refreshInline}
 					resizeFlow={!!studio && !elements.waiting && !elements.item?.transformedParent && !elements.item?.clip}
 					actions={elements.actions} pick={elements.pick} onClose={onClose} />,
 				view.worldRef.current,
 			)}
 			{(layers.length > 0 || structural) && view.worldRef.current && createPortal(
-				<LayerSurface studio={studio} textRequest={textRequest} consumedPick={consumedPick} frame={frame} layers={layers} panActive={panActive} locked={locked} selected={selected} onMenu={openMenu}
+				<LayerSurface studio={studio} textRequest={textRequest} textDraft={textDraft} onCommitTextDraft={commitTextDraft} onCancelTextDraft={cancelTextDraft}
+					refreshInline={refreshInline} consumedPick={consumedPick} frame={frame} layers={layers} panActive={panActive} locked={locked} selected={selected} onMenu={openMenu}
 					containerRef={containerRef} selectedIndices={selectedIndices} pickMany={pickMany} drafts={drafts} previewMany={previewMany} commitMany={commitMany}
 					tool={commands.tool} onDraw={commands.draw} onDuplicate={(offset) => commands.execute("duplicate", selectedIndices, offset)}
 					getZoom={() => view.viewportRef.current.zoom} draft={selected ? drafts.get(selected.index) ?? null : null} actions={actions} pick={pick} onClose={onClose} />,

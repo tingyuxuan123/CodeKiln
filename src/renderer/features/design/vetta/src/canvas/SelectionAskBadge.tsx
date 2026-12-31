@@ -134,7 +134,7 @@ function SelectionAskBadgeView({
 	 */
 	const badgeTransform =
 		askBadgePlacement(target) === "above"
-			? `scale(${INVERSE_SCALE}) translate(-100%, calc(-100% - 4px))`
+			? `scale(${INVERSE_SCALE}) translate(-100%, calc(-100% - ${studio ? 10 : 4}px))`
 			: `scale(${INVERSE_SCALE}) translate(calc(-100% - 4px), 4px)`;
 
 	const panelBody = (

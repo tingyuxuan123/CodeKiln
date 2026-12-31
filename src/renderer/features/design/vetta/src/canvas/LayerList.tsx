@@ -30,6 +30,7 @@ interface Props {
 	canContain?(index: number): boolean;
 	onCommand?(index: number, action: LayerCommand): void;
 	tree?: ElementTree;
+	artboardRoot?: number | null;
 	onVisibility?(index: number): void;
 }
 
@@ -79,7 +80,7 @@ export function LayerPath({ layers, tree, index, onPick }: Pick<Props, "layers" 
 	</nav>;
 }
 
-export function LayerList({ layers, selectedIndices, locked, structural, onPick, onMenu, renaming, setRenaming, onRename, onReorder, onCommand, tree, onVisibility, onMove, canMove, canContain, sourceOf, tagOf, sourceVersion }: Props) {
+export function LayerList({ layers, selectedIndices, locked, structural, onPick, onMenu, renaming, setRenaming, onRename, onReorder, onCommand, tree, artboardRoot, onVisibility, onMove, canMove, canContain, sourceOf, tagOf, sourceVersion }: Props) {
 	const { t } = useTranslation();
 	const studio = useStudioLayerTree();
 	const [query, setQuery] = useState("");
@@ -92,8 +93,11 @@ export function LayerList({ layers, selectedIndices, locked, structural, onPick,
 	const activeIndices = new Set(selectedIndices);
 	const needle = (studio?.query ?? query).trim().toLowerCase();
 	const ancestors = new Set(studio ? selectedIndices.flatMap((i) => tree?.[i]?.path ?? []) : []);
-	const simplify = (i: number) => (studio?.simple ?? simple) && !needle && !ancestors.has(i) && !activeIndices.has(i) && tree?.[i].simple && layers[i].style.visibility !== "hidden";
+	const simplified = studio?.simple ?? simple;
+	const hiddenRoot = simplified ? artboardRoot : null;
+	const simplify = (i: number) => i === hiddenRoot || (simplified && !needle && !activeIndices.has(i) && tree?.[i].simple && layers[i].style.visibility !== "hidden");
 	const visible = (tree ? layers : [...layers].reverse()).filter(({ index }) => {
+		if (index === hiddenRoot) return false;
 		if (!tree || needle) return true;
 		return !simplify(index) && !tree[index].path.some((i) => !simplify(i) && collapsed.has(tree[i].key));
 	}).map((layer) => {

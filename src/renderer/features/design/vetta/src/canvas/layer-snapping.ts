@@ -1,4 +1,5 @@
 import type { EditableLayer } from "../vetd/layer-source";
+import { solveStudioMove } from "../../../studio/smart-guides";
 import { drawBox, type DrawTool } from "./layer-commands";
 import { anchoredResize, dragLayer, layerAngle, layerAxes, layerBox, layerVisible, rotatedBounds, rotatedHandle, rotateVector, type LayerBox, type LayerEdge, type LayerKeys } from "./layer-gestures";
 import { describeSnap, solveSnap, type SnapDecoration, type SnapEdge, type SnapRect } from "./snap";
@@ -49,7 +50,7 @@ export function solveLayerDraw(
 
 /** Always solve from the pointer-down geometry, never from the snapped preview. */
 export function solveLayerDrag(
-	start: LayerBox, edge: LayerEdge, dx: number, dy: number, zoom: number, keys: LayerKeys, targets: readonly SnapRect[], angle = 0,
+	start: LayerBox, edge: LayerEdge, dx: number, dy: number, zoom: number, keys: LayerKeys, targets: readonly SnapRect[], angle = 0, studio = false,
 ): { box: LayerBox; snap: SnapDecoration | null } {
 	if (angle && edge !== "move") {
 		if (angle % 90 === 0) {
@@ -68,8 +69,12 @@ export function solveLayerDrag(
 	const free = dragLayer(start, edge, dx, dy, zoom, keys);
 	if (keys.ctrlKey || keys.metaKey) return { box: free, snap: null };
 	// Test the actual pointer location, not its rounded world pixel (especially at high zoom).
-	const raw = dragLayer(start, edge, dx, dy, zoom, keys, true);
 	const axes = layerAxes(edge, dx, dy, keys);
+	if (studio && edge === "move" && targets.length) {
+		const result = solveStudioMove(rect(rotatedBounds(start, angle)), axes.x * dx / zoom, axes.y * dy / zoom, targets, SNAP_PX / zoom, { active: axes, scale: 1 / zoom });
+		return { box: { ...start, left: start.left + result.dx, top: start.top + result.dy }, snap: result.snap };
+	}
+	const raw = dragLayer(start, edge, dx, dy, zoom, keys, true);
 	return snapBox(start, raw, free, axes, edge === "move", zoom, keys, targets, angle);
 }
 

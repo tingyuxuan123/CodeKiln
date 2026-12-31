@@ -7,6 +7,8 @@ const CORNERS: readonly RadiusCorner[] = ["nw", "ne", "sw", "se"];
 
 /** 手柄至少离角这么远（屏幕像素），免得 0 圆角时叠在缩放手柄上。 */
 const MIN_INSET_PX = 16;
+/** Studio 画板内的 SelectionAskBadge：4px 边距 + 24px 按钮，再留半个手柄和 3px 空隙。 */
+const STUDIO_NE_INSET_PX = 4 + 24 + 5 + 3;
 
 /** 各角「往里」的方向：拖向 frame 中心 = 圆角变大。 */
 const INWARD: Record<RadiusCorner, { x: 1 | -1; y: 1 | -1 }> = {
@@ -34,12 +36,9 @@ export function radiusFromDrag(
 }
 
 /** 手柄中心离角的距离（CSS 表达式）：圆角本身，但不小于最小间距（反向缩放后的屏幕像素）。 */
-function insetOf(radius: number): string {
-	return `max(${radius}px, calc(${MIN_INSET_PX}px * var(--vetd-lscale, 1)))`;
-}
-
-function placement(corner: RadiusCorner, radius: number): CSSProperties {
-	const inset = insetOf(radius);
+function placement(corner: RadiusCorner, radius: number, studio = false): CSSProperties {
+	const minInset = studio && corner === "ne" ? STUDIO_NE_INSET_PX : MIN_INSET_PX;
+	const inset = `max(${radius}px, calc(${minInset}px * var(--vetd-lscale, 1)))`;
 	const scale = "scale(var(--vetd-lscale, 1))";
 	switch (corner) {
 		case "nw":
@@ -54,6 +53,7 @@ function placement(corner: RadiusCorner, radius: number): CSSProperties {
 }
 
 interface FrameRadiusHandlesProps {
+	studio?: boolean;
 	radius: number;
 	/** 圆角上限：短边的一半。 */
 	max: number;
@@ -68,7 +68,7 @@ interface FrameRadiusHandlesProps {
  * frame 中心拖就变大，四角一起变。悬停和拖拽时旁边浮出当前圆角数值。
  * 手柄在 frame 内侧，缩放手柄在角外侧，两者不抢位置。
  */
-export function FrameRadiusHandles({ radius, max, getZoom, onDraft, onCommit }: FrameRadiusHandlesProps) {
+export function FrameRadiusHandles({ studio, radius, max, getZoom, onDraft, onCommit }: FrameRadiusHandlesProps) {
 	const { t } = useTranslation();
 	const [hovered, setHovered] = useState<RadiusCorner | null>(null);
 	const [dragging, setDragging] = useState<RadiusCorner | null>(null);
@@ -128,8 +128,8 @@ export function FrameRadiusHandles({ radius, max, getZoom, onDraft, onCommit }: 
 					<div
 						key={corner}
 						data-vetd-radius-handle={corner}
-						className="absolute z-10 size-2.5 cursor-pointer rounded-full border border-[var(--vetd-selected)] bg-white shadow-sm transition-[box-shadow] hover:ring-4 hover:ring-primary/20"
-						style={placement(corner, radius)}
+						className={`absolute ${studio ? "z-30" : "z-10"} size-2.5 cursor-pointer rounded-full border border-[var(--vetd-selected)] bg-white shadow-sm transition-[box-shadow] hover:ring-4 hover:ring-primary/20`}
+						style={placement(corner, radius, studio)}
 						title={t("canvas.radius.hint")}
 						onPointerDown={(event) => begin(event, corner)}
 						onPointerMove={(event) => move(event, corner)}

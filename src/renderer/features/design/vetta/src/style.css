@@ -47,6 +47,7 @@
 .vetd-canvas-bg[data-studio-surface] {
 	--vetd-selection-line: 1px;
 	--vetd-selected: var(--brand);
+	--vetd-guide: #ff4000;
 	--vetd-canvas: light-dark(color-mix(in oklab, var(--foreground) 7%, var(--background)), color-mix(in oklab, var(--background) 84%, black));
 }
 .vetd-studio-frame {
@@ -83,12 +84,8 @@
 	pointer-events: none;
 }
 .vetd-studio-handle:hover::after { transform: scale(1.2); }
-.vetd-text-guide {
-	position: absolute;
-	inset: auto 0 12%;
-	height: calc(1px * var(--vetd-lscale, 1));
-	background: var(--vetd-selected);
-	opacity: .55;
+[data-studio-moving] > :is([data-vetd-radius-handle], .vetd-studio-handle) {
+	visibility: hidden;
 }
 
 /* 指针附近的光晕（CanvasDotGlow）：同一张点阵再叠一层更亮的，用以指针为圆心的径向

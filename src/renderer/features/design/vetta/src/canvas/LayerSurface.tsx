@@ -1,16 +1,17 @@
 import { useTranslation } from "@vetta-org/plugin-sdk";
-import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { measureGuides } from "../../../mounts/ps-inspect";
-import { drillLayer } from "../../../studio/selection-controller";
+import { resolveStudioHit, studioLayerTargets, studioParentOf, studioSelectionTree } from "../../../studio/selection-controller";
 import type { StudioLayerHost } from "./LayerEditor";
 import type { EditableLayer, IndexedPatch, LayerPatch } from "../vetd/layer-source";
-import { validStyle } from "../vetd/layer-style";
+import { buildInlineTextStyle } from "../../../studio/inline-text";
+import type { TextDraftIntent } from "../../../studio/useStudioCreation";
 import type { VetdFrameEntry } from "../vetd/manifest-types";
 import { selectionBounds, transformSelection } from "./layer-align";
 import { handles, hitLayer, layerAngle, layerAxes, layerBox, layerVisible, marqueeLayers, rotatedBounds, rotatedHandle, type LayerBox, type LayerEdge, type LayerKeys } from "./layer-gestures";
 import { layerTargets, solveLayerDrag, solveLayerDraw } from "./layer-snapping";
 import { beginDetail, LayerDetailHandles, type DetailDrag } from "./LayerDetailHandles";
-import { LayerText, type LayerActions } from "./LayerFields";
+import { LayerText, StudioDraftText, StudioInlineText, type LayerActions } from "./LayerFields";
 import type { OpenLayerMenu } from "./LayerContextMenu";
 import type { ElementTree } from "./LayerList";
 import { settleLayerPicker } from "./LayerColorSwatch";
@@ -22,6 +23,10 @@ import { SnapGuides } from "./SnapGuides";
 interface LayerSurfaceProps {
 	studio?: StudioLayerHost;
 	textRequest?: {index:number};
+	textDraft?: (TextDraftIntent & { key: number }) | null;
+	onCommitTextDraft?(text: string, size: { width: number; height: number }): void;
+	onCancelTextDraft?(): void;
+	refreshInline?: RefObject<(() => void) | null>;
 	consumedPick?: RefObject<number | undefined>;
 	frame: VetdFrameEntry;
 	layers: readonly EditableLayer[];
@@ -42,9 +47,12 @@ interface LayerSurfaceProps {
 	tool?: LayerTool;
 	/** Flow-layout elements keep their natural size and hierarchy. */
 	moveOnly?: boolean;
+	widthMode?: string;
+	heightMode?: string;
 	/** A measured Studio node allows explicit single-selection resizing, not group transforms. */
 	resizeFlow?: boolean;
 	tree?: ElementTree;
+	studioTree?: ReturnType<typeof studioSelectionTree>;
 	hitStack?(x: number, y: number): Promise<number[] | null>;
 	parentOf?(index: number): number | null;
 	onDraw?(kind: DrawTool, box: LayerBox): number | void;
@@ -58,6 +66,7 @@ type BufferedInput = { move?: Point & LayerKeys; up?: Input };
 type Start = Point & { id: number; zoom: number; frameId: string; source: readonly EditableLayer[]; capture: HTMLDivElement; buffer?: BufferedInput };
 type Drag = Start & {
 	kind: "drag"; edge: LayerEdge; members: EditableLayer[]; box: LayerBox; targets: SnapRect[];
+	visible?: SnapRect;
 	duplicate: boolean; click?: number[];
 	axisLock?: ReturnType<typeof layerAxes>;
 };
@@ -78,19 +87,6 @@ const scale = "var(--vetd-lscale, 1)";
 const outline = `calc(var(--vetd-selection-line, 1.5px) * ${scale}) solid var(--vetd-selected)`;
 const unlocked = new Set<number>();
 const rotation = (angle: number) => angle ? `rotate(${angle}deg)` : undefined;
-
-function inlineTypography(style: EditableLayer["style"]): CSSProperties {
-	const text: CSSProperties = {
-		fontSize: validStyle("fontSize", style.fontSize) ? style.fontSize : 16,
-		lineHeight: 1.2,
-		backgroundColor: validStyle("color", style.background) ? String(style.background) : undefined,
-	};
-	// Copy only the typography subset, never arbitrary CSS from the design document.
-	for (const key of ["fontFamily", "fontWeight", "fontStyle", "color", "textAlign", "lineHeight", "letterSpacing", "textDecoration", "textTransform"]) {
-		if (validStyle(key, style[key])) Object.assign(text, { [key]: style[key] });
-	}
-	return text;
-}
 
 function LayerMeasure({ box, target, frame }: { box: LayerBox; target?: EditableLayer; frame: VetdFrameEntry }) {
 	const rect = ({ left, top, width, height }: LayerBox) => ({ x: left, y: top, w: width, h: height });
@@ -118,8 +114,8 @@ function LayerMeasure({ box, target, frame }: { box: LayerBox; target?: Editable
 
 /** This surface lives in the transformed canvas world, not inside the untrusted design iframe. */
 export function LayerSurface({
-	frame, layers, locked, selected, draft, panActive, getZoom, pick, actions, onClose, tool = "select", onDraw, onDuplicate,textRequest,
-	selectedIndices, drafts, containerRef, pickMany, previewMany, commitMany, onMenu, moveOnly = false, resizeFlow, hitStack, parentOf, tree, studio, consumedPick,
+	frame, layers, locked, selected, draft, panActive, getZoom, pick, actions, onClose, tool = "select", onDraw, onDuplicate, textRequest, textDraft, onCommitTextDraft, onCancelTextDraft, widthMode, heightMode, refreshInline,
+	selectedIndices, drafts, containerRef, pickMany, previewMany, commitMany, onMenu, moveOnly = false, resizeFlow, hitStack, parentOf, tree: measuredTree, studioTree, studio, consumedPick,
 }: LayerSurfaceProps) {
 	const { t } = useTranslation();
 	const gesture = useRef<Gesture | null>(null);
@@ -129,12 +125,24 @@ export function LayerSurface({
 	const surface = useRef<HTMLDivElement>(null);
 	const [hover, setHover] = useState<number | null>(null);
 	const [measuring, setMeasuring] = useState(false);
-	const [snap, setSnap] = useState<SnapDecoration | null>(null);
+	const [snap, setSnap] = useState<(SnapDecoration & { visible?: SnapRect }) | null>(null);
 	const [typing, setTyping] = useState<number | null>(null);
 	const [dragging, setDragging] = useState(false);
-	const busy = dragging || typing !== null;
+	const busy = dragging || typing !== null || textDraft != null;
 	const reportBusy = useEffectEvent((value: boolean) => studio?.onBusyChange?.(value));
-	useEffect(() => { if (busy) { reportBusy(true); return () => reportBusy(false); } }, [busy]);
+	useLayoutEffect(() => { if (busy) { reportBusy(true); return () => reportBusy(false); } }, [busy]);
+	const finishText = (reason: "Enter" | "Escape" | "blur") => {
+		setTyping(null);
+		if (reason !== "blur") surface.current?.focus({ preventScroll: true });
+	};
+	const commitDraft = (text: string, size: { width: number; height: number }, reason: "Enter" | "Escape" | "blur") => {
+		onCommitTextDraft?.(text, size);
+		if (reason !== "blur") surface.current?.focus({ preventScroll: true });
+	};
+	const cancelDraft = (reason: "Enter" | "Escape" | "blur") => {
+		onCancelTextDraft?.();
+		if (reason !== "blur") surface.current?.focus({ preventScroll: true });
+	};
 	const hoverRequest = useRef(0);
 	const editRequest = useRef<Promise<number[] | null> | null>(null);
 	const pressedText = useRef<EditableLayer | undefined>(undefined);
@@ -155,36 +163,57 @@ export function LayerSurface({
 		return patch?.style ? { ...layer, style: { ...layer.style, ...patch.style } } : layer;
 	});
 	const hoverLayer = hover === null || ids.has(hover) ? undefined : byIndex.get(hover);
-	const drill = (index: number, enter: boolean) => {
-		const path = tree?.[index]?.path ?? [];
-		const active = ids.size === 1 ? selected?.index : undefined;
-		const parent = active === undefined ? undefined : tree?.[active]?.path.at(-1);
-		if (parent !== undefined && !path.includes(active!) && path.includes(parent)) return drillLayer(index, path, parent);
-		return drillLayer(index, path, active, enter);
+	const projection = useMemo(() => studio && measuredTree ? studioTree ?? studioSelectionTree(layers, measuredTree, frame) : undefined,
+		[!!studio, studioTree, measuredTree, layers, frame.width, frame.height]);
+	const tree = projection?.rows ?? measuredTree;
+	const rootIndex = projection?.rootIndex;
+	const singleSelected = ids.size === 1 ? selected?.index : undefined;
+	const studioHit = (hits: readonly number[], { deep = false, enter = false, fresh = false } = {}) => {
+		const current = fresh ? undefined : singleSelected;
+		const selected = fresh ? undefined : ids;
+		const first = resolveStudioHit(hits, tree, rootIndex ?? null, { current, selected, deep, enter: false });
+		if (first === null || locked.has(first)) return null;
+		// Both clicks can precede the first measurement. Descend from the target
+		// of a normal press rather than assuming its selection already rendered.
+		const index = enter ? resolveStudioHit(hits, tree, rootIndex ?? null, { current: first, deep, enter }) : first;
+		if (index === null || locked.has(index)) return null;
+		const layer = byIndex.get(index);
+		return layer && layerVisible(layer.style) ? index : null;
+	};
+	const pickStudio = (index: number | null, enter: boolean) => {
+		pick(index);
+		if (enter && index !== null && byIndex.get(index)?.text !== undefined &&
+			(index === singleSelected || !tree?.[index]?.branch)) setTyping(index);
 	};
 	const ownPick = useRef<number | undefined>(undefined);
 	const consumed = consumedPick ?? ownPick;
 	const incoming = studio?.pick;
-	const resolvePick = useEffectEvent((index: number | null) => {
-		if (!incoming || panActive || gesture.current || typing !== null) return;
+	const resolvePick = useEffectEvent((hits: readonly number[]) => {
+		if (!incoming || consumed.current === incoming.nonce || panActive || gesture.current || typing !== null || textDraft != null) return;
 		consumed.current = incoming.nonce;
+		const enter = !!incoming.enter;
+		const index = studioHit(hits, { deep: incoming.deep, enter, fresh: true });
 		if (incoming.hover) return setHover(index);
 		setHover(null);
-		if (index === null) return pick(null);
-		const target = incoming.deep ? index : drill(index, true);
-		if (locked.has(target)) return;
 		surface.current?.focus({ preventScroll: true });
-		pick(target);
-		if (!incoming.deep && byIndex.get(target)?.text !== undefined) setTyping(target);
+		pickStudio(index, enter);
+	});
+	const visibleHits = (hits: number[], includeLocked = false) => hits.filter((index) => {
+		const layer = byIndex.get(index);
+		return layer && layerVisible(layer.style) && (includeLocked || !locked.has(index));
 	});
 	useEffect(() => {
 		if (!incoming) { if (studio) setHover(null); return; }
 		if (consumed.current === incoming.nonce || !layers.length || panActive) return;
 		const { x, y } = incoming;
-		if (!hitStack) { resolvePick(hitLayer(layers, x, y, locked)); return; }
+		if (!hitStack) {
+			const index = hitLayer(layers, x, y, locked);
+			resolvePick(index === null ? [] : [index]);
+			return;
+		}
 		let live = true;
 		void hitStack(x, y).then((hits) => {
-			if (live && hits) resolvePick(hits.find((index) => !locked.has(index) && layerVisible(layers[index].style)) ?? null);
+			if (live && hits) resolvePick(visibleHits(hits));
 		}, () => {});
 		return () => { live = false; };
 	}, [incoming?.nonce, layers, hitStack, locked, panActive]);
@@ -208,13 +237,14 @@ export function LayerSurface({
 		const { x, y } = localPoint(clientX, clientY);
 		return hitLayer(layers, x, y, includeLocked ? unlocked : locked, after);
 	};
+	const geometricHit = (input: Point & LayerKeys, enter = false, includeLocked = false) => {
+		const index = hit(input.clientX, input.clientY, includeLocked);
+		return studio && tree && index !== null ? studioHit([index], { deep: input.ctrlKey || input.metaKey, enter }) : index;
+	};
 	const hitsAt = async ({ clientX, clientY }: Point, includeLocked = false) => {
 		const { x, y } = localPoint(clientX, clientY);
 		const hits = await hitStack?.(x, y).catch(() => null);
-		return hits?.filter((index) => {
-			const layer = byIndex.get(index);
-			return layer && layerVisible(layer.style) && (includeLocked || !locked.has(index));
-		}) ?? null;
+		return hits ? visibleHits(hits, includeLocked) : null;
 	};
 	const valid = (start: Gesture) => {
 		if (start.frameId !== frame.id || start.source !== layers || panActive) return false;
@@ -227,7 +257,7 @@ export function LayerSurface({
 		let dx = input.clientX - start.clientX;
 		let dy = input.clientY - start.clientY;
 		if (!input.shiftKey) start.axisLock = undefined;
-		if (Math.hypot(dx, dy) < 2) return null;
+		if (Math.hypot(dx, dy) < (studio ? 3 : 2)) return null;
 		start.click = undefined;
 		if (start.edge === "move" && input.shiftKey) {
 			// Latch until Shift is released so a diagonal wobble cannot flip the entire drag.
@@ -237,7 +267,7 @@ export function LayerSurface({
 			if (!dx && !dy) return null;
 		}
 		const angle = start.members.length === 1 ? layerAngle(start.members[0].style) : 0;
-		return solveLayerDrag(start.box, start.edge, dx, dy, start.zoom, input, start.targets, angle);
+		return solveLayerDrag(start.box, start.edge, dx, dy, start.zoom, input, start.targets, angle, !!studio);
 	};
 	const preview = (start: Drag, box: LayerBox | null) => {
 		if (start.members.length > 1) previewMany?.(box ? transformSelection(start.members, box) : null);
@@ -250,9 +280,10 @@ export function LayerSurface({
 			if (hitStack) {
 				const token = ++hoverRequest.current;
 				void hitsAt(input, input.altKey).then((hits) => {
-					if (token === hoverRequest.current) setHover(hits?.[0] ?? null);
+					if (token !== hoverRequest.current) return;
+					setHover(studio && hits ? studioHit(hits, { deep: input.metaKey || input.ctrlKey }) : hits?.[0] ?? null);
 				});
-			} else setHover(hit(input.clientX, input.clientY, input.altKey));
+			} else setHover(geometricHit(input, false, input.altKey));
 			setMeasuring(Boolean(input.altKey));
 			return;
 		}
@@ -267,7 +298,7 @@ export function LayerSurface({
 		if (start.kind === "detail") { actions.preview(start.patch(input)); return; }
 		const result = resolve(start, input);
 		setCopyOrigins(result && start.duplicate && onDuplicate ? start.members : null);
-		setSnap(result?.snap ?? null);
+		setSnap(result?.snap && start.visible ? { ...result.snap, visible: start.visible } : result?.snap ?? null);
 		preview(start, result?.box ?? null);
 	};
 	const sample = useFrameInput(apply);
@@ -299,7 +330,7 @@ export function LayerSurface({
 		editRequest.current = null;
 	}, [frame.id, layers, selection, tool, panActive]);
 	useLayoutEffect(() => {
-		if (panActive || typing !== null || (gesture.current && !valid(gesture.current))) cancelDrag();
+		if (panActive || typing !== null || textDraft != null || (gesture.current && !valid(gesture.current))) cancelDrag();
 		else replayBuffered();
 		if (typing !== null && (typing !== selected?.index || ids.size !== 1)) setTyping(null);
 		// onDraw may return before the optimistic insertion and its selection reach this surface.
@@ -311,11 +342,12 @@ export function LayerSurface({
 				setTyping(pending.index);
 			}
 		}
-	}, [panActive, layers, selected, selectedIndices, locked, typing, tool, frame.id]);
+	}, [panActive, layers, selected, selectedIndices, locked, typing, textDraft, tool, frame.id]);
 	// A modifier can change without any pointer movement. Drop queued samples with old flags.
 	const modifier = useEffectEvent((event: KeyboardEvent) => {
-		if (!pointer.current || event.repeat || panActive || typing !== null) return;
-		if (!["Alt", "Control", "Meta", "Shift"].includes(event.key) || (!gesture.current && event.key !== "Alt")) return;
+		if (!pointer.current || event.repeat || panActive || typing !== null || textDraft != null) return;
+		if (!["Alt", "Control", "Meta", "Shift"].includes(event.key)) return;
+		if (!gesture.current && event.key !== "Alt" && !(studio && (event.key === "Control" || event.key === "Meta"))) return;
 		const { shiftKey, altKey, ctrlKey, metaKey } = event;
 		sample.cancel();
 		apply({ ...pointer.current, shiftKey, altKey, ctrlKey, metaKey });
@@ -335,10 +367,9 @@ export function LayerSurface({
 		const { clientX, clientY, zoom } = start;
 		// Even a blank press outside the surface supersedes a still-pending click.
 		gesture.current = null;
-		// An unselected layout container is the page's apparent blank space. A click
-		// still picks it; start a second gesture on a selected container to move it.
+		// Only Code Dock treats an unselected container as a marquee backdrop.
 		const inSelection = index != null && (ids.has(index) || (ids.size > 1 && tree?.[index]?.path.some((i) => ids.has(i))));
-		const backdrop = index != null && tree?.[index]?.branch && byIndex.get(index)?.kind === "group" &&
+		const backdrop = !studio && index != null && tree?.[index]?.branch && byIndex.get(index)?.kind === "group" &&
 			!inSelection && !event.ctrlKey && !event.metaKey;
 		if (index == null || backdrop) {
 			if (moveOnly && !pickMany) { settleLayerPicker(true); pick(null); return; }
@@ -368,10 +399,22 @@ export function LayerSurface({
 		}
 		if (edge !== "move") settleLayerPicker(true);
 		if (!moving.length || moving.some((layer) => locked.has(layer.index))) return;
-		const targets = studio?.snap === false ? [] : layerTargets(moveOnly ? [] : layers, new Set(moving.map((layer) => layer.index)), frame);
-		gesture.current = { ...start, kind: "drag", edge, members: moving, box: selectionBounds(moving), targets, click, duplicate: edge === "move" && !!event.altKey };
+		let targets: SnapRect[] = [];
+		let visible: SnapRect | undefined;
+		if (studio && studio.snap !== false) {
+			const viewport = containerRef?.current?.getBoundingClientRect();
+			const origin = surface.current!.getBoundingClientRect();
+			visible = viewport?.width && viewport.height ? {
+				x: (viewport.left - origin.left) / zoom, y: (viewport.top - origin.top) / zoom,
+				width: viewport.width / zoom, height: viewport.height / zoom,
+			} : undefined;
+			targets = studioLayerTargets(layers, moving, frame, tree, rootIndex, visible);
+		} else if (!studio) targets = layerTargets(moveOnly ? [] : layers, new Set(moving.map((layer) => layer.index)), frame);
+		gesture.current = { ...start, kind: "drag", edge, members: moving, box: selectionBounds(moving), targets, visible, click, duplicate: edge === "move" && !!event.altKey };
 	};
 	const begin = (event: Input & { target: EventTarget | null }, capture: HTMLDivElement) => {
+		// A local gesture supersedes a still pending pick from the previous frame press.
+		if (incoming) consumed.current = incoming.nonce;
 		if (studio) setDragging(true);
 		const { clientX, clientY, pointerId: id, shiftKey, ctrlKey, metaKey, altKey } = event;
 		const zoom = getZoom();
@@ -402,16 +445,16 @@ export function LayerSurface({
 			void hitsAt(start).then((stack) => {
 				if (gesture.current !== pending || surface.current !== root) return;
 				if (!stack) { cancelDrag(); return; }
-				const index = studio && !ctrlKey && !metaKey && stack.length ? drill(stack[0], false) : stack[0];
+				const index = studio ? studioHit(stack, { deep: ctrlKey || metaKey }) : stack[0];
 				activate({ ...start, buffer: pending.buffer }, { shiftKey, ctrlKey, metaKey, altKey }, edge, index, stack);
 				replayBuffered();
 			});
 			return;
 		}
-		activate(start, event, edge, edge !== "move" ? indices.at(-1) : picking ? hit(clientX, clientY) : null);
+		activate(start, event, edge, edge !== "move" ? indices.at(-1) : picking ? geometricHit(event) : null);
 	};
 	const move = ({ clientX, clientY, pointerId, shiftKey, altKey, ctrlKey, metaKey }: Input) => {
-		if (panActive || typing !== null || (gesture.current && gesture.current.id !== pointerId)) return;
+		if (panActive || typing !== null || textDraft != null || (gesture.current && gesture.current.id !== pointerId)) return;
 		pointer.current = { clientX, clientY };
 		if (gesture.current?.buffer) {
 			gesture.current.buffer.move = { clientX, clientY, shiftKey, altKey, ctrlKey, metaKey };
@@ -441,7 +484,7 @@ export function LayerSurface({
 		if (start.kind === "area") {
 			const { box: next } = areaBox(start, event);
 			if (start.tool === "select") {
-				const hits = next ? marqueeLayers(layers, next, frame, locked, tree) : [];
+				const hits = next ? marqueeLayers(layers, next, frame, locked, tree, rootIndex) : [];
 				settleLayerPicker(!next && !start.click);
 				select(!next && start.click ? start.click : [...start.keep, ...hits.map(({ index }) => index)]);
 			} else if (next) {
@@ -478,13 +521,14 @@ export function LayerSurface({
 		// have switched selection to an icon or overlay above the text we started on.
 		const original = firstClickText.current;
 		cancelDrag();
+		if (studio && !hitStack) return pickStudio(geometricHit(point, true), true);
 		const { x, y } = localPoint(point.clientX, point.clientY);
 		const edit = (layer: EditableLayer | undefined) => {
 			if (!layer || layer.text === undefined || locked.has(layer.index) || !layerVisible(layer.style)) return;
 			pick(layer.index);
 			setTyping(layer.index);
 		};
-		for (const layer of [original, ids.size === 1 ? selected : undefined]) {
+		if (!studio) for (const layer of [original, ids.size === 1 ? selected : undefined]) {
 			if (layer?.text !== undefined && byIndex.get(layer.index) === layer && hitLayer([layer], x, y, locked) !== null) return edit(layer);
 		}
 		if (!hitStack) {
@@ -497,11 +541,7 @@ export function LayerSurface({
 		void request.then((hits) => {
 			if (editRequest.current !== request) return;
 			editRequest.current = null;
-			if (studio && hits?.length) {
-				const target = drill(hits[0], true);
-				if (!locked.has(target)) { pick(target); edit(byIndex.get(target)); }
-				return;
-			}
+			if (studio && hits) return pickStudio(studioHit(hits, { enter: true }), true);
 			const index = hits?.find((i) => byIndex.get(i)?.text !== undefined);
 			if (index !== undefined) edit(byIndex.get(index));
 		});
@@ -535,10 +575,14 @@ export function LayerSurface({
 	return (
 		<div ref={surface} data-layer-surface="" role="application" tabIndex={0} aria-label={t("layer.edit")}
 			className="absolute z-20 touch-none outline-none"
-			style={{ left: frame.x, top: frame.y, width: frame.width, height: frame.height, pointerEvents: panActive || (studio && !ids.size && tool === "select") ? "none" : "auto", cursor: tool !== "select" ? "crosshair" : copyOrigins ? "copy" : hover !== null ? "move" : "default" }}
+			style={{ left: frame.x, top: frame.y, width: frame.width, height: frame.height, pointerEvents: panActive || (studio && !layers.length && !textDraft && tool === "select") ? "none" : "auto", cursor: tool !== "select" ? "crosshair" : copyOrigins ? "copy" : hover !== null ? "move" : "default" }}
 			onPointerDown={(event) => {
 				if (panActive || event.button === 1) return;
 				event.stopPropagation();
+				if (textDraft) {
+					event.currentTarget.focus({ preventScroll: true });
+					return;
+				}
 				if (gesture.current?.buffer?.up) gesture.current = null;
 				if (event.button === 2 && !gesture.current) {
 					const index = hitStack ? hover : hit(event.clientX, event.clientY, true);
@@ -563,7 +607,7 @@ export function LayerSurface({
 			onLostPointerCapture={(e) => { if (e.pointerId === gesture.current?.id && !gesture.current.buffer?.up) cancelDrag(); }}
 			onClick={(event) => { if (event.detail === 1) firstClickText.current = pressedText.current; }}
 			onDoubleClick={(event) => {
-				if (event.ctrlKey || event.metaKey || event.shiftKey || panActive || tool !== "select") return;
+				if (event.ctrlKey || event.metaKey || event.shiftKey || panActive || tool !== "select" || textDraft) return;
 				editAt(event);
 			}}
 			onKeyDown={(event) => {
@@ -573,7 +617,7 @@ export function LayerSurface({
 					if (gesture.current || pendingText.current || editRequest.current) cancelDrag();
 					else if (!ids.size) onClose();
 					else {
-						const parent = ids.size === 1 && selected ? parentOf?.(selected.index) : null;
+						const parent = singleSelected === undefined ? null : studio ? studioParentOf(singleSelected, tree, rootIndex ?? null) : parentOf?.(singleSelected);
 						select(parent != null && !ids.has(parent) && byIndex.has(parent) ? [parent] : []);
 					}
 					return;
@@ -594,15 +638,14 @@ export function LayerSurface({
 				<div key={index} data-layer-copy-origin={index} aria-hidden="true" className="pointer-events-none absolute opacity-75"
 					style={{ ...layerBox(style), transform: rotation(layerAngle(style)), outlineStyle: "dashed", outlineWidth: `calc(1.5px * ${scale})`, outlineColor: "var(--vetd-selected)" }} />
 			))}
-			{!panActive && (marquee ? marqueeLayers(layers, marquee, frame, locked, tree) : shown.length > 1 ? shown : []).map((layer) => (
+			{!panActive && (marquee ? marqueeLayers(layers, marquee, frame, locked, tree, rootIndex) : shown.length > 1 ? shown : []).map((layer) => (
 				<div key={layer.index} data-layer-member={layer.index} className="pointer-events-none absolute opacity-70" style={{ ...layerBox(layer.style), outline, transform: rotation(layerAngle(layer.style)) }} />
 			))}
-			{tool === "select" && !panActive && hoverLayer && <div data-layer-hover={hoverLayer.index} className="pointer-events-none absolute opacity-70" style={{ ...layerBox(hoverLayer.style), outline, transform: rotation(layerAngle(hoverLayer.style)) }}>
+			{tool === "select" && !panActive && (!studio || (typing === null && !textDraft)) && hoverLayer && <div data-layer-hover={hoverLayer.index} className="pointer-events-none absolute opacity-70" style={{ ...layerBox(hoverLayer.style), outline, transform: rotation(layerAngle(hoverLayer.style)) }}>
 				{studio && <span className="absolute bottom-full left-0 mb-1 max-w-64 origin-bottom-left truncate rounded-sm bg-[var(--vetd-selected)] px-1.5 py-0.5 text-[11px] text-[var(--brand-foreground)] tabular-nums" style={{ transform: `scale(${scale})` }}>{hoverLayer.name ?? hoverLayer.text ?? t(`layer.${hoverLayer.kind}`)} · {Math.round(+hoverLayer.style.width)} × {Math.round(+hoverLayer.style.height)}</span>}
 			</div>}
-			{!panActive && !marquee && editable && box && tool === "select" ? (
+			{!panActive && !marquee && !snap?.moving && editable && box && tool === "select" && (!studio || (typing === null && !textDraft)) ? (
 				<div data-layer-selection={selection} data-layer-angle={angle} className="pointer-events-none absolute" style={{ ...box, outline, transform: rotation(angle) }}>
-					{studio && shown.length===1 && shown[0].kind==='text' && <span className="vetd-text-guide"/>}
 					{!moveOnly && shown.length === 1 && typing === null && <LayerDetailHandles layer={shown[0]} />}
 					{(!moveOnly || (resizeFlow && shown.length===1)) && handles.map((edge) => (
 						<div key={edge} data-layer-handle={edge} className={`pointer-events-auto absolute size-2 ${studio ? edge.length===2?'vetd-studio-handle':'opacity-0' : 'border border-[var(--vetd-selected)] bg-popover'}`}
@@ -619,16 +662,19 @@ export function LayerSurface({
 				</div>
 			) : null}
 			{!panActive && snap && <div data-layer-snap={snap.guides.map(({ axis }) => axis).join(" ")}>
-				<SnapGuides {...snap} scale={1 / getZoom()} />
+				<SnapGuides {...snap} studio={!!studio} scale={1 / getZoom()} />
 			</div>}
-			{tool === "select" && !panActive && measuring && box && typing === null && <LayerMeasure box={rotatedBounds(box, angle)} target={hoverLayer} frame={frame} />}
-			{ids.size === 1 && selected && selected.index === typing && selected.text !== undefined && box ? (
-				<LayerText value={selected.text} actions={actions} onFinish={(reason) => {
-					setTyping(null);
-					if (reason !== "blur") surface.current?.focus({ preventScroll: true });
-				}}
+			{tool === "select" && !panActive && measuring && box && typing === null && !textDraft && <LayerMeasure box={rotatedBounds(box, angle)} target={hoverLayer} frame={frame} />}
+			{studio && textDraft && !panActive ? (
+				<StudioDraftText key={textDraft.key} draft={textDraft} onCommit={commitDraft} onCancel={cancelDraft} />
+			) : null}
+			{ids.size === 1 && selected && selected.index === typing && selected.text !== undefined && box ? studio ? (
+				<StudioInlineText key={tree?.[selected.index]?.key ?? selected.index} layer={selected} box={box} transform={rotation(angle)}
+					flow={moveOnly} widthMode={widthMode} heightMode={heightMode} refreshInline={refreshInline} actions={actions} onFinish={finishText} />
+			) : (
+				<LayerText value={selected.text} actions={actions} onFinish={finishText}
 					inline={{ ...box, transform: rotation(angle), minHeight: `calc(28px * ${scale})`, minWidth: `calc(68px * ${scale})`,
-						...inlineTypography(selected.style) }} />
+						...buildInlineTextStyle(selected.style, false).editorStyle }} />
 			) : null}
 		</div>
 	);

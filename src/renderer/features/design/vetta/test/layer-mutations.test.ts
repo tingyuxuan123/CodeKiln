@@ -118,6 +118,27 @@ describe("局部插入、命名和删除", () => {
 		expect(line.style.background).toBeTruthy();
 	});
 
+	it("支持 textSizing 的 hug 自动宽度与 wrap 固定宽换行，并拒绝非法或非文本用法", () => {
+		const source = frame();
+		const hug = insertLayer(source, { ...spec, kind: "text", text: "你好", textSizing: "hug" })!;
+		expect(hug).toContain('"width":"fit-content"');
+		expect(hug).toContain('"height":"auto"');
+		expect(hug).toContain('"lineHeight":"22px"');
+		expect(hug).toContain('"whiteSpace":"pre"');
+		expect(hug).toContain('"overflowWrap":"normal"');
+		expect(hug).toContain('{"你好"}');
+
+		const wrap = insertLayer(source, { ...spec, kind: "text", width: 120, text: "折行文本", textSizing: "wrap" })!;
+		expect(wrap).toContain('"width":120');
+		expect(wrap).toContain('"height":"auto"');
+		expect(wrap).toContain('"lineHeight":"22px"');
+		expect(wrap).toContain('"whiteSpace":"pre-wrap"');
+		expect(wrap).toContain('"overflowWrap":"anywhere"');
+
+		expect(insertLayer(source, { ...spec, kind: "rect", textSizing: "hug" })).toBeNull();
+		expect(insertLayer(source, { ...spec, kind: "text", textSizing: "fixed" as unknown as "hug" })).toBeNull();
+	});
+
 	it("同一行按索引改名；兼容 JSX 属性和表达式原值，转义后保留其他属性", () => {
 		const name = `图层 "{x}<script>\n$&`;
 		for (const attr of ["", ` data-layer-name="A &amp; B"`, ` data-layer-name={"old"}`]) {

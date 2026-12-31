@@ -98,6 +98,7 @@ export const zhTranslations: Record<string, string> = {
   Middle: '居中',
   Bottom: '底部',
   'Text box sizing': '文本框尺寸',
+  'Enter text': '输入文本',
   'Auto width': '自动宽度',
   'Fixed width, wrap text': '固定宽度换行',
   'Fixed text box': '固定文本框',

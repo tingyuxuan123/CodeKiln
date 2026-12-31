@@ -68,12 +68,13 @@ export function hitLayer(layers: readonly EditableLayer[], x: number, y: number,
 
 /** The marquee may start outside the frame. Only the visible portion of a layer can intersect it. */
 export function marqueeLayers(layers: readonly EditableLayer[], box: LayerBox, frame: { width: number; height: number }, locked: ReadonlySet<number>,
-	tree?: readonly { branch: boolean; path: readonly number[] }[]) {
+	tree?: readonly { branch: boolean; path: readonly number[]; simple?: boolean }[], rootIndex?: number | null) {
 	const left = Math.max(box.left, 0), right = Math.min(box.left + box.width, frame.width);
 	const top = Math.max(box.top, 0), bottom = Math.min(box.top + box.height, frame.height);
 	if (right <= left || bottom <= top) return [];
 	const groups = new Set<number>();
 	return layers.filter(({ index, style, clip }) => {
+		if (rootIndex !== undefined && (index === rootIndex || tree?.[index]?.simple)) return false;
 		if (locked.has(index) || !layerVisible(style)) return false;
 		const b = layerBox(style);
 		const angle = layerAngle(style);

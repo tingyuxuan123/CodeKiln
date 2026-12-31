@@ -11,6 +11,7 @@ type Edit = { start: number; end: number; value: string };
 type Point = { left: number; top: number };
 type Box = Point & { width: number; height: number };
 const container = /^(?:div|main|section|article|aside|nav|header|footer|form|figure|button)$/;
+const pixelTranslate = /^(?:none|(?:-?(?:\d+|\d*\.\d+)px|0)(?:\s+(?:-?(?:\d+|\d*\.\d+)px|0))?)$/;
 const svgAttrs: Record<string, string[]> = {
 	path: ["d"], circle: ["cx", "cy", "r"], ellipse: ["cx", "cy", "rx", "ry"],
 	line: ["x1", "x2", "y1", "y2"], polyline: ["points"], polygon: ["points"],
@@ -116,10 +117,15 @@ export function layerTree(source: string, frameId: string, measured?: readonly E
 		return finite(next) ? next : null;
 	}
 	function place(node: Node, point: Point | null) {
-		if (node.style.transform || node.style.translate || node.style.inset || node.style.margin || node.style.rotate) return null;
-		if (!point && node.style.position !== "absolute") return body(node);
+		const translated = node.style.translate !== undefined && node.style.translate !== "none";
+		const foldTranslate = translated && !!measured && typeof node.style.translate === "string" && pixelTranslate.test(node.style.translate.trim());
+		if (node.style.transform || (translated && !foldTranslate) || node.style.inset || node.style.margin || node.style.rotate) return null;
+		if (!point && node.style.position !== "absolute" && !foldTranslate) return body(node);
 		if (point && !finite(point)) return null;
-		const changes = point ? { position: "absolute", left: point.left, top: point.top } : { position: "static" };
+		const changes: Record<string, string | number> = point
+			? { position: "absolute", left: point.left, top: point.top }
+			: node.style.position === "absolute" ? { position: "static" } : {};
+		if (foldTranslate) changes.translate = "none";
 		const edits: Edit[] = [], extra: string[] = [];
 		for (const [key, value] of Object.entries(changes)) {
 			const entry = node.css.values.get(key);
@@ -133,7 +139,7 @@ export function layerTree(source: string, frameId: string, measured?: readonly E
 		}
 		return rewrite(edits, node.start, node.end);
 	}
-	const accepts = (node?: Node) => !!node && container.test(node.tag) && !node.style.transform && !node.style.rotate;
+	const accepts = (node?: Node) => !!node && node.plain && container.test(node.tag) && !node.style.transform && !node.style.rotate;
 	function append(node: Node, jsx: string, edits: Edit[] = []) {
 		if (!accepts(node)) return null;
 		if (node.close !== null) edits.push({ start: node.close, end: node.close, value: jsx });
@@ -213,10 +219,22 @@ export function layerTree(source: string, frameId: string, measured?: readonly E
 		if (!node || !dest || node === dest || !at(node)?.plain || !["inside", "before", "after"].includes(where)) return null;
 		const parent = where === "inside" ? dest : at(dest);
 		if (!parent?.plain || !accepts(parent) || parent.start >= node.start && parent.end <= node.end) return null;
-		const position = box(node);
-		const point = free(parent) && position ? local(position, parent) : null;
-		if (free(parent) && !point) return null;
-		const value = at(node) === parent ? body(node) : place(node, point);
+		const sameParent = at(node) === parent;
+		if (sameParent) {
+			const siblings = parent.children;
+			const fromIdx = siblings.indexOf(node.path);
+			const toIdx = siblings.indexOf(dest.path);
+			if ((where === "before" && fromIdx + 1 === toIdx) || (where === "after" && fromIdx - 1 === toIdx)) return source;
+		}
+		let value: string | null;
+		if (sameParent) {
+			value = body(node);
+		} else {
+			const position = box(node);
+			const point = free(parent) && position ? local(position, parent) : null;
+			if (free(parent) && !point) return null;
+			value = place(node, point);
+		}
 		if (!value) return null;
 		const remove = { start: node.start, end: node.end, value: "" };
 		if (where === "inside") return append(parent, value, [remove]);

@@ -17,8 +17,17 @@ import type { EditableLayer } from '../vetta/src/vetd/layer-source';
 import type { VetdFrameEntry } from '../vetta/src/vetd/manifest-types';
 import type { CreationTool } from './StudioTopBar';
 
+export type TextDraftIntent = {
+  left: number;
+  top: number;
+  width?: number;
+  height?: number;
+  sizing: 'hug' | 'wrap';
+};
+
 export type StudioCommand = { frameId: string } & (
   | { type: 'draw'; tool: CreationTool; box: LayerBox }
+  | { type: 'draftText'; draft: TextDraftIntent }
   | { type: 'icon'; data: unknown }
   | { type: 'image'; file: File }
   | { type: 'group' | 'ungroup' | 'autoLayout' }
@@ -153,12 +162,50 @@ export function useStudioCreation({
     if (!down || event.pointerId !== down.pointer) return false;
     event.preventDefault();
     event.stopPropagation();
+    const dx = event.clientX - down.clientX;
+    const dy = event.clientY - down.clientY;
+    if (down.tool === 'text') {
+      if (Math.hypot(dx, dy) < 3) {
+        if (finish) {
+          gesture.current = null;
+          setPreview(undefined);
+          setCommand({
+            type: 'draftText',
+            frameId: down.frame.id,
+            draft: { left: Math.round(down.x), top: Math.round(down.y), sizing: 'hug' },
+          });
+        } else setPreview(undefined);
+        return true;
+      }
+      const raw = solveLayerDraw(down.tool, down.x, down.y, dx, dy, down.zoom, event, down.targets);
+      const box = {
+        ...raw.box,
+        width: Math.max(16, raw.box.width),
+        height: Math.max(22, raw.box.height),
+      };
+      if (finish) {
+        gesture.current = null;
+        setPreview(undefined);
+        setCommand({
+          type: 'draftText',
+          frameId: down.frame.id,
+          draft: {
+            left: box.left,
+            top: box.top,
+            width: box.width,
+            height: box.height,
+            sizing: 'wrap',
+          },
+        });
+      } else setPreview({ ...raw, box });
+      return true;
+    }
     const result = solveLayerDraw(
       down.tool,
       down.x,
       down.y,
-      event.clientX - down.clientX,
-      event.clientY - down.clientY,
+      dx,
+      dy,
       down.zoom,
       event,
       down.targets
@@ -185,7 +232,9 @@ export function useStudioCreation({
           borderRadius: tool === 'ellipse' ? '50%' : 0,
         }}
       />
-      {preview.snap && <SnapGuides {...preview.snap} scale={1 / view.viewportRef.current.zoom} />}
+      {preview.snap && (
+        <SnapGuides {...preview.snap} studio scale={1 / view.viewportRef.current.zoom} />
+      )}
     </div>
   );
   return {
