@@ -27,7 +27,7 @@ import { MOONVY_SELECTION_LIMIT } from '@shared/types/design';
 import { MAX_FILE_BYTES, record } from './errors';
 import { externalUrl } from './network';
 import { validDesignProjectName } from './projects';
-import { isFrameSourcePath, isRelativePath, isStoragePath } from './security';
+import { isFrameSourcePath, isRelativePath, isStoragePath, isThemeSourcePath } from './security';
 
 export const token = (v: unknown): v is string =>
   typeof v === 'string' && v.length > 0 && v.length <= 256 && !v.includes('\0');
@@ -252,10 +252,24 @@ export function parseFs(v: unknown): DesignFsRequest | null {
       : null;
   if (!isRelativePath(v.rel)) return null;
   const base = { root, rel: v.rel };
-  if (v.op === 'replaceFrameSource') {
+  if (v.op === 'createFrameSource' || v.op === 'deleteFrameSource') {
+    const key = v.op === 'createFrameSource' ? 'after' : 'before';
+    const source = v[key];
+    if (
+      !keys(v, ['root', 'rel', 'op', key]) ||
+      !isFrameSourcePath(v.rel) ||
+      !text(source, MAX_FILE_BYTES) ||
+      !source.isWellFormed()
+    )
+      return null;
+    return v.op === 'createFrameSource'
+      ? { ...base, op: v.op, after: source }
+      : { ...base, op: v.op, before: source };
+  }
+  if (v.op === 'replaceFrameSource' || v.op === 'replaceThemeCss') {
     if (
       !keys(v, ['root', 'op', 'rel', 'before', 'after']) ||
-      !isFrameSourcePath(v.rel) ||
+      !(v.op === 'replaceFrameSource' ? isFrameSourcePath(v.rel) : isThemeSourcePath(v.rel)) ||
       !text(v.before, MAX_FILE_BYTES) ||
       !text(v.after, MAX_FILE_BYTES) ||
       !v.before.isWellFormed() ||

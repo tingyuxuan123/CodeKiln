@@ -1,5 +1,6 @@
 import { assertDesignArchivePath } from '@shared/design/archive';
 import type { DesignRootInfo, DesignRootRef } from '@shared/types/design';
+import { createContext } from 'react';
 import type { PluginContext } from './types';
 
 interface OwnerPin {
@@ -28,9 +29,12 @@ export async function ownedDesignContextPath(
   return { root: pin.root.ref, rel };
 }
 
-/** A file-picker result may only write to its original canvas's live session root. */
+/** Explicit project scope for sessionless canvases; never infer an owner from the active chat. */
+export const DesignProjectOwner = createContext<string | null>(null);
+
+/** A file-picker result may only write to its original canvas's live root. */
 export async function writeOwnedDesignAsset(
-  target: { sessionId: string; cwd: string; designDir: string },
+  target: ({ sessionId: string } | { projectId: string }) & { cwd: string; designDir: string },
   asset: string,
   content: string,
   isCurrent: () => boolean
@@ -41,7 +45,10 @@ export async function writeOwnedDesignAsset(
   }
   const rel = `${target.designDir}/${asset}`;
   assertDesignArchivePath(rel);
-  const root = { kind: 'session', sessionId: target.sessionId } as const;
+  const root: DesignRootRef =
+    'sessionId' in target
+      ? { kind: 'session', sessionId: target.sessionId }
+      : { kind: 'project', projectId: target.projectId };
   const design = window.electronAPI.design;
   const stillOwned = async () => {
     const resolved = await design.resolveRoot(root);
@@ -49,8 +56,9 @@ export async function writeOwnedDesignAsset(
     return (
       isCurrent() &&
       resolved.root.path === target.cwd &&
-      resolved.root.ref.kind === 'session' &&
-      resolved.root.ref.sessionId === target.sessionId
+      (root.kind === 'session'
+        ? resolved.root.ref.kind === 'session' && resolved.root.ref.sessionId === root.sessionId
+        : resolved.root.ref.kind === 'project' && resolved.root.ref.projectId === root.projectId)
     );
   };
   if (!(await stillOwned())) return false;

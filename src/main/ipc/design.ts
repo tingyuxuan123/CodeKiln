@@ -14,6 +14,7 @@ import { setDesignCanvasCwds } from '../services/agentHost';
 import { DesignCaptureService } from '../services/design/capture';
 import { DesignEngineService } from '../services/design/engine';
 import { DesignServiceError, failure } from '../services/design/errors';
+import { listDesignFonts } from '../services/design/fonts';
 import { designFs, designOpenFiles, designSaveAs } from '../services/design/fs';
 import { DesignGitSyncService } from '../services/design/gitSync';
 import { getDesignPaths, getDesignToolBroker } from '../services/design/index';
@@ -48,8 +49,9 @@ import { DesignScriptService } from '../services/design/scripts';
 import { checkedPath } from '../services/design/security';
 import { DesignStorage } from '../services/design/storage';
 import { DesignWatchService } from '../services/design/watch';
+import { isDesignWindowTarget } from '../services/design/windowTarget';
 import { getWindowWebContents, sendToWindow } from '../windows/createAppWindow';
-import { designWindowSession } from '../windows/DesignWindow';
+import { designWindowProject, designWindowSession } from '../windows/DesignWindow';
 import { getMainWindow } from '../windows/MainWindow';
 import { isTrustedPluginSender } from './extensionPlugins';
 
@@ -82,6 +84,7 @@ export function createDesignHandlers(deps: {
   canvasCwds(cwds: string[]): void;
   /** 独立设计窗口绑定的根会话（Main 权威）；主窗口等其它 sender 返回 null。 */
   dedicatedSession(senderId: number): string | null;
+  dedicatedProject?(senderId: number): string | null;
   projects?: Pick<DesignProjectsService, 'request' | 'releaseOwner'>;
   gitSync?: Pick<DesignGitSyncService, 'request' | 'releaseOwner'>;
   ps?: DesignPsReceiverService;
@@ -142,16 +145,23 @@ export function createDesignHandlers(deps: {
       }
     };
   /** 独立设计窗口只服务绑定会话：其它会话 / 项目的根一律拒绝（纵深防御，不依赖 Renderer 自律）。 */
-  const scope = (event: SenderEvent, root: DesignRootRef) => {
+  const scope = async (event: SenderEvent, root: DesignRootRef) => {
     const bound = deps.dedicatedSession(event.sender.id);
-    if (bound && (root.kind !== 'session' || root.sessionId !== bound))
+    const project = deps.dedicatedProject?.(event.sender.id);
+    if (!project && !bound) return;
+    if (
+      root.kind === 'project'
+        ? root.projectId !== project
+        : root.sessionId !== bound ||
+          (project && !(await isDesignWindowTarget(project, root.sessionId)))
+    )
       throw new DesignServiceError(
         'PERMISSION_DENIED',
         'A design window can only access its own session workspace'
       );
   };
   const mainOnly = (event: SenderEvent) => {
-    if (deps.dedicatedSession(event.sender.id))
+    if (deps.dedicatedSession(event.sender.id) || deps.dedicatedProject?.(event.sender.id))
       throw new DesignServiceError('PERMISSION_DENIED', 'Not available in a design window');
   };
   return {
@@ -159,10 +169,16 @@ export function createDesignHandlers(deps: {
       const request = parseCanvasPresence(raw);
       if (!request) return invalid();
       const bound = deps.dedicatedSession(event.sender.id);
-      if (bound && request.sessionId !== null && request.sessionId !== bound) return invalid();
+      const project = deps.dedicatedProject?.(event.sender.id);
+      if ((project || bound) && request.sessionId !== null && request.sessionId !== bound)
+        return invalid();
       const entry: DesignCanvasPresence & { cwd?: string } = { ...request };
       canvases.set(event.sender.id, entry);
       if (entry.open && entry.sessionId) {
+        if (project && !(await isDesignWindowTarget(project, entry.sessionId))) {
+          publish();
+          return invalid();
+        }
         const cwd = await deps.projectRoot(entry.sessionId);
         if (canvases.get(event.sender.id) !== entry || event.sender.isDestroyed())
           return { ok: true };
@@ -171,24 +187,28 @@ export function createDesignHandlers(deps: {
       publish();
       return { ok: true };
     }),
+    listFonts: guard(async (_event, raw) => {
+      if (raw !== undefined) return invalid();
+      return { ok: true, families: await listDesignFonts() };
+    }),
     resolveRoot: guard(async (_event, raw) => {
       const ref = parseRoot(raw);
       if (!ref) return invalid();
-      scope(_event, ref);
+      await scope(_event, ref);
       const root = await resolveDesignRoot(ref);
       return { ok: true, root: { ...root, path: toDesignSdkPath(root.path) } };
     }),
     gitSync: guard(async (event, raw) => {
       const request = parseGitSync(raw);
       if (!request || !deps.gitSync) return { ...invalid(), error: 'invalid_request' };
-      scope(event, request.root);
+      await scope(event, request.root);
       if (request.op === 'pullProject' || request.designRel === undefined) mainOnly(event);
       return deps.gitSync.request(event.sender.id, request);
     }),
     fs: guard(async (_event, raw) => {
       const request = parseFs(raw);
       if (!request) return invalid();
-      scope(_event, request.root);
+      await scope(_event, request.root);
       return designFs(request);
     }),
     saveAs: guard(async (event, raw) => {
@@ -240,7 +260,7 @@ export function createDesignHandlers(deps: {
     watch: guard(async (event, raw) => {
       const request = parseWatch(raw);
       if (!request) return invalid();
-      scope(event, request.root);
+      await scope(event, request.root);
       return deps.watch.start(event.sender.id, request);
     }),
     unwatch: guard(async (event, raw) => {
@@ -251,7 +271,7 @@ export function createDesignHandlers(deps: {
     engine: guard(async (event, raw) => {
       const request = parseEngine(raw);
       if (!request) return invalid();
-      if ('root' in request) scope(event, request.root);
+      if ('root' in request) await scope(event, request.root);
       return deps.engine.request(event.sender.id, request);
     }),
     capture: guard(async (event, raw) => {
@@ -261,7 +281,7 @@ export function createDesignHandlers(deps: {
     script: guard(async (event, raw) => {
       const request = parseScript(raw);
       if (!request) return invalid();
-      scope(event, request.root);
+      await scope(event, request.root);
       return deps.scripts.request(event.sender.id, request);
     }),
     storage: guard(async (_event, raw) => {
@@ -292,7 +312,7 @@ export function createDesignHandlers(deps: {
           );
         await shell.openExternal(url.href);
       } else {
-        scope(event, request.root);
+        await scope(event, request.root);
         const root = await resolveDesignRoot(request.root);
         shell.showItemInFolder(await checkedPath(root.path, request.rel));
       }
@@ -303,10 +323,11 @@ export function createDesignHandlers(deps: {
       if (!request) return invalid();
       // 独立设计窗口只服务 Main 绑定的会话：不采信 Renderer 上报的 viewingSessionId。
       const bound = deps.dedicatedSession(event.sender.id);
+      const dedicated = Boolean(bound || deps.dedicatedProject?.(event.sender.id));
       getDesignToolBroker().register(
         event.sender.id,
-        bound ? { viewingSessionId: bound } : request,
-        Boolean(bound)
+        dedicated ? { viewingSessionId: bound } : request,
+        dedicated
       );
       return { ok: true };
     }),
@@ -342,7 +363,8 @@ export function registerDesignHandlers(): void {
       return true;
     // 独立设计窗口：同样要求顶层 frame 且停留在应用自己的 design 入口。
     return (
-      designWindowSession(event.sender.id) !== null &&
+      (designWindowSession(event.sender.id) !== null ||
+        designWindowProject(event.sender.id) !== null) &&
       isTrustedPluginSender(event, {
         mainId: event.sender.id,
         settingsId: null,
@@ -393,6 +415,7 @@ export function registerDesignHandlers(): void {
       projectRoot: async (sessionId) => (await import('./agent')).designSessionRoot(sessionId),
       canvasCwds: setDesignCanvasCwds,
       dedicatedSession: designWindowSession,
+      dedicatedProject: designWindowProject,
     });
     dispose = () => {
       getDesignToolBroker().dispose();
@@ -410,6 +433,7 @@ export function registerDesignHandlers(): void {
   app.once('will-quit', () => dispose?.());
   const channels: Array<[string, keyof ReturnType<typeof createDesignHandlers>]> = [
     [IPC_CHANNELS.DESIGN_RESOLVE_ROOT, 'resolveRoot'],
+    [IPC_CHANNELS.DESIGN_LIST_FONTS, 'listFonts'],
     [IPC_CHANNELS.DESIGN_FS, 'fs'],
     [IPC_CHANNELS.DESIGN_GIT_SYNC, 'gitSync'],
     [IPC_CHANNELS.DESIGN_SAVE_AS, 'saveAs'],

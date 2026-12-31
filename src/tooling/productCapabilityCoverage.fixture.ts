@@ -921,6 +921,7 @@ export const IPC_PRODUCT_COVERAGE = {
   EXTENSION_PLUGINS_CONFIG_SET: surfaces('tools.list'),
   DESIGN_RESOLVE_ROOT: excluded('Design runtime host bridge; renderer-internal.'),
   DESIGN_FS: excluded('Design runtime file access scoped to session/project roots.'),
+  DESIGN_LIST_FONTS: excluded('Local font names for the visual inspector; renderer UI only.'),
   DESIGN_GIT_SYNC: excluded('User-initiated design repository publishing and synchronization.'),
   DESIGN_SAVE_AS: excluded('Design export via a user-confirmed native save dialog.'),
   DESIGN_OPEN_FILES: excluded('Design share import through a user-confirmed native file picker.'),
@@ -949,6 +950,12 @@ export const IPC_PRODUCT_COVERAGE = {
   DESIGN_HOOK: excluded('Internal design session hook push.'),
   DESIGN_CANVAS_PRESENCE: excluded('Design canvas mount state feeding the vetd_* tool gate.'),
   DESIGN_WINDOW_OPEN: excluded('Pop a session canvas out into a standalone design window (UI).'),
+  DESIGN_WINDOW_LAUNCH: excluded('Wake the project window for a pending gallery navigation.'),
+  DESIGN_WINDOW_TAKE_LAUNCH: excluded('Claim the current project window’s gallery request once.'),
+  DESIGN_WINDOW_SHOW_CHAT: excluded('Focus the design window’s bound conversation in Code.'),
+  DESIGN_WINDOW_BIND: excluded(
+    'Main validates the dedicated project window before attaching its first chat.'
+  ),
   DESIGN_WINDOW_LIST: excluded('Main window query of popped-out design canvases.'),
   DESIGN_WINDOWS_CHANGED: excluded('Popped-out design canvas list push.'),
   DESIGN_WINDOW_INFO: excluded('Design window bound-session handshake.'),

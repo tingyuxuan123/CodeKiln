@@ -159,6 +159,44 @@ describe('resumeConversation model resolution', () => {
     setSnapshot(1, { status: 'ready', authenticatedAccountKeys: new Set() });
   });
 
+  it('creates a detached conversation without taking selection or consuming the main prefill', async () => {
+    const store = sessionsModule.useSessionsStore;
+    const previous = await store.getState().newConversation('project');
+    store.setState({ pendingAgentPrefill: 'builtin:worker' });
+    const changes: Array<string | null> = [];
+    const stop = store.subscribe((state) => changes.push(state.activeId));
+    try {
+      const id = await store
+        .getState()
+        .newConversation('project', { background: true, forceNew: true });
+      expect(id).toBeTruthy();
+      expect(id).not.toBe(previous);
+      expect(changes).not.toContain(id);
+      expect(store.getState().activeId).toBe(previous);
+      expect(store.getState().pendingAgentPrefill).toBe('builtin:worker');
+      expect(store.getState().conversations[id!].prefillAgentTypeKey).toBeUndefined();
+      // The blank draft belongs to a second window even before its first prompt/relay snapshot.
+      expect(await store.getState().newConversation('project')).toBe(previous);
+    } finally {
+      stop();
+      store.setState({ pendingAgentPrefill: undefined });
+    }
+  });
+
+  it('does not auto-select an observed empty root from a popped Code canvas', async () => {
+    const store = sessionsModule.useSessionsStore;
+    const observed = await store.getState().newConversation('project');
+    if (!observed) throw new Error('missing conversation');
+    const release = store.getState().acquireObservation(observed, { root: true });
+    try {
+      const separate = await store.getState().newConversation('project');
+      expect(separate).toBeTruthy();
+      expect(separate).not.toBe(observed);
+    } finally {
+      release();
+    }
+  });
+
   it('keeps a still-usable remembered session model ahead of the global default', async () => {
     const remembered = provider('remembered');
     const global = provider('global');

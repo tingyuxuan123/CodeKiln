@@ -66,6 +66,19 @@ describe('design authoritative roots', () => {
       rel: 'group.vetd',
     });
   });
+  it('keeps studio operations scoped to the project even after a background session resolves the same path', () => {
+    const paths = new DesignPaths();
+    const ref = { kind: 'project' as const, projectId: 'p' };
+    paths.remember({ ...root, ref });
+    const release = paths.pinEditor({ projectId: 'p', cwd: root.path });
+    paths.remember(root);
+    expect(paths.map('/work/project/app.vetd').root).toEqual(ref);
+    const other = { kind: 'session' as const, sessionId: 'nested' };
+    paths.remember({ ref: other, path: '/work/project/nested' });
+    expect(paths.map('/work/project/nested/app.vetd').root).toEqual(other);
+    release();
+    expect(paths.map('/work/project/app.vetd').root).toEqual(root.ref);
+  });
   it.each([
     '/work/project-other/a',
     '/etc/passwd',

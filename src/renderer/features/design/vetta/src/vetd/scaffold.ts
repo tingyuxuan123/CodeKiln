@@ -120,10 +120,10 @@ export function blankFrameSource(
 	radius?: number,
 ): string {
 	const radiusDecl = radius === undefined ? "" : `, radius: ${radius}`;
-	return `export const frame = { width: ${width}, height: ${height}, title: "${title}"${radiusDecl} };
+	return `export const frame = { width: ${width}, height: ${height}, title: ${JSON.stringify(title)}${radiusDecl} };
 
 export default function Frame() {
-	return <div className="h-full ${background}" />;
+	return <div className="h-full ${background}" style={{ position: "relative", width: "100%", height: "100%", overflow: "hidden" }} />;
 }
 `;
 }

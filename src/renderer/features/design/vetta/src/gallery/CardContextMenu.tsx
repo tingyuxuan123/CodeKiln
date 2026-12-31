@@ -1,5 +1,5 @@
 import { useTranslation } from "@vetta-org/plugin-sdk";
-import { CloudDownload } from "lucide-react";
+import { AppWindow, CloudDownload, CodeXml } from "lucide-react";
 import { type JSX, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { GalleryDesign } from "./gallery-model";
 import type { GalleryCard } from "./gallery-store";
@@ -16,6 +16,8 @@ interface CardContextMenuProps {
 	moonvyDesigns?: GalleryDesign[];
 	onMoonvyUpdate?: (design: GalleryDesign) => void;
 	onSyncProject?: () => void;
+	onCode?: () => void;
+	onWindow?: () => void;
 	onExport(design: GalleryDesign): void;
 	onReveal(): void;
 	onArchive(): void;
@@ -85,6 +87,8 @@ export function CardContextMenu({
 	moonvyDesigns = [],
 	onMoonvyUpdate,
 	onSyncProject,
+	onCode,
+	onWindow,
 	onExport,
 	onReveal,
 	onArchive,
@@ -133,6 +137,8 @@ export function CardContextMenu({
 			style={{ left: position.x, top: position.y }}
 			onContextMenu={(event) => event.preventDefault()}
 		>
+			{onWindow && <MenuItem icon={<AppWindow className="size-3.5" aria-hidden />} label={t("gallery.menu.window")} onClick={onWindow} />}
+			{onCode && <MenuItem icon={<CodeXml className="size-3.5" aria-hidden />} label={t("gallery.menu.code")} onClick={onCode} />}
 			{onSyncProject ? (
 				<MenuItem icon={<CloudDownload className="size-3.5" aria-hidden />} label={t("gallery.menu.syncProject")} onClick={onSyncProject} />
 			) : null}

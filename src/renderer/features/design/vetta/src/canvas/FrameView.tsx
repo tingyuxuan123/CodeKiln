@@ -549,6 +549,7 @@ export const FrameView = memo(function FrameView({
 				{
 					// biome-ignore lint/a11y/noStaticElementInteractions: canvas manipulation surface
 					<div
+						data-frame-hit=""
 						className="absolute inset-0"
 						style={{
 							cursor: interactive ? "default" : "inherit",

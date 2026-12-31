@@ -56,6 +56,9 @@ export interface PluginFsApi {
 	writeFile(filePath: string, content: string, encoding?: "utf8" | "base64"): Promise<void>;
 	/** Replace an existing frame only if its entire source still matches. Never fall back to writeFile. */
 	replaceFrameSource?(filePath: string, before: string, after: string): Promise<boolean>;
+	createFrameSource?(filePath: string, after: string): Promise<boolean>;
+	deleteFrameSource?(filePath: string, before: string): Promise<boolean>;
+	replaceThemeCss?(filePath: string, before: string, after: string): Promise<boolean>;
 	stat(filePath: string): Promise<PluginFsStatResult | null>;
 	rename(oldPath: string, newPath: string): Promise<void>;
 	delete(targetPath: string): Promise<void>;

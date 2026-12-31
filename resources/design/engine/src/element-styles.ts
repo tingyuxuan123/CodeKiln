@@ -13,6 +13,9 @@ export type ElementLayer = ElementRule & {
 	instances?: number;
 	tag?: string;
 	placeholder?: boolean;
+	/** Authored sizing mode, separate from numeric hit-test geometry. */
+	widthMode?: string;
+	heightMode?: string;
 	/** Read-only compatibility alias for a matched, pre-placeholder style. */
 	legacyKey?: string;
 	translate?: string;
@@ -26,8 +29,11 @@ export const ELEMENT_LIMIT = 1500;
 const marker = "// @vetd-element-styles ";
 const maxData = 256 * 1024;
 const fields = new Set(["left", "top", "width", "height", "color", "background", "opacity", "borderRadius", "fontWeight", "fontSize", "letterSpacing",
-	"border", "boxShadow", "visibility", "textAlign", "lineHeight", "fontStyle", "textDecoration"]);
-const padding = new Set(["paddingTop", "paddingRight", "paddingBottom", "paddingLeft"]);
+	"border", "outline", "borderTop", "borderRight", "borderBottom", "borderLeft", "boxSizing", "boxShadow", "visibility",
+	"textAlign", "lineHeight", "fontStyle", "textDecoration", "textTransform", "fontFamily", "whiteSpace", "overflowWrap",
+	"display", "flexDirection", "flexWrap", "justifyContent", "alignItems", "alignSelf", "gap", "rowGap", "columnGap", "flexGrow", "flexShrink",
+	"padding", "paddingTop", "paddingRight", "paddingBottom", "paddingLeft", "minWidth", "minHeight", "maxWidth", "maxHeight",
+	"filter", "backdropFilter", "objectFit", "objectPosition", "mixBlendMode", "overflow"]);
 
 function validKey(key: unknown): key is string {
 	return typeof key === "string" && /^[1-9]\d{0,4}(?:\.[1-9]\d{0,4}){0,47}:[a-f0-9]{8}$/.test(key);
@@ -38,10 +44,9 @@ function record(value: unknown): value is Record<string, unknown> {
 }
 
 export function validElementValue(field: string, value: unknown, measured = false): boolean {
-	if (padding.has(field)) return typeof value === "number" && value >= 0 && validStyle("left", value);
-	if ((field === "width" || field === "height") && !measured && value === "auto") return true;
+	if (measured && (field === "width" || field === "height") && typeof value !== "number") return false;
 	if (field === "lineHeight" && typeof value !== "string") return false;
-	return (fields.has(field) || measured && field === "fontFamily") && validStyle(field === "background" ? "color" : field, value);
+	return fields.has(field) && validStyle(field, value);
 }
 
 function validValues(style: unknown, measured = false): style is ElementStyle {
@@ -135,6 +140,13 @@ export function parseElementLayers(value: unknown): ElementLayer[] | null {
 			![style.left, style.top, style.width, style.height].every(Number.isFinite)) return null;
 		if (text !== undefined && (kind !== "text" || !validElementText(text))) return null;
 		const layer: ElementLayer = { key, style, name, kind, ...(text === undefined ? {} : { text }) };
+		for (const field of ["widthMode", "heightMode"] as const) {
+			const mode = item[field];
+			if (mode !== undefined) {
+				if (typeof mode !== "string" || !validStyle("width", mode)) return null;
+				layer[field] = mode;
+			}
+		}
 		// DOM order means an ancestor must already have been measured. Never forward cycles.
 		if (parentKey !== undefined) {
 			if (parentKey !== null && (!validKey(parentKey) || !seen.has(parentKey))) return null;

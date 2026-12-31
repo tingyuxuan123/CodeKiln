@@ -115,6 +115,16 @@ it("按原稿名和画板名搜索，只命中 PS，不误带同项目的编辑�
 	}
 });
 
+it("可编辑卡右键和默认点击走同一独立窗口入口、定位同一份稿，不跳转聊天",async()=>{
+	const editable=host.querySelector('img[src="data:image/jpeg;cached"]')?.closest("button");
+	await act(async () => editable?.click());
+	await act(async()=>{editable?.dispatchEvent(new MouseEvent("contextmenu",{bubbles:true,cancelable:true}));});
+	expect(host.textContent).toContain("gallery.menu.code");
+	await click("gallery.menu.window");
+	expect(fake.openCanvas.mock.calls).toEqual(Array(2).fill([{ cwd: "/w/alpha", vetdPath: "/w/alpha/editable.vetd" }]));
+	expect(fake.navigation).not.toHaveBeenCalled();
+});
+
 it("原稿右键只提供定位和隐藏，隐藏后同目录两张卡都不再出现", async () => {
 	const menu = () => act(async () => {
 		button("gallery.ps.original").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));

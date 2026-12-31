@@ -419,7 +419,7 @@ describe("预览和写回使用同一套字段约束", () => {
 			{ boxSizing: "content-box" },
 			{ textDecoration: "blink" },
 			{ textTransform: "inherit" },
-			{ justifyContent: "space-evenly" },
+			{ justifyContent: "space-evenly!important" },
 			{ backgroundImage: "linear-gradient(#fff,#000)" },
 		];
 		for (const bad of invalid) expect(patchLayer(source, 0, { style: bad }), JSON.stringify(bad)).toBeNull();

@@ -187,10 +187,9 @@ export default function App() {
     s.activeId ? s.conversations[s.activeId]?.activeTabId : undefined
   );
   const lastSessionSelection = useRef({ id: activeConversationId, tab: activeTabId });
-  // Explicit session navigation leaves the workspace view; stream/status updates do not.
+  // A background project window can create a session. Only explicit navigation leaves Design.
   useEffect(() => {
     const previous = lastSessionSelection.current;
-    if (previous.id !== activeConversationId || previous.tab !== activeTabId) closeDesignGallery();
     if (isExtensionsSessionNavigation(previous, { id: activeConversationId, tab: activeTabId })) {
       closePluginWorkspace();
       setExtensionsOpen(false);
@@ -370,8 +369,8 @@ export default function App() {
   const activePanelOpen = studioActive ? studioHistoryOpen : sideOpen;
   // 与 Code 共用自动收放：只恢复为当前面板临时收起的侧栏，不覆盖用户手动收起。
   useEffect(() => {
-    if (!activePanelOpen && sidebarAuto) useSidebarStore.getState().autoRestore();
-  }, [activePanelOpen, sidebarAuto]);
+    if (!galleryActive && !activePanelOpen && sidebarAuto) useSidebarStore.getState().autoRestore();
+  }, [activePanelOpen, sidebarAuto, galleryActive]);
   const integratedNavigation = splitWorkspace && !collapsed;
   const macSplitWorkspace = splitWorkspace && window.electronAPI.env.platform === 'darwin';
   const sidebarTitleBar = macSplitWorkspace && !collapsed;
@@ -458,6 +457,7 @@ export default function App() {
       if (projectId) void sessions.newConversation(projectId);
     };
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.defaultPrevented) return;
       const pressed = eventToBinding(e);
       if (!pressed) return;
       // 图片工作台接管自己的新建、输入和右侧栏快捷键，不能落到隐藏的 Code 会话。

@@ -1,0 +1,117 @@
+import { stripPastedTextRefs } from '@shared/pastedText';
+import { parsePlanMessage, planPhase, splitPlanPrefix } from '@shared/planMode';
+import { restoreSkillCommands } from '@shared/skillCommands';
+import type { DesignWindowChat } from '@shared/types/design';
+import { stripUserImageProcessingHints } from '@shared/userImageHints';
+import { mentionDisplayText } from '@/components/chat/mentionComposer';
+import type { Conversation } from '@/stores/sessions';
+
+type ChatSource = Pick<Conversation, 'title' | 'messages'> &
+  Partial<
+    Pick<
+      Conversation,
+      | 'pendingAsks'
+      | 'pendingApprovals'
+      | 'pendingCapabilityAsks'
+      | 'activeOauthAsk'
+      | 'lastModelId'
+      | 'planState'
+    >
+  >;
+type Row = DesignWindowChat['messages'][number];
+
+function clip(text: string, limit: number) {
+  if (text.length <= limit) return text;
+  // IPC uses JS string lengths. Don't leave a broken surrogate at the boundary.
+  return text.slice(0, limit).replace(/[\uD800-\uDBFF]$/, '');
+}
+
+// Streamed thought blocks can span adjacent text fragments and intervening tool calls.
+function bodyFilter() {
+  let hidden = 0;
+  return (text: string) => {
+    let start = 0;
+    let visible = '';
+    for (const tag of text.matchAll(
+      /<(\/?)(?:thinking|think|memory_snapshot|system-reminder)\b[^>]*>/gi
+    )) {
+      if (!hidden) visible += text.slice(start, tag.index);
+      hidden = tag[1] ? Math.max(0, hidden - 1) : hidden + 1;
+      start = tag.index + tag[0].length;
+    }
+    return (visible + (hidden ? '' : text.slice(start))).trim();
+  };
+}
+
+function visibleUser(text: string) {
+  const plain = splitPlanPrefix(text.trim()).rest.replace(
+    /^(?:<(role|workspace-migrated)>[\s\S]*?<\/\1>\s*)+/,
+    ''
+  );
+  const plan = parsePlanMessage(plain);
+  if (plan) return plan.kind === 'feedback' ? plan.feedback : '';
+  const restored = restoreSkillCommands(plain);
+  // Injected worker messages and partial/truncated envelopes are not user chat.
+  if (
+    /^<(?:skill|role|agent-notification|background-task-update|goal-continuation|message-from-main-agent|coworker-hired|coworker-dismissed|board_post|user_message|workspace-migrated|plan-mode|plan-approved|plan-feedback|active-plan)\b/.test(
+      restored
+    )
+  )
+    return '';
+  return bodyFilter()(mentionDisplayText(stripPastedTextRefs(restored)));
+}
+
+/** Main renderer only. Build a fresh allowlisted view, never forward message objects or tool results. */
+export function projectDesignChat(source: ChatSource): DesignWindowChat {
+  const messages: Row[] = [];
+  let budget = 32768;
+  const push = (role: Row['role'], raw: string) => {
+    if (messages.length >= 40 || budget === 0) return;
+    const text = clip(raw, Math.min(8192, budget));
+    if (!text) return;
+    messages.push({ role, text });
+    budget -= text.length;
+  };
+  for (let i = source.messages.length - 1; i >= 0 && messages.length < 40 && budget > 0; i--) {
+    const { role, content } = source.messages[i];
+    if (role === 'user') {
+      const body = content.map((part) => (part.type === 'text' ? part.text : '')).join('');
+      push(
+        role,
+        visibleUser(
+          content.some((part) => part.type === 'image') ? stripUserImageProcessingHints(body) : body
+        )
+      );
+    } else if (role === 'assistant') {
+      const visibleBody = bodyFilter();
+      const rows: Row[] = [];
+      const parts: string[] = [];
+      const flush = () => {
+        if (!parts.length) return;
+        rows.push({ role, text: visibleBody(parts.join('')) });
+        parts.length = 0;
+      };
+      for (const part of content) {
+        if (part.type === 'text') parts.push(part.text);
+        else if (part.type === 'toolCall') {
+          flush();
+          rows.push({ role: 'tool', text: part.name });
+        }
+      }
+      flush();
+      for (const row of rows.reverse()) push(row.role, row.text);
+    }
+  }
+  return {
+    title: clip(visibleUser(source.title), 256),
+    ...(source.lastModelId ? { model: clip(source.lastModelId, 256) } : {}),
+    messages: messages.reverse(),
+    needsAttention: Boolean(
+      source.pendingAsks?.length ||
+        source.pendingApprovals?.some((request) => request.phase !== 'reviewing') ||
+        source.pendingCapabilityAsks?.length ||
+        source.activeOauthAsk ||
+        planPhase(source.planState) === 'awaiting_review'
+    ),
+  };
+}

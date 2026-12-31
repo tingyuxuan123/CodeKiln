@@ -74,6 +74,7 @@ export const IPC_CHANNELS = {
   EXTENSION_PLUGINS_CONFIG_SET: 'extension-plugins:config-set',
   // Design subsystem (ported vetta-ui-design); contracts in shared/types/design.ts
   DESIGN_RESOLVE_ROOT: 'design:resolve-root',
+  DESIGN_LIST_FONTS: 'design:list-fonts',
   DESIGN_FS: 'design:fs',
   DESIGN_GIT_SYNC: 'design:git-sync',
   DESIGN_SAVE_AS: 'design:save-as',
@@ -101,6 +102,9 @@ export const IPC_CHANNELS = {
   DESIGN_HOOK: 'design:hook',
   DESIGN_CANVAS_PRESENCE: 'design:canvas-presence',
   DESIGN_WINDOW_OPEN: 'design-window:open',
+  DESIGN_WINDOW_LAUNCH: 'design-window:launch',
+  DESIGN_WINDOW_TAKE_LAUNCH: 'design-window:take-launch',
+  DESIGN_WINDOW_SHOW_CHAT: 'design-window:show-chat',
   DESIGN_WINDOW_LIST: 'design-window:list',
   DESIGN_WINDOWS_CHANGED: 'design-window:changed',
   DESIGN_WINDOW_INFO: 'design-window:info',
@@ -108,6 +112,7 @@ export const IPC_CHANNELS = {
   DESIGN_WINDOW_STATE: 'design-window:state',
   DESIGN_WINDOW_PROMPT: 'design-window:prompt',
   DESIGN_WINDOW_PROMPT_REQUEST: 'design-window:prompt-request',
+  DESIGN_WINDOW_BIND: 'design-window:bind',
   DESIGN_WINDOW_PROMPT_RESPONSE: 'design-window:prompt-response',
   // Settings persistence
   SETTINGS_READ: 'settings:read',

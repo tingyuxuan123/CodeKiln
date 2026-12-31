@@ -14,6 +14,13 @@ export function isRelativePath(value: unknown): value is string {
     !value.split('/').includes('..')
   );
 }
+export function isThemeSourcePath(rel: string, root?: string): boolean {
+  if (!isRelativePath(rel) || rel.includes(':')) return false;
+  if (rel === 'theme.css') return root === undefined || /^[^.].*\.vetd$/.test(path.basename(root));
+  if (rel.split('/').some((p) => !p || p.startsWith('.') || p === 'node_modules')) return false;
+  return sourceDesignFile(rel)?.kind === 'theme';
+}
+
 /** 解析 IPC 时尚不知道 root，执行时须再核对裸 frames/ 的根确实是设计包。 */
 export function isFrameSourcePath(rel: string, root?: string): boolean {
   if (!isRelativePath(rel) || rel.includes(':')) return false;

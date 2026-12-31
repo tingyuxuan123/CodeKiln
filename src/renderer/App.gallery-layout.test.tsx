@@ -4,6 +4,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useDesignRegistry } from '@/features/design/host/registry';
+import { openStudioProject } from '@/features/design/host/studio-host';
 import { GALLERY_VIEW_ID } from '@/features/design/vetta/src/tab-ids';
 import { useImageStudioStore } from '@/features/imageStudio/store';
 import { IS_MAC } from '@/lib/keybindings';
@@ -48,7 +49,10 @@ const shell = vi.hoisted(() => {
           : own;
       },
     });
+  const openWindow = vi.fn(async () => ({ ok: true }));
   const api = withFallback({
+    design: { resolveRoot: async (ref: unknown) => ({ ok: true, root: { ref, path: '/p' } }) },
+    designWindow: { open: openWindow },
     env: { platform: 'darwin' },
     browser: { listSearchableTabs: async () => [] },
     sshConnections: { list: async () => [] },
@@ -60,6 +64,7 @@ const shell = vi.hoisted(() => {
   });
   (window as unknown as { electronAPI: unknown }).electronAPI = api;
   return {
+    openWindow,
     search: vi.fn(),
     sidebar: { width: undefined as number | undefined, collapsed: false, mounts: 0 },
     mark: (slot: string) => () => <div data-slot={slot} />,
@@ -139,6 +144,9 @@ vi.mock('@/features/design/mounts/DesignGlobalSlots', () => ({ DesignGlobalSlots
 vi.mock('@/features/design/mounts/DesignGallery', () => ({
   DesignGallery: shell.mark('design-gallery'),
   DesignGalleryHeader: () => null,
+}));
+vi.mock('@/features/design/studio/DesignWorkbench', () => ({
+  DesignWorkbench: shell.mark('design-workbench'),
 }));
 vi.mock('@/plugins/PluginNotices', () => ({ PluginNotices: () => null }));
 vi.mock('@/plugins/PluginThemeHost', () => ({ PluginThemeHost: () => null }));
@@ -300,6 +308,38 @@ describe('工作台分隔条', () => {
 });
 
 describe('设计画廊占用整块工作区', () => {
+  it('后台设计窗口懒建聊天不会把主窗口从画廊切回 Code', async () => {
+    await mountApp();
+    await setGallery(true);
+    await act(() => useSessionsStore.setState({ activeId: 'background' }));
+    expect(container.querySelector('[data-slot="design-gallery"]')).not.toBeNull();
+  });
+  it.each(['classic', 'panes'] as const)(
+    '打开独立编辑器时保留画廊和原有侧栏布局，不挂内嵌工作台（%s）',
+    async (workspaceLayout) => {
+      useSettingsStore.setState({
+        workspaceLayout,
+        projects: [{ id: 'p', name: 'Project', path: '/p' }],
+      });
+      await mountApp();
+      await setGallery(true);
+      const original = { gallery: gallery(), sidebar: sidebarSlot(), handle: sidebarHandle() };
+      expect(original.gallery).not.toBeNull();
+      shell.openWindow.mockClear();
+      await act(async () =>
+        openStudioProject('/p', { target: 'design-studio', cwd: '/p', vetdPath: '/p/a.vetd' })
+      );
+      expect(shell.openWindow).toHaveBeenCalledExactlyOnceWith({
+        projectId: 'p',
+        launch: { kind: 'document', folder: 'root', name: 'a.vetd' },
+      });
+      expect(container.querySelector('[data-slot="design-workbench"]')).toBeNull();
+      expect(gallery()).toBe(original.gallery);
+      expect(sidebarSlot()).toBe(original.sidebar);
+      expect(sidebarHandle()).toBe(original.handle);
+    }
+  );
+
   it('画廊打开时不渲染聊天项目侧栏，也不留侧栏拖拽手柄和留白', async () => {
     await mountApp();
     expect(sidebarSlot()).not.toBeNull();

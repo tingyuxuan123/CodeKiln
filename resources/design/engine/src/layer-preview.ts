@@ -1,7 +1,6 @@
-import { validStyle } from "./layer-style";
+import { pixelFields, validStyle } from "./layer-style";
 
 /** Only the parent may request a transient draft. Nothing here can author an edit or send one back. */
-const pixels = new Set(["left", "top", "width", "height", "borderRadius", "fontSize", "letterSpacing"]);
 
 export interface LayerPreview {
 	index: number;
@@ -64,7 +63,7 @@ export function createLayerPreview(getFrameId: () => string | null) {
 			if (location !== line && !(location?.startsWith(line + ":") && /^\d+$/.test(location.slice(line.length + 1)))) return;
 			if (draft.text !== undefined && (typeof draft.text !== "string" || node.childElementCount)) return;
 			if (draft.style && Object.entries(draft.style).some(([key, value]) => !validStyle(key, value))) return;
-			if (draft.style?.objectFit !== undefined && !(node instanceof HTMLImageElement) && !cropImage(node)) return;
+			if ((draft.style?.objectFit !== undefined || draft.style?.objectPosition !== undefined) && !(node instanceof HTMLImageElement) && !cropImage(node)) return;
 			targets.set(node, draft);
 		}
 		for (const [node, draft] of targets) restore.push(applyPreview(node, draft));
@@ -103,7 +102,7 @@ function restoreStyle(node: HTMLElement, before: string | null, applied: string 
 function applyPreview(node: HTMLElement, draft: LayerPreview) {
 	const previousStyle = node.getAttribute("style");
 	const previousText = draft.text === undefined ? null : node.textContent;
-	const inner = draft.style?.objectFit === undefined ? null : cropImage(node);
+	const inner = draft.style?.objectFit === undefined && draft.style?.objectPosition === undefined ? null : cropImage(node);
 	const previousImage = inner?.getAttribute("style");
 	if (draft.text !== undefined) node.textContent = draft.text;
 	for (const [name, value] of Object.entries(draft.style ?? {})) {
@@ -111,7 +110,11 @@ function applyPreview(node: HTMLElement, draft: LayerPreview) {
 			Object.assign(inner.style, { left: "0px", top: "0px", width: "100%", height: "100%", objectFit: value });
 			continue;
 		}
-		const css = typeof value === "number" && pixels.has(name) ? `${value}px` : String(value);
+		if (inner && name === "objectPosition") {
+			inner.style.objectPosition = String(value);
+			continue;
+		}
+		const css = typeof value === "number" && pixelFields.has(name) ? `${value}px` : String(value);
 		Object.assign(node.style, { [name]: css });
 	}
 	const appliedStyle = node.getAttribute("style");

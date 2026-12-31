@@ -1,5 +1,9 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { acquireDesignCanvas, setDesignViewingCwd } from './host/canvas-target';
+import {
+  acquireDesignCanvas,
+  setDesignViewingCwd,
+  setStudioCanvasOwner,
+} from './host/canvas-target';
 import { designTools } from './host/registry';
 import type { PluginContext } from './host/types';
 import { dispatchDesignTool } from './runtime-dispatch';
@@ -117,6 +121,56 @@ it('a failed create-open retains the created path and directs retry away from an
   expect(open).toHaveBeenCalled();
   setCanvasController(b);
   expect(text(await retry)).toEqual({ open: '/b/ride.vetd' });
+});
+
+it('rejects an in-flight A open immediately on switching to B without poisoning B status at the same cwd', async () => {
+  vi.useFakeTimers();
+  setStudioCanvasOwner({ sessionId: 'b', cwd: '/b' });
+  try {
+    setCanvasController(controller('/b/old.vetd'));
+    register('vetd_create', () => ({ ok: true, vetdPath: '/b/late.vetd' }));
+    register('vetd_status', () => ({ open: getCanvasController('/b')?.session.vetdPath }));
+    const creating = dispatchDesignTool(request('vetd_create'), new AbortController().signal, ctx);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(open).toHaveBeenCalledOnce();
+    setStudioCanvasOwner({ sessionId: 'next', cwd: '/b' });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(text(await creating)).toMatchObject({ ok: false, created: true, retryable: true });
+    const status = dispatchDesignTool(
+      { ...request('vetd_status'), session: { sessionId: 'next', cwd: '/b' } },
+      new AbortController().signal,
+      ctx
+    );
+    await vi.advanceTimersByTimeAsync(1);
+    expect(open).toHaveBeenCalledOnce();
+    expect(text(await status)).toEqual({ open: '/b/old.vetd' });
+  } finally {
+    setStudioCanvasOwner(null);
+  }
+});
+
+it('a studio rescan cannot publish an open after returning to Code at the same cwd', async () => {
+  const session = { sessionId: 'scan', cwd: '/b' };
+  setStudioCanvasOwner(session);
+  const scan = Promise.withResolvers<void>();
+  const started = Promise.withResolvers<void>();
+  const listFilesRecursive = async (cwd: string) => {
+    started.resolve();
+    await scan.promise;
+    return ctx.fs.listFilesRecursive(cwd);
+  };
+  open.mockImplementation(() => setCanvasController(b));
+  register('vetd_screenshot', () => ({ ok: true }));
+  const task = dispatchDesignTool(
+    { ...request('vetd_screenshot'), session },
+    new AbortController().signal,
+    { ...ctx, fs: { ...ctx.fs, listFilesRecursive } }
+  );
+  await started.promise;
+  setStudioCanvasOwner(null);
+  scan.resolve();
+  expect(text(await task)).toMatchObject({ ok: false, retryable: true });
+  expect(open).not.toHaveBeenCalled();
 });
 
 it('cancellation while waiting never executes the tool on the old controller', async () => {

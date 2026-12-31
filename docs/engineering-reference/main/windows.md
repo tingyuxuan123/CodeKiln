@@ -34,20 +34,22 @@ draft 等写通道继续只认主窗口与设置窗口。外层注册闸门按�
 单例窗口的模式见 `SettingsWindow.ts`：模块级变量持有引用，已存在则 `restore()` + `focus()`，
 `closed` 事件里置空。
 
-### 独立设计窗口（按会话多实例）
+### 独立设计窗口（画廊按项目，Code 按根会话）
 
-`DesignWindow.ts` 按根会话各开一个 `design` 入口窗口，可同时开多个，让不同项目的画布互不排队。
+`DesignWindow.ts` 给画廊按本地项目复用 `design` 窗口；也允许从 Code 按根会话弹出。两个 ID 命名空间不混用。
 要点：
 
 - 窗口绑定的会话只记在 Main（`designWindowSession(webContentsId)`），Renderer 只能经
   `designWindow.info()` 查询；`registerRuntime` / `canvasPresence` 一律以绑定为准，不采信上报值。
+- 画廊开稿用 `DESIGN_WINDOW_LAUNCH` 作唤醒；`takeLaunch` 仅让所属窗口顶层消费一次。首次 AI 连接前允许没有会话；
+  绑定后原项目窗口仍按项目 ID 复用。Code 弹窗记录开窗时的权威工作区，工作区迁移后不可从旧窗口派活。
 - `ipc/design.ts` 的 trusted 额外放行“设计窗口 + 顶层 frame + 停留在 design 入口”，导航守卫和
   CSP 与主入口一致；主 frame 的 `will-navigate` / `will-redirect` 直接拒绝。
 - `DesignToolBroker` 把绑定窗口当专属运行时：同会话优先于主窗口，且绝不作为其它会话的兜底。
 - 第二个 renderer **不能导入持久化到 settings.json 的主窗口 store**（sessions、sidePanel），
   否则会把旧快照写回、覆盖主窗口数据，见
   [persisted-store-second-window](../big-question/persisted-store-second-window.md)。
-  会话状态由主窗口经 Main 推送（`DESIGN_WINDOW_PUSH_STATE`），派活经 Main 交回主窗口执行。
+  运行状态和有上限的可见消息摘要由主窗口经 Main 推送（`DESIGN_WINDOW_PUSH_STATE`），派活经 Main 交回主窗口执行。
 
 ## 设计 iframe 的双层导航边界
 

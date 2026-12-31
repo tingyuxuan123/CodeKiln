@@ -13,6 +13,7 @@ import {
 	manifestPathOf,
 	type VetdCanvasViewport,
 	type VetdFrameEntry,
+	type VetdFrameGroup,
 	type VetdManifest,
 } from "./manifest-types";
 import { blankFrameBackground, blankFrameSource } from "./scaffold";
@@ -48,6 +49,23 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function finiteNumber(value: unknown): value is number {
 	return typeof value === "number" && Number.isFinite(value);
+}
+
+/** A group never owns a second copy of a frame. Keep empty groups as valid drop targets. */
+function frameGroups(value: unknown, frames: readonly VetdFrameEntry[]): VetdFrameGroup[] | undefined {
+	if (!Array.isArray(value)) return undefined;
+	const available = new Set(frames.map((frame) => frame.id));
+	const seen = new Set<string>();
+	const groups: VetdFrameGroup[] = [];
+	for (const group of value) {
+		if (!isRecord(group) || typeof group.id !== "string" || !group.id.trim() || seen.has(group.id) ||
+			typeof group.name !== "string" || !group.name.trim() || !Array.isArray(group.frameIds)) continue;
+		seen.add(group.id);
+		groups.push({ id: group.id, name: group.name.trim(),
+			frameIds: group.frameIds.filter((id): id is string => typeof id === "string" && available.delete(id)),
+			...(group.collapsed === true ? { collapsed: true } : {}) });
+	}
+	return groups.length ? groups : undefined;
 }
 
 function validViewport(value: unknown): VetdCanvasViewport | null {
@@ -126,6 +144,18 @@ export type UndoOutcome =
  * drags win until the meta changes again).
  */
 export class DesignSession {
+	private readonly saveListeners = new Set<() => void>();
+	private manifestState: "saving" | "saved" | "failed" = "saved";
+	get saveState() { return this.manifestState; }
+	onSaveState(listener: () => void) {
+		this.saveListeners.add(listener);
+		return () => { this.saveListeners.delete(listener); };
+	}
+	private markSave(state: typeof this.manifestState) {
+		if (this.manifestState === state) return;
+		this.manifestState = state;
+		for (const listener of this.saveListeners) listener();
+	}
 	/** The bundle directory. Same value as {@link dirPath} — see ADR-0066. */
 	readonly vetdPath: string;
 	readonly dirPath: string;
@@ -156,6 +186,8 @@ export class DesignSession {
 	/** 进行中的事务：把同一次用户操作里的多步写入合成一条记录。 */
 	private txn: { kind: UndoKind; before: Map<string, FrameFields> } | null = null;
 	private editQueue = Promise.resolve();
+	private queuedEdits = 0;
+	get isSaving() { return this.queuedEdits > 0 || this.manifestState === "saving"; }
 	private edits = new AbortController();
 	private pendingPatches: { signal: AbortSignal; entries: UndoEntry[] } | null = null;
 
@@ -197,6 +229,7 @@ export class DesignSession {
 						...parsed,
 						canvas: validViewport(parsed.canvas) ?? emptyManifest().canvas,
 						frames: frames.map((entry) => entry.frame),
+						frameGroups: frameGroups(parsed.frameGroups, frames.map((entry) => entry.frame)),
 					},
 				};
 			}
@@ -207,6 +240,7 @@ export class DesignSession {
 	}
 
 	private adoptManifest(snapshot: ManifestSnapshot | null): void {
+		if (snapshot) this.markSave("saved");
 		this.manifestFingerprint = snapshot?.fingerprint ?? null;
 		this.manifestNeedsRepair = snapshot?.needsRepair ?? false;
 		this.manifest = snapshot?.manifest ?? emptyManifest();
@@ -425,7 +459,7 @@ export class DesignSession {
 			}
 		}
 
-		this.manifest = { ...this.manifest, frames: nextFrames };
+		this.manifest = { ...this.manifest, frames: nextFrames, frameGroups: frameGroups(this.manifest.frameGroups, nextFrames) };
 		if (!dirty) return;
 		await this.persist();
 		this.manifestNeedsRepair = false;
@@ -497,6 +531,7 @@ export class DesignSession {
 	/** 读改写和撤销共用队列；在入队时捕获版本，重载连尚未开始的旧操作也一并作废。 */
 	private enqueueEdit<T>(edit: (signal: AbortSignal) => Promise<T>): Promise<T> {
 		const { signal } = this.edits;
+		this.queuedEdits++;
 		const run = this.editQueue.then(async () => {
 			const patches: UndoEntry[] = [];
 			this.pendingPatches = { signal, entries: patches };
@@ -512,7 +547,7 @@ export class DesignSession {
 		this.editQueue = run.then(
 			() => undefined,
 			() => this.undoHistory.endNudge(),
-		);
+		).finally(() => { this.queuedEdits--; });
 		return run;
 	}
 
@@ -675,6 +710,18 @@ export class DesignSession {
 		void this.persist();
 	}
 
+	setFrameGroups(next: VetdFrameGroup[]): void {
+		if (this.edits.signal.aborted) return;
+		const groups = frameGroups(next, this.manifest.frames);
+		if (JSON.stringify(groups) === JSON.stringify(this.manifest.frameGroups)) return;
+		const entry: UndoEntry = { type: "groups", before: this.manifest.frameGroups, after: groups };
+		this.manifest = { ...this.manifest, frameGroups: groups };
+		if (this.pendingPatches && !this.pendingPatches.signal.aborted) this.pendingPatches.entries.push(entry);
+		else this.recordEntry(entry);
+		this.emit("frames");
+		void this.persist();
+	}
+
 	saveViewport(viewport: VetdCanvasViewport): void {
 		const next = validViewport(viewport);
 		if (!next || this.disposed) return;
@@ -721,11 +768,17 @@ export class DesignSession {
 		}
 		const background = blankFrameBackground(await this.readThemeCss());
 		signal.throwIfAborted();
-		this.pendingPlacements.set(id, { x, y });
 		// 带圆角的预设把声明也写进 tsx：agent 读源码就知道这是一台有圆角的设备。
 		const source = blankFrameSource(title, width, height, background, radius);
-		await this.ctx.fs.writeFile(`${this.dirPath}/frames/${id}.tsx`, source);
+		if (!this.ctx.fs.createFrameSource) throw new Error("Exclusive frame creation unavailable");
+		for (let attempt = 0; ; attempt++) {
+			signal.throwIfAborted();
+			if (attempt >= 32) throw new Error("Could not reserve an unused artboard name");
+			if (await this.ctx.fs.createFrameSource(`${this.dirPath}/frames/${id}.tsx`, source)) break;
+			do { id = `frame-${++index}`; } while (existing.has(id));
+		}
 		signal.throwIfAborted();
+		this.pendingPlacements.set(id, { x, y });
 		await this.reconcile();
 		signal.throwIfAborted();
 		const created = this.manifest.frames.find((frame) => frame.id === id);
@@ -806,10 +859,12 @@ export class DesignSession {
 			// 删除前先把源码存下来：撤销要靠它把文件写回去（宿主的删除没有回收站）。
 			const source = (await this.ctx.fs.readFile(path)).content;
 			if (signal.aborted || path !== this.frameSourcePath(id)) return;
-			await this.ctx.fs.delete(path);
+			const group = this.manifest.frameGroups?.find((g) => g.frameIds.includes(id));
+			const member = group && {group: group.id,index: group.frameIds.indexOf(id)};
+			if (!await this.ctx.fs.deleteFrameSource?.(path, source)) throw new Error("Frame changed before deletion");
 			if (signal.aborted) return;
 			await this.reconcile();
-			if (!signal.aborted) this.recordEntry({ type: "delete", id, source, fields });
+			if (!signal.aborted) this.recordEntry({ type: "delete", id, source, fields, member });
 		});
 	}
 
@@ -857,6 +912,18 @@ export class DesignSession {
 	private async applyEntry(entry: UndoEntry, direction: "undo" | "redo", signal: AbortSignal): Promise<string[] | null> {
 		const undoing = direction === "undo";
 		switch (entry.type) {
+			case "groups": {
+				const expected = undoing ? entry.after : entry.before;
+				if (JSON.stringify(this.manifest.frameGroups) !== JSON.stringify(expected)) return null;
+				this.manifest = { ...this.manifest, frameGroups: frameGroups(undoing ? entry.before : entry.after, this.manifest.frames) };
+				this.emit("frames");
+				void this.persist();
+				return [];
+			}
+			case "theme": {
+				const saved = await this.writeTheme(undoing ? entry.after : entry.before, undoing ? entry.before : entry.after, signal);
+				return saved ? [] : null;
+			}
 			case "patch": {
 				const expect = undoing ? "after" : "before";
 				const target = undoing ? "before" : "after";
@@ -895,14 +962,7 @@ export class DesignSession {
 	/** 删掉 frame 的源码；文件内容已不是记录里的那份（被 agent 画过）就不动它。 */
 	private async removeFrameFile(id: string, source: string, signal: AbortSignal): Promise<string[] | null> {
 		const path = this.frameSourcePath(id);
-		if (!path) return null;
-		try {
-			if ((await this.ctx.fs.readFile(path)).content !== source) return null;
-		} catch {
-			return null;
-		}
-		if (signal.aborted || path !== this.frameSourcePath(id)) return null;
-		await this.ctx.fs.delete(path);
+		if (!path || signal.aborted || !await this.ctx.fs.deleteFrameSource?.(path, source)) return null;
 		if (signal.aborted) return null;
 		await this.reconcile();
 		return [id];
@@ -910,23 +970,46 @@ export class DesignSession {
 
 	/** 把源码按原 id、原位置写回去，再补上用户调过的尺寸 / 圆角 / 展开态。id 已被占用就不动。 */
 	private async restoreFrameFile(
-		entry: { id: string; source: string; fields: FrameFields },
+		entry: Extract<UndoEntry, { type: "create" | "delete" }>,
 		signal: AbortSignal,
 	): Promise<string[] | null> {
 		const path = `${this.dirPath}/frames/${entry.id}.tsx`;
-		if (this.manifest.frames.some((frame) => frame.id === entry.id) || (await this.ctx.fs.stat(path)) !== null) {
-			return null;
-		}
+		if (signal.aborted || this.manifest.frames.some((frame) => frame.id === entry.id)) return null;
+		if (!await this.ctx.fs.createFrameSource?.(path, entry.source)) return null;
 		if (signal.aborted) return null;
 		this.pendingPlacements.set(entry.id, { x: entry.fields.x, y: entry.fields.y });
-		await this.ctx.fs.writeFile(path, entry.source);
-		if (signal.aborted) return null;
 		await this.reconcile();
 		if (signal.aborted || !this.manifest.frames.some((frame) => frame.id === entry.id)) return null;
 		this.applyFields(entry.id, entry.fields);
+		const member = entry.type === "delete" && entry.member;
+		if (member) {
+			const groups = this.manifest.frameGroups?.map((group) => {
+				if (group.id !== member.group) return group;
+				const ids = group.frameIds.slice();
+				ids.splice(member.index, 0, entry.id);
+				return {...group, frameIds:ids};
+			});
+			this.manifest = {...this.manifest,frameGroups:frameGroups(groups,this.manifest.frames)};
+		}
 		this.emit("frames");
 		void this.persist();
 		return [entry.id];
+	}
+
+	replaceThemeCss(before: string, after: string): Promise<boolean> {
+		return this.enqueueEdit(async (signal) => {
+			const saved = await this.writeTheme(before, after, signal);
+			if (saved && before !== after) this.recordEntry({ type: "theme", before, after });
+			return saved;
+		});
+	}
+
+	private async writeTheme(before: string, after: string, signal: AbortSignal): Promise<boolean> {
+		if (signal.aborted || !this.ctx.fs.replaceThemeCss) return false;
+		const saved = await this.ctx.fs.replaceThemeCss(`${this.dirPath}/theme.css`, before, after);
+		if (signal.aborted) return false;
+		await this.emitThemeIfChanged();
+		return saved && !signal.aborted;
 	}
 
 	async readThemeCss(): Promise<string> {
@@ -939,21 +1022,26 @@ export class DesignSession {
 
 	private persist(): Promise<void> {
 		// Serialize writes so rapid drag updates cannot interleave.
+		this.markSave("saving");
 		const snapshot = `${JSON.stringify(this.manifest, null, "\t")}\n`;
 		const fingerprint = JSON.stringify(this.manifest);
-		this.writing = this.writing
+		const writing = this.writing
 			.then(async () => {
 				// 目录通知有防抖延迟。此时旧布局的拖拽落盘不能覆盖已被外部换掉的文件。
 				if (this.manifestFingerprint !== null && (await this.readManifest())?.fingerprint !== this.manifestFingerprint) {
+					if (this.writing === writing) this.markSave("failed");
 					this.scheduleReconcile();
 					return;
 				}
 				await this.ctx.fs.writeFile(this.manifestPath, snapshot);
 				this.manifestFingerprint = fingerprint;
+				if (this.writing === writing) this.markSave("saved");
 			})
 			.catch((error: unknown) => {
+				if (this.writing === writing) this.markSave("failed");
 				console.error("vetd manifest write failed", error);
 			});
+		this.writing = writing;
 		return this.writing;
 	}
 }

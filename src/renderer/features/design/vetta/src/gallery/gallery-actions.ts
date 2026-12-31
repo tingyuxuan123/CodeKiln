@@ -9,7 +9,8 @@ import { importPackagedVetd, parsePackagedVetd } from "../export/import-design";
 import { SHARE_PREVIEW_EXTENSIONS } from "../export/share-format";
 import { getPluginCtx } from "../plugin-context";
 import { DesignSession } from "../vetd/design-session";
-import { sanitizeDesignName } from "../vetd/scaffold";
+import { blankFrameSource, sanitizeDesignName, scaffoldDesign } from "../vetd/scaffold";
+import type { SizePreset } from "../vetd/size-presets";
 
 export interface CreatedDesign {
 	cwd: string;
@@ -35,6 +36,16 @@ export async function createDesignProject(rawName: string): Promise<{ cwd: strin
 	const ctx = getPluginCtx();
 	const entry = await ctx.official.projects.create(toProjectName(rawName));
 	return { cwd: entry.path };
+}
+
+/** Only the manual path scaffolds a bundle. CanvasTab reconciles the optional first frame. */
+export async function createManualDesign(cwd: string, name: string, preset?: SizePreset): Promise<CreatedDesign> {
+	const { fs } = getPluginCtx();
+	const { vetdPath } = await scaffoldDesign(fs, cwd, name, preset && { width: preset.width, height: preset.height });
+	if (preset) {
+		await fs.writeFile(`${vetdPath}/frames/frame-1.tsx`, blankFrameSource("Frame 1", preset.width, preset.height, undefined, preset.radius));
+	}
+	return { cwd, vetdPath };
 }
 
 /** 这个文件名看起来是不是一个分享包。 */

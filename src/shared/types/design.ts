@@ -48,6 +48,7 @@ export interface DesignRootInfo {
 
 // ─── 文件 ────────────────────────────────────────────────────────────────────
 
+export type DesignFontsResult = DesignResult<{ families: string[] }>;
 export type DesignFsEncoding = 'utf8' | 'base64';
 
 export interface DesignFsEntry {
@@ -64,6 +65,9 @@ export type DesignFsRequest = { root: DesignRootRef } & (
   | { op: 'readBinaryFile'; rel: string }
   | { op: 'writeFile'; rel: string; content: string; encoding: DesignFsEncoding; createOnly?: true }
   | { op: 'replaceFrameSource'; rel: string; before: string; after: string }
+  | { op: 'createFrameSource'; rel: string; after: string }
+  | { op: 'deleteFrameSource'; rel: string; before: string }
+  | { op: 'replaceThemeCss'; rel: string; before: string; after: string }
   | { op: 'stat'; rel: string }
   | { op: 'rename'; from: string; to: string }
   | { op: 'delete'; rel: string }
@@ -570,8 +574,25 @@ export interface DesignCanvasPresence {
  */
 export type DesignWindowResult = { ok: true } | { ok: false; error: string };
 
+/** Gallery identities are deliberately limited to the two folders scanned by the gallery. */
+export type DesignWindowLaunch =
+  | { kind: 'document'; folder: 'root' | 'designs'; name: string }
+  | { kind: 'draft' | 'prompt'; text: string };
+
+/** Code uses a root session id; the gallery opens a project without choosing a session. */
+export type DesignWindowTarget = string | { projectId: string; launch?: DesignWindowLaunch };
+
+/** Bounded read-only projection. No worker internals, raw tool data or persisted stores. */
+export interface DesignWindowChat {
+  title: string;
+  messages: Array<{ role: 'user' | 'assistant' | 'tool'; text: string }>;
+  needsAttention: boolean;
+  model?: string;
+}
+
 export type DesignWindowInfo =
-  | { ok: true; sessionId: string; streaming: boolean }
+  | { ok: true; sessionId: string; projectId?: string; streaming: boolean; chat?: DesignWindowChat }
+  | { ok: true; sessionId: null; projectId: string; streaming: false }
   | { ok: false; error: string };
 
 /** 主窗口按会话投影算出的画布活动（与 vetta ConversationEvent 的两类工具事件同形）。 */
@@ -594,17 +615,21 @@ export interface DesignWindowState {
   sessionId: string;
   streaming: boolean;
   events: DesignWindowActivityEvent[];
+  chat?: DesignWindowChat;
 }
 
 /** 独立设计窗口发起的派活；会话由 Main 按窗口绑定补全。 */
-export interface DesignWindowPromptInput {
-  text: string;
-  skipIfStreaming?: boolean;
-}
+export type DesignWindowPromptInput =
+  | { text: string; skipIfStreaming?: boolean }
+  | { connect: true; newChat?: true };
 
 export interface DesignWindowPromptRequest {
   requestId: string;
-  sessionId: string;
+  projectId?: string;
+  windowId?: number;
+  connect?: true;
+  newChat?: true;
+  sessionId: string | null;
   text: string;
   skipIfStreaming: boolean;
 }

@@ -1,7 +1,8 @@
 import { parse } from "@babel/parser";
 import { composeTranslate, type ElementLayer, validElementRule, validElementSource, validElementText } from "@design-engine/src/element-styles";
-import { literal } from "./layer-mutations";
+import { imageBindings, imageSource, literal } from "./layer-mutations";
 import type { LayerPatch, LayerStyle } from "./layer-source";
+import { validStyle } from "./layer-style";
 
 type Statement = ReturnType<typeof parse>["program"]["body"][number];
 type Expression = Extract<Statement, { type: "ExpressionStatement" }>["expression"];
@@ -46,8 +47,8 @@ function attrValue(attr?: Attribute) {
 
 // 不遍历任意 JS 子树：默认导出函数可以先声明状态、调用 hooks，但只接受无分支的直接返回。
 // 不进入属性、表达式或回调，即使 map 本次只渲染了一条也不能改写模板。
-function frameTree(source: string): Tree | null {
-	const { program } = parse(source, { sourceType: "module", plugins: ["jsx", "typescript"], attachComment: false });
+function frameTree(source: string, file = parse(source, { sourceType: "module", plugins: ["jsx", "typescript"], attachComment: false })): Tree | null {
+	const { program } = file;
 	const fn = program.body.find((s) => s.type === "ExportDefaultDeclaration")?.declaration;
 	if (!fn || (fn.type !== "FunctionDeclaration" && fn.type !== "FunctionExpression" && fn.type !== "ArrowFunctionExpression")) return null;
 	if (fn.async || fn.generator) return null;
@@ -219,6 +220,18 @@ const utilities: Record<string, RegExp> = {
 	lineHeight: /^leading-.+$/, fontStyle: /^(?:not-)?italic$/, textDecoration: /^(?:underline|overline|line-through|no-underline)$/,
 	border: /^border(?:-(?!collapse|separate|spacing).+)?$/, boxShadow: /^shadow(?:-.+)?$/,
 	width: /^w-.+$/, height: /^h-.+$/, paddingLeft: /^pl-.+$/, paddingRight: /^pr-.+$/, paddingTop: /^pt-.+$/, paddingBottom: /^pb-.+$/,
+	minWidth: /^min-w-.+$/, minHeight: /^min-h-.+$/, maxWidth: /^max-w-.+$/, maxHeight: /^max-h-.+$/,
+	display: /^(?:block|inline|inline-block|flex|inline-flex|grid|inline-grid|hidden|contents|flow-root)$/,
+	flexDirection: /^flex-(?:row|col)(?:-reverse)?$/, flexWrap: /^flex-(?:wrap|wrap-reverse|nowrap)$/,
+	justifyContent: /^justify-(?!items-|self-).+$/, alignItems: /^items-.+$/, alignSelf: /^self-.+$/,
+	flexGrow: /^grow(?:-.+)?$/, flexShrink: /^shrink(?:-.+)?$/, gap: /^gap-.+$/, rowGap: /^gap-y-.+$/, columnGap: /^gap-x-.+$/,
+	padding: /^p[xytrbl]?-.+$/, borderTop: /^border-t(?:-.+)?$/, borderBottom: /^border-b(?:-.+)?$/,
+	borderRight: /^border-r(?:-.+)?$/, borderLeft: /^border-l(?:-.+)?$/, outline: /^outline(?:-(?!offset-).+)?$/,
+	fontFamily: /^font-(?:sans|serif|mono|\[(?:family-name:)?["'a-zA-Z].+\])$/, textTransform: /^(?:uppercase|lowercase|capitalize|normal-case)$/,
+	whiteSpace: /^whitespace-.+$/, overflowWrap: /^(?:break-(?:normal|words)|wrap-(?:break-word|anywhere|normal))$/,
+	objectFit: /^object-(?:cover|contain|fill|none|scale-down)$/, objectPosition: /^object-(?:(?:top|bottom|center|left|right)(?:-\w+)?|\[.+\])$/,
+	filter: /^-?(?:filter|blur|brightness|contrast|saturate|grayscale|hue-rotate)(?:-.+)?$/, backdropFilter: /^backdrop-(?:blur|filter)(?:-.+)?$/,
+	mixBlendMode: /^mix-blend-.+$/, overflow: /^overflow-.+$/, boxSizing: /^box-(?:border|content)$/,
 };
 
 function cleanClasses(value: string, style: LayerStyle) {
@@ -228,6 +241,9 @@ function cleanClasses(value: string, style: LayerStyle) {
 	if (x) patterns.push(/^px-.+$/);
 	if (y) patterns.push(/^py-.+$/);
 	if (x && y) patterns.push(/^p-.+$/);
+	if (style.borderLeft !== undefined && style.borderRight !== undefined) patterns.push(/^border-x(?:-.+)?$/);
+	if (style.borderTop !== undefined && style.borderBottom !== undefined) patterns.push(/^border-y(?:-.+)?$/);
+	if (style.rowGap !== undefined && style.columnGap !== undefined) patterns.push(/^gap-.+$/);
 	if (style.width !== undefined && style.height !== undefined) patterns.push(/^size-.+$/);
 	return value.replace(/[^\r\n]+/g, (line) => {
 		const next = line.replace(/\S+[ \t]?/g, (token) => {
@@ -242,6 +258,9 @@ function styleEdits(source: string, { element, attrs }: Target, item: ElementLay
 	const css = readStyle(attrs);
 	if (!css) return null;
 	const { left = 0, top = 0, background, ...fields } = style;
+	// CSSOM discards comments. Keep hidden-paint metadata in the instance rule so it
+	// can be recovered after navigation and cannot be lost in a computed-style read.
+	if ([background, fields.boxShadow].some(css => typeof css === "string" && css.includes("/*vetd-hidden:"))) return null;
 	if (left || top) {
 		if (item.inline || typeof item.translate !== "string") return null;
 		const translate = composeTranslate(item.translate, Number(left), Number(top));
@@ -251,7 +270,10 @@ function styleEdits(source: string, { element, attrs }: Target, item: ElementLay
 			composeTranslate(existing.current, 0, 0) !== composeTranslate(item.translate, 0, 0))) return null;
 		fields.translate = translate;
 	}
-	if (background !== undefined) {
+	if (background !== undefined && !validStyle("color", background)) {
+		if (css.values.has("backgroundColor") || css.values.has("backgroundImage")) return null;
+		fields.background = background;
+	} else if (background !== undefined) {
 		if (css.values.has("background")) fields.background = background;
 		if (!css.values.has("background") || css.values.has("backgroundColor")) fields.backgroundColor = background;
 		fields.backgroundImage = "none";
@@ -275,7 +297,8 @@ function styleEdits(source: string, { element, attrs }: Target, item: ElementLay
 			continue;
 		}
 		// 在原处写入会被后面的简写覆盖，不能通过重排用户的属性来改变优先级。
-		const shorthand = key.startsWith("padding") ? "padding" : /^(font|lineHeight)/.test(key) ? "font" : "";
+		const shorthand = key.startsWith("padding") ? "padding" : /^(font|lineHeight)/.test(key) ? "font" :
+			/^border(Top|Right|Bottom|Left)$/.test(key) ? "border" : key.endsWith("Gap") ? "gap" : /^flex(Grow|Shrink)$/.test(key) ? "flex" : "";
 		if (entry.current === undefined || (css.values.get(shorthand)?.start ?? 0) > entry.start) return null;
 		if (entry.current !== value) edits.push({ ...entry, value: literal(value) });
 	}
@@ -288,20 +311,66 @@ function styleEdits(source: string, { element, attrs }: Target, item: ElementLay
 	return edits;
 }
 
-function isStatic(element: Element): boolean {
+function isStatic(element: Element, assets?: ReadonlyMap<string, string>): boolean {
 	const attrs = attributes(element);
 	if (!attrs || !intrinsic(element)) return false;
 	for (const [name, attr] of attrs) {
 		const value = attrValue(attr);
 		if (!value || simpleValue(value) || value.type === "BooleanLiteral") continue;
+		if (assets && tag(element) === "img" && name === "src" && value.type === "Identifier" && assets.has(value.name)) continue;
 		if (name !== "style") return false;
 		const css = readStyle(attrs);
 		if (!css || [...css.values.values()].some((v) => v.current === undefined)) return false;
 	}
 	return element.children.every((child) => child.type === "JSXText" ||
 		(child.type === "JSXExpressionContainer" && (child.expression.type === "JSXEmptyExpression" || simpleValue(child.expression))) ||
-		(child.type === "JSXElement" && isStatic(child)));
+		(child.type === "JSXElement" && isStatic(child, assets)));
 }
+
+/** Only explicit JSX children. Paths are revision-local, never DOM indexes supplied by a preview. */
+export function staticJsxTree(source: string) {
+	try {
+		const file = parse(source, { sourceType: "module", plugins: ["jsx", "typescript"], attachComment: false, tokens: true });
+		const root = frameTree(source, file);
+		if (root?.type !== "JSXElement") return null;
+		const assets = imageBindings(file);
+		const nodes = new Map<string, StaticJsxNode>();
+		function visit(element: Element, path: string, parent: string | null, staticParent: boolean) {
+			const attrs = attributes(element);
+			if (!attrs || !intrinsic(element)) return;
+			const css = readStyle(attrs);
+			const safe = staticParent || isStatic(element, assets);
+			const children: string[] = [];
+			let plain = true;
+			for (const child of element.children) {
+				if (child.type === "JSXText" && !child.value.trim() || child.type === "JSXExpressionContainer" && child.expression.type === "JSXEmptyExpression") continue;
+				if (child.type !== "JSXElement") { plain = false; continue; }
+				const key = (path ? path + "." : "") + children.length;
+				children.push(key);
+				visit(child, key, path, safe);
+			}
+			if (!safe || !css) return;
+			const style: LayerStyle = {};
+			for (const [key, value] of css.values) if (value.current !== undefined) style[key] = value.current;
+			const { line, column } = element.openingElement.loc!.start;
+			const name = attrValue(attrs.get("data-layer-name"));
+			const image = tag(element) === "img" && imageSource(element) && attrs.get("src")?.value;
+			nodes.set(path, { ...range(element), path, parent, children, plain, tag: tag(element), line, column,
+				image: image ? range(image) : undefined,
+				className: css.className?.value ?? "", style, css, name: name?.type === "StringLiteral" ? name.value : undefined,
+				nameRange: name?.type === "StringLiteral" ? range(attrs.get("data-layer-name")!.value!) : undefined,
+				tagEnd: element.openingElement.name.end!, close: element.closingElement?.start ?? null });
+		}
+		visit(root, "", null, false);
+		return { file, assets, nodes, eol: source.includes("\r\n") ? "\r\n" : "\n" };
+	} catch { return null; }
+}
+
+export type StaticJsxNode = Range & {
+	path: string; parent: string | null; children: string[]; plain: boolean; tag: string; line: number; column: number;
+	className: string; style: LayerStyle; css: NonNullable<ReturnType<typeof readStyle>>; name?: string; nameRange?: Range;
+	tagEnd: number; close: number | null; image?: Range;
+};
 
 function siblings({ element, parent }: Target) {
 	if (!parent) return null;

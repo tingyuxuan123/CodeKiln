@@ -3,6 +3,7 @@ import { ChevronRight, Circle, Eye, EyeOff, Group, Image, ListFilter, Lock, Lock
 import { useEffect, useLayoutEffect, useRef, useState, type DragEvent } from "react";
 import type { OpenLayerMenu } from "./LayerContextMenu";
 import type { EditableLayer } from "../vetd/layer-source";
+import type { DropPosition } from "../vetd/layer-structure";
 import { selectRange } from "./layer-align";
 import { dropTarget, type LayerCommand } from "./layer-commands";
 import { layerVisible } from "./layer-gestures";
@@ -20,6 +21,9 @@ interface Props {
 	setRenaming(index: number | null): void;
 	onRename?(index: number, name: string): void;
 	onReorder?(from: number, to: number): void;
+	onMove?(from: number, to: number, where: DropPosition): void;
+	canMove?(index: number): boolean;
+	canContain?(index: number): boolean;
 	onCommand?(index: number, action: LayerCommand): void;
 	tree?: ElementTree;
 	onVisibility?(index: number): void;
@@ -71,12 +75,12 @@ export function LayerPath({ layers, tree, index, onPick }: Pick<Props, "layers" 
 	</nav>;
 }
 
-export function LayerList({ layers, selectedIndices, locked, structural, onPick, onMenu, renaming, setRenaming, onRename, onReorder, onCommand, tree, onVisibility }: Props) {
+export function LayerList({ layers, selectedIndices, locked, structural, onPick, onMenu, renaming, setRenaming, onRename, onReorder, onCommand, tree, onVisibility, onMove, canMove, canContain }: Props) {
 	const { t } = useTranslation();
 	const [query, setQuery] = useState("");
 	const [simple, setSimple] = useState(true);
 	const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
-	const [drop, setDrop] = useState<{ index: number; above: boolean } | null>(null);
+	const [drop, setDrop] = useState<{ index: number; where: DropPosition } | null>(null);
 	const drag = useRef<number | null>(null);
 	const list = useRef<HTMLDivElement>(null);
 	const selected = selectedIndices.at(-1);
@@ -111,11 +115,13 @@ export function LayerList({ layers, selectedIndices, locked, structural, onPick,
 		if (renaming !== null) list.current?.querySelector("input")?.scrollIntoView({ block: "nearest" });
 	}, [renaming]);
 	const insertion = (event: DragEvent, index: number) => {
-		if (drag.current === null || needle) return null;
+		if (drag.current === null || drag.current === index || needle || tree?.[index]?.path.includes(drag.current)) return null;
 		event.preventDefault();
 		const rect = event.currentTarget.getBoundingClientRect();
-		const above = event.clientY < rect.top + rect.height / 2;
-		return { index, above };
+		const ratio = (event.clientY - rect.top) / Math.max(rect.height, 1);
+		const inside = !!onMove && ratio >= 0.25 && ratio < 0.75 && canContain?.(index) && !locked.has(index);
+		const where: DropPosition = inside ? "inside" : ratio < 0.5 ? "before" : "after";
+		return { index, where };
 	};
 	return <>
 		<div className="mx-2 mt-1 flex shrink-0 items-center gap-1">
@@ -132,6 +138,7 @@ export function LayerList({ layers, selectedIndices, locked, structural, onPick,
 				const { index, style } = layer;
 				const hidden = style.visibility === "hidden";
 				const frozen = locked.has(index);
+				const mutable = !frozen && (structural || (!!onMove && !!canMove?.(index)));
 				const Icon = icons[type];
 				const active = activeIndices.has(index);
 				const node = tree?.[index];
@@ -140,9 +147,9 @@ export function LayerList({ layers, selectedIndices, locked, structural, onPick,
 				const toggle = expanded ? "layer.collapseBranch" : "layer.expandBranch";
 				return <div key={node?.key ?? index} style={node ? { paddingLeft: 2 + Math.min(7, depth) * 10 } : undefined}
 					className={`group relative flex h-8 items-center rounded-md pl-2 pr-1 ${active ? "bg-selection text-selection-foreground" : "hover:bg-accent"}`}
-					draggable={structural && !needle && !frozen && renaming === null}
+					draggable={mutable && !needle && renaming === null}
 					onDragStart={(event) => {
-						if (frozen || !structural || needle) return;
+						if (!mutable || needle) return;
 						drag.current = index;
 						event.dataTransfer.effectAllowed = "move";
 						event.dataTransfer.setData("application/x-vetd-layer", String(index));
@@ -153,11 +160,12 @@ export function LayerList({ layers, selectedIndices, locked, structural, onPick,
 						const from = drag.current;
 						endDrag();
 						if (!boundary || from === null) return;
-						const to = dropTarget(layers.map((item) => item.index), from, index, boundary.above);
+						if (onMove && (tree || boundary.where === "inside")) { onMove(from, index, boundary.where); return; }
+						const to = dropTarget(layers.map((item) => item.index), from, index, boundary.where === "before");
 						if (from !== to) onReorder?.(from, to);
 					}}
 					onContextMenu={(event) => { if (renaming !== index) onMenu?.(index, event); }}>
-					{drop?.index === index && <div data-insertion="" className={`pointer-events-none absolute inset-x-0 z-10 h-0.5 bg-[var(--vetd-selected)] ${drop.above ? "top-0" : "bottom-0"}`} />}
+					{drop?.index === index && <div data-insertion={drop.where} className={`pointer-events-none absolute inset-x-0 z-10 ${drop.where === "inside" ? "inset-y-0 rounded-md ring-1 ring-inset ring-[var(--vetd-selected)] bg-selection/40" : `h-0.5 bg-[var(--vetd-selected)] ${drop.where === "before" ? "top-0" : "bottom-0"}`}`} />}
 					{node && !needle && (node.branch ? <button type="button" aria-expanded={expanded} aria-label={t(toggle)} title={t(toggle)} className={`${button} w-4`}
 						onClick={() => {
 							const next = new Set(collapsed);
@@ -177,7 +185,7 @@ export function LayerList({ layers, selectedIndices, locked, structural, onPick,
 									const next = selectedIndices.filter((i) => available.has(i) && i !== index);
 									onPick(layer, active ? next : [...next, index]);
 								} else onPick(layer);
-							}} onDoubleClick={(e) => { if (!e.ctrlKey && !e.metaKey && !e.shiftKey && !frozen && structural) setRenaming(index); }}>
+							}} onDoubleClick={(e) => { if (!e.ctrlKey && !e.metaKey && !e.shiftKey && mutable) setRenaming(index); }}>
 							<Icon className="size-3.5 shrink-0 text-muted-foreground" /><span className="min-w-0 truncate">{name}</span>
 						</button>}
 					{onCommand && <><button type="button" className={`${button} ${frozen ? "" : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100"}`}

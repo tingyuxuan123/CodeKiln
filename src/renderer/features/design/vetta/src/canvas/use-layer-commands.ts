@@ -1,7 +1,7 @@
 import { useTranslation } from "@vetta-org/plugin-sdk";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { notify } from "../plugin-context";
-import { deleteLayers, duplicateLayers, insertLayer, pasteLayers, reorderLayer, reorderLayers, replaceLayerImage, type EditableLayer, type IndexedPatch, type LayerStyle } from "../vetd/layer-source";
+import { deleteLayers, duplicateLayers, insertLayer, pasteLayers, reorderLayer, reorderLayers, replaceLayerImage, type EditableLayer, type IndexedPatch, type LayerSpec, type LayerStyle } from "../vetd/layer-source";
 import { layerTransition, type LayerTransition } from "../vetd/layer-remap";
 import type { LayerEditorProps } from "./LayerEditor";
 import { commandForKey, nudgeLayers, reorderIndices, styleForPaste, type DrawTool, type LayerCommand, type LayerDockTool, type LayerTool, type LayerZoom } from "./layer-commands";
@@ -11,7 +11,15 @@ import { layerVisible, type LayerBox } from "./layer-gestures";
 const clipboard = new WeakMap<LayerEditorProps["session"], { source: string; indices: readonly number[] }>();
 const styles = new WeakMap<LayerEditorProps["session"], LayerStyle>();
 
+export type TreeCommand = "group" | "ungroup" | "autoLayout";
 interface Commands {
+	studioActions?: {
+		insert?(spec: LayerSpec): void;
+		replaceImage?(asset: string): void;
+		command(action: TreeCommand): void;
+		escape(): void;
+		icons(): void;
+	};
 	props: LayerEditorProps;
 	source: string | null;
 	layers: readonly EditableLayer[];
@@ -28,10 +36,11 @@ interface Commands {
 	onElementKey?(event: KeyboardEvent): boolean;
 }
 
-export function useLayerCommands({ props, source, layers, ordered, structural, selectedIndices, locked, setLocked, clearDraft, replace, commitMany, pickMany, zoom, onElementKey }: Commands) {
+export function useLayerCommands({ props, source, layers, ordered, structural, selectedIndices, locked, setLocked, clearDraft, replace, commitMany, pickMany, zoom, onElementKey, studioActions }: Commands) {
 	const { t } = useTranslation();
 	const { frame, session, view: { containerRef }, panActive, handActive, onHandChange, importImage } = props;
 	const [tool, setTool] = useState<LayerTool>("select");
+	const drawable = structural || !!studioActions?.insert;
 	const image = useRef<string | null>(null);
 	// Frame-local; replacing the clipboard or departing from the last pasted source resets it.
 	const lastPaste = useRef<{ after: string; distance: number } | null>(null);
@@ -116,10 +125,38 @@ export function useLayerCommands({ props, source, layers, ordered, structural, s
 		request.current++;
 		onHandChange(next === "hand");
 		setTool(next === "hand" ? "select" : next);
-		if (next !== "select" && next !== "hand") pickMany([]);
+		if (next !== "select" && next !== "hand" && !studioActions?.insert) pickMany([]);
 	};
 	const shortcut = useEffectEvent((event: KeyboardEvent) => {
 		if ((panActive && !handActive) || !(event.target instanceof HTMLElement) || event.target.closest("input,textarea,select,[contenteditable=true],[data-layer-menu]")) return;
+		if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+		if (props.studio && studioActions) {
+			const { left, right, tools } = props.studio;
+			const target = event.target;
+			if (target.closest("[role=dialog],[role=menu],[role=listbox],[role=combobox],[role=textbox],[contenteditable]:not([contenteditable=false]),[popover]")) return;
+			if (![containerRef.current, left, right, tools].some((node) => node?.contains(target)) && !target.closest("[data-layer-surface],[data-studio-tools]")) return;
+			const key = event.key.toLowerCase(), mod = event.ctrlKey || event.metaKey;
+			if (key === "escape" && (handActive || tool !== "select" || (selectedIndices.length && !target.closest("[data-layer-surface]")))) {
+				event.preventDefault(); event.stopPropagation();
+				if (handActive || tool !== "select") choose("select");
+				else studioActions.escape();
+				return;
+			}
+			if (!event.altKey && !handActive && ((mod && key === "g") || (!mod && event.shiftKey && key === "a"))) {
+				if (!selectedIndices.length) return;
+				event.preventDefault(); event.stopPropagation();
+				if (!event.repeat) studioActions.command(key === "a" ? "autoLayout" : event.shiftKey ? "ungroup" : "group");
+				return;
+			}
+			if (!mod && !event.shiftKey && !event.altKey && key === "i") {
+				event.preventDefault(); event.stopPropagation();
+				if (!event.repeat) { choose("select"); studioActions.icons(); }
+				return;
+			}
+			// Frame actions, zoom and search remain owned by DesignCanvas.
+			if (mod && ["0", "1", "2", "+", "=", "-"].includes(key)) return;
+			if (!selectedIndices.length && (mod || key === "delete" || key === "backspace")) return;
+		}
 		if (!handActive && !event.defaultPrevented && !event.isComposing && !event.ctrlKey && !event.metaKey && !event.altKey && onElementKey?.(event)) {
 			event.preventDefault(); event.stopPropagation(); return;
 		}
@@ -148,18 +185,18 @@ export function useLayerCommands({ props, source, layers, ordered, structural, s
 				break;
 			case "hand": case "select": choose(command); break;
 			case "rect": case "line": case "text": case "ellipse": case "image":
-				if (structural) choose(command);
+				if (drawable) choose(command);
 				break;
 			default: if (!handActive) execute(command, selectedIndices);
 		}
 	});
 	useEffect(() => {
-		const container = containerRef.current;
+		const container = (props.studio && containerRef.current?.closest<HTMLElement>("[data-studio-body]")) || containerRef.current;
 		container?.addEventListener("keydown", shortcut, true);
 		return () => container?.removeEventListener("keydown", shortcut, true);
-	}, [containerRef]);
+	}, [containerRef, !!props.studio]);
 	const loadImage = async (file: File, replaceIndex?: number) => {
-		if (!importImage || !source || !structural) return;
+		if (!importImage || !source || !(replaceIndex === undefined ? drawable : structural || studioActions?.replaceImage)) return;
 		if (replaceIndex !== undefined && (locked.has(replaceIndex) || selectedIndices.length !== 1 || selectedIndices[0] !== replaceIndex || layers[replaceIndex]?.kind !== "image")) return;
 		const token = ++request.current;
 		const valid = () => request.current === token;
@@ -168,7 +205,8 @@ export function useLayerCommands({ props, source, layers, ordered, structural, s
 			if (!valid()) return;
 			if (!path) throw new Error("No active design");
 			if (replaceIndex !== undefined) {
-				replace(replaceLayerImage(source, replaceIndex, path));
+				if (studioActions?.replaceImage) studioActions.replaceImage(path);
+				else replace(replaceLayerImage(source, replaceIndex, path));
 				return;
 			}
 			image.current = path;
@@ -179,10 +217,11 @@ export function useLayerCommands({ props, source, layers, ordered, structural, s
 	};
 	const draw = (kind: DrawTool, box: LayerBox) => {
 		const extra = kind === "image" ? { asset: image.current ?? "" } : kind === "text" ? { text: t("layer.text") } : {};
+		if (studioActions?.insert) { studioActions.insert({ kind, ...box, ...extra }); choose("select"); return; }
 		const next = source && insertLayer(source, { kind, ...box, ...extra });
 		if (source) append(next);
 		choose("select");
 		if (next && kind === "text") return layers.length;
 	};
-	return { tool, choose, draw, loadImage, execute, reorder, canPaste: clipboard.has(session), canPasteStyle: styles.has(session) };
+	return { tool, drawable, choose, draw, loadImage, execute, reorder, canPaste: clipboard.has(session), canPasteStyle: styles.has(session) };
 }

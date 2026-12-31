@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { lstat, mkdir, open, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, open, readdir, rename, rm, stat, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type {
   DesignFsEntry,
@@ -15,7 +15,7 @@ import { IGNORED_DIR_NAMES } from '../filesWorkspace';
 import { DesignServiceError, isErrno, MAX_FILE_BYTES, MAX_LIST_FILES, tooLarge } from './errors';
 import { mimeType, readBounded } from './files';
 import { resolveDesignRoot } from './roots';
-import { checkedPath, isFrameSourcePath } from './security';
+import { checkedPath, isFrameSourcePath, isThemeSourcePath } from './security';
 
 // 同一画框可能由主窗口、独立窗口经不同的 session/project 根访问。按规范文件路径排队。
 const mutations = new Map<string, Promise<void>>();
@@ -49,10 +49,10 @@ async function mutateFiles<T>(
   }
 }
 
-async function replaceFrameSource(
+async function replaceSource(
   root: string,
   file: string,
-  { rel, before, after }: Extract<DesignFsRequest, { op: 'replaceFrameSource' }>
+  { rel, before, after }: Extract<DesignFsRequest, { op: 'replaceFrameSource' | 'replaceThemeCss' }>
 ): Promise<boolean> {
   if (Buffer.byteLength(before) > MAX_FILE_BYTES || Buffer.byteLength(after) > MAX_FILE_BYTES)
     tooLarge();
@@ -102,12 +102,44 @@ export async function designFsAtRoot(
     });
     return { ok: true };
   }
-  if (request.op === 'replaceFrameSource') {
+  if (request.op === 'createFrameSource' || request.op === 'deleteFrameSource') {
     if (!isFrameSourcePath(request.rel, root))
       throw new DesignServiceError('PERMISSION_DENIED', 'Expected a .vetd frame source');
+    const replaced = await mutateFiles(root, [request.rel], 'createOnly', async (file) => {
+      if (request.op === 'createFrameSource') {
+        if (Buffer.byteLength(request.after) > MAX_FILE_BYTES) tooLarge();
+        try {
+          await mkdir(path.dirname(file), { recursive: true });
+          await writeFile(file, request.after, { flag: 'wx' });
+          return true;
+        } catch (error) {
+          if (isErrno(error, 'EEXIST')) return false;
+          throw error;
+        }
+      }
+      if (Buffer.byteLength(request.before) > MAX_FILE_BYTES) tooLarge();
+      try {
+        if (
+          !(await lstat(file)).isFile() ||
+          !(await readBounded(file)).equals(Buffer.from(request.before))
+        )
+          return false;
+        await unlink(file);
+        return true;
+      } catch (error) {
+        if (isErrno(error, 'ENOENT')) return false;
+        throw error;
+      }
+    });
+    return { ok: true, replaced };
+  }
+  if (request.op === 'replaceFrameSource' || request.op === 'replaceThemeCss') {
+    const allowed = request.op === 'replaceFrameSource' ? isFrameSourcePath : isThemeSourcePath;
+    if (!allowed(request.rel, root))
+      throw new DesignServiceError('PERMISSION_DENIED', 'Expected a matching .vetd source');
     // 沿用独占新建的无别名校验，但只能替换已有普通文件。
     const replaced = await mutateFiles(root, [request.rel], 'createOnly', (file) =>
-      replaceFrameSource(root, file, request)
+      replaceSource(root, file, request)
     );
     return { ok: true, replaced };
   }

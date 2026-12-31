@@ -47,6 +47,110 @@ afterEach(() => {
   setCanvasController(null);
 });
 
+it('binds a sessionless editor to the authoritative project, not the previous Code chat', async () => {
+  resolveRootImpl = async (ref) => ({ ok: true, root: { ref, path: '/work' } });
+  await setDesignViewingSession(null, {}, false, { projectId: 'p', cwd: '/work' });
+  expect(isDesignViewingCwd('/work')).toBe(true);
+  await setDesignViewingSession(null, {}, false, { projectId: 'p', cwd: '/moved' });
+  expect(isDesignViewingCwd('/work')).toBe(false);
+});
+
+it.each(['B', null])(
+  'rejects same-cwd A canvas tools before dispatch while the studio is bound to %s',
+  async (bound) => {
+    resolveRootImpl = async (ref) => ({ ok: true, root: { ref, path: '/work' } });
+    await setDesignViewingSession(bound, {}, false, { projectId: 'p', cwd: '/work' });
+    setCanvasController({
+      cwd: '/work',
+      session: { vetdPath: '/work/demo.vetd', dirPath: '/work/demo.vetd' },
+    } as never);
+    for (const tool of ['vetd_create', 'vetd_screenshot', 'vetd_notes', 'vetd_status'] as const) {
+      const original = designTools.get(tool)!;
+      const handler = vi.fn(() => ({ ok: true, vetdPath: '/work/demo.vetd' }));
+      designTools.set(tool, { ...original, handler });
+      respondTool.mockClear();
+      try {
+        invoke?.({
+          requestId: `${tool}-${bound}`,
+          tool,
+          params: {},
+          session: { sessionId: 'A', cwd: '/work' },
+        });
+        await vi.waitFor(() => expect(respondTool).toHaveBeenCalledTimes(1));
+        expect(handler).not.toHaveBeenCalled();
+        const response = respondTool.mock.calls[0]?.[0] as {
+          result: { content: [{ text: string }] };
+        };
+        expect(JSON.parse(response.result.content[0].text)).toMatchObject({
+          ok: false,
+          retryable: true,
+        });
+      } finally {
+        designTools.set(tool, original);
+      }
+    }
+  }
+);
+
+it.each([true, false])(
+  'allows the bound studio chat, retaining traditional same-cwd Code targeting (studio=%s)',
+  async (studio) => {
+    resolveRootImpl = async (ref) => ({ ok: true, root: { ref, path: '/work' } });
+    await setDesignViewingSession(
+      studio ? 'A' : 'B',
+      {},
+      false,
+      studio ? { projectId: 'p', cwd: '/work' } : undefined
+    );
+    const original = designTools.get('vetd_create')!;
+    const handler = vi.fn(() => ({ ok: true, vetdPath: '/work/demo.vetd' }));
+    designTools.set('vetd_create', { ...original, handler });
+    setCanvasController({
+      cwd: '/work',
+      session: { vetdPath: '/work/demo.vetd', dirPath: '/work/demo.vetd' },
+    } as never);
+    try {
+      invoke?.({
+        requestId: `code-${studio}`,
+        tool: 'vetd_create',
+        params: {},
+        session: { sessionId: 'A', cwd: '/work' },
+      });
+      await vi.waitFor(() => expect(respondTool).toHaveBeenCalledTimes(1));
+      expect(handler).toHaveBeenCalledOnce();
+    } finally {
+      designTools.set('vetd_create', original);
+    }
+  }
+);
+
+it('does not let A bypass its original studio binding by exiting to Code during root resolution', async () => {
+  resolveRootImpl = async (ref) => ({ ok: true, root: { ref, path: '/work' } });
+  await setDesignViewingSession('A', {}, false, { projectId: 'p', cwd: '/work' });
+  const original = designTools.get('vetd_create')!;
+  const handler = vi.fn(() => ({ ok: false }));
+  designTools.set('vetd_create', { ...original, handler });
+  const root = Promise.withResolvers<DesignResult<{ root: DesignRootInfo }>>();
+  resolveRootImpl = async (ref) =>
+    ref.kind === 'session' && ref.sessionId === 'A'
+      ? root.promise
+      : { ok: true, root: { ref, path: '/work' } };
+  try {
+    invoke?.({
+      requestId: 'stale',
+      tool: 'vetd_create',
+      params: {},
+      session: { sessionId: 'A', cwd: '/work' },
+    });
+    await setDesignViewingSession('B', {}, false);
+    root.resolve({ ok: true, root: { ref: { kind: 'session', sessionId: 'A' }, path: '/work' } });
+    await vi.waitFor(() => expect(respondTool).toHaveBeenCalledOnce());
+    expect(handler).not.toHaveBeenCalled();
+  } finally {
+    designTools.set('vetd_create', original);
+  }
+});
+
 it('ignores stale resolveDesignRoot replies for the same session id', async () => {
   const first = Promise.withResolvers<DesignResult<{ root: DesignRootInfo }>>();
   const second = Promise.withResolvers<DesignResult<{ root: DesignRootInfo }>>();

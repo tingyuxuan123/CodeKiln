@@ -2,7 +2,7 @@ import {
 	ELEMENT_LIMIT, type ElementLayer, type ElementRule, type ElementStyle, composeTranslate, parseElementDrafts, validElementRevision,
 	validElementRule, validElementSource, validElementTag, validElementText, validElementValue,
 } from "./element-styles";
-import { formatShadows, parseShadows, parseStroke, validStyle } from "./layer-style";
+import { formatShadows, parseShadows, parseStroke, pixelFields, validStyle } from "./layer-style";
 
 type LabelNode = Text | HTMLInputElement | HTMLTextAreaElement;
 type TextEdits = Map<LabelNode, { original: string; shown: string }>;
@@ -264,7 +264,7 @@ function colorReader() {
 	};
 }
 
-function measuredStyle(style: ElementStyle, css: CSSStyleDeclaration, color: (value: string) => string) {
+function measuredStyle(style: ElementStyle, css: CSSStyleDeclaration, color: (value: string) => string, authored: CSSStyleDeclaration) {
 	const align = css.textAlign;
 	const textAlign = align === "start" || align === "end" ? ((align === "start") === (css.direction !== "rtl") ? "left" : "right") : align;
 	// Parse the whole paint before touching a colour. The shared parser understands
@@ -280,8 +280,24 @@ function measuredStyle(style: ElementStyle, css: CSSStyleDeclaration, color: (va
 		fontStyle: css.fontStyle, textAlign, textDecoration: css.textDecorationLine, lineHeight: css.lineHeight,
 		paddingTop: Number.parseFloat(css.paddingTop), paddingBottom: Number.parseFloat(css.paddingBottom),
 		paddingLeft: Number.parseFloat(css.paddingLeft), paddingRight: Number.parseFloat(css.paddingRight),
+		display: css.display, flexDirection: css.flexDirection, flexWrap: css.flexWrap, justifyContent: css.justifyContent,
+		alignItems: css.alignItems, alignSelf: css.alignSelf, flexGrow: Number.parseFloat(css.flexGrow), flexShrink: Number.parseFloat(css.flexShrink),
+		gap: Number.parseFloat(css.gap), rowGap: Number.parseFloat(css.rowGap), columnGap: Number.parseFloat(css.columnGap),
+		minWidth: Number.parseFloat(css.minWidth), minHeight: Number.parseFloat(css.minHeight), maxWidth: Number.parseFloat(css.maxWidth), maxHeight: Number.parseFloat(css.maxHeight),
+		whiteSpace: css.whiteSpace, overflowWrap: css.overflowWrap, textTransform: css.textTransform, outline: css.outline,
+		objectFit: css.objectFit, objectPosition: css.objectPosition, filter: css.filter, backdropFilter: css.backdropFilter,
+		mixBlendMode: css.mixBlendMode, overflow: css.overflow,
 		visibility: css.visibility, border, boxShadow: shadows?.length ? formatShadows(shadows) : css.boxShadow,
 	})) if (validElementValue(name, value, true)) style[name] = value;
+	if (!border) for (const side of ["borderTop", "borderRight", "borderBottom", "borderLeft"] as const) {
+		const stroke = parseStroke(css[side]);
+		if (stroke) style[side] = css[side].replace(stroke.color, color(stroke.color));
+	}
+	// Computed CSS loses variable names and expands shorthand colors; keep only validated authored values.
+	for (const name of ["color", "borderRadius", "background", "border", "outline", "borderTop", "borderBottom", "borderLeft", "borderRight", "boxShadow"] as const) {
+		const value = name === "background" ? authored.background || authored.backgroundColor : authored[name];
+		if ((value?.includes("var(") || value?.includes("gradient(")) && validElementValue(name, value, true)) style[name] = value;
+	}
 }
 
 export function measureElementLayers(): ElementLayer[] {
@@ -328,7 +344,7 @@ export function measureElementLayers(): ElementLayer[] {
 			width: round(rect.width), height: round(rect.height),
 		};
 		if (!Object.entries(style).every(([field, value]) => validStyle(field, value))) continue;
-		measuredStyle(style, computed, color);
+		measuredStyle(style, computed, color, node.style);
 		const lines = labelNodes(node);
 		const placeholder = lines[0]?.[0] === node;
 		const content = lines.map((line) => line.map(originalValue).join("")).join("\n");
@@ -338,6 +354,11 @@ export function measureElementLayers(): ElementLayer[] {
 		const container = kind === "group" && (node.childElementCount > 1 || node.matches("main,section,article,header,aside,footer,nav,form,ul,ol"));
 		const name = text?.trim() || label || (container ? node.id || node.localName : (node.textContent ?? "").trim().replace(/\s+/g, " "));
 		const layer: ElementLayer = { key, kind, name: name.slice(0, 120), style, parentKey: parent.key };
+		for (const axis of ["width", "height"] as const) {
+			const prefix = axis[0];
+			const mode = node.style[axis] || (node.classList.contains(`${prefix}-full`) ? "100%" : node.classList.contains(`${prefix}-fit`) ? "fit-content" : "");
+			if (validStyle(axis, mode)) layer[axis === "width" ? "widthMode" : "heightMode"] = mode;
+		}
 		if (parent.transformed) layer.transformedParent = true;
 		if (text !== undefined) layer.text = text;
 		if (placeholder && text !== undefined) {
@@ -416,11 +437,12 @@ function ruleCss({ node, path, current, rule }: RuleTarget, labels: Map<LabelNod
 			}
 		}
 	}
-	if (style.background !== undefined) set("background-image", "none");
+	const solid = style.background !== undefined && validStyle("color", style.background);
+	if (solid) set("background-image", "none");
 	for (const [name, value] of Object.entries(style)) {
 		if (name === "left" || name === "top") continue;
-		const prop = name === "background" ? "background-color" : name.replace(/[A-Z]/g, (c) => "-" + c.toLowerCase());
-		const px = typeof value === "number" && name !== "opacity" && name !== "fontWeight";
+		const prop = name === "background" && solid ? "background-color" : name.replace(/[A-Z]/g, (c) => "-" + c.toLowerCase());
+		const px = typeof value === "number" && pixelFields.has(name);
 		set(prop, String(value) + (px ? "px" : ""));
 	}
 	return "#root" + path.map((n) => " > :nth-child(" + n + ")").join("") + "{" + css.cssText + "}";

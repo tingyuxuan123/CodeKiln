@@ -5,6 +5,7 @@ import type {
 	PluginFsApi,
 } from "@vetta-org/plugin-sdk";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { setStudioCanvasOwner } from "../../host/canvas-target";
 import { setPendingDesignPath, takePendingDesignPath } from "../src/canvas/design-runtime";
 import { registerDesignTools } from "../src/tools";
 import { DESIGN_ONLY_TOOLS } from "../src/vetd/tool-gate";
@@ -62,6 +63,24 @@ describe("vetd_create activity-tab target", () => {
 		expect(takePendingDesignPath("C:/work/foreground")).toBeNull();
 		expect(takePendingDesignPath(SESSION_CWD)).toBe(vetdPath);
 		expect(enableTool.mock.calls.map(([toolName]) => toolName)).toEqual([...DESIGN_ONLY_TOOLS]);
+	});
+
+	it("does not publish a stale canvas request when the studio chat switched while scaffolding",async()=>{
+		setStudioCanvasOwner({sessionId:"A",cwd:SESSION_CWD});
+		try {
+			const write = Promise.withResolvers<void>();
+			const result = createHandler({
+				host: {fs:{stat:async()=>null,createDirectory:async()=>{},writeFile:()=>write.promise}},
+				session: {id:"A",cwd:SESSION_CWD},
+				trigger:{input:{name:"late",product:"desktop"}},
+				actions:{tools:{enable:enableTool}},
+			} as never);
+			setStudioCanvasOwner({sessionId:"B",cwd:SESSION_CWD});
+			write.resolve();
+			await result;
+			expect(takePendingDesignPath(SESSION_CWD)).toBeNull();
+			expect(openActivityTab).not.toHaveBeenCalled();
+		} finally { setStudioCanvasOwner(null); }
 	});
 
 	it("keeps the design-only tools gated when creation validation fails", async () => {

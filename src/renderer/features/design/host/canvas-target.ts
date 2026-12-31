@@ -29,8 +29,61 @@ export class DesignCanvasUnavailable extends Error {
 }
 type ToolSession = DesignToolRequestEvent['session'];
 
-function isViewing({ cwd }: ToolSession): boolean {
-  return isDesignViewingCwd(cwd);
+interface StudioOwner {
+  sessionId: string | null;
+  cwd: string;
+  isCurrent?(sessionId: string, cwd: string): boolean;
+}
+let studioOwner: StudioOwner | null = null;
+const ownerListeners = new Set<() => void>();
+
+export function setStudioCanvasOwner(owner: StudioOwner | null) {
+  if (
+    studioOwner?.sessionId === owner?.sessionId &&
+    studioOwner?.cwd === owner?.cwd &&
+    studioOwner?.isCurrent === owner?.isCurrent
+  )
+    return;
+  studioOwner = owner;
+  for (const listener of ownerListeners) listener();
+}
+
+/** Code keeps its cwd-only behavior. A studio tool belongs to one exact chat and visit. */
+export function captureStudioCanvas(sessionId: string, cwd: string) {
+  const owner = studioOwner;
+  return (canonicalCwd = cwd) =>
+    owner === studioOwner &&
+    (!owner ||
+      (owner.cwd === canonicalCwd &&
+        owner.sessionId === sessionId &&
+        (owner.isCurrent?.(sessionId, canonicalCwd) ?? true)));
+}
+
+export function captureToolOwner({ session, tool }: DesignToolRequestEvent) {
+  const current = captureStudioCanvas(session.sessionId, session.cwd);
+  // Resolve the authoritative cwd after capturing the visit. Don't compare a symlink alias.
+  return (cwd = session.cwd) =>
+    tool === 'vetd_sizes' ||
+    (studioOwner &&
+      studioOwner.cwd !== cwd &&
+      !renderedTools.has(tool) &&
+      tool !== 'vetd_create') ||
+    current(cwd);
+}
+
+export function assertToolOwner(current: () => boolean): void {
+  if (!current())
+    throw new DesignCanvasUnavailable(
+      'The design canvas is bound to another session. No canvas was switched.'
+    );
+}
+
+function retryKey(session: ToolSession) {
+  return studioOwner ? JSON.stringify([session.cwd, session.sessionId]) : session.cwd;
+}
+
+function isViewing({ cwd, sessionId }: ToolSession): boolean {
+  return isDesignViewingCwd(cwd) && captureStudioCanvas(sessionId, cwd)();
 }
 
 function assertViewing(session: ToolSession): void {
@@ -92,7 +145,8 @@ async function openCanvas(
     throw new DesignCanvasUnavailable('The requested design is outside this session workspace.');
   const isOpen = () => getCanvasController(cwd)?.session.vetdPath === path;
   if (isOpen()) return;
-  setPendingDesignPath(path, cwd);
+  const current = captureStudioCanvas(session.sessionId, cwd);
+  setPendingDesignPath(path, cwd, () => current() && !signal.aborted);
   ctx.ui.openActivityTab(CANVAS_TAB_ID, { cwd, width: 'max' });
   await new Promise<void>((resolve, reject) => {
     let unsubscribe = () => {};
@@ -102,6 +156,7 @@ async function openCanvas(
       done = true;
       clearTimeout(timer);
       unsubscribe();
+      ownerListeners.delete(check);
       signal.removeEventListener('abort', cancel);
       if (error) reject(error);
       else resolve();
@@ -118,8 +173,8 @@ async function openCanvas(
       WAIT_MS
     );
     signal.addEventListener('abort', cancel, { once: true });
-    unsubscribe = onCanvasController(() => {
-      if (!isViewing(session)) {
+    const check = () => {
+      if (!current() || !isViewing(session)) {
         finish(
           new DesignCanvasUnavailable(
             'The user switched to another project. Switch back to this session before retrying.',
@@ -127,7 +182,9 @@ async function openCanvas(
           )
         );
       } else if (isOpen()) finish();
-    });
+    };
+    ownerListeners.add(check);
+    unsubscribe = onCanvasController(check);
     // onCanvasController immediately replays, including an already-ready controller.
     if (done) unsubscribe();
     if (signal.aborted) cancel();
@@ -156,15 +213,18 @@ export async function prepareDesignCanvas(
   if (!renderedTools.has(request.tool) && request.tool !== 'vetd_status') return;
   if (request.tool === 'vetd_status' && !isViewing(request.session)) return;
   assertViewing(request.session);
-  const created = createdTargets.get(cwd);
+  const key = retryKey(request.session);
+  const created = createdTargets.get(key);
   if (created) {
     await openCanvas(request.session, created, ctx, signal);
-    createdTargets.delete(cwd);
+    createdTargets.delete(key);
     return;
   }
   if (getCanvasController(cwd)) return;
+  const current = captureToolOwner(request);
   const files = await findVetdFiles(ctx.fs, cwd);
   signal.throwIfAborted();
+  assertToolOwner(current);
   if (!files.length) {
     if (request.tool === 'vetd_status') return;
     throw new DesignCanvasUnavailable(
@@ -184,7 +244,8 @@ export async function finishDesignCreate(
   request: DesignToolRequestEvent,
   result: unknown,
   ctx: PluginContext,
-  signal: AbortSignal
+  signal: AbortSignal,
+  current: () => boolean
 ): Promise<unknown> {
   if (
     request.tool !== 'vetd_create' ||
@@ -196,11 +257,12 @@ export async function finishDesignCreate(
     typeof result.vetdPath !== 'string'
   )
     return result;
-  const { cwd } = request.session;
-  createdTargets.set(cwd, result.vetdPath);
   try {
+    assertToolOwner(current);
+    const key = retryKey(request.session);
+    createdTargets.set(key, result.vetdPath);
     await openCanvas(request.session, result.vetdPath, ctx, signal);
-    createdTargets.delete(cwd);
+    createdTargets.delete(key);
     return result;
   } catch (error) {
     signal.throwIfAborted();

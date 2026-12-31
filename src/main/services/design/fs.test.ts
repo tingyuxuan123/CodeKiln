@@ -44,6 +44,46 @@ async function frameFixture() {
   return { dir, file, frames };
 }
 
+it('画板独占创建和条件删除在不同权威根之间串行，不误删另一窗口的更新', async () => {
+  const { dir, file } = await frameFixture();
+  const create = { op: 'createFrameSource', root, rel: edit.rel, after: 'new' } as const;
+  const del = { op: 'deleteFrameSource', root, rel: edit.rel, before: edit.before } as const;
+  expect(await designFsAtRoot(dir, create)).toEqual({ ok: true, replaced: false });
+  const [write, remove] = await Promise.all([
+    designFsAtRoot(dir, edit),
+    designFsAtRoot(path.join(dir, 'a.vetd'), { ...del, rel: 'frames/home.tsx' }),
+  ]);
+  expect([write, remove].filter((r) => r.ok && 'replaced' in r && r.replaced)).toHaveLength(1);
+  if (write.ok && 'replaced' in write && write.replaced) {
+    expect(await readFile(file, 'utf8')).toBe(edit.after);
+    expect(await designFsAtRoot(dir, { ...del, before: edit.after })).toEqual({
+      ok: true,
+      replaced: true,
+    });
+  }
+  const results = await Promise.all([
+    designFsAtRoot(dir, create),
+    designFsAtRoot(dir, { ...create, after: 'other' }),
+  ]);
+  expect(results.filter((r) => r.ok && 'replaced' in r && r.replaced)).toHaveLength(1);
+  expect(await designFsAtRoot(dir, del)).toEqual({ ok: true, replaced: false });
+  expect(['new', 'other']).toContain(await readFile(file, 'utf8'));
+});
+
+it('并发主题修改只接受一个相同基线，普通项目根的 theme.css 不可替换', async () => {
+  const { dir } = await frameFixture();
+  const theme = { ...edit, op: 'replaceThemeCss', rel: 'a.vetd/theme.css' } as const;
+  const file = path.join(dir, theme.rel);
+  await writeFile(file, theme.before);
+  const results = await Promise.all(
+    ['a', 'b'].map((after) => designFsAtRoot(dir, { ...theme, after }))
+  );
+  const winners = results.map((r) => r.ok && 'replaced' in r && r.replaced);
+  expect(winners.filter(Boolean)).toHaveLength(1);
+  expect(await readFile(file, 'utf8')).toBe(winners[0] ? 'a' : 'b');
+  await expect(designFsAtRoot(dir, { ...theme, rel: 'theme.css' })).rejects.toThrow();
+});
+
 it('同一文件在不同窗口和不同权威根中竞争同一基线，只有一次替换成功', async () => {
   const { dir, file, frames } = await frameFixture();
   const results = await Promise.all(

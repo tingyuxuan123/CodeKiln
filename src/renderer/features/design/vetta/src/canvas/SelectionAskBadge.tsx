@@ -43,6 +43,7 @@ import {
 } from "./selection-ask";
 
 interface SelectionAskBadgeProps {
+	studio?: { x: number; y: number; zoom: number; width: number; height: number };
 	notes: NotesStore;
 	selection: CanvasSelection;
 	frames: readonly VetdFrameEntry[];
@@ -59,6 +60,7 @@ interface SelectionAskBadgeProps {
 }
 
 function SelectionAskBadgeView({
+	studio,
 	notes,
 	selection,
 	frames,
@@ -115,9 +117,14 @@ function SelectionAskBadgeView({
 	};
 
 	if (!target) return null;
-	const inMenu = target.kind === "frame";
+	const inMenu = target.kind === "frame" && !studio;
 	const point = askBadgePoint(target);
 	const popover = askPopoverPoint(target);
+	if (studio) {
+		// A docked inspector clips the canvas: flip the composer inside its measured region.
+		popover.x = Math.max(8 - studio.x, Math.min(studio.width - 292 - studio.x, popover.x * studio.zoom)) / studio.zoom;
+		popover.y = Math.max(8 - studio.y, Math.min(studio.height - 212 - studio.y, popover.y * studio.zoom)) / studio.zoom;
+	}
 	// 徽标未打开时跟着实时闸口走（agent 一开跑就变成备注入口）；打开后由冻结的文案接管。
 	const badgeMode = open ? mode : resolveAskMode(blockedReason);
 	/**
@@ -151,6 +158,7 @@ function SelectionAskBadgeView({
 		<>
 			{visible && !inMenu ? (
 				<button
+					data-selection-ask=""
 					type="button"
 					className="pointer-events-auto absolute z-30 flex cursor-pointer items-center gap-1 whitespace-nowrap rounded-full bg-primary px-2 py-1 text-[11px] font-medium text-primary-foreground shadow-lg ring-1 ring-black/10 transition-opacity hover:opacity-90"
 					style={{ left: point.x, top: point.y, transform: badgeTransform, transformOrigin: "0 0" }}
@@ -160,7 +168,7 @@ function SelectionAskBadgeView({
 					onClick={() => onOpenChange(!open)}
 				>
 					<NoteIntentIcon intent={badgeMode} />
-					{t(badgeMode === "ask" ? "canvas.ask.badge" : "canvas.ask.badge.note")}
+					{t(badgeMode === "ask" ? studio ? "studio.ask" : "canvas.ask.badge" : "canvas.ask.badge.note")}
 				</button>
 			) : null}
 

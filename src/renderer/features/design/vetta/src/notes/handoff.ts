@@ -1,5 +1,6 @@
 import { useTranslation } from "@vetta-org/plugin-sdk";
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
+import { DesignProjectOwner } from "../../../host/owned-context";
 import { useActivityTab } from "../../sdk/activity-tab";
 import { getPluginCtx, notify } from "../plugin-context";
 import type { NotesStore } from "./notes-store";
@@ -34,6 +35,7 @@ export interface NotesHandoff {
 export function useNotesHandoff(cwd: string | null): NotesHandoff {
 	const { t } = useTranslation();
 	const { sessionId } = useActivityTab();
+	const projectId = useContext(DesignProjectOwner);
 	const [conversation, setConversation] = useState<{ cwd: string | null; isStreaming: boolean } | null>(null);
 
 	useEffect(() => {
@@ -77,13 +79,17 @@ export function useNotesHandoff(cwd: string | null): NotesHandoff {
 		// sendPrompt 要整轮跑完才 resolve，不 await；发送失败单独报（与设计体系 Dialog 同型）。
 		const conversationApi = getPluginCtx().conversation;
 		const fail = (error: unknown): void => notify({ message: t("notes.handoff.failed"), error });
-		const sendToCanvas = (target?: { sessionId: string; cwd: string; skipIfStreaming: true }): void => {
+		const sendToCanvas = (target?: Parameters<typeof conversationApi.sendPrompt>[1]): void => {
 			void (target ? conversationApi.sendPrompt(prompt, target) : conversationApi.sendPrompt(prompt)).then((result) => {
 				if (result?.status === "failed" && result.error) fail(result.error.message);
 			}).catch(fail);
 		};
 		if (sessionId && cwd !== null) {
 			sendToCanvas({ sessionId, cwd, skipIfStreaming: true });
+			return;
+		}
+		if (projectId && cwd !== null) {
+			sendToCanvas({ projectId, cwd, skipIfStreaming: true });
 			return;
 		}
 		if (sendNeedsSession && cwd !== null) {

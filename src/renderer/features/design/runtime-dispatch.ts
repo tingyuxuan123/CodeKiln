@@ -5,6 +5,8 @@ import type {
 } from '@shared/types/design';
 import {
   acquireDesignCanvas,
+  assertToolOwner,
+  captureToolOwner,
   DesignCanvasUnavailable,
   finishDesignCreate,
   prepareDesignCanvas,
@@ -18,7 +20,8 @@ import type { PluginAgentHandlerContext, PluginCodingAgentHookEvent } from './ve
 export async function dispatchDesignTool(
   request: DesignToolRequestEvent,
   signal: AbortSignal,
-  ctx: PluginContext
+  ctx: PluginContext,
+  current: () => boolean = captureToolOwner(request)
 ): Promise<DesignToolResult> {
   signal.throwIfAborted();
   const tool = designTools.get(request.tool);
@@ -69,6 +72,7 @@ export async function dispatchDesignTool(
   let onAbort: (() => void) | undefined;
   let release: (() => void) | undefined;
   try {
+    assertToolOwner(current);
     if (usesDesignCanvas(request)) release = await acquireDesignCanvas(signal);
     signal.throwIfAborted();
     const aborted = new Promise<never>((_, reject) => {
@@ -78,11 +82,13 @@ export async function dispatchDesignTool(
     });
     const result = await Promise.race([
       Promise.resolve().then(async () => {
+        assertToolOwner(current);
         await prepareDesignCanvas(request, ctx, signal);
         signal.throwIfAborted();
+        assertToolOwner(current);
         const value = await tool.handler(context);
         signal.throwIfAborted();
-        return finishDesignCreate(request, value, ctx, signal);
+        return finishDesignCreate(request, value, ctx, signal, current);
       }),
       aborted,
     ]);

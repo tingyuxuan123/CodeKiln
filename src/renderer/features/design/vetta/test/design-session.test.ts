@@ -84,6 +84,44 @@ describe("本机视口和外部画布更新", () => {
 		return { ctx, fs, written, session, notify, changes };
 	}
 
+	it('画布保存状态不会在未写完或写入失败时谎报成功',async()=>{
+		const {session,fs}=await open();
+		const error=vi.spyOn(console,'error').mockImplementation(()=>{});
+		try{
+			fs.writeFile.mockRejectedValueOnce(new Error('disk full'));
+			session.updateFramePlacement('index',{x:55});
+			expect(session.saveState).toBe('saving');
+			await session.waitForEdits();
+			expect(session.saveState).toBe('failed');
+			session.updateFramePlacement('index',{x:66});
+			await session.waitForEdits();
+			expect(session.saveState).toBe('saved');
+		}finally{error.mockRestore();session.dispose();}
+	});
+
+	it("旧稿不新增空分组，分组跨重开保留且不接受重复归属、幽灵画板或损坏的组", async () => {
+		const { session, ctx, written } = await open();
+		expect(session.manifest.frameGroups).toBeUndefined();
+		const groups = [
+			{ id: "a", name: " Home ", frameIds: ["index", "gone", "index"], collapsed: true },
+			{ id: "b", name: "Second", frameIds: ["index"] },
+		];
+		const expected = [{ id: "a", name: "Home", frameIds: ["index"], collapsed: true }, { id: "b", name: "Second", frameIds: [] }];
+		expect(session.setFrameGroups).toBeTypeOf("function");
+		session.setFrameGroups(groups);
+		await session.waitForEdits();
+		expect(JSON.parse(written[MANIFEST]).frameGroups).toEqual(expected);
+		session.dispose();
+		written[MANIFEST] = JSON.stringify({ ...manifest, frameGroups: [null, {}, ...groups, groups[0], {id:"bad",name:"x",frameIds:"index"}] });
+		const reopened = new DesignSession(ctx, VETD);
+		await reopened.open();
+		expect(reopened.manifest.frameGroups).toEqual(expected);
+		reopened.setFrameGroups([]);
+		await reopened.waitForEdits();
+		expect(JSON.parse(written[MANIFEST]).frameGroups).toBeUndefined();
+		reopened.dispose();
+	});
+
 	it("平移缩放不改清单，重开同一目录优先恢复本机视口，编辑仍保留原始 canvas", async () => {
 		const { session, fs, written, ctx } = await open();
 		session.saveViewport(local);

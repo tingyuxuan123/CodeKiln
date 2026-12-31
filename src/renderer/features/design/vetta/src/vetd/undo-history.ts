@@ -1,5 +1,5 @@
 import type { LayerTransition } from "./layer-remap";
-import type { VetdFrameEntry } from "./manifest-types";
+import type { VetdFrameEntry, VetdFrameGroup } from "./manifest-types";
 
 /**
  * 画布上用户操作的撤销 / 重做栈（纯逻辑，不碰文件系统）。
@@ -10,7 +10,7 @@ import type { VetdFrameEntry } from "./manifest-types";
  */
 
 /** 一次用户操作的类别；界面据此显示「撤销 xxx」。 */
-export type UndoKind = "move" | "resize" | "arrange" | "sort" | "radius" | "size" | "expand" | "create" | "delete" | "rename" | "layer";
+export type UndoKind = "move" | "resize" | "arrange" | "sort" | "radius" | "size" | "expand" | "create" | "delete" | "rename" | "layer" | "groups" | "theme";
 
 /** manifest 里属于「用户在画布上调的」那几个字段。radius 缺省 = 默认圆角，expanded 缺省 = 收起。 */
 export interface FrameFields {
@@ -29,7 +29,9 @@ export type UndoEntry =
 			changes: { id: string; before: FrameFields; after: FrameFields }[];
 	  }
 	| { type: "create"; id: string; source: string; fields: FrameFields }
-	| { type: "delete"; id: string; source: string; fields: FrameFields }
+	| { type: "delete"; id: string; source: string; fields: FrameFields; member?: {group: string; index: number} }
+	| { type: "groups"; before?: VetdFrameGroup[]; after?: VetdFrameGroup[] }
+	| { type: "theme"; before: string; after: string }
 	| { type: "layer"; id: string; before: string; after: string; transition?: LayerTransition }
 	| { type: "rename"; id: string; before: string; after: string };
 
@@ -44,7 +46,8 @@ export type LayerNudge = { at: number; indices: readonly number[] };
 const SOURCE_LIMIT = 16 * 1024 * 1024;
 
 function sourceLength(entry: UndoEntry): number {
-	if (entry.type === "layer") return entry.before.length + entry.after.length;
+	if (entry.type === "layer" || entry.type === "theme") return entry.before.length + entry.after.length;
+	if (entry.type === "groups") return JSON.stringify(entry).length;
 	return entry.type === "create" || entry.type === "delete" ? entry.source.length : 0;
 }
 

@@ -5,6 +5,7 @@ import { moonvyFrame } from "@shared/design/moonvyLayers";
 import { LayerEditor, type LayerEditorProps } from "../src/canvas/LayerEditor";
 import { LayerLocks } from "../src/canvas/layer-locks";
 import { parseLayers } from "../src/vetd/layer-source";
+import { blankFrameSource } from "../src/vetd/scaffold";
 import { elementRules, updateElementRule, type ElementLayer } from "@design-engine/src/element-styles";
 import { elementRevision } from "@design-engine/src/source-revision";
 import { createLayerPreview } from "@design-engine/src/layer-preview";
@@ -29,11 +30,11 @@ afterEach(() => {
 	notify.mockClear();
 });
 
-async function mount(initial = source, slowSave?: Promise<boolean>, unmeasured: boolean | "hidden" = false, importImage?: LayerEditorProps["importImage"], elements: ElementLayer[] = []) {
+async function mount(initial = source, slowSave?: Promise<boolean>, unmeasured: boolean | "hidden" = false, importImage?: LayerEditorProps["importImage"], elements: ElementLayer[] = [], studio?: LayerEditorProps["studio"]) {
 	let file = initial;
 	const host = document.createElement("div");
 	const world = document.createElement("div");
-	document.body.append(host, world);
+	(studio?.left?.parentElement ?? document.body).append(host, world);
 	const root = createRoot(host);
 	cleanups.push(() => { act(() => root.unmount()); host.remove(); world.remove(); });
 	const saveLayerEdit = vi.fn(async (_: string, before: string, after: string, options?: { transition?: LayerTransition; nudge?: readonly number[]; verify?: () => Promise<boolean> }) => {
@@ -50,6 +51,7 @@ async function mount(initial = source, slowSave?: Promise<boolean>, unmeasured: 
 		onReplay?.("home", before, next, remap);
 	});
 	const props: LayerEditorProps = {
+		studio,
 		frame: { id: "home", file: "frames/home.tsx", title: "找车", x: 0, y: 0, width: 750, height: 1547, meta: { title: "找车", width: 750, height: 1547 } },
 		session: { readFrameSource: async () => file, saveLayerEdit, onLayerReplay: (listener) => {
 			onReplay = listener;
@@ -73,6 +75,203 @@ async function mount(initial = source, slowSave?: Promise<boolean>, unmeasured: 
 	const row = (index: number) => host.querySelector<HTMLButtonElement>(`[data-layer-row="${index}"]`)!;
 	return { host, world, props, row, saveLayerEdit, previewLayer, view: props.view, fit: () => props.fitRef?.current?.(), read: () => file, replay, external: (value: string) => { file = value; }, render, close: () => act(() => root.render(null)) };
 }
+
+function studioHost() {
+	const [left, right, tools] = Array.from({ length: 3 }, () => document.createElement("div"));
+	const body = document.createElement("div");
+	body.dataset.studioBody = "";
+	body.append(left, right, tools);
+	document.body.append(body);
+	cleanups.push(() => body.remove());
+	return { left, right, tools, onSelection: vi.fn(), onAsk: vi.fn(), onBusyChange: vi.fn(), onToolChange: vi.fn() };
+}
+
+it("studios portal without fitting or taking over frame gestures, consume each local pick once and retire the inspector on Escape", async () => {
+	const studio = studioHost();
+	const { view, props, host, world, render } = await mount(source, undefined, false, undefined, [], studio);
+	const surface = world.querySelector<HTMLElement>("[data-layer-surface]")!;
+	expect(view.commitViewport).not.toHaveBeenCalled();
+	expect(host.querySelector("[data-layer-panel]")).toBeNull();
+	expect(studio.left.querySelectorAll("[data-layer-row]")).toHaveLength(2);
+	expect(studio.tools.querySelector('[data-layer-tool="rect"]')).toBeTruthy();
+	expect(studio.right.childElementCount).toBe(0);
+	expect(surface.style.pointerEvents).toBe("none");
+	props.studio!.pick = { x: 302, y: 423, deep: true, nonce: 1, hover: true };
+	await render(0);
+	expect(surface.querySelector('[data-layer-hover="1"]')).toBeTruthy();
+	expect(studio.right.childElementCount).toBe(0);
+	props.studio!.pick = { x: 302, y: 423, deep: true, nonce: 2 };
+	await render(0);
+	expect(studio.onSelection).toHaveBeenLastCalledWith({ targets: [expect.stringContaining("frames/home.tsx:")], box: { x: 300, y: 420, width: 150, height: 30 }, anchor: expect.objectContaining({ kind: "element", frameId: "home", element: expect.objectContaining({ text: "立即查询", source: expect.stringContaining("frames/home.tsx:") }) }) });
+	expect(surface.style.pointerEvents).toBe("auto");
+	expect(studio.right.childElementCount).toBe(1);
+	act(() => { surface.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+	await render(0);
+	expect(studio.onSelection).toHaveBeenLastCalledWith(null);
+	expect(surface.style.pointerEvents).toBe("none");
+	expect(studio.right.childElementCount).toBe(0);
+});
+
+const studioKey = (el: HTMLElement, key: string, extra: KeyboardEventInit = {}) => act(async () => {
+	el.dispatchEvent(new KeyboardEvent("keydown", { key, ...extra, bubbles: true, cancelable: true }));
+});
+
+it.each(["g", "A"])("runs %s from a portal layer row as a single structural edit", async (key) => {
+	const studio = studioHost();
+	const { read, saveLayerEdit } = await mount(source, undefined, false, undefined, [], studio);
+	const rows = studio.left.querySelectorAll<HTMLButtonElement>("[data-layer-row]");
+	act(() => rows[0].click());
+	act(() => { rows[1].dispatchEvent(new MouseEvent("click", { bubbles: true, shiftKey: true })); });
+	await studioKey(rows[1], key, key === "g" ? { metaKey: true } : { shiftKey: true });
+	expect(saveLayerEdit).toHaveBeenCalledOnce();
+	expect(read()).toContain(key === "g" ? 'data-layer-name="编组"' : 'data-layer-name="自动布局"');
+});
+
+it("draws into a selected measured container; Escape steps up from the tools and the tree, not the frame", async () => {
+	const studio = studioHost();
+	const file = 'export default () => <main className="flex"><section><span>Hello</span></section></main>';
+	const items: ElementLayer[] = ["main", "section", "span"].map((tag, i) => ({
+		tag, instances: 1, key: `1.${i + 1}:abcd1234`, parentKey: i ? `1.${i}:abcd1234` : null, kind: i === 2 ? "text" : "group", name: tag,
+		source: `frames/home.tsx:1:${file.indexOf("<" + tag)}`, revision: elementRevision(file),
+		style: { left: i * 8, top: i * 8, width: 160, height: 64 },
+	}));
+	const { props, world, read, render } = await mount(file, undefined, false, undefined, items, studio);
+	props.bridge = { ...props.bridge, hitElementLayers: async () => [items[2].key, items[1].key, items[0].key] };
+	props.studio!.pick = { x: 20, y: 25, deep: false, nonce: 1 };
+	await render(0);
+	const row = (i: number) => studio.left.querySelector<HTMLButtonElement>(`[data-layer-row="${i}"]`)!;
+	expect(row(0).getAttribute("aria-pressed")).toBe("true");
+	props.studio!.pick = { x: 20, y: 25, deep: true, nonce: 2 };
+	await render(0);
+	expect(row(2).getAttribute("aria-pressed")).toBe("true");
+	const count = studio.onSelection.mock.calls.length;
+	await render(1);
+	expect(studio.onSelection).toHaveBeenCalledTimes(count);
+	await studioKey(row(2), "Escape");
+	expect(row(1).getAttribute("aria-pressed")).toBe("true");
+	const rect = studio.tools.querySelector<HTMLButtonElement>('[data-layer-tool="rect"]')!;
+	expect(rect.disabled).toBe(false);
+	act(() => rect.click());
+	expect(studio.onToolChange).toHaveBeenLastCalledWith(true);
+	await studioKey(rect, "Escape");
+	expect(row(1).getAttribute("aria-pressed")).toBe("true");
+	await studioKey(rect, "Escape");
+	expect(row(0).getAttribute("aria-pressed")).toBe("true");
+	act(() => row(1).click());
+	act(() => rect.click());
+	const surface = world.querySelector<HTMLElement>("[data-layer-surface]")!;
+	for (const type of ["pointerdown", "pointerup"]) await act(async () => {
+		surface.dispatchEvent(new PointerEvent(type, { clientX: 15, clientY: 15, bubbles: true, pointerId: 3, button: 0 }));
+	});
+	expect(studio.onBusyChange.mock.calls).toEqual([[true], [false]]);
+	expect(read()).toMatch(/<span>Hello<\/span><div style=\{\{"width":120,"height":80,"background":"#d9d9d9"\}\} \/><\/section>/);
+});
+
+it.each([true, false])("restores exact search targets once, only when ready and without stealing focus (rendered: %s)", async (rendered) => {
+	const studio = studioHost();
+	const file = 'export default () => <main><span>One</span><span>Two</span></main>';
+	const items: ElementLayer[] = ["One", "Two"].map((text, i) => ({
+		tag: "span", instances: 1, key: `1.${i + 1}:abcd1234`, kind: "text", name: text, text,
+		source: `frames/home.tsx:1:${file.indexOf("<span>" + text)}`, revision: elementRevision(file),
+		style: { left: i * 80, top: 0, width: 80, height: 64 },
+	}));
+	const input = document.createElement("input");
+	studio.left.parentElement!.append(input);
+	input.focus();
+	const targets = rendered ? [items[0].source!, items[1].key] : parseLayers(source).map((layer) => `frames/home.tsx:${layer.line}:${layer.column}`);
+	const { render } = await mount(rendered ? file : source, undefined, false, undefined, items, { ...studio, restore: { nonce: 1, targets } });
+	expect(document.activeElement).toBe(input);
+	expect(studio.onSelection.mock.lastCall?.[0]?.targets).toEqual(rendered ? items.map((item) => item.key) : targets);
+	act(() => studio.left.querySelector<HTMLButtonElement>("[data-layer-row]")!.click());
+	await render(1);
+	expect(studio.onSelection.mock.lastCall?.[0]?.targets).toHaveLength(1);
+});
+
+it.each([false, true])("Ctrl-click targets the frontmost layer; popup keys do not delete the selection (rendered: %s)", async (rendered) => {
+	const studio = studioHost();
+	const file = 'export default () => <main><span>One</span><span>Two</span></main>';
+	const items: ElementLayer[] = ["One", "Two"].map((text, i) => ({
+		tag: "span", instances: 1, key: `1.${i + 1}:abcd1234`, kind: "text", name: text, text,
+		source: `frames/home.tsx:1:${file.indexOf("<span>" + text)}`, revision: elementRevision(file),
+		style: { left: 300, top: 420, width: 150, height: 30 },
+	}));
+	const { read, saveLayerEdit, world, props, render } = await mount(rendered ? file : source, undefined, false, undefined, items, studio);
+	props.bridge = { ...props.bridge, hitElementLayers: async () => [items[1].key, items[0].key] };
+	await render(1);
+	const surface = world.querySelector<HTMLElement>("[data-layer-surface]")!;
+	act(() => studio.left.querySelector<HTMLButtonElement>('[data-layer-row="1"]')!.click());
+	for (const type of ["pointerdown", "pointerup"]) await act(async () => {
+		surface.dispatchEvent(new PointerEvent(type, { clientX: 156, clientY: 215, bubbles: true, pointerId: 3, ctrlKey: true }));
+	});
+	expect(studio.onSelection.mock.lastCall?.[0].anchor.element.text).toBe(rendered ? "Two" : "立即查询");
+	const popup = document.createElement("div");
+	popup.setAttribute("role", "dialog");
+	const button = document.createElement("button");
+	popup.append(button);
+	studio.right.append(popup);
+	await studioKey(button, "Delete");
+	await studioKey(button, "r");
+	expect(studio.onToolChange).not.toHaveBeenCalledWith(true);
+	expect(saveLayerEdit).not.toHaveBeenCalled();
+	popup.remove();
+	await studioKey(surface, "Delete");
+	expect(saveLayerEdit).toHaveBeenCalledOnce();
+	expect(read()).not.toContain(rendered ? "Two" : "立即查询");
+	expect(elementRules(read())).toEqual([]);
+});
+
+it.each(["before", "inside", "after", "delete"])("executes measured tree %s against known JSX slots in one save", async (where) => {
+	const studio = studioHost();
+	const file = 'export default () => <main><section><span>One</span></section><aside /></main>';
+	const items: ElementLayer[] = ["main", "section", "span", "aside"].map((tag, i) => ({
+		tag, instances: 1, key: `1.${i + 1}:abcd1234`, parentKey: i === 0 ? null : i === 2 ? "1.2:abcd1234" : "1.1:abcd1234", kind: "group", name: tag,
+		source: `frames/home.tsx:1:${file.indexOf("<" + tag)}`, revision: elementRevision(file), style: { left: 20 * i, top: 20, width: 160, height: 64 },
+	}));
+	const { read, saveLayerEdit } = await mount(file, undefined, false, undefined, items, studio);
+	const row = (i: number) => studio.left.querySelector<HTMLButtonElement>(`[data-layer-row="${i}"]`)!;
+	if (where === "delete") {
+		act(() => row(2).click());
+		act(() => { row(3).dispatchEvent(new MouseEvent("click", { bubbles: true, ctrlKey: true })); });
+		await studioKey(row(3), "Delete");
+		expect(read()).toContain("<main><section></section></main>");
+	} else {
+		const dataTransfer = new DataTransfer();
+		row(3).parentElement!.getBoundingClientRect = () => new DOMRect(0, 0, 120, 40);
+		const fire = (index: number, type: string) => act(async () => {
+			const event = new MouseEvent(type, { clientY: where === "before" ? 9 : where === "after" ? 30 : 10, bubbles: true, cancelable: true });
+			Object.defineProperty(event, "dataTransfer", { value: dataTransfer });
+			row(index).dispatchEvent(event);
+		});
+		await fire(2, "dragstart");
+		await fire(3, "dragover");
+		expect(studio.left.querySelector("[data-insertion]")?.getAttribute("data-insertion")).toBe(where);
+		await fire(3, "drop");
+		expect(read()).toContain(where === "inside" ? "<aside ><span>One</span></aside>" : where === "after" ? "<aside /><span>One</span>" : "<span>One</span><aside />");
+	}
+	expect(saveLayerEdit).toHaveBeenCalledOnce();
+});
+
+it("opens the icon picker on I, searches in Chinese and inserts an inline SVG without importing a package", async () => {
+	const studio = studioHost();
+	const { read, saveLayerEdit } = await mount(blankFrameSource("白板", 750, 1547), undefined, false, undefined, [], studio);
+	const tool = studio.tools.querySelector<HTMLButtonElement>('[data-layer-tool="icon"]')!;
+	expect(tool).toBeTruthy();
+	await studioKey(tool, "i");
+	await act(async () => { await import("../../studio/IconPickerPopover"); });
+	const input = document.querySelector<HTMLInputElement>('[data-studio-icons] input')!;
+	act(() => {
+		Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "首页");
+		input.dispatchEvent(new Event("input", { bubbles: true }));
+	});
+	const home = document.querySelector<HTMLButtonElement>('[data-studio-icons] button[aria-label="House"]')!;
+	expect(home).toBeTruthy();
+	await act(async () => home.click());
+	expect(saveLayerEdit).toHaveBeenCalledOnce();
+	expect(read()).toContain('<svg viewBox="0 0 24 24"');
+	expect(read()).toContain('<path d=');
+	expect(read()).not.toContain("import");
+	expect(document.querySelector("[data-studio-icons]")).toBeNull();
+});
 
 it("fits a background canvas before its first ResizeObserver notification", async () => {
 	const { view } = await mount(source, undefined, true);
@@ -1061,6 +1260,62 @@ function compiled(code: string, text: string, key = elements[0].key): ElementLay
 	return { ...elements[0], key, tag: "button", name: text, text, translate: "none", instances: 1,
 		revision: elementRevision(code), source: `frames/home.tsx:1:${code.lastIndexOf("<button")}` };
 }
+
+it("工作台只按唯一显式图层名跟随外部文案修改，绝不把草稿写入重载后的图层", async () => {
+	const studio = studioHost();
+	const file = source.replace(/<div (?=style=\{\{[^}]*"left":300)/, '<div data-layer-name="CTA" ');
+	expect(parseLayers(file)[1].name).toBe("CTA");
+	const { external, render, saveLayerEdit } = await mount(file, undefined, false, undefined, [], studio);
+	const row = () => studio.left.querySelector<HTMLButtonElement>('[data-layer-row="1"]')!;
+	act(() => row().click());
+	const next = file.replace("立即查询", "查看车源");
+	external(next);
+	await render(1);
+	expect(row().getAttribute("aria-pressed")).toBe("true");
+	expect(studio.onSelection.mock.lastCall?.[0]?.anchor.element.text).toBe("查看车源");
+	const draft = studio.right.querySelector("textarea")!;
+	type(draft, "仍在编辑");
+	external(file);
+	await render(2);
+	expect(row().getAttribute("aria-pressed")).toBe("false");
+	expect(notify).toHaveBeenCalledWith(expect.objectContaining({ message: "layer.conflict" }));
+	await command(draft, "Enter");
+	expect(saveLayerEdit).not.toHaveBeenCalled();
+	act(() => row().click());
+	external(next.replace('<div style=', '<div data-layer-name="CTA" style='));
+	await render(3);
+	expect(row().getAttribute("aria-pressed")).toBe("false");
+});
+
+it("工作台流式选区只在唯一命名节点收到新源码对应的单实例测量后恢复", async () => {
+	const studio = studioHost();
+	const file = authored.replace('<button className=', '<button data-layer-name="CTA" className=');
+	const { props, external, render, saveLayerEdit } = await mount(file, undefined, false, undefined, [compiled(file, "提交")], studio);
+	const row = () => studio.left.querySelector<HTMLButtonElement>('[data-layer-row="0"]')!;
+	act(() => row().click());
+	const next = file.replace("甲", "其他操作").replace("提交", "确认");
+	external(next);
+	await render(1);
+	expect(row().getAttribute("aria-pressed")).toBe("false");
+	vi.mocked(props.bridge.readElementLayers).mockResolvedValue([compiled(next, "确认", "1.2:12345678")]);
+	await render(2);
+	expect(row().getAttribute("aria-pressed")).toBe("true");
+	expect(studio.onSelection.mock.lastCall?.[0]?.anchor.element.text).toBe("确认");
+	// A later resize can query the old DOM even after the new revision was acknowledged.
+	vi.mocked(props.bridge.readElementLayers).mockResolvedValue([compiled(file, "提交", "1.2:12345678")]);
+	await render(3);
+	expect(studio.onSelection.mock.lastCall?.[0]?.anchor.element.text).toBe("确认");
+	expect(studio.right.querySelector("textarea")?.value).toBe("确认");
+	const draft = studio.right.querySelector("textarea")!;
+	type(draft, "未提交草稿");
+	external(file);
+	vi.mocked(props.bridge.readElementLayers).mockResolvedValue([compiled(file, "提交")]);
+	await render(4);
+	expect(row().getAttribute("aria-pressed")).toBe("false");
+	expect(notify).toHaveBeenCalledWith(expect.objectContaining({ message: "layer.conflict" }));
+	await command(draft, "Enter");
+	expect(saveLayerEdit).not.toHaveBeenCalled();
+});
 
 it("单实例连续改字改色与方向键直写同一 JSX，HMR 键变化后仍选中原节点", async () => {
 	const item = compiled(authored, "提交");

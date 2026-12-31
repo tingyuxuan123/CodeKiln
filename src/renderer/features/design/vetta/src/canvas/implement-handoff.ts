@@ -1,3 +1,5 @@
+import { useContext } from "react";
+import { DesignProjectOwner } from "../../../host/owned-context";
 import { useActivityTab } from "../../sdk/activity-tab";
 import { getPluginCtx, notify } from "../plugin-context";
 
@@ -88,6 +90,7 @@ export interface ImplementHandoffMessages {
  */
 export function useImplementHandoff(cwd: string | null) {
 	const { sessionId } = useActivityTab();
+	const projectId = useContext(DesignProjectOwner);
 
 	return (
 		input: Omit<BuildImplementPromptInput, "locale">,
@@ -101,7 +104,8 @@ export function useImplementHandoff(cwd: string | null) {
 				? input.frames.filter((frame) => input.selectedIds.includes(frame.id)).length || input.frames.length
 				: input.frames.length;
 		const fail = (error: unknown): void => notify({ message: messages.failed(), error });
-		const target = sessionId && cwd !== null ? { sessionId, cwd, skipIfStreaming: true } : undefined;
+		const ref = sessionId ? { sessionId } : projectId ? { projectId } : undefined;
+		const target = ref && cwd !== null ? { ...ref, cwd, skipIfStreaming: true } : undefined;
 		void (target ? ctx.conversation.sendPrompt(prompt, target) : ctx.conversation.sendPrompt(prompt))
 			.then((result) => {
 				if (result?.status === "failed" && result.error) {

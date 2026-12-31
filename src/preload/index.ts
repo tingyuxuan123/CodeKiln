@@ -214,6 +214,7 @@ import type {
   DesignEngineProgressEvent,
   DesignEngineRequest,
   DesignEngineResponse,
+  DesignFontsResult,
   DesignFsRequest,
   DesignFsResponse,
   DesignGitSyncRequest,
@@ -250,12 +251,14 @@ import type {
   DesignWatchRequest,
   DesignWatchResponse,
   DesignWindowInfo,
+  DesignWindowLaunch,
   DesignWindowPromptInput,
   DesignWindowPromptRequest,
   DesignWindowPromptResponse,
   DesignWindowPromptResult,
   DesignWindowResult,
   DesignWindowState,
+  DesignWindowTarget,
 } from '@shared/types/design';
 import type {
   SessionChangeSnapshots,
@@ -1902,6 +1905,7 @@ const electronAPI = {
   design: {
     resolveRoot: (ref: DesignRootRef): Promise<DesignResult<{ root: DesignRootInfo }>> =>
       ipcRenderer.invoke(IPC_CHANNELS.DESIGN_RESOLVE_ROOT, ref),
+    listFonts: (): Promise<DesignFontsResult> => ipcRenderer.invoke(IPC_CHANNELS.DESIGN_LIST_FONTS),
     fs: (request: DesignFsRequest): Promise<DesignFsResponse> =>
       ipcRenderer.invoke(IPC_CHANNELS.DESIGN_FS, request),
     gitSync: (request: DesignGitSyncRequest): Promise<DesignGitSyncResult> =>
@@ -1960,8 +1964,18 @@ const electronAPI = {
   /** 独立设计窗口：按会话弹出画布。绑定会话由 Main 记录，Renderer 不能自报。 */
   designWindow: {
     /** 主窗口：为该会话（子会话 tab 归到根会话）打开或聚焦独立设计窗口。 */
-    open: (sessionId: string): Promise<DesignWindowResult> =>
-      ipcRenderer.invoke(IPC_CHANNELS.DESIGN_WINDOW_OPEN, sessionId),
+    open: (target: DesignWindowTarget): Promise<DesignWindowResult> =>
+      ipcRenderer.invoke(IPC_CHANNELS.DESIGN_WINDOW_OPEN, target),
+    /** A wake-up carries no document or message; only its target can claim the request. */
+    onLaunch: (callback: () => void): (() => void) =>
+      subscribeDesign(IPC_CHANNELS.DESIGN_WINDOW_LAUNCH, callback),
+    takeLaunch: (): Promise<DesignWindowLaunch | null> =>
+      ipcRenderer.invoke(IPC_CHANNELS.DESIGN_WINDOW_TAKE_LAUNCH),
+    showChat: (): Promise<DesignWindowResult> =>
+      ipcRenderer.invoke(IPC_CHANNELS.DESIGN_WINDOW_SHOW_CHAT),
+    /** Main window only: attach the prompt's verified project session before dispatch. */
+    bind: (requestId: string, sessionId: string): Promise<DesignWindowResult> =>
+      ipcRenderer.invoke(IPC_CHANNELS.DESIGN_WINDOW_BIND, { requestId, sessionId }),
     /** 主窗口：已弹出的根会话 id。 */
     list: (): Promise<string[]> => ipcRenderer.invoke(IPC_CHANNELS.DESIGN_WINDOW_LIST),
     onChanged: (callback: (sessions: string[]) => void): (() => void) =>

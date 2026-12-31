@@ -1,15 +1,18 @@
 import { useTranslation } from "@vetta-org/plugin-sdk";
-import { ArrowDown, ArrowUp, MoveHorizontal, MoveVertical, Scan, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, MoveHorizontal, MoveVertical, Trash2 } from "lucide-react";
+import { AutoLayoutSection, SizeModes } from "../../../studio/AutoLayoutSection";
 import { elementRules, updateElementRule, updateElementRules, validElementRule, type ElementLayer, type ElementRule } from "@design-engine/src/element-styles";
 import { elementRevision } from "@design-engine/src/source-revision";
 import { notify } from "../plugin-context";
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { jsxElementCapabilities, patchJsxElement } from "../vetd/jsx-element-patch";
+import { layerTree } from "../vetd/layer-structure";
 import type { EditableLayer, IndexedPatch, LayerPatch } from "../vetd/layer-source";
 import type { LayerEditorProps } from "./LayerEditor";
 import { ColorField, type LayerActions, NumberField, ToolButton } from "./LayerFields";
 import { StrokeFields, Typography } from "./LayerProperties";
-import { ShadowFields } from "./LayerPaintFields";
+import { FillFields, ShadowFields } from "./LayerPaintFields";
+import { ImageFields, LayerEffects } from "./LayerEffects";
 import { nudgeLayers } from "./layer-commands";
 import { layerVisible } from "./layer-gestures";
 import type { ElementTree } from "./LayerList";
@@ -47,6 +50,8 @@ export function useElementLayers(props: LayerEditorProps, source: string | null,
 	const { t } = useTranslation();
 	const [measured, setMeasured] = useState<ElementLayer[] | null>();
 	const [keys, setKeys] = useState<readonly string[]>([]);
+	const nextTarget = useRef<{ revision: string; source: string; tag: string; external?: boolean } | null>(null);
+	const [lockedKeys, setLockedKeys] = useState<ReadonlySet<string>>(() => new Set());
 	const key = keys.at(-1) ?? null;
 	const [draft, setDraft] = useState<LayerPatch | null>(null);
 	const [drafts, setDrafts] = useState<ReadonlyMap<number, LayerPatch>>();
@@ -69,9 +74,9 @@ export function useElementLayers(props: LayerEditorProps, source: string | null,
 	const fromFrame = (target: ElementLayer) => target.source?.startsWith(`frames/${id}.tsx:`) === true;
 	const outdated = (target: ElementLayer) => fromFrame(target) && !!target.revision && target.revision !== version && target.key !== local?.rule.key;
 	const receive = useEffectEvent((items: ElementLayer[] | null) => {
-		// vite:afterUpdate can precede React's debounced commit. Do not acknowledge a
-		// direct edit or destroy its optimistic preview from the old DOM.
-		if (items && local && items.some((it) => fromFrame(it) && it.revision && it.revision !== version)) return;
+		// A resize can still read an old DOM after HMR acknowledged a new selection.
+		// Check every Studio measurement, not only pending writes or the first rebind.
+		if (items && (local || props.studio) && items.some((it) => fromFrame(it) && it.revision && it.revision !== version)) return;
 		const previous = measured?.find((it) => it.key === key);
 		// Computed styles include the live preview. Keep its original field values for
 		// Enter, Escape and relative edits, but let unrelated responsive geometry update.
@@ -87,7 +92,14 @@ export function useElementLayers(props: LayerEditorProps, source: string | null,
 				return { ...it, style };
 			});
 		}
-		if (keys.length > 1) {
+		const expected = nextTarget.current;
+		if (expected && expected.revision === version) {
+			if (items?.some((it) => fromFrame(it) && it.revision !== version)) return;
+			const matches = items?.filter((it) => it.source === expected.source && it.instances === 1 && it.revision === version && it.tag === expected.tag && !it.transformedParent);
+			const found = matches?.length === 1 ? matches[0] : undefined;
+			if (found || (expected.external && items?.some(fromFrame))) nextTarget.current = null;
+			setKeys(found ? [found.key] : []);
+		} else if (keys.length > 1) {
 			// Positions never change instance keys. A responsive remeasure can insert or
 			// remove rows before any selected member; never rebind by its old index.
 			const live = new Set(items?.filter((it) => layerVisible(it.style)).map((it) => it.key));
@@ -131,7 +143,11 @@ export function useElementLayers(props: LayerEditorProps, source: string | null,
 			stop?.();
 		};
 	}, [id, bridge, enabled, revision, paintTick, width, height, externalVersion]);
-	useEffect(() => { setKeys([]); }, [externalVersion]);
+	useEffect(() => {
+		setKeys([]);
+		setLockedKeys(new Set());
+		if (!nextTarget.current?.external || nextTarget.current.revision !== version) nextTarget.current = null;
+	}, [externalVersion]);
 	useEffect(() => {
 		hasDraft.current = false;
 		setDraft(null);
@@ -141,6 +157,8 @@ export function useElementLayers(props: LayerEditorProps, source: string | null,
 	useEffect(() => {
 		if (enabled) return () => bridge.previewElementStyle?.(id, null);
 	}, [bridge, id, enabled]);
+	const ast = useMemo(() => props.studio && source && measured && props.frame.file === `frames/${id}.tsx` ? layerTree(source, id, measured) : null,
+		[!!props.studio, props.frame.file, source, measured, id]);
 	const layers = useMemo(() => {
 		if (!measured || !rules) return [];
 		return measured.map((item, index): EditableLayer => {
@@ -148,7 +166,9 @@ export function useElementLayers(props: LayerEditorProps, source: string | null,
 			const style = edit?.style;
 			// The list name is abbreviated. Only a complete, plain text label is editable.
 			const text = item.text === undefined ? undefined : edit?.text ?? item.text;
-			return { index, line: 0, kind: item.kind, clip: item.clip, text, name: text?.trim().slice(0, 120) || item.name || item.tag, style: {
+			const path = ast?.paths?.[index];
+			const name = path === undefined ? undefined : ast?.nodes.get(path)?.name;
+			return { index, line: 0, kind: item.kind, clip: item.clip, text, name: name || text?.trim().slice(0, 120) || item.name || item.tag, style: {
 				...item.style, ...style,
 				width: typeof style?.width === "number" ? style.width : item.style.width,
 				height: typeof style?.height === "number" ? style.height : item.style.height,
@@ -156,8 +176,10 @@ export function useElementLayers(props: LayerEditorProps, source: string | null,
 				top: Number(item.style.top) + Number(style?.top ?? 0),
 			} };
 		});
-	}, [measured, rules, local, overrides]);
+	}, [measured, rules, local, overrides, ast]);
 	const indices = useMemo(() => new Map(measured?.map((item, i) => [item.key, i])), [measured]);
+	const locked = useMemo(() => new Set(Array.from(lockedKeys).flatMap((k) => indices.get(k) ?? [])), [indices, lockedKeys]);
+	const setLocked = (next: ReadonlySet<number>) => setLockedKeys(new Set(Array.from(next).flatMap((i) => measured?.[i]?.key ?? [])));
 	const tree = useMemo(() => {
 		const rows: ElementTree = [];
 		for (const item of measured ?? []) {
@@ -202,11 +224,13 @@ export function useElementLayers(props: LayerEditorProps, source: string | null,
 		remeasureInFlight.current?.();
 	}
 	function pick(next: number | null) {
+		nextTarget.current = null;
 		cancel();
 		const target = next === null ? undefined : measured?.[next];
 		setKeys(target ? [target.key] : []);
 	}
 	function pickMany(next: readonly number[]) {
+		nextTarget.current = null;
 		cancel();
 		// The most recently picked layer wins over its ancestors and descendants.
 		// Otherwise a child would receive its parent's translation a second time.
@@ -221,7 +245,7 @@ export function useElementLayers(props: LayerEditorProps, source: string | null,
 	}
 	// The surface works in frame pixels. A flex/grid item must keep its natural layout slot.
 	function proposed(patch: LayerPatch, target = item): ElementRule | null {
-		if (!target || outdated(target) || (patch.text !== undefined && target.text === undefined)) return null;
+		if (!target || lockedKeys.has(target.key) || outdated(target) || (patch.text !== undefined && target.text === undefined)) return null;
 		const previous = local?.rule.key === target.key ? local.rule : overrides.get(target.key);
 		const style = { ...patch.style };
 		// 拖动求解器返回完整矩形。只有单独编辑宽高才可以固定流式尺寸。
@@ -319,7 +343,7 @@ export function useElementLayers(props: LayerEditorProps, source: string | null,
 		commit({ style: { visibility: visible ? "visible" : "hidden" } }, undefined, measured?.[i]);
 	}
 	function structure(action: Structure) {
-		if (!item || !source || !caps?.[action] || rules?.length) return;
+		if (!item || !source || !caps?.[action] || rules?.length || item.revision !== version || lockedKeys.has(item.key)) return;
 		const after = patchJsxElement(source, id, item, action);
 		if (!after) return;
 		pick(null);
@@ -328,7 +352,7 @@ export function useElementLayers(props: LayerEditorProps, source: string | null,
 		replace(after);
 	}
 	function handleKey(event: KeyboardEvent) {
-		if (!selected || !(event.target instanceof HTMLElement)) return false;
+		if (!selected || selectedIndices.some((i) => locked.has(i)) || !(event.target instanceof HTMLElement)) return false;
 		if ((event.key === "Delete" || event.key === "Backspace") && !event.repeat && caps?.delete && !rules?.length) {
 			structure("delete"); return true;
 		}
@@ -366,30 +390,16 @@ export function useElementLayers(props: LayerEditorProps, source: string | null,
 		notify({ variant: "success", message: t("layer.sharedNoteAdded"), durationMs: 4000 });
 	}
 	return {
+		ast, measured, locked, setLocked, nextTarget, cancel,
 		item, caps, waiting, cannotArrange, structure: rules?.length ? undefined : structure, editShared: props.onEditShared && editShared,
 		layers, selected, selectedIndices, selection, pick, pickMany, actions, draft, drafts, parentOf, hitStack, previewMany, commitMany, tree, handleKey, toggleVisibility, reset: saved ? reset : undefined,
 		loading: enabled && measured === undefined, failed: enabled && measured === null,
 	};
 }
 
-const sides = ["paddingTop", "paddingRight", "paddingBottom", "paddingLeft"] as const;
-
-function PaddingFields({ layer: { style }, actions }: { layer: EditableLayer; actions: LayerActions }) {
-	const { t } = useTranslation();
-	const value = style.paddingTop ?? 0;
-	const mixed = sides.some((side) => (style[side] ?? 0) !== value);
-	const [split, setSplit] = useState(mixed);
-	return <section className="grid grid-cols-2 gap-2">
-		<div className="col-span-2 flex items-center gap-2">
-			<NumberField name="padding" value={mixed ? null : value} actions={actions} patch={(size) => ({ style: Object.fromEntries(sides.map((side) => [side, size])) })} />
-			<ToolButton name="splitPadding" active={split} onClick={() => setSplit(!split)}><Scan size={15} /></ToolButton>
-		</div>
-		{split && sides.map((side) => <NumberField key={side} name={side} short={t(`layer.${side}`)} value={style[side] ?? 0} actions={actions} patch={(size) => ({ style: { [side]: size } })} />)}
-	</section>;
-}
-
-export function ElementProperties({ layer, actions, reset, item, caps, waiting, structure, editShared }: {
+export function ElementProperties({ layer, actions, reset, item, caps, waiting, structure, editShared, onReplace }: {
 	layer: EditableLayer; actions: LayerActions; reset?: () => void; item: ElementLayer; caps?: Capabilities; waiting: boolean;
+	onReplace?(file: File): void;
 	structure?(action: Structure): void; editShared?(instruction: string): void;
 }) {
 	const { t } = useTranslation();
@@ -440,18 +450,21 @@ export function ElementProperties({ layer, actions, reset, item, caps, waiting, 
 					{axis === "width" ? <MoveHorizontal size={14} /> : <MoveVertical size={14} />}
 				</ToolButton>
 			</div>)}
+			<SizeModes layer={layer} actions={actions} widthMode={item.widthMode} heightMode={item.heightMode} />
 			<NumberField name="opacity" value={Number((Number(style.opacity ?? 1) * 100).toFixed(2))} unit="%" actions={actions} patch={(value) => ({ style: { opacity: value / 100 } })} />
 			<NumberField name="borderRadius" value={style.borderRadius ?? 0} actions={actions} patch={(borderRadius) => ({ style: { borderRadius } })} />
 		</div>
-		<PaddingFields layer={layer} actions={actions} />
+		{layer.kind !== "image" && <AutoLayoutSection layer={layer} actions={actions} flow />}
+		{item.tag === "img" && <ImageFields layers={[layer]} actions={actions} onReplace={onReplace} />}
 		{layer.kind !== "image" && <Typography layers={[layer]} actions={actions} flow />}
 		{item.tag === "svg" && <ColorField name="color" value={String(style.color ?? "")} actions={actions} patch={(color) => ({ style: { color } })} />}
-		<section className="flex flex-col gap-2">
+		{background && (colorAlpha(background) || background.includes("gradient(") || background.includes("var(") || background.includes("/*vetd-hidden:")) ? <FillFields css={background} actions={actions} /> : <section className="flex flex-col gap-2">
 			<h4 className="font-medium">{t("layer.background")}</h4>
-			<ColorField name="background" value={colorAlpha(background) ? background : ""} actions={actions} patch={(background) => ({ style: { background } })} />
-		</section>
-		<StrokeFields layer={layer} actions={actions} flow />
+			<ColorField name="background" value="" actions={actions} patch={(background) => ({ style: { background } })} />
+		</section>}
+		<StrokeFields layer={layer} actions={actions} />
 		<ShadowFields css={String(style.boxShadow ?? "none")} actions={actions} />
+		<LayerEffects layers={[layer]} actions={actions} />
 		{!caps?.direct && <p className="leading-relaxed text-muted-foreground">{t("layer.elementScope")}</p>}
 		</>}
 	</div>;

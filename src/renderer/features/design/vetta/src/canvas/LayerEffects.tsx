@@ -1,6 +1,8 @@
 import { useTranslation } from "@vetta-org/plugin-sdk";
 import { FlipHorizontal2, FlipVertical2, ImagePlus } from "lucide-react";
 import { useRef } from "react";
+import { parseFilters, formatFilters } from "@design-engine/src/layer-style";
+import { ImageCropSection } from "../../../studio/ImageCropSection";
 import { FRAME_ASSET_ACCEPT } from "../assets/frame-assets";
 import type { EditableLayer, IndexedPatch } from "../vetd/layer-source";
 import { blendModes, blurRadius, formatTransform, parseTransform, type LayerTransform } from "../vetd/layer-style";
@@ -69,13 +71,16 @@ function Choice({ name, options, value, actions }: {
 
 export function LayerEffects({ layers, actions }: Props) {
 	const { t } = useTranslation();
+	const filters = layers.map(({style}) => parseFilters(String(style.filter ?? "none")));
+	const common = same(filters.map(filter => filter && formatFilters({ ...filter, blur: 0 })));
 	return <section className="grid grid-cols-2 gap-2">
 		<h4 className="col-span-2 font-medium">{t("layer.effects")}</h4>
 		<Choice name="mixBlendMode" options={blendModes} value={same(layers.map(({ style }) => String(style.mixBlendMode ?? "normal")))} actions={actions} />
 		<Choice name="overflow" options={["visible", "hidden"]} value={same(layers.map(({ style }) => String(style.overflow ?? "visible")))} actions={actions} />
-		{(["filter", "backdropFilter"] as const).map((key) => <NumberField key={key} name={key === "filter" ? "layerBlur" : "backgroundBlur"}
-			value={same(layers.map(({ style }) => blurRadius(String(style[key] ?? "none"))))} unit="px" actions={actions}
-			patch={(radius) => ({ style: { [key]: radius === 0 ? "none" : `blur(${radius}px)` } })} />)}
+		{common && <NumberField name="layerBlur" value={same(filters.map(filter => filter!.blur))} unit="px" actions={actions}
+			patch={(blur) => ({ style: { filter: formatFilters({ ...filters[0]!, blur }) } })} />}
+		<NumberField name="backgroundBlur" value={same(layers.map(({ style }) => blurRadius(String(style.backdropFilter ?? "none"))))} unit="px" actions={actions}
+			patch={(radius) => ({ style: { backdropFilter: radius === 0 ? "none" : `blur(${radius}px)` } })} />
 	</section>;
 }
 
@@ -98,6 +103,7 @@ export function ImageFields({ layers, actions, onReplace }: Props & { onReplace?
 			</>}
 		</div>
 		<Choice name="objectFit" options={["cover", "contain", "fill"]} value={fit} actions={actions} />
+		{layers.length === 1 && <ImageCropSection layer={layers[0]} actions={actions} />}
 		<p className="leading-relaxed text-muted-foreground">{t(layers.some((item) => item.crop && !item.style.objectFit) ? "layer.cropHint" : "layer.fitHint")}</p>
 	</section>;
 }

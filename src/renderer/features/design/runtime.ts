@@ -1,5 +1,5 @@
 import type { DesignToolRequestEvent } from '@shared/types/design';
-import { setDesignViewingCwd } from './host/canvas-target';
+import { captureToolOwner, setDesignViewingCwd, setStudioCanvasOwner } from './host/canvas-target';
 import {
   createDesignContext,
   currentDesignConversation,
@@ -12,6 +12,7 @@ import { dispatchDesignHook, dispatchDesignTool } from './runtime-dispatch';
 
 let started: Promise<void> | undefined;
 let viewingSessionId: string | null = null;
+let studioCwd: string | null = null;
 let viewingSeq = 0;
 let viewingBinding: Promise<void> | null = null;
 const requests = new Map<string, AbortController>();
@@ -61,6 +62,7 @@ export function startDesignRuntime(host: DesignContextHost): Promise<void> {
     api.onToolRequest((request: DesignToolRequestEvent) => {
       if (requests.has(request.requestId)) return;
       const controller = new AbortController();
+      const original = captureToolOwner(request);
       requests.set(request.requestId, controller);
       void (async () => {
         try {
@@ -74,6 +76,8 @@ export function startDesignRuntime(host: DesignContextHost): Promise<void> {
           // Reconcile stale/null viewingCwd when this window is actively viewing
           // the requesting session (e.g. after a worktree change or transient bind failure).
           if (viewingSessionId === request.session.sessionId) {
+            if (studioCwd && root.path !== studioCwd)
+              throw new Error('Design session moved to a different workspace');
             const current = currentDesignConversation();
             if (current.id !== viewingSessionId || current.cwd !== root.path) {
               emitDesignConversation({
@@ -89,7 +93,8 @@ export function startDesignRuntime(host: DesignContextHost): Promise<void> {
           const result = await dispatchDesignTool(
             { ...request, session: { ...request.session, cwd: root.path } },
             controller.signal,
-            ctx
+            ctx,
+            () => original(root.path)
           );
           await api.respondTool({ requestId: request.requestId, ok: true, result });
         } catch (error) {
@@ -134,20 +139,29 @@ export function startDesignRuntime(host: DesignContextHost): Promise<void> {
 export async function setDesignViewingSession(
   id: string | null,
   host: DesignContextHost,
-  streaming: boolean
+  streaming: boolean,
+  editor?: { projectId: string; cwd: string }
 ): Promise<void> {
   const seq = ++viewingSeq;
   const sessionChanged = viewingSessionId !== id;
   viewingSessionId = id;
+  studioCwd = editor?.cwd ?? null;
+  setStudioCanvasOwner(
+    editor ? { sessionId: id, cwd: editor.cwd, isCurrent: host.isStudioCanvasCurrent } : null
+  );
   if (sessionChanged || id === null) setDesignViewingCwd(null);
   const run = (async () => {
     await startDesignRuntime(host);
     if (viewingSeq !== seq) return;
     const root = id
       ? await resolveDesignRoot({ kind: 'session', sessionId: id }).catch(() => null)
-      : null;
+      : editor
+        ? await resolveDesignRoot({ kind: 'project', projectId: editor.projectId }).catch(
+            () => null
+          )
+        : null;
     if (viewingSeq !== seq) return;
-    const nextCwd = root?.path ?? null;
+    const nextCwd = editor && root?.path !== editor.cwd ? null : (root?.path ?? null);
     const previous = currentDesignConversation();
     if (previous.id !== id || previous.cwd !== nextCwd) {
       emitDesignConversation({
@@ -190,6 +204,8 @@ export async function bindDesignWindowSession(
 ): Promise<string> {
   const seq = ++viewingSeq;
   viewingSessionId = sessionId;
+  studioCwd = null;
+  setStudioCanvasOwner(null);
   await startDesignRuntime(host);
   const root = await resolveDesignRoot({ kind: 'session', sessionId });
   if (viewingSeq === seq) {

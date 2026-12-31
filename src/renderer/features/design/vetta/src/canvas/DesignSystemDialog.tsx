@@ -1,5 +1,7 @@
 import { useTranslation } from "@vetta-org/plugin-sdk";
-import { type ReactNode, useCallback, useEffect, useState } from "react";
+import { type ReactNode, useCallback, useContext, useEffect, useState } from "react";
+import { DesignProjectOwner } from "../../../host/owned-context";
+import { useActivityTab } from "../../sdk/activity-tab";
 import { TemplateGalleryDialog } from "../cards/TemplateGalleryDialog";
 import {
 	applyDesignSystem,
@@ -66,6 +68,8 @@ function ConfirmLayer({ children }: { children: ReactNode }) {
  */
 export function DesignSystemDialog({ session, open, onClose }: DesignSystemDialogProps) {
 	const { t } = useTranslation();
+	const { sessionId, cwd } = useActivityTab();
+	const projectId = useContext(DesignProjectOwner);
 	const [appliedId, setAppliedId] = useState<string | null>(null);
 	const [backupAvailable, setBackupAvailable] = useState(false);
 	const [busy, setBusy] = useState(false);
@@ -94,12 +98,10 @@ export function DesignSystemDialog({ session, open, onClose }: DesignSystemDialo
 					const ctx = getPluginCtx();
 					const result = await applyDesignSystem(ctx.fs, session.vetdPath, systemId);
 					if (result.mode === "restyle") {
-						// sendPrompt 要整轮跑完才 resolve，不 await；发送失败单独报。
-						void ctx.conversation.sendPrompt(buildRestylePrompt(system, result, ctx.i18n.locale)).catch(
-							(error: unknown) => {
-								notify({ message: t("ds.apply.failed"), error });
-							},
-						);
+						const owner = sessionId ? { sessionId } : projectId ? { projectId } : null;
+						const target = cwd && owner ? { ...owner, cwd } : undefined;
+						const delivery = await ctx.conversation.sendPrompt(buildRestylePrompt(system, result, ctx.i18n.locale), target);
+						if (delivery.status === "failed") throw new Error(delivery.error?.message ?? t("ds.apply.failed"));
 						notify({
 							message: t("ds.apply.restyle.sent", { name: system.name, count: result.frames.length }),
 							variant: "success",
@@ -122,7 +124,7 @@ export function DesignSystemDialog({ session, open, onClose }: DesignSystemDialo
 				}
 			})();
 		},
-		[busy, session, t, onClose],
+		[busy, session, t, onClose, sessionId, cwd, projectId],
 	);
 
 	/** 「应用」入口：有 frame → 全量重设确认；零 frame 但已有 DESIGN.md → 覆盖确认。 */

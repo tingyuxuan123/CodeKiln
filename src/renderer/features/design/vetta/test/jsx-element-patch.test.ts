@@ -285,7 +285,7 @@ describe("样式白名单和原子类", () => {
 		const invalid = [null, "prepend", { text: "x", other: 1 }, { text: "x".repeat(8193) },
 			Object.defineProperty({}, "text", { enumerable: true, get() { throw new Error("getter"); } }),
 			...[{ width: 0 }, { height: -1 }, { paddingLeft: -1 }, { left: Infinity }, { lineHeight: 20 }, { translate: "1px" },
-				{ position: "fixed" }, { transform: "rotate(1deg)" }, { background: "linear-gradient(#fff,#000)" }, { color: "red;opacity:0" },
+				{ position: "fixed" }, { transform: "rotate(1deg)" }, { background: "linear-gradient(#fff,url(x))" }, { color: "red;opacity:0" },
 				{ background: "url('x')" }, { opacity: NaN }, { [Symbol()]: "bad" }, JSON.parse('{"__proto__": "bad"}'),
 			].map((style) => ({ style })),
 		];

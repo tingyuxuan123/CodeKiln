@@ -1,7 +1,10 @@
 import { useTranslation } from "@vetta-org/plugin-sdk";
 import { AlignCenter, AlignJustify, AlignLeft, AlignRight, Italic, Link2, Scan, Strikethrough, Underline, Unlink2 } from "lucide-react";
 import { useState } from "react";
-import type { EditableLayer, LayerStyle } from "../vetd/layer-source";
+import { AutoLayoutSection, SizeModes } from "../../../studio/AutoLayoutSection";
+import { FontPicker, TypeModes } from "../../../studio/FontPicker";
+import { StrokeSection as StrokeFields } from "../../../studio/StrokeSection";
+import { type EditableLayer, type LayerStyle, normalizeLayerPatch } from "../vetd/layer-source";
 import { formatShadows, parseShadows, parseStroke, validStyle } from "../vetd/layer-style";
 import type { LayerAlignment } from "./layer-align";
 import { LayerAlignmentTools } from "./LayerAlignmentTools";
@@ -78,6 +81,7 @@ function Geometry({ layers, actions, allowCorners, batch }: SelectionProps & { a
 			<NumberField name="left" short="X" value={sharedStyle(layers, "left")} actions={actions} patch={(left) => ({ style: { left } })} />
 			<NumberField name="top" short="Y" value={sharedStyle(layers, "top")} actions={actions} patch={(top) => ({ style: { top } })} />
 			{dimension("width", "W")}{dimension("height", "H")}
+			{layers.length === 1 && <SizeModes layer={layers[0]} actions={actions} />}
 			<LayerOrientation layers={layers} actions={actions} batch={batch} />
 			<NumberField name="opacity" value={opacity === null ? null : Number((Number(opacity) * 100).toFixed(2))} unit="%" actions={actions}
 				patch={(percent) => ({ style: { opacity: percent / 100 } })} />
@@ -110,10 +114,11 @@ export function Typography({ layers, actions, flow }: SelectionProps & { flow?: 
 		<section className="flex flex-col gap-2">
 			<h4 className="font-medium">{t("layer.text")}</h4>
 			{(!flow || layers[0].text !== undefined) && <LayerText value={common(layers, ({ text }) => text ?? "")} actions={actions} />}
-			{!flow && <Field name="fontFamily" value={sharedStyle(layers, "fontFamily")} actions={actions} patch={(raw) => ({ style: { fontFamily: raw.trim() } })} />}
+			<FontPicker value={sharedStyle(layers, "fontFamily")} actions={actions} />
 			<div className="grid grid-cols-2 gap-2">
 				<NumberField name="fontSize" value={sharedStyle(layers, "fontSize")} actions={actions} patch={(fontSize) => ({ style: { fontSize } })} />
 				<NumberField name="fontWeight" value={sharedStyle(layers, "fontWeight", 400)} step={100} actions={actions} patch={(fontWeight) => ({ style: { fontWeight } })} />
+				{layers.length === 1 && <TypeModes layer={layers[0]} actions={actions} weight={sharedStyle(layers, "fontWeight", 400)} />}
 				<Field name="lineHeight" value={linePx} step={1} unit="px" actions={actions} patch={(raw) => ({ style: {
 					lineHeight: raw.trim() === "normal" ? "normal" : `${fieldNumber(raw.trim().replace(/px$/, ""), fieldBase(linePx))}px`,
 				} })} />
@@ -122,7 +127,7 @@ export function Typography({ layers, actions, flow }: SelectionProps & { flow?: 
 			<div className="flex items-center justify-between gap-1">
 				{alignments.map(([align, name, Icon]) => (
 					<ToolButton key={name} name={name} active={pressed("textAlign", align, "left")}
-						onClick={() => actions.commit({ style: { textAlign: align } })}><Icon size={15} /></ToolButton>
+						onClick={() => actions.commit(layers.length === 1 ? normalizeLayerPatch(layers[0], { style: { textAlign: align } }) : { style: { textAlign: align } })}><Icon size={15} /></ToolButton>
 				))}
 				<span className="h-4 w-px bg-border" />
 				<ToolButton name="italic" active={italic} onClick={() => actions.commit({ style: { fontStyle: italic === true ? "normal" : "italic" } })}><Italic size={14} /></ToolButton>
@@ -131,49 +136,17 @@ export function Typography({ layers, actions, flow }: SelectionProps & { flow?: 
 					return <ToolButton key={value} name={name} active={active} onClick={() => actions.commit({ style: { textDecoration: active === true ? "none" : value } })}><Icon size={14} /></ToolButton>;
 				})}
 			</div>
-			{!flow && <select className={`${control} w-full text-xs`} aria-label={t("layer.textCase")} value={textCase ?? ""}
+			<select className={`${control} w-full text-xs`} aria-label={t("layer.textCase")} value={textCase ?? ""}
 				onChange={(event) => actions.commit({ style: { textTransform: event.currentTarget.value } })}>
 				{textCase === null && <option value="" disabled>{t("layer.mixed")}</option>}
 				{["none", "uppercase", "lowercase", "capitalize"].map((mode) => <option key={mode} value={mode}>{t(`layer.case.${mode}`)}</option>)}
-			</select>}
+			</select>
 			<ColorField name="color" value={common(layers, ({ style }) => String(style.color ?? ""))} actions={actions} patch={(color) => ({ style: { color } })} />
 		</section>
 	);
 }
 
-function layerStroke(layer: EditableLayer) {
-	const property = layer.style.outline && layer.style.outline !== "none" ? "outline" : "border";
-	const stroke = parseStroke(layer.style[property]);
-	const { width, kind, color } = stroke ?? { width: 0, kind: "solid", color: "#000000" };
-	const line = (w: number, k: string, c: string, target: "border" | "outline" = property) => {
-		const other = target === "border" ? "outline" : "border";
-		const clearOther = target !== property || (layer.style[other] && layer.style[other] !== "none");
-		// normalizeLayerPatch supplies border-box for both the preview and the saved border.
-		return { style: { [target]: w === 0 ? "none" : `${w}px ${k} ${c}`, ...(clearOther ? { [other]: "none" } : {}) } };
-	};
-	return { property, width, kind, color, line };
-}
-
-export function StrokeFields({ layer, actions, flow }: Props & { flow?: boolean }) {
-	const { t } = useTranslation();
-	const { property, width, kind, color, line } = layerStroke(layer);
-	return (
-		<section className="grid grid-cols-2 gap-2">
-			<h4 className={`self-center font-medium ${flow ? "col-span-2" : ""}`}>{t("layer.stroke")}</h4>
-			{!flow && <select className={`${control} text-xs`} aria-label={t("layer.strokePosition")} value={property === "border" ? "inside" : "outside"}
-				onChange={(e) => actions.commit(line(width || 1, kind, color, e.currentTarget.value === "inside" ? "border" : "outline"))}>
-				<option value="inside">{t("layer.strokeInside")}</option>
-				<option value="outside">{t("layer.strokeOutside")}</option>
-			</select>}
-			<NumberField name="strokeWidth" value={width} actions={actions} patch={(next) => line(next, kind, color)} unit="px" />
-			<select className={`${control} text-xs`} aria-label={t("layer.strokeStyle")} value={kind}
-				onChange={(e) => actions.commit(line(width || 1, e.currentTarget.value, color))}>
-				{["solid", "dashed", "dotted"].map((value) => <option key={value} value={value}>{t(`layer.${value}`)}</option>)}
-			</select>
-			<div className="col-span-2"><ColorField name="strokeColor" value={color} actions={actions} patch={(next) => line(width || 1, kind, next)} /></div>
-		</section>
-	);
-}
+export { StrokeFields };
 
 function strokeParts({ style }: EditableLayer) {
 	const parts = (["border", "outline"] as const).flatMap((key) => {
@@ -277,6 +250,7 @@ export function LayerProperties({ layer, layers: selection, actions, onAlign, on
 		<div key={layers.map((item) => item.index).join(",")} className="flex flex-col gap-4 px-3 pb-3">
 			<LayerAlignmentTools count={layers.length} onAlign={onAlign} />
 			<Geometry layers={layers} actions={actions} allowCorners={canPaint} batch={batch} />
+			{layers.length === 1 && kind !== "image" && <AutoLayoutSection layer={layer} actions={actions} />}
 			{kind === "image" && <ImageFields layers={layers} actions={actions} onReplace={onReplace} />}
 			{canEditText && <Typography layers={layers} actions={actions} />}
 			{canFill && <SelectionFill layers={layers} actions={actions} />}

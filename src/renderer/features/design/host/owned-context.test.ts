@@ -56,6 +56,22 @@ it('画框上传固定原会话标识与包内相对路径', async () => {
   });
 });
 
+it('无会话画布按项目授权写图，不允许同目录的其他项目替换 owner', async () => {
+  const target = { projectId: 'p', cwd: '/canonical', designDir: 'designs/app.vetd' };
+  const upload = () => writeOwnedDesignAsset(target, 'assets/a.png', 'UE5H', () => true);
+  await expect(upload()).resolves.toBe(true);
+  expect(fs).toHaveBeenLastCalledWith(
+    expect.objectContaining({ root: { kind: 'project', projectId: 'p' } })
+  );
+  fs.mockClear();
+  resolveRoot.mockResolvedValueOnce({
+    ok: true,
+    root: { ref: { kind: 'project', projectId: 'other' }, path: '/canonical' },
+  });
+  await expect(upload()).resolves.toBe(false);
+  expect(fs).not.toHaveBeenCalled();
+});
+
 it('Main 解析期间切换画布或 worktree 后不写图', async () => {
   const target = { sessionId: 'owner', cwd: '/canonical', designDir: 'designs/coffee.vetd' };
   let current = true;

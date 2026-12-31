@@ -227,7 +227,7 @@ function topZ(frame: Structure, copies: Node[] = []): number | undefined {
 	return Math.min(MAX_Z, frame.layers.reduce((top, node) => Math.max(top, z(node.layer)), 0) + 1);
 }
 
-function imports(frame: Structure) {
+function imports(frame: Pick<Structure, "assets" | "file" | "eol">) {
 	const existing = new Map([...frame.assets].map(([name, path]) => [path, name]));
 	const additions: string[] = [];
 	let used: Set<string> | undefined;
@@ -250,6 +250,13 @@ function importEdits(frame: Structure, additions: string[]): Edit[] {
 	if (!additions.length) return [];
 	const at = frame.file.program.body[0].start!;
 	return [{ start: at, end: at, value: additions.join("") }];
+}
+
+export function imageReference(file: LayerFrame["file"], eol: string, asset: string) {
+	if (typeof asset !== "string" || !ASSET.test(asset)) return null;
+	// A general JSX frame can shadow existing imports. Use a provably unused binding.
+	const paths = imports({ file, eol, assets: new Map() });
+	return { name: paths.resolve(asset), additions: paths.additions };
 }
 
 export function replaceImage(frame: Structure, index: number, asset: string, edits: Edit[]): string | null {
@@ -291,11 +298,17 @@ function addNodes(frame: Structure, index: number, nodes: string[], additions: s
 
 export function insert(frame: Structure, spec: LayerSpec, at = frame.count): string | null {
 	if (!Number.isInteger(at) || at < 0 || at > frame.count) return null;
+	const node = createLayerNode(frame, spec, true, topZ(frame));
+	return node && addNodes(frame, at, [node.jsx], node.additions);
+}
+
+/** Free and flow insertion share the asset whitelist, import naming and literal encoder. */
+export function createLayerNode(frame: Pick<Structure, "assets" | "file" | "eol">, spec: LayerSpec, absolute: boolean, order?: number) {
 	const { kind, left, top, width, height, asset, text } = spec;
+	if (![left, top, width, height].every(Number.isFinite) || !validStyle("left", left) || !validStyle("top", top) || !validStyle("width", width) || !validStyle("height", height)) return null;
 	if (asset !== undefined && kind !== "image") return null;
 	if (text !== undefined && (kind !== "text" || typeof text !== "string")) return null;
-	const style: LayerStyle = { position: "absolute", left, top, width, height };
-	const order = topZ(frame);
+	const style: LayerStyle = absolute ? { position: "absolute", left, top, width, height } : { width, height };
 	if (order !== undefined) style.zIndex = order;
 	const paths = imports(frame);
 	let jsx: string;
@@ -320,7 +333,7 @@ export function insert(frame: Structure, spec: LayerSpec, at = frame.count): str
 		default:
 			return null;
 	}
-	return addNodes(frame, at, [jsx], paths.additions);
+	return { jsx, additions: paths.additions };
 }
 
 // 复制比原位修改更严格：只转移月维布局字面量和已有可编辑样式，不搬运其它属性或上下文依赖。

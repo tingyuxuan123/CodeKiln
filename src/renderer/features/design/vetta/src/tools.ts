@@ -1,4 +1,5 @@
 import type { PluginContext } from "@vetta-org/plugin-sdk";
+import { captureStudioCanvas } from "../../host/canvas-target";
 import type { ElementQuery, SelectedElementPayload } from "./canvas/bridge-client";
 import {
 	type CanvasController,
@@ -35,7 +36,7 @@ import { ENGINE_PROVIDED_PACKAGES } from "./engine/engine-files";
 import { engineDiagnostics, installDesignDependencies } from "./engine/engine-manager";
 import { composeNotePins } from "./notes/annotate";
 import { notesFilePath } from "./notes/notes-store";
-import { type DesignNote, type NotesFile, noteStatus, parseNotesFile, pendingNotes } from "./notes/types";
+import { type DesignNote, type NoteElementAnchor, type NotesFile, noteStatus, parseNotesFile, pendingNotes } from "./notes/types";
 import { CANVAS_TAB_ID } from "./tab-ids";
 import { type SourceIssue, THEME_PLACEHOLDER_RULE } from "./vetd/check-sources";
 import { blockingSyntaxIssues, SYNTAX_RULE } from "./vetd/check-syntax";
@@ -80,6 +81,19 @@ interface CreateInput {
 }
 
 type ScreenshotInput = ScreenshotSelectionInput;
+
+/** A positional selector may now point at a different sibling after grouping or reordering.
+ * Never promote such a hit to an authoritative edit target or overwrite the frozen snapshot. */
+function matchesNoteTarget(anchor: NoteElementAnchor, hit: SelectedElementPayload): boolean {
+	if (!anchor || !anchor.tag || anchor.tag !== hit.tag || typeof anchor.text !== "string" || typeof hit.text !== "string") return false;
+	const text = anchor.text.trim().slice(0, 120);
+	if (text && text !== hit.text.trim().slice(0, 120)) return false;
+	if (anchor.source === hit.source) return !!anchor.source || !!text;
+	// Only a matching text label can corroborate a line shift within the same source file.
+	const file = (source: string | null) => typeof source === "string" ? /^(.+?)(?::\d+){1,2}$/.exec(source)?.[1] : undefined;
+	const previous = file(anchor.source);
+	return !!text && !!previous && previous === file(hit.source);
+}
 
 /** vetd_create 结果开头那句「先做什么」：没有方向就不许开画。 */
 function firstStep(dealt: { ask: readonly unknown[] } | null, awaitingProposal: boolean): string {
@@ -221,6 +235,7 @@ export function registerDesignTools(ctx: PluginContext): void {
 		},
 		scope_use: SCOPE_USE,
 		handler: async ({ host, session, trigger, actions }) => {
+			const current = captureStudioCanvas(session.id, session.cwd);
 			// 硬闸而不是默认值：品类是这一步唯一需要判断的东西，而它在这一刻最清楚。
 			// 从前这里没有参数，兜底就写死成桌面 1440x900，于是「用户要移动 App」在整条
 			// 链路上无处可存——五个 frame 漏声明尺寸，整份设计静默落成桌面尺寸。
@@ -269,18 +284,13 @@ export function registerDesignTools(ctx: PluginContext): void {
 			// 工具 handler 的 effect 会在当前 Turn 后续模型调用上重放，因此创建成功后
 			// 还要显式覆盖本轮开头写入的 disable，避免 agent 只剩 vetd_create 可用。
 			setDesignPresence(session.cwd, true);
-			addDesignToListing(session.cwd, result.vetdPath);
 			for (const toolName of DESIGN_ONLY_TOOLS) actions.tools.enable(toolName);
-			setPendingDesignPath(result.vetdPath, session.cwd);
-			console.debug(
-				`[vetta-ui-design:activity-tab-debug] vetd_create requesting canvas ${JSON.stringify({
-					sessionCwd: session.cwd,
-					vetdPath: result.vetdPath,
-					tabId: CANVAS_TAB_ID,
-				})}`,
-			);
-			ctx.ui.setActivityTabVisible(CANVAS_TAB_ID, true, { cwd: session.cwd });
-			ctx.ui.openActivityTab(CANVAS_TAB_ID, { width: "max", cwd: session.cwd });
+			if (current()) {
+				addDesignToListing(session.cwd, result.vetdPath);
+				setPendingDesignPath(result.vetdPath, session.cwd, current);
+				ctx.ui.setActivityTabVisible(CANVAS_TAB_ID, true, { cwd: session.cwd });
+				ctx.ui.openActivityTab(CANVAS_TAB_ID, { width: "max", cwd: session.cwd });
+			}
 			const stated = statedIntentFrom(trigger.input.intent);
 			const dealt =
 				directionMode === "page" && dealSession && dealParams
@@ -1002,7 +1012,7 @@ export function registerDesignTools(ctx: PluginContext): void {
 				}
 				group.forEach((note, index) => {
 					const payload = payloads[index];
-					if (payload) {
+					if (payload && (note.anchor.kind !== "element" || matchesNoteTarget(note.anchor.element, payload))) {
 						controller.notes.upgradeAnchor(note.id, {
 							domPath: payload.domPath,
 							tag: payload.tag,

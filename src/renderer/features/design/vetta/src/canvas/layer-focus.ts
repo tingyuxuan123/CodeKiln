@@ -28,6 +28,7 @@ export function useLayerFit(
 	{ containerRef, sizeRef, commitViewport }: FocusView,
 	{ left, right, compactTab }: LayerPanels,
 	fitRef?: RefObject<(() => void) | null>,
+	enabled = true,
 ) {
 	const fitted = useRef<string | null>(null);
 	const fit = useCallback((target?: ViewportFrameBounds, actual = false) => {
@@ -42,13 +43,13 @@ export function useLayerFit(
 	}, [containerRef, sizeRef, commitViewport, id, x, y, width, height, left, right, compactTab]);
 	useImperativeHandle(fitRef, () => () => fit(), [fit]);
 	useEffect(() => {
-		if (fitted.current === id || fit() || !containerRef.current || typeof ResizeObserver === "undefined") return;
+		if (!enabled || fitted.current === id || fit() || !containerRef.current || typeof ResizeObserver === "undefined") return;
 		const observer = new ResizeObserver(() => {
 			if (fitted.current === id || fit()) observer.disconnect();
 		});
 		observer.observe(containerRef.current);
 		return () => observer.disconnect();
-	}, [id, fit, containerRef]);
+	}, [id, fit, containerRef, enabled]);
 	return fit;
 }
 

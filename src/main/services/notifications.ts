@@ -70,7 +70,7 @@ export function setViewedSession(sessionId: string | null): void {
 }
 
 /** 点击通知：聚焦（托盘模式下重建）主窗口，renderer 加载完再切到对应会话 */
-async function focusSession(sessionId: string): Promise<void> {
+export async function focusSession(sessionId: string): Promise<void> {
   const { focusMainWindow } = await import('../windows/MainWindow');
   const win = focusMainWindow();
   const send = () => sendToWindow(win, IPC_CHANNELS.NOTIFICATION_FOCUS_SESSION, sessionId);

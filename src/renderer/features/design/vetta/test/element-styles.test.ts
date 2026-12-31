@@ -8,11 +8,12 @@ const source = 'export const frame = {width: 750, height: 2400};\r\nexport defau
 const key = "1.2.3:ad298e22";
 const style = { left: -18, top: 22, color: "#1188aa" };
 
-it("流式样式只接受可编辑值，测量专用字体与几何不可混入写回", () => {
+it("流式样式接受字体、填充与尺寸模式，测量几何仍必须是像素数值", () => {
 	const patch = { width: "auto", height: 48, paddingTop: 0, paddingRight: 4.5, paddingBottom: 4, paddingLeft: 8, lineHeight: "20px", textAlign: "center", fontStyle: "italic", textDecoration: "underline", visibility: "hidden", border: "1px solid #eee", boxShadow: "0 2px 4px #0003", background: "rgb(12 34 56 / 50%)" };
 	expect(elementRules(updateElementRule(source, key, patch) ?? "")).toEqual([{ key, style: patch }]);
 	expect(validElementRule({ key, style: { width: 1, height: "auto", lineHeight: "normal" } })).toBe(true);
-	for (const invalid of [{ width: 0 }, { height: -1 }, { width: "100%" }, { paddingTop: -1 }, { paddingLeft: "5px" }, { paddingBottom: Infinity }, { paddingRight: 100001 }, { lineHeight: 20 }, { lineHeight: "1.5" }, { fontFamily: "Arial" }, { visibility: "collapse" }, { background: "linear-gradient(#000,#fff)" }, { boxShadow: "url(foo)" }, { border: "1px solid var(--ink)" }]) {
+	expect(validElementRule({ key, style: { width: "100%", fontFamily: "Arial", background: "linear-gradient(#000,#fff)" } })).toBe(true);
+	for (const invalid of [{ width: 0 }, { height: -1 }, { width: "50%" }, { paddingTop: -1 }, { paddingLeft: "5px" }, { paddingBottom: Infinity }, { paddingRight: 100001 }, { lineHeight: 20 }, { lineHeight: "1.5" }, { fontFamily: "Arial;" }, { visibility: "collapse" }, { background: "linear-gradient(#000,url(x))" }, { boxShadow: "url(foo)" }, { border: "1px solid var(--ink)" }]) {
 		expect(validElementRule({ key, style: invalid }), JSON.stringify(invalid)).toBe(false);
 	}
 });

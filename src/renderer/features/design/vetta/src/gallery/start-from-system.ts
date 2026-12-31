@@ -125,6 +125,7 @@ export async function startDesignFromSystem(
 	projectName: string,
 	locale: string,
 	isCurrent: () => boolean = () => true,
+	brief?: string,
 ): Promise<StartedFromSystem> {
 	const ctx = getPluginCtx();
 	// 项目名由用户在对话框里给：他点的是风格，不是在给项目起名。
@@ -137,10 +138,11 @@ export async function startDesignFromSystem(
 			.writeFile(`${cwd}/${resourcesDir}/${RESOURCE_INDEX_FILE}`, buildResourceIndex(system.name, written))
 			.catch(() => {});
 	}
+	const draft = buildStyleStartDraft(system, locale);
 	if (isCurrent()) await ctx.official.navigation.open({
-		target: "new-session",
+		target: brief === undefined ? "new-session" : "design-studio",
 		cwd,
-		draft: buildStyleStartDraft(system, locale),
+		...(brief?.trim() ? { prompt: draft + brief.trim() } : { draft }),
 	});
 	return { cwd, resourcesDir, written: written.map((resource) => resource.path) };
 }

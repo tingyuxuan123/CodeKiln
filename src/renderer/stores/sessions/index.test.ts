@@ -1952,6 +1952,30 @@ describe('typed Agent child projection', () => {
     expect(conversation.customEntries).toHaveLength(1);
   });
 
+  it('独立设计窗口可保热并补齐后台根会话，不选中它也不启动 worker', async () => {
+    const store = sessionsModule.useSessionsStore;
+    const id = 'design-window-root';
+    const conversation = {
+      ...store.getState().conversations.parent,
+      id,
+      started: false,
+      sessionFile: '/managed/design.jsonl',
+    };
+    store.setState((state) => ({ conversations: { ...state.conversations, [id]: conversation } }));
+    const text = { role: 'assistant', content: [{ type: 'text' as const, text: '上次的设计' }] };
+    readParentHistoryTail.mockResolvedValueOnce({ ok: true, messages: [text], baseIndex: 0 });
+    const release = store.getState().acquireObservation(id, { root: true });
+    try {
+      expect(readParentHistoryTail).toHaveBeenCalledWith(id);
+      await vi.waitFor(() => expect(store.getState().conversations[id].messages).toEqual([text]));
+      expect(store.getState().activeId).toBe('parent');
+      expect(agentSpawn).not.toHaveBeenCalled();
+    } finally {
+      release();
+      release();
+    }
+  });
+
   describe('子代理只读观察', () => {
     function seedObserved(started = true) {
       const identity = childIdentity(1);

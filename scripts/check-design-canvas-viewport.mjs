@@ -23,11 +23,22 @@ try {
       );
       if (!canvas?.checkVisibility()) throw new Error('Open the isolated design canvas first');
       const frame = canvas.querySelector('[data-vetd-frame]');
-      const corner = canvas.querySelector(':scope > .right-3');
-      const dock = canvas.querySelector(':scope > div.bottom-3');
+      const studio = canvas.closest('[data-design-studio]');
+      const corner =
+        studio?.querySelector('[data-studio-top]') ?? canvas.querySelector(':scope > .right-3');
+      const dock =
+        studio?.querySelector('[data-studio-zoom]') ??
+        canvas.querySelector(':scope > div.bottom-3');
       if (!frame || !corner || !dock) throw new Error('Missing frame or canvas chrome');
-      if (canvas.scrollWidth <= canvas.clientWidth && canvas.scrollHeight <= canvas.clientHeight)
-        throw new Error('Use an oversized frame so the regression cannot pass vacuously');
+      if (studio) {
+        const region = studio.querySelector('[data-canvas-region]')?.getBoundingClientRect();
+        const actual = canvas.getBoundingClientRect();
+        if (
+          !region ||
+          ['left', 'top', 'width', 'height'].some((k) => Math.abs(region[k] - actual[k]) > 0.1)
+        )
+          throw new Error('Canvas geometry differs from the measured studio region');
+      }
       const originalScroll = [canvas.scrollLeft, canvas.scrollTop];
       const focused = document.activeElement;
       const probe = document.createElement('button');
@@ -43,6 +54,8 @@ try {
       const samples = [];
       try {
         canvas.append(probe);
+        if (canvas.scrollWidth <= canvas.clientWidth && canvas.scrollHeight <= canvas.clientHeight)
+          throw new Error('Probe must cause actual overflow');
         for (const [name, action] of [
           [
             'scrollIntoView',

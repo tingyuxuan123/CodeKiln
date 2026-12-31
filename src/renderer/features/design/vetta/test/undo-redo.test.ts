@@ -31,6 +31,17 @@ function memoryCtx(initial: Record<string, string>) {
 			files.set(path, after);
 			return true;
 		}),
+		replaceThemeCss: vi.fn(async (path: string, before: string, after: string) => {
+			if (files.get(path) !== before) return false;
+			files.set(path, after);
+			return true;
+		}),
+		createFrameSource: vi.fn(async(path:string,after:string)=>{
+			if(files.has(path))return false;
+			files.set(path,after);
+			return true;
+		}),
+		deleteFrameSource: vi.fn(async(path:string,before:string)=>files.get(path)===before && files.delete(path)),
 		delete: vi.fn(async (path: string) => {
 			files.delete(path);
 		}),
@@ -81,6 +92,38 @@ const frameOf = (session: DesignSession, id: string) => {
 	if (!frame) throw new Error(`no frame ${id}`);
 	return frame;
 };
+
+it("主题色修改按全文基线保存，迟到草稿不覆盖新主题，也不降级普通写", async () => {
+	const path = `${VETD}/theme.css`;
+	const { session, files } = await openSession({[path]: "base"});
+	expect(session.replaceThemeCss).toBeTypeOf("function");
+	expect(await session.replaceThemeCss("base", "changed")).toBe(true);
+	files.set(path, "external");
+	expect(await session.replaceThemeCss("changed", "draft")).toBe(false);
+	expect(files.get(path)).toBe("external");
+	session.dispose();
+});
+
+it("分组可撤销、删除后恢复成员顺序，主题色回放拒绝覆盖外部改动",async()=>{
+	const path = `${VETD}/theme.css`;
+	const {session,files}=await openSession({[path]:"old"});
+	const group = {id:"g",name:"One",frameIds:["detail","home"]};
+	session.setFrameGroups([group]);
+	expect((await session.undo()).status).toBe("done");
+	expect(session.manifest.frameGroups).toBeUndefined();
+	await session.redo();
+	await session.deleteFrame("detail");
+	expect(session.manifest.frameGroups?.[0].frameIds).toEqual(["home"]);
+	await session.undo();
+	expect(session.manifest.frameGroups).toEqual([group]);
+	expect(await session.replaceThemeCss("old","mine")).toBe(true);
+	expect((await session.undo()).status).toBe("done");
+	expect(files.get(path)).toBe("old");
+	files.set(path,"external");
+	expect((await session.redo()).status).toBe("conflict");
+	expect(files.get(path)).toBe("external");
+	session.dispose();
+});
 
 it("UndoHistory: a new action clears redo, caps depth, and drops conflicting entries", () => {
 	const history = new UndoHistory();
@@ -540,6 +583,23 @@ it("does not record no-op changes", async () => {
 	const { session } = await openSession();
 	session.updateFramePlacement("home", { x: frameOf(session, "home").x });
 	expect(session.undoHistory.canUndo).toBe(false);
+});
+
+it("创建选号后、恢复前或撤销删除前被另一个窗口抢先，均不能盲写",async()=>{
+	const {session,files,fs}=await openSession();
+	const path=`${VETD}/frames/frame-3.tsx`;
+	files.set(path,source("other"));
+	const id=await session.createFrame("new",390,844,0,0);
+	expect(files.get(path)).toEqual(source("other"));
+	expect(id).not.toBe("frame-3");
+	fs.deleteFrameSource.mockImplementationOnce(async file=>{files.set(file,source("newer"));return false;});
+	expect((await session.undo()).status).toBe("conflict");
+	expect(files.get(`${VETD}/frames/${id}.tsx`)).toBe(source("newer"));
+	await session.deleteFrame("detail");
+	fs.createFrameSource.mockImplementationOnce(async file=>{files.set(file,source("other"));return false;});
+	expect((await session.undo()).status).toBe("conflict");
+	expect(files.get(`${VETD}/frames/detail.tsx`)).toEqual(source("other"));
+	session.dispose();
 });
 
 it("undoes a creation by deleting the file and redoes it with the same id, position and radius", async () => {

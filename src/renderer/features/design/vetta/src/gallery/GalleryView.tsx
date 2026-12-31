@@ -15,7 +15,7 @@ import { getPluginCtx, notify } from "../plugin-context";
 import { GALLERY_VIEW_ID } from "../tab-ids";
 import { AllProjectsView } from "./AllProjectsView";
 import { CardContextMenu, type CardMenuAnchor } from "./CardContextMenu";
-import { CreateDesignDialog } from "./CreateDesignDialog";
+import { CreateDesignDialog, type DesignStart } from "./CreateDesignDialog";
 import { DesignSystemDetailDialog } from "./DesignSystemDetailDialog";
 import { DesignSystemGrid } from "./DesignSystemGrid";
 import { GalleryCard } from "./GalleryCard";
@@ -29,6 +29,7 @@ import {
 	archiveProject,
 	type CreatedDesign,
 	createDesignProject,
+	createManualDesign,
 	exportDesignByPath,
 	importDesignPackage,
 	isSharePackageName,
@@ -43,7 +44,7 @@ import {
 	loadGallery,
 	removeArchivedProject,
 } from "./gallery-store";
-import { openProjectFromGallery, startDesignProject } from "./open-project";
+import { openProjectFromGallery, openProjectInCode, startDesignProject } from "./open-project";
 import { startDesignFromSystem } from "./start-from-system";
 
 /**
@@ -151,25 +152,26 @@ export function GalleryView() {
 		[refresh],
 	);
 
-	/**
-	 * 新建：只落一个空项目，然后把用户送到它的新建会话页，输入框里预置好设计 skill 的
-	 * badge。设计本身由用户的第一句提示词交给 agent 建，建完画廊自动扫出这张卡。
-	 */
 	const onCreate = useCallback(
-		async (name: string) => {
+		async (name: string, start: DesignStart) => {
 			setBusy(true);
 			try {
 				const created = await createDesignProject(name);
 				if (!mountedRef.current) return;
+				if (start.mode === "ai") await startDesignProject(created.cwd, start.brief);
+				else {
+					const design = await createManualDesign(created.cwd, name, start.preset);
+					if (mountedRef.current) await openProjectFromGallery(design);
+				}
 				setCreating(false);
-				await startDesignProject(created.cwd);
+				if (mountedRef.current) void refresh();
 			} catch (error) {
 				notify({ message: t("gallery.create.failed"), error });
 			} finally {
 				setBusy(false);
 			}
 		},
-		[t],
+		[t, refresh],
 	);
 
 	/**
@@ -177,10 +179,10 @@ export function GalleryView() {
 	 * 确认后才建项目、落参考资料并进新会话。
 	 */
 	const onCreateFromSystem = useCallback(
-		async (system: DesignSystem, name: string) => {
+		async (system: DesignSystem, name: string, brief: string) => {
 			setBusy(true);
 			try {
-				await startDesignFromSystem(system, name, locale, () => mountedRef.current);
+				await startDesignFromSystem(system, name, locale, () => mountedRef.current, brief);
 				setPendingSystem(null);
 			} catch (error) {
 				notify({ message: t("gallery.styles.failed"), error });
@@ -334,13 +336,14 @@ export function GalleryView() {
 	const homeCount = homeVisibleCount(cards.length, columns);
 	const overflowing = hasMoreProjects(cards.length, columns);
 
-	const openCard = useCallback((card: GalleryCardData) => {
+	const openCard = useCallback(async (card: GalleryCardData) => {
 		if (card.psOriginal) {
 			setPsTarget({ projectId: card.psOriginal.projectId, cwd: card.cwd });
 			return;
 		}
-		void openProjectFromGallery({ cwd: card.cwd, vetdPath: card.cover.vetdPath });
-	}, []);
+		try { await openProjectFromGallery({ cwd: card.cwd, vetdPath: card.cover.vetdPath }); }
+		catch (error) { notify({ message: t("gallery.open.failed"), error }); }
+	}, [t]);
 
 	useEffect(() => {
 		setSyncProjectId(null);
@@ -571,6 +574,11 @@ export function GalleryView() {
 			{menu ? (
 				<CardContextMenu
 					anchor={menu}
+					onWindow={menu.card.cover ? () => { setMenu(null); void openCard(menu.card); } : undefined}
+					onCode={menu.card.cover ? () => {
+						setMenu(null);
+						if (menu.card.cover) void openProjectInCode({ cwd: menu.card.cwd, vetdPath: menu.card.cover.vetdPath }).catch(error => notify({ message: t("gallery.open.failed"), error }));
+					} : undefined}
 					onSyncProject={syncProjectId && syncProjectId === menu.card.projectId && !busy
 						? () => void syncProject(syncProjectId) : undefined}
 					moonvyDesigns={menuMoonvyDesigns}
@@ -600,7 +608,7 @@ export function GalleryView() {
 				<CreateDesignDialog
 					workspacePath={snapshot?.workspacePath ?? ""}
 					busy={busy}
-					onCreate={(name) => void onCreate(name)}
+					onCreate={(name, start) => void onCreate(name, start)}
 					onClose={() => setCreating(false)}
 				/>
 			) : null}
@@ -623,7 +631,7 @@ export function GalleryView() {
 					workspacePath={snapshot?.workspacePath ?? ""}
 					busy={busy}
 					styleName={pendingSystem.name}
-					onCreate={(name) => void onCreateFromSystem(pendingSystem, name)}
+					onCreate={(name, start) => void onCreateFromSystem(pendingSystem, name, start.mode === "ai" ? start.brief : "")}
 					onClose={() => setPendingSystem(null)}
 				/>
 			) : null}

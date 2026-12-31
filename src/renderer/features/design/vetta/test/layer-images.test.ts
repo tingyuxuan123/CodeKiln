@@ -160,15 +160,21 @@ describe("裁剪图片属性", () => {
 		}
 	});
 
-	it("内图适配的百分比仅限明确的裁剪图，不连带放开任意样式或外框百分比", () => {
+	it("填充模式仅允许 100%，内图裁切位置与外框调色可同时写回", () => {
 		const source = frame(crop());
-		expect(patchLayer(source, 0, { style: { width: "100%" } })).toBeNull();
+		expect(patchLayer(source, 0, { style: { width: "100%" } })).toContain('width:"100%"');
+		expect(patchLayer(source, 0, { style: { width: "99%" } })).toBeNull();
+		const style = { objectFit: "cover", objectPosition: "65% 25%", filter: "blur(2px) brightness(150%)" };
+		const edited = patchLayer(source, 0, { style })!;
+		expect(edited.split("<img")[1]).toContain('"objectPosition":"65% 25%"');
+		expect(edited.split("<img")[0]).toContain('"filter":"blur(2px) brightness(150%)"');
+		expect(parseLayers(edited)[0]).toMatchObject({ crop: true, style });
 		for (const body of [
 			crop(`${inner},filter:'url(test)'`),
 			crop(`${inner},mixBlendMode:'unsafe'`),
 			crop(`${inner},backdropFilter:'blur(300px)'`),
 			crop(`${inner},objectFit:'inherit'`),
-			`<div style={{${box}}}><span style={{width:'100%'}}>Hi</span></div>`,
+			`<div style={{${box}}}><span style={{width:'99%'}}>Hi</span></div>`,
 		])
 			expect(pasteLayers(frame(""), frame(body), [0]), body).toBeNull();
 	});

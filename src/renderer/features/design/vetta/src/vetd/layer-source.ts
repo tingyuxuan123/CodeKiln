@@ -1,4 +1,5 @@
 import { parse } from "@babel/parser";
+import { elementRules } from "@design-engine/src/element-styles";
 import {
 	asStructure,
 	centeredOrigin,
@@ -25,6 +26,8 @@ export interface EditableLayer {
 	index: number;
 	/** JSX 起始行（从 1 开始）；同一行可能有多个图层。 */
 	line: number;
+	column?: number;
+	tag?: string;
 	kind: "text" | "shape" | "image" | "group";
 	style: LayerStyle;
 	/** 实测的可见范围。编辑几何仍以未裁切的矩形为准。 */
@@ -39,7 +42,9 @@ export type LayerPatch = { style?: LayerStyle; text?: string };
 export type IndexedPatch = { index: number; patch: LayerPatch };
 
 const GEOMETRY = ["left", "top", "width", "height"];
-const GROUP_KEYS = new Set([...GEOMETRY, "opacity", "visibility", "transform"]);
+const GROUP_KEYS = new Set([...GEOMETRY, "opacity", "visibility", "transform", "minWidth", "minHeight", "maxWidth", "maxHeight",
+	"display", "flexDirection", "flexWrap", "justifyContent", "alignItems", "alignSelf", "gap", "rowGap", "columnGap", "flexGrow", "flexShrink",
+	"padding", "paddingTop", "paddingLeft", "paddingBottom", "paddingRight", "boxSizing"]);
 
 function validFields(value: unknown, accept: (key: string, field: unknown) => boolean): boolean {
 	if (!value || typeof value !== "object") return false;
@@ -189,9 +194,10 @@ function readCrop(image: Element, assets: ReadonlyMap<string, string>): StyleSou
 	if (!css || css.style.position !== "absolute" || !unshifted(css.style, false)) return null;
 	const { left, top, width, height, objectFit } = css.style;
 	if (!validStyle("left", left) || !validStyle("top", top)) return null;
-	if (width !== "100%" && !validStyle("width", width)) return null;
-	if (height !== "100%" && !validStyle("height", height)) return null;
+	if (width !== "100%" && (typeof width !== "number" || !validStyle("width", width))) return null;
+	if (height !== "100%" && (typeof height !== "number" || !validStyle("height", height))) return null;
 	if (objectFit !== undefined && !validStyle("objectFit", objectFit)) return null;
+	if (css.style.objectPosition !== undefined && !validStyle("objectPosition", css.style.objectPosition)) return null;
 	return css;
 }
 
@@ -202,12 +208,13 @@ function readLayer(element: Element, index: number, assets: ReadonlyMap<string, 
 	if (
 		style.position !== "absolute" ||
 		!unshifted(style, false) ||
-		!GEOMETRY.every((key) => validStyle(key, style[key]))
+		!GEOMETRY.every((key) => typeof style[key] === "number" && validStyle(key, style[key]))
 	)
 		return null;
 	const children = element.children.filter(content);
 	if (!children.every(isStatic)) return null;
-	const layer: EditableLayer = { index, line: element.loc!.start.line, style, kind: "shape" };
+	const { line, column } = element.loc!.start;
+	const layer: EditableLayer = { index, line, column, tag: tag(element) ?? undefined, style, kind: "shape" };
 	for (const attr of element.openingElement.attributes) {
 		if (attr.type !== "JSXAttribute" || attr.name.name !== "data-layer-name") continue;
 		const name = attr.value?.type === "JSXExpressionContainer" ? attr.value.expression : attr.value;
@@ -225,7 +232,9 @@ function readLayer(element: Element, index: number, assets: ReadonlyMap<string, 
 			layer.crop = true;
 			layer.style = { ...style };
 			delete layer.style.objectFit;
+			delete layer.style.objectPosition;
 			if (crop.style.objectFit !== undefined) layer.style.objectFit = crop.style.objectFit;
+			if (crop.style.objectPosition !== undefined) layer.style.objectPosition = crop.style.objectPosition;
 			return { element, layer, css, crop };
 		}
 		layer.kind = "group";
@@ -290,11 +299,14 @@ export function parseLayers(source: string): EditableLayer[] {
 }
 
 /** Keep ASTs out of React state. Collect capabilities and the displayed list in one scan. */
-export function inspectLayerSource(source: string | null) {
+export function inspectLayerSource(source: string | null, recursive = false) {
 	const frame = source === null ? null : scanFrame(source);
 	const layers = frame?.layers.map(({ layer }) => layer) ?? [];
 	const structural = !!asStructure(frame);
-	const flatImage = frame?.count === 1 && frame.root.children.some((child) => child.type === "JSXElement" && tag(child) === "img");
+	// Nested boxes use the live tree's global geometry, not the flat preview's direct-child indices.
+	if (recursive && source !== null && (layers.some((layer) => layer.kind === "group") || elementRules(source)?.length !== 0 ||
+		(frame && /flex|grid/.test(String(readStyle(frame.root)?.style.display))))) return { layers: [], structural: false, rendered: true };
+	const flatImage = frame?.count === 1 && frame.root.children.some((child) => child.type === "JSXElement" && tag(child) === "img" && readStyle(child)?.style.position !== "absolute");
 	const rendered = source !== null && !structural && !flatImage && (!frame || layers.length < frame.count);
 	return { layers: rendered ? [] : layers, structural, rendered };
 }
@@ -303,13 +315,15 @@ export function normalizeLayerPatch(layer: EditableLayer, patch: LayerPatch): La
 	if (!patch.style) return patch;
 	const style = { ...patch.style };
 	if (layer.kind === "text") {
-		if (layer.style.display === "flex" && style.textAlign !== undefined) {
-			style.justifyContent =
-				style.textAlign === "center" ? "center" : style.textAlign === "right" ? "flex-end" : "flex-start";
+		if ((layer.style.display === "flex" || layer.style.display === "inline-flex") && style.textAlign !== undefined) {
+			const column = String(layer.style.flexDirection).startsWith("column");
+			const reverse = column ? layer.style.flexWrap === "wrap-reverse" : layer.style.flexDirection === "row-reverse";
+			style[column ? "alignItems" : "justifyContent"] = style.textAlign === "center" ? "center" :
+				(style.textAlign === "right") !== reverse ? "flex-end" : "flex-start";
 		}
 		// 插入换行后仍由 flex 控制对齐，但只有单行文字的贴框行高跟随高度。
 		if (
-			style.height !== undefined &&
+			typeof style.height === "number" &&
 			style.lineHeight === undefined &&
 			(layer.style.display === "flex" || layer.style.whiteSpace === "pre") &&
 			!/[\r\n]/.test(patch.text ?? layer.text ?? "") &&
@@ -318,7 +332,7 @@ export function normalizeLayerPatch(layer: EditableLayer, patch: LayerPatch): La
 			style.lineHeight = `${style.height}px`;
 		}
 	}
-	if (style.border !== undefined) style.boxSizing = "border-box";
+	if (Object.keys(style).some(key => /^border(?:Top|Right|Bottom|Left)?$/.test(key))) style.boxSizing = "border-box";
 	return { ...patch, style };
 }
 
@@ -330,7 +344,7 @@ export function acceptsPatch(layer: EditableLayer, patch: LayerPatch): boolean {
 	return (
 		isValidLayerPatch(patch) &&
 		(patch.text === undefined || layer.text !== undefined) &&
-		(patch.style?.objectFit === undefined || layer.kind === "image") &&
+		((patch.style?.objectFit === undefined && patch.style?.objectPosition === undefined) || layer.kind === "image") &&
 		(layer.kind !== "group" || Object.keys(patch.style ?? {}).every((key) => GROUP_KEYS.has(key)))
 	);
 }
@@ -357,9 +371,10 @@ function editsFor(target: LayerSource, patch: LayerPatch) {
 	const { layer, css, crop, text } = target;
 	patch = normalizeLayerPatch(layer, patch);
 	const style = patch.style ?? {};
-	const { objectFit, ...outer } = style;
+	const { objectFit, objectPosition, ...outer } = style;
 	const edits = styleEdits(css, crop ? outer : style);
 	if (crop && objectFit !== undefined) edits.push(...fitEdits(crop, objectFit));
+	if (crop && objectPosition !== undefined) edits.push(...styleEdits(crop, { objectPosition }));
 	if (patch.text !== undefined && patch.text !== layer.text) {
 		if (!text) return null;
 		const value = literal(patch.text);
@@ -409,7 +424,7 @@ export function replaceLayerImage(source: string, index: number, asset: string):
 
 export function insertLayer(source: string, spec: LayerSpec, atIndex?: number): string | null {
 	if (!validFields(spec, (key) => GEOMETRY.includes(key) || ["kind", "text", "asset"].includes(key))) return null;
-	if (!GEOMETRY.every((key) => validStyle(key, Reflect.get(spec, key)))) return null;
+	if (!GEOMETRY.every((key) => typeof Reflect.get(spec, key) === "number" && validStyle(key, Reflect.get(spec, key)))) return null;
 	const frame = asStructure(scanFrame(source, true));
 	return frame && insert(frame, spec, atIndex);
 }

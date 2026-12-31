@@ -276,6 +276,8 @@ export interface Conversation extends SessionProjection {
   lastTurnDigest?: TurnDigest;
   /** 是否已在 worker 侧 spawn（首条消息发出时才 spawn） */
   started: boolean;
+  /** 后台窗口创建至订阅生效前也不能被前台复用；仅运行期有效。 */
+  detachedDraft?: true;
   spawning: boolean;
   createdAt: number;
   /** pi 会话 jsonl 路径，app 重启后凭它 resume */
@@ -421,6 +423,8 @@ interface SessionsState {
       worktreeFromConversationId?: string;
       /** 插件明确创建独立会话，不能复用用户尚未发送的草稿会话。 */
       forceNew?: boolean;
+      /** 独立窗口新建：不切主窗口、不领走待填指令，也不复用前台草稿。 */
+      background?: boolean;
     }
   ): Promise<string | null>;
   /** 会话切到隔离 worktree（composer 选择器/右键菜单入口）。
@@ -498,7 +502,7 @@ interface SessionsState {
   /** 上滑加载更早历史：只读 jsonl，不 spawn */
   loadOlderHistory(id: string): Promise<void>;
   /** 可见观察视图保热与惰性补水；返回幂等 release，绝不停止或复活 child。 */
-  acquireObservation(id: string): () => void;
+  acquireObservation(id: string, options?: { root: true }): () => void;
   /**
    * 手动「重新读取会话」：绕过本地缓存向 Main 要权威正文（来源由 Main 选）。只读不 spawn，
    * 不动草稿 / 排队 / started。同会话在途合并；失败保留旧正文并返回原因，成功返 null。
@@ -2842,13 +2846,18 @@ export const useSessionsStore = create<SessionsState>()(
               .map((conversation) => conversation.conversationId)
           );
           const existing =
-            options?.forceNew || options?.forkedFrom || sourceId !== undefined
+            options?.background ||
+            options?.forceNew ||
+            options?.forkedFrom ||
+            sourceId !== undefined
               ? undefined
               : get().order.find((id) => {
                   const conversation = get().conversations[id];
                   return (
                     activeConversationIds.has(id) &&
                     conversation.projectId === projectId &&
+                    !conversation.detachedDraft &&
+                    !observationPins.has(id) &&
                     !conversation.started &&
                     !conversation.spawning &&
                     !conversation.workspaceMigrating &&
@@ -2907,7 +2916,7 @@ export const useSessionsStore = create<SessionsState>()(
               return null;
             }
           }
-          const pendingAgentPrefill = get().pendingAgentPrefill;
+          const pendingAgentPrefill = options?.background ? undefined : get().pendingAgentPrefill;
           // 新会话不再继承旧 defaultPresetId：普通会话按全局启用的 Skill/MCP/指令注入
           const settings = useSettingsStore.getState();
           const {
@@ -2954,6 +2963,7 @@ export const useSessionsStore = create<SessionsState>()(
             ),
             ...(worktree ? { worktree } : {}),
             ...(pendingAgentPrefill ? { prefillAgentTypeKey: pendingAgentPrefill } : {}),
+            ...(options?.background ? { detachedDraft: true } : {}),
             ...(options?.forkedFrom
               ? {
                   forkedFromConversationId: options.forkedFrom.conversationId,
@@ -2964,10 +2974,9 @@ export const useSessionsStore = create<SessionsState>()(
           set((state) => ({
             conversations: { ...state.conversations, [id]: conversation },
             order: [id, ...state.order],
-            activeId: id,
-            pendingAgentPrefill: undefined,
+            ...(options?.background ? {} : { activeId: id, pendingAgentPrefill: undefined }),
           }));
-          await activateConversationAuthority(id);
+          if (!options?.background) await activateConversationAuthority(id);
           return id;
         },
 
@@ -3909,16 +3918,28 @@ export const useSessionsStore = create<SessionsState>()(
           // 未 ended 的 child（渲染层不传路径、不指定身份），tab 由事件回流重建。
         },
 
-        acquireObservation(id) {
+        acquireObservation(id, options) {
           backgroundStream.flush(id);
           const conversation = get().conversations[id];
-          if (!conversation?.parentId || !conversation.child) return () => {};
+          if (
+            !conversation ||
+            (options?.root
+              ? conversation.parentId || conversation.btwParentId
+              : !conversation.parentId || !conversation.child)
+          )
+            return () => {};
           const token = Symbol(id);
           const pins = observationPins.get(id) ?? new Set<symbol>();
           const first = pins.size === 0;
           pins.add(token);
           observationPins.set(id, pins);
-          if (first) {
+          if (first && options?.root) {
+            if (conversation.detachedDraft)
+              set((state) => patch(state, id, { detachedDraft: undefined }));
+            if (needsHistoryHydration(conversation)) void hydrateParentHistoryTail(id);
+            if (conversation.started && needsWorkerSnapshot(conversation))
+              void window.electronAPI.agent.requestSnapshot(id);
+          } else if (first) {
             if (conversation.started) {
               void get()
                 .reloadConversation(id)

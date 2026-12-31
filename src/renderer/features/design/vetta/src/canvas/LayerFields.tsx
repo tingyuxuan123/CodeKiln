@@ -1,4 +1,5 @@
 import { useTranslation } from "@vetta-org/plugin-sdk";
+import { themeReference } from "@design-engine/src/layer-style";
 import { Contrast } from "lucide-react";
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { isValidLayerPatch, type LayerPatch } from "../vetd/layer-source";
@@ -117,6 +118,7 @@ export function LayerText({ value, actions, inline, onFinish }: {
 
 interface FieldProps {
 	name: string;
+	label?: string;
 	value: string | number | null;
 	actions: LayerActions;
 	patch(value: string): LayerPatch;
@@ -127,12 +129,12 @@ interface FieldProps {
 	color?: { value: string | null; patch(css: string): LayerPatch };
 }
 
-export function Field({ name, value, actions, patch, short, unit, step, stepBase, color }: FieldProps) {
+export function Field({ name, value, actions, patch, short, unit, step, stepBase, color, label: explicitLabel }: FieldProps) {
 	const { t } = useTranslation();
 	const field = useDraft(value === null ? null : String(value), patch, actions, { step, stepBase });
 	const base = value === null || field.value === "" || field.value !== String(value) ? NaN : stepBase ?? Number(value);
 	const scrub = useLayerScrub(name, base, step, patch, actions);
-	const label = t(`layer.${name}`);
+	const label = explicitLabel ?? t(`layer.${name}`);
 	const errorId = useId();
 	const invalid = field["aria-invalid"];
 	const hint = name === "opacity" || name === "alpha" ? "invalidOpacity" : color ? "invalidColor" :
@@ -157,6 +159,10 @@ export function NumberField({ value, patch, step = 1, ...props }: Omit<FieldProp
 export function ColorField({ name, value, actions, patch, children }: Pick<FieldProps, "name" | "actions" | "patch"> & { value: string | null; children?: ReactNode }) {
 	// A shared alpha-only edit would also replace every layer's RGB with the primary's.
 	if (value === null) return <Field name={name} short="" color={{ value, patch }} value={null} actions={actions} patch={(raw) => patch(raw.trim())} />;
+	if (themeReference(value)) return <div className="grid min-w-0 gap-1">
+		<Field name={name} short="" color={{ value, patch }} value={value} actions={actions} patch={raw => patch(raw.trim())} />
+		{children && <div className="flex items-center gap-1">{children}</div>}
+	</div>;
 	const { rgb, alpha: opacity, replace } = layerColor(value);
 	const alpha = <NumberField name="alpha" short={children ? <Contrast size={13} /> : ""} value={Number((opacity * 100).toFixed(2))}
 		actions={actions} unit="%" patch={(n) => patch(withAlpha(rgb ?? "#000000", n / 100))} />;

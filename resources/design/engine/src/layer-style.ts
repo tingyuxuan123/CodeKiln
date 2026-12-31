@@ -1,13 +1,15 @@
 // 独立预览引擎和宿主写回共用此白名单，不委托浏览器解释任意 CSS。
-export type Fill =
+export type Fill = { hidden?: boolean } & (
 	| { kind: "solid"; color: string }
-	| { kind: "linear" | "radial"; angle: number; stops: { color: string; position: number }[] };
-export type LayerShadow = { inset: boolean; x: number; y: number; blur: number; spread: number; color: string };
+	| { kind: "linear" | "radial"; angle: number; stops: { color: string; position: number }[] });
+export type LayerShadow = { hidden?: boolean; inset: boolean; x: number; y: number; blur: number; spread: number; color: string };
 
 const LIMIT = 100_000;
 const MAX_LAYERS = 8;
 const MAX_STOPS = 32;
 const MAX_CSS = 32768;
+export const pixelFields = new Set(["left", "top", "width", "height", "minWidth", "minHeight", "maxWidth", "maxHeight",
+	"borderRadius", "fontSize", "letterSpacing", "gap", "rowGap", "columnGap", "padding", "paddingTop", "paddingBottom", "paddingLeft", "paddingRight"]);
 
 export type LayerTransform = { angle: number; flipX: boolean; flipY: boolean };
 export const blendModes = ["normal", "multiply", "screen", "overlay", "darken", "lighten", "color-dodge", "color-burn", "hard-light", "soft-light", "difference", "exclusion", "hue", "saturation", "color", "luminosity"] as const;
@@ -44,6 +46,43 @@ export function blurRadius(css: string): number | null {
 	return blur && Number(blur[1]) <= 256 ? Number(blur[1]) : null;
 }
 
+export const defaultFilters = { blur: 0, brightness: 100, contrast: 100, saturate: 100, grayscale: 0, "hue-rotate": 0 };
+export type ImageFilters = typeof defaultFilters;
+
+export function parseFilters(css: string): ImageFilters | null {
+	const result = { ...defaultFilters };
+	if (css === "none") return result;
+	if (typeof css !== "string" || css.length > 256 || css.trim() !== css) return null;
+	const seen = new Set<string>();
+	for (const token of css.split(/ +/)) {
+		const m = /^(blur|brightness|contrast|saturate|grayscale|hue-rotate)\((-?(?:\d+|\d*\.\d+))(px|deg|%)?\)$/.exec(token);
+		if (!m || seen.has(m[1])) return null;
+		const name = m[1] as keyof ImageFilters;
+		seen.add(name);
+		const n = Number(m[2]);
+		if (name === "blur") {
+			if (m[3] !== "px" || n < 0 || n > 256) return null;
+			result.blur = n;
+		} else if (name === "hue-rotate") {
+			if (m[3] !== "deg" || Math.abs(n) > 360) return null;
+			result[name] = n;
+		} else {
+			if (m[3] && m[3] !== "%") return null;
+			const percent = m[3] ? n : n * 100;
+			if (percent < 0 || percent > (name === "grayscale" ? 100 : 400)) return null;
+			result[name] = Number(percent.toFixed(6));
+		}
+	}
+	return result;
+}
+
+export function formatFilters(values: ImageFilters): string {
+	return (Object.keys(defaultFilters) as (keyof ImageFilters)[])
+		.filter(key => values[key] !== defaultFilters[key])
+		.map(key => `${key}(${values[key]}${key === "blur" ? "px" : key === "hue-rotate" ? "deg" : "%"})`)
+		.join(" ") || "none";
+}
+
 function scalar(token: string, unit = ""): number {
 	if (!token.endsWith(unit)) return NaN;
 	const raw = token.slice(0, token.length - unit.length);
@@ -52,7 +91,17 @@ function scalar(token: string, unit = ""): number {
 	return Math.abs(value) <= LIMIT ? value : NaN;
 }
 
+export function themeReference(value: string) {
+	if (typeof value !== "string" || value.length > 256) return null;
+	const m = /^var\((--color-[a-z][a-z0-9-]*)(?:, *(.+))?\)$/.exec(value);
+	return m && (!m[2] || literalColor(m[2])) ? { name: m[1], fallback: m[2] } : null;
+}
+
 function color(value: string): boolean {
+	return literalColor(value) || !!themeReference(value);
+}
+
+function literalColor(value: string): boolean {
 	if (typeof value !== "string" || value.length > 128) return false;
 	if (/^(?:transparent|#(?:[\da-f]{3,4}|[\da-f]{6}|[\da-f]{8}))$/i.test(value)) return true;
 	const match = /^([a-z]+)\(([a-z0-9.,%+\s/-]+)\)$/.exec(value.toLowerCase());
@@ -99,7 +148,7 @@ function parts(css: string, max: number, spaces = false): string[] | null {
 	for (let i = 0; i <= css.length; i++) {
 		if (css[i] === "(") depth++;
 		if (css[i] === ")") depth--;
-		if (depth < 0 || depth > 2) return null;
+		if (depth < 0 || depth > 3) return null;
 		const separator = spaces ? /\s/.test(css[i]) : css[i] === ",";
 		if (i < css.length && (depth || !separator)) continue;
 		const item = css.slice(start, i);
@@ -164,6 +213,18 @@ const original = Symbol("source");
 type Paint = (Fill | LayerShadow) & { [original]?: { raw: string; canonical: string } };
 type Printer<T> = (item: T, bottom: boolean) => string;
 
+// A hidden slot still paints a valid transparent layer. The comment contains a single
+// independently validated paint, never raw CSS, JSON or an arbitrary expression.
+function hiddenPaint(value: string, shadow: boolean, bottom: boolean) {
+	const blank = shadow ? "0 0 transparent" : bottom ? "transparent" : "linear-gradient(transparent,transparent)";
+	return `/*vetd-hidden:${value}*/${blank}`;
+}
+
+function printPaint<T extends Paint>(item: T, bottom: boolean, print: Printer<T>) {
+	const value = print(item, bottom);
+	return value && item.hidden ? hiddenPaint(value, "inset" in item, bottom) : value;
+}
+
 function parseList<T extends Paint>(
 	css: string,
 	read: (raw: string, bottom: boolean) => T | null,
@@ -176,9 +237,16 @@ function parseList<T extends Paint>(
 	const result: T[] = [];
 	for (const [i, raw] of list.entries()) {
 		const bottom = i === list.length - 1;
-		const item = read(raw.trim(), bottom);
+		const value = raw.trim();
+		const hidden = value.startsWith("/*vetd-hidden:");
+		const payload = hidden ? value.slice("/*vetd-hidden:".length, value.indexOf("*/")) : value;
+		const item = read(payload, bottom);
 		if (!item) return null;
-		Object.defineProperty(item, original, { value: { raw, canonical: print(item, bottom) } });
+		if (hidden) {
+			if (value !== hiddenPaint(payload, "inset" in item, bottom)) return null;
+			item.hidden = true;
+		}
+		Object.defineProperty(item, original, { value: { raw, canonical: printPaint(item, bottom, print) } });
 		result.push(item);
 	}
 	return result;
@@ -189,7 +257,7 @@ function formatList<T extends Paint>(list: T[], print: Printer<T>): string {
 	if (!list.length) return "none";
 	const items: string[] = [];
 	for (const [i, item] of list.entries()) {
-		const canonical = print(item, i === list.length - 1);
+		const canonical = printPaint(item, i === list.length - 1, print);
 		if (!canonical) return "";
 		const source = item[original];
 		items.push(source?.canonical === canonical ? source.raw : canonical);
@@ -240,10 +308,13 @@ export function validStyle(key: string, value: unknown): boolean {
 				return true;
 			case "width":
 			case "height":
+			case "minWidth": case "minHeight": case "maxWidth": case "maxHeight":
 			case "fontSize":
 			case "lineHeight":
 				return value > 0;
 			case "borderRadius":
+			case "padding": case "paddingTop": case "paddingRight": case "paddingBottom": case "paddingLeft":
+			case "gap": case "rowGap": case "columnGap": case "flexGrow": case "flexShrink":
 				return value >= 0;
 			case "opacity":
 				return value >= 0 && value <= 1;
@@ -257,17 +328,30 @@ export function validStyle(key: string, value: unknown): boolean {
 	if (value.length > 256) return false;
 	switch (key) {
 		case "transform": return parseTransform(value) !== null;
-		case "filter":
+		case "filter": return parseFilters(value) !== null;
 		case "backdropFilter": return blurRadius(value) !== null;
 		case "mixBlendMode": return blendModes.some((mode) => mode === value);
 		case "overflow": return value === "hidden" || value === "visible";
 		case "objectFit": return value === "cover" || value === "contain" || value === "fill";
+		case "objectPosition": {
+			const axes = value.split(/ +/);
+			return axes.length === 2 && axes.every(axis => Number.isFinite(scalar(axis, axis.endsWith("%") ? "%" : "px")));
+		}
+		case "width": case "height": case "minWidth": case "minHeight": case "maxWidth": case "maxHeight":
+			return ["100%", "auto", "fit-content"].includes(value);
+		case "display": return ["flex", "inline-flex", "block", "inline-block"].includes(value);
+		case "flexDirection": return ["row", "row-reverse", "column", "column-reverse"].includes(value);
+		case "flexWrap": return ["wrap", "nowrap", "wrap-reverse"].includes(value);
+		case "alignSelf": case "alignItems":
+			return (key === "alignSelf" && value === "auto") || ["flex-start", "center", "flex-end", "stretch", "baseline"].includes(value);
+		case "whiteSpace": return ["normal", "nowrap", "pre", "pre-line", "pre-wrap", "break-spaces"].includes(value);
+		case "overflowWrap": return ["normal", "break-word", "anywhere"].includes(value);
 		case "visibility":
 			return value === "hidden" || value === "visible";
 		case "boxSizing":
 			return value === "border-box";
 		case "justifyContent":
-			return ["flex-start", "center", "flex-end"].includes(value);
+			return ["flex-start", "center", "flex-end", "space-between", "space-around", "space-evenly"].includes(value);
 		case "textAlign":
 			return ["left", "center", "right", "justify"].includes(value);
 		case "fontStyle":
@@ -280,7 +364,7 @@ export function validStyle(key: string, value: unknown): boolean {
 			return value === "normal" || scalar(value, "px") > 0;
 		case "borderRadius": {
 			const corners = value.trim().split(/\s+/);
-			return value === "50%" || (corners.length === 4 && corners.every((n) => scalar(n, "px") >= 0));
+			return value === "50%" || !!themeReference(value) || (corners.length === 4 && corners.every((n) => scalar(n, "px") >= 0));
 		}
 		case "fontFamily":
 			return value.split(",").every((part) => {
@@ -290,6 +374,7 @@ export function validStyle(key: string, value: unknown): boolean {
 		case "color":
 			return color(value);
 		case "border":
+		case "borderTop": case "borderRight": case "borderBottom": case "borderLeft":
 		case "outline":
 			return value === "none" || parseStroke(value) !== null;
 		default:

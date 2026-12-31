@@ -44,6 +44,8 @@ interface FrameRasterOptions {
 
 export interface FrameRasterState {
 	rasters: RasterView | null;
+	/** Temporary live leases only, not the selected frame or raster fallbacks. */
+	forced: ReadonlySet<string>;
 	isMounted(frameId: string): boolean;
 	isLive(frameId: string): boolean;
 	/** 透明而非 display:none：保持 iframe 里已经起手的滚轮事件转发。 */
@@ -354,6 +356,7 @@ export function useFrameRasters({ cacheKey, activeFrameId, interacting, suspende
 
 	return {
 		rasters: system?.view ?? null,
+		forced,
 		isMounted: useCallback((id: string) => mounted.has(id), [mounted]),
 		isLive: useCallback((id: string) => live.has(id), [live]),
 		isParked: useCallback((id: string) => parked.has(id), [parked]),

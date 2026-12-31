@@ -12,6 +12,7 @@ import {
   syncDesignConversationActivity,
 } from './context';
 import { createMainDesignHost } from './main-host';
+import { DesignProjectOwner } from './owned-context';
 import { useDesignRegistry } from './registry';
 
 const { state, send, settings } = vi.hoisted(() => {
@@ -143,3 +144,42 @@ it.each(['idle', 'running', 'changed', 'race'])(
     }
   }
 );
+
+it('sessionless project notes carry their project identity to the sole prompt relay', async () => {
+  vi.useFakeTimers();
+  const sendPrompt = vi.fn(async () => ({ status: 'sent' as const }));
+  setPluginCtx(createDesignContext({ conversation: { sendPrompt } }));
+  emitDesignConversation({
+    type: 'conversation-changed',
+    conversation: { id: null, cwd: '/w', sessionPath: null, model: null, isStreaming: false },
+  });
+  const notes = new NotesStore(
+    {
+      readFile: async () => {
+        throw new Error('missing');
+      },
+      writeFile: async () => {},
+    } as unknown as PluginFsApi,
+    '/w/a.vetd'
+  );
+  await notes.load();
+  const root = createRoot(document.createElement('div'));
+  try {
+    await act(async () =>
+      root.render(
+        <DesignProjectOwner.Provider value="p">
+          <Harness notes={notes} />
+        </DesignProjectOwner.Provider>
+      )
+    );
+    act(() => notes.addNote({ kind: 'frame', frameId: 'a', fx: 0, fy: 0 }, 'test'));
+    await act(async () => vi.advanceTimersByTimeAsync(2000));
+    expect(sendPrompt).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('vetd_notes'), {
+      projectId: 'p',
+      cwd: '/w',
+      skipIfStreaming: true,
+    });
+  } finally {
+    act(() => root.unmount());
+  }
+});

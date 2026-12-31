@@ -22,9 +22,11 @@ import {
 	setCanvasController,
 	setPendingDesignPath,
 	takePendingDesignPath,
+	takePendingDesignRequest,
 } from "./design-runtime";
 import { DesignCanvas, type FrameCapture } from "./DesignCanvas";
 import { byCanvasOrder } from "./frame-order";
+import { useStudioShell } from "../../../studio/StudioShell";
 
 type Phase =
 	| { kind: "idle" }
@@ -42,25 +44,30 @@ function storageKey(cwd: string): string {
 
 export function CanvasTab() {
 	const { cwd } = useActivityTab();
+	const studio = useStudioShell() !== null;
 	const { t } = useTranslation();
 	const [files, setFiles] = useState<string[]>([]);
 	const [selectedPath, setSelectedPath] = useState<string | null>(null);
+	const [missingPath, setMissingPath] = useState<string | null>(null);
 	const [phase, setPhase] = useState<Phase>({ kind: "idle" });
 	const [session, setSession] = useState<DesignSession | null>(null);
 	const [switching, setSwitching] = useState(false);
 	const sessionRef = useRef(session);
 	sessionRef.current = session;
 	const switchVersion = useRef(0);
-	const switchDocument = useCallback(async (path: string) => {
+	const switchDocument = useCallback(async (path: string, stillCurrent?: () => boolean) => {
 		const current = sessionRef.current;
 		const request = ++switchVersion.current;
 		// A programmatic file-tree switch need not focus a button. Settle the active draft first.
 		const focus = document.activeElement;
-		if (focus instanceof HTMLElement && focus.closest("[data-layer-panel], [data-layer-surface]")) focus.blur();
+		if (focus instanceof HTMLElement && focus.closest("[data-studio-inspector], [data-layer-panel], [data-layer-surface]")) focus.blur();
 		setSwitching(true);
 		try {
 			await current?.waitForEdits();
-			if (request === switchVersion.current && sessionRef.current === current) setSelectedPath(path);
+			if (request === switchVersion.current && sessionRef.current === current && stillCurrent?.() !== false) {
+				setMissingPath(null);
+				setSelectedPath(path);
+			}
 		} finally {
 			if (request === switchVersion.current) setSwitching(false);
 		}
@@ -118,10 +125,12 @@ export function CanvasTab() {
 	// 画布很吃宽度：每次激活本标签卡（切走会卸载，故每次都触发）把活动面板拉满，
 	// 用户之后仍可自行拖窄。
 	useEffect(() => {
-		getPluginCtx().ui.setActivityPanelWidth("max");
-	}, []);
+		if (!studio) getPluginCtx().ui.setActivityPanelWidth("max");
+	}, [studio]);
 
-	const refreshFiles = useCallback(async (): Promise<string[]> => {
+	const scanVersion = useRef(0);
+	const refreshFiles = useCallback(async (): Promise<string[] | null> => {
+		const scan = ++scanVersion.current;
 		if (!cwd) {
 			setFiles([]);
 			return [];
@@ -130,45 +139,57 @@ export function CanvasTab() {
 		// 设计包是目录，认的是里面的 design.json——不再需要按内容嗅探区分工作态与
 		// 打包分享文件（后者是 `.vetdz`，压根不会出现在这个列表里）。
 		const found = await findVetdFiles(ctx.fs, cwd);
+		if (scan !== scanVersion.current) return null;
 		setFiles(found);
 		return found;
 	}, [cwd]);
 
-	// Scope switch: rescan and restore the remembered selection for this cwd.
-	useEffect(() => {
-		let cancelled = false;
-		void refreshFiles().then((found) => {
-			if (cancelled) return;
-			const pending = takePendingDesignPath(cwd ?? undefined);
-			const remembered = cwd ? localStorage.getItem(storageKey(cwd)) : null;
-			const candidate =
-				(pending && found.includes(pending) ? pending : null) ??
-				(remembered && found.includes(remembered) ? remembered : null) ??
-				found[0] ??
-				null;
-			setSelectedPath(candidate);
-		});
-		return () => {
-			cancelled = true;
-		};
+	// Initial load and the empty-state rescan must both claim and select the requested document.
+	const scanAndSelect = useCallback(async () => {
+		const found = await refreshFiles();
+		if (!found) return;
+		const pending = takePendingDesignPath(cwd ?? undefined);
+		// A gallery request identifies a document, not a suggestion. Never edit an unrelated fallback.
+		const missing = pending && !found.includes(pending) ? pending : null;
+		setMissingPath(missing);
+		const remembered = cwd ? localStorage.getItem(storageKey(cwd)) : null;
+		setSelectedPath(missing ? null : (pending ?? (remembered && found.includes(remembered) ? remembered : found[0]) ?? null));
 	}, [cwd, refreshFiles]);
+	useEffect(() => {
+		void scanAndSelect();
+		return () => { ++scanVersion.current; };
+	}, [scanAndSelect]);
 
 	// 画布开着时的打开请求（vetd_create、画廊、文件树右键）：目标多半是刚落盘的新设计，
 	// 先重扫再切，否则下拉里没有它、选中也会被当成无效路径。
 	useEffect(() => {
 		let disposed = false;
-		const unsubscribe = onPendingDesignPath(() => {
-			const pending = takePendingDesignPath(cwd ?? undefined);
+		const unsubscribe = onPendingDesignPath((scope) => {
+			if (scope && scope !== cwd) return;
+			// During cold start the user can still click Rescan. Only the last completed scan
+			// may consume the target; taking it here would let that rescan select the wrong file.
+			if (!sessionRef.current) {
+				void scanAndSelect();
+				return;
+			}
+			const pending = takePendingDesignRequest(cwd ?? undefined);
 			if (!pending) return;
 			void refreshFiles().then((found) => {
-				if (!disposed && found.includes(pending)) void switchDocument(pending);
+				if (disposed || !found || pending.current?.() === false) return;
+				if (!found.includes(pending.path)) {
+					if (sessionRef.current) notify({message:t("gallery.open.failed"),variant:"error"});
+					else setMissingPath(pending.path);
+					return;
+				}
+				const scan = scanVersion.current;
+				void switchDocument(pending.path, () => !disposed && scan === scanVersion.current && pending.current?.() !== false);
 			});
 		});
 		return () => {
 			disposed = true;
 			unsubscribe();
 		};
-	}, [cwd, refreshFiles, switchDocument]);
+	}, [cwd, refreshFiles, scanAndSelect, switchDocument, t]);
 
 	// Open the selected design: session + engine server; teardown on switch.
 	useEffect(() => {
@@ -320,6 +341,12 @@ export function CanvasTab() {
 		}
 	}, [phase, t]);
 
+	if (missingPath) {
+		return <div role="alert" className="flex h-full flex-col items-center justify-center gap-3 p-6 text-sm">
+			<span>{t("gallery.open.failed")} · {missingPath.split('/').pop()}</span>
+			<button type="button" className="rounded-lg bg-primary px-3 py-1.5 text-xs text-primary-foreground" onClick={() => setPendingDesignPath(missingPath, cwd ?? undefined)}>{t("canvas.empty.rescan")}</button>
+		</div>;
+	}
 	if (files.length === 0) {
 		return (
 			<div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
@@ -332,7 +359,7 @@ export function CanvasTab() {
 				    唯一能自救的按钮，否则只剩「新建」这一条会让人以为设计丢了。 */}
 				<button
 					type="button"
-					onClick={() => void refreshFiles()}
+					onClick={() => void scanAndSelect()}
 					className="rounded-lg px-3 py-1.5 text-xs text-muted-foreground hover:bg-accent"
 				>
 					{t("canvas.empty.rescan")}

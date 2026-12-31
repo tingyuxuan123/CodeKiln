@@ -61,12 +61,20 @@ export interface VetdCanvasViewport {
 	zoom: number;
 }
 
+export interface VetdFrameGroup {
+	id: string;
+	name: string;
+	frameIds: string[];
+	collapsed?: boolean;
+}
+
 /** Working-form `x.vetd` manifest (plugin is the single writer). */
 export interface VetdManifest {
 	version: 1;
 	type: "vetta-design";
 	canvas: VetdCanvasViewport;
 	frames: VetdFrameEntry[];
+	frameGroups?: VetdFrameGroup[];
 	/**
 	 * 这份设计是什么品类的，用创建时声明的一对 px 表示。只在**画框自己漏了声明、
 	 * 且整份设计还没有多数派尺寸**时兜底（见 frame-size.ts）。

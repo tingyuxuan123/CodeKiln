@@ -26,6 +26,43 @@ Open Vetta 的业务代码保留在 `src/renderer/features/design/vetta/`，宿�
   按全部画框的显示尺寸排版，单次撤销只还原坐标。全览用 `fitViewport`，空白视口恢复另有可读性限制。
   回归见 `arrange-all.test.ts`、`design-session.test.ts` 和 `undo-redo.test.ts`。
 
+## 设计工作台与 Code Dock
+
+- 主窗口只挂 `DesignGallery`。点卡片、新建和导入可编辑稿均由 `host/studio-host` 打开独立的 `design.html`；
+  `DesignWorkbench` 直接使用原生窗口标题栏。同项目再次打开时恢复并聚焦已有窗口，保留画布和撤销栈。
+  项目启动请求只带项目 ID 和稿件标识（根目录或 `designs`、包名），或一次性的草稿/首问；不把路径和正文放入 URL。
+  窗口先订阅再领取，冷启动和手动重扫都按明确请求选稿，不可回退到别的稿。右键「在 Code 中打开」才显式展开 Dock；
+  当选中的会话本来就处于激活态时，没有 `conversation-changed` 事件可等。Code Dock 不传 `StudioContext`，
+  保留原来的浮动工具栏和图层专注视口。工作台只挂一份 `CanvasMount`，绑定聊天时不按 sessionId 重挂。
+- 浏览和手动编辑不需要会话。首次 AI 意图由 `DesignWindowRelay` 在主窗口选择项目内可复用的根会话或后台新建，
+  经 Main 校验并登记到当前窗口，待工具运行时绑定完成后才实际派活。连接本身不发消息，不修改主窗口选中项。
+  `detachedDraft` 覆盖新建到观察生效之间的空档；观察期间主窗口不能把占用中的空会话当作闲置草稿复用。
+  独立窗口不得导入主窗口会话 store；`StudioAiDrawer` 仅收最近的可见正文和工具名，模型、审批等完整操作由用户
+  显式返回主窗口的绑定会话处理。`projectId` 由 Main 映射到规范 cwd，工作台工具还核对访问实例与 sessionId。
+  切稿和关窗前要让属性输入失焦并等待写入；手动检查点不跟 AI 回合或历史预览争用。
+- 画布真实容器是 `[data-canvas-region]`；侧栏占布局空间，窄屏 AI 栏覆盖在右侧。不要从指针坐标二次扣减栏宽。
+  选中画板后挂图层树但不适配图层专注视口，双击钻入，Cmd/Ctrl+单击穿透；图层和问框传画板局部坐标。
+  `J/K/F` 配合 Cmd/Ctrl 分别切 AI、问选区、查找；查找只读静态 JSX 文本，返回按源位置或实例键恢复。
+  检查中文合成、输入框、独立弹层、裁切、画板和图层对 Escape 的所有权，不能一次关两层。
+- 工作台收到外部改稿时，只有单选的静态节点、前后唯一的 `data-layer-name`、同一 AST 位置和标签均匹配才尝试续选；
+  不延用锁定状态或草稿，编辑中遇到冲突提示并退回画板。流式元素还须等新版的单实例测量；之后每次 resize 回包仍要核对
+  当前画板源码 revision，不能凭相同实例键把属性与批注锚点退回旧版。Code 入口保留外部改稿清空选区的行为。
+- `vetd_notes` 跨画板读批注时，Chromium 对完全离屏的跨源 iframe 会暂停 rAF。收到 `ready` 不等于收到了 `rendered`，
+  也不能绕过渲染就绪校验。工作台仅在 `runLive` 持有离屏帧期间以透明、不可交互的临时位置测量，标注底图复用交付截图槽。
+  真机验证时先聚焦远处的另一张画板，再读目标批注；检查实际 DOM 锚点、标注图、当前 iframe 身份、视口不变及临时帧回收。
+  编组或排序后原 `:nth-child()` 可能仍命中，但变成别的元素。标签、原文或来源不符时返回 `anchorStale` 和原始快照，
+  不得把新命中的兄弟节点写成权威锚点。无正文图层不以图层名冒充 DOM 文本，必须核对完整源码位置。
+- `frameGroups` 是可选清单字段；组内顺序不改变画板源码，缺失画板和重复归属在读入时过滤。手动编辑合并为历史检查点，
+  AI 回合仍由原 turn-history 提交。`createFrameSource` 独占新建，`deleteFrameSource` 在文件锁内按全文删除，
+  `replaceThemeCss` 仅接受包根的 `theme.css`，与画框条件替换共用规范路径锁；冲突不回退普通写。
+- `layer-structure.ts` 只重排有唯一来源的静态 JSX，拒绝动态模板、重复实例、实例覆盖和无法换算的坐标。
+  内联图标只写校验后的几何形状。布局、调色、描边和主题变量走引擎与编辑器共享的样式校验，不执行 CSS 表达式。
+  `design.listFonts()` 仅返回字体名，读取失败降级到项目/内置字体。裁切用 `objectPosition`，不改原图。
+  快速导出调用已有受控截图，再按位图实际尺寸裁切（含背景及相交内容），不增加 IPC 文件或路径权限。
+- 回归入口：`studio/*.test.ts`、`host/studio-host.test.ts`、`vetta/test/{frame-sort-canvas,layer-editor,layer-studio-controls}.test.tsx`、
+  `designWindowBoundary.test.ts`、`main/ipc/designWindow.test.ts`。真机需在 1280/1920 明暗主题分别测 AI 展开收起、
+  工具命中的文档、磁盘与 iframe 热更新、历史及焦点。工作台和 Code 各跑一次 `check-design-canvas-viewport.mjs`。
+
 ## 设计仓库同步
 
 - 团队使用单独的设计仓库。安装系统 Git、设置姓名和邮箱，私有仓库使用系统凭据管理器或 SSH 密钥。
@@ -108,7 +145,7 @@ Open Vetta 的业务代码保留在 `src/renderer/features/design/vetta/`，宿�
   是只读参考，不等于用户授权改源码。内置技能正文、`vetd_create` 说明和生图路由提示须一致：
   明确要求实现时才走代码，画布失败不回退改代码，实际绘图/生图仍走图片工具。这是模型路由提示，
   不改变工具权限或画布文件校验。
-- 画廊只在本机 Code 模式/designEnabled 下可用；状态不持久，选择会话退出。header 独立
+- 画廊受 `designEnabled` 控制；状态不持久，显式导航到 Code 才退出，内部会话切换不退出。header 独立
   订阅，不能让上游每次 render 发布的新 ReactNode 反向触发整个画廊重渲染。
 - 画廊是全屏接管：打开时 App 不渲染聊天项目侧栏及其拖拽手柄，画廊从图标轨右侧铺满；
   侧栏宽度和折叠偏好只留在 state / localStorage 里，退出画廊原样恢复。不能把这个占用

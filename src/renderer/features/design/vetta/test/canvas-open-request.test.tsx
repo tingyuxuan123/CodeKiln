@@ -11,6 +11,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
 	designs: [] as string[],
+	scan: vi.fn(async (): Promise<string[]> => []),
 	startDesignServer: vi.fn(),
 	waitForEdits: vi.fn(async () => {}),
 	replaceFrames: (_ids: readonly string[]) => {},
@@ -73,7 +74,7 @@ vi.mock("../src/plugin-context", () => ({
 	notify: vi.fn(),
 }));
 
-vi.mock("../src/vetd/discover", () => ({ findVetdFiles: () => Promise.resolve([...mocks.designs]) }));
+vi.mock("../src/vetd/discover", () => ({ findVetdFiles: mocks.scan }));
 vi.mock("../src/vetd/scaffold", () => ({ scaffoldDesign: vi.fn() }));
 vi.mock("../src/export/export-design", () => ({ exportDesign: vi.fn() }));
 vi.mock("../src/canvas/cover-compose", () => ({ refreshCover: () => Promise.resolve() }));
@@ -119,6 +120,7 @@ beforeEach(() => {
 		clear: () => store.clear(),
 	});
 	mocks.designs = [FIRST];
+	mocks.scan.mockImplementation(async () => [...mocks.designs]);
 	mocks.startDesignServer.mockReset();
 	mocks.startDesignServer.mockImplementation(async (_ctx: unknown, dir: string) => ({
 		port: 53114,
@@ -135,6 +137,58 @@ afterEach(async () => {
 	await act(async () => root.unmount());
 	host.remove();
 	vi.unstubAllGlobals();
+});
+
+it("首扫尚未结束时手动重扫也要消费指定目标，不能只更新列表后画布空白", async () => {
+	const initial = Promise.withResolvers<string[]>();
+	mocks.scan.mockReturnValueOnce(initial.promise);
+	mocks.designs = [FIRST, SECOND];
+	setPendingDesignPath(SECOND, 'C:/project');
+	await act(async () => root.render(<CanvasTab />));
+	const rescan = Array.from(host.querySelectorAll('button')).find(b=>b.textContent==='canvas.empty.rescan');
+	await act(async () => rescan!.click());
+	await flush();
+	expect(mocks.startDesignServer).toHaveBeenCalledWith(expect.anything(),SECOND,expect.anything());
+	await act(async () => initial.resolve([FIRST]));
+	expect(picker().value).toBe(SECOND);
+});
+
+it("冷启动中请求 B 后立刻重扫，最终扫描仍选择 B 而非默认 A", async () => {
+	const first = Promise.withResolvers<string[]>();
+	const second = Promise.withResolvers<string[]>();
+	mocks.scan.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+	mocks.designs = [FIRST, SECOND];
+	await act(async () => root.render(<CanvasTab />));
+	await act(async () => setPendingDesignPath(SECOND, 'C:/project'));
+	const rescan = Array.from(host.querySelectorAll('button')).find(b=>b.textContent==='canvas.empty.rescan');
+	await act(async () => rescan!.click());
+	await flush();
+	await act(async () => { second.resolve([FIRST,SECOND]); first.resolve([FIRST]); });
+	expect(picker().value).toBe(SECOND);
+	expect(mocks.startDesignServer).toHaveBeenCalledTimes(1);
+});
+
+it("冷启动未结束时再点开一份稿件，慢返回的首扫不能覆盖新请求", async () => {
+	const initial = Promise.withResolvers<string[]>();
+	mocks.scan.mockReturnValueOnce(initial.promise);
+	mocks.designs = [FIRST, SECOND];
+	await act(async () => root.render(<CanvasTab />));
+	await act(async () => setPendingDesignPath(SECOND, 'C:/project'));
+	await flush();
+	expect(picker().value).toBe(SECOND);
+	await act(async () => initial.resolve([FIRST]));
+	await flush();
+	expect(picker().value).toBe(SECOND);
+	expect(mocks.startDesignServer).toHaveBeenCalledTimes(1);
+});
+
+it("初次开窗明确请求的设计不存在时不能回退到上次设计", async () => {
+	localStorage.setItem('vetta-ui-design:file:C:/project', FIRST);
+	setPendingDesignPath(SECOND, 'C:/project');
+	await act(async () => root.render(<CanvasTab />));
+	await flush();
+	expect(mocks.startDesignServer).not.toHaveBeenCalled();
+	expect(host.textContent).toContain('gallery.open.failed');
 });
 
 it.each([
@@ -179,6 +233,26 @@ it("does not dispose a canvas with outstanding edits when a file-tree request sw
 	await act(async () => resolve());
 	await flush();
 	expect(picker().value).toBe(SECOND);
+});
+
+it.each(["rescan", "settle"])('discards a pending tool switch when its studio session changes during %s',async(phase)=>{
+	await act(async()=>root.render(<CanvasTab/>));
+	await flush();
+	mocks.designs = [FIRST, SECOND];
+	let current = true;
+	const edits = Promise.withResolvers<void>();
+	if(phase === "settle") mocks.waitForEdits.mockReturnValueOnce(edits.promise);
+	await act(async()=>{
+		setPendingDesignPath(SECOND, "C:/project", ()=>current);
+		if(phase === "rescan") current=false;
+	});
+	await flush();
+	if(phase === "settle") expect(picker().disabled).toBe(true);
+	current=false;
+	await act(async()=>edits.resolve());
+	await flush();
+	expect(picker().value).toBe(FIRST);
+	expect(mocks.startDesignServer).toHaveBeenCalledTimes(1);
 });
 
 it("空画布收到首个画框后能直接进入交互，不用重开画布", async () => {

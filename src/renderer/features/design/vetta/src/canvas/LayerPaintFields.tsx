@@ -1,5 +1,6 @@
 import { useTranslation } from "@vetta-org/plugin-sdk";
-import { GripVertical, Minus, MoveHorizontal, Plus } from "lucide-react";
+import { Eye, EyeOff, GripVertical, Minus, MoveHorizontal, Plus } from "lucide-react";
+import { useStudioStrings } from "../../../studio/useStudioStrings";
 import { useMemo, useRef, useState, type DragEvent } from "react";
 import { isValidLayerPatch, type LayerPatch } from "../vetd/layer-source";
 import { type Fill, type LayerShadow, formatFills, formatShadows, parseFills, parseShadows } from "../vetd/layer-style";
@@ -7,6 +8,15 @@ import { ColorField, control, Field, type LayerActions, NumberField, ToolButton 
 
 type PaintProps = { css: string; actions: LayerActions };
 type Gradient = Exclude<Fill, { kind: "solid" }>;
+
+function PaintEye({ hidden, shadow, toggle }: { hidden?: boolean; shadow?: boolean; toggle(): void }) {
+	const { t } = useStudioStrings();
+	const label = t(shadow ? (hidden ? "Show shadow" : "Hide shadow") : (hidden ? "Show fill" : "Hide fill"));
+	return <button type="button" aria-label={label} title={label} aria-pressed={!hidden} onClick={toggle}
+		className="inline-flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground">
+		{hidden ? <EyeOff size={14} /> : <Eye size={14} />}
+	</button>;
+}
 
 function replace<T>(items: T[], index: number, item: T): T[] {
 	return items.map((current, i) => i === index ? item : current);
@@ -66,12 +76,12 @@ function usePaintOrder<T>(items: T[] | null, kind: "Fill" | "Shadow", update: (n
 function switchFill(fill: Fill, kind: string): Fill {
 	if (fill.kind === kind) return fill;
 	const first = fill.kind === "solid" ? fill.color : fill.stops[0].color;
-	if (kind === "solid") return { kind, color: first };
+	if (kind === "solid") return { kind, color: first, hidden: fill.hidden };
 	if (kind !== "linear" && kind !== "radial") return fill;
 	const stops = fill.kind !== "solid" ? fill.stops : [
 		{ position: 0, color: first }, { position: 100, color: "#ffffff" },
 	];
-	return { kind, angle: kind === "linear" ? 180 : 0, stops };
+	return { kind, angle: kind === "linear" ? 180 : 0, stops, hidden: fill.hidden };
 }
 
 function addStop(fill: Gradient): Gradient {
@@ -138,7 +148,8 @@ export function FillFields({ css, actions }: PaintProps) {
 								onChange={(e) => actions.commit(patch(switchFill(fill, e.currentTarget.value)))}>
 								{["solid", "linear", "radial"].map((mode) => <option key={mode} value={mode}>{t(`layer.fill.${mode}`)}</option>)}
 							</select>
-							{fill.kind === "linear" && <div className="w-[94px]"><NumberField name="angle" value={fill.angle} unit="°" actions={actions} patch={(angle) => patch({ ...fill, angle })} /></div>}
+							{fill.kind === "linear" && <div className="w-16"><NumberField name="angle" short="" value={fill.angle} unit="°" actions={actions} patch={(angle) => patch({ ...fill, angle })} /></div>}
+							<PaintEye hidden={fill.hidden} toggle={() => actions.commit(patch({ ...fill, hidden: !fill.hidden }))} />
 							<ToolButton name="removeFill" onClick={() => actions.commit(update(fills.filter((_, i) => i !== index)))}><Minus size={14} /></ToolButton>
 						</div>
 						{fill.kind === "solid"
@@ -179,6 +190,7 @@ export function ShadowFields({ css, actions }: PaintProps) {
 								<option value="outset">{t("layer.outerShadow")}</option>
 								<option value="inset">{t("layer.innerShadow")}</option>
 							</select>
+							<PaintEye shadow hidden={shadow.hidden} toggle={() => actions.commit(patch({ hidden: !shadow.hidden }))} />
 							<ToolButton name="removeShadow" onClick={() => actions.commit(update(shadows.filter((_, i) => i !== index)))}><Minus size={14} /></ToolButton>
 						</div>
 						<div className="grid grid-cols-2 gap-1.5">

@@ -1,5 +1,21 @@
 import { usePluginShortcutScope, useTranslation } from "@vetta-org/plugin-sdk";
 import { Layers } from "lucide-react";
+import { createPortal } from "react-dom";
+import { type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from "react";
+import { useStudioShell } from "../../../studio/StudioShell";
+import { StudioLeftRail } from "../../../studio/StudioLeftRail";
+import { StudioInspector, defaultOptions } from "../../../studio/StudioInspector";
+import { StudioToolRail, StudioZoomBar } from "../../../studio/StudioToolRail";
+import { ThemeTokensProvider } from "../../../studio/ThemeTokensPanel";
+import { DocumentFindBar } from "../../../studio/DocumentFindBar";
+import type { FindOrigin } from "../../../studio/document-tools";
+import { restoreView } from "../../../studio/document-tools";
+import { QuickExportSection } from "../../../studio/QuickExportSection";
+import { studioEscape, studioShortcut } from "../../../studio/layout";
+import { studioCheckpoints } from "../../../studio/checkpoint";
+import { commitHistory } from "../history/history-client";
+import { notifyHistoryChanged } from "../history/history-events";
+import type { StudioLayerHost } from "./LayerEditor";
 import {
 	type CSSProperties,
 	lazy,
@@ -9,6 +25,7 @@ import {
 	type RefObject,
 	useCallback,
 	useEffect,
+	useLayoutEffect,
 	useMemo,
 	useRef,
 	useState,
@@ -90,7 +107,7 @@ import { useImplementHandoff } from "./implement-handoff";
 import { HistoryDrawer } from "../history/HistoryDrawer";
 import type { HistoryCommit } from "../history/history-client";
 import { PeekBanner } from "../history/PeekBanner";
-import { enterPeek, exitPeek, type PeekState } from "../history/peek";
+import { enterPeek, exitPeek, type PeekState, readPeekState } from "../history/peek";
 import { restoreDesign } from "../history/restore";
 import { NOTES_PANEL_INSET, NotesDrawer } from "./NotesDrawer";
 import { type NoteDraft, NotesLayer } from "./NotesLayer";
@@ -127,6 +144,11 @@ import { LayerLocks } from "./layer-locks";
 
 // Do not load a TSX parser just to pan a design or ask about an element.
 const LayerEditor = lazy(() => import("./LayerEditor").then(({ LayerEditor }) => ({ default: LayerEditor })));
+
+function CanvasTop({ children, slot }: { children: ReactNode; slot: HTMLElement | null | undefined }) {
+	if (slot === undefined) return children;
+	return slot ? createPortal(children, slot) : null;
+}
 
 export type CanvasSelection =
 	| { kind: "frames"; ids: string[] }
@@ -347,12 +369,29 @@ export function DesignCanvas({
 	onPreviewViewport,
 }: DesignCanvasProps) {
 	const { t } = useTranslation();
+	const studio = useStudioShell();
+	const inStudio = !!studio;
+	const saveState = useSyncExternalStore((fn) => inStudio && session.onSaveState ? session.onSaveState(fn) : () => {}, () => session.saveState);
+	const [leftSlot, setLeftSlot] = useState<HTMLDivElement | null>(null);
+	const [rightSlot, setRightSlot] = useState<HTMLDivElement | null>(null);
+	const [toolsSlot, setToolsSlot] = useState<HTMLDivElement | null>(null);
+	const [options, setOptions] = useState(defaultOptions);
+	const [layerTarget, setLayerTarget] = useState<Parameters<StudioLayerHost["onSelection"]>[0]>(null);
+	const [layerBusy, setLayerBusy] = useState(false);
+	const [drawing, setDrawing] = useState(false);
+	const [pick, setPick] = useState<(NonNullable<StudioLayerHost["pick"]> & { frameId: string }) | undefined>();
+	const pickNonce = useRef(0);
+	const [findOpen, setFindOpen] = useState(false);
+	const [findOrigin, setFindOrigin] = useState<FindOrigin | null>(null);
+	const [restore, setRestore] = useState<{frameId:string; nonce:number; targets:string[]}>();
+	const [editorKey, setEditorKey] = useState(0);
 	/**
 	 * manifest 原样（frame 是标准设计尺寸）。画布上的几何一律用下面派生的 `manifest`
 	 * ——展开的 frame 在那里换成了完整内容高度（见 frame-extent）；只有写回尺寸、
 	 * 判断展开状态时才看这一份。
 	 */
 	const [storedManifest, setManifest] = useState<VetdManifest>(session.manifest);
+	const [inspectorDraft, setInspectorDraft] = useState<VetdFrameEntry | null>(null);
 	// 下面那些交给 FrameView 的回调必须引用稳定（memo 的前提），所以它们读 ref 而不是
 	// 闭包捕获随渲染变化的 state。赋值在派生出显示用的 manifest 之后。
 	const manifestRef = useRef(storedManifest);
@@ -401,7 +440,7 @@ export function DesignCanvas({
 	const gitSync = useDesignGitSync(session);
 	const { filesChanged } = gitSync;
 	const canEditLayers = !peek && !peekBusy && !suspended && !moonvyUpdateOpen && !historyOpen && !gitSync.blockEdits;
-	const editingLayers = canEditLayers && tool === "layers";
+	const editingLayers = canEditLayers && !studio && tool === "layers";
 	// The global hand clears frame selection. Keep the layer editor mounted while panning.
 	const [layerHand, setLayerHand] = useState(false);
 	const [references, setReferences] = useState(false);
@@ -601,7 +640,16 @@ export function DesignCanvas({
 		const ids = selectedFrameIds(selection);
 		return ids.length === 1 ? ids[0] : null;
 	}, [selection]);
-	const panActive = tool === "hand" || spaceHeld || (editingLayers && !!activeFrameId && layerHand);
+	const studioEditing = inStudio && tool === "select" && !!activeFrameId && canEditLayers;
+	const panActive = tool === "hand" || spaceHeld || ((studioEditing || editingLayers) && !!activeFrameId && layerHand);
+	const studioLayer = studioEditing && layerTarget?.anchor.kind === "element" && layerTarget.anchor.frameId === activeFrameId ? layerTarget : null;
+	useLayoutEffect(() => {
+		setLayerTarget((old) => old?.anchor.kind === "element" && old.anchor.frameId === activeFrameId ? old : null);
+		setRestore((old) => old?.frameId === activeFrameId ? old : undefined);
+	}, [activeFrameId]);
+	const askSelection: CanvasSelection = studioLayer?.anchor.kind === "element" ? {
+		kind: "dom", frameId: studioLayer.anchor.frameId, payload: { ...studioLayer.anchor.element, rect: studioLayer.box },
+	} : selection;
 
 	/**
 	 * 元素选择开在哪个 frame 上。
@@ -613,8 +661,12 @@ export function DesignCanvas({
 	 *
 	 * 托手工具/按住空格时不开：那时整块画布都在平移，指针不该被 iframe 吃掉。
 	 */
-	const inspectFrameId = tool === "select" && !panActive && !suspended ? activeFrameId : null;
-	const editedFrame = editingLayers ? storedManifest.frames.find((frame) => frame.id === activeFrameId) : undefined;
+	const inspectFrameId = !studio && tool === "select" && !panActive && !suspended ? activeFrameId : null;
+	const editedFrame = editingLayers || studioEditing ? storedManifest.frames.find((frame) => frame.id === activeFrameId) : undefined;
+	useEffect(() => {
+		if (!studioEditing) { setLayerTarget(null); setPick(undefined); setLayerHand(false); }
+		else setPick((current) => current?.frameId === activeFrameId ? current : undefined);
+	}, [studioEditing, activeFrameId]);
 	const fitLayerFrame = useRef<(() => void) | null>(null);
 	// Editors remount on frame change. Keep the locks here to follow undo on inactive frames too.
 	const layerLocks = useMemo(() => new LayerLocks(), [session]);
@@ -623,7 +675,7 @@ export function DesignCanvas({
 		return () => handle.dispose();
 	}, [session, layerLocks]);
 	useEffect(() => { layerLocks.prune(storedManifest.frames.map(({ id }) => id)); }, [layerLocks, storedManifest.frames]);
-	useLayerFocus(session.vetdPath, !!editedFrame, view);
+	useLayerFocus(session.vetdPath, !!editedFrame && !studio, view);
 	const changeTool = useCallback((next: CanvasTool) => {
 		if (next === "layers") {
 			// The button that entered layer editing disappears when the dock swaps tools.
@@ -641,6 +693,7 @@ export function DesignCanvas({
 	liveFrameIdRef.current = liveFrameId;
 	const {
 		rasters,
+		forced,
 		isMounted,
 		isLive,
 		isParked,
@@ -724,6 +777,15 @@ export function DesignCanvas({
 	);
 	manifestRef.current = manifest;
 	useEffect(() => syncFrames(manifest.frames, unmeasured), [manifest.frames, syncFrames, unmeasured]);
+	// Inspector keystrokes affect the live iframe and its overlays, not the stored
+	// dimensions, raster queue, export target or undo history. Only blur commits.
+	const canvasFrames = useMemo(() => {
+		if (!inspectorDraft || inspectorDraft.id !== activeFrameId || !canEditLayers || studioLayer) return manifest.frames;
+		return manifest.frames.map((frame) => {
+			if (frame.id !== inspectorDraft.id) return frame;
+			return inspectorDraft.expanded ? { ...inspectorDraft, height: frame.height } : inspectorDraft;
+		});
+	}, [manifest.frames, inspectorDraft, activeFrameId, canEditLayers, studioLayer]);
 
 	/** 单独选中的 frame 上该出现哪个按钮：展开着的给收缩，装不下的给展开。 */
 	const expandActionOf = (frameId: string): "expand" | "collapse" | null => {
@@ -964,21 +1026,21 @@ export function DesignCanvas({
 	const bridgeEvents = useMemo<BridgeHubEvents>(
 		() => ({
 			onSelected: (frameId, payload) => {
-				if (toolRef.current !== "select") return;
+				if (inStudio || toolRef.current !== "select") return;
 				setSelection(payload ? { kind: "dom", frameId, payload } : { kind: "frames", ids: [frameId] });
 			},
 			// 引擎侧 Esc 走到顶：还选着元素就只清元素（frame 仍选中，可以接着点下一个），
 			// 已经什么都没选了才真的退出这个 frame。焦点在 iframe 里时画布层收不到
 			// keydown，这两级都只能从引擎过来。
 			onExitInspect: (frameId, hadSelection) => {
-				if (toolRef.current !== "select") return;
+				if (inStudio || toolRef.current !== "select") return;
 				setSelection(hadSelection ? { kind: "frames", ids: [frameId] } : null);
 			},
 			onHmrUpdated: (frameId) => {
 				notifyFrameSettled(frameId);
 				if (!frameId) return;
 				invalidateRaster(frameId);
-				if (toolRef.current === "layers" && frameId === liveFrameIdRef.current) setLayerRevision((revision) => revision + 1);
+				if ((inStudio || toolRef.current === "layers") && frameId === liveFrameIdRef.current) setLayerRevision((revision) => revision + 1);
 				setSelection((current) => selectionAfterHmr(current, frameId, askOpenRef.current));
 			},
 			onRendered: (frameId) => {
@@ -999,7 +1061,7 @@ export function DesignCanvas({
 				if (changed && byUser) storageChanged(frameId);
 			},
 		}),
-		[invalidateRaster, openFrameMenu, view.applyWheel, port, storageChanged],
+		[invalidateRaster, openFrameMenu, view.applyWheel, port, storageChanged, inStudio],
 	);
 	useBridgeEvents(bridge, bridgeEvents);
 
@@ -1020,6 +1082,7 @@ export function DesignCanvas({
 		const container = containerRef.current;
 		if (!container) return;
 		const onKeyDown = (event: KeyboardEvent): void => {
+			if (event.defaultPrevented || event.isComposing || (inStudio && event.key === "Escape" && !["sort", "insert"].includes(toolRef.current))) return;
 			// 画布里的输入框（frame 重命名）也在这个容器内，事件会冒泡上来。
 			// 不放行的话空格会被 preventDefault 掉（打不出空格），Esc 也会顺带清空选中。
 			const target = event.target as HTMLElement | null;
@@ -1067,7 +1130,7 @@ export function DesignCanvas({
 			window.removeEventListener("keyup", onKeyUp);
 			window.removeEventListener("blur", releaseSpace);
 		};
-	}, []);
+	}, [inStudio]);
 
 	useEffect(() => {
 		const container = containerRef.current;
@@ -1088,6 +1151,7 @@ export function DesignCanvas({
 	 * 引导线的另一端，也不知道为什么位置跳了。拖拽期间视口不动，起手快照一次即可。
 	 */
 	const snapTargetsOf = useCallback((exclude: ReadonlySet<string>): SnapRect[] => {
+		if (inStudio && !options.snap) return [];
 		const vp = viewportRef.current;
 		const { width, height } = sizeRef.current;
 		const visible: Rect = {
@@ -1099,7 +1163,7 @@ export function DesignCanvas({
 		return manifestRef.current.frames
 			.filter((frame) => !exclude.has(frame.id) && intersects(visible, frame))
 			.map((frame) => ({ x: frame.x, y: frame.y, width: frame.width, height: frame.height }));
-	}, []);
+	}, [inStudio, options.snap]);
 
 	/** 世界单位的吸附容差（屏幕像素 ÷ 当前缩放）。 */
 	const snapThreshold = useCallback((): number => SNAP_THRESHOLD_PX / viewportRef.current.zoom, []);
@@ -1112,9 +1176,11 @@ export function DesignCanvas({
 	}, [panActive]);
 
 	const onBackgroundPointerDown = (event: ReactPointerEvent<HTMLDivElement>): void => {
+		// Panel portals still bubble through the React canvas tree, but are not world gestures.
+		if (!event.currentTarget.contains(event.target as Node)) return;
 		containerRef.current?.focus();
 		// 右键交给上下文菜单（空白处则什么都不做），别捕获指针起手平移/框选。
-		const middlePan = (editingLayers || sorting) && event.button === 1;
+		const middlePan = (inStudio || editingLayers || sorting) && event.button === 1;
 		if (event.button !== 0 && !middlePan) return;
 		if (panActive || middlePan) {
 			event.preventDefault();
@@ -1250,7 +1316,8 @@ export function DesignCanvas({
 						Math.round(rect.x),
 						Math.round(rect.y),
 					)
-					.then((id) => setSelection({ kind: "frames", ids: [id] }));
+					.then((id) => setSelection({ kind: "frames", ids: [id] }))
+					.catch((error: unknown) => notify({message:t("create.failed"),error}));
 			}
 			return;
 		}
@@ -1268,6 +1335,7 @@ export function DesignCanvas({
 	/** Grab the placement of every frame that will travel with this drag. */
 	const beginDrag = useCallback(
 		(frameId: string, edge: FrameDragEdge, additive: boolean): void => {
+			if (inStudio) containerRef.current?.focus({ preventScroll: true });
 			const already = selectedFrameIds(selectionRef.current);
 			let ids: string[];
 			if (edge !== "move") {
@@ -1301,7 +1369,7 @@ export function DesignCanvas({
 			setPressHold({ frameId, liveFrameId: liveFrameIdRef.current });
 			updateRasterInteraction(true);
 		},
-		[selectFrame, snapTargetsOf, updateRasterInteraction],
+		[selectFrame, snapTargetsOf, updateRasterInteraction, inStudio],
 	);
 
 	/**
@@ -1456,14 +1524,14 @@ export function DesignCanvas({
 		});
 	}, [port, captureFaithfully]);
 
-	// vetd_screenshot 走的是 CanvasTab 注册的 controller，够不到这里的 runLive，
-	// 于是把入口挂出去。卸载时清空：画布不在了，工具应立刻报错而不是截空图。
+	// Studio notes can span artboards outside the viewport. Use the same offscreen
+	// delivery slot as export; only older hosts need to rasterize a live iframe.
 	useEffect(() => {
-		captureRef.current = (frameId) => captureFaithfully(frameId);
+		captureRef.current = (frameId) => inStudio ? captureDelivery(frameId, 2) : captureFaithfully(frameId);
 		return () => {
 			captureRef.current = null;
 		};
-	}, [captureRef, captureFaithfully]);
+	}, [captureRef, captureFaithfully, captureDelivery, inStudio]);
 
 	const selectedIds = useMemo(() => selectedFrameIds(selection), [selection]);
 	/** Export / ask act on canvas order, not on click order. */
@@ -1657,7 +1725,56 @@ export function DesignCanvas({
 	 * 追问徽标与备注面板共用同一套会话闸口：能发消息就直接发，发不了（agent 在跑、
 	 * 没有活跃会话、会话不在这个 workspace）就落一条备注。
 	 */
-	const { blockedReason } = useNotesHandoff(cwd);
+	const { blocked, blockedReason } = useNotesHandoff(cwd);
+	const checkpointAllowed = useRef(false);
+	checkpointAllowed.current = inStudio && !peek && !peekBusy && !moonvyUpdateOpen && !gitSync.blockEdits && blocked !== "streaming";
+	useEffect(() => {
+		if (!inStudio) return;
+		const ctx = getPluginCtx();
+		const checkpoint = studioCheckpoints(() => checkpointAllowed.current, async () => {
+			await session.waitForEdits();
+			if (!checkpointAllowed.current || await readPeekState(ctx, session.dirPath)) return;
+			if (checkpointAllowed.current && await commitHistory(ctx,session.dirPath,t("studio.checkpoint"))) notifyHistoryChanged(session.dirPath);
+		});
+		const handle = session.on((change) => {
+			if (change === "history" && checkpointAllowed.current && (session.undoHistory.canUndo || session.undoHistory.canRedo)) checkpoint.touch();
+		});
+		// Native close destroys the renderer. Commit the focused field and drain the last writes first.
+		let closing = false;
+		let disposed = false;
+		let allowClose = false;
+		const pending = () => session.isSaving || notes.isSaving || checkpoint.pending;
+		const beforeUnload = (event: BeforeUnloadEvent) => {
+			if (allowClose) return;
+			const focus = document.activeElement;
+			if (focus instanceof HTMLElement && focus.closest('[data-studio-inspector], [data-layer-panel], [data-layer-surface]')) focus.blur();
+			if (!closing && !pending()) return;
+			event.preventDefault();
+			event.returnValue = false;
+			if (closing) return;
+			closing = true;
+			void (async () => {
+				await session.waitForEdits();
+				await Promise.all([notes.flush(), checkpoint.flush()]);
+				if (disposed) return;
+				closing = false;
+				if (session.saveState === 'failed') {
+					notify({ message: t('mockup.save.failed'), variant: 'error' });
+					return;
+				}
+				if (pending()) return;
+				allowClose = true;
+				window.close();
+			})();
+		};
+		window.addEventListener('beforeunload', beforeUnload);
+		return () => {
+			disposed = true;
+			window.removeEventListener('beforeunload', beforeUnload);
+			handle.dispose();
+			void checkpoint.flush();
+		};
+	}, [inStudio,session,notes,t]);
 	const sendImplementToCodebase = useImplementHandoff(cwd);
 	const frameAssets = useFrameAssets(session, cwd, {
 		canSendPrompt: !blockedReason && !peek && !suspended,
@@ -1671,8 +1788,8 @@ export function DesignCanvas({
 	useNotesAutoDispatch(notes, cwd);
 
 	// 选中变了就收起 popover：它描述的是上一次选中，留着只会发错对象。
-	// biome-ignore lint/correctness/useExhaustiveDependencies: 只按选中变化收起
-	useEffect(() => setAskOpen(false), [selection]);
+	const layerIdentity = studioLayer?.targets?.join(";");
+	useEffect(() => setAskOpen(false), [selection, layerIdentity]);
 
 	/**
 	 * 追问提交完成，收起选中：两种提交都会在选框右上角长出一个备注气泡，也就是徽标
@@ -1811,6 +1928,8 @@ export function DesignCanvas({
 	 */
 	const askActive =
 		selectedIds.length === 1 &&
+		(!studioLayer || (studioLayer.targets?.length ?? 1) === 1) &&
+		(!inStudio || (!layerBusy && !drawing && !view.interacting && !renamingId && canEditLayers)) &&
 		tool === "select" &&
 		!panActive &&
 		!suspended &&
@@ -1850,7 +1969,7 @@ export function DesignCanvas({
 	 * 钉在那个元素的选框上——追问的对象是它，不是整个 frame。
 	 */
 	const frameMenuItems = useMemo((): FrameMenuItem[] | null => {
-		if (menuFrameId === null || editingLayers) return null;
+		if (menuFrameId === null || editingLayers || inStudio) return null;
 		const items: FrameMenuItem[] = [];
 		if (askInMenu) {
 			const frame = storedManifest.frames.find((entry) => entry.id === menuFrameId);
@@ -1898,7 +2017,7 @@ export function DesignCanvas({
 			});
 		}
 		return items;
-	}, [menuFrameId, askInMenu, askMode, askOpen, tool, sizeTargetId, storedManifest.frames, expandAction, toggleExpanded, t, canEditLayers, editingLayers, changeTool]);
+	}, [menuFrameId, askInMenu, askMode, askOpen, tool, sizeTargetId, storedManifest.frames, expandAction, toggleExpanded, t, canEditLayers, editingLayers, changeTool, inStudio]);
 
 	const sizeTargetFrame =
 		sizeTargetId === null ? null : (storedManifest.frames.find((entry) => entry.id === sizeTargetId) ?? null);
@@ -1936,7 +2055,8 @@ export function DesignCanvas({
 			setTool("select");
 			void session
 				.createFrame(t("canvas.newFrame.defaultTitle"), size.width, size.height, at.x, at.y, radius)
-				.then((id) => setSelection({ kind: "frames", ids: [id] }));
+				.then((id) => setSelection({ kind: "frames", ids: [id] }))
+				.catch((error: unknown) => notify({message:t("create.failed"),error}));
 		},
 		[containerRef, toWorld, session, t],
 	);
@@ -1954,11 +2074,25 @@ export function DesignCanvas({
 	 * - 选中的：选框/手柄是它「被选中」的唯一反馈，多选拖动时也要跟着动。
 	 */
 	const renderedFrames = useMemo(() => {
-		if (!cullRect) return manifest.frames;
-		return manifest.frames.filter(
+		if (!cullRect) return canvasFrames;
+		return canvasFrames.filter(
 			(frame) => intersects(cullRect, frame) || isMounted(frame.id) || selectedIds.includes(frame.id),
 		);
-	}, [manifest.frames, cullRect, isMounted, selectedIds]);
+	}, [canvasFrames, cullRect, isMounted, selectedIds]);
+
+	// Chromium stops rAF in entirely clipped cross-origin iframes: ready arrives,
+	// but FramePainted never does. Stage only leased, off-viewport frames at an
+	// inert, transparent position. Never move the viewport or persist this placement.
+	const staged = new Map<string, { x: number; y: number }>();
+	if (inStudio && forced.size && !view.interacting && !moveDelta && !resizeRect && !layoutOverride && !sorting) {
+		const vp = viewportRef.current;
+		const size = containerRef.current ? { width: containerRef.current.clientWidth, height: containerRef.current.clientHeight } : sizeRef.current;
+		for (const frame of renderedFrames) {
+			if (forced.has(frame.id) && size.width && size.height && !viewportShowsAnyFrame(vp, size, [frame])) {
+				staged.set(frame.id, { x: (size.width / 2 - vp.x) / vp.zoom, y: (size.height / 2 - vp.y) / vp.zoom });
+			}
+		}
+	}
 
 	const worldStyle = useMemo(
 		() =>
@@ -1974,6 +2108,118 @@ export function DesignCanvas({
 			}) as CSSProperties,
 		[view.worldTransform, viewport.zoom],
 	);
+	const fitStudio = (frames: readonly VetdFrameEntry[], region?: Rect) => {
+		const measured = containerRef.current;
+		const size = measured?.clientWidth && measured.clientHeight ? {width: measured.clientWidth, height: measured.clientHeight} : sizeRef.current;
+		const vp = fitViewport(region ?? boundsOf(frames), size, 48, region ? 2 : 1);
+		if (vp) view.commitViewport(vp);
+	};
+	const locate = (id: string, additive = false) => {
+		const frame = manifestRef.current.frames.find((entry) => entry.id === id);
+		if (!frame) return;
+		containerRef.current?.focus({ preventScroll: true });
+		setTool("select");
+		setLayerHand(false);
+		if (id === activeFrameId && studioLayer) { setPick(undefined); setRestore(undefined); setLayerTarget(null); setEditorKey((key) => key + 1); }
+		selectFrame(id, additive);
+		if (!additive) fitStudio([frame]);
+	};
+	const showFind = () => {
+		if (!findOpen) setFindOrigin({viewport:{...viewportRef.current},ids:selectedIds,targets:studioLayer?.targets ?? []});
+		setFindOpen(true);
+		containerRef.current?.parentElement?.querySelector<HTMLInputElement>("[data-document-find] input")?.select();
+	};
+	const studioKey = (event: ReactKeyboardEvent) => {
+		if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229 || suspended) return;
+		const target = event.target;
+		if (!(target instanceof Element) || target.closest('[role=dialog], [role=menu], [data-layer-menu]')) return;
+		const editing = !!target.closest('input,textarea,select,[contenteditable]:not([contenteditable=false]),[role=textbox]');
+		const consume = () => { event.preventDefault(); event.stopPropagation(); };
+		if (event.key === "Escape") {
+			const owner = studioEscape({ popup: !!(askOpen || menuAnchor || noteDraft || openNoteId || historyOpen), find: findOpen,
+				editing, tool: tool !== "select" || drawing || layerHand, layer: !!studioLayer, frame: !!selection });
+			if (owner === "popup") {
+				if (askOpen) setAskOpen(false);
+				else if (menuAnchor) setMenuAnchor(null);
+				else if (noteDraft) setNoteDraft(null);
+				else if (openNoteId) setOpenNoteId(null);
+				else setHistoryOpen(false);
+			} else if (owner === "find") setFindOpen(false);
+			else if (owner === "tool" && !sorting && !drawing && !layerHand) setTool("select");
+			else if (owner === "frame") setSelection(null);
+			else return;
+			consume(); containerRef.current?.focus({ preventScroll: true }); return;
+		}
+		const action = studioShortcut(event.nativeEvent, editing);
+		switch (action) {
+			case "ask": if (askActive) setAskOpen(true); break;
+			case "find": showFind(); break;
+			case "notes": onToggleNotes(); break;
+			case "fit": fitStudio(manifest.frames); break;
+			case "focus": {
+				const frame = orderedSelection[0];
+				fitStudio(orderedSelection, studioLayer && frame ? { ...studioLayer.box, x: frame.x + studioLayer.box.x, y: frame.y + studioLayer.box.y } : undefined);
+				break;
+			}
+			case "hand": case "select": if (studioEditing) return; changeTool(action); break;
+			case "frame": case "note": if (canEditLayers) changeTool(action); break;
+			default: return;
+		}
+		consume();
+	};
+	const studioPoint = (event: ReactMouseEvent) => {
+		if (!inStudio || !canEditLayers || tool !== "select" || panActive || !(event.target instanceof Element) || !event.target.closest("[data-frame-hit]")) return;
+		const frameId = event.target.closest<HTMLElement>("[data-vetd-frame]")?.dataset.vetdFrame;
+		const frame = manifestRef.current.frames.find((entry) => entry.id === frameId);
+		if (!frame) return;
+		const at = toWorld(event.clientX, event.clientY);
+		return {frameId: frame.id, x: at.x - frame.x, y: at.y - frame.y};
+	};
+	const pickStudio = (event: ReactMouseEvent, deep: boolean) => {
+		if (event.button !== 0 || (deep && !(event.metaKey || event.ctrlKey))) return;
+		const at = studioPoint(event);
+		if (!at) return;
+		setRestore(undefined);
+		event.preventDefault(); event.stopPropagation();
+		containerRef.current?.focus({ preventScroll: true });
+		selectFrame(at.frameId, false);
+		setPick({ ...at, deep, nonce: ++pickNonce.current });
+	};
+	const [hovered, setHovered] = useState<{ frameId: string; payload: SelectedElementPayload } | null>(null);
+	const [hoverAt, setHoverAt] = useState<{ frameId: string; x: number; y: number } | null>(null);
+	const hoverInput = useFrameInput(setHoverAt);
+	useEffect(() => {
+		if (!inStudio) return;
+		const release = () => { hoverInput.cancel(); setHoverAt(null); };
+		const up = (event: KeyboardEvent) => { if (!event.metaKey && !event.ctrlKey) release(); };
+		window.addEventListener("keyup", up);
+		window.addEventListener("blur", release);
+		return () => { window.removeEventListener("keyup", up); window.removeEventListener("blur", release); };
+	}, [inStudio, hoverInput]);
+	useEffect(() => {
+		if (!hoverAt || panActive || suspended || tool !== "select" || !inStudio) { setHovered(null); return; }
+		let stale = false;
+		const { frameId, x, y } = hoverAt;
+		const timer = window.setTimeout(() => {
+			void runLive(frameId, async () => {
+				if (stale) return;
+				const payload = await bridge.resolveElement(frameId, { x, y });
+				if (!stale) setHovered(payload ? { frameId, payload } : null);
+			}).catch(() => { if (!stale) setHovered(null); });
+		}, frameId === activeFrameId ? 0 : 65);
+		return () => { stale = true; window.clearTimeout(timer); };
+	}, [hoverAt, activeFrameId, panActive, suspended, tool, inStudio, bridge, runLive]);
+	const hoverFrame = hovered && hoverAt?.frameId === hovered.frameId ? manifest.frames.find((entry) => entry.id === hovered.frameId) : null;
+	const focusCanvas = () => containerRef.current?.focus({preventScroll:true});
+	const quickExport = inStudio && !suspended && orderedSelection.length === 1 && (studioLayer?.targets?.length ?? 1) === 1
+		? <QuickExportSection frame={orderedSelection[0]} session={session} box={studioLayer?.box} capture={captureDelivery}/> : undefined;
+	const studioHost: StudioLayerHost | undefined = studioEditing ? {
+		quickExport: studioLayer ? quickExport : undefined,
+		left: leftSlot, right: rightSlot, tools: toolsSlot, snap: options.snap,
+		pick: pick?.frameId === activeFrameId ? pick : undefined,
+		restore: restore?.frameId === activeFrameId ? restore : undefined,
+		onSelection: setLayerTarget, onAsk: () => setAskOpen(true), onToolChange: setDrawing, onBusyChange: setLayerBusy,
+	} : undefined;
 
 	const canvas = (
 		<div
@@ -1988,7 +2234,11 @@ export function DesignCanvas({
 			className={`relative h-full w-full select-none overflow-clip outline-none vetd-canvas-bg ${
 				view.interacting ? "vetd-interacting" : ""
 			}`}
-			style={{ cursor }}
+			style={{ cursor, ...(studio ? {
+				backgroundColor: options.background || undefined,
+				backgroundImage: options.grid === 'none' ? 'none' : options.grid === 'pixels' ? 'linear-gradient(to right, var(--vetd-grid-dot) 1px, transparent 1px),linear-gradient(to bottom, var(--vetd-grid-dot) 1px, transparent 1px)' : undefined,
+				backgroundSize: options.grid === 'pixels' ? `${Math.max(1,viewport.zoom*8)}px ${Math.max(1,viewport.zoom*8)}px` : undefined,
+			} : {}) }}
 			tabIndex={-1}
 			role="application"
 			// 画布是自己的操作面，任何位置都不弹浏览器原生菜单；frame 上的右键由
@@ -1997,6 +2247,10 @@ export function DesignCanvas({
 				event.preventDefault();
 				setMenuAnchor(null);
 			}}
+			onPointerDownCapture={studio ? (e) => { setHoverAt(null); pickStudio(e, true); } : undefined}
+			onDoubleClickCapture={studio ? (e) => pickStudio(e, false) : undefined}
+			onPointerMoveCapture={studio ? (e) => { if (!e.buttons) hoverInput.push((e.metaKey || e.ctrlKey) ? studioPoint(e) ?? null : null); } : undefined}
+			onPointerLeave={studio ? () => { hoverInput.cancel(); setHoverAt(null); } : undefined}
 			onPointerDown={onBackgroundPointerDown}
 			onPointerMove={onBackgroundPointerMove}
 			onPointerUp={onBackgroundPointerUp}
@@ -2011,7 +2265,7 @@ export function DesignCanvas({
 				updateRasterInteraction(false);
 			}}
 		>
-			<CanvasDotGlow />
+			{(!studio || options.grid === 'dots') && <CanvasDotGlow />}
 			<div ref={worldRef} data-layer-backdrop={editedFrame && !panActive ? "" : undefined} className="absolute left-0 top-0" style={worldStyle}>
 				{renderedFrames.map((frame) => (
 					<FrameView
@@ -2021,10 +2275,10 @@ export function DesignCanvas({
 						getZoom={getZoom}
 						bridge={bridge}
 						selected={!sorting && selectedIds.includes(frame.id)}
-						referenceOpacity={editedFrame && editedFrame.id !== frame.id ? references ? 0.2 : 0 : undefined}
+						referenceOpacity={staged.has(frame.id) ? 0 : !studio && editedFrame && editedFrame.id !== frame.id ? references ? 0.2 : 0 : undefined}
 						entered={inspectFrameId === frame.id}
-						interactive={tool === "select" && !panActive}
-						resizable={selectedIds.length === 1 && !editingLayers}
+						interactive={tool === "select" && !panActive && (!studio || canEditLayers)}
+						resizable={selectedIds.length === 1 && !editingLayers && !studioLayer && !drawing && (!studio || canEditLayers)}
 						menuItems={frame.id === menuFrameId ? frameMenuItems : null}
 						onMenuSlot={handleMenuSlot}
 						mounted={isMounted(frame.id)}
@@ -2035,7 +2289,7 @@ export function DesignCanvas({
 						paintTick={paintTicks.get(frame.id) ?? 0}
 						moveDelta={dragRef.current?.origins.has(frame.id) ? moveDelta : null}
 						resizeRect={resizeRect?.frameId === frame.id ? resizeRect.rect : null}
-						placement={layoutOverride?.get(frame.id) ?? null}
+						placement={staged.get(frame.id) ?? layoutOverride?.get(frame.id) ?? null}
 						activity={activity.get(frame.id)}
 						buildError={frameErrors.get(frame.id) ?? null}
 						renaming={renamingId === frame.id}
@@ -2050,6 +2304,10 @@ export function DesignCanvas({
 						onRadiusCommit={commitRadius}
 					/>
 				))}
+				{hoverFrame && hovered && <div className="pointer-events-none absolute z-30" data-studio-hover=""
+					style={{...hovered.payload.rect,left:hoverFrame.x+hovered.payload.rect.x,top:hoverFrame.y+hovered.payload.rect.y,outline:'calc(1.5px * var(--vetd-lscale)) solid var(--vetd-selected)'}}>
+					<span className="absolute bottom-full left-0 origin-bottom-left whitespace-nowrap rounded-sm bg-popover px-1 text-xs text-foreground" style={{transform:'scale(var(--vetd-lscale))'}}>{hovered.payload.tag} · {Math.round(hovered.payload.rect.width)} × {Math.round(hovered.payload.rect.height)}</span>
+				</div>}
 				{sorting && frameMove && !panActive ? (
 					<FrameSortSurface move={frameMove} visible={renderedFrames} zoom={viewport.zoom} onMove={moveFrames} onMenu={openFrameMenu}
 						onPick={(id) => {
@@ -2066,9 +2324,9 @@ export function DesignCanvas({
 				{snapView ? <SnapGuides guides={snapView.guides} gaps={snapView.gaps} scale={1 / viewport.zoom} /> : null}
 				<NotesLayer
 					store={notes}
-					frames={manifest.frames}
+					frames={canvasFrames}
 					interactive={(tool === "select" || tool === "note") && !panActive && !suspended}
-					visible={notesVisible && !editedFrame && !sorting}
+					visible={notesVisible && (!editedFrame || !!studio) && !sorting}
 					draft={noteDraft}
 					blockedReason={blockedReason}
 					onDraftClose={closeNoteDraft}
@@ -2078,9 +2336,10 @@ export function DesignCanvas({
 				/>
 				{/* 选框右上角的追问徽标：单选（一个画框、或画框里的一个元素）时才有。 */}
 				<SelectionAskBadge
+					studio={studio ? {...viewport,...sizeRef.current} : undefined}
 					notes={notes}
-					selection={selection}
-					frames={manifest.frames}
+					selection={askSelection}
+					frames={canvasFrames}
 					visible={askActive}
 					blockedReason={blockedReason}
 					open={askOpen}
@@ -2141,9 +2400,9 @@ export function DesignCanvas({
 				accept={FRAME_ASSET_ACCEPT}
 				onChange={(event) => frameAssets.useFile(event.currentTarget.files?.[0])}
 			/>
-			{editingLayers && (editedFrame ? (
+			{(editingLayers || studioEditing) && (editedFrame ? (
 				<Suspense fallback={null}>
-					<LayerEditor key={`${session.vetdPath}:${port}:${editedFrame.id}`} locks={layerLocks} frame={manifest.frames.find((f) => f.id === editedFrame.id) ?? editedFrame}
+					<LayerEditor studio={studioHost} key={`${session.vetdPath}:${port}:${editedFrame.id}:${editorKey}`} locks={layerLocks} frame={canvasFrames.find((f) => f.id === editedFrame.id) ?? editedFrame}
 						expandAction={expandActionOf(editedFrame.id)} onToggleExpanded={toggleExpanded}
 						onEditShared={(anchor, instruction) => {
 							notes.addNote(anchor, `${t("layer.sharedInstruction")}\n${instruction}`);
@@ -2153,7 +2412,7 @@ export function DesignCanvas({
 						paintTick={paintTicks.get(editedFrame.id) ?? 0}
 						dock={layerDock} importImage={frameAssets.canImportAsset ? frameAssets.importLayerImage : undefined} fitRef={fitLayerFrame}
 						frames={manifest.frames} onFrame={(id) => selectFrame(id, false)} references={references} onReferences={setReferences}
-						session={session} bridge={bridge} view={view} revision={layerRevision} panActive={panActive} onClose={() => setTool("select")} />
+						session={session} bridge={bridge} view={view} revision={layerRevision} panActive={panActive} onClose={() => studio ? setSelection(null) : setTool("select")} />
 				</Suspense>
 			) : (
 				<div className="pointer-events-none absolute bottom-20 left-1/2 z-30 -translate-x-1/2 whitespace-nowrap rounded-full border border-border bg-popover px-3 py-1.5 text-xs text-foreground shadow-sm">{t("layer.pickFrame")}</div>
@@ -2166,6 +2425,7 @@ export function DesignCanvas({
 			{menuAnchor ? (
 				<FrameContextMenu
 					anchor={menuAnchor}
+					quickExport={studio && !studioLayer ? quickExport : undefined}
 					move={canMove && frameMove && frameMove.moving.includes(menuAnchor.frameId) ? {
 						onPick: () => beginSort(sorting ? tool : "insert"),
 						onFirst: frameMove.canInsert(0) ? () => moveFrames(0) : undefined,
@@ -2224,17 +2484,19 @@ export function DesignCanvas({
 			{/* 顶部沉浸层：画布内容(底) → 这层渐隐(中) → 标题区/按钮组(顶, z-40)。
 			    实心底色压住从上方滚进来的画框，按钮组落在纯色上才读得清；60px 之后
 			    完全透明，不影响看稿。pointer-events-none：它只是一层画面。 */}
-			<div
-				aria-hidden
-				className="pointer-events-none absolute inset-x-0 z-30 h-[60px] bg-gradient-to-b from-background to-transparent"
-				style={{ top: peek ? PEEK_BANNER_HEIGHT : 0 }}
-			/>
+			{!studio && <div aria-hidden className="pointer-events-none absolute inset-x-0 z-30 h-[60px] bg-gradient-to-b from-background to-transparent"
+				style={{ top: peek ? PEEK_BANNER_HEIGHT : 0 }} />}
 
+			<CanvasTop slot={studio?.top}>
 			<CanvasCornerActions
-				titleSlot={titleSlot}
+				inline={inStudio}
+				titleSlot={studio ? <>{titleSlot}<span role="status" data-design-save={saveState}
+					className={`hidden shrink-0 pl-2 text-[11px] lg:block ${saveState === "failed" ? "text-destructive" : "text-muted-foreground"}`}>
+					{t(saveState === "failed" ? "mockup.save.failed" : saveState === "saving" ? "layer.saving" : "studio.saved")}
+				</span></> : titleSlot}
 				offsetTop={peek ? PEEK_BANNER_HEIGHT : 0}
 				historyOpen={historyOpen}
-				density={density.corner}
+				density={studio ? "minimal" : density.corner}
 				gitSync={gitSync.status && !peek && !peekBusy && !suspended && !moonvyUpdateOpen ? {
 					status: gitSync.status,
 					busy: gitSync.busy,
@@ -2252,7 +2514,7 @@ export function DesignCanvas({
 					progress: materialProgress,
 					onPick: runMaterialExport,
 				}}
-				implement={{
+				implement={inStudio ? undefined : {
 					selectedCount: orderedSelection.length,
 					totalCount: manifest.frames.length,
 					disabledReason: blockedReason,
@@ -2279,7 +2541,7 @@ export function DesignCanvas({
 						: undefined
 				}
 				trailing={modeToggle}
-				responsiveCheck={canCheck ? {
+				responsiveCheck={!inStudio && canCheck ? {
 					open: check?.owner === session && check.open,
 					onOpen: () => {
 						const id = orderedSelection.length === 1 ? orderedSelection[0]?.id : checkFrame?.id ?? homeFrameId(storedManifest.frames.map((frame) => frame.id).sort());
@@ -2291,6 +2553,7 @@ export function DesignCanvas({
 					setHistoryOpen((open) => !open);
 				}}
 			/>
+			</CanvasTop>
 
 			{peek ? (
 				<PeekBanner
@@ -2350,7 +2613,8 @@ export function DesignCanvas({
 				/>
 			</BottomPanel>
 
-			<ControlBar
+			{studio && !sorting ? <StudioZoomBar zoom={zoomSource} onZoom={view.zoomBy} onFit={() => fitStudio(manifest.frames)}
+				onReset={() => view.commitViewport(resetZoomViewport(viewportRef.current, sizeRef.current, manifestRef.current.frames))}/> : <ControlBar
 				tool={tool}
 				sortTools={sorting && frameMove ? <FrameSortTools move={frameMove} once={tool === "insert"}
 					compact={density.dock !== "full"} onPosition={openPosition} onClose={endSort} /> : undefined}
@@ -2381,7 +2645,7 @@ export function DesignCanvas({
 					setMenuAnchor(null);
 					setDesignDialogOpen((open) => !open);
 				}}
-			/>
+			/>}
 
 			<DesignSystemDialog
 				session={session}
@@ -2394,7 +2658,44 @@ export function DesignCanvas({
 	// Portal 仍沿 React 树冒泡。弹窗与画布并列，否则画布会在 pointerdown 时捕获指针，抢走按钮的 click。
 	return (
 		<>
-			{canvas}
+			{studio ? <ThemeTokensProvider session={session}>
+				<div data-studio-body="" className="flex h-full min-h-0 min-w-0 overflow-clip" onKeyDownCapture={studioKey}>
+					<StudioLeftRail session={session} manifest={storedManifest} selected={selectedIds} activity={activity} editable={canEditLayers}
+						onLocate={locate} onRename={commitRename} onFind={showFind} layerSlot={setLeftSlot}
+						onAdd={() => { focusCanvas(); if (options.preset) createFromPreset(options.preset, options.preset.radius ?? 0); else changeTool("frame"); }} />
+					<StudioToolRail tool={tool} hasLayerTools={!!editedFrame} canEdit={canEditLayers} notesVisible={notesVisible}
+						pending={pendingNoteCount} canUndo={undoState.canUndo} canRedo={undoState.canRedo} onHistory={runHistory}
+						onChange={(next) => {focusCanvas();changeTool(next);}} onToggleNotes={onToggleNotes}
+						onDesignSystems={() => setDesignDialogOpen(true)} toolsSlot={setToolsSlot}/>
+					<div className="relative isolate min-w-0 flex-1 overflow-clip" data-canvas-region="">
+						{canvas}
+						{findOpen && !suspended && <DocumentFindBar session={session}
+							onLocate={({frameId,source}) => {
+								locate(frameId);
+								setPick(undefined);
+								setRestore({frameId,nonce:++pickNonce.current,targets:source?[source]:[]});
+							}}
+							onReturn={findOrigin ? () => {
+								const {viewport,ids,targets}=restoreView(findOrigin,storedManifest.frames);
+								setTool("select");setLayerHand(false);setPick(undefined);setLayerTarget(null);
+								setSelection(ids.length?{kind:"frames",ids}:null);
+								setRestore(ids.length===1?{frameId:ids[0],nonce:++pickNonce.current,targets}:undefined);
+								view.commitViewport(viewport);setFindOpen(false);focusCanvas();
+							} : undefined}
+							onClose={()=>{setFindOpen(false);focusCanvas();}}/>}
+					</div>
+					<StudioInspector session={session} selection={storedManifest.frames.filter((frame)=>selectedIds.includes(frame.id))} editable={canEditLayers}
+						onPreviewFrame={setInspectorDraft}
+						actions={activeFrameId && !studioLayer ? {
+							onCopy: () => copyFrameImage(activeFrameId), onFill: () => frameAssets.fill(activeFrameId),
+							canFill: !frameAssets.disabled, onAsk: () => {focusCanvas();setAskOpen(true);},
+						} : undefined}
+						footer={quickExport}
+						sourceRevision={layerRevision} onRootEdit={id=>{invalidateRaster(id);setLayerRevision(value=>value+1);}}
+						layer={!!studioLayer} layerSlot={setRightSlot} onRename={commitRename} onResize={applySize} options={options} onOptions={setOptions}
+						expandable={!!expandAction} onToggleExpanded={toggleExpanded}/>
+				</div>
+			</ThemeTokensProvider> : canvas}
 			{moveDialog && canMove && frameMove ? (
 				<FrameMoveDialog frames={frameMove.ordered} selectedIds={frameMove.moving}
 					onMove={moveFrames} onClose={() => setMoveDialog(false)} />

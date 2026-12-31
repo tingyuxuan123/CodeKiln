@@ -457,6 +457,9 @@ export interface PluginOfficialSessionSummary {
  */
 export interface PluginOfficialNavigationOpenInput {
 	target: string;
+	/** CodeKiln design-studio navigation: an existing bundle or an explicit AI brief. */
+	vetdPath?: string;
+	prompt?: string;
 	tab?: string;
 	section?: string;
 	/** 仅 `target: "new-session"` 使用：要新建会话的项目目录。 */

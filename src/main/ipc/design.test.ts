@@ -283,6 +283,32 @@ it('独立设计窗口按 Main 绑定的会话登记运行时，忽略 Renderer 
   expect(await handlers.registerRuntime(event, { viewingSessionId: null })).toEqual({ ok: true });
   expect(broker.register).toHaveBeenLastCalledWith(7, { viewingSessionId: 'bound' }, true);
 });
+it('项目独立窗口不允许冒领会话、跨项目访问或注册成共享运行时', async () => {
+  const { event, deps } = await fixture();
+  const handlers = createDesignHandlers({ ...deps, dedicatedProject: () => 'p' });
+  const resolve = vi
+    .spyOn(roots, 'resolveDesignRoot')
+    .mockImplementation(async (ref) => ({ ref, path: '/p' }));
+  await handlers.registerRuntime(event, { viewingSessionId: 'unrelated' });
+  expect(broker.register).toHaveBeenLastCalledWith(7, { viewingSessionId: null }, true);
+  expect(await handlers.resolveRoot(event, { kind: 'project', projectId: 'p' })).toMatchObject({
+    ok: true,
+  });
+  expect(await handlers.resolveRoot(event, { kind: 'project', projectId: 'other' })).toMatchObject({
+    ok: false,
+    code: 'PERMISSION_DENIED',
+  });
+  expect(
+    await handlers.resolveRoot(event, { kind: 'session', sessionId: 'unrelated' })
+  ).toMatchObject({ ok: false, code: 'PERMISSION_DENIED' });
+  expect(
+    await handlers.canvasPresence(event, { sessionId: 'unrelated', open: true })
+  ).toMatchObject({ ok: false });
+  expect(
+    await handlers.moonvy(event, { op: 'scan', url: 'https://moonvy.com/project/abc' })
+  ).toMatchObject({ ok: false, code: 'PERMISSION_DENIED' });
+  expect(resolve).toHaveBeenCalledOnce();
+});
 it('主窗口登记仍是普通运行时', async () => {
   const { handlers, event } = await fixture();
   await handlers.registerRuntime(event, { viewingSessionId: 's' });

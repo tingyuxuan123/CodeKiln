@@ -3,6 +3,39 @@ import { parseDesignRequest } from './parsers';
 
 const root = { kind: 'session', sessionId: 'session-1' };
 describe('设计 IPC unknown 收窄', () => {
+  it('画板创建和删除不可省略全文或改为其它文件', () => {
+    for (const op of ['deleteFrameSource', 'createFrameSource']) {
+      const value = { root, op, rel: 'a.vetd/frames/a.tsx' };
+      const req = { ...value, [op === 'deleteFrameSource' ? 'before' : 'after']: 'jsx' };
+      expect(parseDesignRequest('fs', req)).toEqual(req);
+      expect(parseDesignRequest('fs', value)).toBeNull();
+      expect(parseDesignRequest('fs', { ...req, rel: 'a.vetd/theme.css' })).toBeNull();
+      expect(parseDesignRequest('fs', { ...req, rel: 'a.vetd/frames/../a.tsx' })).toBeNull();
+      expect(parseDesignRequest('fs', { ...req, recursive: true })).toBeNull();
+    }
+  });
+  it('主题条件写入只认设计包根下的 theme.css，拒绝别名和越权参数', () => {
+    const edit = {
+      root,
+      op: 'replaceThemeCss',
+      rel: 'designs/a.vetd/theme.css',
+      before: '',
+      after: 'x',
+    };
+    expect(parseDesignRequest('fs', edit)).toEqual(edit);
+    for (const rel of [
+      'theme.less',
+      'a.vetd/frames/home.tsx',
+      'a.vetd/components/theme.css',
+      'a.vetd//theme.css',
+      'src/theme.css',
+      'a.vetd/../theme.css',
+      'a.vetd/theme.css:bad',
+    ]) {
+      expect(parseDesignRequest('fs', { ...edit, rel })).toBeNull();
+    }
+    expect(parseDesignRequest('fs', { ...edit, createOnly: true })).toBeNull();
+  });
   it('有条件替换只接受有界的帧源码，不接收路径别名、写入选项或其他产物', () => {
     const edit = {
       root,

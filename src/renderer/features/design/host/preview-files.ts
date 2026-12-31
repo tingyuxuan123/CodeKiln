@@ -85,6 +85,9 @@ function boundContext(
     ...ctx.fs,
     // 预览和导入无需编辑图层，不能继承按全局根映射的写入能力。
     replaceFrameSource: undefined,
+    createFrameSource: undefined,
+    deleteFrameSource: undefined,
+    replaceThemeCss: undefined,
     async stat(path) {
       await validate();
       const result = unwrap(

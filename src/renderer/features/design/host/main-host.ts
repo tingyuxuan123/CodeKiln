@@ -7,6 +7,7 @@ import { sessionWorkspaceCwd } from '@/stores/sessions/workspaceCwd';
 import { useSettingsStore } from '@/stores/settings';
 import { useSidePanelStore } from '@/stores/sidePanel';
 import type { SendPromptResult } from '../vetta/sdk/conversation';
+import { claimCanvasReveal } from '../vetta/src/gallery/open-project';
 import { CANVAS_TAB_ID, GALLERY_VIEW_ID } from '../vetta/src/tab-ids';
 import {
   resolveDesignActivitySession,
@@ -16,8 +17,9 @@ import {
 import { isDesignViewingCwd } from './canvas-target';
 import { insertDesignComposerText, setDesignPromptAttachment } from './composer';
 import { currentDesignConversation, type DesignContextHost } from './context';
-import { resolveDesignRoot } from './paths';
+import { designPaths, resolveDesignRoot } from './paths';
 import { updateDesignUi, useDesignRegistry } from './registry';
+import { openStudioProject } from './studio-host';
 import { translate } from './translation';
 import { closeDesignGallery, openDesignGallery } from './workspace-view';
 
@@ -166,7 +168,8 @@ export function createMainDesignHost(): DesignContextHost {
           throw new Error('Design conversation workspace is unavailable');
         if (
           canvas &&
-          (canvas.sessionId !== id ||
+          (!('sessionId' in canvas) ||
+            canvas.sessionId !== id ||
             (canvas.cwd !== cwd && canvas.cwd !== currentDesignConversation().cwd))
         ) {
           throw new Error('The design canvas is no longer in the active conversation');
@@ -232,12 +235,26 @@ export function createMainDesignHost(): DesignContextHost {
         if (!conversation) throw new Error('Design session not found');
         if (conversation.parentId || conversation.btwParentId || conversation.historyOnly)
           throw new Error('Gallery navigation requires a root conversation');
+        if (useDesignRegistry.getState().ui.workspaceView !== GALLERY_VIEW_ID) return;
         closeDesignGallery();
+        if (conversation.activeTabId) state.selectTab(conversation.id);
         state.selectConversation(conversation.id);
+        // Selecting an already active root does not emit conversation-changed. Queue
+        // the explicit reveal against this exact dock even before it has remounted.
+        if (claimCanvasReveal(input.cwd))
+          addSidePanelDesign({
+            conversationId: conversation.id,
+            width: 'max',
+            title: translate('tab.label'),
+          });
       },
     },
     navigation: {
       async open(input) {
+        if (input.target === 'design-studio' && input.cwd) {
+          await openStudioProject(input.cwd, input);
+          return;
+        }
         if (input.target !== 'new-session' || !input.cwd)
           throw new Error('Unsupported design navigation target');
         const ps = input.psProjectId !== undefined;
@@ -246,10 +263,14 @@ export function createMainDesignHost(): DesignContextHost {
           .projects.find(
             (entry) =>
               entry.kind !== 'ssh' &&
-              (ps ? entry.id === input.psProjectId : entry.path === input.cwd)
+              (ps
+                ? entry.id === input.psProjectId
+                : entry.path === input.cwd || entry.id === designPaths.projectAt(input.cwd ?? ''))
           );
         if (!project) throw new Error('Local design project not found');
         const root = await resolveDesignRoot({ kind: 'project', projectId: project.id });
+        if (!ps && root.path !== input.cwd && project.path !== input.cwd)
+          throw new Error('Design project moved');
         if (
           ps &&
           (root.ref.kind !== 'project' ||
@@ -277,6 +298,8 @@ export function createMainDesignHost(): DesignContextHost {
               },
             };
           });
+        if (!ps && claimCanvasReveal(input.cwd))
+          addSidePanelDesign({ conversationId: id, width: 'max', title: translate('tab.label') });
         updateDesignUi('navigation', { ...input, sessionId: id });
         return input;
       },

@@ -91,6 +91,8 @@ type HostConversation = Pick<
  * 未提供的能力调用时显式报不支持。
  */
 export interface DesignContextHost {
+  /** Synchronous main-window route check while the runtime effect is catching up. */
+  isStudioCanvasCurrent?(sessionId: string, cwd: string): boolean;
   /** openActivityTab / setActivityPanelWidth 在核心登记状态之后调用；其余整体替换。 */
   ui?: Partial<HostUi>;
   conversation?: Partial<HostConversation>;
@@ -121,6 +123,30 @@ export function createDesignContext(host?: DesignContextHost): PluginContext {
     },
     async writeFile(path, content, encoding = 'utf8') {
       unwrap(await api().fs({ op: 'writeFile', ...designPaths.map(path), content, encoding }));
+    },
+    async createFrameSource(path, after) {
+      const result = unwrap(
+        await api().fs({ op: 'createFrameSource', ...designPaths.map(path), after })
+      );
+      if (!('replaced' in result) || typeof result.replaced !== 'boolean')
+        throw new Error('Missing frame creation result');
+      return result.replaced;
+    },
+    async deleteFrameSource(path, before) {
+      const result = unwrap(
+        await api().fs({ op: 'deleteFrameSource', ...designPaths.map(path), before })
+      );
+      if (!('replaced' in result) || typeof result.replaced !== 'boolean')
+        throw new Error('Missing frame deletion result');
+      return result.replaced;
+    },
+    async replaceThemeCss(path, before, after) {
+      const result = unwrap(
+        await api().fs({ op: 'replaceThemeCss', ...designPaths.map(path), before, after })
+      );
+      if (!('replaced' in result) || typeof result.replaced !== 'boolean')
+        throw new Error('Missing theme replacement result');
+      return result.replaced;
     },
     async replaceFrameSource(path, before, after) {
       const result = unwrap(

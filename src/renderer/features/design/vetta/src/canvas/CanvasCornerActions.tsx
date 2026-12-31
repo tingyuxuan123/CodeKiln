@@ -6,6 +6,7 @@ import type { CornerDensity } from "./responsive";
 import { ExportMenu, type MaterialAction, type MaterialProgress } from "./ExportMenu";
 
 interface CanvasCornerActionsProps {
+	inline?: boolean;
 	/** 查看模式的横幅压在画布顶部，按钮组要给它让位。 */
 	offsetTop: number;
 	titleSlot?: ReactNode;
@@ -116,6 +117,7 @@ function Action({
  * 这些不是画布工具，混进去还会让本来就长的 dock 再长一截。
  */
 export function CanvasCornerActions({
+	inline = false,
 	offsetTop,
 	titleSlot,
 	historyOpen,
@@ -153,8 +155,8 @@ export function CanvasCornerActions({
 						: t("canvas.implement.allHint", { count: implement.totalCount });
 	return (
 		<div
-			style={{ top: 12 + offsetTop }}
-			className={`pointer-events-none absolute left-3 right-3 z-40 flex items-center [&>*]:pointer-events-auto [&>:not(:first-child)]:shrink-0 ${density === "minimal" ? "gap-1" : "gap-2"}`}
+			style={inline ? undefined : { top: 12 + offsetTop }}
+			className={inline ? "flex min-w-0 items-center gap-1 [&>:not(:first-child)]:shrink-0 [&>button]:rounded-md [&>button]:border-transparent" : `pointer-events-none absolute left-3 right-3 z-40 flex items-center [&>*]:pointer-events-auto [&>:not(:first-child)]:shrink-0 ${density === "minimal" ? "gap-1" : "gap-2"}`}
 			// 同历史抽屉：不截断的话画布根会捕获指针，按钮点不动。
 			onPointerDown={(event) => event.stopPropagation()}
 			onPointerMove={(event) => event.stopPropagation()}

@@ -53,6 +53,24 @@ function type(value: string): void {
 }
 
 describe("CreateDesignDialog", () => {
+	it("允许直接选择首帧，也可切换为输入需求由 AI 开稿", () => {
+		const create = vi.fn();
+		act(() => root.render(<CreateDesignDialog workspacePath="/w" busy={false} onCreate={create} onClose={() => {}} />));
+		type("我的 应用");
+		const preset = document.querySelector("select");
+		expect(preset).not.toBeNull();
+		act(() => { preset!.value = "iphone-17"; preset!.dispatchEvent(new Event("change", { bubbles: true })); });
+		submit();
+		expect(create).toHaveBeenCalledWith("我的-应用", { mode: "canvas", preset: expect.objectContaining({ width: 393, height: 852 }) });
+		act(() => document.querySelector<HTMLButtonElement>('[data-start-mode="ai"]')?.click());
+		const brief = document.querySelector("textarea")!;
+		act(() => {
+			Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(brief, " 页面改版 ");
+			brief.dispatchEvent(new Event("input", { bubbles: true }));
+		});
+		submit();
+		expect(create).toHaveBeenLastCalledWith("我的-应用", { mode: "ai", brief: "页面改版" });
+	});
 	it("从风格库进来时标题带上体系名，让用户知道在给什么起名", () => {
 		act(() => {
 			root.render(

@@ -42,6 +42,8 @@ export class NotesStore {
 	private file: NotesFile = { version: 1, notes: [] };
 	private readonly listeners = new Set<() => void>();
 	private writing = Promise.resolve();
+	private writes = 0;
+	get isSaving() { return this.writes > 0; }
 	/**
 	 * 已经交给 agent 的备注快照（`id:消息数`）。刻意不落盘：它是运行期状态，重开画布
 	 * 重置。
@@ -189,11 +191,12 @@ export class NotesStore {
 
 	private persist(): void {
 		const snapshot = `${JSON.stringify(this.file, null, "\t")}\n`;
+		this.writes++;
 		this.writing = this.writing
 			.then(() => this.fs.writeFile(this.path, snapshot))
 			.catch((error: unknown) => {
 				console.error("vetd notes write failed", error);
-			});
+			}).finally(() => { this.writes--; });
 	}
 
 	/** 测试与工具侧等待写盘落定。 */

@@ -11,6 +11,7 @@ export interface FrameMenuAnchor {
 
 interface FrameContextMenuProps {
 	anchor: FrameMenuAnchor;
+	quickExport?: JSX.Element;
 	onRename(): void;
 	onCopyImage(): void;
 	onCopyFullImage?(): void;
@@ -109,6 +110,7 @@ function MenuItem({
  */
 export function FrameContextMenu({
 	anchor,
+	quickExport,
 	onRename,
 	onCopyImage,
 	onCopyFullImage,
@@ -191,6 +193,7 @@ export function FrameContextMenu({
 			<MenuItem icon={icons.copy} label={t("canvas.frame.menu.copyImage")} onClick={onCopyImage} />
 			{onCopyFullImage ? <MenuItem icon={icons.copy} label={t("canvas.frame.menu.copyFullImage")} onClick={onCopyFullImage} /> : null}
 			<MenuItem icon={icons.mockup} label={t("canvas.frame.menu.exportMockup")} onClick={onExportMockup} />
+			{quickExport && <div className="w-60">{quickExport}</div>}
 			{assetActions ? (
 				<>
 					<div className="my-1 h-px bg-border" />

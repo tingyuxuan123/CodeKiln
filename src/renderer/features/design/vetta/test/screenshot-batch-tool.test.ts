@@ -22,10 +22,12 @@ vi.mock("../src/vetd/render-verification", async (importOriginal) => {
 });
 
 import { toDesignToolResult } from "../../host/results";
-import { setCanvasController } from "../src/canvas/design-runtime";
+import { getCanvasController, setCanvasController } from "../src/canvas/design-runtime";
+import { NotesStore } from "../src/notes/notes-store";
 import { registerDesignTools } from "../src/tools";
 
 let screenshotHandler: PluginAgentToolHandler<{ frame?: string; frames?: string[]; all?: boolean }>;
+let notesHandler: PluginAgentToolHandler<{ ids?: string[] }>;
 const captureFrame = vi.fn(async (frameId: string) => `data:image/jpeg;base64,${frameId.toUpperCase()}`);
 
 beforeEach(() => {
@@ -76,6 +78,7 @@ beforeEach(() => {
 				if (registration.name === "vetd_screenshot") {
 					screenshotHandler = registration.handler as typeof screenshotHandler;
 				}
+				if (registration.name === "vetd_notes") notesHandler = registration.handler as typeof notesHandler;
 				return { dispose: () => {} };
 			},
 		},
@@ -153,6 +156,30 @@ it.each([
 	expect(result.path).toMatch(/\/\.snapshots\/verification-overview-\d+\.png$/);
 	expect(result.path).toContain(`-${result.cards[0].payload.overviewCapturedAt}.png`);
 	expect(toDesignToolResult(result).content.map(({ type }) => type)).toEqual(["text"]);
+});
+
+it("编组后旧路径命中别的图层，保留原批注快照并标过期，只刷新身份相符的源码位置", async () => {
+	const { fs } = makeFs();
+	const controller = getCanvasController()!;
+	const store = new NotesStore(fs, controller.session.dirPath);
+	const original = { domPath: '#root > :nth-child(1) > :nth-child(2)', source: 'frames/login.tsx:5:0', tag: 'div', text: 'Today', classes: '' };
+	const snapshot = { ...original, rect: { x: 8, y: 44, width: 120, height: 36 } };
+	const payloads = [
+		{ ...snapshot, tag: 'img', text: '', source: 'frames/login.tsx:7:0' },
+		{ ...snapshot, text: 'Tomorrow' },
+		{ ...snapshot, source: 'components/header.tsx:4:0' },
+		{ ...snapshot, source: 'frames/login.tsx:12:0' },
+	];
+	const ids = payloads.map(() => store.addNote({ kind: 'element', frameId: 'login', fx: 128, fy: 44, element: original }, '改标题').id);
+	setCanvasController({ ...controller, notes: store, resolveNoteElements: async () => payloads,
+		captureFrame: async () => { throw new Error('text-only fallback'); } });
+	const response = await notesHandler({ host: { fs }, session: { cwd: 'C:/work' }, trigger: { input: { ids } } } as never);
+	expect(response).toMatchObject({ ok: true, notes: [
+		...ids.slice(0, 3).map((id) => ({ id, anchorStale: true, element: { source: original.source, tag: 'div', text: 'Today' } })),
+		{ id: ids[3], element: { source: 'frames/login.tsx:12:0' } },
+	] });
+	for (const id of ids.slice(0, 3)) expect(store.noteById(id)?.anchor).toMatchObject({ element: original });
+	expect(store.noteById(ids[3])?.anchor).toMatchObject({ element: { source: 'frames/login.tsx:12:0' } });
 });
 
 it("无法合成总览时保留逐帧预览和路径", async () => {

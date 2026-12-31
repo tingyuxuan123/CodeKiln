@@ -1,5 +1,8 @@
 import { useTranslation } from "@vetta-org/plugin-sdk";
 import { Pipette } from "lucide-react";
+import { themeReference } from "@design-engine/src/layer-style";
+import { useThemeTokens } from "../../../studio/ThemeTokensPanel";
+import { useStudioStrings } from "../../../studio/useStudioStrings";
 import { createContext, useContext, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { hexToHsv, hsvToHex, type Hsv } from "../mockup/color";
 import { PluginPortal } from "../plugin-portal";
@@ -60,8 +63,17 @@ function Shade({ hsv, set }: { hsv: Hsv; set(next: Hsv): void }) {
 	</div>;
 }
 
+function useThemeInk(value: string | null) {
+	const { colors } = useThemeTokens();
+	const ref = themeReference(value ?? "");
+	const resolved = ref ? colors.find(token => token.name === ref.name)?.value ?? ref.fallback ?? null : value;
+	return { colors, ref, resolved };
+}
+
 function Picker({ value, label, actions, patch, anchor, close }: Props & { anchor: HTMLButtonElement; close(): void }) {
 	const { t } = useTranslation();
+	const { t: studio } = useStudioStrings();
+	const { colors, ref, resolved } = useThemeInk(value);
 	const layers = useContext(FrameLayers);
 	const palette = useMemo(() => framePalette(layers), [layers]);
 	const panel = useRef<HTMLDivElement>(null);
@@ -70,8 +82,8 @@ function Picker({ value, label, actions, patch, anchor, close }: Props & { ancho
 	const proposed = useRef<LayerPatch | null>(null);
 	const sample = useRef<AbortController | null>(null);
 	const EyeDropper = (window as Window & { EyeDropper?: Dropper }).EyeDropper;
-	const original = layerColor(value);
-	const [{ css, hsv }, setDraft] = useState(() => ({ css: original.rgb ? value : null, hsv: hexToHsv(original.rgb ?? "#000000") }));
+	const original = layerColor(resolved);
+	const [{ css, hsv }, setDraft] = useState(() => ({ css: original.rgb ? resolved : null, hsv: hexToHsv(original.rgb ?? "#000000") }));
 	const rgb = hsvToHex(hsv);
 	const { alpha, replace } = layerColor(css);
 	const finish = (apply: boolean, focus = true) => {
@@ -81,6 +93,11 @@ function Picker({ value, label, actions, patch, anchor, close }: Props & { ancho
 		else actions.preview(null);
 		close();
 		if (focus) anchor.focus({ preventScroll: true });
+	};
+	const bind = (next: string) => {
+		const draft = patch(next);
+		proposed.current = (actions.accepts ?? isValidLayerPatch)(draft) ? draft : null;
+		finish(true);
 	};
 	const update = (next: string, coordinates?: Hsv) => {
 		const color = layerColor(next);
@@ -179,6 +196,16 @@ function Picker({ value, label, actions, patch, anchor, close }: Props & { ancho
 				<span className="font-medium">{css ? rgb.toUpperCase() : t("layer.mixed")}</span><span className="mr-auto text-muted-foreground">{css && `${Number((alpha * 100).toFixed(2))}%`}</span>
 				{typeof EyeDropper === "function" && <button type="button" className="inline-flex size-6 items-center justify-center rounded-md hover:bg-accent" aria-label={t("layer.picker.eyedropper")} title={t("layer.picker.eyedropper")} onClick={eyedrop}><Pipette size={15} /></button>}
 			</div>
+			{(colors.length > 0 || (ref && resolved)) && <div role="group" aria-label={studio("Document colors")}>
+				<div className="mb-1.5 flex items-center justify-between text-[11px] text-muted-foreground">
+					{studio("Document colors")}
+					{ref && resolved && <button type="button" className="hover:text-foreground" aria-label={studio("Unlink theme color")} onClick={() => bind(resolved)}>{studio("Unlink theme color")}</button>}
+				</div>
+				<div className="grid max-h-28 grid-cols-8 gap-1.5 overflow-y-auto p-0.5">
+					{colors.map(({ name, value }) => <button type="button" key={name} title={`${name} · ${value}`} aria-label={name} aria-pressed={ref?.name === name} style={{ backgroundColor: value }} onClick={() => bind(`var(${name})`)}
+						className="aspect-square rounded-md border border-border hover:ring-1 hover:ring-[var(--vetd-selected)] aria-pressed:ring-2 aria-pressed:ring-[var(--vetd-selected)]" />)}
+				</div>
+			</div>}
 			{palette.length > 0 && <div role="group" aria-label={t("layer.picker.palette")}>
 				<p className="mb-1.5 text-[11px] text-muted-foreground">{t("layer.picker.palette")}</p>
 				<div className="grid grid-cols-8 gap-1.5">
@@ -202,22 +229,24 @@ export function LayerColorSwatch({ displayed, ...props }: Props & { displayed: s
 	const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null);
 	const native = useRef<HTMLInputElement>(null);
 	const [picked, setPicked] = useState<string | null>(null);
-	const { rgb } = layerColor(displayed);
+	const { resolved, ref } = useThemeInk(displayed);
+	const { rgb } = layerColor(resolved);
+	const source = ref ? resolved : value;
 	// The optional system picker emits many inputs, followed by one native change.
 	useEffect(() => {
 		const el = native.current!;
 		const change = () => {
 			setPicked(null);
 			if (el.value === rgb) actions.preview(null);
-			else actions.commit(patch(layerColor(value).replace(el.value)));
+			else actions.commit(patch(layerColor(source).replace(el.value)));
 		};
 		el.addEventListener("change", change);
 		return () => el.removeEventListener("change", change);
-	}, [actions, patch, rgb, value]);
+	}, [actions, patch, rgb, source]);
 	const title = t("layer.pickColor", { name: label });
 	return <>
 		<button type="button" aria-label={title} title={`${title} · ${t("layer.picker.system")}`} aria-haspopup="dialog" aria-expanded={!!anchor}
-			className="size-4 shrink-0 cursor-pointer rounded-full border border-border hover:ring-1 hover:ring-[var(--vetd-selected)]" style={{ backgroundColor: picked ?? rgb ?? "transparent" }}
+			className="size-4 shrink-0 cursor-pointer rounded-full border border-border hover:ring-1 hover:ring-[var(--vetd-selected)]" style={{ backgroundColor: picked ?? (ref ? resolved : rgb) ?? "transparent" }}
 			onClick={(e) => {
 				settleLayerPicker(true);
 				if (!anchor) setAnchor(e.currentTarget);
@@ -226,7 +255,7 @@ export function LayerColorSwatch({ displayed, ...props }: Props & { displayed: s
 			onInput={(e) => {
 				const next = e.currentTarget.value;
 				setPicked(next === rgb ? null : next);
-				actions.preview(next === rgb ? null : patch(layerColor(value).replace(next)));
+				actions.preview(next === rgb ? null : patch(layerColor(source).replace(next)));
 			}} />
 		{anchor && <Picker {...props} anchor={anchor} close={() => setAnchor(null)} />}
 	</>;

@@ -1,6 +1,6 @@
 import { useTranslation } from "@vetta-org/plugin-sdk";
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
-import { writeOwnedDesignAsset } from "../../../host/owned-context";
+import { useContext, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { DesignProjectOwner, writeOwnedDesignAsset } from "../../../host/owned-context";
 import { useActivityTab } from "../../sdk/activity-tab";
 import { buildFrameAssetPrompt, type FrameAssetTarget, importFrameAsset } from "../assets/frame-assets";
 import { getPluginCtx, notify } from "../plugin-context";
@@ -15,8 +15,12 @@ export function useFrameAssets(
 ) {
 	const { t } = useTranslation();
 	const { sessionId } = useActivityTab();
+	const projectId = useContext(DesignProjectOwner);
 	// A chat state change invalidates a pending prompt picker, not a local layer import.
-	const owner = useMemo(() => sessionId && cwd ? { session, sessionId, cwd } : null, [session, sessionId, cwd]);
+	const owner = useMemo(() => {
+		const ref = sessionId ? { sessionId } : projectId ? { projectId } : null;
+		return ref && cwd ? { session, ref, cwd } : null;
+	}, [session, sessionId, projectId, cwd]);
 	const prompt = useMemo(() => canSendPrompt && owner ? { ...owner } : null, [owner, canSendPrompt]);
 	const layer = useMemo(() => canImportAsset && owner ? { ...owner } : null, [owner, canImportAsset]);
 	const active = useRef<{ prompt: typeof prompt; layer: typeof layer } | null>(null);
@@ -53,8 +57,8 @@ export function useFrameAssets(
 
 	const upload = (request: Request, file: File, valid: () => boolean = () => true) => {
 		const canWrite = () => isCurrent(request) && valid();
-		const { sessionId, cwd } = request.owner;
-		const target = { sessionId, cwd, designDir: request.target.dir };
+		const { ref, cwd } = request.owner;
+		const target = { ...ref, cwd, designDir: request.target.dir };
 		return importFrameAsset(file, canWrite, (relative, base64) => writeOwnedDesignAsset(target, relative, base64, canWrite));
 	};
 	const run = async <T>(request: Request, action: () => Promise<T>): Promise<T | null> => {
@@ -78,7 +82,7 @@ export function useFrameAssets(
 			}
 			const delivery = await ctx.conversation.sendPrompt(
 				buildFrameAssetPrompt(request.target, ctx.i18n.locale, asset ?? undefined),
-				{ sessionId: request.owner.sessionId, cwd: request.owner.cwd, skipIfStreaming: true },
+				{ ...request.owner.ref, cwd: request.owner.cwd, skipIfStreaming: true },
 			);
 			if (delivery.status !== "sent") throw new Error(delivery.error?.message ?? "Design request was not sent");
 			notify({ variant: "success", message: t(file ? "canvas.assets.uploadSent" : "canvas.assets.fillSent") });
