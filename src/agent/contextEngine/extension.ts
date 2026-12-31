@@ -1,3 +1,4 @@
+import type { AgentMessage } from '@earendil-works/pi-agent-core';
 import { getCurrentSystemPrompt, getCurrentTools, type Tool } from '@earendil-works/pi-ai';
 import type {
   AgentSession,
@@ -13,6 +14,10 @@ import {
 } from '@shared/contextEngine';
 import type { RequestManifest } from '@shared/contextEngine/requestManifest';
 import type { MemoryResident } from '@shared/memory/types';
+import { sanitizeAgentMessages } from '../imageContext';
+import { isLegacyMemoryReviewMessage } from '../legacyMemoryReviewHistory';
+import { type MicrocompactOptions, previewMicrocompact } from '../microcompact';
+import { guardThresholdCompaction } from '../sessionAdapter';
 import { createCompressContextTool } from '../tools/compressContext';
 import { createContextQueryTools } from '../tools/contextQuery';
 import { createContextStatusTool } from '../tools/contextStatus';
@@ -32,6 +37,7 @@ import { maintenanceTool, RestrictedGate, restrictSystemTools } from './restrict
 interface Options {
   cwd: string;
   manager: SessionManager;
+  microcompact: MicrocompactOptions;
   resident?: () => Promise<MemoryResident>;
   config: () => BudgetConfig;
   remote?: Parameters<typeof createContextQueryTools>[0]['remote'];
@@ -58,6 +64,24 @@ function costs(prompt: string, tools: Pick<Tool, 'name' | 'parameters' | 'descri
   };
 }
 
+function loadoutCosts(
+  prompt: string,
+  names: string[],
+  definitions: ReturnType<AgentSession['getAllTools']>
+) {
+  const active = new Set(names);
+  const tools = definitions
+    .filter((tool) => active.has(tool.name))
+    .map(({ name, description, parameters }) => ({ name, description, parameters }));
+  return {
+    full: costs(prompt, tools),
+    limited: costs(
+      prompt,
+      tools.filter((tool) => maintenanceTool(tool.name))
+    ),
+  };
+}
+
 /** One engine per parent generation. No provider payloads or global tool state are retained. */
 export function contextEngineInlineExtension(options: Options) {
   const ledger = new ContextLedger(options.manager);
@@ -68,8 +92,7 @@ export function contextEngineInlineExtension(options: Options) {
   let normalBudget: BudgetReport | undefined;
   let sampleConfig: BudgetConfig | undefined;
   let cacheReadRatio: number | undefined;
-  let full = { overhead: 0, toolTokens: 0 };
-  let limited = full;
+  let lastLoadout: ReturnType<typeof loadoutCosts> | undefined;
   let prepared: RequestManifest | undefined;
   let compactedPreview:
     | { state: SessionContextSnapshot; configId: string; next: RequestManifest }
@@ -77,11 +100,22 @@ export function contextEngineInlineExtension(options: Options) {
   let dispatched: RequestManifest | undefined;
   let failed = false;
   let candidate: MemoryRequestCandidate | undefined;
-  const preview = (current: SessionContextSnapshot): RequestManifest | undefined => {
-    if (!measured || failed) return undefined;
-    const messages = options.manager
-      .buildSessionContext()
-      .messages.filter((m) => m.role !== 'system');
+  const preview = (
+    current: SessionContextSnapshot,
+    loadout = lastLoadout,
+    pending: AgentMessage[] = []
+  ): RequestManifest | undefined => {
+    if (!loadout || failed) return undefined;
+    // Mirror the worker's pre-projection hooks without committing their edits or notices.
+    const projection = options.manager.buildSessionProjection();
+    const cleaned = previewMicrocompact(
+      projection.messages.concat(pending).filter((message) => message.role !== 'system'),
+      () => projection.entries,
+      options.microcompact
+    );
+    const messages = sanitizeAgentMessages(
+      cleaned.messages.filter((m) => !isLegacyMemoryReviewMessage(m))
+    );
     const config = options.config();
     const memory = options.resident ? committedMemory(options.manager, current) : undefined;
     const build = (restricted: boolean) =>
@@ -89,12 +123,31 @@ export function contextEngineInlineExtension(options: Options) {
         config,
         cwd: options.cwd,
         restricted,
-        ...(restricted ? limited : full),
+        ...(restricted ? loadout.limited : loadout.full),
         memory,
       });
     const normal = build(false);
     const restricted = gate.requiresMaintenance(normal.report.allowed);
     return manifest(current.revision, restricted ? build(true) : normal, restricted);
+  };
+  // Only called on a Pi threshold hit. Edits can invalidate nextPreview, and a resumed
+  // session may not have sent anything yet. Never write refs or trust the last request here.
+  const needsFallbackCompaction = (
+    session: AgentSession,
+    pending: AgentMessage[] = []
+  ): boolean => {
+    try {
+      const state = new ContextLedger(options.manager, true).snapshot();
+      const loadout = loadoutCosts(
+        session.systemPrompt,
+        session.getActiveToolNames(),
+        session.getAllTools()
+      );
+      return preview(state, loadout, pending)?.budget.allowed === false;
+    } catch {
+      // Unknown is not overflow. The context hook and dispatch gate still fail closed.
+      return false;
+    }
   };
   const refreshCompactedPreview = (state: SessionContextSnapshot, configId: string) => {
     const next = preview(state);
@@ -162,25 +215,18 @@ export function contextEngineInlineExtension(options: Options) {
             ? await memoryCandidate(options.manager, state, options.resident)
             : undefined;
           const config = options.config();
-          {
-            const active = new Set(pi.getActiveTools());
-            const prompt = ctx.getSystemPrompt();
-            const tools = pi
-              .getAllTools()
-              .filter((t) => active.has(t.name))
-              .map(({ name, description, parameters }) => ({ name, description, parameters }));
-            full = costs(prompt, tools);
-            limited = costs(
-              prompt,
-              tools.filter((t) => maintenanceTool(t.name))
-            );
-          }
+          const loadout = loadoutCosts(
+            ctx.getSystemPrompt(),
+            pi.getActiveTools(),
+            pi.getAllTools()
+          );
+          lastLoadout = loadout;
           const project = (restricted: boolean) =>
             projectContextMessages(event.messages, state, {
               config,
               cwd: options.cwd,
               restricted,
-              ...(restricted ? limited : full),
+              ...(restricted ? loadout.limited : loadout.full),
               memory,
               memoryErrors: memory?.warnings,
             });
@@ -304,7 +350,9 @@ export function contextEngineInlineExtension(options: Options) {
     },
   };
   return {
+    needsFallbackCompaction,
     bind(session: AgentSession) {
+      guardThresholdCompaction(session, (pending) => needsFallbackCompaction(session, pending));
       const stream = session.agent.streamFunction;
       if (!stream) return;
       session.agent.streamFunction = async (model, context, optionsForRequest) => {

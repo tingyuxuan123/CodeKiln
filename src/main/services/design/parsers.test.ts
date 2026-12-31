@@ -3,6 +3,26 @@ import { parseDesignRequest } from './parsers';
 
 const root = { kind: 'session', sessionId: 'session-1' };
 describe('设计 IPC unknown 收窄', () => {
+  it('独占目录只允许权威根内的规范新设计包，兼容文件树的子目录', () => {
+    const input = { root, op: 'reserveDesign', rel: 'designs/我的页面.vetd' };
+    expect(parseDesignRequest('fs', input)).toEqual(input);
+    expect(parseDesignRequest('fs', { ...input, rel: 'root.vetd' })).not.toBeNull();
+    expect(parseDesignRequest('fs', { ...input, rel: 'nested/app.vetd' })).not.toBeNull();
+    for (const rel of [
+      '.vetd',
+      '.hidden.vetd',
+      'a.vetd/other.vetd',
+      'designs//a.vetd',
+      'src/.git/a.vetd',
+      '../b.vetd',
+      'a:b.vetd',
+      'a.vetdz',
+      'a.vetd/',
+    ]) {
+      expect(parseDesignRequest('fs', { ...input, rel })).toBeNull();
+    }
+    expect(parseDesignRequest('fs', { ...input, recursive: true })).toBeNull();
+  });
   it('画板创建和删除不可省略全文或改为其它文件', () => {
     for (const op of ['deleteFrameSource', 'createFrameSource']) {
       const value = { root, op, rel: 'a.vetd/frames/a.tsx' };

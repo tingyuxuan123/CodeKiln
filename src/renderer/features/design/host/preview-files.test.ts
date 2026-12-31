@@ -62,7 +62,7 @@ describe('设计文件预览的权威根和所属会话', () => {
         rel: '设计.vetdz',
       });
       h.fs.mockImplementation(async (request: { op: string }) =>
-        request.op === 'stat' ? { ok: true, stat: null } : { ok: true }
+        request.op === 'reserveDesign' ? { ok: true, created: true } : { ok: true }
       );
       expect(
         await loaded.actions.importPackage({
@@ -141,7 +141,7 @@ describe('设计文件预览的权威根和所属会话', () => {
   it('导入写入始终使用原始session root，不会借同cwd其它会话的路径映射', async () => {
     const loaded = await loadDesignPreviewFile('owner', 'share.vetdz');
     h.fs.mockImplementation(async (request: { op: string }) =>
-      request.op === 'stat' ? { ok: true, stat: null } : { ok: true }
+      request.op === 'reserveDesign' ? { ok: true, created: true } : { ok: true }
     );
     await loaded.actions.importPackage({
       manifestJson: '{"version":1,"type":"vetta-design","frames":[]}',
@@ -163,7 +163,7 @@ describe('设计文件预览的权威根和所属会话', () => {
     ).toBe(true);
     expect(h.pending).toHaveBeenCalledWith('/canonical/project/share.vetd', '/canonical/project');
   });
-  it('stat等待中迁移工作区或卸载后，不继续写入新根', async () => {
+  it('独占建目录等待中迁移工作区或卸载后，不继续写入新根', async () => {
     for (const close of [false, true]) {
       h.rootPath = '/canonical/project';
       h.fs.mockResolvedValue({
@@ -174,10 +174,10 @@ describe('设计文件预览的权威根和所属会话', () => {
       });
       const loaded = await loadDesignPreviewFile('owner', 'share.vetdz');
       h.fs.mockImplementation(async (request: { op: string }) => {
-        if (request.op === 'stat') {
+        if (request.op === 'reserveDesign') {
           if (close) loaded.dispose();
           else h.rootPath = '/moved';
-          return { ok: true, stat: null };
+          return { ok: true, created: true };
         }
         return { ok: true };
       });

@@ -1,7 +1,7 @@
 /**
  * Real-Chromium regression: native scrolling must not move canvas chrome.
  * In an isolated dev instance, open a .vetd with a frame larger than its viewport,
- * then run ENSO_CDP_PORT=9333 node scripts/check-design-canvas-viewport.mjs.
+ * then run ENSO_CDP_PORT=9333 node scripts/check-design-canvas-viewport.mjs [--studio].
  * No model calls, files or design coordinates are changed. happy-dom has no layout.
  */
 import assert from 'node:assert/strict';
@@ -12,14 +12,17 @@ assert(
   Number.isInteger(port) && port > 0 && port <= 65535 && port !== 9222,
   'Use an explicit isolated ENSO_CDP_PORT (not the user profile on 9222)'
 );
-const page = selectPage(await fetchJson(port, '/json/list'), 'index.html');
+const page = selectPage(
+  await fetchJson(port, '/json/list'),
+  process.argv.includes('--studio') ? 'design.html' : 'index.html'
+);
 const cdp = await connect(page.webSocketDebuggerUrl, { expectedPort: port });
 try {
   const { result } = await cdp.send('Runtime.evaluate', {
     returnByValue: true,
     expression: `(${function check() {
       const canvas = document.querySelector(
-        '[data-design-panel] [role="application"].vetd-canvas-bg'
+        ':is([data-design-panel],[data-design-studio]) [role="application"].vetd-canvas-bg'
       );
       if (!canvas?.checkVisibility()) throw new Error('Open the isolated design canvas first');
       const frame = canvas.querySelector('[data-vetd-frame]');
@@ -31,6 +34,20 @@ try {
         canvas.querySelector(':scope > div.bottom-3');
       if (!frame || !corner || !dock) throw new Error('Missing frame or canvas chrome');
       if (studio) {
+        const bar = studio.querySelector('[data-slot="title-bar"]');
+        const tools = bar?.querySelector('[data-studio-creation]');
+        if (
+          !bar ||
+          !tools ||
+          bar.getBoundingClientRect().height !== 48 ||
+          !bar.contains(dock) ||
+          studio.querySelector('[data-studio-tools]') ||
+          bar.scrollWidth > bar.clientWidth
+        )
+          throw new Error('Expected one 48px toolbar without overflowing or floating tools');
+        const first = tools.getBoundingClientRect();
+        if (first.left < 0 || first.right > innerWidth || first.top < 0 || first.bottom > 48)
+          throw new Error('Creation tools are outside the title bar');
         const region = studio.querySelector('[data-canvas-region]')?.getBoundingClientRect();
         const actual = canvas.getBoundingClientRect();
         if (

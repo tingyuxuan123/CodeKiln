@@ -3,6 +3,9 @@ import { ChevronDown, FoldVertical, Frame, Layers, PanelLeft, PanelRight, Unfold
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { layerSelection, refreshNamedLayer, restoreLayers } from "../../../studio/selection-controller";
 import { useStudioStrings } from "../../../studio/useStudioStrings";
+import { StudioElementProperties } from "../../../studio/StudioElementProperties";
+import type { StudioCapabilities } from "../../../studio/StudioTopBar";
+import type { StudioCommand } from "../../../studio/useStudioCreation";
 import { createPortal } from "react-dom";
 import { notify } from "../plugin-context";
 import type { DesignSession } from "../vetd/design-session";
@@ -14,7 +17,7 @@ import { ElementProperties, useElementLayers } from "./ElementLayers";
 import { LayerContextMenu, type LayerMenuAnchor, type OpenLayerMenu } from "./LayerContextMenu";
 import { useLayerCommands, type TreeCommand } from "./use-layer-commands";
 import { layerTree, type DropPosition } from "../vetd/layer-structure";
-import { elementRevision } from "@design-engine/src/source-revision";
+import { elementRevision, verificationHash } from "@design-engine/src/source-revision";
 import { layerTransition } from "../vetd/layer-remap";
 import { LayerTools } from "./LayerTools";
 import type { VetdFrameEntry } from "../vetd/manifest-types";
@@ -36,12 +39,16 @@ export interface StudioLayerHost {
 	quickExport?: ReactNode;
 	left: HTMLElement | null;
 	right: HTMLElement | null;
-	tools: HTMLElement | null;
+	command?: StudioCommand;
+	onCommandDone?(command: StudioCommand): void;
+	onCapabilities?(state: StudioCapabilities): void;
+	layers?: RefObject<readonly EditableLayer[]>;
+	onFit?(box: {x:number;y:number;width:number;height:number}): void;
 	pick?: { x: number; y: number; deep: boolean; nonce: number; hover?: boolean };
-	restore?: { nonce: number; targets: string[] };
-	onSelection(selection: { anchor: NoteAnchor; box: { x: number; y: number; width: number; height: number }; targets?: string[] } | null): void;
+	restore?: { nonce: number; targets: string[]; fit?: boolean; fileVersion?: string };
+	onRestoreDone?(nonce: number): void;
+	onSelection(selection: { anchor: NoteAnchor; box: { x: number; y: number; width: number; height: number }; targets?: string[]; fileVersion?: string } | null): void;
 	onAsk(): void;
-	onToolChange?(drawing: boolean): void;
 	onBusyChange?(busy: boolean): void;
 	snap?: boolean;
 }
@@ -249,16 +256,19 @@ export function LayerEditor(props: LayerEditorProps) {
 		{ patches: nudge ?? [], kind: nudge ? "nudge" : undefined, rendered: true, verify }), replayVersion, externalVersion);
 	const current = rendered ? elements.selected : selected;
 	const activeSelection = rendered ? elements.selection : selection;
+	// Unlike the DOM revision, the preview boundary also covers data-only style edits.
+	const fileVersion = useMemo(() => studio && source !== null ? verificationHash(source) : undefined, [!!studio, source]);
 	const lastSelection = useRef<string>("null");
 	const report = useEffectEvent(() => {
 		if (!studio) return;
-		const next = layerSelection(id, activeSelection, rendered ? elements.measured ?? undefined : undefined);
+		const target = layerSelection(id, activeSelection, rendered ? elements.measured ?? undefined : undefined);
+		const next = target && { ...target, fileVersion };
 		const identity = JSON.stringify(next);
 		if (lastSelection.current === identity) return;
 		lastSelection.current = identity;
 		studio.onSelection(next);
 	});
-	useLayoutEffect(() => { report(); }, [id, selection, elements.layers, elements.selectedIndices, rendered, !!studio]);
+	useLayoutEffect(() => { report(); }, [id, selection, elements.layers, elements.selectedIndices, rendered, !!studio, fileVersion]);
 	const arrangeDisabled = rendered ? elements.waiting || elements.cannotArrange : activeSelection.some((item) => locked.has(item.index));
 	const align = (mode: LayerAlignment) => {
 		const patches = alignLayers(activeSelection, frame, mode);
@@ -275,22 +285,39 @@ export function LayerEditor(props: LayerEditorProps) {
 		const box = activeSelection.length > 1 ? selectionBounds(activeSelection) : rotatedBounds(layerBox(current.style), layerAngle(current.style));
 		fit({ x: frame.x + box.left, y: frame.y + box.top, width: box.width, height: box.height });
 	};
-	const [iconsOpen, setIconsOpen] = useState(false);
-	const closeIcons = useCallback(() => setIconsOpen(false), []);
-	useEffect(() => { closeIcons(); }, [source, closeIcons]);
 	const activeIndices = rendered ? elements.selectedIndices : selectedIndices;
 	const consumedPick = useRef<number | undefined>(undefined);
 	const activeLocks = rendered ? elements.locked : locked;
 	const activeLayers = rendered ? elements.layers : layers;
+	const layerRef = studio?.layers;
+	useLayoutEffect(() => {
+		if (!layerRef) return;
+		layerRef.current = activeLayers;
+		return () => { layerRef.current = []; };
+	}, [layerRef, activeLayers]);
 	const restored = useRef<number | undefined>(undefined);
 	const restore = useEffectEvent(() => {
 		const request = studio?.restore;
-		if (!request || request.nonce === restored.current || source === null || (rendered && !elements.measured)) return;
+		if (!request || request.nonce === restored.current || source === null) return;
+		if (request.fileVersion !== undefined && request.fileVersion !== fileVersion) {
+			restored.current = request.nonce;
+			studio?.onRestoreDone?.(request.nonce);
+			return;
+		}
+		if (rendered && !elements.measured) return;
 		const version = rendered ? elementRevision(source) : null;
 		if (rendered && elements.measured?.some((item) => item.source?.startsWith(`frames/${id}.tsx:`) && item.revision && item.revision !== version)) return;
 		const indices = restoreLayers(id, activeLayers, request.targets, rendered ? elements.measured ?? undefined : undefined);
 		restored.current = request.nonce;
+		studio?.onRestoreDone?.(request.nonce);
 		(rendered ? elements.pickMany : pickMany)(indices);
+		if (request.fit && indices.length === 1) {
+			const layer = activeLayers.find(entry => entry.index === indices[0]);
+			if (layer) {
+				const box = rotatedBounds(layerBox(layer.style),layerAngle(layer.style));
+				studio?.onFit?.({x: frame.x+box.left, y: frame.y+box.top, width: box.width, height: box.height});
+			}
+		}
 	});
 	useEffect(() => { restore(); }, [studio?.restore?.nonce, activeLayers, source, rendered]);
 	const flat = useMemo(() => studio && structural && source ? layerTree(source, id) : null, [!!studio, structural, source, id]);
@@ -316,7 +343,8 @@ export function LayerEditor(props: LayerEditorProps) {
 		}
 		return restoreLayers(id, next.layers, [match.source]);
 	});
-	const insertPath = !rendered || !activeIndices.length ? "" : activeIndices.length === 1 && !activeLocks.has(activeIndices[0]) ? pathOf(activeIndices[0]) : undefined;
+	const selectedPath = activeIndices.length === 1 && !activeLocks.has(activeIndices[0]) ? pathOf(activeIndices[0]) : undefined;
+	const insertPath = rendered && selectedPath !== undefined && ast?.canInsert(selectedPath) ? selectedPath : "";
 	const canInsert = insertPath !== undefined && !!ast?.canInsert(insertPath);
 	const unavailable = () => notify({ variant: "warning", message: st("Select a unique static container. Repeated instances, dynamic children and instance overrides cannot be restructured.") });
 	const changeTree = (after?: string | null, selectPath?: string) => {
@@ -347,7 +375,7 @@ export function LayerEditor(props: LayerEditorProps) {
 		changeTree(ast?.reparentLayer(a, b, where));
 	};
 	const appendPath = insertPath !== undefined && ast ? `${insertPath ? insertPath + "." : ""}${ast.nodes.get(insertPath)?.children.length ?? 0}` : undefined;
-	const imagePath = rendered && insertPath !== undefined && ast?.target(insertPath)?.image ? insertPath : undefined;
+	const imagePath = rendered && selectedPath !== undefined && ast?.target(selectedPath)?.image ? selectedPath : undefined;
 	const deletePaths = rendered && ast ? activeIndices.flatMap((i) => pathOf(i) ?? []) : [];
 	const remove = ast && deletePaths.length && deletePaths.length === activeIndices.length && !activeIndices.some((i) => activeLocks.has(i)) && deletePaths.every(ast.canDelete)
 		? () => changeTree(ast.deleteLayers(deletePaths)) : undefined;
@@ -357,7 +385,7 @@ export function LayerEditor(props: LayerEditorProps) {
 		studioActions: studio ? {
 			insert: rendered && canInsert ? (spec) => changeTree(ast?.insertLayer(insertPath!, spec), appendPath) : undefined,
 			replaceImage: imagePath === undefined ? undefined : (asset) => changeTree(ast?.replaceImage(imagePath, asset), imagePath),
-			command: treeCommand, icons: () => canInsert ? setIconsOpen(true) : unavailable(),
+			command: treeCommand,
 			escape: () => rendered ? elements.pick(activeIndices.length === 1 ? elements.parentOf(activeIndices[0]) : null) : pick(null),
 		} : undefined,
 		pickMany: rendered ? elements.pickMany : pickMany, zoom,
@@ -365,8 +393,48 @@ export function LayerEditor(props: LayerEditorProps) {
 			if (remove && !event.repeat && (event.key === "Delete" || event.key === "Backspace")) { remove(); return true; }
 			return elements.handleKey(event);
 		} : undefined });
-	const reportTool = useEffectEvent((drawing: boolean) => studio?.onToolChange?.(drawing));
-	useEffect(() => { reportTool(commands.tool !== "select"); return () => reportTool(false); }, [commands.tool]);
+	const selectionPaths = activeIndices.map(pathOf);
+	const container = selectedPath !== undefined ? ast?.target(selectedPath) : undefined;
+	const groupable = !!ast && selectionPaths.length > 0 && selectionPaths.every((path, index) =>
+		!!path && !!ast.target(path) && !activeLocks.has(activeIndices[index]) && ast.target(path)?.parent === ast.target(selectionPaths[0]!)?.parent);
+	const canGroup = groupable && activeIndices.length > 1;
+	const canUngroup = !!container?.plain && container.tag === 'div' && !!container.children.length && !!selectedPath;
+	const canCrop = current?.kind === 'image' && activeIndices.length === 1 && !activeLocks.has(current.index);
+	const reportCapabilities = useEffectEvent(() => studio?.onCapabilities?.({group: canGroup, ungroup: canUngroup, autoLayout: groupable, crop: canCrop, name: current?.name}));
+	useLayoutEffect(() => { reportCapabilities(); }, [canGroup,canUngroup,groupable,canCrop,current?.name]);
+	const consumedCommand = useRef<StudioCommand | undefined>(undefined);
+	const [textRequest, setTextRequest] = useState<{ index: number }>();
+	const perform = useEffectEvent(() => {
+		const request = studio?.command;
+		if (!request || request.frameId !== id || request === consumedCommand.current) return;
+		if (!failed && (source === null || (rendered && elements.loading))) return;
+		consumedCommand.current = request;
+		studio?.onCommandDone?.(request);
+		if (!source || source !== latest.current || failed || elements.failed) return unavailable();
+		switch (request.type) {
+			case 'draw': {
+				if (!commands.drawable) return unavailable();
+				const index = commands.draw(request.tool, request.box);
+				if (request.tool === 'text' && typeof index === 'number') setTextRequest({ index });
+				break;
+			}
+			case 'icon': {
+				if (!canInsert || !ast) return unavailable();
+				const area = insertPath && current ? layerBox(current.style) : { left: 0, top: 0, width: frame.width, height: frame.height };
+				changeTree(ast.insertIcon(insertPath, request.data, Math.round(area.left + area.width / 2 - 12), Math.round(area.top + area.height / 2 - 12)), appendPath);
+				break;
+			}
+			case 'image': {
+				if (!commands.drawable || !props.importImage) return unavailable();
+				const area = insertPath && current ? layerBox(current.style) : { left: 0, top: 0, width: frame.width, height: frame.height };
+				const width = Math.min(180,area.width), height = Math.min(120,area.height);
+				void commands.loadImage(request.file,undefined,{ left:Math.round(area.left+(area.width-width)/2), top:Math.round(area.top+(area.height-height)/2), width,height });
+				break;
+			}
+			default: treeCommand(request.type);
+		}
+	});
+	useEffect(() => { perform(); }, [studio?.command,source,failed,rendered,elements.measured,elements.loading]);
 	const closeMenu = useCallback(() => setMenu(null), []);
 	useEffect(() => { setMenu(null); setRenaming(null); }, [layers, panActive]);
 	const openMenu: OpenLayerMenu = (index, event) => {
@@ -413,6 +481,12 @@ export function LayerEditor(props: LayerEditorProps) {
 		if (rendered) {
 			if (activeIndices.some((i) => activeLocks.has(i))) return <p className="p-3 text-muted-foreground">{t("layer.locked")}</p>;
 			if (!elements.selected || !elements.item) return <p className="p-3 leading-relaxed text-muted-foreground">{t("layer.pickElement")}</p>;
+			if (studio) return <LayerPaletteProvider layers={elements.layers}>
+				<StudioElementProperties key={replayVersion} layer={elements.selected} layers={activeSelection} onAlign={arrangeDisabled ? undefined : align}
+					actions={elements.actions} reset={elements.reset} item={elements.item} caps={elements.caps} waiting={elements.waiting}
+					structure={elements.structure} editShared={elements.editShared}
+					onReplace={props.importImage && imagePath !== undefined ? (file) => commands.loadImage(file, elements.selected!.index) : undefined}/>
+			</LayerPaletteProvider>;
 			if (activeSelection.length > 1) return <div className="px-3 pb-3">
 				<LayerAlignmentTools count={activeSelection.length} onAlign={arrangeDisabled ? undefined : align} />
 				<p className="pt-2 leading-relaxed text-muted-foreground">{t(elements.waiting ? "layer.waitRefresh" : elements.cannotArrange ? "layer.arrangeTransform" : "layer.arrangeScope")}</p>
@@ -437,28 +511,24 @@ export function LayerEditor(props: LayerEditorProps) {
 				onAlign={align} />
 		</LayerPaletteProvider>;
 	};
+	const sourceVersion = useMemo(()=>studio && source ? elementRevision(source):undefined,[!!studio,source]);
 	const list = <>
-		{!layerCount && <p className="px-3 pb-3 pt-1 leading-relaxed text-muted-foreground">{studio && emptyHint === "layer.drawHint" ? st("Choose a shape or text tool on the left, then click or drag in the artboard.") : t(emptyHint)}</p>}
+		{!layerCount && (!studio || failed || elements.failed) && <p className="px-3 pb-3 pt-1 leading-relaxed text-muted-foreground">{t(emptyHint)}</p>}
 		{elements.layers.length > 0 && <LayerList layers={elements.layers} selectedIndices={elements.selectedIndices}
+			sourceVersion={sourceVersion}
+			sourceOf={(i)=>elements.measured?.[i]?.source??undefined} tagOf={(i)=>elements.measured?.[i]?.tag}
 			tree={elements.tree} onVisibility={elements.toggleVisibility} structural={false} locked={activeLocks} onPick={locate} renaming={renaming} setRenaming={setRenaming}
 			onMenu={studio && openMenu} onCommand={studio && ((index, command) => commands.execute(command, [index]))}
 			onMove={studio && drop} canMove={(i) => !!pathOf(i)} canContain={(i) => ast?.canInsert(pathOf(i) ?? "-") ?? false}
 			onRename={studio && ((index, name) => { const path = pathOf(index); if (path !== undefined) changeTree(ast?.renameLayer(path, name), path); })} />}
 		{layers.length > 0 && <LayerList layers={ordered} selectedIndices={selectedIndices} structural={structural} locked={locked} onPick={locate}
+			sourceVersion={sourceVersion}
 			onMenu={openMenu} renaming={renaming} setRenaming={setRenaming}
 			onMove={studio && drop} canContain={(i) => !!ast?.canInsert(String(i)) && byIndex.get(i)?.kind === "shape"}
 			onReorder={commands.reorder} onCommand={(index, command) => commands.execute(command, [index])}
 			onRename={(index, name) => { if (source && !locked.has(index)) replace(renameLayer(source, index, name)); }} />}
 	</>;
-	const tools = <LayerTools tool={props.handActive ? "hand" : commands.tool} structural={commands.drawable} choose={commands.choose} onFile={props.importImage && commands.loadImage}
-		icons={studio && { open: iconsOpen, enabled: canInsert, close: closeIcons,
-			toggle: () => { commands.choose("select"); setIconsOpen((current) => !current); },
-			insert: (data) => {
-				if (!ast || insertPath === undefined) return unavailable();
-				const area = rendered && current ? layerBox(current.style) : { left: 0, top: 0, width: frame.width, height: frame.height };
-				changeTree(ast.insertIcon(insertPath, data, Math.round(area.left + area.width / 2 - 12), Math.round(area.top + area.height / 2 - 12)), appendPath);
-			},
-		}} />;
+	const tools = <LayerTools tool={props.handActive ? "hand" : commands.tool} structural={commands.drawable} choose={commands.choose} onFile={props.importImage && commands.loadImage} />;
 	return (
 		<>
 			{menu && menu.layers === activeLayers && menu.indices.join() === activeIndices.join() && <LayerContextMenu anchor={menu} structural={structural} locked={activeLocks}
@@ -473,8 +543,7 @@ export function LayerEditor(props: LayerEditorProps) {
 					setRenaming(current.index);
 				}} />}
 			{!studio && dock && createPortal(tools, dock)}
-			{studio?.tools && createPortal(<div data-layer-tools="" className="flex flex-col items-center gap-0.5">{tools}</div>, studio.tools)}
-			{studio?.left && createPortal(<div data-layer-panel="" className="flex h-full min-h-0 flex-col text-xs text-foreground">{list}</div>, studio.left)}
+			{studio?.left && createPortal(<div data-layer-panel="" className="flex min-h-0 flex-col text-xs text-foreground">{list}</div>, studio.left)}
 			{studio?.right && current && createPortal(<div data-layer-panel="" className="h-full min-h-0 overflow-y-auto overscroll-contain text-xs text-foreground" key={rendered ? "element-" + elements.item?.key : selectedIndices.join(",")}>
 				{properties()}
 			</div>, studio.right)}
@@ -484,11 +553,12 @@ export function LayerEditor(props: LayerEditorProps) {
 					tree={elements.tree} selectedIndices={elements.selectedIndices} pickMany={elements.pickMany} drafts={elements.drafts} previewMany={elements.previewMany}
 					hitStack={elements.hitStack} parentOf={elements.parentOf} commitMany={elements.commitMany}
 					containerRef={containerRef} moveOnly getZoom={() => view.viewportRef.current.zoom} draft={elements.draft}
+					resizeFlow={!!studio && !elements.waiting && !elements.item?.transformedParent && !elements.item?.clip}
 					actions={elements.actions} pick={elements.pick} onClose={onClose} />,
 				view.worldRef.current,
 			)}
 			{(layers.length > 0 || structural) && view.worldRef.current && createPortal(
-				<LayerSurface studio={studio} consumedPick={consumedPick} frame={frame} layers={layers} panActive={panActive} locked={locked} selected={selected} onMenu={openMenu}
+				<LayerSurface studio={studio} textRequest={textRequest} consumedPick={consumedPick} frame={frame} layers={layers} panActive={panActive} locked={locked} selected={selected} onMenu={openMenu}
 					containerRef={containerRef} selectedIndices={selectedIndices} pickMany={pickMany} drafts={drafts} previewMany={previewMany} commitMany={commitMany}
 					tool={commands.tool} onDraw={commands.draw} onDuplicate={(offset) => commands.execute("duplicate", selectedIndices, offset)}
 					getZoom={() => view.viewportRef.current.zoom} draft={selected ? drafts.get(selected.index) ?? null : null} actions={actions} pick={pick} onClose={onClose} />,

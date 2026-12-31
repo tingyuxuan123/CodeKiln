@@ -6,26 +6,21 @@ import type { PluginOfficialNavigationOpenInput } from '../vetta/sdk/official';
 import { pickResumableSession } from '../vetta/src/gallery/gallery-model';
 import { useDesignWindows } from './design-windows';
 import { designPaths, resolveDesignRoot } from './paths';
+import { canChangeChat, studioConversations } from './studio-chats';
 import { currentGalleryVisit } from './workspace-view';
 
 const sessions = useSessionsStore.getState;
 
-function studioConversations(
-  projectId: string,
-  conversations: ReturnType<typeof sessions>['conversations']
-) {
-  return Object.values(conversations).filter(
-    (c) =>
-      c.projectId === projectId &&
-      !c.parentId &&
-      !c.btwParentId &&
-      !c.historyOnly &&
-      !c.superAssistant &&
-      !c.archived &&
-      !c.worktree &&
-      !c.worktreeMissing &&
-      !c.workspaceMigrating
+function assertIdle(projectId: string, id: string, selecting = false) {
+  const conversation = studioConversations(projectId, sessions().conversations).find(
+    (c) => c.id === id
   );
+  if (
+    !conversation ||
+    !canChangeChat(conversation) ||
+    (selecting && useDesignWindows.getState().sessions.includes(id))
+  )
+    throw new Error('Design conversation changed or busy');
 }
 
 async function verifyStudioSession(editor: { projectId: string; cwd: string }, id: string) {
@@ -49,7 +44,7 @@ function resumableSession(projectId: string): string | undefined {
       modifiedAt: c.lastActiveAt ?? c.createdAt,
       access: {
         readHistory: true,
-        interactiveResume: c.status !== 'running' && !c.spawning,
+        interactiveResume: canChangeChat(c),
         rename: true,
         delete: true,
       },
@@ -71,23 +66,37 @@ async function chooseWindowSession(projectId: string, newChat = false) {
 export async function projectWindowSession(request: DesignWindowPromptRequest): Promise<string> {
   const { projectId, requestId, sessionId } = request;
   if (!projectId) {
-    if (!sessionId) throw new Error('No design session');
+    if (!sessionId || request.selectSessionId || request.newChat)
+      throw new Error('No design session');
+    if (request.stop || request.configure || request.images) {
+      const result = await window.electronAPI.designWindow.bind(requestId, sessionId);
+      if (!result.ok) throw new Error(result.error);
+    }
     return sessionId;
   }
   const root = await resolveDesignRoot({ kind: 'project', projectId });
   if (root.ref.kind !== 'project' || root.ref.projectId !== projectId)
     throw new Error('Design project moved');
+  const change = Boolean(request.selectSessionId || request.newChat);
+  if (change && sessionId) {
+    await verifyStudioSession({ projectId, cwd: root.path }, sessionId);
+    assertIdle(projectId, sessionId);
+  }
+  if (request.selectSessionId) assertIdle(projectId, request.selectSessionId, true);
   // A reopened window for the same project cannot join the closed window's pending creation.
-  const key = JSON.stringify([projectId, request.windowId]);
-  let task = sessionId ? undefined : windowRequests.get(key);
-  if (!sessionId && !task) {
+  const key = JSON.stringify([projectId, request.windowId, sessionId, Boolean(request.newChat)]);
+  const direct = request.selectSessionId ?? (request.newChat ? null : sessionId);
+  let task = direct ? undefined : windowRequests.get(key);
+  if (!direct && !task) {
     task = chooseWindowSession(projectId, request.newChat);
     windowRequests.set(key, task);
   }
   try {
-    const id = sessionId ?? (await task);
+    const id = direct ?? (await task);
     if (!id) throw new Error('Could not bind design conversation');
     await verifyStudioSession({ projectId, cwd: root.path }, id);
+    if (change && sessionId) assertIdle(projectId, sessionId);
+    if (id !== sessionId) assertIdle(projectId, id, true);
     const result = await window.electronAPI.designWindow.bind(requestId, id);
     if (!result.ok) throw new Error(result.error);
     return id;

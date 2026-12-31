@@ -3,16 +3,24 @@ import { useEffect, useRef, useState } from 'react';
 import { cn } from '@/lib/utils';
 import type { DesignSession } from '../vetta/src/vetd/design-session';
 import { type DesignMatch, findDesignMatches } from './document-tools';
+import { frameTreeCache } from './frame-tree-cache';
 import { StudioButton } from './StudioShell';
 import { useStudioStrings } from './useStudioStrings';
 
 interface FindProps {
   session: DesignSession;
+  sourceRevision?: number;
   onLocate(hit: DesignMatch): void;
   onReturn?: () => void;
   onClose(): void;
 }
-export function DocumentFindBar({ session, onLocate, onReturn, onClose }: FindProps) {
+export function DocumentFindBar({
+  session,
+  sourceRevision = 0,
+  onLocate,
+  onReturn,
+  onClose,
+}: FindProps) {
   const { t } = useStudioStrings();
   const input = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState('');
@@ -22,6 +30,7 @@ export function DocumentFindBar({ session, onLocate, onReturn, onClose }: FindPr
   const [expanded, setExpanded] = useState(true);
   useEffect(() => input.current?.focus({ preventScroll: true }), []);
   useEffect(() => {
+    const cache = frameTreeCache(session, sourceRevision);
     const ctrl = new AbortController();
     setCursor(-1);
     setHits([]);
@@ -32,7 +41,8 @@ export function DocumentFindBar({ session, onLocate, onReturn, onClose }: FindPr
         session.manifest.frames,
         (id) => session.readFrameSource(id),
         query,
-        ctrl.signal
+        ctrl.signal,
+        cache
       ).then((result) => {
         if (ctrl.signal.aborted) return;
         setHits(result);
@@ -43,7 +53,7 @@ export function DocumentFindBar({ session, onLocate, onReturn, onClose }: FindPr
       clearTimeout(timer);
       ctrl.abort();
     };
-  }, [session, query]);
+  }, [session, query, sourceRevision]);
   const select = (next: number) => {
     if (!hits.length) return;
     const index = (hits.length + next) % hits.length;

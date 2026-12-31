@@ -1,7 +1,7 @@
 import { useTranslation } from "@vetta-org/plugin-sdk";
 import { Pipette } from "lucide-react";
 import { themeReference } from "@design-engine/src/layer-style";
-import { useThemeTokens } from "../../../studio/ThemeTokensPanel";
+import { useThemeTokens } from "../../../studio/ThemeTokensContext";
 import { useStudioStrings } from "../../../studio/useStudioStrings";
 import { createContext, useContext, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { hexToHsv, hsvToHex, type Hsv } from "../mockup/color";
@@ -24,7 +24,7 @@ export function LayerPaletteProvider({ layers, children }: { layers: readonly Ed
 	return <FrameLayers.Provider value={layers}>{children}</FrameLayers.Provider>;
 }
 
-type Props = { value: string | null; label: string; actions: LayerActions; patch(css: string): LayerPatch };
+type Props = { value: string | null; label: string; actions: LayerActions; patch(css: string): LayerPatch; studio?: boolean; disabled?: boolean; allowVariables?: boolean };
 type Dropper = new () => { open(options: { signal: AbortSignal }): Promise<{ sRGBHex: string }> };
 
 const clamp = (n: number) => Math.max(0, Math.min(1, n));
@@ -70,7 +70,7 @@ function useThemeInk(value: string | null) {
 	return { colors, ref, resolved };
 }
 
-function Picker({ value, label, actions, patch, anchor, close }: Props & { anchor: HTMLButtonElement; close(): void }) {
+function Picker({ value, label, actions, patch, anchor, close, allowVariables = true }: Props & { anchor: HTMLButtonElement; close(): void }) {
 	const { t } = useTranslation();
 	const { t: studio } = useStudioStrings();
 	const { colors, ref, resolved } = useThemeInk(value);
@@ -196,7 +196,7 @@ function Picker({ value, label, actions, patch, anchor, close }: Props & { ancho
 				<span className="font-medium">{css ? rgb.toUpperCase() : t("layer.mixed")}</span><span className="mr-auto text-muted-foreground">{css && `${Number((alpha * 100).toFixed(2))}%`}</span>
 				{typeof EyeDropper === "function" && <button type="button" className="inline-flex size-6 items-center justify-center rounded-md hover:bg-accent" aria-label={t("layer.picker.eyedropper")} title={t("layer.picker.eyedropper")} onClick={eyedrop}><Pipette size={15} /></button>}
 			</div>
-			{(colors.length > 0 || (ref && resolved)) && <div role="group" aria-label={studio("Document colors")}>
+			{allowVariables && (colors.length > 0 || (ref && resolved)) && <div role="group" aria-label={studio("Document colors")}>
 				<div className="mb-1.5 flex items-center justify-between text-[11px] text-muted-foreground">
 					{studio("Document colors")}
 					{ref && resolved && <button type="button" className="hover:text-foreground" aria-label={studio("Unlink theme color")} onClick={() => bind(resolved)}>{studio("Unlink theme color")}</button>}
@@ -234,7 +234,8 @@ export function LayerColorSwatch({ displayed, ...props }: Props & { displayed: s
 	const source = ref ? resolved : value;
 	// The optional system picker emits many inputs, followed by one native change.
 	useEffect(() => {
-		const el = native.current!;
+		const el = native.current;
+		if (!el) return;
 		const change = () => {
 			setPicked(null);
 			if (el.value === rgb) actions.preview(null);
@@ -245,18 +246,18 @@ export function LayerColorSwatch({ displayed, ...props }: Props & { displayed: s
 	}, [actions, patch, rgb, source]);
 	const title = t("layer.pickColor", { name: label });
 	return <>
-		<button type="button" aria-label={title} title={`${title} · ${t("layer.picker.system")}`} aria-haspopup="dialog" aria-expanded={!!anchor}
-			className="size-4 shrink-0 cursor-pointer rounded-full border border-border hover:ring-1 hover:ring-[var(--vetd-selected)]" style={{ backgroundColor: picked ?? (ref ? resolved : rgb) ?? "transparent" }}
+		<button type="button" disabled={props.disabled} aria-label={title} title={props.studio ? title : `${title} · ${t("layer.picker.system")}`} aria-haspopup="dialog" aria-expanded={!!anchor}
+			className={`size-4 shrink-0 cursor-pointer ${props.studio ? "rounded-[4px]" : "rounded-full"} border border-border hover:ring-1 hover:ring-[var(--vetd-selected)]`} style={{ backgroundColor: picked ?? (props.studio || ref ? resolved : rgb) ?? "transparent" }}
 			onClick={(e) => {
 				settleLayerPicker(true);
 				if (!anchor) setAnchor(e.currentTarget);
 			}} onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); setAnchor(null); native.current?.click(); }} />
-		<input ref={native} type="color" hidden aria-label={t("layer.picker.system")} value={picked ?? rgb ?? "#000000"}
+		{!props.studio && <input ref={native} type="color" hidden aria-label={t("layer.picker.system")} value={picked ?? rgb ?? "#000000"}
 			onInput={(e) => {
 				const next = e.currentTarget.value;
 				setPicked(next === rgb ? null : next);
 				actions.preview(next === rgb ? null : patch(layerColor(source).replace(next)));
-			}} />
-		{anchor && <Picker {...props} anchor={anchor} close={() => setAnchor(null)} />}
+			}} />}
+		{anchor && !props.disabled && <Picker {...props} anchor={anchor} close={() => setAnchor(null)} />}
 	</>;
 }

@@ -44,6 +44,24 @@ async function frameFixture() {
   return { dir, file, frames };
 }
 
+it('两个窗口不能取得同名新稿目录；包内子目录和项目内别名也不可用', async () => {
+  const dir = await temp();
+  const create = { op: 'reserveDesign', root, rel: 'designs/日历.vetd' } as const;
+  const results = await Promise.all([designFsAtRoot(dir, create), designFsAtRoot(dir, create)]);
+  expect(results).toEqual(
+    expect.arrayContaining([
+      { ok: true, created: true },
+      { ok: true, created: false },
+    ])
+  );
+  expect(await readdir(path.join(dir, 'designs'))).toEqual(['日历.vetd']);
+  await expect(
+    designFsAtRoot(dir, { ...create, rel: 'designs/日历.vetd/sub.vetd' })
+  ).rejects.toThrow();
+  await symlink(path.join(dir, 'designs', '日历.vetd'), path.join(dir, 'alias.vetd'), 'junction');
+  await expect(designFsAtRoot(dir, { ...create, rel: 'alias.vetd' })).rejects.toThrow();
+});
+
 it('画板独占创建和条件删除在不同权威根之间串行，不误删另一窗口的更新', async () => {
   const { dir, file } = await frameFixture();
   const create = { op: 'createFrameSource', root, rel: edit.rel, after: 'new' } as const;

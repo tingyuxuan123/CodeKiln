@@ -33,9 +33,21 @@ describe("老分享包", () => {
 });
 
 describe("分享包导入的预验证", () => {
+	it('并发窗口导入先独占包目录，第二份必须重选后缀，不能写进第一份',async()=>{
+		const reserved=new Set<string>();
+		const paths:string[]=[];
+		const ctx={fs:{stat:async()=>null,reserveDesign:async(path:string)=>{
+			if(reserved.has(path))return false;
+			reserved.add(path);return true;
+		},writeFile:async(path:string)=>{paths.push(path);}}} as unknown as PluginContext;
+		const run=()=>importPackagedVetd(ctx,parsePackagedVetd(legacyPackage()),'/project/designs','demo.vetdz');
+		expect((await Promise.all([run(),run()])).sort()).toEqual(['/project/designs/demo-1.vetd','/project/designs/demo.vetd']);
+		expect(reserved.size).toBe(2);
+		expect(new Set(paths).size).toBe(4);
+	});
 	it.each(["C:/项目", "C:/", "/"])("规范绝对目标 %s 使用单个分隔符写入", async (target) => {
 		const writeFile = vi.fn(async () => {});
-		const ctx = { fs: { stat: async () => null, writeFile } } as unknown as PluginContext;
+		const ctx = { fs: { reserveDesign: async () => true, writeFile } } as unknown as PluginContext;
 		const expected = `${target.replace(/\/$/, "")}/app.vetd`;
 		expect(await importPackagedVetd(ctx, parsePackagedVetd(legacyPackage()), target, "app.vetdz")).toBe(expected);
 		expect(writeFile).toHaveBeenCalledWith(`${expected}/frames/index.tsx`, expect.any(String), "base64");
@@ -77,7 +89,7 @@ describe("分享包导入的预验证", () => {
 		const packaged = parsePackagedVetd(legacyPackage());
 		const files = new Map<string, string>([["/project/app.vetd", "existing"]]);
 		const ctx = { fs: {
-			stat: async (path: string) => files.has(path) ? { size: 1 } : null,
+			reserveDesign: async (path: string) => !files.has(path),
 			writeFile: async (path: string, content: string) => { files.set(path, content); },
 		} } as unknown as PluginContext;
 		expect(await importPackagedVetd(ctx, packaged, "/project", "app-share.vetd")).toBe("/project/app-1.vetd");

@@ -32,6 +32,7 @@ export interface MoonvyUpdateTarget {
   cwd: string;
   vetdPath: string;
   name: string;
+  engineId?: string;
 }
 
 interface Props {
@@ -90,6 +91,7 @@ function sameSelection(a: readonly string[], b: readonly string[]): boolean {
 export function MoonvyImportDialog({ onClose, onCreated, updateTarget, onUpdated }: Props) {
   const { t } = useTranslation();
   const isUpdate = Boolean(updateTarget);
+  const engineId = updateTarget?.engineId;
   const [url, setUrl] = useState('');
   const [folder, setFolder] = useState<{ name: string; boards: MoonvyBoard[] } | null>(null);
   const [diff, setDiff] = useState<MoonvyDiffResult | null>(null);
@@ -121,7 +123,11 @@ export function MoonvyImportDialog({ onClose, onCreated, updateTarget, onUpdated
       setError('');
       setBusy('scan');
       try {
-        const result = await window.electronAPI.design.moonvy({ op: 'scan', url: trimmed });
+        const result = await window.electronAPI.design.moonvy({
+          op: 'scan',
+          url: trimmed,
+          ...(engineId ? { engineId } : {}),
+        });
         reading.current = false;
         if (!live.current) return;
         if (!result.ok) {
@@ -154,7 +160,7 @@ export function MoonvyImportDialog({ onClose, onCreated, updateTarget, onUpdated
         if (live.current) setBusy(null);
       }
     },
-    [t]
+    [t, engineId]
   );
 
   const updateVetdPath = updateTarget?.vetdPath;
@@ -293,6 +299,7 @@ export function MoonvyImportDialog({ onClose, onCreated, updateTarget, onUpdated
       const result = await window.electronAPI.design.moonvy({
         op: 'convert',
         url: url.trim(),
+        ...(engineId ? { engineId } : {}),
         ids,
       });
       reading.current = false;
@@ -396,6 +403,7 @@ export function MoonvyImportDialog({ onClose, onCreated, updateTarget, onUpdated
                   aria-label={t('gallery.moonvy.url')}
                   type="url"
                   value={url}
+                  readOnly={!!engineId}
                   disabled={loadingContext || !!busy}
                   placeholder="https://moonvy.com/project/…/…"
                   onChange={(event) => {

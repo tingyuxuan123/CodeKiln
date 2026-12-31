@@ -170,6 +170,14 @@ it('识别新旧月维设计包，非月维包返回 false', async () => {
   expect(await isMoonvyDesignBundle('/ws-detect/designs/synced.vetd')).toBe(true);
   expect(await isMoonvyDesignBundle('/ws-detect/designs/legacy.vetd')).toBe(true);
   expect(await isMoonvyDesignBundle('/ws-detect/designs/normal.vetd')).toBe(false);
+  expect(await isMoonvyDesignBundle('/ws-detect/designs/legacy.vetd', true)).toBe(false);
+  expect(await isMoonvyDesignBundle('/ws-detect/designs/synced.vetd', true)).toBe(false);
+  const id = '12345678-0123-4567-abcd-012345678901';
+  files.set(
+    'designs/synced.vetd/.moonvy.json',
+    JSON.stringify({ version: 1, url: `https://moonvy.com/project/${id}/${id}` })
+  );
+  expect(await isMoonvyDesignBundle('/ws-detect/designs/synced.vetd', true)).toBe(true);
 });
 
 it('对比更新就地保留画框坐标与未选画板、追加新画板、内容寻址去重素材并失效旧缓存', async () => {

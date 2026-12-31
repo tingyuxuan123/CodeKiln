@@ -43,7 +43,7 @@ import {
   type ComposerCommand,
   type ComposerCommandPrompt,
 } from './composerCommands';
-import { DESIGN_STYLE_SKILL, composerDrafts as drafts } from './composerDraft';
+import { composerDrafts, DESIGN_STYLE_SKILL } from './composerDraft';
 import {
   registerComposerFocus,
   registerComposerInsert,
@@ -73,7 +73,7 @@ import {
 import type { SwarmWorkerMentionOption } from './MentionPicker';
 import { requestOpenChatModelPicker } from './ModelPicker';
 import type { ComposerPayload, MentionSegment, SwarmRecipient } from './mentionComposer';
-import { createEditorPayload } from './mentionComposer';
+import { acceptsComposerContext, createEditorPayload } from './mentionComposer';
 import type { ChatMentionMeta } from './mentionPickerDisplay';
 import { SlashChip } from './SlashChip';
 import { foldLeadingSkills, removeSlash, slashChain } from './slashChain';
@@ -97,6 +97,12 @@ export interface ComposerProps {
   running: boolean;
   busy: boolean;
   focusKey?: string;
+  /** Independent windows may supply an in-memory cache rather than sharing localStorage. */
+  drafts?: typeof composerDrafts;
+  /** A projected conversation cannot dispatch to a different agent. */
+  allowAgentMentions?: boolean;
+  /** A host-owned context chip; its metadata is validated by the host on send. */
+  contextSlot?: React.ReactNode;
   /** Local session only. Remote and bot draft keys are not device-access identities. */
   deviceAccessSessionId?: string;
   presetId?: string;
@@ -154,6 +160,9 @@ export function Composer({
   running,
   busy,
   focusKey,
+  drafts = composerDrafts,
+  allowAgentMentions,
+  contextSlot,
   deviceAccessSessionId,
   presetId,
   autoFocus = true,
@@ -417,7 +426,7 @@ export function Composer({
         setPreview((current) => (current && dropped.includes(current.imageId) ? null : current));
       }
     },
-    [editorState, onActivate, focusKey, setSlash]
+    [editorState, onActivate, focusKey, setSlash, drafts]
   );
 
   // Metadata changes also write through; text is saved synchronously by handleEditorState.
@@ -431,7 +440,7 @@ export function Composer({
       swarmRecipient: swarmRecipient.current,
       designStyleId: styleId ?? undefined,
     });
-  }, [images, slash, recipient, focusKey, styleId]);
+  }, [images, slash, recipient, focusKey, styleId, drafts]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: focusKey is a switch signal; values are captured at switch time.
   useLayoutEffect(() => {
@@ -457,7 +466,7 @@ export function Composer({
     return () => {
       if (focusKey) drafts.flush(focusKey);
     };
-  }, [focusKey]);
+  }, [focusKey, drafts]);
 
   useEffect(() => {
     if (!initialRecipient || editBlocked()) return;
@@ -597,7 +606,7 @@ export function Composer({
       setRecipient(undefined);
       editorState.setState({ queries: emptyQueries });
     },
-    [editorState, editBlocked, images, onSend, recipient, slash, focusKey, setSlash]
+    [editorState, editBlocked, images, onSend, recipient, slash, focusKey, setSlash, drafts]
   );
 
   const hasExtras = Boolean(slash || images.length);
@@ -629,10 +638,7 @@ export function Composer({
       swarmRecipient: swarmRecipient.current,
     });
     // A draft for this session must not leak into an explicit @agent dispatch or local command.
-    const attached =
-      !recipient && !/^\/(?:compact|goal|plan)(?:\s|$)/.test(payload.text.trimStart())
-        ? attachment
-        : undefined;
+    const attached = !recipient && acceptsComposerContext(payload.text) ? attachment : undefined;
     let outgoing = attached
       ? { ...payload, text: [payload.text, attached.text].filter(Boolean).join('\n\n') }
       : payload;
@@ -780,6 +786,7 @@ export function Composer({
         composerRef={composerRef}
         onStatus={setPopup}
         cwd={cwd}
+        allowAgentMentions={allowAgentMentions}
         commands={commands}
         commandPrompts={commandPrompts}
         chatCandidates={chatCandidates}
@@ -826,6 +833,7 @@ export function Composer({
           ingestFiles(files);
         }}
       >
+        {contextSlot}
         {attachment && (
           <div className="flex px-3 pt-2">
             <span className="inline-flex max-w-full items-center gap-1 rounded-md border border-border bg-muted px-2 py-1 text-xs">

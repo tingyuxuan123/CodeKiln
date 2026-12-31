@@ -1,4 +1,8 @@
-import type { ContextEditEntryDraft, InlineExtension } from '@earendil-works/pi-coding-agent';
+import type {
+  ContextEditEntryDraft,
+  InlineExtension,
+  ProjectedSessionEntry,
+} from '@earendil-works/pi-coding-agent';
 import { ARTIFACT_URI_SCHEME } from './toolOutputBudget';
 
 export const MICROCOMPACT_PLACEHOLDER =
@@ -172,51 +176,70 @@ export function collectMicrocompactStats(branch: readonly unknown[]): {
   return { results, charsRemoved };
 }
 
+function signature(raw: unknown) {
+  const message = record(raw);
+  const item = candidate(raw);
+  return item
+    ? JSON.stringify([item.id, message?.toolName, message?.timestamp, item.texts])
+    : undefined;
+}
+
+type Pending = Map<string, { sourceId: string; signature: string }>;
+
+/** 预算预检和实际请求共用只读选择；只有 context 钩子留下的 pending 才能在 turn_end 写入。 */
+export function previewMicrocompact<T>(
+  messages: T[],
+  getEntries: () => ProjectedSessionEntry[],
+  options: MicrocompactOptions
+) {
+  const pending: Pending = new Map();
+  if (options.enabled === false) return { messages, pending };
+  const selected = new Set(
+    selectMicrocompactTargets(messages, (options.now ?? Date.now)(), new Set())
+  );
+  if (selected.size === 0) return { messages, pending };
+  // 只接受可映射到权威源条目的结果；前序扩展合成/替换同名结果不能冒充原文。
+  const entries = getEntries();
+  const unique = uniqueResultIds(entries.flatMap((entry) => entry.messages));
+  const sources: Pending = new Map();
+  for (const entry of entries) {
+    if (
+      entry.sourceEntry.type !== 'message' ||
+      entry.messages.length !== 1 ||
+      !candidate(entry.sourceEntry.message)
+    )
+      continue;
+    const item = candidate(entry.messages[0]);
+    const stamp = signature(entry.messages[0]);
+    if (item && stamp && selected.has(item.id) && unique.has(item.id))
+      sources.set(item.id, { sourceId: entry.sourceEntry.id, signature: stamp });
+  }
+  for (const raw of messages) {
+    const item = candidate(raw);
+    const source = item && sources.get(item.id);
+    if (item && source && source.signature === signature(raw)) pending.set(item.id, source);
+  }
+  return { messages: applyMicrocompact(messages, new Set(pending.keys())), pending };
+}
+
 export function microcompactExtension(options: MicrocompactOptions = {}): InlineExtension {
   return {
     name: 'microcompact',
     hidden: true,
     factory: (pi) => {
-      const pending = new Map<string, { sourceId: string; signature: string }>();
-      const signature = (raw: unknown) => {
-        const message = record(raw);
-        const item = candidate(raw);
-        return item
-          ? JSON.stringify([item.id, message?.toolName, message?.timestamp, item.texts])
-          : undefined;
-      };
+      let pending: Pending = new Map();
       pi.on('agent_start', () => pending.clear());
       pi.on('session_tree', () => pending.clear());
       pi.on('context', (event, ctx) => {
         pending.clear();
-        if (options.enabled === false || ctx.signal?.aborted) return;
-        const selected = new Set(
-          selectMicrocompactTargets(event.messages, (options.now ?? Date.now)(), new Set())
+        if (ctx.signal?.aborted) return;
+        const preview = previewMicrocompact(
+          event.messages,
+          () => ctx.sessionManager.buildSessionProjection().entries,
+          options
         );
-        if (selected.size === 0) return;
-        // 只接受可映射到权威源条目的结果；前序扩展合成/替换同名结果不能冒充原文。
-        const entries = ctx.sessionManager.buildSessionProjection().entries;
-        const unique = uniqueResultIds(entries.flatMap((entry) => entry.messages));
-        const sources = new Map<string, { sourceId: string; signature: string }>();
-        for (const entry of entries) {
-          if (
-            entry.sourceEntry.type !== 'message' ||
-            entry.messages.length !== 1 ||
-            !candidate(entry.sourceEntry.message)
-          )
-            continue;
-          const item = candidate(entry.messages[0]);
-          const stamp = signature(entry.messages[0]);
-          if (item && stamp && unique.has(item.id))
-            sources.set(item.id, { sourceId: entry.sourceEntry.id, signature: stamp });
-        }
-        for (const raw of event.messages) {
-          const item = candidate(raw);
-          const source = item && sources.get(item.id);
-          if (item && source && selected.has(item.id) && source.signature === signature(raw))
-            pending.set(item.id, source);
-        }
-        return { messages: applyMicrocompact(event.messages, new Set(pending.keys())) };
+        pending = preview.pending;
+        if (pending.size) return { messages: preview.messages };
       });
       pi.on('turn_end', (event, ctx) => {
         const requested = new Map(pending);

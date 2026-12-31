@@ -187,9 +187,16 @@ export async function saveMoonvyDesign(data: MoonvyConversion, url?: string) {
 }
 
 /** Detect whether a `.vetd` bundle originated from Moonvy (synced or legacy import). */
-export async function isMoonvyDesignBundle(vetdPath: string): Promise<boolean> {
+export async function isMoonvyDesignBundle(
+  vetdPath: string,
+  requireBoundSource = false
+): Promise<boolean> {
   try {
     const { root, rel } = await resolveBundle(vetdPath);
+    if (requireBoundSource) {
+      const raw = await readTextFile(root, joinRel(rel, MOONVY_SYNC_FILE));
+      return !!raw && !!parseMoonvySync(raw);
+    }
     if (await statFile(root, joinRel(rel, MOONVY_SYNC_FILE))) return true;
     const pkgRaw = await readTextFile(root, joinRel(rel, 'package.json'));
     if (!pkgRaw) return false;

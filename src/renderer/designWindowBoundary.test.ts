@@ -94,6 +94,19 @@ describe('design window import boundary', () => {
     expect(graph.has(path.join(renderer, 'features/design/mounts/CanvasMount.tsx'))).toBe(true);
     expect(graph.has(path.join(renderer, 'features/design/runtime.ts'))).toBe(true);
     expect(graph.has(path.join(renderer, 'features/design/vetta/src/index.tsx'))).toBe(true);
+    // Both windows must use the actual chat components, not copies styled to match.
+    for (const component of [
+      'Composer',
+      'ModelPicker',
+      'MessageTimelineSurface',
+      'ChatMessageParts',
+      'MarkdownBody',
+      'ProjectedMarkdown',
+    ]) {
+      expect(graph.has(path.join(renderer, `components/chat/${component}.tsx`)), component).toBe(
+        true
+      );
+    }
     const leaks = FORBIDDEN.map((rel) => path.join(renderer, rel))
       .filter((file) => graph.has(file))
       .map((file) => chain(graph, file));

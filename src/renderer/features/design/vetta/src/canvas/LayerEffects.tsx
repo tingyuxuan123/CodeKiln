@@ -3,6 +3,8 @@ import { FlipHorizontal2, FlipVertical2, ImagePlus } from "lucide-react";
 import { useRef } from "react";
 import { parseFilters, formatFilters } from "@design-engine/src/layer-style";
 import { ImageCropSection } from "../../../studio/ImageCropSection";
+import { useIsStudio } from "../../../studio/ThemeTokensContext";
+import { StudioSelect } from "../../../studio/controls";
 import { FRAME_ASSET_ACCEPT } from "../assets/frame-assets";
 import type { EditableLayer, IndexedPatch } from "../vetd/layer-source";
 import { blendModes, blurRadius, formatTransform, parseTransform, type LayerTransform } from "../vetd/layer-style";
@@ -61,6 +63,9 @@ function Choice({ name, options, value, actions }: {
 	name: "mixBlendMode" | "overflow" | "objectFit"; options: readonly string[]; value: string | null; actions: LayerActions;
 }) {
 	const { t } = useTranslation();
+	const studio = useIsStudio();
+	if(studio) return <StudioSelect value={value??""} label={t(`layer.${name}`)} placeholder={t(value==="crop"?"layer.originalCrop":"layer.mixed")}
+		options={options.map(value=>({value,label:t(`layer.${name}.${value}`)}))} onChange={next=>actions.commit({style:{[name]:next}})} />;
 	return <select className={`${control} min-w-0 w-full text-xs`} aria-label={t(`layer.${name}`)} title={t(`layer.${name}`)} value={value ?? ""}
 		onChange={(e) => actions.commit({ style: { [name]: e.currentTarget.value } })}>
 		{value === null && <option value="" disabled>{t("layer.mixed")}</option>}
@@ -71,12 +76,15 @@ function Choice({ name, options, value, actions }: {
 
 export function LayerEffects({ layers, actions }: Props) {
 	const { t } = useTranslation();
+	const studio=useIsStudio();
 	const filters = layers.map(({style}) => parseFilters(String(style.filter ?? "none")));
 	const common = same(filters.map(filter => filter && formatFilters({ ...filter, blur: 0 })));
 	return <section className="grid grid-cols-2 gap-2">
 		<h4 className="col-span-2 font-medium">{t("layer.effects")}</h4>
-		<Choice name="mixBlendMode" options={blendModes} value={same(layers.map(({ style }) => String(style.mixBlendMode ?? "normal")))} actions={actions} />
-		<Choice name="overflow" options={["visible", "hidden"]} value={same(layers.map(({ style }) => String(style.overflow ?? "visible")))} actions={actions} />
+		{!studio && <>
+			<Choice name="mixBlendMode" options={blendModes} value={same(layers.map(({ style }) => String(style.mixBlendMode ?? "normal")))} actions={actions} />
+			<Choice name="overflow" options={["visible", "hidden"]} value={same(layers.map(({ style }) => String(style.overflow ?? "visible")))} actions={actions} />
+		</>}
 		{common && <NumberField name="layerBlur" value={same(filters.map(filter => filter!.blur))} unit="px" actions={actions}
 			patch={(blur) => ({ style: { filter: formatFilters({ ...filters[0]!, blur }) } })} />}
 		<NumberField name="backgroundBlur" value={same(layers.map(({ style }) => blurRadius(String(style.backdropFilter ?? "none"))))} unit="px" actions={actions}
@@ -86,6 +94,7 @@ export function LayerEffects({ layers, actions }: Props) {
 
 export function ImageFields({ layers, actions, onReplace }: Props & { onReplace?(file: File): void }) {
 	const { t } = useTranslation();
+	const studio=useIsStudio();
 	const input = useRef<HTMLInputElement>(null);
 	const fit = same(layers.map(({ crop, style }) => String(style.objectFit ?? (crop ? "crop" : "fill"))));
 	return <section className="flex flex-col gap-2">
@@ -102,8 +111,8 @@ export function ImageFields({ layers, actions, onReplace }: Props & { onReplace?
 				</button>
 			</>}
 		</div>
-		<Choice name="objectFit" options={["cover", "contain", "fill"]} value={fit} actions={actions} />
+		{(!studio || layers.length > 1) && <Choice name="objectFit" options={["cover", "contain", "fill"]} value={fit} actions={actions} />}
 		{layers.length === 1 && <ImageCropSection layer={layers[0]} actions={actions} />}
-		<p className="leading-relaxed text-muted-foreground">{t(layers.some((item) => item.crop && !item.style.objectFit) ? "layer.cropHint" : "layer.fitHint")}</p>
+		{!studio&&<p className="leading-relaxed text-muted-foreground">{t(layers.some((item) => item.crop && !item.style.objectFit) ? "layer.cropHint" : "layer.fitHint")}</p>}
 	</section>;
 }

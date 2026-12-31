@@ -57,6 +57,8 @@ export interface PluginFsApi {
 	/** Replace an existing frame only if its entire source still matches. Never fall back to writeFile. */
 	replaceFrameSource?(filePath: string, before: string, after: string): Promise<boolean>;
 	createFrameSource?(filePath: string, after: string): Promise<boolean>;
+	/** Exclusive creation; false means another writer has already claimed this bundle. */
+	reserveDesign(path: string): Promise<boolean>;
 	deleteFrameSource?(filePath: string, before: string): Promise<boolean>;
 	replaceThemeCss?(filePath: string, before: string, after: string): Promise<boolean>;
 	stat(filePath: string): Promise<PluginFsStatResult | null>;

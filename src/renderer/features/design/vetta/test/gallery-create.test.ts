@@ -18,7 +18,7 @@ const mkdir = vi.fn(async () => {});
 beforeEach(() => {
 	vi.clearAllMocks();
 	setPluginCtx({
-		fs: { writeFile, createDirectory: mkdir, stat: vi.fn(async () => null), readDir: vi.fn(async () => []), exists: vi.fn(async () => false) },
+		fs: { writeFile, createDirectory: mkdir, reserveDesign:async()=>true, stat: vi.fn(async () => null), readDir: vi.fn(async () => []), exists: vi.fn(async () => false) },
 		official: {
 			projects: { create: createProject },
 			navigation: { open: navigationOpen },

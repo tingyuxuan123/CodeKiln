@@ -8,6 +8,7 @@ import { buildImagePdf } from '../vetta/src/mockup/pdf';
 import { getPluginCtx, notify } from '../vetta/src/plugin-context';
 import type { DesignSession } from '../vetta/src/vetd/design-session';
 import type { VetdFrameEntry } from '../vetta/src/vetd/manifest-types';
+import { StudioSelect } from './controls';
 import { cropRegion, type SelectionBox } from './document-tools';
 import { StudioButton } from './StudioShell';
 import { useStudioStrings } from './useStudioStrings';
@@ -61,7 +62,8 @@ export function QuickExportSection({ session, frame, box, capture }: ExportProps
   const { t } = useStudioStrings();
   const { t: vt } = useTranslation();
   const [ratio, setRatio] = useState(2);
-  const [format, setFormat] = useState('png');
+  const [preferred, setFormat] = useState('png');
+  const format = box && preferred === 'pdf' ? 'png' : preferred;
   const [busy, setBusy] = useState(false);
   const task = useRef<AbortController | null>(null);
   // biome-ignore lint/correctness/useExhaustiveDependencies: an in-flight image belongs to this exact document, artboard and crop.
@@ -106,36 +108,31 @@ export function QuickExportSection({ session, frame, box, capture }: ExportProps
       data-quick-export=""
       className="flex shrink-0 items-center gap-1.5 border-t border-border p-2.5"
     >
-      <select
-        aria-label={t('Export scale')}
-        value={ratio}
-        onChange={(e) => setRatio(Number(e.target.value))}
-        className="h-[28px] min-w-0 rounded-[6px] bg-muted px-1 tabular-nums"
-      >
-        {[1, 2, 3].map((n) => (
-          <option key={n} value={n}>
-            {n}×
-          </option>
-        ))}
-      </select>
-      <select
-        aria-label={t('Export format')}
+      <StudioSelect
+        label={t('Export scale')}
+        value={String(ratio)}
+        disabled={busy}
+        onChange={(value) => setRatio(Number(value))}
+        className="w-[48px] gap-0.5 px-1.5"
+        options={[1, 2, 3].map((n) => ({ label: `${n}×`, value: String(n) }))}
+      />
+      <StudioSelect
+        label={t('Export format')}
         value={format}
-        onChange={(e) => setFormat(e.target.value)}
-        className="h-[28px] min-w-0 rounded-[6px] bg-muted px-1"
-      >
-        {['png', 'jpg', 'webp', 'pdf'].map((ext) => (
-          <option key={ext} value={ext}>
-            {ext.toUpperCase()}
-          </option>
-        ))}
-      </select>
+        disabled={busy}
+        onChange={setFormat}
+        className="w-[66px] gap-0.5 px-1.5"
+        options={(box ? ['png', 'jpg', 'webp'] : ['png', 'jpg', 'webp', 'pdf']).map((value) => ({
+          label: value.toUpperCase(),
+          value,
+        }))}
+      />
       <button
         type="button"
         title={t('Quick export')}
         disabled={busy}
         onClick={() => void run(false)}
-        className="flex h-[28px] min-w-0 flex-1 items-center justify-center gap-1 rounded-[6px] bg-primary px-1 text-primary-foreground disabled:opacity-50"
+        className="flex h-[28px] min-w-0 flex-1 items-center justify-center gap-1 rounded-[6px] bg-brand px-1 font-medium text-brand-foreground hover:brightness-95 disabled:opacity-50"
       >
         <Download size={14} />
         <span className="truncate">{busy ? '…' : t('Export')}</span>

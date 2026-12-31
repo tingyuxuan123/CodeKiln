@@ -1,7 +1,45 @@
 import { describe, expect, it } from 'vitest';
-import { canvasRegion, moveToGroup, studioEscape, studioShortcut, togglePanel } from './layout';
+import {
+  canvasRegion,
+  initialWidths,
+  moveToGroup,
+  studioEscape,
+  studioShortcut,
+  togglePanel,
+} from './layout';
 
 describe('studio', () => {
+  it('starts with equal rails and permits a 240–340px inspector', () => {
+    expect(canvasRegion(1280, initialWidths, false)).toMatchObject({ left: 260, right: 260 });
+    expect(canvasRegion(1280, { ...initialWidths, right: 1 }, false).right).toBe(240);
+  });
+  it('keeps creation and zoom shortcuts independent of the layer editor', () => {
+    const key = {
+      key: '',
+      metaKey: false,
+      ctrlKey: false,
+      shiftKey: false,
+      altKey: false,
+      isComposing: false,
+      repeat: false,
+    };
+    for (const [letter, command] of Object.entries({
+      r: 'rect',
+      o: 'ellipse',
+      l: 'line',
+      t: 'text',
+      i: 'icon',
+    })) {
+      expect(studioShortcut({ ...key, key: letter }, false)).toBe(command);
+      expect(studioShortcut({ ...key, key: letter }, true)).toBeNull();
+      expect(studioShortcut({ ...key, key: letter, metaKey: true }, false)).toBeNull();
+    }
+    expect(studioShortcut({ ...key, key: '+', metaKey: true, shiftKey: true }, false)).toBe(
+      'zoomIn'
+    );
+    expect(studioShortcut({ ...key, key: '-', ctrlKey: true }, false)).toBe('zoomOut');
+    expect(studioShortcut({ ...key, key: '0', ctrlKey: true }, false)).toBe('actual');
+  });
   it('lets narrow windows trade panels without a dead toggle and wide windows float chat on demand', () => {
     const prefs = { left: 240, right: 280, ai: 340, leftOpen: true, rightOpen: true };
     const narrow = togglePanel(680, prefs, 'left');
@@ -29,7 +67,7 @@ describe('studio', () => {
     expect(canvasRegion(450, prefs, true).right).toBe(0);
     expect(canvasRegion(1920, { ...prefs, left: -1, right: 900, ai: NaN }, true)).toMatchObject({
       left: 180,
-      right: 360,
+      right: 340,
       ai: 340,
     });
   });

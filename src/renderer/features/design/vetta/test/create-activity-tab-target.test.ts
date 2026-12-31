@@ -44,6 +44,7 @@ describe("vetd_create activity-tab target", () => {
 
 	it("binds the UI target and enables the design tools for the rest of the current turn", async () => {
 		const fs = {
+			reserveDesign: async()=>true,
 			stat: vi.fn(async () => null),
 			createDirectory: vi.fn(async () => {}),
 			writeFile: vi.fn(async () => {}),
@@ -70,7 +71,7 @@ describe("vetd_create activity-tab target", () => {
 		try {
 			const write = Promise.withResolvers<void>();
 			const result = createHandler({
-				host: {fs:{stat:async()=>null,createDirectory:async()=>{},writeFile:()=>write.promise}},
+				host: {fs:{stat:async()=>null,reserveDesign:async()=>true,createDirectory:async()=>{},writeFile:()=>write.promise}},
 				session: {id:"A",cwd:SESSION_CWD},
 				trigger:{input:{name:"late",product:"desktop"}},
 				actions:{tools:{enable:enableTool}},

@@ -2,7 +2,12 @@ import type { DesignRootRef } from '@shared/types/design';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { takePendingDesignPath } from '../vetta/src/canvas/design-runtime';
 import { claimCanvasReveal, requestCanvasReveal } from '../vetta/src/gallery/open-project';
-import { createMainDesignHost } from './main-host';
+import {
+  createMainDesignHost,
+  deliverDesignPrompt,
+  designChatControls,
+  prepareDesignChatChange,
+} from './main-host';
 import { useDesignRegistry } from './registry';
 import { projectWindowSession } from './studio-host';
 import { closeDesignGallery, openDesignGallery } from './workspace-view';
@@ -16,6 +21,9 @@ const mock = vi.hoisted(() => {
     }),
     selectTab: vi.fn(),
     send: vi.fn(async () => null),
+    setModel: vi.fn(),
+    setReasoning: vi.fn(),
+    setThinking: vi.fn(),
     newConversation: vi.fn(async (projectId: string, options?: { background?: boolean }) => {
       state.conversations.fresh = { id: 'fresh', projectId, status: 'idle' };
       if (!options?.background) state.activeId = 'fresh';
@@ -28,6 +36,12 @@ const mock = vi.hoisted(() => {
     bind: vi.fn(async () => ({ ok: true })),
     resolve: vi.fn(async (ref: DesignRootRef) => ({ ok: true, root: { ref, path: '/work' } })),
     dock: vi.fn(),
+    meta: vi.fn(async () => ({
+      ok: true,
+      models: [
+        { modelId: 'chosen', source: 'catalog', reasoning: true, thinkingLevels: ['low', 'high'] },
+      ],
+    })),
   };
 });
 vi.mock('@/stores/sessions', () => ({
@@ -40,6 +54,8 @@ vi.mock('@/stores/settings', () => ({
       designEnabled: true,
       projects: [{ id: 'p', name: 'demo', path: '/work' }],
       projectGroups: [],
+      defaultModel: { providerId: 'provider', modelId: 'model' },
+      virtualModels: [],
       language: 'zh',
     }),
   },
@@ -51,14 +67,19 @@ vi.mock('@/lib/sidePanelDock', () => ({
 vi.mock('@/stores/sidePanel', () => ({
   useSidePanelStore: { getState: () => ({ maximize: mock.dock }) },
 }));
-vi.mock('@/stores/modelDirectory/useProviders', () => ({ readMaterializedProviders: () => [] }));
+vi.mock('@/stores/modelDirectory/useProviders', () => ({
+  readMaterializedProviders: () => [
+    {
+      id: 'provider',
+      enabled: true,
+      apiKey: 'ready',
+      models: [{ id: 'model' }, { id: 'chosen' }, { id: 'disabled', enabled: false }],
+    },
+  ],
+}));
 vi.mock('@/stores/oauthCredentials', () => ({
   oauthCredentialContext: () => ({}),
   useOauthCredentialStore: { getState: () => ({}) },
-}));
-vi.mock('@shared/defaultModel', () => ({
-  scopedDefaultModels: () => ({}),
-  resolveChatModel: () => ({ source: 'global', providerId: 'provider', modelId: 'model' }),
 }));
 vi.mock('@/components/ui/toast', () => ({ addToast: vi.fn() }));
 
@@ -74,12 +95,102 @@ beforeEach(() => {
   mock.state.conversations = {};
   mock.state.activeId = 'previous';
   vi.stubGlobal('electronAPI', {
+    providers: { modelMeta: mock.meta },
     design: { resolveRoot: mock.resolve },
     designWindow: { open: mock.open, bind: mock.bind },
   });
   takePendingDesignPath('/work');
   closeDesignGallery();
   openDesignGallery();
+});
+
+it('resolves the bound conversation model and applies validated model, reasoning and thinking changes without selecting it', async () => {
+  const state = mock.state;
+  const current = {
+    id: 'a',
+    projectId: 'p',
+    status: 'idle',
+    lastProviderId: 'provider',
+    lastModelId: 'chosen',
+    reasoningEnabled: true,
+    thinkingLevel: 'high',
+  };
+  state.conversations.a = current;
+  expect(designChatControls('a')).toMatchObject({
+    providerId: 'provider',
+    model: 'chosen',
+    reasoningEnabled: true,
+    thinkingLevel: 'high',
+  });
+  const images = [{ mimeType: 'image/png', data: 'iVBORw0KGgo=' }];
+  await deliverDesignPrompt('a', '', false, images);
+  expect(state.send).toHaveBeenCalledExactlyOnceWith(
+    '',
+    { providerId: 'provider', modelId: 'chosen', cwd: '/work' },
+    images,
+    'a'
+  );
+  await deliverDesignPrompt('a', '', false, images, 'caller');
+  expect(state.send).toHaveBeenLastCalledWith(
+    '',
+    { providerId: 'provider', modelId: 'chosen', cwd: '/work' },
+    images,
+    'a',
+    undefined,
+    'caller'
+  );
+  state.conversations.a = { id: 'a', projectId: 'p' };
+  expect(designChatControls('a')).toMatchObject({ providerId: 'provider', model: 'model' });
+  const apply = await prepareDesignChatChange('a', {
+    kind: 'model',
+    providerId: 'provider',
+    modelId: 'chosen',
+  });
+  expect(state.setModel).not.toHaveBeenCalled();
+  apply();
+  expect(state.setModel).toHaveBeenCalledExactlyOnceWith(
+    'a',
+    'provider',
+    'chosen',
+    expect.objectContaining({ reasoning: true, declaredThinkingLevels: ['low', 'high'] })
+  );
+  state.conversations.a = current;
+  (await prepareDesignChatChange('a', { kind: 'reasoning', enabled: false }))();
+  (await prepareDesignChatChange('a', { kind: 'thinking', level: 'low' }))();
+  expect(state.setReasoning).toHaveBeenCalledWith('a', false);
+  expect(state.setThinking).toHaveBeenCalledWith('a', 'low');
+  expect(state.activeId).toBe('previous');
+  expect(state.selectConversation).not.toHaveBeenCalled();
+});
+
+it('rejects busy, disabled, unsupported or raced changes before mutation; validates Code-window changes and images with Main too', async () => {
+  const state = mock.state;
+  const current = {
+    id: 'a',
+    projectId: 'p',
+    status: 'idle',
+    lastProviderId: 'provider',
+    lastModelId: 'chosen',
+    reasoningEnabled: true,
+  };
+  state.conversations.a = current;
+  const model = { kind: 'model' as const, providerId: 'provider', modelId: 'chosen' };
+  await expect(prepareDesignChatChange('a', { ...model, modelId: 'disabled' })).rejects.toThrow();
+  await expect(prepareDesignChatChange('a', { kind: 'thinking', level: 'max' })).rejects.toThrow();
+  const apply = await prepareDesignChatChange('a', model);
+  state.conversations.a = { ...current, status: 'running' };
+  expect(apply).toThrow();
+  await expect(prepareDesignChatChange('a', model)).rejects.toThrow();
+  expect(state.setModel).not.toHaveBeenCalled();
+  const request = { requestId: 'action', sessionId: 'a', text: '', skipIfStreaming: false };
+  for (const extra of [
+    { configure: model },
+    { images: [{ mimeType: 'image/png', data: 'iVBORw0KGgo=' }] },
+  ]) {
+    mock.bind.mockResolvedValueOnce({ ok: false });
+    await expect(projectWindowSession({ ...request, ...extra })).rejects.toThrow();
+  }
+  expect(state.send).not.toHaveBeenCalled();
 });
 
 it('explicit Code navigation reveals the Dock once even when the same root is already active', async () => {
@@ -249,6 +360,47 @@ it('does not bind when a session root has moved, or its window was closed before
   mock.bind.mockResolvedValueOnce({ ok: false });
   await expect(projectWindowSession(request)).rejects.toThrow();
   expect(mock.state.send).not.toHaveBeenCalled();
+});
+
+it('switches existing roots or creates a fresh background chat, never falls back to the previous owner', async () => {
+  const request = {
+    requestId: 'switch',
+    projectId: 'p',
+    sessionId: 'a',
+    text: '',
+    skipIfStreaming: false,
+    connect: true as const,
+  };
+  const owner = { id: 'a', projectId: 'p' };
+  mock.state.conversations.a = owner;
+  mock.state.conversations.b = { id: 'b', projectId: 'p', sessionFile: 'b.jsonl' };
+  expect(await projectWindowSession({ ...request, selectSessionId: 'b' })).toBe('b');
+  expect(mock.bind).toHaveBeenCalledExactlyOnceWith('switch', 'b');
+  expect(await projectWindowSession({ ...request, requestId: 'new', newChat: true })).toBe('fresh');
+  expect(mock.state.newConversation).toHaveBeenCalledExactlyOnceWith('p', {
+    forceNew: true,
+    background: true,
+  });
+  expect(mock.state.activeId).toBe('previous');
+  mock.bind.mockClear();
+  for (const extra of [
+    { status: 'running' },
+    { projectId: 'q' },
+    { parentId: 'a' },
+    { btwParentId: 'a' },
+    { archived: true },
+    { ended: true },
+    { spawning: true },
+    { worktree: { path: '/work' } },
+    { historyOnly: true },
+  ]) {
+    mock.state.conversations.b = { id: 'b', projectId: 'p', ...extra };
+    await expect(projectWindowSession({ ...request, selectSessionId: 'b' })).rejects.toThrow();
+  }
+  mock.state.conversations.a = { ...owner, status: 'running' };
+  await expect(projectWindowSession({ ...request, newChat: true })).rejects.toThrow();
+  expect(mock.state.newConversation).toHaveBeenCalledTimes(1);
+  expect(mock.bind).not.toHaveBeenCalled();
 });
 
 it('only the first project window request creates a chat and restores the main selection before binding', async () => {

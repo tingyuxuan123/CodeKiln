@@ -2,6 +2,7 @@ import { expect, it, vi } from 'vitest';
 import {
   bindDesignProjectSession,
   closeAllDesignWindows,
+  designWindowDrafts,
   designWindowFor,
   designWindowOpenedRoot,
   designWindowProject,
@@ -57,6 +58,15 @@ it('keeps a single project window separate from session IDs, with atomic binding
   expect(designWindowSession(1)).toBe('s');
   expect(designWindowFor('s')).toBe(project);
   expect(openDesignWindow('s', '/workspace')).toBe(project);
+  // Explicit compare-and-swap: a late reply can't replace a newer selection or seize Code.
+  expect(bindDesignProjectSession(1, 'new', 'older')).toBe(false);
+  expect(bindDesignProjectSession(1, 'p', 's')).toBe(false);
+  expect(bindDesignProjectSession(session.webContents.id, 'new', 'p')).toBe(false);
+  expect(bindDesignProjectSession(1, 'new', 's')).toBe(true);
+  expect(bindDesignProjectSession(1, 'late', 's')).toBe(false);
+  expect(designWindowFor('s')).toBeNull();
+  expect(designWindowFor('new')).toBe(project);
+  expect(designWindowProject(1)).toBe('p');
   expect(openDesignProjectWindow('p', doc)).toBe(project);
   expect(takeDesignWindowLaunch(1)).toEqual(doc);
   const prompt = { kind: 'prompt', text: 'new design' } as const;
@@ -68,7 +78,20 @@ it('keeps a single project window separate from session IDs, with atomic binding
   expect(openDesignProjectWindow('p2', other)).toBe(ai);
   expect(takeDesignWindowLaunch(ai.webContents.id)).toEqual(other);
   expect(takeDesignWindowLaunch(ai.webContents.id)).toBeNull();
+  expect(bindDesignProjectSession(1, 'b', 'new', true)).toBe(true);
+  expect(designWindowDrafts()).toEqual(['new']);
+  expect(designWindowSessions()).not.toContain('new');
+  expect(bindDesignProjectSession(ai.webContents.id, 'x')).toBe(true);
+  expect(bindDesignProjectSession(ai.webContents.id, 'y', 'x', true)).toBe(true);
+  expect(bindDesignProjectSession(1, 'late', 'old', true)).toBe(false);
+  expect(designWindowDrafts()).toEqual(['new', 'x']);
+  expect(bindDesignProjectSession(1, 'new', 'b')).toBe(true);
+  expect(designWindowDrafts()).toEqual(['x']);
+  expect(bindDesignProjectSession(1, 'b', 'new', true)).toBe(true);
+  project.close();
+  expect(designWindowDrafts()).toEqual(['x']);
   closeAllDesignWindows();
+  expect(designWindowDrafts()).toEqual([]);
   expect(designWindowProject(1)).toBeNull();
   expect(designWindowSessions()).toEqual([]);
 });

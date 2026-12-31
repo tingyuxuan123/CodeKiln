@@ -127,6 +127,7 @@ function SelectionAskBadgeView({
 	}
 	// 徽标未打开时跟着实时闸口走（agent 一开跑就变成备注入口）；打开后由冻结的文案接管。
 	const badgeMode = open ? mode : resolveAskMode(blockedReason);
+	const label = t(badgeMode === 'ask' ? studio ? 'studio.ask' : 'canvas.ask.badge' : 'canvas.ask.badge.note');
 	/**
 	 * 钉点是选框右上角。transformOrigin 归零、位移写在 scale 右边：这样 translate
 	 * 落在缩放后的坐标系里，徽标在任何画布缩放下都严丝合缝贴着选框角。
@@ -160,7 +161,8 @@ function SelectionAskBadgeView({
 				<button
 					data-selection-ask=""
 					type="button"
-					className="pointer-events-auto absolute z-30 flex cursor-pointer items-center gap-1 whitespace-nowrap rounded-full bg-primary px-2 py-1 text-[11px] font-medium text-primary-foreground shadow-lg ring-1 ring-black/10 transition-opacity hover:opacity-90"
+					aria-label={label} title={studio ? `${label} (⌘K)` : undefined}
+					className={studio ? 'pointer-events-auto absolute z-30 flex size-[24px] cursor-pointer items-center justify-center rounded-[6px] border border-border bg-popover text-brand shadow-sm hover:bg-accent' : 'pointer-events-auto absolute z-30 flex cursor-pointer items-center gap-1 whitespace-nowrap rounded-full bg-primary px-2 py-1 text-[11px] font-medium text-primary-foreground shadow-lg ring-1 ring-black/10 transition-opacity hover:opacity-90'}
 					style={{ left: point.x, top: point.y, transform: badgeTransform, transformOrigin: "0 0" }}
 					onPointerDown={stopAll}
 					onPointerMove={stopAll}
@@ -168,7 +170,7 @@ function SelectionAskBadgeView({
 					onClick={() => onOpenChange(!open)}
 				>
 					<NoteIntentIcon intent={badgeMode} />
-					{t(badgeMode === "ask" ? studio ? "studio.ask" : "canvas.ask.badge" : "canvas.ask.badge.note")}
+					{!studio && label}
 				</button>
 			) : null}
 

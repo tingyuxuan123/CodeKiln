@@ -21,6 +21,7 @@ import { SnapGuides } from "./SnapGuides";
 
 interface LayerSurfaceProps {
 	studio?: StudioLayerHost;
+	textRequest?: {index:number};
 	consumedPick?: RefObject<number | undefined>;
 	frame: VetdFrameEntry;
 	layers: readonly EditableLayer[];
@@ -41,6 +42,8 @@ interface LayerSurfaceProps {
 	tool?: LayerTool;
 	/** Flow-layout elements keep their natural size and hierarchy. */
 	moveOnly?: boolean;
+	/** A measured Studio node allows explicit single-selection resizing, not group transforms. */
+	resizeFlow?: boolean;
 	tree?: ElementTree;
 	hitStack?(x: number, y: number): Promise<number[] | null>;
 	parentOf?(index: number): number | null;
@@ -72,7 +75,7 @@ function areaBox(start: Area, point: Point & LayerKeys) {
 }
 
 const scale = "var(--vetd-lscale, 1)";
-const outline = `calc(1.5px * ${scale}) solid var(--vetd-selected)`;
+const outline = `calc(var(--vetd-selection-line, 1.5px) * ${scale}) solid var(--vetd-selected)`;
 const unlocked = new Set<number>();
 const rotation = (angle: number) => angle ? `rotate(${angle}deg)` : undefined;
 
@@ -115,8 +118,8 @@ function LayerMeasure({ box, target, frame }: { box: LayerBox; target?: Editable
 
 /** This surface lives in the transformed canvas world, not inside the untrusted design iframe. */
 export function LayerSurface({
-	frame, layers, locked, selected, draft, panActive, getZoom, pick, actions, onClose, tool = "select", onDraw, onDuplicate,
-	selectedIndices, drafts, containerRef, pickMany, previewMany, commitMany, onMenu, moveOnly = false, hitStack, parentOf, tree, studio, consumedPick,
+	frame, layers, locked, selected, draft, panActive, getZoom, pick, actions, onClose, tool = "select", onDraw, onDuplicate,textRequest,
+	selectedIndices, drafts, containerRef, pickMany, previewMany, commitMany, onMenu, moveOnly = false, resizeFlow, hitStack, parentOf, tree, studio, consumedPick,
 }: LayerSurfaceProps) {
 	const { t } = useTranslation();
 	const gesture = useRef<Gesture | null>(null);
@@ -143,6 +146,10 @@ export function LayerSurface({
 	const ids = new Set(indices);
 	const members = layers.filter((layer) => ids.has(layer.index) && layerVisible(layer.style));
 	const editable = members.length === ids.size && members.every(({ index }) => !locked.has(index));
+	const beginText = useEffectEvent(() => {
+		if (textRequest && textRequest.index === selected?.index && editable && selected.text !== undefined) setTyping(selected.index);
+	});
+	useLayoutEffect(()=>{beginText();},[textRequest]);
 	const shown = members.map((layer) => {
 		const patch = drafts?.get(layer.index) ?? (selected?.index === layer.index ? draft : null);
 		return patch?.style ? { ...layer, style: { ...layer.style, ...patch.style } } : layer;
@@ -595,19 +602,20 @@ export function LayerSurface({
 			</div>}
 			{!panActive && !marquee && editable && box && tool === "select" ? (
 				<div data-layer-selection={selection} data-layer-angle={angle} className="pointer-events-none absolute" style={{ ...box, outline, transform: rotation(angle) }}>
+					{studio && shown.length===1 && shown[0].kind==='text' && <span className="vetd-text-guide"/>}
 					{!moveOnly && shown.length === 1 && typing === null && <LayerDetailHandles layer={shown[0]} />}
-					{!moveOnly && handles.map((edge) => (
-						<div key={edge} data-layer-handle={edge} className="pointer-events-auto absolute size-2 border border-[var(--vetd-selected)] bg-popover"
+					{(!moveOnly || (resizeFlow && shown.length===1)) && handles.map((edge) => (
+						<div key={edge} data-layer-handle={edge} className={`pointer-events-auto absolute size-2 ${studio ? edge.length===2?'vetd-studio-handle':'opacity-0' : 'border border-[var(--vetd-selected)] bg-popover'}`}
 							style={{
 								top: edge.includes("n") ? 0 : edge.includes("s") ? "100%" : "50%",
 								left: edge.includes("w") ? 0 : edge.includes("e") ? "100%" : "50%",
 								transform: `translate(-50%, -50%) scale(${scale})`, cursor: `${rotatedHandle(edge, angle)}-resize`,
 							}} />
 					))}
-					<span className="absolute left-1/2 top-full origin-top whitespace-nowrap rounded-sm bg-[var(--vetd-selected)] px-1.5 py-0.5 text-[11px] text-white tabular-nums"
+					{studio ? <span data-layer-size="" className="vetd-dimension">{Math.round(box.width)} × {Math.round(box.height)}{angle ? ` · ${angle}°` : ""}</span> : <span className="absolute left-1/2 top-full origin-top whitespace-nowrap rounded-sm bg-[var(--vetd-selected)] px-1.5 py-0.5 text-[11px] text-white tabular-nums"
 						style={{ transform: `translateX(-50%) scale(${scale}) translateY(8px)` }}>
 						{Math.round(box.width)} × {Math.round(box.height)}{angle ? ` · ${angle}°` : ""}
-					</span>
+					</span>}
 				</div>
 			) : null}
 			{!panActive && snap && <div data-layer-snap={snap.guides.map(({ axis }) => axis).join(" ")}>

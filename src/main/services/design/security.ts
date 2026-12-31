@@ -14,6 +14,19 @@ export function isRelativePath(value: unknown): value is string {
     !value.split('/').includes('..')
   );
 }
+export function isNewDesignDirectory(rel: string): boolean {
+  if (!isRelativePath(rel) || rel.includes(':') || !rel.isWellFormed()) return false;
+  const parts = rel.split('/');
+  const leaf = parts.pop();
+  return (
+    !!leaf &&
+    /^[^.][^/]*\.vetd$/.test(leaf) &&
+    parts.every(
+      (p) => !!p && !p.startsWith('.') && p !== 'node_modules' && !/\.vetd(?:\.d)?$/i.test(p)
+    )
+  );
+}
+
 export function isThemeSourcePath(rel: string, root?: string): boolean {
   if (!isRelativePath(rel) || rel.includes(':')) return false;
   if (rel === 'theme.css') return root === undefined || /^[^.].*\.vetd$/.test(path.basename(root));

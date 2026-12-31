@@ -7,6 +7,9 @@ import type { PluginCommandSpawnExit, PluginCommandSpawnHandle } from '../vetta/
 import { designPaths } from './paths';
 
 const engines = new Map<string, { engineId: string; port: number }>();
+export function designEngineId(path: string): string | undefined {
+  return engines.get(path)?.engineId;
+}
 export async function engineRequest(request: DesignEngineRequest) {
   const result = await window.electronAPI.design.engine(request);
   if (!result.ok) throw new Error(result.error);

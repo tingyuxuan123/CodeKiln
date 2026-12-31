@@ -15,7 +15,12 @@ import { IGNORED_DIR_NAMES } from '../filesWorkspace';
 import { DesignServiceError, isErrno, MAX_FILE_BYTES, MAX_LIST_FILES, tooLarge } from './errors';
 import { mimeType, readBounded } from './files';
 import { resolveDesignRoot } from './roots';
-import { checkedPath, isFrameSourcePath, isThemeSourcePath } from './security';
+import {
+  checkedPath,
+  isFrameSourcePath,
+  isNewDesignDirectory,
+  isThemeSourcePath,
+} from './security';
 
 // 同一画框可能由主窗口、独立窗口经不同的 session/project 根访问。按规范文件路径排队。
 const mutations = new Map<string, Promise<void>>();
@@ -101,6 +106,21 @@ export async function designFsAtRoot(
       await rename(from, to);
     });
     return { ok: true };
+  }
+  if (request.op === 'reserveDesign') {
+    if (!isNewDesignDirectory(request.rel))
+      throw new DesignServiceError('PERMISSION_DENIED', 'Expected a new .vetd bundle');
+    const created = await mutateFiles(root, [request.rel], 'createOnly', async (directory) => {
+      await mkdir(path.dirname(directory), { recursive: true });
+      try {
+        await mkdir(directory);
+        return true;
+      } catch (error) {
+        if (isErrno(error, 'EEXIST')) return false;
+        throw error;
+      }
+    });
+    return { ok: true, created };
   }
   if (request.op === 'createFrameSource' || request.op === 'deleteFrameSource') {
     if (!isFrameSourcePath(request.rel, root))

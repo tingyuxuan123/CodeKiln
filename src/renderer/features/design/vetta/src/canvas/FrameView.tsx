@@ -23,6 +23,7 @@ export type FrameDragEdge = ResizeEdge | "move";
  * 都会让每次画布重渲染都变成「全部 N 个 frame 重渲染」，memo 直接失效。
  */
 interface FrameViewProps {
+	studio?: boolean;
 	frame: VetdFrameEntry;
 	referenceOpacity?: 0 | 0.2;
 	port: number;
@@ -137,6 +138,7 @@ export const FrameView = memo(function FrameView({
 	getZoom,
 	bridge,
 	selected,
+	studio,
 	entered,
 	interactive,
 	resizable,
@@ -481,8 +483,9 @@ export const FrameView = memo(function FrameView({
 			    选中的 ring 是 box-shadow，会跟着圆角走。 */}
 			<div
 				className={`relative h-full w-full overflow-hidden ring-offset-0 ${
-					selected ? "ring-2 ring-[var(--vetd-selected)]" : ""
+					studio ? 'vetd-studio-frame' : selected ? "ring-2 ring-[var(--vetd-selected)]" : ""
 				}`}
+				data-studio-selected={studio && selected ? '' : undefined}
 				style={{ borderRadius: radius, contain: "layout style" }}
 			>
 				{/* 位图态下 iframe 根本不挂：留着 display:none 的 iframe 等于把整个
@@ -573,7 +576,7 @@ export const FrameView = memo(function FrameView({
 
 			{/* 尺寸标签（Figma 行为）：只在选中时出现在 frame 正下方，平时不占视觉噪音。
 			    和标题栏一样反向缩放，任何缩放下都是同样大小。 */}
-			{selected ? (
+			{selected && studio ? <div data-frame-size="" className="vetd-dimension">{Math.round(rect.width)} × {Math.round(rect.height)}</div> : selected ? (
 				<div
 					className="pointer-events-none absolute left-1/2 whitespace-nowrap rounded-[4px] bg-primary px-1.5 py-0.5 text-[10px] font-medium leading-none text-primary-foreground"
 					style={{
@@ -611,7 +614,8 @@ export const FrameView = memo(function FrameView({
 						// biome-ignore lint/a11y/noStaticElementInteractions: resize handle
 						<div
 							key={edge}
-							className={`absolute z-10 size-2 rounded-full border border-[var(--vetd-selected)] bg-white ${className}`}
+							data-frame-handle={studio && (edge.length===2 || frame.expanded)?edge:undefined}
+							className={`absolute z-10 size-2 ${studio ? edge.length===2 || frame.expanded ? 'vetd-studio-handle' : 'opacity-0' : 'rounded-full border border-[var(--vetd-selected)] bg-white'} ${className}`}
 							style={{ transform: `scale(${labelScale})` }}
 							onPointerDown={(event) => beginDrag(event, edge)}
 							onPointerMove={moveDrag}

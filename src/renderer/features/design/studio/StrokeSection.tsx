@@ -1,8 +1,11 @@
 import { useTranslation } from '@vetta-org/plugin-sdk';
+import { Plus } from 'lucide-react';
 import { useState } from 'react';
-import { ColorField, control, NumberField } from '../vetta/src/canvas/LayerFields';
+import { ColorField, LayerChoice, NumberField } from '../vetta/src/canvas/LayerFields';
 import { parseStroke } from '../vetta/src/vetd/layer-style';
 import { type EdgeMode, EdgeModes, type LayerControlProps } from './AutoLayoutSection';
+import { studioAction } from './controls';
+import { useIsStudio } from './ThemeTokensContext';
 import { useStudioStrings } from './useStudioStrings';
 
 const sides = ['borderTop', 'borderRight', 'borderBottom', 'borderLeft'] as const;
@@ -14,6 +17,7 @@ const stroke = ({ width, kind, color }: typeof empty) =>
 export function StrokeSection({ layer: { style }, actions }: LayerControlProps) {
   const { t: vt } = useTranslation();
   const { t } = useStudioStrings();
+  const studio = useIsStudio();
   const outline = parseStroke(style.outline);
   const border = parseStroke(style.border);
   const hasSides = sides.some((key) => style[key] !== undefined);
@@ -55,23 +59,35 @@ export function StrokeSection({ layer: { style }, actions }: LayerControlProps) 
       ),
     };
   };
+  if (studio && !width)
+    return (
+      <div className="flex items-center justify-between">
+        <h4 className="font-medium">{vt('layer.stroke')}</h4>
+        <button
+          type="button"
+          className={studioAction}
+          aria-label={vt('layer.stroke')}
+          onClick={() => actions.commit(uniform({ ...source, width: 1 }))}
+        >
+          <Plus size={15} />
+        </button>
+      </div>
+    );
   return (
     <section className="grid grid-cols-2 gap-2">
       <h4 className="self-center font-medium">{vt('layer.stroke')}</h4>
-      <select
-        className={`${control} text-xs`}
-        aria-label={vt('layer.strokePosition')}
+      <LayerChoice
+        label={vt('layer.strokePosition')}
         value={outline ? 'outside' : 'inside'}
-        onChange={(e) => {
+        options={[
+          { value: 'inside', label: vt('layer.strokeInside') },
+          { value: 'outside', label: vt('layer.strokeOutside') },
+        ]}
+        onChange={(value) => {
           setMode('all');
-          actions.commit(
-            uniform({ ...source, width: width || 1 }, e.currentTarget.value === 'outside')
-          );
+          actions.commit(uniform({ ...source, width: width || 1 }, value === 'outside'));
         }}
-      >
-        <option value="inside">{vt('layer.strokeInside')}</option>
-        <option value="outside">{vt('layer.strokeOutside')}</option>
-      </select>
+      />
       {!outline && (
         <div className="col-span-2 flex items-center justify-between">
           <span className="text-muted-foreground">{vt('layer.strokeWidth')}</span>
@@ -117,24 +133,24 @@ export function StrokeSection({ layer: { style }, actions }: LayerControlProps) 
           })}
         </div>
       )}
-      <select
-        className={`${control} text-xs ${mode !== 'all' ? 'col-span-2' : ''}`}
-        aria-label={vt('layer.strokeStyle')}
+      <LayerChoice
+        className={mode !== 'all' ? 'col-span-2' : ''}
+        label={vt('layer.strokeStyle')}
         value={kind}
-        onChange={(e) => actions.commit(paint({ kind: e.currentTarget.value }))}
-      >
-        {['solid', 'dashed', 'dotted'].map((value) => (
-          <option key={value} value={value}>
-            {vt(`layer.${value}`)}
-          </option>
-        ))}
-      </select>
+        onChange={(kind) => actions.commit(paint({ kind }))}
+        options={['solid', 'dashed', 'dotted'].map((value) => ({
+          value,
+          label: vt(`layer.${value}`),
+        }))}
+      />
       <div className="col-span-2">
         <ColorField
           name="strokeColor"
           value={color}
           actions={actions}
           patch={(color) => paint({ color })}
+          onRemove={() => actions.commit(uniform({ ...source, width: 0 }))}
+          removeLabel={vt('layer.clearStroke')}
         />
       </div>
     </section>

@@ -22,6 +22,11 @@ export interface ComposerPayload {
   leadingFile?: boolean;
 }
 
+/** Local session commands must reach their parser without any host-supplied reference text. */
+export function acceptsComposerContext(text: string): boolean {
+  return !/^\/(?:compact|goal|plan)(?:\s|$)/.test(text.trimStart());
+}
+
 export function extractMentionQuery(text: string, cursor: number): string | null {
   for (let index = cursor - 1; index >= 0; index--) {
     const character = text[index];

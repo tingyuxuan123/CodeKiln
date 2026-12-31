@@ -211,7 +211,7 @@ import { createSessionFastMode } from './fastMode';
 import { OperationGate } from './gate';
 import { createGoalTools } from './goal';
 import { readHarnessRuleFiles, resolveHarnessSkillRoots } from './harnessAssets';
-import { type ContextMessage, sanitizeContextMessages } from './imageContext';
+import { imageContextExtension } from './imageContext';
 import { legacyMemoryReviewContext } from './legacyMemoryReviewHistory';
 import { McpManager } from './mcp';
 import { partitionMcpNamespaces } from './mcpNames';
@@ -771,17 +771,7 @@ export async function createSessionResourceLoader(options: {
       outputLimitRecoveryExtension,
       microcompactExtension(options.microcompact),
       legacyMemoryReviewContext,
-      {
-        name: 'image-context',
-        hidden: true,
-        factory: (pi) => {
-          pi.on('context', (event) => ({
-            messages: sanitizeContextMessages(
-              event.messages as unknown as ContextMessage[]
-            ) as unknown as typeof event.messages,
-          }));
-        },
-      } satisfies InlineExtension,
+      imageContextExtension,
       ...piDocsAvailabilityExtensions(),
       ...(options.remoteSsh
         ? [
@@ -2321,7 +2311,10 @@ export class SessionSupervisor {
               usage.tokens,
               next.contextWindow,
               managed.session.settingsManager.getCompactionSettings(next)
-            )
+            ) &&
+            // 换模预检直接调用手动 compact()，也要先排除 Pi 重算已折叠原文的误报。
+            (!managed.contextEngine ||
+              managed.contextEngine.needsFallbackCompaction(managed.session))
           ) {
             // compact() 先 await abort() 再设置 SDK 的压缩状态；持门避免下一条 prompt 抢跑。
             await this.runCompaction(managed);
@@ -2982,6 +2975,7 @@ export class SessionSupervisor {
         ? contextEngineInlineExtension({
             cwd,
             manager,
+            microcompact: this.microcompactOptions,
             resident: async () =>
               residentSnapshot(await this.memoryClient.call(identity, { type: 'memory-resident' })),
             remote: (tool, args, signal) =>

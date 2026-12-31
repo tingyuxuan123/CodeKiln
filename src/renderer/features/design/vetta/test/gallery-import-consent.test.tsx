@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const fake = vi.hoisted(() => ({
   picked: [] as { name: string; data: string }[],
   create: vi.fn(async (_name: string) => ({ path: '/designs/imported' })),
-  stat: vi.fn(async () => null),
+  reserveDesign: vi.fn(async () => true),
   write: vi.fn(async () => {}),
   open: vi.fn(async () => {}),
   notify: vi.fn(),
@@ -18,7 +18,7 @@ vi.mock('@vetta-org/plugin-sdk', () => {
 vi.mock('../src/plugin-context', () => ({
   getPluginCtx: () => ({
     official: { projects: { create: fake.create }, dialog: { openFiles: async () => fake.picked } },
-    fs: { stat: fake.stat, writeFile: fake.write },
+    fs: { reserveDesign: fake.reserveDesign, writeFile: fake.write },
     ui: { setWorkspaceViewHeader: vi.fn() },
   }),
   notify: fake.notify,
@@ -79,6 +79,7 @@ describe('gallery import consent before executable project creation', () => {
     expect(fake.open).not.toHaveBeenCalled();
     await clickByText('gallery.action.cancel');
     expect(document.querySelector('[data-slot="dialog-popup"]')).toBeNull();
+    expect(fake.reserveDesign).not.toHaveBeenCalled();
     expect(fake.create).not.toHaveBeenCalled();
     expect(fake.open).not.toHaveBeenCalled();
   });
@@ -89,6 +90,7 @@ describe('gallery import consent before executable project creation', () => {
     expect(document.body.textContent).toContain('npm');
     await clickByText('gallery.action.import');
     expect(fake.create).toHaveBeenCalledOnce();
+    expect(fake.reserveDesign).toHaveBeenCalledExactlyOnceWith('/designs/imported/test.vetd');
     expect(fake.write).toHaveBeenCalled();
     expect(fake.open).toHaveBeenCalledWith({ cwd: '/designs/imported', vetdPath: '/designs/imported/test.vetd' });
   });

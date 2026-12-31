@@ -44,6 +44,53 @@
 	background-size: var(--vetd-dot-pitch) var(--vetd-dot-pitch);
 }
 
+.vetd-canvas-bg[data-studio-surface] {
+	--vetd-selection-line: 1px;
+	--vetd-selected: var(--brand);
+	--vetd-canvas: light-dark(color-mix(in oklab, var(--foreground) 7%, var(--background)), color-mix(in oklab, var(--background) 84%, black));
+}
+.vetd-studio-frame {
+	box-shadow: 0 1px 4px color-mix(in oklab, black 7%, transparent), 0 2px 12px color-mix(in oklab, black 3%, transparent);
+}
+.vetd-studio-frame[data-studio-selected] {
+	outline: calc(1px * var(--vetd-lscale, 1)) solid var(--vetd-selected);
+}
+.vetd-dimension {
+	position: absolute;
+	z-index: 11;
+	pointer-events: none;
+	white-space: nowrap;
+	top: 100%;
+	left: 50%;
+	transform-origin: center top;
+	transform: translateX(-50%) scale(var(--vetd-lscale, 1)) translateY(7px);
+	font: 500 11px/18px var(--font-sans, sans-serif);
+	font-variant-numeric: tabular-nums;
+	border-radius: 4px;
+	padding-inline: 6px;
+	background: var(--vetd-selected);
+	color: var(--brand-foreground);
+}
+.vetd-studio-handle::after {
+	content: '';
+	position: absolute;
+	width: 7px;
+	height: 7px;
+	left: 0.5px;
+	top: 0.5px;
+	border: 1px solid var(--vetd-selected);
+	background: white;
+	pointer-events: none;
+}
+.vetd-studio-handle:hover::after { transform: scale(1.2); }
+.vetd-text-guide {
+	position: absolute;
+	inset: auto 0 12%;
+	height: calc(1px * var(--vetd-lscale, 1));
+	background: var(--vetd-selected);
+	opacity: .55;
+}
+
 /* 指针附近的光晕（CanvasDotGlow）：同一张点阵再叠一层更亮的，用以指针为圆心的径向
    渐变做遮罩。位置只靠两个 CSS 变量，没有 JS 动画；淡入淡出是 opacity 过渡。
    点距、点的形状与底层完全一致，所以亮起来的就是底下那些点本身。 */

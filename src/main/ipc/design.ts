@@ -1,5 +1,6 @@
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { MOONVY_SYNC_FILE, parseMoonvySync } from '@shared/design/moonvySync';
 import { toDesignSdkPath } from '@shared/design/paths';
 import type {
   DesignCanvasPresence,
@@ -14,6 +15,7 @@ import { setDesignCanvasCwds } from '../services/agentHost';
 import { DesignCaptureService } from '../services/design/capture';
 import { DesignEngineService } from '../services/design/engine';
 import { DesignServiceError, failure } from '../services/design/errors';
+import { readBounded } from '../services/design/files';
 import { listDesignFonts } from '../services/design/fonts';
 import { designFs, designOpenFiles, designSaveAs } from '../services/design/fs';
 import { DesignGitSyncService } from '../services/design/gitSync';
@@ -229,8 +231,8 @@ export function createDesignHandlers(deps: {
         : invalid();
     }),
     moonvy: guard(async (event, raw) => {
-      mainOnly(event);
       const request = parseMoonvy(raw);
+      if (request?.op !== 'cancel' && !request?.engineId) mainOnly(event);
       if (!request || !deps.moonvy) return invalid();
       const owner = event.sender.id;
       imports.get(owner)?.abort();
@@ -238,8 +240,24 @@ export function createDesignHandlers(deps: {
       const controller = new AbortController();
       imports.set(owner, controller);
       try {
+        if (request.engineId) {
+          const dir = deps.engine.ownedDirectory(owner, request.engineId);
+          if (!dir) throw new DesignServiceError('PERMISSION_DENIED', 'No live design engine');
+          const source = await checkedPath(dir, MOONVY_SYNC_FILE, 'createOnly');
+          const sync = parseMoonvySync((await readBounded(source, 1024 * 1024)).toString('utf8'));
+          if (
+            controller.signal.aborted ||
+            sync?.url !== request.url ||
+            deps.engine.ownedDirectory(owner, request.engineId) !== dir
+          )
+            throw new DesignServiceError(
+              'PERMISSION_DENIED',
+              'Moonvy source does not belong to this design'
+            );
+        }
         const result = await deps.moonvy(request, controller.signal);
-        return controller.signal.aborted
+        return controller.signal.aborted ||
+          (request.engineId && !deps.engine.ownedDirectory(owner, request.engineId))
           ? { ok: false, code: 'ABORTED', error: 'Moonvy import cancelled' }
           : result;
       } finally {

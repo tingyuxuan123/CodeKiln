@@ -5,7 +5,7 @@ import type { ReactNode } from "react";
 import type { CornerDensity } from "./responsive";
 import { ExportMenu, type MaterialAction, type MaterialProgress } from "./ExportMenu";
 
-interface CanvasCornerActionsProps {
+export interface CanvasCornerActionsProps {
 	inline?: boolean;
 	/** 查看模式的横幅压在画布顶部，按钮组要给它让位。 */
 	offsetTop: number;

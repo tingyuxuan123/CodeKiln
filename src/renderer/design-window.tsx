@@ -1,5 +1,7 @@
+import type { AttachedImage } from '@shared/types/agent';
 import type {
   DesignWindowChat,
+  DesignWindowChatChange,
   DesignWindowInfo,
   DesignWindowLaunch,
   DesignWindowState,
@@ -7,6 +9,8 @@ import type {
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
 import { TitleBar } from '@/components/app/TitleBar';
+import { createComposerDrafts } from '@/components/chat/composerDraft';
+import { OauthCredentialBootstrap } from '@/components/oauth/OauthCredentialBootstrap';
 import { ToastProvider } from '@/components/ui/toast';
 import {
   currentDesignConversation,
@@ -22,8 +26,10 @@ import { createWindowConnection } from '@/features/design/host/window-connection
 import { useCanvasContribution } from '@/features/design/mounts/CanvasMount';
 import { DesignGlobalSlots } from '@/features/design/mounts/DesignGlobalSlots';
 import { bindDesignWindowSession, setDesignViewingSession } from '@/features/design/runtime';
+import { selectedDesignPrompt } from '@/features/design/studio/chat-selection';
 import { DesignWorkbench } from '@/features/design/studio/DesignWorkbench';
 import { StudioAiDrawer } from '@/features/design/studio/StudioAiDrawer';
+import type { StudioSelectionContext } from '@/features/design/studio/StudioShell';
 import {
   getCanvasController,
   onCanvasController,
@@ -33,6 +39,7 @@ import { useI18n } from '@/i18n';
 import { PluginThemeHost } from '@/plugins/PluginThemeHost';
 import { useSettingsStore } from '@/stores/settings';
 import '@/features/design/vetta/src/style.css';
+import '@/features/design/studio/workbench.css';
 import './styles/globals.css';
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -52,28 +59,76 @@ function DesignWindowApp() {
   const [state, setState] = React.useState<WindowState>(null);
   const [chat, setChat] = React.useState<DesignWindowChat | null>(null);
   const [streaming, setStreaming] = React.useState(false);
+  const [selection, setSelection] = React.useState<StudioSelectionContext | null>(null);
+  const [changing, setChanging] = React.useState(false);
+  const [drafts] = React.useState(() => createComposerDrafts());
+  // Keep the editor, IME and attachments alive while Main assigns the first session id.
+  const firstOwner = React.useRef<string | null>(null);
+  const draftKey =
+    state && 'cwd' in state && state.sessionId && state.sessionId !== firstOwner.current
+      ? state.sessionId
+      : 'initial';
   const [aiOpen, setAiOpen] = React.useState(false);
-  const [draft, setDraft] = React.useState('');
+  const [injectedDraft, setInjectedDraft] = React.useState<string>();
+  const consumeDraft = React.useCallback(() => setInjectedDraft(undefined), []);
   const [sending, setSending] = React.useState(false);
   const [chatError, setChatError] = React.useState<string>();
   const connection = React.useRef<ReturnType<typeof createWindowConnection> | null>(null);
-  const send = React.useCallback(async (text: string, fresh = false) => {
+  const send = React.useCallback(
+    async (
+      text: string,
+      fresh = false,
+      context?: StudioSelectionContext,
+      images?: AttachedImage[]
+    ) => {
+      const target = connection.current;
+      if (!target) return false;
+      setSending(true);
+      setChatError(undefined);
+      try {
+        if (fresh) await target.ensure(true);
+        const result = await target.send(selectedDesignPrompt(text, context), fresh, images);
+        if (result.status === 'failed')
+          throw new Error(result.error ?? 'Unable to send design brief');
+        return true;
+      } catch (error) {
+        setChatError(messageOf(error));
+        return false;
+      } finally {
+        setSending(false);
+      }
+    },
+    []
+  );
+  const configure = async (change: DesignWindowChatChange) => {
     const target = connection.current;
-    if (!target) return;
-    setSending(true);
+    if (!target || changing || sending || streaming) return;
+    setChanging(true);
     setChatError(undefined);
     try {
-      if (fresh) await target.ensure(true);
-      const result = await target.send(text, fresh);
-      if (result.status === 'failed')
-        throw new Error(result.error ?? 'Unable to send design brief');
-      setDraft((value) => (value.trim() === text.trim() ? '' : value));
+      await target.configure(change);
     } catch (error) {
       setChatError(messageOf(error));
     } finally {
-      setSending(false);
+      setChanging(false);
     }
-  }, []);
+  };
+  const manageChat = async (action: 'switch' | 'stop', id?: string, run?: number) => {
+    const target = connection.current;
+    if (!target || !state || !('cwd' in state) || !state.sessionId || changing) return;
+    setChanging(true);
+    setChatError(undefined);
+    try {
+      if (action === 'stop' && run) await target.stop(run);
+      else if (action === 'switch' && !streaming && !sending && state.projectId) {
+        await target.change(id, Boolean(drafts.get(draftKey)));
+      }
+    } catch (error) {
+      setChatError(messageOf(error));
+    } finally {
+      setChanging(false);
+    }
+  };
   const toggleAi = () => {
     setAiOpen(!aiOpen);
     if (!aiOpen) {
@@ -91,7 +146,8 @@ function DesignWindowApp() {
     let boundCwd: string | null = null;
     let projectId: string | undefined;
     const api = window.electronAPI.designWindow;
-    const replay = createDesignActivityReplay();
+    let replay = createDesignActivityReplay();
+    let earlyReplay = createDesignActivityReplay();
     const ready = () => Boolean(boundCwd && getCanvasController(boundCwd));
     const stopCanvas = onCanvasController((controller) => {
       if (controller && ready())
@@ -136,12 +192,19 @@ function DesignWindowApp() {
       } else if (info.sessionId) {
         cwd = await bindDesignWindowSession(info.sessionId, info.streaming, host);
       } else throw new Error('Missing design window binding');
-      if (disposed || currentDesignConversation().cwd !== cwd)
+      if (
+        disposed ||
+        currentDesignConversation().cwd !== cwd ||
+        currentDesignConversation().id !== info.sessionId
+      )
         throw new Error('Design project moved');
       bound = info.sessionId;
       boundCwd = cwd;
       if (info.sessionId !== null) {
+        firstOwner.current ??= info.sessionId;
         const update = early?.sessionId === bound ? early : undefined;
+        replay = update ? earlyReplay : createDesignActivityReplay();
+        earlyReplay = createDesignActivityReplay();
         const running = update?.streaming ?? info.streaming;
         setStreaming(running);
         setChat(update?.chat ?? info.chat ?? null);
@@ -155,16 +218,18 @@ function DesignWindowApp() {
     connection.current = target;
     // 主窗口推来的运行状态与工具活动（画布的「修改中 / 已更新」和备注派活闸门）。
     const stop = api.onState((update) => {
-      if (!bound) {
+      if (update.sessionId !== bound) {
+        // A freshly rebound session can publish before info()/registerRuntime finish.
+        // Keep its activity separate; neither the transcript nor tool paths may cross owners.
+        if (early?.sessionId !== update.sessionId) earlyReplay.clear();
         early =
           update.chat || !early?.chat || early.sessionId !== update.sessionId
             ? update
             : { ...update, chat: early.chat };
-        replay.accept(update.events, false);
-        if (!update.streaming) replay.clear();
+        earlyReplay.accept(update.events, false);
+        if (!update.streaming) earlyReplay.clear();
         return;
       }
-      if (update.sessionId !== bound) return;
       if (update.chat) setChat(update.chat);
       setStreaming(update.streaming);
       syncDesignConversationActivity(update.sessionId, update.streaming);
@@ -179,10 +244,15 @@ function DesignWindowApp() {
         setPendingDesignPath(`${base}${folder}/${request.name}`, boundCwd);
         return;
       }
-      setDraft(request.text);
       setAiOpen(true);
-      if (request.kind === 'prompt') void send(request.text, true);
-      else void target.ensure(true).catch((error) => setChatError(messageOf(error)));
+      if (request.kind === 'prompt') {
+        void send(request.text, true).then((accepted) => {
+          if (!disposed && !accepted) setInjectedDraft(request.text);
+        });
+      } else {
+        setInjectedDraft(request.text);
+        void target.ensure(true).catch((error) => setChatError(messageOf(error)));
+      }
     };
     let stopLaunch: (() => void) | undefined;
     const init = async () => {
@@ -211,6 +281,7 @@ function DesignWindowApp() {
       stop();
       stopCanvas();
       replay.clear();
+      earlyReplay.clear();
     };
   }, [send]);
   const tab = useCanvasContribution();
@@ -231,6 +302,7 @@ function DesignWindowApp() {
       data-slot="design-window"
     >
       <PluginThemeHost />
+      {aiOpen && <OauthCredentialBootstrap />}
       {(!state || 'error' in state || !tab) && <TitleBar title={title} />}
       <div className="flex min-h-0 flex-1 overflow-hidden bg-background">
         {state && 'error' in state ? (
@@ -247,15 +319,28 @@ function DesignWindowApp() {
               cwd={state.cwd}
               projectName={project}
               aiOpen={aiOpen}
+              sending={sending}
+              streaming={streaming}
+              onSelectionChange={setSelection}
               onToggleAi={toggleAi}
               aiDrawer={
                 <StudioAiDrawer
                   chat={chat}
+                  cwd={state.cwd}
+                  sessionId={state.sessionId}
+                  projectId={state.projectId}
+                  selection={selection}
+                  changing={changing}
+                  onChangeSession={(id) => void manageChat('switch', id)}
+                  onStop={(run) => void manageChat('stop', undefined, run)}
                   streaming={streaming}
-                  draft={draft}
-                  onDraftChange={setDraft}
+                  drafts={drafts}
+                  draftKey={draftKey}
+                  injectedDraft={injectedDraft}
+                  onDraftConsumed={consumeDraft}
+                  onConfigure={(change) => void configure(change)}
                   onClose={() => setAiOpen(false)}
-                  onSend={send}
+                  onSend={(text, context, images) => send(text, false, context, images)}
                   error={chatError}
                   sending={sending}
                   onOpenConversation={() =>

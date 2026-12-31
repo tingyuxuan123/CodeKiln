@@ -1,5 +1,7 @@
 import { useTranslation } from "@vetta-org/plugin-sdk";
 import { type JSX, useRef, useState } from "react";
+import { useStudioShell } from "../../../studio/StudioShell";
+import { StudioSelect } from "../../../studio/controls/StudioSelect";
 import type { InteractionMode } from "../vetd/interaction-mode";
 import { CAPSULE_CLASS, CapsuleButton, PLAIN_CLASS } from "./Capsule";
 import { type DeviceChoice } from "./device-choice";
@@ -83,6 +85,7 @@ export function InteractionToolbar({
 	onOpenExternal,
 }: InteractionToolbarProps) {
 	const { t } = useTranslation();
+	const studio = useStudioShell();
 	const deviceRef = useRef<HTMLDivElement | null>(null);
 	const [deviceOpen, setDeviceOpen] = useState(false);
 	return (
@@ -97,7 +100,11 @@ export function InteractionToolbar({
 					<span className={`${PLAIN_CLASS} min-w-0 max-w-40 shrink px-2.5 font-normal`} title={path}>
 						<span className="truncate">{path}</span>
 					</span>
-					<label className={`${PLAIN_CLASS} min-w-0 max-w-48 shrink px-2.5`}>
+					{studio ? (
+						<StudioSelect label={t('interaction.pages')} placeholder={t('interaction.pages')}
+							className="w-auto min-w-0 max-w-40 shrink bg-transparent" value={currentFrameId ?? ''}
+							options={frames.map(({id,title}) => ({value:id,label:title}))} onChange={onPickFrame} />
+					) : <label className={`${PLAIN_CLASS} min-w-0 max-w-48 shrink px-2.5`}>
 						<select
 							value={currentFrameId ?? ""}
 							onChange={(event) => event.target.value && onPickFrame(event.target.value)}
@@ -112,7 +119,7 @@ export function InteractionToolbar({
 								</option>
 							))}
 						</select>
-					</label>
+					</label>}
 				</div>
 			)}
 			<div className="ml-auto flex shrink-0 items-center justify-end gap-1.5">

@@ -18,7 +18,6 @@ interface Commands {
 		replaceImage?(asset: string): void;
 		command(action: TreeCommand): void;
 		escape(): void;
-		icons(): void;
 	};
 	props: LayerEditorProps;
 	source: string | null;
@@ -131,10 +130,10 @@ export function useLayerCommands({ props, source, layers, ordered, structural, s
 		if ((panActive && !handActive) || !(event.target instanceof HTMLElement) || event.target.closest("input,textarea,select,[contenteditable=true],[data-layer-menu]")) return;
 		if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
 		if (props.studio && studioActions) {
-			const { left, right, tools } = props.studio;
+			const { left, right } = props.studio;
 			const target = event.target;
 			if (target.closest("[role=dialog],[role=menu],[role=listbox],[role=combobox],[role=textbox],[contenteditable]:not([contenteditable=false]),[popover]")) return;
-			if (![containerRef.current, left, right, tools].some((node) => node?.contains(target)) && !target.closest("[data-layer-surface],[data-studio-tools]")) return;
+			if (![containerRef.current, left, right].some((node) => node?.contains(target)) && !target.closest("[data-layer-surface]")) return;
 			const key = event.key.toLowerCase(), mod = event.ctrlKey || event.metaKey;
 			if (key === "escape" && (handActive || tool !== "select" || (selectedIndices.length && !target.closest("[data-layer-surface]")))) {
 				event.preventDefault(); event.stopPropagation();
@@ -148,11 +147,7 @@ export function useLayerCommands({ props, source, layers, ordered, structural, s
 				if (!event.repeat) studioActions.command(key === "a" ? "autoLayout" : event.shiftKey ? "ungroup" : "group");
 				return;
 			}
-			if (!mod && !event.shiftKey && !event.altKey && key === "i") {
-				event.preventDefault(); event.stopPropagation();
-				if (!event.repeat) { choose("select"); studioActions.icons(); }
-				return;
-			}
+			if (!mod && !event.altKey && !event.shiftKey && ['r','o','l','t','i','v','h'].includes(key)) return;
 			// Frame actions, zoom and search remain owned by DesignCanvas.
 			if (mod && ["0", "1", "2", "+", "=", "-"].includes(key)) return;
 			if (!selectedIndices.length && (mod || key === "delete" || key === "backspace")) return;
@@ -195,7 +190,7 @@ export function useLayerCommands({ props, source, layers, ordered, structural, s
 		container?.addEventListener("keydown", shortcut, true);
 		return () => container?.removeEventListener("keydown", shortcut, true);
 	}, [containerRef, !!props.studio]);
-	const loadImage = async (file: File, replaceIndex?: number) => {
+	const loadImage = async (file: File, replaceIndex?: number, placement?:LayerBox) => {
 		if (!importImage || !source || !(replaceIndex === undefined ? drawable : structural || studioActions?.replaceImage)) return;
 		if (replaceIndex !== undefined && (locked.has(replaceIndex) || selectedIndices.length !== 1 || selectedIndices[0] !== replaceIndex || layers[replaceIndex]?.kind !== "image")) return;
 		const token = ++request.current;
@@ -210,6 +205,7 @@ export function useLayerCommands({ props, source, layers, ordered, structural, s
 				return;
 			}
 			image.current = path;
+			if (placement) { draw("image",placement); return; }
 			choose("image");
 		} catch (error) {
 			if (valid()) notify({ message: t("canvas.assets.uploadFailed"), error });

@@ -87,8 +87,8 @@ function persistentDraft(value: unknown): ComposerDraft | undefined {
   };
 }
 
-/** 编辑时同步更新内存，停顿后才投影持久化字段、序列化并写入。 */
-export function createComposerDrafts(storage: () => DraftStorage) {
+/** 不提供 storage 时仅保留宿主内存草稿；独立窗口不能覆盖主窗口的同名会话草稿。 */
+export function createComposerDrafts(storage?: () => DraftStorage) {
   const memory = new Map<string, ComposerDraft>();
   const pending = new Map<string, ComposerDraft>();
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -105,13 +105,14 @@ export function createComposerDrafts(storage: () => DraftStorage) {
     cancel(focusKey);
     memory.delete(focusKey);
     try {
-      storage().removeItem(key(focusKey));
+      storage?.().removeItem(key(focusKey));
     } catch {
       /* Best effort. */
     }
   }
 
   function flush(focusKey?: string) {
+    if (!storage) return;
     for (const [id, draft] of pending) {
       if (focusKey !== undefined && id !== focusKey) continue;
       cancel(id);
@@ -142,8 +143,9 @@ export function createComposerDrafts(storage: () => DraftStorage) {
   const onVisibility = () => {
     if (document.hidden || document.visibilityState === 'hidden') flush();
   };
-  if (typeof window !== 'undefined') window.addEventListener('beforeunload', flushAll);
-  if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisibility);
+  if (storage && typeof window !== 'undefined') window.addEventListener('beforeunload', flushAll);
+  if (storage && typeof document !== 'undefined')
+    document.addEventListener('visibilitychange', onVisibility);
 
   return {
     flush,
@@ -156,7 +158,7 @@ export function createComposerDrafts(storage: () => DraftStorage) {
     },
     get(focusKey: string): ComposerDraft | undefined {
       const current = memory.get(focusKey);
-      if (current) return current;
+      if (current || !storage) return current;
       try {
         const draft = persistentDraft(JSON.parse(storage().getItem(key(focusKey)) ?? 'null'));
         if (draft) memory.set(focusKey, draft);
@@ -176,6 +178,7 @@ export function createComposerDrafts(storage: () => DraftStorage) {
         !draft.recipient;
       if (empty) return remove(focusKey);
       memory.set(focusKey, draft);
+      if (!storage) return;
       pending.set(focusKey, draft);
       clearTimeout(timer);
       timer = setTimeout(flushAll, 200);

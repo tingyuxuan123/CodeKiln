@@ -4,11 +4,15 @@ import {
   type ImageFilters,
   parseFilters,
 } from '@design-engine/src/layer-style';
+import { useTranslation } from '@vetta-org/plugin-sdk';
 import { Crop } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { NumberField } from '../vetta/src/canvas/LayerFields';
 import type { LayerControlProps } from './AutoLayoutSection';
+import { StudioSegmented } from './controls';
+import { StudioInspectorActionContext } from './StudioShell';
+import { useIsStudio } from './ThemeTokensContext';
 import { useStudioStrings } from './useStudioStrings';
 
 const adjustments = [
@@ -104,6 +108,15 @@ export function ImageCropSection({ layer, actions }: LayerControlProps) {
   const { t } = useStudioStrings();
   const [target, setTarget] = useState<Element | null>(null);
   const [open, setOpen] = useState(false);
+  const studio = useIsStudio();
+  const { t: vt } = useTranslation();
+  const { cropRequest } = useContext(StudioInspectorActionContext);
+  const handled = useRef(cropRequest);
+  useEffect(() => {
+    if (!studio || cropRequest === handled.current) return;
+    handled.current = cropRequest;
+    setOpen(true);
+  }, [cropRequest, studio]);
   const drag = useRef<{ id: number; x: number; y: number; left: number; top: number } | null>(null);
   const [x, y] = String(layer.style.objectPosition ?? '50% 50%')
     .split(/ +/)
@@ -134,16 +147,41 @@ export function ImageCropSection({ layer, actions }: LayerControlProps) {
   }, [open, layer.index]);
   return (
     <>
-      <button
-        type="button"
-        className="flex h-7 items-center justify-center gap-1.5 rounded-md bg-muted/65 hover:bg-accent aria-pressed:bg-selection aria-pressed:text-selection-foreground"
-        aria-label={t(open ? 'Finish cropping' : 'Crop image')}
-        aria-pressed={open}
-        onClick={() => setOpen(!open)}
-      >
-        <Crop size={14} />
-        {t(open ? 'Finish cropping' : 'Crop image')}
-      </button>
+      {studio ? (
+        <StudioSegmented
+          label={vt('layer.objectFit')}
+          value={open ? 'crop' : String(layer.style.objectFit ?? (layer.crop ? 'crop' : 'fill'))}
+          options={[
+            ...['cover', 'contain', 'fill'].map((value) => ({
+              value,
+              label: vt(`layer.objectFit.${value}`),
+            })),
+            {
+              value: 'crop',
+              label: t(open ? 'Finish cropping' : 'Crop image'),
+              icon: <Crop size={14} />,
+            },
+          ]}
+          onChange={(value) => {
+            if (value === 'crop') setOpen(!open);
+            else {
+              setOpen(false);
+              actions.commit({ style: { objectFit: value } });
+            }
+          }}
+        />
+      ) : (
+        <button
+          type="button"
+          className="flex h-7 items-center justify-center gap-1.5 rounded-md bg-muted/65 hover:bg-accent aria-pressed:bg-selection aria-pressed:text-selection-foreground"
+          aria-label={t(open ? 'Finish cropping' : 'Crop image')}
+          aria-pressed={open}
+          onClick={() => setOpen(!open)}
+        >
+          <Crop size={14} />
+          {t(open ? 'Finish cropping' : 'Crop image')}
+        </button>
+      )}
       {open && (
         <div className="grid grid-cols-2 gap-1">
           <NumberField

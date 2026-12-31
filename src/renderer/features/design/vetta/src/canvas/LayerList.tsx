@@ -1,6 +1,7 @@
 import { useTranslation } from "@vetta-org/plugin-sdk";
-import { ChevronRight, Circle, Eye, EyeOff, Group, Image, ListFilter, Lock, LockOpen, Minus, Search, Square, Type } from "lucide-react";
+import { ChevronRight, Circle, Eye, EyeOff, Group, Image, ListFilter, Lock, LockOpen, Minus, Search, Shapes, Square, Type } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type DragEvent } from "react";
+import { useStudioLayerTree } from "../../../studio/StudioLayerTreeProvider";
 import type { OpenLayerMenu } from "./LayerContextMenu";
 import type { EditableLayer } from "../vetd/layer-source";
 import type { DropPosition } from "../vetd/layer-structure";
@@ -11,6 +12,9 @@ import { layerVisible } from "./layer-gestures";
 export type ElementTree = { key: string; path: number[]; simple?: boolean; branch: boolean }[];
 
 interface Props {
+	sourceVersion?: string;
+	sourceOf?(index: number): string | undefined;
+	tagOf?(index: number): string | undefined;
 	layers: readonly EditableLayer[];
 	selectedIndices: readonly number[];
 	locked: ReadonlySet<number>;
@@ -75,8 +79,9 @@ export function LayerPath({ layers, tree, index, onPick }: Pick<Props, "layers" 
 	</nav>;
 }
 
-export function LayerList({ layers, selectedIndices, locked, structural, onPick, onMenu, renaming, setRenaming, onRename, onReorder, onCommand, tree, onVisibility, onMove, canMove, canContain }: Props) {
+export function LayerList({ layers, selectedIndices, locked, structural, onPick, onMenu, renaming, setRenaming, onRename, onReorder, onCommand, tree, onVisibility, onMove, canMove, canContain, sourceOf, tagOf, sourceVersion }: Props) {
 	const { t } = useTranslation();
+	const studio = useStudioLayerTree();
 	const [query, setQuery] = useState("");
 	const [simple, setSimple] = useState(true);
 	const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
@@ -85,17 +90,70 @@ export function LayerList({ layers, selectedIndices, locked, structural, onPick,
 	const list = useRef<HTMLDivElement>(null);
 	const selected = selectedIndices.at(-1);
 	const activeIndices = new Set(selectedIndices);
-	const needle = query.trim().toLowerCase();
-	const simplify = (i: number) => simple && !needle && !activeIndices.has(i) && tree?.[i].simple && layers[i].style.visibility !== "hidden";
-	const entries = (tree ? layers : [...layers].reverse()).filter(({ index }) => {
+	const needle = (studio?.query ?? query).trim().toLowerCase();
+	const ancestors = new Set(studio ? selectedIndices.flatMap((i) => tree?.[i]?.path ?? []) : []);
+	const simplify = (i: number) => (studio?.simple ?? simple) && !needle && !ancestors.has(i) && !activeIndices.has(i) && tree?.[i].simple && layers[i].style.visibility !== "hidden";
+	const visible = (tree ? layers : [...layers].reverse()).filter(({ index }) => {
 		if (!tree || needle) return true;
 		return !simplify(index) && !tree[index].path.some((i) => !simplify(i) && collapsed.has(tree[i].key));
 	}).map((layer) => {
 		const type = layerType(layer);
 		const name = layer.name || layer.text?.trim() || `${t(`layer.${type}`)} ${layer.index + 1}`;
 		return { layer, type, name };
-	}).filter(({ name, layer, type }) => !needle || layer.index === renaming || [name, layer.text, type, t(`layer.${type}`), layer.kind, t(`layer.${layer.kind}`),
-		type === "shape" ? t("layer.rect") : ""].join(" ").toLowerCase().includes(needle));
+	});
+	const matches = new Set<number>();
+	if (needle) for (const { name, layer, type } of visible) {
+		if (layer.index !== renaming && ![name, layer.text, type, t(`layer.${type}`), layer.kind, t(`layer.${layer.kind}`),
+			type === "shape" ? t("layer.rect") : ""].join(" ").toLowerCase().includes(needle)) continue;
+		matches.add(layer.index);
+		if (studio) for (const parent of tree?.[layer.index].path ?? []) matches.add(parent);
+	}
+	const entries = needle ? visible.filter(({layer}) => matches.has(layer.index)) : visible;
+	const reportMatch = studio?.setLiveMatch;
+	useLayoutEffect(() => {
+		if (!reportMatch || !needle || !entries.length) return;
+		reportMatch(needle);
+		return () => reportMatch(null);
+	}, [reportMatch, needle, entries.length]);
+	const lastCollapse = useRef(studio?.collapse);
+	useLayoutEffect(() => {
+		if (lastCollapse.current === studio?.collapse) return;
+		lastCollapse.current = studio?.collapse;
+		setCollapsed(new Set(tree?.filter((node) => node.branch).map((node) => node.key)));
+	}, [studio?.collapse, tree]);
+	// A static row can only request an action. Resolve its source against the current live
+	// selection after restoration. Never toggle or rename by a stale DOM/list index.
+	useEffect(() => {
+		const task = studio?.request.current;
+		const slot = list.current?.closest<HTMLElement>("[data-studio-layer-tree]");
+		if (!studio || !task || !slot || slot.dataset.studioLayerTree !== task.frameId || selected === undefined || selectedIndices.length !== 1) return;
+		studio.request.current = null;
+		if (slot.dataset.revision !== String(task.revision) || sourceVersion !== task.sourceVersion) return;
+		const unique = (target: string) => {
+			const found = layers.filter((layer) => target === (sourceOf?.(layer.index) ?? `frames/${task.frameId}.tsx:${layer.line}:${layer.column ?? 0}`));
+			return found.length === 1 ? found[0].index : undefined;
+		};
+		if (unique(task.target) !== selected) return;
+		const action = task.action;
+		if (typeof action === "object" && "moveTo" in action) {
+			const destination = unique(action.moveTo);
+			if (destination === undefined || destination === selected || locked.has(selected) || locked.has(destination) || needle || (!structural && !canMove?.(selected)) || tree?.[destination]?.path.includes(selected)) return;
+			if (action.where === "inside" && !canContain?.(destination)) return;
+			if (tree || action.where === "inside") onMove?.(selected, destination, action.where);
+			else {
+				const to = dropTarget(layers.map((item) => item.index), selected, destination, action.where === "before");
+				if (selected !== to) onReorder?.(selected, to);
+			}
+		} else if (typeof action === "object") {
+			list.current?.querySelector(`[data-layer-row="${selected}"]`)?.dispatchEvent(new MouseEvent("contextmenu", {clientX: action.x, clientY: action.y, bubbles: true, cancelable: true}));
+		} else if (action === "lock") onCommand?.(selected, "lock");
+		else if (!locked.has(selected)) {
+			if (action === "rename") {
+				if (structural || canMove?.(selected)) setRenaming(selected);
+			} else if (onVisibility) onVisibility(selected);
+			else onCommand?.(selected, "visibility");
+		}
+	});
 	useLayoutEffect(() => {
 		if (!tree || selected === undefined) return;
 		setCollapsed((old) => {
@@ -124,29 +182,29 @@ export function LayerList({ layers, selectedIndices, locked, structural, onPick,
 		return { index, where };
 	};
 	return <>
-		<div className="mx-2 mt-1 flex shrink-0 items-center gap-1">
+		{!studio && <div className="mx-2 mt-1 flex shrink-0 items-center gap-1">
 		<label className="flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-md bg-muted/60 px-2 text-muted-foreground focus-within:ring-1 focus-within:ring-[var(--vetd-selected)]">
 			<Search size={13} /><input type="search" aria-label={t("layer.search")} placeholder={t("layer.search")} value={query}
 				onChange={(e) => setQuery(e.target.value)} className="min-w-0 flex-1 select-text bg-transparent text-foreground outline-none" />
 		</label>
 		{tree && <button type="button" aria-pressed={simple} title={t("layer.simplify")} aria-label={t("layer.simplify")}
 			className={`${button} aria-pressed:bg-selection aria-pressed:text-selection-foreground`} onClick={() => setSimple(!simple)}><ListFilter size={14} /></button>}
-		</div>
-		<div className="min-h-0 overflow-y-auto overscroll-contain p-1.5" ref={list}>
-			{!entries.length && needle && <p className="p-2 text-muted-foreground">{t("layer.noMatches")}</p>}
+		</div>}
+		<div className={studio ? "min-w-0" : "min-h-0 overflow-y-auto overscroll-contain p-1.5"} ref={list}>
+			{!studio && !entries.length && needle && <p className="p-2 text-muted-foreground">{t("layer.noMatches")}</p>}
 			{entries.map(({ layer, name, type }) => {
 				const { index, style } = layer;
 				const hidden = style.visibility === "hidden";
 				const frozen = locked.has(index);
 				const mutable = !frozen && (structural || (!!onMove && !!canMove?.(index)));
-				const Icon = icons[type];
+				const Icon = studio && (tagOf?.(index) ?? layer.tag) === "svg" ? Shapes : icons[type];
 				const active = activeIndices.has(index);
 				const node = tree?.[index];
-				const depth = node && !needle ? node.path.filter((i) => !simplify(i)).length : 0;
+				const depth = node && (!needle || studio) ? node.path.filter((i) => !simplify(i)).length : 0;
 				const expanded = !node || !collapsed.has(node.key);
 				const toggle = expanded ? "layer.collapseBranch" : "layer.expandBranch";
-				return <div key={node?.key ?? index} style={node ? { paddingLeft: 2 + Math.min(7, depth) * 10 } : undefined}
-					className={`group relative flex h-8 items-center rounded-md pl-2 pr-1 ${active ? "bg-selection text-selection-foreground" : "hover:bg-accent"}`}
+				return <div key={node?.key ?? index} style={node || studio ? { paddingLeft: (studio ? 14 : 2) + Math.min(7, depth) * (studio ? 12 : 10) } : undefined}
+					className={`group relative flex ${studio ? "h-[28px]" : "h-8"} items-center rounded-md pl-2 pr-1 ${active ? "bg-selection text-selection-foreground" : studio && ancestors.has(index) ? "bg-selection/30 hover:bg-accent" : "hover:bg-accent"}`}
 					draggable={mutable && !needle && renaming === null}
 					onDragStart={(event) => {
 						if (!mutable || needle) return;
@@ -172,6 +230,7 @@ export function LayerList({ layers, selectedIndices, locked, structural, onPick,
 							if (expanded) next.add(node.key); else next.delete(node.key);
 							setCollapsed(next);
 						}}><ChevronRight size={13} className={`motion-safe:transition-transform motion-safe:duration-150 ${expanded ? "rotate-90" : ""}`} /></button> : <span className="w-4 shrink-0" />)}
+					{studio && (!node || needle) && <span className="w-4 shrink-0"/>}
 					{renaming === index ? <Rename initial={name} commit={(next) => { setRenaming(null); if (next && next !== name) onRename?.(index, next); }} /> :
 						<button type="button" title={name} aria-pressed={active} data-layer-row={index}
 							className={`flex h-full min-w-0 flex-1 items-center gap-2 text-left ${hidden ? "opacity-45" : ""}`}
@@ -186,13 +245,14 @@ export function LayerList({ layers, selectedIndices, locked, structural, onPick,
 									onPick(layer, active ? next : [...next, index]);
 								} else onPick(layer);
 							}} onDoubleClick={(e) => { if (!e.ctrlKey && !e.metaKey && !e.shiftKey && mutable) setRenaming(index); }}>
-							<Icon className="size-3.5 shrink-0 text-muted-foreground" /><span className="min-w-0 truncate">{name}</span>
+							<Icon className={`size-3.5 shrink-0 ${studio && active ? "text-selection-foreground" : "text-muted-foreground"}`}
+								onDoubleClick={studio ? (event) => { event.stopPropagation(); if (!event.shiftKey && !event.metaKey && !event.ctrlKey) studio.fit.current?.(); } : undefined}/><span className="min-w-0 truncate">{name}</span>
 						</button>}
 					{onCommand && <><button type="button" className={`${button} ${frozen ? "" : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100"}`}
 						title={t(frozen ? "layer.unlock" : "layer.lock")} aria-label={t(frozen ? "layer.unlock" : "layer.lock")} onClick={() => onCommand(index, "lock")}>
 						{frozen ? <Lock size={13} /> : <LockOpen size={13} />}
 					</button></>}
-					{(onVisibility || onCommand) && <button type="button" className={button} disabled={frozen} title={t(hidden ? "layer.show" : "layer.hide")} aria-label={t(hidden ? "layer.show" : "layer.hide")} onClick={() => onVisibility ? onVisibility(index) : onCommand?.(index, "visibility")}>
+					{(onVisibility || onCommand) && <button type="button" className={`${button} ${studio && !hidden ? "opacity-0 group-hover:opacity-100 focus-visible:opacity-100" : ""}`} disabled={frozen} title={t(hidden ? "layer.show" : "layer.hide")} aria-label={t(hidden ? "layer.show" : "layer.hide")} onClick={() => onVisibility ? onVisibility(index) : onCommand?.(index, "visibility")}>
 						{hidden ? <EyeOff size={14} /> : <Eye size={14} />}
 					</button>}
 				</div>;

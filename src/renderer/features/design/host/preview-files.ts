@@ -88,6 +88,15 @@ function boundContext(
     createFrameSource: undefined,
     deleteFrameSource: undefined,
     replaceThemeCss: undefined,
+    async reserveDesign(path) {
+      await validate();
+      const result = unwrap(
+        await window.electronAPI.design.fs({ op: 'reserveDesign', root: ref, rel: relative(path) })
+      );
+      if (!('created' in result) || typeof result.created !== 'boolean')
+        throw new Error('Missing design reservation result');
+      return result.created;
+    },
     async stat(path) {
       await validate();
       const result = unwrap(

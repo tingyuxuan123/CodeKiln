@@ -115,6 +115,9 @@ function session(options: Record<string, unknown>) {
   const listeners = new Set<(event: { type: string; [key: string]: unknown }) => void>();
   const value = {
     model: options.model as NonNullable<AgentSession['model']>,
+    agent: {},
+    systemPrompt: 'test',
+    getAllTools: () => [],
     getActiveToolNames: () => [...activeTools],
     setActiveToolsByName: (names: string[]) => {
       activeTools = [...names];
@@ -364,6 +367,50 @@ describe('SessionSupervisor compact failure', () => {
       expect(compactStates()).toEqual(['start', 'end']);
       expect(live.prompt).toHaveBeenCalledExactlyOnceWith('next message', undefined);
     });
+  });
+
+  it.each([false, true])('自主模式切模型只在投影也放不下时兜底（超限：%s）', async (over) => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'enso-autonomous-switch-'));
+    const events: AgentWorkerEvent[] = [];
+    const supervisor = new SessionSupervisor({
+      emit: (event) => events.push(event),
+      agentDir: dir,
+      sessionDir: dir,
+    });
+    try {
+      const real = await vi.importActual<typeof import('@earendil-works/pi-coding-agent')>(
+        '@earendil-works/pi-coding-agent'
+      );
+      const manager = real.SessionManager.inMemory(dir);
+      manager.appendMessage({ role: 'user', content: 'earlier', timestamp: 1 });
+      manager.appendMessage({
+        role: 'user',
+        content: over ? 'x'.repeat(200_000) : 'small',
+        timestamp: 2,
+      });
+      const sdk = await import('@earendil-works/pi-coding-agent');
+      vi.mocked(sdk.SessionManager.create).mockReturnValueOnce(manager);
+      supervisor.handleCommand({
+        type: 'spawn-parent',
+        identity: parent,
+        cwd: dir,
+        model: { ...model, contextWindow: 200_000 },
+        compactStrategy: 'autonomous-range',
+      });
+      await waitFor(events, 'parent-ready');
+      const live = mocks.sessions[0] as ReturnType<typeof session>;
+      live.contextTokens = 120_000;
+      supervisor.handleCommand({
+        type: 'set-model',
+        identity: parent,
+        model: { ...model, modelId: 'small', contextWindow: 40_000 },
+      });
+      await waitFor(events, 'model-changed');
+      expect(live.compact).toHaveBeenCalledTimes(over ? 1 : 0);
+    } finally {
+      await supervisor.shutdown();
+      await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 30 });
+    }
   });
 
   it('装载层压缩策略互斥：同一会话只挂一个 compact 扩展', async () => {

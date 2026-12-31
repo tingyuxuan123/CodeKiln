@@ -5,9 +5,8 @@ import { moonvyFrame } from "@shared/design/moonvyLayers";
 import { LayerEditor, type LayerEditorProps } from "../src/canvas/LayerEditor";
 import { LayerLocks } from "../src/canvas/layer-locks";
 import { parseLayers } from "../src/vetd/layer-source";
-import { blankFrameSource } from "../src/vetd/scaffold";
 import { elementRules, updateElementRule, type ElementLayer } from "@design-engine/src/element-styles";
-import { elementRevision } from "@design-engine/src/source-revision";
+import { elementRevision, verificationHash } from "@design-engine/src/source-revision";
 import { createLayerPreview } from "@design-engine/src/layer-preview";
 import type { LayerRemap, LayerTransition } from "../src/vetd/layer-remap";
 
@@ -77,13 +76,13 @@ async function mount(initial = source, slowSave?: Promise<boolean>, unmeasured: 
 }
 
 function studioHost() {
-	const [left, right, tools] = Array.from({ length: 3 }, () => document.createElement("div"));
+	const [left, right] = Array.from({ length: 2 }, () => document.createElement("div"));
 	const body = document.createElement("div");
 	body.dataset.studioBody = "";
-	body.append(left, right, tools);
+	body.append(left, right);
 	document.body.append(body);
 	cleanups.push(() => body.remove());
-	return { left, right, tools, onSelection: vi.fn(), onAsk: vi.fn(), onBusyChange: vi.fn(), onToolChange: vi.fn() };
+	return { left, right, onSelection: vi.fn(), onAsk: vi.fn(), onBusyChange: vi.fn(), onCommandDone: vi.fn() };
 }
 
 it("studios portal without fitting or taking over frame gestures, consume each local pick once and retire the inspector on Escape", async () => {
@@ -93,7 +92,7 @@ it("studios portal without fitting or taking over frame gestures, consume each l
 	expect(view.commitViewport).not.toHaveBeenCalled();
 	expect(host.querySelector("[data-layer-panel]")).toBeNull();
 	expect(studio.left.querySelectorAll("[data-layer-row]")).toHaveLength(2);
-	expect(studio.tools.querySelector('[data-layer-tool="rect"]')).toBeTruthy();
+	expect(host.querySelector('[data-layer-tool]')).toBeNull();
 	expect(studio.right.childElementCount).toBe(0);
 	expect(surface.style.pointerEvents).toBe("none");
 	props.studio!.pick = { x: 302, y: 423, deep: true, nonce: 1, hover: true };
@@ -102,7 +101,7 @@ it("studios portal without fitting or taking over frame gestures, consume each l
 	expect(studio.right.childElementCount).toBe(0);
 	props.studio!.pick = { x: 302, y: 423, deep: true, nonce: 2 };
 	await render(0);
-	expect(studio.onSelection).toHaveBeenLastCalledWith({ targets: [expect.stringContaining("frames/home.tsx:")], box: { x: 300, y: 420, width: 150, height: 30 }, anchor: expect.objectContaining({ kind: "element", frameId: "home", element: expect.objectContaining({ text: "立即查询", source: expect.stringContaining("frames/home.tsx:") }) }) });
+	expect(studio.onSelection).toHaveBeenLastCalledWith({ fileVersion: verificationHash(source), targets: [expect.stringContaining("frames/home.tsx:")], box: { x: 300, y: 420, width: 150, height: 30 }, anchor: expect.objectContaining({ kind: "element", frameId: "home", element: expect.objectContaining({ text: "立即查询", source: expect.stringContaining("frames/home.tsx:") }) }) });
 	expect(surface.style.pointerEvents).toBe("auto");
 	expect(studio.right.childElementCount).toBe(1);
 	act(() => { surface.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
@@ -127,7 +126,7 @@ it.each(["g", "A"])("runs %s from a portal layer row as a single structural edit
 	expect(read()).toContain(key === "g" ? 'data-layer-name="编组"' : 'data-layer-name="自动布局"');
 });
 
-it("draws into a selected measured container; Escape steps up from the tools and the tree, not the frame", async () => {
+it("accepts a single top-bar drawing in a measured container; Escape steps up the tree, not the frame", async () => {
 	const studio = studioHost();
 	const file = 'export default () => <main className="flex"><section><span>Hello</span></section></main>';
 	const items: ElementLayer[] = ["main", "section", "span"].map((tag, i) => ({
@@ -135,7 +134,7 @@ it("draws into a selected measured container; Escape steps up from the tools and
 		source: `frames/home.tsx:1:${file.indexOf("<" + tag)}`, revision: elementRevision(file),
 		style: { left: i * 8, top: i * 8, width: 160, height: 64 },
 	}));
-	const { props, world, read, render } = await mount(file, undefined, false, undefined, items, studio);
+	const { props, read, render } = await mount(file, undefined, false, undefined, items, studio);
 	props.bridge = { ...props.bridge, hitElementLayers: async () => [items[2].key, items[1].key, items[0].key] };
 	props.studio!.pick = { x: 20, y: 25, deep: false, nonce: 1 };
 	await render(0);
@@ -149,21 +148,13 @@ it("draws into a selected measured container; Escape steps up from the tools and
 	expect(studio.onSelection).toHaveBeenCalledTimes(count);
 	await studioKey(row(2), "Escape");
 	expect(row(1).getAttribute("aria-pressed")).toBe("true");
-	const rect = studio.tools.querySelector<HTMLButtonElement>('[data-layer-tool="rect"]')!;
-	expect(rect.disabled).toBe(false);
-	act(() => rect.click());
-	expect(studio.onToolChange).toHaveBeenLastCalledWith(true);
-	await studioKey(rect, "Escape");
-	expect(row(1).getAttribute("aria-pressed")).toBe("true");
-	await studioKey(rect, "Escape");
+	await studioKey(row(1), "Escape");
 	expect(row(0).getAttribute("aria-pressed")).toBe("true");
 	act(() => row(1).click());
-	act(() => rect.click());
-	const surface = world.querySelector<HTMLElement>("[data-layer-surface]")!;
-	for (const type of ["pointerdown", "pointerup"]) await act(async () => {
-		surface.dispatchEvent(new PointerEvent(type, { clientX: 15, clientY: 15, bubbles: true, pointerId: 3, button: 0 }));
-	});
-	expect(studio.onBusyChange.mock.calls).toEqual([[true], [false]]);
+	props.studio!.command={frameId:'home',type:'draw',tool:'rect',box:{left:15,top:15,width:120,height:80}};
+	await render(1);
+	await render(1);
+	expect(studio.onCommandDone).toHaveBeenCalledOnce();
 	expect(read()).toMatch(/<span>Hello<\/span><div style=\{\{"width":120,"height":80,"background":"#d9d9d9"\}\} \/><\/section>/);
 });
 
@@ -211,7 +202,7 @@ it.each([false, true])("Ctrl-click targets the frontmost layer; popup keys do no
 	studio.right.append(popup);
 	await studioKey(button, "Delete");
 	await studioKey(button, "r");
-	expect(studio.onToolChange).not.toHaveBeenCalledWith(true);
+	expect(studio.onCommandDone).not.toHaveBeenCalled();
 	expect(saveLayerEdit).not.toHaveBeenCalled();
 	popup.remove();
 	await studioKey(surface, "Delete");
@@ -249,28 +240,6 @@ it.each(["before", "inside", "after", "delete"])("executes measured tree %s agai
 		expect(read()).toContain(where === "inside" ? "<aside ><span>One</span></aside>" : where === "after" ? "<aside /><span>One</span>" : "<span>One</span><aside />");
 	}
 	expect(saveLayerEdit).toHaveBeenCalledOnce();
-});
-
-it("opens the icon picker on I, searches in Chinese and inserts an inline SVG without importing a package", async () => {
-	const studio = studioHost();
-	const { read, saveLayerEdit } = await mount(blankFrameSource("白板", 750, 1547), undefined, false, undefined, [], studio);
-	const tool = studio.tools.querySelector<HTMLButtonElement>('[data-layer-tool="icon"]')!;
-	expect(tool).toBeTruthy();
-	await studioKey(tool, "i");
-	await act(async () => { await import("../../studio/IconPickerPopover"); });
-	const input = document.querySelector<HTMLInputElement>('[data-studio-icons] input')!;
-	act(() => {
-		Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "首页");
-		input.dispatchEvent(new Event("input", { bubbles: true }));
-	});
-	const home = document.querySelector<HTMLButtonElement>('[data-studio-icons] button[aria-label="House"]')!;
-	expect(home).toBeTruthy();
-	await act(async () => home.click());
-	expect(saveLayerEdit).toHaveBeenCalledOnce();
-	expect(read()).toContain('<svg viewBox="0 0 24 24"');
-	expect(read()).toContain('<path d=');
-	expect(read()).not.toContain("import");
-	expect(document.querySelector("[data-studio-icons]")).toBeNull();
 });
 
 it("fits a background canvas before its first ResizeObserver notification", async () => {
@@ -931,6 +900,26 @@ it("渲染态列表可增减不连续图层，区间选择后仅移动中间项�
 	expect(world.querySelector<HTMLElement>('[data-layer-member="1"]')?.style.left).toBe("82px");
 });
 
+it('工作台流式单层拖角只改动实际调整的轴，拖动位置不会固定布局尺寸',async()=>{
+	const studio={...studioHost(),snap:false};
+	const {world,read,saveLayerEdit}=await mount(dynamic,undefined,false,undefined,blocks,studio);
+	clickRow(studio.left.querySelector<HTMLButtonElement>('[data-layer-row="0"]')!);
+	const surface=world.querySelector<HTMLElement>('[data-layer-surface]')!;
+	surface.setPointerCapture=vi.fn();
+	const drag=async(selector:string,x:number,y:number)=>{
+		const target=surface.querySelector<HTMLElement>(selector)!;
+		expect(target).toBeTruthy();
+		for(const [type,el,clientX,clientY] of [['pointerdown',target,10,20],['pointerup',surface,x,y]] as const)await act(async()=>{
+			el.dispatchEvent(new PointerEvent(type,{bubbles:true,button:0,pointerId:3,clientX,clientY}));
+		});
+	};
+	expect(surface.querySelectorAll('.vetd-studio-handle')).toHaveLength(4);
+	await drag('[data-layer-handle=nw]',7,20);
+	expect(elementRules(read())?.[0].style).toMatchObject({width:46,left:-6});
+	expect(elementRules(read())?.[0].style).not.toHaveProperty('height');
+	expect(saveLayerEdit).toHaveBeenCalledOnce();
+});
+
 it("渲染态异步命中支持 Shift 点选、整体拖动预览取消和方向键，不把流式尺寸写死", async () => {
 	const { props, world, row, render, read, saveLayerEdit } = await mount(dynamic, undefined, false, undefined, blocks);
 	props.bridge.hitElementLayers = vi.fn(async (_, x) => [blocks[x < 80 ? 0 : 1].key]);
@@ -1155,6 +1144,24 @@ it("展开后即使首次测量仍是旧高度，iframe resize 也会重新测�
 	expect(resized.size).toBe(1);
 	close();
 	expect(resized.size).toBe(0);
+});
+
+it.each([false, true])("同一批次的跨进程重测不能覆盖刚选中或刚清空的图层（清空：%s）", async clear => {
+	const studio = studioHost();
+	const { props, render, world, saveLayerEdit } = await mount(dynamic, undefined, false, undefined, blocks, studio);
+	const row = () => studio.left.querySelector<HTMLButtonElement>('[data-layer-row="0"]')!;
+	if (clear) act(() => row().click());
+	const response = Promise.withResolvers<ElementLayer[]>();
+	vi.mocked(props.bridge.readElementLayers).mockReturnValueOnce(response.promise);
+	await render(1);
+	await act(async () => {
+		if (clear) row().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+		else row().click();
+		response.resolve([blocks[1], blocks[0], blocks[2]]);
+		await response.promise;
+	});
+	expect(world.querySelector<HTMLElement>('[data-layer-selection]')?.dataset.layerSelection).toBe(clear ? undefined : '1');
+	expect(saveLayerEdit).not.toHaveBeenCalled();
 });
 
 it("重测时只移动下标不丢选中项的输入草稿和面板状态；切换元素才重置", async () => {

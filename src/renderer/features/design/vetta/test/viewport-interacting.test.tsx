@@ -93,6 +93,26 @@ afterEach(async () => {
 	vi.unstubAllGlobals();
 });
 
+it('双击定位平滑过渡只提交终点，滚轮或改选打断后旧动画不能抢回视口',async()=>{
+	const target={x:200,y:50,zoom:2};
+	await act(async()=>controller.flyTo(target));
+	await advance(75);await paintFrame();
+	expect(controller.viewportRef.current.zoom).toBeGreaterThan(1);
+	expect(controller.viewportRef.current.zoom).toBeLessThan(2);
+	expect(commits).toEqual([]);
+	await advance(220);await paintFrame();
+	expect(commits).toEqual([2]);
+	expect(controller.viewportRef.current).toEqual(target);
+	await act(async()=>controller.flyTo({x:25,y:25,zoom:4}));
+	await act(async()=>controller.applyWheel(wheel({deltaY:5})));
+	await advance(300);await paintFrame();
+	expect(controller.viewportRef.current).toEqual({...target,y:45});
+	await act(async()=>controller.flyTo({x:25,y:25,zoom:4}));
+	await act(async()=>controller.commitViewport(target));
+	await advance(300);await paintFrame();
+	expect(controller.viewportRef.current).toEqual(target);
+});
+
 it("缩放途中一直算「操作中」，停下之后自己落回", async () => {
 	expect(controller.interacting).toBe(false);
 

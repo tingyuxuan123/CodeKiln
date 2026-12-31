@@ -1,8 +1,14 @@
-import { resolveChatModel, scopedDefaultModels } from '@shared/defaultModel';
+import { isUsableModel, resolveChatModel, scopedDefaultModels } from '@shared/defaultModel';
+import { resolveCustomModelView } from '@shared/modelCatalog';
+import { visibleThinkingLevels } from '@shared/modelThinking';
+import type { AttachedImage } from '@shared/types/agent';
+import type { DesignWindowChatChange } from '@shared/types/design';
+import { findVirtualModel } from '@shared/virtualModels';
 import { addSidePanelDesign, setSidePanelDesignVisible } from '@/lib/sidePanelDock';
+import { useModelDirectoryStore } from '@/stores/modelDirectory';
 import { readMaterializedProviders } from '@/stores/modelDirectory/useProviders';
 import { oauthCredentialContext, useOauthCredentialStore } from '@/stores/oauthCredentials';
-import { useSessionsStore } from '@/stores/sessions';
+import { type Conversation, useSessionsStore } from '@/stores/sessions';
 import { sessionWorkspaceCwd } from '@/stores/sessions/workspaceCwd';
 import { useSettingsStore } from '@/stores/settings';
 import { useSidePanelStore } from '@/stores/sidePanel';
@@ -19,6 +25,7 @@ import { insertDesignComposerText, setDesignPromptAttachment } from './composer'
 import { currentDesignConversation, type DesignContextHost } from './context';
 import { designPaths, resolveDesignRoot } from './paths';
 import { updateDesignUi, useDesignRegistry } from './registry';
+import { canChangeChat } from './studio-chats';
 import { openStudioProject } from './studio-host';
 import { translate } from './translation';
 import { closeDesignGallery, openDesignGallery } from './workspace-view';
@@ -38,24 +45,11 @@ export function designConversationCwd(id: string): string | undefined {
   return sessionWorkspaceCwd(project, id, state.conversations);
 }
 
-/**
- * 主窗口里把一段派活交给指定会话：忙碌闸门、Composer 同款模型解析、经 sessions store 发送。
- * 主窗口画布与独立设计窗口的转发请求共用这一条路径。
- */
-export async function deliverDesignPrompt(
-  id: string,
-  text: string,
-  skipIfStreaming: boolean
-): Promise<SendPromptResult> {
-  const state = useSessionsStore.getState();
-  const session = state.conversations[id];
-  const cwd = designConversationCwd(id);
-  if (!session || !cwd) throw new Error('Design conversation workspace is unavailable');
-  if (skipIfStreaming && (session.status === 'running' || session.spawning || session.compaction))
-    return { status: 'failed' };
+/** Same session → project → group → default resolution as the main Composer. */
+function designModel(session: Conversation) {
   const settings = useSettingsStore.getState();
   const project = settings.projects.find((item) => item.id === session.projectId);
-  const model = resolveChatModel({
+  return resolveChatModel({
     defaultModel: settings.defaultModel,
     ...scopedDefaultModels(project, settings.projectGroups),
     lastProviderId: session.lastProviderId,
@@ -64,17 +58,157 @@ export async function deliverDesignPrompt(
     credentials: oauthCredentialContext(useOauthCredentialStore.getState().snapshot),
     virtualModels: settings.virtualModels,
   });
+}
+
+export function designChatControls(id: string) {
+  const session = useSessionsStore.getState().conversations[id];
+  if (!session) return {};
+  const model = designModel(session);
+  return {
+    providerId: model.providerId ?? undefined,
+    model: model.modelId ?? undefined,
+    reasoningEnabled: session.reasoningEnabled ?? false,
+    thinkingLevel: session.thinkingLevel ?? 'medium',
+  };
+}
+
+/** Provider hydration and project defaults can change the effective model independently of chat. */
+export function watchDesignChatModels(refresh: () => void) {
+  const settings = useSettingsStore.subscribe((next, prev) => {
+    if (
+      next.defaultModel !== prev.defaultModel ||
+      next.projects !== prev.projects ||
+      next.projectGroups !== prev.projectGroups ||
+      next.providers !== prev.providers ||
+      next.virtualModels !== prev.virtualModels
+    )
+      refresh();
+  });
+  const credentials = useOauthCredentialStore.subscribe(refresh);
+  const directory = useModelDirectoryStore.subscribe(refresh);
+  return () => {
+    settings();
+    credentials();
+    directory();
+  };
+}
+
+/** Read catalog metadata before the final Main binding check. The returned mutation is synchronous. */
+export async function prepareDesignChatChange(id: string, change: DesignWindowChatChange) {
+  const idle = () => {
+    const c = useSessionsStore.getState().conversations[id];
+    if (
+      !c ||
+      c.parentId ||
+      c.btwParentId ||
+      c.archived ||
+      c.historyOnly ||
+      c.ended ||
+      c.workspaceMigrating ||
+      c.worktreeMissing ||
+      c.modelSwitchPending ||
+      c.pendingCapabilityAsks?.length ||
+      c.activeOauthAsk ||
+      !canChangeChat(c)
+    )
+      throw new Error('Design conversation changed or busy');
+    return c;
+  };
+  const initial = idle();
+  const resolve = (session: Conversation) => {
+    const selection = change.kind === 'model' ? change : designModel(session);
+    const providers = readMaterializedProviders();
+    const { virtualModels } = useSettingsStore.getState();
+    const credentials = oauthCredentialContext(useOauthCredentialStore.getState().snapshot);
+    if (
+      !selection.providerId ||
+      !selection.modelId ||
+      !isUsableModel(selection, providers, credentials, virtualModels)
+    )
+      throw new Error('The selected model is unavailable');
+    const target = findVirtualModel(virtualModels, selection)?.primary ?? selection;
+    const provider = providers.find((item) => item.id === target.providerId);
+    const row = provider?.models.find((item) => item.id === target.modelId);
+    if (!provider || !row) throw new Error('The selected model is unavailable');
+    return { provider, row };
+  };
+  const { provider, row } = resolve(initial);
+  const result = await window.electronAPI.providers.modelMeta({
+    ...(provider.oauthAccountKey ? { oauthAccountKey: provider.oauthAccountKey } : {}),
+    modelIds: [row.id],
+  });
+  const meta = result.ok
+    ? result.models.find((item) => item.modelId === row.id && item.source !== 'unknown')
+    : undefined;
+  // OAuth follows catalog metadata. Custom rows use the same override precedence as ModelPicker.
+  const capability = (model: typeof row) => {
+    const view = provider.oauthAccountKey ? undefined : resolveCustomModelView(model, meta);
+    const reasoning = view?.reasoning ?? meta?.reasoning;
+    const levels = view?.thinkingLevels ?? meta?.thinkingLevels;
+    if (
+      (change.kind === 'thinking' || (change.kind === 'reasoning' && change.enabled)) &&
+      (reasoning === false || levels?.length === 0)
+    )
+      throw new Error('This model does not support reasoning');
+    if (change.kind === 'thinking' && !visibleThinkingLevels(levels).includes(change.level))
+      throw new Error('Unsupported thinking level');
+    return {
+      reasoning,
+      declaredThinkingLevels:
+        view?.source.thinkingLevel === 'override' || meta?.thinkingLevels !== undefined
+          ? levels
+          : undefined,
+    };
+  };
+  capability(row);
+  return () => {
+    const current = idle();
+    const next = resolve(current);
+    if (
+      current.projectId !== initial.projectId ||
+      current.generation !== initial.generation ||
+      current.lastProviderId !== initial.lastProviderId ||
+      current.lastModelId !== initial.lastModelId ||
+      provider.id !== next.provider.id ||
+      provider.oauthAccountKey !== next.provider.oauthAccountKey ||
+      row.id !== next.row.id
+    )
+      throw new Error('Design conversation changed');
+    const limits = capability(next.row);
+    const store = useSessionsStore.getState();
+    if (change.kind === 'model') {
+      store.setModel(id, change.providerId, change.modelId, limits);
+      return;
+    }
+    if (change.kind === 'reasoning') store.setReasoning(id, change.enabled);
+    else store.setThinking(id, change.level);
+  };
+}
+
+/**
+ * 主窗口里把一段派活交给指定会话：忙碌闸门、Composer 同款模型解析、经 sessions store 发送。
+ * 主窗口画布与独立设计窗口的转发请求共用这一条路径。
+ */
+export async function deliverDesignPrompt(
+  id: string,
+  text: string,
+  skipIfStreaming: boolean,
+  images?: AttachedImage[],
+  failureRecovery?: 'caller'
+): Promise<SendPromptResult> {
+  const state = useSessionsStore.getState();
+  const session = state.conversations[id];
+  const cwd = designConversationCwd(id);
+  if (!session || !cwd) throw new Error('Design conversation workspace is unavailable');
+  if (skipIfStreaming && (session.status === 'running' || session.spawning || session.compaction))
+    return { status: 'failed' };
+  const model = designModel(session);
   if (model.source === 'none') throw new Error('Design prompt requires an available session model');
-  const error = await useSessionsStore.getState().send(
-    text,
-    {
-      providerId: model.providerId,
-      modelId: model.modelId,
-      cwd,
-    },
-    undefined,
-    id
-  );
+  const target = { providerId: model.providerId, modelId: model.modelId, cwd };
+  const error =
+    failureRecovery === 'caller'
+      ? await state.send(text, target, images, id, undefined, failureRecovery)
+      : await state.send(text, target, images, id);
   return error
     ? { status: 'failed', error: { message: error } }
     : { status: session.status === 'running' ? 'queued' : 'sent' };

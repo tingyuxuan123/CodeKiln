@@ -12,6 +12,8 @@ import {
   SettingsManager,
 } from '@earendil-works/pi-coding-agent';
 import { afterEach, vi } from 'vitest';
+import { imageContextExtension } from '../imageContext';
+import { microcompactExtension } from '../microcompact';
 import { contextEngineInlineExtension as makeEngine } from './extension';
 
 const cleanup: Array<() => void> = [];
@@ -23,7 +25,8 @@ afterEach(() => {
 type Step =
   | { name: string; args: ToolCall['arguments']; preamble?: string }
   | string
-  | { authFailure: true };
+  | { authFailure: true }
+  | { overflow: true };
 export async function sdk(
   steps: Step[],
   capacity = 100000,
@@ -33,6 +36,7 @@ export async function sdk(
   budgetOverrides?: {
     maxTokens?: number;
     configRef?: { contextWindow: number; maxTokens?: number; model?: string };
+    autoCompaction?: boolean;
   }
 ) {
   const root = mkdtempSync(join(tmpdir(), 'enso-context-sdk-'));
@@ -55,8 +59,12 @@ export async function sdk(
     requests.push(structuredClone(context as TranscriptContext));
     if (options?.signal?.aborted) cancelled.add(requests.at(-1)!);
     const stream = createAssistantMessageEventStream();
-    const step = steps.shift() ?? 'end';
-    if (typeof step !== 'string' && 'authFailure' in step) {
+    // Pi may summarize the history and the split turn in two separate calls.
+    const step =
+      budgetOverrides?.autoCompaction && session.isCompacting
+        ? 'short summary'
+        : (steps.shift() ?? 'end');
+    if (typeof step !== 'string' && ('authFailure' in step || 'overflow' in step)) {
       queueMicrotask(() =>
         stream.push({
           type: 'error',
@@ -69,7 +77,10 @@ export async function sdk(
             content: [],
             timestamp: Date.now(),
             stopReason: 'error',
-            errorMessage: 'Missing local auth',
+            errorMessage:
+              'overflow' in step
+                ? 'Your input exceeds the context window of this model'
+                : 'Missing local auth',
             usage: {
               input: 0,
               output: 0,
@@ -120,7 +131,9 @@ export async function sdk(
     stream.push({ type: 'done', reason: stopReason, message });
     return stream;
   });
+  const microcompact = { enabled: Boolean(budgetOverrides?.autoCompaction) };
   const engine = makeEngine({
+    microcompact,
     resident,
     cwd: root,
     manager,
@@ -144,14 +157,18 @@ export async function sdk(
     noSkills: true,
     noPromptTemplates: true,
     noThemes: true,
-    extensionFactories: [engine.extension],
+    extensionFactories: [
+      microcompactExtension(microcompact),
+      imageContextExtension,
+      engine.extension,
+    ],
   });
   await loader.reload();
   const { session } = await createAgentSession({
     cwd: root,
     agentDir: root,
     modelRuntime: runtime,
-    model,
+    model: budgetOverrides?.autoCompaction ? { ...model, contextWindow: capacity } : model,
     thinkingLevel: 'off',
     resourceLoader: loader,
     sessionManager: manager,
@@ -164,10 +181,12 @@ export async function sdk(
       : engine.tools,
     settingsManager: SettingsManager.inMemory({
       retry: { enabled: false },
-      compaction: { enabled: false },
+      compaction: budgetOverrides?.autoCompaction
+        ? { enabled: true, keepRecentTokens: 64 }
+        : { enabled: false },
     }),
   });
   engine.bind(session);
   cleanup.push(() => session.dispose());
-  return { session, requests, manager, engine, root };
+  return { session, requests, manager, engine, root, microcompact };
 }

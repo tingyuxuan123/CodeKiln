@@ -1,4 +1,6 @@
 import { useTranslation } from "@vetta-org/plugin-sdk";
+import { StudioColorRow, StudioNumberPill, studioPill, StudioSelect, type StudioSelectProps } from "../../../studio/controls";
+import { useIsStudio } from "../../../studio/ThemeTokensContext";
 import { themeReference } from "@design-engine/src/layer-style";
 import { Contrast } from "lucide-react";
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
@@ -79,6 +81,17 @@ function useDraft(value: string | null, patch: (raw: string) => LayerPatch, acti
 export const control = "flex h-8 min-w-0 items-center gap-1.5 rounded-md border border-transparent bg-muted/65 px-2 focus-within:border-[var(--vetd-selected)] has-[input[aria-invalid=true]]:border-destructive";
 const inputClass = "h-full min-w-0 flex-1 select-text bg-transparent text-xs text-foreground tabular-nums outline-none aria-invalid:text-destructive";
 
+/** Both modes share values and command handlers. Keep the legacy native control only in Code Dock. */
+export function LayerChoice(props: StudioSelectProps) {
+	const studio = useIsStudio();
+	if (studio) return <StudioSelect {...props} />;
+	return <select aria-label={props.label} title={props.label} className={`${control} text-xs ${props.className ?? ""}`} value={props.value} disabled={props.disabled}
+		onChange={(event) => props.onChange(event.currentTarget.value)}>
+		{props.placeholder && <option value="" disabled>{props.placeholder}</option>}
+		{props.options.map(option => <option key={option.value} value={option.value} disabled={option.disabled}>{option.label}</option>)}
+	</select>;
+}
+
 export function ToolButton({ name, active, onClick, children, disabled }: {
 	name: string; active?: boolean | "mixed"; onClick(): void; children: ReactNode; disabled?: boolean;
 }) {
@@ -131,6 +144,7 @@ interface FieldProps {
 
 export function Field({ name, value, actions, patch, short, unit, step, stepBase, color, label: explicitLabel }: FieldProps) {
 	const { t } = useTranslation();
+	const studio = useIsStudio();
 	const field = useDraft(value === null ? null : String(value), patch, actions, { step, stepBase });
 	const base = value === null || field.value === "" || field.value !== String(value) ? NaN : stepBase ?? Number(value);
 	const scrub = useLayerScrub(name, base, step, patch, actions);
@@ -142,9 +156,9 @@ export function Field({ name, value, actions, patch, short, unit, step, stepBase
 		name === "left" || name === "top" ? "invalidPosition" :
 		["width", "height", "fontSize", "lineHeight"].includes(name) ? "invalidSize" : name.startsWith("padding") ? "invalidPadding" : "invalid";
 	return (
-		<div className={`${control} relative ${invalid ? "mb-6" : ""}`} title={label}>
+		<div className={`${studio ? studioPill : control} relative ${invalid ? "mb-6" : ""}`} title={label}>
 			{short !== "" && <span {...scrub.bind} className="shrink-0 select-none text-[11px] text-muted-foreground">{short ?? label}</span>}
-			{color && <LayerColorSwatch {...color} label={label} actions={actions} displayed={field.value} />}
+			{color && <LayerColorSwatch {...color} studio={studio} label={label} actions={actions} displayed={field.value} />}
 			<input {...field} value={scrub.value ?? field.value} aria-label={label} aria-describedby={invalid ? errorId : undefined} className={inputClass} inputMode={step ? "decimal" : "text"} placeholder={value === null ? t("layer.mixed") : "—"} />
 			{unit ? <span {...(short === "" ? scrub.bind : undefined)} className="select-none text-[10px] text-muted-foreground">{unit}</span> : null}
 			{invalid && <p id={errorId} role="alert" className="absolute top-full inset-x-0 mt-1 text-[11px] leading-tight text-destructive">{t(`layer.${hint}`)}</p>}
@@ -153,10 +167,27 @@ export function Field({ name, value, actions, patch, short, unit, step, stepBase
 }
 
 export function NumberField({ value, patch, step = 1, ...props }: Omit<FieldProps, "patch" | "color"> & { patch(next: number): LayerPatch }) {
+	const { t } = useTranslation();
+	const studio = useIsStudio();
+	if (studio && (value === null || value === "" || Number.isFinite(Number(value)))) {
+		const { actions, name, short, label, unit } = props;
+		return <StudioNumberPill value={value === null || value === "" ? null : Number(value)} step={step} label={label ?? t(`layer.${name}`)} prefix={short}
+			unit={unit} placeholder={value === null ? t("layer.mixed") : undefined}
+			accepts={next => (actions.accepts ?? isValidLayerPatch)(patch(next))}
+			onPreview={next => actions.preview(next === null ? null : patch(next))} onChange={next => actions.commit(patch(next))} />;
+	}
 	return <Field {...props} value={value} step={step} patch={(raw) => patch(fieldNumber(raw, fieldBase(value)))} />;
 }
 
-export function ColorField({ name, value, actions, patch, children }: Pick<FieldProps, "name" | "actions" | "patch"> & { value: string | null; children?: ReactNode }) {
+export function ColorField({ name, value, actions, patch, children, ...paint }: Pick<FieldProps, "name" | "actions" | "patch"> & { value: string | null; children?: ReactNode; hidden?: boolean; onToggle?():void; onRemove?():void; removeLabel?:string; toggleLabel?:string }) {
+	const { t } = useTranslation();
+	const studio = useIsStudio();
+	if (studio) return <>
+		<StudioColorRow value={value ?? ""} label={t(`layer.${name}`)} allowVariables {...paint}
+			onChange={css => { const next = patch(css); if ((actions.accepts ?? isValidLayerPatch)(next)) actions.commit(next); }}
+			onPreview={css => { const next = css === null ? null : patch(css); actions.preview(next && (actions.accepts ?? isValidLayerPatch)(next) ? next : null); }} />
+		{children && <div className="flex items-center gap-1.5 [&>div]:flex-1">{children}</div>}
+	</>;
 	// A shared alpha-only edit would also replace every layer's RGB with the primary's.
 	if (value === null) return <Field name={name} short="" color={{ value, patch }} value={null} actions={actions} patch={(raw) => patch(raw.trim())} />;
 	if (themeReference(value)) return <div className="grid min-w-0 gap-1">

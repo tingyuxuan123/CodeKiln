@@ -39,14 +39,14 @@ async function mount() {
 it('面板仅改当前主题的目标值，拾色器绑定变量、解绑取最新字面值',async()=>{
   const {host,click,select,commit,read,replaceThemeCss}=await mount();
   const field=host.querySelector<HTMLInputElement>('input[aria-label="--color-primary"]')!;
-  await act(async()=>{field.focus(); field.value='#ffeedd'; field.blur();});
+  await act(async()=>{field.focus(); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(field,'#ffeedd'); field.dispatchEvent(new Event('input',{bubbles:true}));});
+  await act(async()=>field.blur());
   expect(read()).toBe('@theme { --color-primary: #ffeedd; --font-body: "Project Font"; }');
   expect(replaceThemeCss).toHaveBeenCalledOnce();
-  await click('layer.pickColor');
+  await act(async()=>host.querySelectorAll<HTMLButtonElement>('[aria-haspopup="dialog"]')[1].click());
   await click('--color-primary');
   expect(commit).toHaveBeenLastCalledWith({style:{color:'var(--color-primary)'}});
   await select('var(--color-primary, #abc)');
-  await click('layer.pickColor');
   await click('解绑主题色');
   expect(commit).toHaveBeenLastCalledWith({style:{color:'#ffeedd'}});
 });
@@ -54,14 +54,17 @@ it('面板仅改当前主题的目标值，拾色器绑定变量、解绑取最�
 it('字体搜索按文档与系统分组，选择多词族名后写回安全字体字面量',async()=>{
   const {host,click,commit}=await mount();
   await click('搜索字体');
-  expect(host.textContent).toContain('Project Font');
-  expect(host.textContent).toContain('System Font');
-  const field=host.querySelector<HTMLInputElement>('input[aria-label="搜索字体"]')!;
+  const popup=document.querySelector<HTMLElement>('[data-studio-popup]')!;
+  expect(host.contains(popup)).toBe(false);
+  expect(popup.textContent).toContain('Project Font');
+  expect(popup.textContent).toContain('System Font');
+  const field=popup.querySelector<HTMLInputElement>('input[aria-label="搜索字体"]')!;
   act(()=>{
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(field,'system font');
     field.dispatchEvent(new Event('input',{bubbles:true}));
   });
-  expect(host.textContent).not.toContain('Project Font');
-  act(()=>Array.from(host.querySelectorAll('button')).find(b=>b.textContent==='System Font')!.click());
+  expect(popup.textContent).not.toContain('Project Font');
+  act(()=>Array.from(popup.querySelectorAll('button')).find(b=>b.textContent==='System Font')!.click());
+  expect(popup.isConnected).toBe(false);
   expect(commit).toHaveBeenCalledExactlyOnceWith({style:{ fontFamily:'"System Font"' }});
 });

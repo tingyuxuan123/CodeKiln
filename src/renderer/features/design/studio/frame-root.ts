@@ -17,6 +17,7 @@ export function frameRoot(id: string, source: string) {
   if (baseClasses.has('flex')) style.display ??= 'flex';
   if (baseClasses.has('flex-col')) style.flexDirection ??= 'column';
   if (baseClasses.has('flex-wrap')) style.flexWrap ??= 'wrap';
+  if (baseClasses.has('overflow-hidden')) style.overflow ??= 'hidden';
   const layer: EditableLayer = {
     index: 0,
     line: root.line,
@@ -29,7 +30,7 @@ export function frameRoot(id: string, source: string) {
     apply: (patch: LayerStyle) => {
       if (
         !Object.keys(patch).every((key) =>
-          /^(?:display|flexDirection|flexWrap|justifyContent|alignItems|alignSelf|flexGrow|flexShrink|(?:min|max)(?:Width|Height)|gap|rowGap|columnGap|padding(?:Top|Right|Bottom|Left)?|background)$/.test(
+          /^(?:display|overflow|flexDirection|flexWrap|justifyContent|alignItems|alignSelf|flexGrow|flexShrink|(?:min|max)(?:Width|Height)|gap|rowGap|columnGap|padding(?:Top|Right|Bottom|Left)?|background)$/.test(
             key
           )
         )
@@ -47,7 +48,10 @@ export function frameRoot(id: string, source: string) {
           instances: 1,
           source: `frames/${id}.tsx:${root.line}:${root.column}`,
         },
-        { style: patch }
+        { style: patch },
+        Object.keys(patch).length === 1 && patch.background !== undefined
+          ? 'frame-paint'
+          : undefined
       );
     },
   };

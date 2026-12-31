@@ -219,6 +219,8 @@ export interface ViewportController {
 	zoomBy: (direction: 1 | -1) => void;
 	/** 直接落一个视口（复位、居中、fit）。 */
 	commitViewport: (next: Viewport) => void;
+	/** Tree navigation only. Pointer, wheel and explicit viewport commands take precedence. */
+	flyTo: (next: Viewport) => void;
 	/** 视口坐标 → 世界坐标。 */
 	toWorld: (clientX: number, clientY: number) => { x: number; y: number };
 	/** world 层的 transform 与反向缩放变量，供调用方拼进 style。 */
@@ -243,6 +245,12 @@ export function useViewport({ initial, onCommit, onPaint }: UseViewportOptions):
 
 	const dragRef = useRef<{ pointerId: number; startX: number; startY: number; origin: Viewport } | null>(null);
 	const rafRef = useRef<number | null>(null);
+	const flight = useRef<number | null>(null);
+	const stopFlight = useCallback(() => {
+		if (flight.current === null) return;
+		window.cancelAnimationFrame(flight.current);
+		flight.current = null;
+	}, []);
 
 	/**
 	 * 这一趟操作还在进行。走 state 是因为调用方要据它换类名/换渲染形态，但翻转只发生
@@ -371,27 +379,64 @@ export function useViewport({ initial, onCommit, onPaint }: UseViewportOptions):
 
 	useEffect(
 		() => () => {
+			stopFlight();
 			if (rafRef.current !== null) window.cancelAnimationFrame(rafRef.current);
 			if (interactSettleRef.current !== null) window.clearTimeout(interactSettleRef.current);
 		},
-		[],
+		[stopFlight],
 	);
 
 	const commitViewport = useCallback(
 		(next: Viewport): void => {
+			stopFlight();
 			panLiveRef.current = null;
 			viewportRef.current = next;
 			paintViewport(next);
 			commit(next);
 			paintRef.current?.(next, sizeRef.current, interactingRef.current);
 		},
-		[commit, paintViewport],
+		[commit, paintViewport, stopFlight],
 	);
+	const flyTo = useCallback((next: Viewport) => {
+		if (dragRef.current || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+			commitViewport(next);
+			return;
+		}
+		stopFlight();
+		const from = viewportRef.current;
+		const start = performance.now();
+		const paint = () => {
+			if (flight.current === null) return;
+			const elapsed = (performance.now() - start) / 200;
+			if (elapsed >= 1) { commitViewport(next); return; }
+			const remaining = (1 - elapsed) ** 3;
+			const live = {
+				x: next.x + (from.x - next.x) * remaining,
+				y: next.y + (from.y - next.y) * remaining,
+				zoom: next.zoom + (from.zoom - next.zoom) * remaining,
+			};
+			panLiveRef.current = viewportRef.current = live;
+			paintViewport(live);
+			paintRef.current?.(live, sizeRef.current, true);
+			flight.current = window.requestAnimationFrame(paint);
+		};
+		flight.current = window.requestAnimationFrame(paint);
+	}, [commitViewport, paintViewport, stopFlight]);
+	useEffect(() => {
+		const stop = () => { if (flight.current !== null) commitViewport(viewportRef.current); };
+		window.addEventListener('pointerdown', stop, true);
+		window.addEventListener('keydown', stop, true);
+		return () => {
+			window.removeEventListener('pointerdown', stop, true);
+			window.removeEventListener('keydown', stop, true);
+		};
+	}, [commitViewport]);
 
 	/** Ctrl/⌘ + wheel → 绕光标无级缩放；普通滚轮 → 平移。 */
 	const applyWheel = useCallback(
 		(wheel: ViewportWheel): void => {
 			if (!containerRef.current) return;
+			stopFlight();
 			markInteracting();
 			const current = viewportRef.current;
 			// 缩放与平移走同一条路：逐 tick 只碰 DOM，停下来一小会儿再落 state 与磁盘。
@@ -412,16 +457,17 @@ export function useViewport({ initial, onCommit, onPaint }: UseViewportOptions):
 			panLiveRef.current = next;
 			schedulePaint();
 		},
-		[markInteracting, readBounds, schedulePaint],
+		[markInteracting, readBounds, schedulePaint, stopFlight],
 	);
 
 	const beginPan = useCallback(
 		(pointerId: number, clientX: number, clientY: number): void => {
+			stopFlight();
 			markInteracting();
 			dragRef.current = { pointerId, startX: clientX, startY: clientY, origin: viewportRef.current };
 			paintRef.current?.(viewportRef.current, sizeRef.current, true);
 		},
-		[markInteracting],
+		[markInteracting, stopFlight],
 	);
 
 	const panMove = useCallback(
@@ -488,6 +534,7 @@ export function useViewport({ initial, onCommit, onPaint }: UseViewportOptions):
 		subscribeZoom,
 		zoomBy,
 		commitViewport,
+		flyTo,
 		toWorld,
 		worldTransform: `translate(${viewport.x}px, ${viewport.y}px) scale(${viewport.zoom})`,
 	};

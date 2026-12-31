@@ -27,6 +27,11 @@ import {
 import { DesignCanvas, type FrameCapture } from "./DesignCanvas";
 import { byCanvasOrder } from "./frame-order";
 import { useStudioShell } from "../../../studio/StudioShell";
+import { StudioSelect } from "../../../studio/controls/StudioSelect";
+import { Play, Square } from 'lucide-react';
+import { ConfirmDialog } from './ConfirmDialog';
+import { workspaceDesignsDir } from '../vetd/manifest-types';
+import { SHARE_PREVIEW_EXTENSIONS } from '../export/share-format';
 
 type Phase =
 	| { kind: "idle" }
@@ -55,8 +60,11 @@ export function CanvasTab() {
 	const sessionRef = useRef(session);
 	sessionRef.current = session;
 	const switchVersion = useRef(0);
+	const scanVersion = useRef(0);
+	useEffect(()=>()=>{++switchVersion.current;},[cwd]);
 	const switchDocument = useCallback(async (path: string, stillCurrent?: () => boolean) => {
 		const current = sessionRef.current;
+		const scan=++scanVersion.current;
 		const request = ++switchVersion.current;
 		// A programmatic file-tree switch need not focus a button. Settle the active draft first.
 		const focus = document.activeElement;
@@ -64,14 +72,20 @@ export function CanvasTab() {
 		setSwitching(true);
 		try {
 			await current?.waitForEdits();
-			if (request === switchVersion.current && sessionRef.current === current && stillCurrent?.() !== false) {
+			if (request === switchVersion.current && scanVersion.current===scan && sessionRef.current === current && stillCurrent?.() !== false) {
+				if (current?.saveState==='failed') {
+					notify({message:t('mockup.save.failed'),variant:'error'});
+					return;
+				}
 				setMissingPath(null);
 				setSelectedPath(path);
 			}
+		} catch(error) {
+			if (request === switchVersion.current) notify({message:t('mockup.save.failed'),error});
 		} finally {
 			if (request === switchVersion.current) setSwitching(false);
 		}
-	}, []);
+	}, [t]);
 	// The first frame can arrive after this tab mounts. DesignCanvas only re-renders itself.
 	const hasFrames = useSyncExternalStore(
 		useCallback((onStoreChange: () => void) => {
@@ -86,6 +100,9 @@ export function CanvasTab() {
 	/** 画布备注气泡的显隐。开关在顶栏，自动规则（切工具/建备注/定位）只往显示推。 */
 	const notesVisibility = useNotesVisibility();
 	const [exporting, setExporting] = useState(false);
+	const [busy, setBusy] = useState(false);
+	const [pendingImport,setPendingImport]=useState<{name:string;data:string;owner:DesignSession}|null>(null);
+	useEffect(()=>{setPendingImport(null);},[session]);
 	const [reloadNonce, setReloadNonce] = useState(0);
 	/** 当前设计在稳定窗口内的异常退出时间；切设计或手动重试会清零。 */
 	const recoveryHistoryRef = useRef<readonly number[]>([]);
@@ -128,7 +145,6 @@ export function CanvasTab() {
 		if (!studio) getPluginCtx().ui.setActivityPanelWidth("max");
 	}, [studio]);
 
-	const scanVersion = useRef(0);
 	const refreshFiles = useCallback(async (): Promise<string[] | null> => {
 		const scan = ++scanVersion.current;
 		if (!cwd) {
@@ -140,7 +156,9 @@ export function CanvasTab() {
 		// 打包分享文件（后者是 `.vetdz`，压根不会出现在这个列表里）。
 		const found = await findVetdFiles(ctx.fs, cwd);
 		if (scan !== scanVersion.current) return null;
-		setFiles(found);
+		// A transient read error must not unmount an open document and discard its edits.
+		const open=sessionRef.current?.vetdPath;
+		setFiles(open && !found.includes(open)?[open,...found]:found);
 		return found;
 	}, [cwd]);
 
@@ -181,8 +199,7 @@ export function CanvasTab() {
 					else setMissingPath(pending.path);
 					return;
 				}
-				const scan = scanVersion.current;
-				void switchDocument(pending.path, () => !disposed && scan === scanVersion.current && pending.current?.() !== false);
+				void switchDocument(pending.path, () => !disposed && pending.current?.() !== false);
 			});
 		});
 		return () => {
@@ -295,22 +312,49 @@ export function CanvasTab() {
 
 
 	const createDesign = async (): Promise<void> => {
-		if (!cwd) return;
+		if (!cwd || busy) return;
+		const request=switchVersion.current;
+		setBusy(true);
 		try {
 			const ctx = getPluginCtx();
 			const result = await scaffoldDesign(ctx.fs, cwd, "design");
 			notify({ message: t("create.done", { path: result.vetdPath }), variant: "success", durationMs: 4000 });
-			await refreshFiles();
+			if (request!==switchVersion.current || !await refreshFiles() || sessionRef.current!==session || request!==switchVersion.current) return;
 			await switchDocument(result.vetdPath);
 		} catch (error) {
 			notify({ message: t("create.failed"), error });
-		}
+		} finally {setBusy(false);}
+	};
+	const importFile = async (confirmed=false) => {
+		if(!cwd || !session || busy)return;
+		const request=switchVersion.current;
+		const current=()=>sessionRef.current===session && request===switchVersion.current;
+		setBusy(true);
+		try {
+			const ctx=getPluginCtx();
+			if(!confirmed){
+				const [file]=await ctx.official.dialog.openFiles({title:t('gallery.import.title'),filters:[{name:t('gallery.import.filter'),extensions:[...SHARE_PREVIEW_EXTENSIONS]}]});
+				if(file && current())setPendingImport({...file,owner:session});
+				return;
+			}
+			setPendingImport(null);
+			if(!pendingImport || pendingImport.owner!==session)return;
+			const {parsePackagedVetd,importPackagedVetd}=await import('../export/import-design');
+			if(!current())return;
+			const bytes=Uint8Array.from(atob(pendingImport.data),c=>c.charCodeAt(0));
+			const path=await importPackagedVetd(ctx,parsePackagedVetd(bytes),workspaceDesignsDir(cwd),pendingImport.name);
+			if(!current() || !await refreshFiles() || !current())return;
+			await switchDocument(path);
+		} catch(error){notify({message:t('gallery.import.failed'),error});}
+		finally{setBusy(false);}
 	};
 
 	const runExport = async (): Promise<void> => {
 		if (!session || exporting) return;
 		setExporting(true);
 		try {
+			await session.waitForEdits();
+			if (sessionRef.current!==session || session.saveState==='failed') return notify({message:t('canvas.export.failed'),variant:'error'});
 			const path = await exportDesign(getPluginCtx(), session);
 			// 用户在另存为对话框里取消：什么都没写盘，也不需要提示。
 			if (path === null) return;
@@ -376,7 +420,14 @@ export function CanvasTab() {
 	}
 
 	/** 设计 / 交互开关：两个模式下都在右上角，交互视图里没有设计稿切换，所以单独成块。 */
-	const modeToggle = (
+	const modeToggle = studio ? (
+		<button type="button" disabled={!hasFrames&&!interacting} aria-label={t(interacting?'studio.exitPreview':'studio.preview')}
+			title={t(interacting?'studio.exitPreview':'studio.preview')}
+			onClick={()=>interacting?setInteracting(false):enterInteraction()}
+			className="inline-flex h-8 min-w-8 items-center justify-center gap-1.5 rounded-md px-1.5 text-xs font-medium hover:bg-accent disabled:opacity-40">
+			{interacting?<><Square size={13} fill="currentColor"/>{t('studio.exitPreview')}</>:<Play size={16}/>}
+		</button>
+	) : (
 		phase.kind === "ready" && session ? (
 			<div
 				className="flex h-8 shrink-0 items-center rounded-full border border-border bg-popover p-0.5"
@@ -412,7 +463,11 @@ export function CanvasTab() {
 	 * 画布左上角的标题区：设计切换（就是这张画布的标题，所以不套卡片底）。
 	 * 定位交给画布（它要给查看模式的横幅让位），这里只管内容。
 	 */
-	const titleSlot = (
+	const titleSlot = studio ? (
+		<StudioSelect value={selectedPath??''} label={t('canvas.picker.label')} className="max-w-full bg-transparent font-medium hover:bg-accent"
+			disabled={switching||busy} options={files.map(path=>({value:path,label:path.split('/').pop()?.replace(/\.vetd$/i,'')??path}))}
+			onChange={path=>{if(path!==selectedPath)void switchDocument(path);}} />
+	) : (
 		<>
 			<select
 				value={selectedPath ?? ""}
@@ -443,6 +498,9 @@ export function CanvasTab() {
 
 	return (
 		<div className="relative flex h-full flex-col">
+			{studio && pendingImport && pendingImport.owner===session && <ConfirmDialog title={`${t('gallery.action.import')} ${pendingImport.name}`}
+				description={t('studio.importWarning')} confirmLabel={t('gallery.action.import')} cancelLabel={t('gallery.action.cancel')}
+				onConfirm={()=>void importFile(true)} onCancel={()=>setPendingImport(null)}/>}
 			<div className="relative min-h-0 flex-1">
 				{/* 画布还没起来时也要能切设计：ready 之后这块由画布自己摆（它要给查看
 				    模式的横幅让位），这里只补上引擎准备/失败期间的那段空窗。 */}
@@ -500,6 +558,8 @@ export function CanvasTab() {
 								onToggleNotes={notesVisibility.toggle}
 								titleSlot={titleSlot}
 								modeToggle={modeToggle}
+								fileActions={studio?{create:createDesign,importFile:()=>void importFile(),exportFile:runExport,busy:busy||switching||exporting,
+									reveal:()=>void getPluginCtx().official.shell.showItemInFolder(session.vetdPath).catch(error=>notify({message:t('gallery.reveal.failed'),error}))}:undefined}
 								onPreviewViewport={(frameId, size) => {
 									setCheckedPreview((previous) => ({ generation: (previous?.generation ?? 0) + 1, frameId, size }));
 									enterInteraction();
@@ -507,7 +567,7 @@ export function CanvasTab() {
 							/>
 						</div>
 						{interactionMounted ? (
-							<InteractionView key={checkedPreview?.generation ?? 0} port={phase.port} session={session} active={interacting} trailingSlot={modeToggle} initialCheck={checkedPreview ?? undefined} />
+							<InteractionView key={checkedPreview?.generation ?? 0} port={phase.port} session={session} active={interacting} trailingSlot={studio ? null : modeToggle} initialCheck={checkedPreview ?? undefined} />
 						) : null}
 					</>
 				) : null}

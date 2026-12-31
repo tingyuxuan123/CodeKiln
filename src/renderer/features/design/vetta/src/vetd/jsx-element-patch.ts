@@ -254,13 +254,14 @@ function cleanClasses(value: string, style: LayerStyle) {
 	});
 }
 
-function styleEdits(source: string, { element, attrs }: Target, item: ElementLayer, style: LayerStyle): Edit[] | null {
+function styleEdits(source: string, { element, attrs }: Target, item: ElementLayer, style: LayerStyle, framePaint = false): Edit[] | null {
 	const css = readStyle(attrs);
 	if (!css) return null;
 	const { left = 0, top = 0, background, ...fields } = style;
+	const edits: Edit[] = [];
 	// CSSOM discards comments. Keep hidden-paint metadata in the instance rule so it
-	// can be recovered after navigation and cannot be lost in a computed-style read.
-	if ([background, fields.boxShadow].some(css => typeof css === "string" && css.includes("/*vetd-hidden:"))) return null;
+	// can be recovered after navigation. Frame paints are always read back from source.
+	if (!framePaint && [background, fields.boxShadow].some(css => typeof css === "string" && css.includes("/*vetd-hidden:"))) return null;
 	if (left || top) {
 		if (item.inline || typeof item.translate !== "string") return null;
 		const translate = composeTranslate(item.translate, Number(left), Number(top));
@@ -270,7 +271,20 @@ function styleEdits(source: string, { element, attrs }: Target, item: ElementLay
 			composeTranslate(existing.current, 0, 0) !== composeTranslate(item.translate, 0, 0))) return null;
 		fields.translate = translate;
 	}
-	if (background !== undefined && !validStyle("color", background)) {
+	if (framePaint && background !== undefined && !css.values.has("backgroundColor") && !css.values.has("backgroundImage")) {
+		fields.background = background;
+	} else if (framePaint && background !== undefined && css.values.has("backgroundImage")) {
+		// Migrate only the exact legacy pair emitted below, never arbitrary author
+		// longhands, quoted keys, reordered declarations, comments or image URLs.
+		const image = css.values.get("backgroundImage")!;
+		const color = css.values.get("backgroundColor");
+		const paint = color ?? css.values.get("background");
+		if (!paint || color && css.values.has("background") || !validStyle("color", paint.current)) return null;
+		const prefix = color ? "backgroundColor: " : "background: ";
+		const start = paint.start - prefix.length;
+		if (source.slice(start, image.end) !== `${prefix}${literal(paint.current!)}, backgroundImage: "none"`) return null;
+		edits.push({ start, end: image.end, value: `background: ${literal(background)}` });
+	} else if (background !== undefined && !validStyle("color", background)) {
 		if (css.values.has("backgroundColor") || css.values.has("backgroundImage")) return null;
 		fields.background = background;
 	} else if (background !== undefined) {
@@ -278,7 +292,6 @@ function styleEdits(source: string, { element, attrs }: Target, item: ElementLay
 		if (!css.values.has("background") || css.values.has("backgroundColor")) fields.backgroundColor = background;
 		fields.backgroundImage = "none";
 	}
-	const edits: Edit[] = [];
 	if (css.className) {
 		const node = css.className;
 		const value = cleanClasses(node.value, style);
@@ -403,7 +416,7 @@ function dataOnly(obj: unknown) {
 }
 
 /** 只接受宿主手势的白名单补丁。测量结果不提供文件路径、源码区间或可拼接的 CSS。 */
-export function patchJsxElement(source: string, frameId: string, item: ElementLayer, patch: LayerPatch | Action): string | null {
+export function patchJsxElement(source: string, frameId: string, item: ElementLayer, patch: LayerPatch | Action, scope?: "frame-paint"): string | null {
 	const target = locate(source, frameId, item);
 	if (!target) return null;
 	const edits: Edit[] = [];
@@ -427,7 +440,10 @@ export function patchJsxElement(source: string, frameId: string, item: ElementLa
 			edits.push(...text);
 		}
 		if (patch.style && Object.keys(patch.style).length) {
-			const styles = styleEdits(source, target, item, patch.style);
+			const framePaint = scope === "frame-paint";
+			if (framePaint && (patch.text !== undefined || patch.style.background === undefined || Object.keys(patch.style).length !== 1 ||
+				staticJsxTree(source)?.nodes.get("")?.start !== target.element.start)) return null;
+			const styles = styleEdits(source, target, item, patch.style, framePaint);
 			if (!styles) return null;
 			edits.push(...styles);
 		}

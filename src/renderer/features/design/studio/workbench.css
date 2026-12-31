@@ -1,0 +1,43 @@
+/* Only loaded by design.html. Rebind the palette at the root so host portals and
+ * the scoped canvas use the same blue, without changing the user's accent setting. */
+html:has([data-design-studio]) {
+  --brand: var(--usage-accent-fg);
+  --brand-foreground: var(--background);
+  --ring: var(--brand);
+  --selection: var(--usage-accent-soft);
+  --selection-foreground: var(--brand);
+  --selection-border: color-mix(in oklab, var(--brand) 32%, transparent);
+}
+
+/* Scoped plugin utilities take precedence over the host responsive utilities. Keep
+ * both sides of these breakpoints in the same layer and use actual CSS pixels. */
+[data-design-studio] {
+  font-size: 12px;
+  --text-xs: 12px;
+  --text-xs--line-height: 16px;
+}
+[data-studio-creation] button:not([data-studio-shapes]) {
+  width: 32px;
+  height: 32px;
+}
+[data-studio-project], [data-studio-context-menu] { display: none; }
+[data-studio-context] { display: flex; }
+@media (width >= 1024px) {
+  [data-studio-heading] { max-width: calc(50vw - 350px); }
+  [data-studio-creation] {
+    position: absolute;
+    left: 50%;
+    transform: translateX(-50%);
+  }
+}
+@media (width >= 1260px) {
+  [data-studio-project] { display: inline-block; }
+}
+@media (width < 1024px) {
+  [data-studio-context] { display: none; }
+  [data-studio-context-menu] { display: inline-flex; }
+}
+@media (width < 800px) {
+  [data-studio-creation] button:not([data-studio-shapes]) { width: 26px; }
+  [data-studio-creation] > span { margin-inline: 2px; }
+}

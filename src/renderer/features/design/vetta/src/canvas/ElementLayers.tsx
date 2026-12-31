@@ -99,14 +99,18 @@ export function useElementLayers(props: LayerEditorProps, source: string | null,
 			const found = matches?.length === 1 ? matches[0] : undefined;
 			if (found || (expected.external && items?.some(fromFrame))) nextTarget.current = null;
 			setKeys(found ? [found.key] : []);
-		} else if (keys.length > 1) {
-			// Positions never change instance keys. A responsive remeasure can insert or
-			// remove rows before any selected member; never rebind by its old index.
-			const live = new Set(items?.filter((it) => layerVisible(it.style)).map((it) => it.key));
-			setKeys(keys.filter((k) => live.has(k)));
 		} else {
-			const next = nextKey(items, previous);
-			setKeys(next ? [next] : []);
+			// A second measurement can be batched with a pick, preview restore or Escape.
+			// Reconcile the queued selection, not the keys from the last React commit.
+			setKeys(current => {
+				if (!current.length) return current;
+				if (current.length > 1) {
+					const live = new Set(items?.filter((it) => layerVisible(it.style)).map((it) => it.key));
+					return current.filter((k) => live.has(k));
+				}
+				const next = nextKey(items, measured?.find((it) => it.key === current[0]));
+				return next ? [next] : [];
+			});
 		}
 		setMeasured(items);
 		setPending(undefined);
@@ -248,10 +252,17 @@ export function useElementLayers(props: LayerEditorProps, source: string | null,
 		if (!target || lockedKeys.has(target.key) || outdated(target) || (patch.text !== undefined && target.text === undefined)) return null;
 		const previous = local?.rule.key === target.key ? local.rule : overrides.get(target.key);
 		const style = { ...patch.style };
-		// 拖动求解器返回完整矩形。只有单独编辑宽高才可以固定流式尺寸。
+		// The gesture solver returns the whole box, including the axes a move did not edit.
+		// Studio handles may explicitly resize one axis. Preserve the other axis's Auto/Fill.
 		if (style.left !== undefined || style.top !== undefined) {
-			delete style.width;
-			delete style.height;
+			const rendered = props.studio && target === item && !multiple ? selected?.style : undefined;
+			for (const axis of ['width','height'] as const) {
+				if (!rendered || style[axis] === rendered[axis]) delete style[axis];
+			}
+			if (style.width !== undefined || style.height !== undefined) {
+				if (style.left === rendered?.left) delete style.left;
+				if (style.top === rendered?.top) delete style.top;
+			}
 		}
 		for (const axis of ["left", "top"]) {
 			if (style[axis] === undefined) continue;

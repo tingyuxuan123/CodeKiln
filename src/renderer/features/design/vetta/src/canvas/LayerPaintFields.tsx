@@ -1,10 +1,11 @@
 import { useTranslation } from "@vetta-org/plugin-sdk";
 import { Eye, EyeOff, GripVertical, Minus, MoveHorizontal, Plus } from "lucide-react";
 import { useStudioStrings } from "../../../studio/useStudioStrings";
+import { useIsStudio } from "../../../studio/ThemeTokensContext";
 import { useMemo, useRef, useState, type DragEvent } from "react";
 import { isValidLayerPatch, type LayerPatch } from "../vetd/layer-source";
 import { type Fill, type LayerShadow, formatFills, formatShadows, parseFills, parseShadows } from "../vetd/layer-style";
-import { ColorField, control, Field, type LayerActions, NumberField, ToolButton } from "./LayerFields";
+import { ColorField, LayerChoice, Field, type LayerActions, NumberField, ToolButton } from "./LayerFields";
 
 type PaintProps = { css: string; actions: LayerActions };
 type Gradient = Exclude<Fill, { kind: "solid" }>;
@@ -123,6 +124,7 @@ function GradientFields({ fill, actions, patch }: {
 
 export function FillFields({ css, actions }: PaintProps) {
 	const { t } = useTranslation();
+	const studio = useIsStudio();
 	const fills = useMemo(() => parseFills(css), [css]);
 	const update = (next: Fill[]) => ({ style: { background: formatFills(next) } });
 	const order = usePaintOrder(fills, "Fill", update, actions);
@@ -144,16 +146,18 @@ export function FillFields({ css, actions }: PaintProps) {
 						{mark}
 						<div className="flex items-center gap-1">
 							{grip}
-							<select className={`${control} flex-1 text-xs`} aria-label={t("layer.fillType")} value={fill.kind}
-								onChange={(e) => actions.commit(patch(switchFill(fill, e.currentTarget.value)))}>
-								{["solid", "linear", "radial"].map((mode) => <option key={mode} value={mode}>{t(`layer.fill.${mode}`)}</option>)}
-							</select>
+							<LayerChoice className="flex-1" label={t("layer.fillType")} value={fill.kind} options={["solid", "linear", "radial"].map(value=>({value,label:t(`layer.fill.${value}`)}))}
+								onChange={value => actions.commit(patch(switchFill(fill, value)))} />
 							{fill.kind === "linear" && <div className="w-16"><NumberField name="angle" short="" value={fill.angle} unit="°" actions={actions} patch={(angle) => patch({ ...fill, angle })} /></div>}
-							<PaintEye hidden={fill.hidden} toggle={() => actions.commit(patch({ ...fill, hidden: !fill.hidden }))} />
-							<ToolButton name="removeFill" onClick={() => actions.commit(update(fills.filter((_, i) => i !== index)))}><Minus size={14} /></ToolButton>
+							{(!studio || fill.kind !== "solid") && <>
+								<PaintEye hidden={fill.hidden} toggle={() => actions.commit(patch({ ...fill, hidden: !fill.hidden }))} />
+								<ToolButton name="removeFill" onClick={() => actions.commit(update(fills.filter((_, i) => i !== index)))}><Minus size={14} /></ToolButton>
+							</>}
 						</div>
 						{fill.kind === "solid"
-							? <ColorField name="background" value={fill.color} actions={actions} patch={(color) => patch({ ...fill, color })} />
+							? <ColorField name="background" value={fill.color} actions={actions} patch={(color) => patch({ ...fill, color })}
+								hidden={fill.hidden} onToggle={() => actions.commit(patch({ ...fill, hidden: !fill.hidden }))}
+								onRemove={() => actions.commit(update(fills.filter((_, i) => i !== index)))} />
 							: <GradientFields fill={fill} actions={actions} patch={patch} />}
 					</div>
 				);
@@ -164,6 +168,8 @@ export function FillFields({ css, actions }: PaintProps) {
 
 export function ShadowFields({ css, actions }: PaintProps) {
 	const { t } = useTranslation();
+	const studio = useIsStudio();
+	const {t:st} = useStudioStrings();
 	const shadows = useMemo(() => parseShadows(css), [css]);
 	const update = (next: LayerShadow[]) => ({ style: { boxShadow: formatShadows(next) } });
 	const order = usePaintOrder(shadows, "Shadow", update, actions);
@@ -185,13 +191,11 @@ export function ShadowFields({ css, actions }: PaintProps) {
 						{mark}
 						<div className="flex items-center gap-1">
 							{grip}
-							<select aria-label={t("layer.shadowType")} className={`${control} flex-1 text-xs`} value={shadow.inset ? "inset" : "outset"}
-								onChange={(event) => actions.commit(patch({ inset: event.currentTarget.value === "inset" }))}>
-								<option value="outset">{t("layer.outerShadow")}</option>
-								<option value="inset">{t("layer.innerShadow")}</option>
-							</select>
-							<PaintEye shadow hidden={shadow.hidden} toggle={() => actions.commit(patch({ hidden: !shadow.hidden }))} />
-							<ToolButton name="removeShadow" onClick={() => actions.commit(update(shadows.filter((_, i) => i !== index)))}><Minus size={14} /></ToolButton>
+							<LayerChoice label={t("layer.shadowType")} className="flex-1" value={shadow.inset ? "inset" : "outset"} options={[{value:"outset",label:t("layer.outerShadow")},{value:"inset",label:t("layer.innerShadow")}]} onChange={value=>actions.commit(patch({inset:value==="inset"}))}/>
+							{!studio && <>
+								<PaintEye shadow hidden={shadow.hidden} toggle={() => actions.commit(patch({ hidden: !shadow.hidden }))} />
+								<ToolButton name="removeShadow" onClick={() => actions.commit(update(shadows.filter((_, i) => i !== index)))}><Minus size={14} /></ToolButton>
+							</>}
 						</div>
 						<div className="grid grid-cols-2 gap-1.5">
 							<NumberField name="offsetX" short="X" value={shadow.x} actions={actions} patch={(x) => patch({ x })} />
@@ -199,7 +203,9 @@ export function ShadowFields({ css, actions }: PaintProps) {
 							<NumberField name="blur" value={shadow.blur} actions={actions} patch={(blur) => patch({ blur })} />
 							<NumberField name="spread" value={shadow.spread} actions={actions} patch={(spread) => patch({ spread })} />
 						</div>
-						<ColorField name="shadowColor" value={shadow.color} actions={actions} patch={(color) => patch({ color })} />
+						<ColorField name="shadowColor" value={shadow.color} actions={actions} patch={(color) => patch({ color })} hidden={shadow.hidden}
+							onToggle={() => actions.commit(patch({hidden:!shadow.hidden}))} toggleLabel={st(shadow.hidden ? "Show shadow" : "Hide shadow")}
+							removeLabel={t("layer.removeShadow")} onRemove={() => actions.commit(update(shadows.filter((_,i)=>i!==index)))} />
 					</div>
 				);
 			})}

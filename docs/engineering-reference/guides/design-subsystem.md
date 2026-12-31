@@ -34,15 +34,33 @@ Open Vetta 的业务代码保留在 `src/renderer/features/design/vetta/`，宿�
   窗口先订阅再领取，冷启动和手动重扫都按明确请求选稿，不可回退到别的稿。右键「在 Code 中打开」才显式展开 Dock；
   当选中的会话本来就处于激活态时，没有 `conversation-changed` 事件可等。Code Dock 不传 `StudioContext`，
   保留原来的浮动工具栏和图层专注视口。工作台只挂一份 `CanvasMount`，绑定聊天时不按 sessionId 重挂。
+- 独立窗使用 48px 原生标题区和左右默认 260px 的三栏；`StudioTopBar` 经 portal 复用画布命令，
+  文件操作在主菜单，创作工具不依赖 `LayerEditor` 是否挂载，缩放入口和预览跟随标题区。窄窗收拢上下文动作。
+  图层、画板和画布属性共享 `studio/controls`，色板与菜单使用视口坐标，不在缩放的画布内定位。
+  `workbench.css` 只在独立窗口生效；不要让选择色、控件尺寸或默认无网格的设置影响 Code Dock。
+- `useStudioCreation` 在常驻画布捕获按下和松开，锁定画板和起笔缩放，延迟到源码与测量就绪后只消费一次。
+  Esc、换板、退出编辑或取消指针均不能把笔画重放到下一块板。流式单层拖角只固定变化的轴，移动不能固化 Auto 尺寸。
+  多选渲染态只允许有全选区校验的命令，不对最后一项冒充批量改样式。
+- 左栏静态树和文档查找共用 `frame-tree-cache`。静态锁眼、拖拽、重命名和右键请求到达活体时必须核对
+  画板、修订、源码指纹和唯一源位置，不按旧行号执行；非活体 HMR 也要失效缓存。双击图标才飞向目标，文字双击改名。
+  变量增删改以 `theme.css` 当前全文为基线，改名不跨文件重写引用。
 - 浏览和手动编辑不需要会话。首次 AI 意图由 `DesignWindowRelay` 在主窗口选择项目内可复用的根会话或后台新建，
   经 Main 校验并登记到当前窗口，待工具运行时绑定完成后才实际派活。连接本身不发消息，不修改主窗口选中项。
   `detachedDraft` 覆盖新建到观察生效之间的空档；观察期间主窗口不能把占用中的空会话当作闲置草稿复用。
-  独立窗口不得导入主窗口会话 store；`StudioAiDrawer` 仅收最近的可见正文和工具名，模型、审批等完整操作由用户
-  显式返回主窗口的绑定会话处理。`projectId` 由 Main 映射到规范 cwd，工作台工具还核对访问实例与 sessionId。
-  切稿和关窗前要让属性输入失焦并等待写入；手动检查点不跟 AI 回合或历史预览争用。
+  独立窗口不得导入主窗口会话 store。`StudioAiDrawer` 复用主聊的 `MessageTimelineSurface`、消息行、
+  `MarkdownBody`、`Composer` 和 `ModelPicker`，只接收有界的可见消息、工具名/状态和模型显示信息。
+  `ProjectedMarkdown` 不读本机文件、不加载媒体、不执行插件；完整历史、审批、回退和分叉显式回主窗口。
+  `projectId` 由 Main 映射到规范 cwd，工作台工具还核对访问实例与 sessionId。
+  图片只传限量校验过的内联内容。切模型、推理和思考档位通过既有窗口请求交给主窗口，核对绑定和忙碌状态后
+  再修改对应会话。独立窗注入内存草稿，首次绑定保持输入身份；不要复用主窗口 localStorage 的草稿键。
+  项目窗口可以新建和切换本项目根会话；按会话弹出的 Code 窗口不能改绑。切换带 `expectedSessionId`，
+  停止还要校验投影的 `runStartedAt`；`keepDraft` 只保留空草稿占用，草稿正文留在窗口，不授予工具路由。
+  选区芯片附带有界的 `<design-selection>` 数据，区分根目录与 `designs/` 下同名稿，不传绝对路径或把内容当指令。
+  切稿和关窗前让属性输入失焦并等待写入；保存失败保留原稿，手动切换使在途的旧扫描失效。手动检查点不跟 AI 回合或历史预览争用。
 - 画布真实容器是 `[data-canvas-region]`；侧栏占布局空间，窄屏 AI 栏覆盖在右侧。不要从指针坐标二次扣减栏宽。
   选中画板后挂图层树但不适配图层专注视口，双击钻入，Cmd/Ctrl+单击穿透；图层和问框传画板局部坐标。
   `J/K/F` 配合 Cmd/Ctrl 分别切 AI、问选区、查找；查找只读静态 JSX 文本，返回按源位置或实例键恢复。
+  交互预览期间清空 AI 选区，保留画布视口；退出时仅在同一设计、画板和源码版本下恢复一次图层选择，不重放鼠标点击或输入草稿。
   检查中文合成、输入框、独立弹层、裁切、画板和图层对 Escape 的所有权，不能一次关两层。
 - 工作台收到外部改稿时，只有单选的静态节点、前后唯一的 `data-layer-name`、同一 AST 位置和标签均匹配才尝试续选；
   不延用锁定状态或草稿，编辑中遇到冲突提示并退回画板。流式元素还须等新版的单实例测量；之后每次 resize 回包仍要核对
@@ -61,7 +79,8 @@ Open Vetta 的业务代码保留在 `src/renderer/features/design/vetta/`，宿�
   快速导出调用已有受控截图，再按位图实际尺寸裁切（含背景及相交内容），不增加 IPC 文件或路径权限。
 - 回归入口：`studio/*.test.ts`、`host/studio-host.test.ts`、`vetta/test/{frame-sort-canvas,layer-editor,layer-studio-controls}.test.tsx`、
   `designWindowBoundary.test.ts`、`main/ipc/designWindow.test.ts`。真机需在 1280/1920 明暗主题分别测 AI 展开收起、
-  工具命中的文档、磁盘与 iframe 热更新、历史及焦点。工作台和 Code 各跑一次 `check-design-canvas-viewport.mjs`。
+  工具命中的文档、磁盘与 iframe 热更新、历史及焦点。`ENSO_CDP_PORT=<隔离端口> node scripts/check-design-canvas-viewport.mjs`
+  默认检查 Code；加 `--studio` 检查独立工作台的顶栏、侧栏和 `overflow: clip`。
 
 ## 设计仓库同步
 
@@ -96,6 +115,8 @@ Open Vetta 的业务代码保留在 `src/renderer/features/design/vetta/`，宿�
   服务只有 HTML GET，无磁盘映射或通用 HTTP API；关闭和窗口销毁释放。
 - 从只读包转为可执行本机设计前，明确提示源码/依赖安装风险并获得确认。ZIP 无 symlink
   不等于 Git 对象无 symlink；恢复前预检 Git tree，只允许普通源码文件与目录。
+- 工作台新建和 `.vetdz` 导入共用 `claimDesignDirectory`，通过 `design:fs` 的 `reserveDesign` 在 Main 独占建包。
+  同名冲突自动递增后缀，不能以 `stat` 成功或失败代替预留，也不能经符号链接占用另一包。
 
 ## UI 与项目
 
@@ -163,7 +184,9 @@ Open Vetta 的业务代码保留在 `src/renderer/features/design/vetta/`，宿�
   和 `files.genome`。只读选中的详情；原图、标注与切图限定月维文件域，拒绝重定向，不向素材请求转发登录凭据。
   缺标注可保留原图，权限拒绝则中止。`moonvyLayers.ts` 将标注转为静态 JSX 和本地图片引用，不执行外来源码；
   新建导入使用新建项目 ID 和独占写入，并在 `.vetd/.moonvy.json` 记录来源链接、转换器版本与画板指纹映射
-  （该文件不随 `.vetdz` 分享包导出）。已有月维设计可在画廊右键或主窗口画布右上角显式发起「从月维更新」：
+  （该文件不随 `.vetdz` 分享包导出）。已有月维设计可在画廊右键或主窗口画布右上角显式发起「从月维更新」。
+  独立窗口仅为已有有效绑定的设计显示此菜单，Main 以请求窗口持有的运行中 `engineId` 找到设计目录，
+  重新读取、核对 `.moonvy.json` 中的来源；无绑定的旧稿或换来源需在主窗口操作。更新流程：
   Main 仅回传不含素材 URL 的画板指纹，Renderer 对比远端变更、转换器升级与本地源码哈希，默认仅勾选新增与
   可更新画板（绝不默认覆盖本地已改画框或自动删除远端已移除画框），更新素材按内容哈希 `moonvy-<sha256-16>`
   去重落盘，避免覆盖旧画板引用的 `moonvy-N.png`。回归：`moonvy.test.ts`、`moonvyReader.test.ts`、

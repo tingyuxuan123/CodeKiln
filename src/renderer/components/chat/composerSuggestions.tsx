@@ -79,6 +79,7 @@ interface Props
   extends Pick<
     ComposerProps,
     | 'cwd'
+    | 'allowAgentMentions'
     | 'commands'
     | 'commandPrompts'
     | 'chatCandidates'
@@ -111,6 +112,7 @@ export function ComposerSuggestions({
   editorRef,
   onStatus,
   cwd,
+  allowAgentMentions,
   commands,
   commandPrompts = [],
   chatCandidates,
@@ -145,7 +147,9 @@ export function ComposerSuggestions({
     flyoutWidth: MENTION_FLYOUT_WIDTH,
   });
   const [mentionMaxHeight, setMentionMaxHeight] = useState<number | undefined>(undefined);
-  const mentionGroups = useMentionSearch(cwd, mentionQuery, chatCandidates);
+  const mentionGroups = useMentionSearch(cwd, mentionQuery, chatCandidates, {
+    agents: allowAgentMentions,
+  });
   // 直发只接受开头的 @worker；正文中的 @、命令和已有代理收件人不提供误导性候选。
   const matchingSwarmWorkers = useMemo(() => {
     if (

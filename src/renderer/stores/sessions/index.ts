@@ -481,7 +481,9 @@ interface SessionsState {
     target: SendTarget,
     images?: AttachedImage[],
     conversationId?: string,
-    expectedReview?: Conversation['deliveryReview']
+    expectedReview?: Conversation['deliveryReview'],
+    /** A separate composer still owns this submission until send succeeds. */
+    failureRecovery?: 'caller'
   ): Promise<string | null>;
   ensureBtwConversation(input: {
     id: string;
@@ -2233,6 +2235,7 @@ export const useSessionsStore = create<SessionsState>()(
           deliveryId: string;
           restore:
             | { kind: 'draft'; text: string }
+            | { kind: 'caller' }
             | { kind: 'queue'; item: QueuedMessage }
             | { kind: 'delivery-review' }
             | { kind: 'goal' };
@@ -3552,7 +3555,7 @@ export const useSessionsStore = create<SessionsState>()(
           });
         },
 
-        async send(text, target, images, conversationId, expectedReview) {
+        async send(text, target, images, conversationId, expectedReview, failureRecovery) {
           const submittedText = text;
           const id =
             conversationId ??
@@ -3771,7 +3774,7 @@ export const useSessionsStore = create<SessionsState>()(
                     : {}),
                 });
             if (!result.ok) {
-              // 与 deliver 失败同口径：收回回显、原文退回输入框，不留“看起来发出去了”的假象
+              // Always retract this echo. An independent composer retains its own text and images.
               set((state) =>
                 patch(state, id, {
                   spawning: false,
@@ -3780,14 +3783,16 @@ export const useSessionsStore = create<SessionsState>()(
                   messages: state.conversations[id].messages.filter(
                     (message) => message.deliveryId !== deliveryId
                   ),
-                  ...(images?.length
-                    ? {
-                        queuedMessages: [
-                          { id: crypto.randomUUID(), text: submittedText, images },
-                          ...(state.conversations[id].queuedMessages ?? []),
-                        ],
-                      }
-                    : { draftText: submittedText }),
+                  ...(failureRecovery === 'caller'
+                    ? {}
+                    : images?.length
+                      ? {
+                          queuedMessages: [
+                            { id: crypto.randomUUID(), text: submittedText, images },
+                            ...(state.conversations[id].queuedMessages ?? []),
+                          ],
+                        }
+                      : { draftText: submittedText }),
                 })
               );
               return result.error ?? 'spawn failed';
@@ -3827,7 +3832,9 @@ export const useSessionsStore = create<SessionsState>()(
               deliveryId,
               restore: expectedReview
                 ? { kind: 'delivery-review' }
-                : { kind: 'draft', text: submittedText },
+                : failureRecovery === 'caller'
+                  ? { kind: 'caller' }
+                  : { kind: 'draft', text: submittedText },
             }
           );
         },

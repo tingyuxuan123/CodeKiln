@@ -11,6 +11,7 @@ interface Entry {
   /** Only for Code pop-outs. Project windows are scoped via the project authority instead. */
   openedRoot?: string;
   launch?: DesignWindowLaunch;
+  drafts?: Set<string>;
 }
 const windows = new Set<Entry>();
 const live = () =>
@@ -111,9 +112,19 @@ export function designWindowOpenedRoot(webContentsId: number): string | null {
   return bySender(webContentsId)?.openedRoot ?? null;
 }
 
-export function bindDesignProjectSession(webContentsId: number, sessionId: string): boolean {
+export function bindDesignProjectSession(
+  webContentsId: number,
+  sessionId: string,
+  expected: string | null = null,
+  keepDraft = false
+): boolean {
   const entry = bySender(webContentsId);
-  if (!entry?.projectId || entry.sessionId || designWindowFor(sessionId)) return false;
+  if (!entry?.projectId || entry.sessionId !== expected || designWindowFor(sessionId)) return false;
+  if (expected && keepDraft) {
+    entry.drafts ??= new Set();
+    entry.drafts.add(expected);
+  }
+  entry.drafts?.delete(sessionId);
   entry.sessionId = sessionId;
   notify();
   return true;
@@ -126,6 +137,12 @@ export function designWindowFor(sessionId: string): BrowserWindow | null {
 export function designWindowSessions(): string[] {
   return live()
     .flatMap(({ sessionId }) => (sessionId ? [sessionId] : []))
+    .sort();
+}
+
+export function designWindowDrafts(): string[] {
+  return live()
+    .flatMap(({ drafts }) => (drafts ? [...drafts] : []))
     .sort();
 }
 

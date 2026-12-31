@@ -300,7 +300,7 @@ receipt 事件同理：发的是**绑定上下文的 `context.turnId`**（= 派�
 
 ## 对 pi 私有 API 的依赖要登记
 
-目前有三处。第一处：`src/agent/supervisor.ts` 的 `materializeSessionFile()` 调用
+第一处：`src/agent/supervisor.ts` 的 `materializeSessionFile()` 调用
 `SessionManager._rewriteFile()`，并在成功重写后同步其私有 `flushed` 标记。
 
 **为什么需要**：pi 的 `_persist` 在会话出现第一条 user/assistant 消息前一个字节不写
@@ -346,6 +346,22 @@ UserPromptSubmit/分支 note、不追加合成 user/custom 任务；真实扩展
 补发结算或假定低层 `agent.signal` 覆盖整个活动。回归见 `oauthAccountPool.test.ts`
 （真实 SDK + supervisor retry 分支 + 假 provider：四账号顺序、活动排除复位、工具只一次、
 选号等待时取消与唯一结算）、`sessionAdapter.test.ts` 和 `supervisor.silentTurn.test.ts`。
+
+**自主压缩阈值复核**：`src/agent/sessionAdapter.ts` 的 `guardThresholdCompaction()` 仅包装
+`autonomous-range` 会话实例的 `_runAutoCompaction` 和 `_prepareRun`。Pi 1.10 的 `context_edit` 会使之前的
+usage 锚点失效，Pi 再估算时看不到 `context` 钩子折叠的区间，曾在底栏 27% 时误压缩。
+`session_before_compact` 已晚于切点计算和开始事件，不能在这里取消或只隐藏进度；关闭自动
+压缩又会阻断真正的 overflow/length 恢复。只有 Pi 判定 `threshold` 时才额外用当前分支和
+模型重算自主预算，复用读取清理、历史图片和已提交记忆投影，不提前写入编辑。首发检查时
+用户输入尚未入库，用本次 `_prepareRun` 的独立代理将阈值判断延至准备完成，连同新输入、
+附件、nextTurn 和本轮工具一起计算，不重跑输入钩子，不把新消息交给摘要。普通或受限请求
+能发送就不全局压缩；切模型直接走 `compact()` 的预检也要复核。手动压缩、真实溢出和其他
+策略不经过这道判断。
+
+升级 Pi 时先查是否已有公开的阈值回调，再复检请求前、工具续跑、虚拟路由和回合后是否仍经
+同一自动入口，返回 `false` 是否仍表示无需重试，`_prepareRun` 是否仍在输入写入前返回消息，
+以及 `_agentRunAbortRequested` 是否仍表示本轮已取消。回归：`contextEngine/compaction.sdk.test.ts`
+和 `supervisor.compact.test.ts`，检查压缩事件、实际请求和落盘条目，而非只看底栏。
 
 新增此类依赖前先找公开 API；确实没有时，三件事缺一不可：
 

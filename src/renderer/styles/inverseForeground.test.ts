@@ -7,7 +7,7 @@ const shared = readFileSync(new URL('./shared.css', import.meta.url), 'utf8');
 const desktop = readFileSync(new URL('./globals.css', import.meta.url), 'utf8');
 const composer = readFileSync(new URL('../components/chat/Composer.tsx', import.meta.url), 'utf8');
 const timeline = readFileSync(
-  new URL('../components/chat/TimelineRow.tsx', import.meta.url),
+  new URL('../components/chat/ChatMessageParts.tsx', import.meta.url),
   'utf8'
 );
 
@@ -171,7 +171,7 @@ describe('opaque inverse control foreground', () => {
 it('user message metadata hides only on hover-capable devices, keeping touch controls visible', async () => {
   const source = timeline.slice(
     timeline.indexOf('function UserMeta('),
-    timeline.indexOf('function TextRow(')
+    timeline.indexOf('function UserMessageRow(')
   );
   const classes = [...source.matchAll(/['"]([^'"\n]*opacity[^'"\n]*)['"]/g)].flatMap((match) =>
     match[1].split(/\s+/)

@@ -35,6 +35,17 @@ export interface ScaffoldResult {
 	dirPath: string;
 }
 
+/** New, import and tool creation share one exclusive namespace across all windows. */
+export async function claimDesignDirectory(fs:PluginFsApi, dir:string, name:string, legacyRoot?:string) {
+	for(let suffix=0;suffix<1024;suffix++) {
+		const file=`${name}${suffix?`-${suffix}`:''}.vetd`;
+		if (legacyRoot!==undefined && await fs.stat(`${legacyRoot}/${file}`)) continue;
+		const path=`${dir}/${file}`;
+		if(await fs.reserveDesign(path))return path;
+	}
+	throw new Error('Too many designs with this name');
+}
+
 /**
  * Create a design bundle skeleton (`designs/x.vetd/` + design.json). The plugin —
  * not the agent — always writes this scaffold (single-writer rule); the agent
@@ -58,15 +69,7 @@ export async function scaffoldDesign(
 	const name = sanitizeDesignName(rawName);
 	const designsDir = workspaceDesignsDir(cwd);
 	const projectRoot = cwd.replace(/\/+$/, "");
-	let bundleName = `${name}.vetd`;
-	let suffix = 1;
-	// 根目录旧稿也仍在选择列表里，继续避开那些已被占用的名字。
-	while ((await fs.stat(`${designsDir}/${bundleName}`)) !== null || (await fs.stat(`${projectRoot}/${bundleName}`)) !== null) {
-		bundleName = `${name}-${suffix}.vetd`;
-		suffix += 1;
-	}
-	const vetdPath = `${designsDir}/${bundleName}`;
-	// 递归创建包内的目录时由宿主一并建好 designs/，无需给工作区普通目录额外写权限。
+	const vetdPath = await claimDesignDirectory(fs, designsDir, name, projectRoot);
 	await fs.createDirectory(`${vetdPath}/frames`);
 	await fs.createDirectory(`${vetdPath}/components`);
 	await fs.createDirectory(`${vetdPath}/assets`);

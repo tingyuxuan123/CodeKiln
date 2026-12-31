@@ -20,8 +20,8 @@ type StudioKey = Pick<
   'key' | 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey' | 'repeat' | 'isComposing'
 > & { keyCode?: number };
 export const initialWidths: StudioWidths = {
-  left: 240,
-  right: 280,
+  left: 260,
+  right: 260,
   ai: 340,
   leftOpen: true,
   rightOpen: true,
@@ -40,7 +40,7 @@ export function canvasRegion(
   floating = false
 ) {
   const ai = clamp(prefs.ai, 300, 480, initialWidths.ai);
-  const inspector = clamp(prefs.right, 260, 360, initialWidths.right);
+  const inspector = clamp(prefs.right, 240, 340, initialWidths.right);
   const rail = clamp(prefs.left, 180, 420, initialWidths.left);
   const right = prefs.rightOpen && width - inspector >= 320 ? inspector : 0;
   const left = prefs.leftOpen && width - right - rail >= 320 ? rail : 0;
@@ -89,8 +89,13 @@ export function studioShortcut(event: StudioKey, editing: boolean) {
     return null;
   const key = event.key.toLowerCase();
   if (event.metaKey || event.ctrlKey) {
+    if (key === '+' || key === '=') return 'zoomIn';
     if (event.shiftKey) return null;
     switch (key) {
+      case '-':
+        return 'zoomOut';
+      case '0':
+        return 'actual';
       case 'k':
         return 'ask';
       case 'j':
@@ -107,6 +112,16 @@ export function studioShortcut(event: StudioKey, editing: boolean) {
   }
   if (event.shiftKey) return key === 'c' ? 'notes' : null;
   switch (key) {
+    case 'r':
+      return 'rect';
+    case 'o':
+      return 'ellipse';
+    case 'l':
+      return 'line';
+    case 't':
+      return 'text';
+    case 'i':
+      return 'icon';
     case 'v':
       return 'select';
     case 'h':

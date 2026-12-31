@@ -1,3 +1,5 @@
+import type { AttachedImage, ThinkingLevel } from './agent';
+
 /**
  * 设计子系统（移植自 Open Vetta vetta-ui-design）的跨层契约。
  *
@@ -66,6 +68,7 @@ export type DesignFsRequest = { root: DesignRootRef } & (
   | { op: 'writeFile'; rel: string; content: string; encoding: DesignFsEncoding; createOnly?: true }
   | { op: 'replaceFrameSource'; rel: string; before: string; after: string }
   | { op: 'createFrameSource'; rel: string; after: string }
+  | { op: 'reserveDesign'; rel: string }
   | { op: 'deleteFrameSource'; rel: string; before: string }
   | { op: 'replaceThemeCss'; rel: string; before: string; after: string }
   | { op: 'stat'; rel: string }
@@ -84,6 +87,7 @@ export type DesignFsResponse =
   | DesignResult<{ entries: DesignFsEntry[] }>
   | DesignResult<{ content: string; encoding: DesignFsEncoding }>
   | DesignResult<{ replaced: boolean }>
+  | DesignResult<{ created: boolean }>
   | DesignResult<{ data: string; mimeType: string; size: number }>
   | DesignResult<{ stat: { size: number; modifiedAt: number; createdAt: number } | null }>
   | DesignResult<{ files: Array<{ name: string; rel: string }> }>
@@ -109,8 +113,8 @@ export interface DesignProjectEntry {
 export const MOONVY_SELECTION_LIMIT = 50;
 export type DesignMoonvyRequest =
   | { op: 'cancel' }
-  | { op: 'scan'; url: string }
-  | { op: 'convert'; url: string; ids: string[] };
+  | { op: 'scan'; url: string; engineId?: string }
+  | { op: 'convert'; url: string; ids: string[]; engineId?: string };
 export interface MoonvyBoard {
   id: string;
   title: string;
@@ -582,12 +586,31 @@ export type DesignWindowLaunch =
 /** Code uses a root session id; the gallery opens a project without choosing a session. */
 export type DesignWindowTarget = string | { projectId: string; launch?: DesignWindowLaunch };
 
+export type DesignWindowChatChange =
+  | { kind: 'model'; providerId: string; modelId: string }
+  | { kind: 'reasoning'; enabled: boolean }
+  | { kind: 'thinking'; level: ThinkingLevel };
+
 /** Bounded read-only projection. No worker internals, raw tool data or persisted stores. */
 export interface DesignWindowChat {
   title: string;
-  messages: Array<{ role: 'user' | 'assistant' | 'tool'; text: string }>;
+  messages: Array<{
+    role: 'user' | 'assistant' | 'tool';
+    text: string;
+    key?: string;
+    timestamp?: number;
+    model?: string;
+    state?: 'running' | 'done' | 'error';
+  }>;
   needsAttention: boolean;
   model?: string;
+  providerId?: string;
+  reasoningEnabled?: boolean;
+  thinkingLevel?: ThinkingLevel;
+  /** Only gallery project windows can rebind. Code pop-outs never receive this list. */
+  sessions?: Array<{ id: string; title: string }>;
+  /** Stop is scoped to this exact projected turn, not just the chat id. */
+  runStartedAt?: number;
 }
 
 export type DesignWindowInfo =
@@ -618,10 +641,24 @@ export interface DesignWindowState {
   chat?: DesignWindowChat;
 }
 
+/** Main-window only. Draft IDs prevent reuse but never authorize tool or transcript routing. */
+export interface DesignWindowOccupancy {
+  sessions: string[];
+  drafts: string[];
+}
+
 /** 独立设计窗口发起的派活；会话由 Main 按窗口绑定补全。 */
 export type DesignWindowPromptInput =
-  | { text: string; skipIfStreaming?: boolean }
-  | { connect: true; newChat?: true };
+  | {
+      text: string;
+      skipIfStreaming?: boolean;
+      expectedSessionId?: string;
+      images?: Pick<AttachedImage, 'data' | 'mimeType'>[];
+    }
+  | { configure: DesignWindowChatChange; expectedSessionId: string }
+  | { connect: true; newChat?: true; expectedSessionId?: string; keepDraft?: true }
+  | { connect: true; selectSessionId: string; expectedSessionId: string; keepDraft?: true }
+  | { stop: true; expectedSessionId: string; runStartedAt: number };
 
 export interface DesignWindowPromptRequest {
   requestId: string;
@@ -629,6 +666,11 @@ export interface DesignWindowPromptRequest {
   windowId?: number;
   connect?: true;
   newChat?: true;
+  selectSessionId?: string;
+  stop?: true;
+  configure?: DesignWindowChatChange;
+  images?: Pick<AttachedImage, 'data' | 'mimeType'>[];
+  runStartedAt?: number;
   sessionId: string | null;
   text: string;
   skipIfStreaming: boolean;

@@ -8,12 +8,18 @@
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { StudioContext } from '../../studio/StudioShell';
+import { initialWidths } from '../../studio/layout';
+import type {StudioFileActions} from '../../studio/StudioTopBar';
 
 const mocks = vi.hoisted(() => ({
 	designs: [] as string[],
 	scan: vi.fn(async (): Promise<string[]> => []),
+	openFiles:vi.fn(),
+	unpack:vi.fn(),
 	startDesignServer: vi.fn(),
 	waitForEdits: vi.fn(async () => {}),
+	saveState:'saved',
 	replaceFrames: (_ids: readonly string[]) => {},
 	// 必须是稳定引用：t 在开设计那个 effect 的依赖里，每次渲染换新函数会无限重开。
 	t: (key: string) => key,
@@ -52,6 +58,7 @@ vi.mock("../src/vetd/design-session", () => ({
 			return Promise.resolve();
 		}
 		waitForEdits = mocks.waitForEdits;
+		get saveState() {return mocks.saveState;}
 		dispose(): void {}
 	},
 }));
@@ -70,18 +77,20 @@ vi.mock("../src/notes/notes-visibility", () => ({
 }));
 
 vi.mock("../src/plugin-context", () => ({
-	getPluginCtx: () => ({ fs: {}, ui: { setActivityPanelWidth: vi.fn() } }),
+	getPluginCtx: () => ({ fs: {}, ui: { setActivityPanelWidth: vi.fn() },official:{dialog:{openFiles:mocks.openFiles}} }),
 	notify: vi.fn(),
 }));
 
 vi.mock("../src/vetd/discover", () => ({ findVetdFiles: mocks.scan }));
 vi.mock("../src/vetd/scaffold", () => ({ scaffoldDesign: vi.fn() }));
 vi.mock("../src/export/export-design", () => ({ exportDesign: vi.fn() }));
+vi.mock('../src/export/import-design',()=>({parsePackagedVetd:()=>({}),importPackagedVetd:mocks.unpack}));
+vi.mock('../src/canvas/ConfirmDialog',()=>({ConfirmDialog:({onCancel,onConfirm}:{onCancel():void;onConfirm():void})=><div role="dialog"><button onClick={onCancel}>cancel</button><button onClick={onConfirm}>confirm</button></div>}));
 vi.mock("../src/canvas/cover-compose", () => ({ refreshCover: () => Promise.resolve() }));
 vi.mock("../src/canvas/bridge-client", () => ({ BridgeHub: class {} }));
 vi.mock("../src/canvas/DesignCanvas", () => ({
-	DesignCanvas: ({ titleSlot, modeToggle }: { titleSlot: ReactNode; modeToggle: ReactNode }) => (
-		<div data-testid="design-canvas">{titleSlot}{modeToggle}</div>
+	DesignCanvas: ({ titleSlot, modeToggle,fileActions }: { titleSlot: ReactNode; modeToggle: ReactNode;fileActions?:StudioFileActions }) => (
+		<div data-testid="design-canvas">{titleSlot}{modeToggle}{fileActions&&<button data-import="" onClick={fileActions.importFile}/>}</div>
 	),
 }));
 vi.mock("../src/interaction/InteractionView", () => ({
@@ -120,6 +129,7 @@ beforeEach(() => {
 		clear: () => store.clear(),
 	});
 	mocks.designs = [FIRST];
+	mocks.saveState='saved';
 	mocks.scan.mockImplementation(async () => [...mocks.designs]);
 	mocks.startDesignServer.mockReset();
 	mocks.startDesignServer.mockImplementation(async (_ctx: unknown, dir: string) => ({
@@ -137,6 +147,28 @@ afterEach(async () => {
 	await act(async () => root.unmount());
 	host.remove();
 	vi.unstubAllGlobals();
+});
+
+it('工作台文档切换不用原生选择器，导入需确认执行风险且只写入当前项目',async()=>{
+	mocks.openFiles.mockResolvedValue([{name:'two.vetdz',data:''}]);
+	mocks.unpack.mockImplementation(async()=>{mocks.designs.push(SECOND);return SECOND;});
+	await act(async()=>root.render(<StudioContext.Provider value={{top:null,left:260,right:260,widths:initialWidths,resize:vi.fn()}}><CanvasTab/></StudioContext.Provider>));
+	await flush();
+	expect(host.querySelector('select')).toBeNull();
+	await act(async()=>mocks.replaceFrames(['a']));
+	const click=async(s:string)=>act(async()=>host.querySelector<HTMLButtonElement>(s)!.click());
+	await click('[aria-label="studio.preview"]');
+	expect(host.querySelector('[data-testid=interaction-view]')).not.toBeNull();
+	await click('[aria-label="studio.exitPreview"]');
+	await click('[data-import]');
+	expect(mocks.unpack).not.toHaveBeenCalled();
+	await click('[role=dialog] button:first-child');
+	expect(mocks.unpack).not.toHaveBeenCalled();
+	await click('[data-import]');
+	await click('[role=dialog] button:last-child');
+	await flush();
+	expect(mocks.unpack).toHaveBeenCalledExactlyOnceWith(expect.anything(),expect.anything(),'C:/project/designs','two.vetdz');
+	expect(mocks.startDesignServer).toHaveBeenLastCalledWith(expect.anything(),SECOND,expect.anything());
 });
 
 it("首扫尚未结束时手动重扫也要消费指定目标，不能只更新列表后画布空白", async () => {
@@ -218,6 +250,33 @@ it("leaves a request for another project's cwd for that project's canvas", async
 
 	expect(picker().value).toBe(FIRST);
 	expect(mocks.startDesignServer).toHaveBeenCalledTimes(1);
+});
+
+it('磁盘写入失败时保留原稿，待保存恢复再允许切稿',async()=>{
+	mocks.designs=[FIRST,SECOND];
+	await act(async()=>root.render(<CanvasTab/>));await flush();
+	mocks.saveState='failed';
+	await act(async()=>setPendingDesignPath(SECOND,'C:/project'));await flush();
+	expect(picker().value).toBe(FIRST);
+	expect(picker().disabled).toBe(false);
+	expect(mocks.startDesignServer).toHaveBeenCalledTimes(1);
+	mocks.saveState='saved';
+	await act(async()=>setPendingDesignPath(SECOND,'C:/project'));await flush();
+	expect(picker().value).toBe(SECOND);
+});
+
+it('文件树请求 B 还在扫描时手动选择 C，以 C 为准',async()=>{
+	const third='C:/project/third.vetd';
+	mocks.designs=[FIRST,SECOND,third];
+	await act(async()=>root.render(<CanvasTab/>));await flush();
+	const scan=Promise.withResolvers<string[]>();
+	mocks.scan.mockReturnValueOnce(scan.promise);
+	await act(async()=>setPendingDesignPath(SECOND,'C:/project'));
+	await act(async()=>{picker().value=third;picker().dispatchEvent(new Event('change',{bubbles:true}));});await flush();
+	expect(picker().value).toBe(third);
+	await act(async()=>scan.resolve(mocks.designs));await flush();
+	expect(picker().value).toBe(third);
+	expect(mocks.startDesignServer.mock.calls.map(([,dir])=>dir)).toEqual([FIRST,third]);
 });
 
 it("does not dispose a canvas with outstanding edits when a file-tree request switches designs", async () => {

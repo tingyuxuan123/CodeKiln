@@ -7,6 +7,8 @@ vi.mock("@vetta-org/plugin-sdk", () => ({
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { InteractionToolbar } from "../src/interaction/InteractionToolbar";
+import { StudioContext } from "../../studio/StudioShell";
+import { initialWidths } from "../../studio/layout";
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -45,6 +47,23 @@ function render(level: { iconOnly: boolean; hideRoute: boolean }): HTMLElement {
 const has = (host: HTMLElement, label: string): boolean => host.querySelector(`[aria-label="${label}"]`) !== null;
 
 describe("InteractionToolbar", () => {
+	it('独立窗预览用定制页面菜单，Code 仍保留原选择器', () => {
+		const host = document.body.appendChild(document.createElement('div'));
+		const root = createRoot(host);
+		const pick = vi.fn();
+		const toolbar = <InteractionToolbar path="/" canBack={false} canForward={false}
+			frames={[{id:'index',title:'Home'},{id:'detail',title:'Detail'}]} currentFrameId="index"
+			mode="mobile" iconOnly={false} hideRoute={false} device={null} onPickDevice={vi.fn()}
+			onBack={vi.fn()} onForward={vi.fn()} onReload={vi.fn()} onHome={vi.fn()} onOpenExternal={vi.fn()} onPickFrame={pick}/>;
+		act(()=>root.render(toolbar));
+		expect(host.querySelector('select')?.value).toBe('index');
+		act(()=>root.render(<StudioContext.Provider value={{top:null,left:260,right:260,widths:initialWidths,resize:vi.fn()}}>{toolbar}</StudioContext.Provider>));
+		expect(host.querySelector('select')).toBeNull();
+		act(()=>host.querySelector<HTMLButtonElement>('button[aria-label="interaction.pages"]')!.click());
+		act(()=>document.querySelectorAll<HTMLButtonElement>('[role=option]')[1].click());
+		expect(pick).toHaveBeenCalledExactlyOnceWith('detail');
+		act(()=>root.unmount());
+	});
 	it("宽面板：路由操作、路径、页面列表和设备类型都在", () => {
 		const host = render({ iconOnly: false, hideRoute: false });
 		for (const label of ["interaction.back", "interaction.forward", "interaction.reload", "interaction.home", "interaction.pages"]) {

@@ -1,10 +1,97 @@
 import type { ProjectedMessage } from '@shared/types/agent';
 import { expect, it } from 'vitest';
-import { projectDesignChat } from './designWindowChat';
+import type { Conversation } from '@/stores/sessions';
+import { projectDesignChat, projectStudioChat } from './designWindowChat';
+import { selectedDesignPrompt } from './studio/chat-selection';
 
 const text = (role: string, text: string): ProjectedMessage => ({
   role,
   content: [{ type: 'text', text }],
+});
+
+it('does not expose the selected layer JSON when the user submitted only an image', () => {
+  const selection = { document: 'doc.vetd', frameId: 'a', frameTitle: 'private' };
+  const messages: ProjectedMessage[] = [
+    {
+      role: 'user',
+      content: [
+        { type: 'text', text: selectedDesignPrompt('', selection).trim() },
+        { type: 'image', mimeType: 'image/png', data: 'private' },
+      ],
+    },
+  ];
+  const root = { id: 'a', title: '', projectId: 'p', messages, status: 'idle' } as Conversation;
+  expect(projectStudioChat(root, { a: root }, []).messages).toEqual([
+    { role: 'user', key: '0:0', text: '🖼️' },
+  ]);
+});
+
+it('keeps absolute row keys across history hydration; exposes only assistant model, time and tool status alongside visible text', () => {
+  const messages: ProjectedMessage[] = [
+    {
+      role: 'user',
+      timestamp: 10,
+      content: [{ type: 'image', data: 'private', mimeType: 'image/png' }],
+    },
+    {
+      role: 'assistant',
+      timestamp: 20,
+      model: 'actual',
+      content: [
+        { type: 'text', text: 'checking' },
+        { type: 'toolCall', id: 'secret-1', name: 'read', arguments: { data: 'private' } },
+        { type: 'toolCall', id: 'secret-2', name: 'edit' },
+        { type: 'toolCall', id: 'secret-3', name: 'write' },
+      ],
+    },
+    { role: 'toolResult', toolCallId: 'secret-1', content: [{ type: 'text', text: 'private' }] },
+    {
+      role: 'toolResult',
+      toolCallId: 'secret-2',
+      isError: true,
+      errorMessage: 'secret',
+      content: [],
+    },
+  ];
+  const root = {
+    id: 'a',
+    projectId: 'p',
+    title: 'A',
+    messages,
+    status: 'running',
+    historyBaseIndex: 12,
+    lastProviderId: 'provider',
+    lastModelId: 'chosen',
+    reasoningEnabled: true,
+    thinkingLevel: 'high',
+  } as Conversation;
+  const chat = projectStudioChat(root, { a: root }, []);
+  expect(chat).toMatchObject({
+    providerId: 'provider',
+    model: 'chosen',
+    reasoningEnabled: true,
+    thinkingLevel: 'high',
+  });
+  expect(chat.messages).toMatchObject([
+    { key: '12:0', role: 'user', text: expect.any(String), timestamp: 10 },
+    { key: '13:0', role: 'assistant', model: 'actual', text: 'checking', timestamp: 20 },
+    { key: '13:1', role: 'tool', text: 'read', state: 'done' },
+    { key: '13:2', role: 'tool', text: 'edit', state: 'error' },
+    { key: '13:3', role: 'tool', text: 'write', state: 'running' },
+  ]);
+  expect(JSON.stringify(chat)).not.toMatch(/secret|private|image\/png/);
+  const hydrated = projectStudioChat(
+    { ...root, messages: [text('user', 'older'), ...messages], historyBaseIndex: 11 },
+    { a: root },
+    []
+  );
+  expect(hydrated.messages.slice(1)).toEqual(chat.messages);
+  const later = projectStudioChat(
+    { ...root, messages: [...messages, text('user', 'next turn')] },
+    { a: root },
+    []
+  );
+  expect(later.messages[4]).not.toHaveProperty('state', 'running');
 });
 
 it('only projects visible user and assistant text and tool names in order, no payloads or hidden prefixes', () => {

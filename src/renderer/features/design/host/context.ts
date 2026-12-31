@@ -124,6 +124,12 @@ export function createDesignContext(host?: DesignContextHost): PluginContext {
     async writeFile(path, content, encoding = 'utf8') {
       unwrap(await api().fs({ op: 'writeFile', ...designPaths.map(path), content, encoding }));
     },
+    async reserveDesign(path) {
+      const result = unwrap(await api().fs({ op: 'reserveDesign', ...designPaths.map(path) }));
+      if (!('created' in result) || typeof result.created !== 'boolean')
+        throw new Error('Missing design reservation result');
+      return result.created;
+    },
     async createFrameSource(path, after) {
       const result = unwrap(
         await api().fs({ op: 'createFrameSource', ...designPaths.map(path), after })

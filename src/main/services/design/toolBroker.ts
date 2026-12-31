@@ -76,6 +76,15 @@ export class DesignToolBroker {
     return this.pending.size;
   }
 
+  dedicatedReady(senderId: number, sessionId: string): boolean {
+    const runtime = this.runtimes.get(senderId);
+    return runtime?.dedicated === true && runtime.viewingSessionId === sessionId;
+  }
+
+  hasPendingFor(senderId: number): boolean {
+    return [...this.pending.values()].some((call) => call.origin === senderId);
+  }
+
   register(senderId: number, registration: DesignRuntimeRegistration, dedicated = false): void {
     this.runtimes.set(senderId, {
       viewingSessionId: registration.viewingSessionId,

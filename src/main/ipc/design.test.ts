@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { shell } from 'electron';
@@ -48,7 +48,40 @@ it('取消月维导入只终止同窗口的请求', async () => {
   pending.resolve({ ok: true, name: 'ignored', boards: [] });
   expect(await result).toMatchObject({ ok: false, code: 'ABORTED' });
 });
-it('月维只向主窗口开放，限定链接和所选画板，不接受资源地址或本地路径', async () => {
+it('设计窗口只能通过仍持有的引擎更新其已绑定月维来源', async () => {
+  const { event, deps } = await fixture();
+  const dir = path.join(temps.at(-1)!, 'Bound.vetd');
+  await mkdir(dir);
+  const id = '12345678-0123-4567-abcd-012345678901';
+  const url = `https://moonvy.com/project/${id}/${id}`;
+  const moonvy = vi.fn(async () => ({ ok: true as const, boards: [], name: 'demo' }));
+  const { moonvy: request } = createDesignHandlers({
+    ...deps,
+    moonvy,
+    dedicatedProject: () => 'p',
+  });
+  const input = { op: 'scan', url, engineId: 'owned' };
+  const engine = vi
+    .spyOn(deps.engine, 'ownedDirectory')
+    .mockImplementation((owner, engineId) => (owner === 7 && engineId === 'owned' ? dir : null));
+  expect(await request(event, input)).toMatchObject({ ok: false });
+  await writeFile(path.join(dir, '.moonvy.json'), JSON.stringify({ version: 1, url }));
+  for (const raw of [
+    { op: 'scan', url },
+    { ...input, engineId: 'other' },
+    { ...input, url: url.replaceAll('12345678', '12345679') },
+    { ...input, dir },
+  ])
+    expect(await request(event, raw)).toMatchObject({ ok: false });
+  expect(moonvy).not.toHaveBeenCalled();
+  expect(await request(event, input)).toMatchObject({ ok: true });
+  expect(await request(event, { ...input, op: 'convert', ids: [id] })).toMatchObject({ ok: true });
+  expect(await request(event, { op: 'cancel' })).toMatchObject({ ok: true, cancelled: true });
+  engine.mockReturnValue(null);
+  expect(await request(event, input)).toMatchObject({ ok: false });
+  expect(moonvy).toHaveBeenCalledTimes(2);
+});
+it('通用月维导入只向主窗口开放，限定链接和所选画板，不接受资源地址或本地路径', async () => {
   const { event, deps } = await fixture();
   const moonvy = vi.fn(async () => ({ ok: true as const, boards: [], name: 'demo' }));
   const { moonvy: request } = createDesignHandlers({ ...deps, moonvy });

@@ -27,7 +27,13 @@ import { MOONVY_SELECTION_LIMIT } from '@shared/types/design';
 import { MAX_FILE_BYTES, record } from './errors';
 import { externalUrl } from './network';
 import { validDesignProjectName } from './projects';
-import { isFrameSourcePath, isRelativePath, isStoragePath, isThemeSourcePath } from './security';
+import {
+  isFrameSourcePath,
+  isNewDesignDirectory,
+  isRelativePath,
+  isStoragePath,
+  isThemeSourcePath,
+} from './security';
 
 export const token = (v: unknown): v is string =>
   typeof v === 'string' && v.length > 0 && v.length <= 256 && !v.includes('\0');
@@ -53,17 +59,19 @@ export function parseMoonvy(v: unknown): DesignMoonvyRequest | null {
   );
   if (!parts || !moonvyId(parts[1]) || !moonvyId(parts[2])) return null;
   const url = `https://moonvy.com/project/${parts[1]}/${parts[2]}`;
-  if (v.op === 'scan' && keys(v, ['op', 'url'])) return { op: 'scan', url };
+  if ('engineId' in v && !token(v.engineId)) return null;
+  const binding = token(v.engineId) ? { engineId: v.engineId } : {};
+  if (v.op === 'scan' && keys(v, ['op', 'url', 'engineId'])) return { op: 'scan', url, ...binding };
   if (
     v.op !== 'convert' ||
-    !keys(v, ['op', 'url', 'ids']) ||
+    !keys(v, ['op', 'url', 'ids', 'engineId']) ||
     !strings(v.ids, MOONVY_SELECTION_LIMIT) ||
     !v.ids.length ||
     !v.ids.every(moonvyId) ||
     new Set(v.ids).size !== v.ids.length
   )
     return null;
-  return { op: 'convert', url, ids: [...v.ids] };
+  return { op: 'convert', url, ids: [...v.ids], ...binding };
 }
 
 const psBoardId = (id: unknown): id is string =>
@@ -252,6 +260,10 @@ export function parseFs(v: unknown): DesignFsRequest | null {
       : null;
   if (!isRelativePath(v.rel)) return null;
   const base = { root, rel: v.rel };
+  if (v.op === 'reserveDesign')
+    return keys(v, ['root', 'rel', 'op']) && isNewDesignDirectory(v.rel)
+      ? { ...base, op: v.op }
+      : null;
   if (v.op === 'createFrameSource' || v.op === 'deleteFrameSource') {
     const key = v.op === 'createFrameSource' ? 'after' : 'before';
     const source = v[key];

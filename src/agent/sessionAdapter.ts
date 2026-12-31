@@ -13,6 +13,51 @@ import { transcriptMessages } from './transcript';
 export const OAUTH_POOL_TERMINAL_ERROR_ENTRY = 'enso.oauth-pool-terminal-error';
 
 /**
+ * Pi 1.10 的请求前、工具续跑、回合后阈值检查都早于自主区间投影。
+ * session_before_compact 已晚于 compaction_start 和切点计算；关闭自动压缩又会
+ * 一并关闭 overflow/length 恢复。只在本会话自动入口复核 threshold，保留 SDK 的 this。
+ */
+export function guardThresholdCompaction(
+  session: AgentSession,
+  needsFallback: (pending: AgentMessage[]) => boolean
+) {
+  type Reason = 'threshold' | 'overflow';
+  const adapter = session as unknown as {
+    _runAutoCompaction(reason: Reason, willRetry: boolean): Promise<boolean>;
+    _prepareRun(trigger: unknown): Promise<AgentMessage[]>;
+    _agentRunAbortRequested: boolean;
+  };
+  const run = adapter._runAutoCompaction;
+  const prepare = adapter._prepareRun;
+  if (typeof run !== 'function' || typeof prepare !== 'function') return;
+  adapter._runAutoCompaction = function (reason, willRetry) {
+    if (reason === 'threshold' && !needsFallback([])) return Promise.resolve(false);
+    return run.call(this, reason, willRetry);
+  };
+
+  // 首发检查早于新输入入库。只将这一次 threshold 推迟到准备完成，计入展开后的输入、
+  // 附件、nextTurn 及最终工具，不重跑 input/before_agent_start，也不让摘要吞掉新消息。
+  adapter._prepareRun = async function (trigger) {
+    let deferred = false;
+    const preparation = new Proxy(this, {
+      get(target, key, receiver) {
+        if (key !== '_runAutoCompaction') return Reflect.get(target, key, receiver);
+        return (reason: Reason, willRetry: boolean) => {
+          if (reason !== 'threshold') return run.call(target, reason, willRetry);
+          deferred = true;
+          return Promise.resolve(false);
+        };
+      },
+    });
+    const pending = await prepare.call(preparation, trigger);
+    if (deferred && !this._agentRunAbortRequested && needsFallback(pending)) {
+      await run.call(this, 'threshold', false);
+    }
+    return pending;
+  };
+}
+
+/**
  * 在 steer 真正入队时检查活轮：异步 input hook 可能跨过回合边界。
  * 每次调用独立代理，不替换共享 session 方法；私有队列形状由真实 SDK 契约测试锁定。
  * Preserve ordinary steer behavior when the SDK does not expose a detachable queue.

@@ -466,6 +466,95 @@ describe('typed Agent child projection', () => {
     await seedParent();
   });
 
+  describe('发送失败的草稿归属', () => {
+    const target = { providerId: 'provider', modelId: 'model', cwd: '/workspace' };
+    const image = { mimeType: 'image/png', data: 'iVBORw0KGgo=' };
+    it.each([
+      { stage: 'spawn', text: '改字号', images: undefined },
+      { stage: 'spawn', text: '', images: [image] },
+      { stage: 'prompt', text: '改字号', images: undefined },
+      { stage: 'prompt', text: '依图修改', images: [image] },
+    ])(
+      '独立窗 $stage 失败，文本「$text」及图片只由原输入框保留，重试后不再自动补发',
+      async ({ stage, text, images }) => {
+        const store = sessionsModule.useSessionsStore;
+        const parent = () => store.getState().conversations.parent;
+        const existing = [{ id: 'prior', text: 'existing queue' }];
+        store.setState({
+          conversations: {
+            parent: {
+              ...parent(),
+              generation: 'pg1',
+              started: stage === 'prompt',
+              draftText: 'main draft',
+              queuedMessages: existing,
+            },
+          },
+        });
+        const send = () =>
+          store.getState().send(text, target, images, 'parent', undefined, 'caller');
+        const failure = { ok: false, error: 'offline' };
+        (stage === 'spawn' ? agentSpawn : agentPrompt).mockResolvedValueOnce(failure);
+        await expect(send()).resolves.toBe('offline');
+        expect(parent()).toMatchObject({
+          messages: [],
+          started: false,
+          error: 'offline',
+          status: 'failed',
+          draftText: 'main draft',
+        });
+        expect(parent().queuedMessages).toEqual(existing);
+        agentPrompt.mockClear();
+        await expect(send()).resolves.toBeNull();
+        expect(agentPrompt).toHaveBeenCalledExactlyOnceWith(
+          'parent',
+          text,
+          images,
+          expect.any(String)
+        );
+        const identity = { sessionId: 'parent', generation: 'pg1' };
+        onAgentEvent?.({ type: 'status', identity, seq: 1, status: 'idle' });
+        onAgentEvent?.({ type: 'turn-completed', identity, seq: 2, turnId: 'retry' });
+        await vi.waitFor(() => expect(agentPrompt).toHaveBeenCalledTimes(2));
+        expect(agentPrompt).toHaveBeenLastCalledWith(
+          'parent',
+          'existing queue',
+          undefined,
+          expect.any(String)
+        );
+        expect(parent().queuedMessages).toEqual([]);
+      }
+    );
+
+    it.each([false, true])('默认主窗恢复保留文本草稿或图文队首（started=%s）', async (started) => {
+      const store = sessionsModule.useSessionsStore;
+      const parent = () => store.getState().conversations.parent;
+      const failure = { ok: false, error: 'offline' };
+      for (const images of [undefined, [image]]) {
+        store.setState({
+          conversations: {
+            parent: {
+              ...parent(),
+              started,
+              spawning: false,
+              draftText: undefined,
+              queuedMessages: [],
+            },
+          },
+        });
+        (started ? agentPrompt : agentSpawn).mockResolvedValueOnce(failure);
+        await expect(store.getState().send('keep', target, images, 'parent')).resolves.toBe(
+          'offline'
+        );
+        expect(parent().messages).toEqual([]);
+        expect(parent().draftText).toBe(images ? undefined : 'keep');
+        expect(parent().queuedMessages).toEqual(
+          images ? [{ id: expect.any(String), text: 'keep', images }] : []
+        );
+      }
+    });
+  });
+
   describe('会话 Fast 模式', () => {
     const modelId = 'gonshi/gpt-6.3-astra';
     const ref = { providerId: 'gateway', modelId };

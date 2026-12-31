@@ -200,6 +200,10 @@ export class DesignEngineService {
       ? { port: e.port }
       : null;
   }
+  /** Main-only. A stopped engine or another window's engine grants no update authority. */
+  ownedDirectory(owner: number, engineId: string): string | null {
+    return this.registered(owner, engineId) ? (this.engines.get(engineId)?.dir ?? null) : null;
+  }
   private owned(owner: number, id: string): Engine {
     const e = this.engines.get(id);
     if (!e?.audience.has(owner))

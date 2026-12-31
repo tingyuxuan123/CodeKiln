@@ -4,7 +4,7 @@ import { validateDesignAbsolutePath } from "@shared/design/paths";
 import { strFromU8 } from "fflate";
 import { HISTORY_ENTRY, unpackHistoryFromShare } from "../history/history-transfer";
 import { emptyManifest, manifestPathOf, type VetdManifest } from "../vetd/manifest-types";
-import { sanitizeDesignName } from "../vetd/scaffold";
+import { claimDesignDirectory, sanitizeDesignName } from "../vetd/scaffold";
 import { repairPackagedSnapshot } from "./snapshot-repair";
 
 export interface PackagedVetd {
@@ -137,12 +137,7 @@ export async function importPackagedVetd(
 	const historyZip = packaged.historyZip?.slice();
 	targetDir = validateDesignAbsolutePath(targetDir).replace(/\/+$/, "");
 	const baseName = sanitizeDesignName(sourceFileName.replace(/\.(?:vetdz|vetd)$/i, "").replace(/-share$/i, ""));
-	let vetdPath = `${targetDir}/${baseName}.vetd`;
-	let suffix = 1;
-	while ((await ctx.fs.stat(vetdPath)) !== null) {
-		vetdPath = `${targetDir}/${baseName}-${suffix}.vetd`;
-		suffix += 1;
-	}
+	const vetdPath = await claimDesignDirectory(ctx.fs,targetDir,baseName);
 	for (const [rel, bytes] of files) {
 		await ctx.fs.writeFile(`${vetdPath}/${rel}`, base64FromBytes(bytes), "base64");
 	}

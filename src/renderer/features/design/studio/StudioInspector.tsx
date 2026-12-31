@@ -1,12 +1,24 @@
 import { useTranslation } from '@vetta-org/plugin-sdk';
-import { ArrowLeftRight, Copy, Frame, ImagePlus, SlidersHorizontal, Sparkles } from 'lucide-react';
-import { type ReactNode, useCallback } from 'react';
+import { ArrowLeftRight, ChevronRight, Copy, ImagePlus, RotateCcw, Sparkles } from 'lucide-react';
+import type { ReactNode } from 'react';
+import { LayerAlignmentTools } from '../vetta/src/canvas/LayerAlignmentTools';
+import { alignLayers, type LayerAlignment } from '../vetta/src/canvas/layer-align';
 import type { DesignSession } from '../vetta/src/vetd/design-session';
 import { frameRadius, type VetdFrameEntry } from '../vetta/src/vetd/manifest-types';
 import { formatSize, SIZE_CATEGORIES, type SizePreset } from '../vetta/src/vetd/size-presets';
+import {
+  StudioColorRow,
+  StudioNumberPill,
+  StudioSection,
+  StudioSegmented,
+  StudioSelect,
+  StudioSwitch,
+  studioPill,
+} from './controls';
+import { useControlStrings } from './controls/strings';
 import { FrameRootControls } from './FrameRootControls';
 import { SplitHandle, StudioButton, useStudioShell } from './StudioShell';
-import { ThemeTokensPanel } from './ThemeTokensPanel';
+import { useThemeTokens } from './ThemeTokensContext';
 import { useStudioStrings } from './useStudioStrings';
 
 export interface CanvasOptions {
@@ -15,45 +27,7 @@ export interface CanvasOptions {
   snap: boolean;
   preset?: SizePreset;
 }
-export const defaultOptions: CanvasOptions = { grid: 'dots', background: '', snap: true };
-const field =
-  'h-[28px] min-w-0 rounded-[6px] border border-transparent bg-muted/60 px-2 tabular-nums outline-none focus:border-ring';
-const presets = SIZE_CATEGORIES.flatMap((category) => category.presets);
-function Presets({
-  value,
-  onPick,
-  label,
-}: {
-  value?: SizePreset;
-  onPick(preset: SizePreset): void;
-  label: string;
-}) {
-  const { t } = useStudioStrings();
-  return (
-    <select
-      className={`${field} flex-1 truncate`}
-      value={value?.id ?? ''}
-      aria-label={label}
-      onChange={(event) => {
-        const match = presets.find((p) => p.id === event.currentTarget.value);
-        if (match) onPick(match);
-      }}
-    >
-      <option value="" disabled>
-        {t('Custom')}
-      </option>
-      {SIZE_CATEGORIES.map((category) => (
-        <optgroup key={category.id} label={category.id}>
-          {category.presets.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.name} · {formatSize(p)}
-            </option>
-          ))}
-        </optgroup>
-      ))}
-    </select>
-  );
-}
+export const defaultOptions: CanvasOptions = { grid: 'none', background: '', snap: true };
 
 interface InspectorProps {
   session: DesignSession;
@@ -72,28 +46,47 @@ interface InspectorProps {
   actions?: { onCopy(): void; onFill(): void; onAsk(): void; canFill: boolean };
   expandable: boolean;
   footer?: ReactNode;
+  onShowVariables?(): void;
 }
 
-function settle(event: React.KeyboardEvent<HTMLInputElement>, initial: string) {
-  if (
-    event.nativeEvent.isComposing ||
-    event.keyCode === 229 ||
-    !['Enter', 'Escape'].includes(event.key)
-  )
-    return;
-  event.stopPropagation();
-  event.preventDefault();
-  if (event.key === 'Escape') event.currentTarget.value = initial;
-  event.currentTarget.blur();
+const presets = SIZE_CATEGORIES.flatMap((category) => category.presets);
+const presetOptions = SIZE_CATEGORIES.flatMap((category) =>
+  category.presets.map((p) => ({
+    value: p.id,
+    label: `${p.name} · ${formatSize(p)}`,
+    group: category.id,
+  }))
+);
+function Presets({
+  value,
+  onPick,
+  label,
+}: {
+  value?: SizePreset;
+  onPick(preset: SizePreset): void;
+  label: string;
+}) {
+  const { t } = useStudioStrings();
+  return (
+    <StudioSelect
+      className="flex-1"
+      label={label}
+      value={value?.id ?? ''}
+      options={presetOptions}
+      placeholder={t('Custom')}
+      onChange={(id) => {
+        const match = presets.find((p) => p.id === id);
+        if (match) onPick(match);
+      }}
+    />
+  );
 }
 
 const geometryFields = ['x', 'y', 'width', 'height', 'radius'] as const;
-
 function frameDraft(frame: VetdFrameEntry, key: (typeof geometryFields)[number], next: number) {
   if (!Number.isFinite(next) || Math.abs(next) > 1e6) return null;
   if (key === 'width' || key === 'height') {
     if (next < 1 || next > 16384 || Math.round(next) === frame[key]) return null;
-    // Match applySize: resizing an expanded page returns to its standard viewport.
     return { ...frame, [key]: Math.round(next), radius: frameRadius(frame), expanded: undefined };
   }
   if (key === 'radius') {
@@ -106,75 +99,71 @@ function frameDraft(frame: VetdFrameEntry, key: (typeof geometryFields)[number],
 function FrameSection({ frame, props }: { frame: VetdFrameEntry; props: InspectorProps }) {
   const { t } = useStudioStrings();
   const { t: vt } = useTranslation();
-  const { session, onRename, onPreviewFrame, onResize, expandable, onToggleExpanded } = props;
+  const tr = useControlStrings();
+  const { session, onPreviewFrame, onResize, expandable, onToggleExpanded, actions } = props;
   const { id, width, height, title } = frame;
   const radius = frameRadius(frame);
-  const preset = presets.find((p) => p.width === width && p.height === height);
-  // Replacing a focused number field can skip blur. Clear its preview when the
-  // committed geometry changes or this keyed section leaves the inspector.
-  const bindField = useCallback(
-    (input: HTMLInputElement | null) => {
-      if (!input) onPreviewFrame(null);
-    },
-    [onPreviewFrame]
-  );
   return (
-    <section className="flex flex-col gap-3 p-3">
-      <input
-        key={title}
-        className={`${field} w-full font-medium`}
-        aria-label={t('Rename')}
-        defaultValue={title}
-        onKeyDown={(event) => settle(event, title)}
-        onBlur={(event) => {
-          const next = event.currentTarget.value.trim();
-          if (next && next !== title) onRename(id, next);
-          else event.currentTarget.value = title;
-        }}
-      />
-      <div className="flex items-center gap-1">
-        <Presets
-          label={t('Artboard size')}
-          value={preset}
-          onPick={(p) => onResize(id, { width: p.width, height: p.height }, p.radius ?? 0)}
+    <>
+      <StudioSection>
+        <input
+          key={title}
+          className={`${studioPill} w-full select-text font-medium`}
+          aria-label={t('Rename')}
+          defaultValue={title}
+          onKeyDown={(e) => {
+            if (
+              e.nativeEvent.isComposing ||
+              e.keyCode === 229 ||
+              !['Enter', 'Escape'].includes(e.key)
+            )
+              return;
+            e.stopPropagation();
+            e.preventDefault();
+            if (e.key === 'Escape') e.currentTarget.value = title;
+            e.currentTarget.blur();
+          }}
+          onBlur={(e) => {
+            const next = e.currentTarget.value.trim();
+            if (next && next !== title) props.onRename(id, next);
+            else e.currentTarget.value = title;
+          }}
         />
-        <StudioButton
-          title={t('Swap width and height')}
-          onClick={() => onResize(id, { width: height, height: width }, radius)}
-        >
-          <ArrowLeftRight size={14} />
-        </StudioButton>
-      </div>
-      <div className="grid grid-cols-2 gap-2">
-        {geometryFields.map((key) => {
-          const value = key === 'radius' ? radius : frame[key];
-          const name = key === 'radius' ? t('Corner radius') : key.charAt(0).toUpperCase();
-          return (
-            <label
-              key={key}
-              className="flex min-w-0 items-center gap-1.5 rounded-[6px] bg-muted/60 pl-2 text-muted-foreground focus-within:ring-1 focus-within:ring-ring"
-            >
-              {key === 'radius' ? 'R' : name}
-              <input
-                key={value}
-                ref={bindField}
-                type="number"
-                aria-label={name}
-                defaultValue={value}
-                className="h-[28px] min-w-0 flex-1 bg-transparent tabular-nums text-foreground outline-none"
-                onChange={(event) =>
-                  onPreviewFrame(frameDraft(frame, key, event.currentTarget.valueAsNumber))
+        <div className="flex items-center gap-1.5">
+          <Presets
+            label={t('Artboard size')}
+            value={presets.find((p) => p.width === width && p.height === height)}
+            onPick={(p) => onResize(id, { width: p.width, height: p.height }, p.radius ?? 0)}
+          />
+          <StudioButton
+            title={t('Swap width and height')}
+            onClick={() => onResize(id, { width: height, height: width }, radius)}
+          >
+            <ArrowLeftRight size={14} />
+          </StudioButton>
+        </div>
+        <div className="grid grid-cols-2 gap-2">
+          {geometryFields.map((key) => {
+            const value = key === 'radius' ? radius : frame[key];
+            const prefix = key.charAt(0).toUpperCase();
+            const dimension = key === 'width' || key === 'height';
+            return (
+              <StudioNumberPill
+                key={`${key}:${value}`}
+                numericOnly
+                disabled={!props.editable}
+                value={value}
+                prefix={prefix}
+                label={key === 'radius' ? t('Corner radius') : prefix}
+                min={dimension ? 1 : key === 'radius' ? 0 : -1e6}
+                max={dimension ? 16384 : key === 'radius' ? Math.min(width, height) / 2 : 1e6}
+                onPreview={(next) =>
+                  onPreviewFrame(next === null ? null : frameDraft(frame, key, next))
                 }
-                onKeyDown={(event) => settle(event, String(value))}
-                onBlur={(event) => {
-                  onPreviewFrame(null);
-                  const next = frameDraft(frame, key, event.currentTarget.valueAsNumber);
-                  if (!next || !props.editable) {
-                    event.currentTarget.value = String(value);
-                    return;
-                  }
-                  if (key === 'width' || key === 'height')
-                    onResize(id, { width: next.width, height: next.height }, radius);
+                onChange={(n) => {
+                  const next = frameDraft(frame, key, n);
+                  if (!props.editable || !next) return;
+                  if (dimension) onResize(id, { width: next.width, height: next.height }, radius);
                   else
                     session.updateFramePlacement(
                       id,
@@ -183,34 +172,197 @@ function FrameSection({ frame, props }: { frame: VetdFrameEntry; props: Inspecto
                     );
                 }}
               />
-            </label>
-          );
-        })}
-      </div>
-      {expandable && (
-        <button
-          type="button"
-          className="h-[28px] rounded-[6px] bg-muted hover:bg-accent"
-          onClick={() => onToggleExpanded(id)}
-        >
-          {vt(frame.expanded ? 'layer.collapseHeight' : 'layer.expandHeight')}
-        </button>
-      )}
+            );
+          })}
+          {expandable && (
+            <div
+              className="flex items-center justify-between gap-1 text-[11px]"
+              title={vt(frame.expanded ? 'layer.collapseHeight' : 'layer.expandHeight')}
+            >
+              <span className="truncate">{tr('Expand long page')}</span>
+              <StudioSwitch
+                label={vt(frame.expanded ? 'layer.collapseHeight' : 'layer.expandHeight')}
+                checked={!!frame.expanded}
+                onChange={() => onToggleExpanded(id)}
+              />
+            </div>
+          )}
+        </div>
+      </StudioSection>
       <FrameRootControls
-        session={session}
         id={id}
+        session={session}
+        editable={props.editable}
         revision={props.sourceRevision}
         onEdit={() => props.onRootEdit(id)}
       />
-    </section>
+      {actions && (
+        <div
+          data-studio-artboard-actions=""
+          className="flex items-center justify-around border-t border-border/60 px-3 py-2"
+        >
+          <StudioButton
+            title={t('Ask AI to edit')}
+            disabled={!props.editable}
+            onClick={actions.onAsk}
+          >
+            <Sparkles size={15} />
+          </StudioButton>
+          <StudioButton
+            title={vt('canvas.assets.fill')}
+            disabled={!props.editable || !actions.canFill}
+            onClick={actions.onFill}
+          >
+            <ImagePlus size={15} />
+          </StudioButton>
+          <StudioButton title={vt('canvas.frame.menu.copyImage')} onClick={actions.onCopy}>
+            <Copy size={15} />
+          </StudioButton>
+        </div>
+      )}
+    </>
   );
+}
+
+// These are selectable document data colors, not inspector surface colors.
+const swatches = [
+  ['Light gray', 238],
+  ['Pure white', 255],
+  ['Dark gray', 51],
+] as const;
+const gray = (level: number) => `#${level.toString(16).repeat(3)}`;
+function CanvasSection({ session, options, onOptions, onShowVariables }: InspectorProps) {
+  const { t } = useStudioStrings();
+  const tr = useControlStrings();
+  const { colors } = useThemeTokens();
+  const setColor = (background: string) => onOptions({ ...options, background });
+  const size = session.manifest.defaultFrameSize;
+  return (
+    <>
+      <h2 className="flex h-10 items-center px-3 font-medium">{tr('Canvas')}</h2>
+      <StudioSection
+        title={t('Background')}
+        actions={
+          <>
+            {swatches.map(([name, level]) => (
+              <button
+                type="button"
+                key={name}
+                aria-label={tr(name)}
+                title={tr(name)}
+                onClick={() => setColor(gray(level))}
+                className="mx-0.5 size-4 rounded-[4px] border border-border hover:ring-1 hover:ring-brand"
+                style={{ backgroundColor: gray(level) }}
+              />
+            ))}
+            <StudioButton title={t('Reset')} onClick={() => setColor('')}>
+              <RotateCcw size={13} />
+            </StudioButton>
+          </>
+        }
+      >
+        <StudioColorRow
+          label={t('Background')}
+          value={options.background || gray(238)}
+          onChange={setColor}
+        />
+      </StudioSection>
+      <StudioSection title={t('Canvas grid')}>
+        <StudioSegmented
+          label={t('Canvas grid')}
+          value={options.grid}
+          options={
+            [
+              { value: 'none', label: t('Off') },
+              { value: 'dots', label: t('Dot grid') },
+              { value: 'pixels', label: t('Pixel grid') },
+            ] as const
+          }
+          onChange={(grid) => onOptions({ ...options, grid })}
+        />
+        <div className="mt-1 flex items-center justify-between">
+          {t('Snap to objects')}
+          <StudioSwitch
+            label={t('Snap to objects')}
+            checked={options.snap}
+            onChange={(snap) => onOptions({ ...options, snap })}
+          />
+        </div>
+      </StudioSection>
+      <StudioSection title={t('Default artboard')}>
+        <div className="flex">
+          <Presets
+            value={
+              options.preset ??
+              presets.find((p) => p.width === size?.width && p.height === size.height)
+            }
+            label={t('Default artboard')}
+            onPick={(preset) => onOptions({ ...options, preset })}
+          />
+        </div>
+      </StudioSection>
+      <StudioSection
+        title={t('Document colors')}
+        actions={
+          onShowVariables && (
+            <button
+              type="button"
+              data-open-variables=""
+              aria-label={t('Document colors')}
+              onClick={onShowVariables}
+              className="rounded p-1 text-muted-foreground hover:bg-accent"
+            >
+              <ChevronRight size={14} />
+            </button>
+          )
+        }
+      >
+        {!!colors.length && (
+          <button
+            type="button"
+            aria-label={t('Document colors')}
+            className="grid grid-cols-8 gap-1.5"
+            onClick={onShowVariables}
+          >
+            {colors.slice(0, 16).map((color) => (
+              <span
+                key={color.name}
+                title={color.name}
+                className="aspect-square rounded-[5px] border border-border"
+                style={{ backgroundColor: color.value }}
+              />
+            ))}
+          </button>
+        )}
+      </StudioSection>
+    </>
+  );
+}
+
+function alignFrames({ session, selection }: InspectorProps, mode: LayerAlignment) {
+  if (selection.length < 2) return;
+  const items = selection.map(({ x, y, width, height }, index) => ({
+    index,
+    line: 0,
+    kind: 'shape' as const,
+    style: { left: x, top: y, width, height },
+  }));
+  const changes = new Map<string, { x?: number; y?: number }>();
+  for (const { index, patch } of alignLayers(items, selection[0], mode)) {
+    const frame = selection[index];
+    const { left, top } = patch.style ?? {};
+    if (typeof left === 'number' && Number.isFinite(left) && left !== frame.x)
+      changes.set(frame.id, { x: left });
+    if (typeof top === 'number' && Number.isFinite(top) && top !== frame.y)
+      changes.set(frame.id, { y: top });
+  }
+  if (changes.size) session.updateFramePlacements(changes);
 }
 
 export function StudioInspector(props: InspectorProps) {
   const { t } = useStudioStrings();
   const shell = useStudioShell();
-  const { session, selection, layer, options, onOptions, layerSlot, editable } = props;
-  const { t: vt } = useTranslation();
+  const { selection, layer, layerSlot, editable } = props;
   if (!shell?.right) return null;
   const frame = selection.length === 1 ? selection[0] : undefined;
   return (
@@ -223,40 +375,9 @@ export function StudioInspector(props: InspectorProps) {
         side="left"
         label={t('Resize inspector')}
         value={shell.right}
-        reset={280}
+        reset={260}
         onChange={(n) => shell.resize('right', n)}
       />
-      <h2 className="flex h-[40px] shrink-0 items-center gap-2 border-b border-border/60 px-3 font-semibold">
-        {frame ? <Frame size={14} /> : <SlidersHorizontal size={14} />}
-        {layer
-          ? t('Properties')
-          : frame
-            ? t('Artboard')
-            : selection.length
-              ? t('Selected artboards: {{count}}', { count: selection.length })
-              : t('Canvas settings')}
-        {props.actions && (
-          <span data-studio-artboard-actions="" className="ml-auto flex gap-1">
-            <StudioButton
-              title={t('Ask AI to edit')}
-              disabled={!editable}
-              onClick={props.actions.onAsk}
-            >
-              <Sparkles size={14} />
-            </StudioButton>
-            <StudioButton
-              title={vt('canvas.assets.fill')}
-              disabled={!editable || !props.actions.canFill}
-              onClick={props.actions.onFill}
-            >
-              <ImagePlus size={14} />
-            </StudioButton>
-            <StudioButton title={vt('canvas.frame.menu.copyImage')} onClick={props.actions.onCopy}>
-              <Copy size={14} />
-            </StudioButton>
-          </span>
-        )}
-      </h2>
       <div
         ref={layerSlot}
         data-studio-layer-inspector=""
@@ -268,74 +389,23 @@ export function StudioInspector(props: InspectorProps) {
           disabled={!editable}
           className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain disabled:opacity-60"
         >
+          {!!selection.length && (
+            <LayerAlignmentTools
+              studio
+              count={selection.length}
+              onAlign={
+                selection.length > 1 && editable ? (mode) => alignFrames(props, mode) : undefined
+              }
+            />
+          )}
           {frame ? (
             <FrameSection key={frame.id} frame={frame} props={props} />
+          ) : selection.length ? (
+            <StudioSection
+              title={t('Selected artboards: {{count}}', { count: selection.length })}
+            />
           ) : (
-            <>
-              <section className="flex flex-col gap-3 border-b border-border/60 p-3">
-                <div className="flex items-center gap-2">
-                  <label className="flex flex-1 items-center justify-between gap-2">
-                    {t('Background')}
-                    <input
-                      type="color"
-                      aria-label={t('Background')}
-                      value={options.background || '#eeeeee'}
-                      className="h-6 w-9 cursor-pointer bg-transparent"
-                      onChange={(e) => onOptions({ ...options, background: e.target.value })}
-                    />
-                  </label>
-                  <button
-                    type="button"
-                    className="text-muted-foreground hover:text-foreground"
-                    onClick={() => onOptions({ ...options, background: '' })}
-                  >
-                    {t('Reset')}
-                  </button>
-                </div>
-                <label className="flex items-center justify-between gap-3">
-                  {t('Canvas grid')}
-                  <select
-                    className={field}
-                    value={options.grid}
-                    onChange={(event) => {
-                      const grid = event.target.value;
-                      if (grid === 'dots' || grid === 'pixels' || grid === 'none')
-                        onOptions({ ...options, grid });
-                    }}
-                  >
-                    <option value="dots">{t('Dot grid')}</option>
-                    <option value="pixels">{t('Pixel grid')}</option>
-                    <option value="none">{t('Off')}</option>
-                  </select>
-                </label>
-                <label className="flex items-center justify-between gap-3">
-                  {t('Snap to objects')}
-                  <input
-                    type="checkbox"
-                    checked={options.snap}
-                    onChange={(e) => onOptions({ ...options, snap: e.target.checked })}
-                  />
-                </label>
-              </section>
-              <section className="flex flex-col gap-2 border-b border-border/60 p-3">
-                <h3 className="font-medium">{t('Default artboard')}</h3>
-                <Presets
-                  value={
-                    options.preset ??
-                    presets.find(
-                      (p) =>
-                        p.width === session.manifest.defaultFrameSize?.width &&
-                        p.height === session.manifest.defaultFrameSize.height
-                    )
-                  }
-                  label={t('Default artboard')}
-                  onPick={(preset) => onOptions({ ...options, preset })}
-                />
-              </section>
-              <div className="p-3">
-                <ThemeTokensPanel session={session} />
-              </div>
-            </>
+            <CanvasSection {...props} />
           )}
         </fieldset>
       )}

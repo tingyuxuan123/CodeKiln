@@ -1,6 +1,5 @@
 import { isBtwIsolationPrompt } from '@shared/btw';
-import { agentInstanceDisplayName, SYSTEM_ASSISTANT_DISPLAY_NAME } from '@shared/builtinAgents';
-import { chatBodyTypographyStyle } from '@shared/chatTypography';
+import { agentInstanceDisplayName } from '@shared/builtinAgents';
 import { type PlanNoteKind, parsePlanMessage, splitPlanPrefix } from '@shared/planMode';
 import { SHELL_FAILURE_DISPLAY } from '@shared/shellFailure';
 import { parseSkillInvocation } from '@shared/skillCommands';
@@ -21,35 +20,22 @@ import {
   ChevronDown,
   ChevronRight,
   CircleAlert,
-  CircleCheck,
   ClipboardCheck,
   ClipboardList,
-  FilePlus,
   FileText,
-  FolderOpen,
   GitBranch,
   GitCompare,
-  Globe,
   History,
   Images,
-  Layers,
   ListTodo,
   LoaderCircle,
-  MessageCircleQuestion,
   PackageMinus,
-  Pencil,
   RefreshCw,
-  Search,
-  Send,
   SkipForward,
-  Smartphone,
   Sparkles,
   Target,
-  Terminal,
   TerminalSquare,
   Undo2,
-  WandSparkles,
-  Wrench,
 } from 'lucide-react';
 import {
   Fragment,
@@ -79,7 +65,7 @@ import { type TFunction, useI18n } from '@/i18n';
 import { parseMcpToolName } from '@/lib/mcpToolName';
 import { addSidePanelChanges } from '@/lib/sidePanelDock';
 import { stripAnsi } from '@/lib/terminalText';
-import { SUBAGENT_OP_LABEL_KEYS, TOOL_LABEL_KEYS, toolLabel } from '@/lib/toolLabels';
+import { SUBAGENT_OP_LABEL_KEYS } from '@/lib/toolLabels';
 import { cn } from '@/lib/utils';
 import { PluginArtifactsCard } from '@/plugins/artifactViews';
 import { PluginMessageActions, PluginThinkingBody, PluginToolCardSlot } from '@/plugins/slots';
@@ -102,7 +88,6 @@ import {
   shouldAutoExpandAppliedFileChanges,
   shouldShowToolOutputAfterFileChanges,
   summarizeSandboxCalls,
-  summarizeToolOutcomes,
   type TimelineItem,
   thinkingRowExpanded,
   toolObservation,
@@ -120,11 +105,20 @@ import {
 } from './agentNotification';
 import { BrowserActivityHead, BrowserActivityRow } from './BrowserActivityRow';
 import { backgroundNotificationDisplay } from './backgroundNotification';
+import {
+  CollapsibleUserText,
+  ReplyBody,
+  replyActionClass,
+  type TimelineRowProps,
+  USER_BUBBLE,
+  UserBody,
+  UserMessageRow,
+  userActionClass,
+} from './ChatMessageParts';
 import { CodeBlock } from './CodeBlock';
 import { ComposerCommandIcon } from './ComposerCommandIcon';
 import { commandLabel } from './ComposerCommandTray';
 import { ConfirmDialog } from './ConfirmDialog';
-import { RunningIndicator } from './ConversationStatusIndicator';
 import { CopyButton } from './CopyButton';
 import { ChatSessionContext, ReadImageZoomContext, useChatHost } from './chatHost';
 import {
@@ -134,7 +128,6 @@ import {
   VETTA_SKILL_COMMAND,
 } from './composerCommands';
 import { EditDiff } from './EditDiff';
-import { EnsoMark } from './EnsoMark';
 import { DiffCount } from './FlipMetricValue';
 import { GeneratedImageCard } from './GeneratedImageCard';
 import { GeneratedImageSkeleton } from './GeneratedImageSkeleton';
@@ -149,22 +142,24 @@ import { mentionChipClass } from './MentionChip';
 import { fileMentionBasename, splitInlineMentions, splitMentionRefs } from './mentionComposer';
 import { ReadFileView } from './ReadFileView';
 import { SlashChip, slashChipClass, splitSlashCommand } from './SlashChip';
-import { ScriptOrchestrationIcon, type StepIconComponent, ThinkingSparkIcon } from './StepIcons';
-import { type DelegationMemory, SubagentDelegation } from './SubagentDelegation';
+import { ThinkingSparkIcon } from './StepIcons';
+import { SubagentDelegation } from './SubagentDelegation';
 import { SubagentElapsed } from './SubagentElapsed';
 import { SubagentResult } from './SubagentResult';
 import { slashChain } from './slashChain';
-import { usePacedStreamingText } from './streamPacer';
 import { parseSubagentReceipt } from './subagentReceipt';
 import { TerminalOutput } from './TerminalOutput';
 import { TodoList } from './TodoBar';
+import { ToolGroupRow, toolIcon, toolKindLabel } from './ToolGroupRow';
 import { ToolNotices } from './ToolNotices';
 import { ToolSummaryRow } from './ToolSummaryRow';
+
+export { isNestedRow, ReplyHeader, USER_BUBBLE } from './ChatMessageParts';
+
 import { TurnFilesFooter } from './TurnFilesCard';
 import { TurnWaterfallDetails } from './TurnWaterfallDetails';
 import { agentCardTitle } from './taskDock';
 import { lineDelta, toolLineDelta } from './toolLineDelta';
-import { shouldCollapseUserQuery, USER_QUERY_MAX_HEIGHT } from './userQueryCollapse';
 import { ZoomableImage } from './ZoomableImage';
 
 const perfEqual = (a?: TurnPerf, b?: TurnPerf): boolean =>
@@ -175,16 +170,6 @@ const perfEqual = (a?: TurnPerf, b?: TurnPerf): boolean =>
     a.turnMs === b.turnMs &&
     a.ttftMs === b.ttftMs &&
     a.tps === b.tps);
-
-interface TimelineRowProps {
-  item: TimelineItem;
-  delegationLive?: boolean;
-  delegationMemory?: DelegationMemory;
-  /** tool-group 组头点击展开/收拢 */
-  onToggleGroup?: (key: string) => void;
-  /** 轮次（Turn）折叠/展开：行自身知道目标状态，父级不必回查 */
-  onToggleTurn?: (key: string, collapsed: boolean) => void;
-}
 
 function sameImageReads(a: ImageRead[], b: ImageRead[]): boolean {
   return (
@@ -503,22 +488,6 @@ function SkillTag({ name, content }: { name: string; content: string }) {
   );
 }
 
-function UserBody({ children, className }: { children: ReactNode; className?: string }) {
-  return (
-    <span
-      data-user-body-typography
-      style={{
-        ...chatBodyTypographyStyle,
-        lineHeight:
-          'calc(24rem / 14 * var(--chat-body-scale, 1) * var(--chat-font-compensation, 1))',
-      }}
-      className={className}
-    >
-      {children}
-    </span>
-  );
-}
-
 function ChipBubble({ chip, extra }: { chip: ReactNode; extra?: string }) {
   return (
     <div
@@ -695,77 +664,6 @@ function MentionRefChips({
         />
       ))}
     </span>
-  );
-}
-
-export const USER_BUBBLE =
-  'max-w-[86%] rounded-2xl bg-muted px-[16px] py-[10px] text-[calc(14rem/14)] leading-[calc(24rem/14)]';
-
-/**
- * 用户消息长文折叠（对齐 ZCode）：超过 120px 时裁切并用遮罩渐隐，气泡底部居中一个圆形展开按钮。
- * scrollHeight 不受 max-height 影响，量到的就是完整正文高度；正文变化时回到收起态。
- */
-function CollapsibleUserText({ text, children }: { text: string; children: ReactNode }) {
-  const { t } = useI18n();
-  const ref = useRef<HTMLDivElement>(null);
-  const [fullHeight, setFullHeight] = useState(0);
-  const [expanded, setExpanded] = useState(false);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: 正文变化要重置折叠态并重新测量
-  useLayoutEffect(() => {
-    setExpanded(false);
-    const el = ref.current;
-    if (!el) return;
-    setFullHeight(el.scrollHeight);
-    if (typeof ResizeObserver === 'undefined') return;
-    let frame = 0;
-    const observer = new ResizeObserver(() => {
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(() => setFullHeight(el.scrollHeight));
-    });
-    observer.observe(el);
-    return () => {
-      cancelAnimationFrame(frame);
-      observer.disconnect();
-    };
-  }, [text]);
-  const collapsible = shouldCollapseUserQuery(fullHeight);
-  const clamped = collapsible && !expanded;
-  const label = expanded ? t('Collapse') : t('Expand');
-  return (
-    <div className="relative min-w-0" data-user-query="">
-      <div
-        ref={ref}
-        data-user-query-clamped={clamped ? '' : undefined}
-        style={{
-          maxHeight: collapsible
-            ? Math.max(USER_QUERY_MAX_HEIGHT, expanded ? fullHeight : 0)
-            : undefined,
-        }}
-        className={cn(
-          'overflow-hidden whitespace-pre-wrap [overflow-wrap:anywhere] transition-[max-height] duration-300 ease-out motion-reduce:transition-none',
-          clamped &&
-            '[mask-image:linear-gradient(to_bottom,black_0%,black_70%,transparent_100%)] [-webkit-mask-image:linear-gradient(to_bottom,black_0%,black_70%,transparent_100%)]'
-        )}
-      >
-        {children}
-      </div>
-      {collapsible && (
-        <div
-          className={cn('flex justify-center', expanded ? 'pt-2' : 'absolute inset-x-0 bottom-0')}
-        >
-          <button
-            type="button"
-            onClick={() => setExpanded((value) => !value)}
-            aria-expanded={expanded}
-            aria-label={label}
-            title={label}
-            className="flex size-7 items-center justify-center rounded-full border border-border bg-background text-muted-foreground shadow-sm transition-colors hover:bg-muted hover:text-foreground"
-          >
-            <ChevronDown className={cn('size-4 transition-transform', expanded && 'rotate-180')} />
-          </button>
-        </div>
-      )}
-    </div>
   );
 }
 
@@ -1109,44 +1007,6 @@ function UserText({
   );
 }
 
-/** 展开的分组平铺出来的子项：左侧细竖线串起，不带图标 */
-export function isNestedRow(item: TimelineItem): boolean {
-  return (item.kind === 'tool' || item.kind === 'thinking') && item.nested === true;
-}
-
-/** 每轮回复的身份头：标识 + 模型 + 时间，挂在本轮首个 assistant 行之上 */
-export function ReplyHeader({ model, at }: { model?: string; at?: number }) {
-  return (
-    <div
-      data-reply-header=""
-      className="mb-[8px] flex min-h-[calc(20rem/14)] min-w-0 items-center gap-[8px] text-[calc(12rem/14)] select-none"
-    >
-      <span
-        data-reply-avatar=""
-        className="flex size-[calc(17rem/14)] shrink-0 items-center justify-center text-foreground"
-      >
-        <EnsoMark className="size-[calc(17rem/14)]" />
-      </span>
-      <span data-reply-name="" className="shrink-0 truncate font-medium text-foreground">
-        {SYSTEM_ASSISTANT_DISPLAY_NAME}
-      </span>
-      {model && (
-        <span
-          data-reply-model=""
-          className="min-w-0 truncate text-[calc(11rem/14)] text-muted-foreground"
-        >
-          {model}
-        </span>
-      )}
-      {typeof at === 'number' && (
-        <span data-reply-time="" className="shrink-0 text-[calc(11rem/14)] text-muted-foreground">
-          {formatClock(at)}
-        </span>
-      )}
-    </div>
-  );
-}
-
 const USER_IMAGE_FRAME_CLASS =
   'block overflow-hidden rounded-xl border border-border/75 bg-muted/35 transition-colors hover:border-muted-foreground/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
 
@@ -1231,14 +1091,18 @@ export const TimelineRow = memo(function TimelineRow({
       const envelope = parseUserEnvelope(item.text);
       const fromMain = Boolean(envelope.fromMain);
       const { swarmDelivery } = envelope;
-      const isCollapsed = item.collapsed === true;
       return (
-        <div
-          data-enso="message-user"
-          className={cn(
-            'group/user flex flex-col gap-1.5',
-            fromMain || swarmDelivery ? 'items-start' : 'items-end'
-          )}
+        <UserMessageRow
+          item={item}
+          alignStart={fromMain || !!swarmDelivery}
+          hideMeta={!!swarmDelivery && item.images.length === 0}
+          onToggleTurn={onToggleTurn}
+          actions={
+            <>
+              <RewindButton messageIndex={Number(item.key)} />
+              <WithdrawButton messageIndex={Number(item.key)} />
+            </>
+          }
         >
           <UserMessageImages images={item.images} fromMain={fromMain} />
           {item.text && (
@@ -1249,25 +1113,7 @@ export const TimelineRow = memo(function TimelineRow({
               activeNth={activeNth}
             />
           )}
-          {isCollapsed ? (
-            <CollapsedTurnBar
-              turnKey={item.key}
-              timestamp={item.timestamp}
-              turnDurationMs={item.turnDurationMs}
-              onToggle={onToggleTurn}
-            />
-          ) : swarmDelivery && item.images.length === 0 ? null : (
-            <UserMeta
-              turnKey={item.key}
-              messageIndex={Number(item.key)}
-              text={item.text}
-              timestamp={item.timestamp}
-              deliveryState={item.deliveryState}
-              canCollapse={item.canCollapse}
-              onToggleTurn={onToggleTurn}
-            />
-          )}
-        </div>
+        </UserMessageRow>
       );
     }
     case 'text':
@@ -1319,6 +1165,8 @@ export const TimelineRow = memo(function TimelineRow({
         <ToolRow item={item} />
       );
     case 'tool-group':
+      if (item.browser && !item.worklog)
+        return <BrowserActivityHead item={item} onToggle={onToggleGroup} />;
       return <ToolGroupRow item={item} onToggle={onToggleGroup} />;
     case 'error':
       return (
@@ -1521,11 +1369,6 @@ function canRewindDisplayedSession(
   return canShowConversationRewind(displayedConversation(state), host);
 }
 
-const userActionClass =
-  'flex items-center gap-1 text-[calc(11rem/14)] text-muted-foreground transition-opacity hover:text-foreground';
-const replyActionClass =
-  'flex size-[calc(24rem/14)] shrink-0 items-center justify-center rounded-[4px] transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring';
-
 /** 分叉入口：与回退并列；idle 的 root 显示，冷会话点击时由 store 先唤醒 */
 function ForkButton({ messageIndex }: { messageIndex: number }) {
   const { t } = useI18n();
@@ -1709,95 +1552,6 @@ function RewindButton({ messageIndex }: { messageIndex: number }) {
   );
 }
 
-function CollapsedTurnBar({
-  turnKey,
-  timestamp,
-  turnDurationMs,
-  onToggle,
-}: {
-  turnKey: string;
-  timestamp?: number;
-  turnDurationMs?: number;
-  onToggle?: (key: string, collapsed: boolean) => void;
-}) {
-  const { t } = useI18n();
-  return (
-    <div className="flex items-center gap-1.5 text-[calc(11rem/14)] text-muted-foreground/80 select-none">
-      <button
-        type="button"
-        onClick={() => onToggle?.(turnKey, false)}
-        className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground cursor-pointer border border-border/40"
-        title={t('Expand')}
-      >
-        <ChevronRight className="h-3 w-3 shrink-0" />
-        <span>{t('Expand')}</span>
-      </button>
-      {typeof timestamp === 'number' && <span>{formatClock(timestamp)}</span>}
-      {turnDurationMs !== undefined && (
-        <span>· {t('took {{duration}}', { duration: formatDuration(turnDurationMs) })}</span>
-      )}
-    </div>
-  );
-}
-
-function UserMeta({
-  turnKey,
-  messageIndex,
-  text,
-  timestamp,
-  canCollapse,
-  deliveryState,
-  onToggleTurn,
-}: {
-  turnKey: string;
-  messageIndex: number;
-  text: string;
-  timestamp?: number;
-  canCollapse?: boolean;
-  deliveryState?: 'pending' | 'rejected';
-  onToggleTurn?: (key: string, collapsed: boolean) => void;
-}) {
-  const { t } = useI18n();
-  const autoCollapseTurns = useSettingsStore((s) => s.autoCollapseTurns);
-  return (
-    <div
-      data-user-meta=""
-      data-delivery-state={deliveryState}
-      className={cn(
-        'flex min-h-[calc(24rem/14)] items-center gap-2 text-[calc(11rem/14)] text-faint transition-opacity select-none',
-        !deliveryState &&
-          '[@media(hover:hover)]:opacity-0 group-hover/user:opacity-100 focus-within:opacity-100'
-      )}
-    >
-      <RewindButton messageIndex={messageIndex} />
-      <WithdrawButton messageIndex={messageIndex} />
-      {deliveryState && (
-        <span>{t(deliveryState === 'rejected' ? 'Not sent' : 'Delivery unconfirmed')}</span>
-      )}
-      {autoCollapseTurns && canCollapse && onToggleTurn && (
-        <button
-          type="button"
-          onClick={() => onToggleTurn(turnKey, true)}
-          className={cn(
-            userActionClass,
-            'cursor-pointer [@media(hover:hover)]:opacity-0 group-hover/user:opacity-100 focus-visible:opacity-100'
-          )}
-          title={t('Collapse')}
-        >
-          <ChevronDown className="h-3 w-3 shrink-0" />
-          <span>{t('Collapse')}</span>
-        </button>
-      )}
-      {text && (
-        <span className="flex [@media(hover:hover)]:opacity-0 transition-opacity group-hover/user:opacity-100 focus-within:opacity-100">
-          <CopyButton text={text} />
-        </span>
-      )}
-      {typeof timestamp === 'number' && <span>{formatClock(timestamp)}</span>}
-    </div>
-  );
-}
-
 /** 回复操作仅在轮末正文下方展示；中间过程段落不渲染隐藏操作行，避免空出一行。 */
 function TextRow({
   item,
@@ -1810,47 +1564,39 @@ function TextRow({
 }) {
   const host = useChatHost();
   const localSessionId = useSessionsStore((state) => displayedConversation(state)?.id ?? null);
-  const displayedText = usePacedStreamingText(item.text, item.streaming);
   const pluginProps = {
     text: item.text,
     messageIndex: Number(item.key.split('-')[0]),
     sessionId: host ? host.sessionId : localSessionId,
   };
   return (
-    <div className="min-w-0 text-[calc(15rem/14)] leading-[calc(27rem/14)] [&_h1]:text-[calc(21rem/14)] [&_h2]:text-[calc(18rem/14)] [&_h3]:text-[calc(16rem/14)]">
-      <div data-reply-body="" className="group/reply min-w-0">
+    <ReplyBody
+      item={item}
+      renderBody={(text) => (
         <Markdown
-          text={displayedText}
+          text={text}
           streaming={item.streaming}
           searchQuery={searchQuery}
           activeNth={activeNth}
           leaf={{ messageIndex: pluginProps.messageIndex, sessionId: pluginProps.sessionId }}
         />
-        {item.turnEnd && !item.streaming && (
-          <div
-            data-reply-actions=""
-            className="mt-1 flex flex-wrap items-center justify-end gap-1 text-muted-foreground transition-opacity duration-(--duration-quick) ease-(--ease-out) motion-reduce:transition-none [@media(hover:hover)]:pointer-events-none [@media(hover:hover)]:opacity-0 group-hover/reply:pointer-events-auto group-hover/reply:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100"
-          >
-            <PluginMessageActions position="left" {...pluginProps} />
-            <CopyButton text={item.text} className={replyActionClass} />
-            <PluginMessageActions position="right" {...pluginProps} />
-            {item.turnEnd && <ForkButton messageIndex={Number(item.key.split('-')[0])} />}
-          </div>
-        )}
-      </div>
+      )}
+      beforeCopy={<PluginMessageActions position="left" {...pluginProps} />}
+      afterCopy={
+        <>
+          <PluginMessageActions position="right" {...pluginProps} />
+          <ForkButton messageIndex={pluginProps.messageIndex} />
+        </>
+      }
+    >
       {item.waterfall && !item.streaming && <TurnWaterfallDetails waterfall={item.waterfall} />}
       {item.turnEnd && !item.streaming && (
-        <TurnFilesFooter messageIndex={Number(item.key.split('-')[0])} />
+        <TurnFilesFooter messageIndex={pluginProps.messageIndex} />
       )}
-    </div>
+    </ReplyBody>
   );
 }
 
-const pad2 = (n: number): string => String(n).padStart(2, '0');
-const formatClock = (ms: number): string => {
-  const d = new Date(ms);
-  return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
-};
 /** 流式思考摘要：最后一行非空正文；行号作为滚动 key，同一行续写只原位刷新 */
 function lastNonEmptyLine(text: string): { index: number; text: string } | null {
   const lines = text.replace(/\r\n?/g, '\n').split('\n');
@@ -2121,348 +1867,6 @@ function sameGroupOutcomes(a: TimelineItem[], b: TimelineItem[]) {
         row.shellFailure?.exitCode === next.shellFailure?.exitCode
       );
     })
-  );
-}
-
-function CheckStatus({ count = 0, rechecked }: { count?: number; rechecked?: boolean }) {
-  const { t } = useI18n();
-  if (!count && !rechecked) return null;
-  return (
-    <span className="shrink-0 whitespace-nowrap text-[calc(11rem/14)] font-medium text-muted-foreground tabular-nums">
-      {count === 0
-        ? t('Recheck passed')
-        : count === 1
-          ? t('1 check failed')
-          : t('{{count}} checks failed', { count })}
-    </span>
-  );
-}
-
-/** 回合工作日志头文案：时长未知时不编造 0 秒 */
-function worklogLabel(
-  worklog: NonNullable<Extract<TimelineItem, { kind: 'tool-group' }>['worklog']>,
-  t: TFunction
-): string {
-  const duration =
-    worklog.durationMs !== undefined ? formatDuration(worklog.durationMs) : undefined;
-  if (worklog.status === 'aborted')
-    return duration ? t('Stopped after {{duration}}', { duration }) : t('Stopped');
-  if (worklog.status === 'failed')
-    return duration ? t('Failed after {{duration}}', { duration }) : t('Failed run');
-  return duration ? t('Worked for {{duration}}', { duration }) : t('Worked');
-}
-
-/** 运行中的工作日志头：每秒刷新「工作中 N 秒」，只重渲染自身，不惊动整行 memo */
-const LiveWorklogLabel = memo(function LiveWorklogLabel({ since }: { since?: number }) {
-  const { t } = useI18n();
-  const [, tick] = useState(0);
-  useEffect(() => {
-    if (since === undefined) return;
-    const timer = setInterval(() => tick((n) => n + 1), 1000);
-    return () => clearInterval(timer);
-  }, [since]);
-  const label =
-    since === undefined
-      ? t('Working')
-      : t('Working for {{duration}}', {
-          duration: formatDuration(Math.max(0, Date.now() - since)),
-        });
-  return (
-    <span className="t-shimmer truncate" data-text={label}>
-      {label}
-    </span>
-  );
-});
-
-/** 把译文里的数量数字单独加粗提亮（如「读取 12 个文件」里的 12） */
-function renderHighlightedCount(phrase: string, count: number): ReactNode {
-  const digits = String(count);
-  const at = phrase.indexOf(digits);
-  if (at < 0) return phrase;
-  return (
-    <>
-      {phrase.slice(0, at)}
-      <span className="font-semibold text-foreground tabular-nums">{digits}</span>
-      {phrase.slice(at + digits.length)}
-    </>
-  );
-}
-
-/** 统一过程汇总片段：读取 N 个文件，搜索 N 次，列出 N 个目录，运行 N 条命令 · 思考 Xs */
-function StepTallyInline({
-  stats,
-  t,
-  subtle = false,
-}: {
-  stats: Extract<TimelineItem, { kind: 'tool-group' }>['stats'];
-  t: TFunction;
-  /** 用在已工作头等弱化元数据行时降低整体字重与对比 */
-  subtle?: boolean;
-}) {
-  const actions: Array<{ key: string; phrase: string; count: number }> = [];
-  if (stats.reads > 0) {
-    actions.push({
-      key: 'reads',
-      phrase: t('Read {{count}} files', { count: stats.reads }),
-      count: stats.reads,
-    });
-  }
-  if (stats.searches > 0) {
-    actions.push({
-      key: 'searches',
-      phrase: t('Searched {{count}} times', { count: stats.searches }),
-      count: stats.searches,
-    });
-  }
-  if (stats.lists && stats.lists > 0) {
-    actions.push({
-      key: 'lists',
-      phrase: t('Listed {{count}} dirs', { count: stats.lists }),
-      count: stats.lists,
-    });
-  }
-  if (stats.fetches && stats.fetches > 0) {
-    actions.push({
-      key: 'fetches',
-      phrase: t('Fetched {{count}} pages', { count: stats.fetches }),
-      count: stats.fetches,
-    });
-  }
-  if (stats.commands > 0) {
-    actions.push({
-      key: 'commands',
-      phrase: t('Ran {{count}} commands', { count: stats.commands }),
-      count: stats.commands,
-    });
-  }
-  if (stats.others > 0) {
-    actions.push({
-      key: 'others',
-      phrase: t('{{count}} other calls', { count: stats.others }),
-      count: stats.others,
-    });
-  }
-  const thinkingText =
-    stats.thinkingMs && stats.thinkingMs > 0
-      ? t('Thinking {{duration}}', { duration: formatDuration(stats.thinkingMs) })
-      : null;
-  if (actions.length === 0 && !thinkingText) return null;
-  const separator = t(', ');
-  return (
-    <span className={cn('min-w-0 truncate tracking-[-0.005em]', !subtle && 'text-foreground/78')}>
-      {actions.map((action, index) => (
-        <span key={action.key}>
-          {index > 0 ? <span className="text-muted-foreground/55">{separator}</span> : null}
-          {renderHighlightedCount(action.phrase, action.count)}
-        </span>
-      ))}
-      {thinkingText && (
-        <span className="text-[calc(12rem/14)] text-muted-foreground/65 tabular-nums">
-          {actions.length > 0 && <span className="mx-1.5 text-muted-foreground/40">·</span>}
-          {thinkingText}
-        </span>
-      )}
-    </span>
-  );
-}
-
-function hasStepTally(stats: Extract<TimelineItem, { kind: 'tool-group' }>['stats']): boolean {
-  return (
-    stats.reads > 0 ||
-    stats.searches > 0 ||
-    (stats.lists ?? 0) > 0 ||
-    (stats.fetches ?? 0) > 0 ||
-    stats.commands > 0 ||
-    stats.others > 0 ||
-    (stats.thinkingMs ?? 0) > 0
-  );
-}
-
-/**
- * 回合工作日志头（对齐 ZCode「已工作 N 秒 ›」）：一行弱化文字 + 底部细线，不占时间线节点列。
- * 强制展开（中断 / 失败 / 无最终答案）时不可收起，也不显示 chevron。
- */
-function WorklogHead({
-  item,
-  worklog,
-  onToggle,
-}: {
-  item: Extract<TimelineItem, { kind: 'tool-group' }>;
-  worklog: NonNullable<Extract<TimelineItem, { kind: 'tool-group' }>['worklog']>;
-  onToggle?: (key: string) => void;
-}) {
-  const { t } = useI18n();
-  const hasTally = hasStepTally(item.stats);
-  const hasOutcome = !!(worklog.failed || worklog.checkFailures || worklog.rechecked);
-  const fallbackDetail: string[] = [];
-  if (!hasTally) {
-    if (worklog.thinking > 0)
-      fallbackDetail.push(t('{{count}} thinking steps', { count: worklog.thinking }));
-    if (item.count > 0) fallbackDetail.push(t('{{count}} tool calls', { count: item.count }));
-  }
-  const label = (
-    <>
-      {worklog.status === 'running' ? (
-        <LiveWorklogLabel since={worklog.startedAt} />
-      ) : (
-        <span className={cn('truncate', worklog.status === 'failed' && 'text-destructive')}>
-          {worklogLabel(worklog, t)}
-        </span>
-      )}
-      {!worklog.forced && (
-        <ChevronRight
-          aria-hidden
-          className={cn(
-            'size-3.5 shrink-0 opacity-70 transition-transform',
-            item.expanded && 'rotate-90'
-          )}
-        />
-      )}
-    </>
-  );
-  return (
-    <div
-      data-worklog-head=""
-      data-worklog-status={worklog.status}
-      className={cn(
-        'flex w-full items-center gap-2 text-[calc(12rem/14)] text-muted-foreground',
-        hasOutcome && '@max-[28rem]:flex-wrap'
-      )}
-    >
-      {worklog.status === 'running' ? (
-        <span
-          aria-hidden="true"
-          className="inline-flex size-[calc(14rem/14)] shrink-0 items-center justify-center"
-        >
-          <RunningIndicator />
-        </span>
-      ) : (
-        <CircleCheck
-          className={cn(
-            'size-[calc(14rem/14)] shrink-0',
-            worklog.status === 'failed' ? 'text-destructive' : 'text-success'
-          )}
-          aria-hidden
-        />
-      )}
-      {worklog.forced ? (
-        <div className="inline-flex min-w-0 items-center gap-1.5 font-medium text-foreground/80">
-          {label}
-        </div>
-      ) : (
-        <button
-          type="button"
-          onClick={() => onToggle?.(item.key)}
-          aria-expanded={item.expanded}
-          className="inline-flex min-w-0 items-center gap-1.5 rounded-md px-1 -mx-1 py-0.5 text-left font-medium text-foreground/75 transition-colors hover:bg-secondary/55 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          {label}
-        </button>
-      )}
-      {!item.expanded && (hasTally || fallbackDetail.length > 0) && (
-        <span className={hasOutcome ? 'hidden @min-[28rem]:contents' : 'contents'}>
-          <span aria-hidden="true" className="shrink-0 text-muted-foreground/40">
-            ·
-          </span>
-          <span className="min-w-0 truncate text-muted-foreground/80">
-            {hasTally ? (
-              <StepTallyInline stats={item.stats} t={t} subtle />
-            ) : (
-              fallbackDetail.join(' · ')
-            )}
-          </span>
-        </span>
-      )}
-      <span aria-hidden="true" className="hidden h-px flex-1 bg-border/50 @min-[28rem]:block" />
-      {hasOutcome && (
-        <span className="ml-auto inline-flex flex-wrap items-center justify-end gap-2">
-          <CheckStatus
-            count={worklog.checkFailures}
-            rechecked={worklog.failed === 0 && worklog.rechecked}
-          />
-          {worklog.failed > 0 && (
-            <span className="shrink-0 rounded-full bg-destructive/12 px-2 py-0.5 text-[calc(11rem/14)] font-medium text-destructive">
-              {t('{{count}} calls failed', { count: worklog.failed })}
-            </span>
-          )}
-        </span>
-      )}
-    </div>
-  );
-}
-
-/** 收拢的工具组头：精简模式下展示统一动作汇总 + 思考时长，点击展开为平铺时间序列表 */
-function ToolGroupRow({
-  item,
-  onToggle,
-}: {
-  item: Extract<TimelineItem, { kind: 'tool-group' }>;
-  onToggle?: (key: string) => void;
-}) {
-  const { t } = useI18n();
-  const compact = useSettingsStore((s) => s.compactReadOnlyTools);
-  if (item.worklog) return <WorklogHead item={item} worklog={item.worklog} onToggle={onToggle} />;
-  if (item.browser) return <BrowserActivityHead item={item} onToggle={onToggle} />;
-  const parts: string[] = [];
-  if (item.stats.commands > 0)
-    parts.push(t('ran {{count}} commands', { count: item.stats.commands }));
-  if (item.stats.reads > 0) parts.push(t('read {{count}} files', { count: item.stats.reads }));
-  if (item.stats.searches > 0)
-    parts.push(t('searched {{count}} times', { count: item.stats.searches }));
-  if (item.stats.lists && item.stats.lists > 0)
-    parts.push(t('Listed {{count}} dirs', { count: item.stats.lists }));
-  if (item.stats.fetches && item.stats.fetches > 0)
-    parts.push(t('Fetched {{count}} pages', { count: item.stats.fetches }));
-  if (item.stats.others > 0) parts.push(t('{{count}} other calls', { count: item.stats.others }));
-  const {
-    failed: failedCount,
-    notFound: notFoundCount,
-    checkFailures,
-    rechecked,
-  } = summarizeToolOutcomes(item.children);
-  const running = item.exploring;
-  const unifiedCompact = compact && !item.terminal;
-  // 精简过程组统一使用 Layers 图标，与单条终端/搜索行形成清晰视觉区分
-  const groupIcon = item.terminal ? Terminal : unifiedCompact ? Layers : Search;
-  const kind = item.terminal
-    ? t(running ? 'Executing' : 'Terminal')
-    : unifiedCompact
-      ? undefined
-      : t('{{count}} tool calls', { count: item.count });
-  const detail = item.terminal ? [t('{{count}} command(s)', { count: item.count })] : parts;
-  const summaryNode = unifiedCompact ? (
-    <StepTallyInline stats={item.stats} t={t} />
-  ) : detail.length > 0 ? (
-    <span className="min-w-0 truncate">{detail.join(' · ')}</span>
-  ) : undefined;
-  return (
-    <ToolSummaryRow
-      icon={groupIcon}
-      kind={kind}
-      separator={!unifiedCompact}
-      summary={summaryNode}
-      animate={false}
-      status={
-        failedCount > 0 || notFoundCount > 0 || checkFailures > 0 || rechecked ? (
-          <span className="inline-flex shrink-0 items-center gap-1.5">
-            <CheckStatus count={checkFailures} rechecked={failedCount === 0 && rechecked} />
-            {failedCount > 0 && (
-              <span className="shrink-0 whitespace-nowrap rounded-full bg-destructive/10 px-1.5 py-px text-[calc(11rem/14)] font-medium text-destructive tabular-nums">
-                {t('{{count}} failed', { count: failedCount })}
-              </span>
-            )}
-            {notFoundCount > 0 && (
-              <span className="shrink-0 whitespace-nowrap rounded-full bg-secondary/80 px-1.5 py-px text-[calc(11rem/14)] text-muted-foreground tabular-nums">
-                {t('{{count}} not found', { count: notFoundCount })}
-              </span>
-            )}
-          </span>
-        ) : undefined
-      }
-      running={running}
-      expanded={item.expanded}
-      onToggle={() => onToggle?.(item.key)}
-    />
   );
 }
 
@@ -3511,69 +2915,6 @@ function SubagentWaitProgress({ agentIds }: { agentIds?: string[] }) {
       </div>
     </div>
   );
-}
-
-function toolIcon(name: string): StepIconComponent {
-  if (name === 'read') return FileText;
-  if (name === 'ls') return FolderOpen;
-  if (
-    name === 'grep' ||
-    name === 'find' ||
-    name === 'glob' ||
-    name === 'code_search' ||
-    name === 'tool_search'
-  ) {
-    return Search;
-  }
-  if (name === 'bash' || name === 'powershell' || name === 'task_output') return Terminal;
-  if (name === 'edit' || name === 'apply_patch') return Pencil;
-  if (name === 'write') return FilePlus;
-  if (isSandboxTool(name)) return ScriptOrchestrationIcon;
-  if (name === 'subagent') return Bot;
-  if (name === 'generate_image' || name === 'edit_image') return WandSparkles;
-  if (name === 'ask_user') return MessageCircleQuestion;
-  if (name === 'message_coworker' || name === 'message_main_agent') return Send;
-  if (name.startsWith('device_')) return Smartphone;
-  if (name.includes('web') || name.includes('fetch') || name.startsWith('browser_')) return Globe;
-  return Wrench;
-}
-
-type ToolKind = 'read' | 'search' | 'edit' | 'write' | 'terminal' | null;
-
-function toolKind(name: string): ToolKind {
-  if (name === 'read') return 'read';
-  if (
-    name === 'ls' ||
-    name === 'grep' ||
-    name === 'find' ||
-    name === 'glob' ||
-    name === 'code_search'
-  )
-    return 'search';
-  if (name === 'edit' || name === 'apply_patch') return 'edit';
-  if (name === 'write') return 'write';
-  if (name === 'bash' || name === 'powershell') return 'terminal';
-  return null;
-}
-
-const KIND_LABEL: Record<NonNullable<ToolKind>, [done: string, running: string]> = {
-  read: ['Read file', 'Reading'],
-  search: ['Search', 'Searching'],
-  edit: ['Edited', 'Editing'],
-  write: ['Wrote', 'Writing'],
-  terminal: ['Terminal', 'Executing'],
-};
-
-/** 工具行的类型词（对齐 ZCode：读取 / 搜索 / 编辑 / 终端，运行中换成「正在…」） */
-function toolKindLabel(
-  item: Extract<TimelineItem, { kind: 'tool' }>,
-  busy: boolean,
-  t: TFunction
-): string {
-  const kind = toolKind(item.name);
-  if (kind) return t(KIND_LABEL[kind][busy ? 1 : 0]);
-  const mcp = parseMcpToolName(item.name);
-  return TOOL_LABEL_KEYS[item.name] ? toolLabel(item.name, t) : (mcp?.tool ?? item.name);
 }
 
 const firstLine = (text: string): string => stripAnsi(text.split('\n', 1)[0] ?? '');

@@ -13,6 +13,7 @@ import type { CanvasController } from "../src/canvas/design-runtime";
 import * as offscreen from "../src/canvas/offscreen-raster";
 import { NotesStore } from "../src/notes/notes-store";
 import { DesignSession } from "../src/vetd/design-session";
+import { blankFrameSource } from "../src/vetd/scaffold";
 
 const subscribe = () => ({ dispose() {} });
 const ctx = {
@@ -42,7 +43,8 @@ async function setup(studio = false) {
 	document.body.append(host);
 	const root = createRoot(host);
 	const top = document.createElement('div');
-	const shell = studio ? { top, left: 240, right: 280, widths: initialWidths, resize: vi.fn() } : null;
+	const selection=vi.fn();
+	const shell = studio ? { top, left: 260, right: 260, widths: initialWidths, resize: vi.fn(), onSelectionChange:selection } : null;
 	cleanup = async () => { await act(async () => root.unmount()); host.remove(); };
 	const session = new DesignSession(ctx, "/w/demo.vetd");
 	const bridge = new BridgeHub();
@@ -76,18 +78,105 @@ async function setup(studio = false) {
 		canvas.querySelector(`[data-vetd-frame="${id}"]`)!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true }));
 	});
 	const escape = () => act(async () => { canvas.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
-	return { host, top, session, bridge, captureRef, resolveNoteElementsRef, canvas, menu, button, render, sortFrame, click, escape, order: () => inferGrid(session.manifest.frames).order.join("") };
+	return { host, top, session, bridge, captureRef, resolveNoteElementsRef, canvas, menu, button, render, sortFrame, click, escape,selection, order: () => inferGrid(session.manifest.frames).order.join("") };
 }
+
+it('顶栏 I 未预选时定位画板，中文检索插入内联 SVG，不引入外部包',async()=>{
+	const {canvas,session}=await setup(true);
+	vi.spyOn(session,'readFrameSource').mockResolvedValue(blankFrameSource('白板',390,844));
+	const save=vi.spyOn(session,'saveLayerEdit').mockResolvedValue(true);
+	await act(async()=>{await Promise.all([import('../../studio/IconPickerPopover'),import('../src/canvas/LayerEditor')]);});
+	await act(async()=>{canvas.dispatchEvent(new KeyboardEvent('keydown',{key:'i',bubbles:true,cancelable:true}));});
+	const input = document.querySelector<HTMLInputElement>('[data-studio-icons] input')!;
+	expect(input).toBeTruthy();
+	act(() => {
+		Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "首页");
+		input.dispatchEvent(new Event("input", { bubbles: true }));
+	});
+	const home = document.querySelector<HTMLButtonElement>('[data-studio-icons] button[aria-label="House"]')!;
+	expect(home).toBeTruthy();
+	await act(async () => home.click());
+	expect(save).toHaveBeenCalledOnce();
+	const [id,,after]=save.mock.calls[0];
+	expect(id).toBe(session.manifest.frames[0].id);
+	expect(after).toContain('<svg viewBox="0 0 24 24"');
+	expect(after).toContain('<path d=');
+	expect(after).not.toContain("import");
+	expect(document.querySelector("[data-studio-icons]")).toBeNull();
+});
+
+it('选中画板与图层仅上报包名和相对地址，切画板或预览不保留旧上下文',async()=>{
+	const {canvas,host,session,selection,click,render}=await setup(true);
+	vi.spyOn(session,'readFrameSource').mockResolvedValue('export default () => <div style={{position:"relative"}}><div data-layer-name="Card" style={{position:"absolute",left:40,top:32,width:120,height:70}} /></div>');
+	await act(async()=>{await import('../src/canvas/LayerEditor');});
+	await click(host.querySelector('[data-studio-frame="b"]'));
+	expect(selection).toHaveBeenLastCalledWith({document:'demo.vetd',frameId:'b',frameTitle:'Page b'});
+	expect(canvas.querySelector('[data-frame-size]')?.textContent).toContain('390 × 844');
+	expect(canvas.querySelectorAll('[data-frame-handle]')).toHaveLength(4);
+	await click(host.querySelector('[data-layer-row="0"]'));
+	expect(selection).toHaveBeenLastCalledWith(expect.objectContaining({frameId:'b',layerName:'Card',source:expect.stringMatching(/^frames\/b\.tsx:/),rect:{x:40,y:32,width:120,height:70}}));
+	expect(canvas.querySelector('[data-layer-size]')?.textContent).toContain('120 × 70');
+	expect(canvas.querySelector('[data-frame-size]')).toBeNull();
+	await click(host.querySelector('[data-studio-frame="a"]'));
+	expect(selection).toHaveBeenLastCalledWith({document:'demo.vetd',frameId:'a',frameTitle:'Page a'});
+	await render(true);
+	expect(selection).toHaveBeenLastCalledWith(null);
+});
+
+it.each([false,true])('预览期间不附带隐藏选区，仅在同一版源码恢复原图层（有外部改稿：%s）',async changed=>{
+	const {host,canvas,click,session,selection,render}=await setup(true);
+	let file='export default () => <div style={{position:"relative"}}><div data-layer-name="Card" style={{position:"absolute",left:40,top:32,width:120,height:70}} /></div>';
+	vi.spyOn(session,'readFrameSource').mockImplementation(async()=>file);
+	await act(async()=>{await import('../src/canvas/LayerEditor');});
+	await click(host.querySelector('[data-studio-frame="b"]'));
+	await click(host.querySelector('[data-layer-row="0"]'));
+	expect(canvas.querySelector('[data-layer-size]')).toBeTruthy();
+	await render(true);
+	expect(selection).toHaveBeenLastCalledWith(null);
+	if(changed)file=file.replace('Card','Logo');
+	await render(false);
+	expect(host.querySelector('[data-layer-row="0"]')?.getAttribute('aria-pressed')).toBe(String(!changed));
+	if(changed)expect(selection).toHaveBeenLastCalledWith({document:'demo.vetd', frameId:'b',frameTitle:'Page b'});
+	else expect(selection).toHaveBeenLastCalledWith(expect.objectContaining({frameId:'b',layerName:'Card'}));
+	if (!changed) {
+		await click(host.querySelector('[data-studio-frame="b"]'));
+		await render(true);
+		await render(false);
+		expect(host.querySelector('[data-layer-row][aria-pressed=true]')).toBeNull();
+	}
+	expect(session.undoHistory.canUndo).toBe(false);
+});
+
+it('再次按形状快捷键后点同一活体画板的另一处，不能将新图形错误插进选中叶子',async()=>{
+	const {host,canvas,click,session}=await setup(true);
+	const source='export default function Frame(){return <div style={{position:"relative"}}><div data-layer-name="Card" style={{position:"absolute",left:40,top:32,width:120,height:70}} /></div>}';
+	vi.spyOn(session,'readFrameSource').mockResolvedValue(source);
+	const save=vi.spyOn(session,'saveLayerEdit').mockResolvedValue(true);
+	await act(async()=>{await import('../src/canvas/LayerEditor');});
+	await click(host.querySelector('[data-studio-frame="a"]'));
+	await click(host.querySelector('[data-layer-row="0"]'));
+	await act(async()=>{canvas.dispatchEvent(new KeyboardEvent('keydown',{key:'o',bubbles:true,cancelable:true}));});
+	const viewport=session.viewport??{x:0,y:0,zoom:1};
+	for (const type of ['pointerdown','pointerup']) await act(async()=>{
+		canvas.dispatchEvent(new PointerEvent(type,{pointerId:4,button:0,bubbles:true,cancelable:true,clientX:viewport.x+220*viewport.zoom,clientY:viewport.y+440*viewport.zoom}));
+	});
+	expect(save).toHaveBeenCalledOnce();
+	expect(host.querySelectorAll('[data-layer-row]')).toHaveLength(2);
+	expect(host.querySelector('[data-layer-row="1"]')?.getAttribute('aria-pressed')).toBe('true');
+});
 
 it.each([true, false])("代码实现和响应式检查只保留在 Code 画布，不影响排序、历史和导出（独立窗口：%s）", async (studio) => {
 	const supported = vi.spyOn(offscreen, "offscreenRasterSupported").mockReturnValue(true);
 	try {
 		const { top, canvas } = await setup(studio);
-		const labels = [...(studio ? top : canvas).querySelectorAll("button")].map((item) => item.getAttribute("aria-label") ?? item.title);
+		if (studio) {
+			await act(async () => top.querySelector<HTMLButtonElement>('[data-studio-menu]')!.click());
+		}
+		const labels = [...(studio ? document : canvas).querySelectorAll<HTMLElement>('button,[role=menuitem]')].map((item) => item.getAttribute('aria-label') || item.title || item.textContent);
 		for (const key of ["canvas.implement.label", "responsiveCheck.title"]) {
 			expect(labels.includes(translate(key)), key).toBe(!studio);
 		}
-		for (const key of ["canvas.sort.mode", "canvas.arrange.all", "controlbar.history", "canvas.export.label"]) {
+		for (const key of ["canvas.sort.mode", "canvas.arrange.all", "controlbar.history", studio ? "canvas.export.mockup" : "canvas.export.label"]) {
 			expect(labels).toContain(translate(key));
 		}
 	} finally {
@@ -244,8 +333,10 @@ it("工作台常驻画板、属性和工具栏，不叠加 Code Dock，Cmd+K 与
 	const {host, top, canvas, click, escape, session} = await setup(true);
 	expect(host.querySelectorAll('[data-studio-frame]')).toHaveLength(5);
 	expect(host.querySelector('[data-studio-inspector]')).toBeTruthy();
-	expect(host.querySelector('[data-studio-tools]')).toBeTruthy();
-	expect(canvas.querySelector('[data-studio-zoom]')).toBeTruthy();
+	expect(host.querySelector('[data-studio-tools]')).toBeNull();
+	expect(canvas.querySelector('[data-studio-zoom]')).toBeNull();
+	expect(top.querySelector('[data-studio-zoom]')).toBeTruthy();
+	for (const name of ['select','frame','rect','text','hand','note']) expect(top.querySelector(`[data-layer-tool="${name}"]`)).toBeTruthy();
 	expect(canvas.querySelector(':scope > .bottom-3.left-1\\/2')).toBeNull();
 	expect(top.textContent || top.querySelector('button')).toBeTruthy();
 	const first = host.querySelector<HTMLElement>('[data-studio-frame="a"]')!;
@@ -261,6 +352,37 @@ it("工作台常驻画板、属性和工具栏，不叠加 Code Dock，Cmd+K 与
 	await escape();
 	expect(first.getAttribute('aria-pressed')).toBe('false');
 	expect(session.undoHistory.canUndo).toBe(false);
+});
+
+it.each(['commit','cancel','switch'])('未选画板时按 R，跨过编辑器异步加载把第一笔只交给落笔画板：%s', async mode => {
+	const { host, canvas, top, session, click } = await setup(true);
+	const source = blankFrameSource('Blank',390,844);
+	const delayed = Promise.withResolvers<string>();
+	vi.spyOn(session,'readFrameSource').mockImplementation(async id => id==='b' ? delayed.promise : source);
+	const save = vi.spyOn(session,'saveLayerEdit').mockResolvedValue(true);
+	await act(async () => { await import('../src/canvas/LayerEditor'); });
+	const key = (key: string) => act(async () => { canvas.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles:true, cancelable:true })); });
+	await key('r');
+	expect(top.querySelector('[data-layer-tool=rect]')?.getAttribute('aria-pressed')).toBe('true');
+	const viewport = session.viewport ?? { x:0, y:0, zoom:1 };
+	const pointer = (type: string, x: number, y: number) => act(async () => {
+		canvas.dispatchEvent(new PointerEvent(type, {pointerId:3, button:0, bubbles:true, cancelable:true,
+			clientX:viewport.x + (470+x)*viewport.zoom, clientY:viewport.y+y*viewport.zoom }));
+	});
+	await pointer('pointerdown',22,32);
+	await pointer('pointermove',100,120);
+	expect(canvas.querySelector('[data-layer-creation]')).toBeTruthy();
+	await pointer('pointerup',122,132);
+	if (mode==='cancel') await key('Escape');
+	if (mode==='switch') await click(host.querySelector('[data-studio-frame="a"]'));
+	await act(async () => { delayed.resolve(source); });
+	if (mode!=='commit') { expect(save).not.toHaveBeenCalled(); return; }
+	expect(save).toHaveBeenCalledOnce();
+	const [id,before,after] = save.mock.calls[0];
+	expect([id,before]).toEqual(['b',source]);
+	expect(after).toMatch(/left["']?\s*:\s*22/);
+	expect(after).toMatch(/width["']?\s*:\s*100/);
+	expect(top.querySelector('[data-layer-tool=select]')?.getAttribute('aria-pressed')).toBe('true');
 });
 
 it("排序按行编号：Shift 选多张，点右侧插入，再点左侧连续移动；取消不写入", async () => {

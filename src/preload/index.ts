@@ -252,6 +252,7 @@ import type {
   DesignWatchResponse,
   DesignWindowInfo,
   DesignWindowLaunch,
+  DesignWindowOccupancy,
   DesignWindowPromptInput,
   DesignWindowPromptRequest,
   DesignWindowPromptResponse,
@@ -1978,8 +1979,17 @@ const electronAPI = {
       ipcRenderer.invoke(IPC_CHANNELS.DESIGN_WINDOW_BIND, { requestId, sessionId }),
     /** 主窗口：已弹出的根会话 id。 */
     list: (): Promise<string[]> => ipcRenderer.invoke(IPC_CHANNELS.DESIGN_WINDOW_LIST),
+    draftSessions: (): Promise<string[]> =>
+      ipcRenderer.invoke(IPC_CHANNELS.DESIGN_WINDOW_LIST, 'drafts'),
     onChanged: (callback: (sessions: string[]) => void): (() => void) =>
-      subscribeDesign(IPC_CHANNELS.DESIGN_WINDOWS_CHANGED, callback),
+      subscribeDesign<DesignWindowOccupancy>(IPC_CHANNELS.DESIGN_WINDOWS_CHANGED, ({ sessions }) =>
+        callback(sessions)
+      ),
+    onDraftsChanged: (callback: (drafts: string[], active: string[]) => void): (() => void) =>
+      subscribeDesign<DesignWindowOccupancy>(
+        IPC_CHANNELS.DESIGN_WINDOWS_CHANGED,
+        ({ drafts, sessions }) => callback(drafts, sessions)
+      ),
     /** 主窗口：把弹出会话的运行状态与工具活动推给它的设计窗口。 */
     pushState: (state: DesignWindowState): Promise<DesignWindowResult> =>
       ipcRenderer.invoke(IPC_CHANNELS.DESIGN_WINDOW_PUSH_STATE, state),

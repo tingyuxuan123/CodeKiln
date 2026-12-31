@@ -169,6 +169,22 @@ describe('DesignToolBroker', () => {
   });
 
   describe('dedicated design windows', () => {
+    it('prevents rebind during an in-flight tool and reports readiness only for the exact dedicated runtime', () => {
+      const { broker, add } = setup(7);
+      add(7);
+      add(9);
+      broker.register(7, { viewingSessionId: 's1' });
+      broker.register(9, { viewingSessionId: 's1' }, true);
+      expect(broker.dedicatedReady(7, 's1')).toBe(false);
+      expect(broker.dedicatedReady(9, 's1')).toBe(true);
+      expect(broker.dedicatedReady(9, 'other')).toBe(false);
+      expect(broker.hasPendingFor(9)).toBe(false);
+      void broker.request(base).catch(() => {});
+      expect(broker.hasPendingFor(9)).toBe(true);
+      broker.releaseOwner(9);
+      expect(broker.dedicatedReady(9, 's1')).toBe(false);
+      expect(broker.hasPendingFor(9)).toBe(false);
+    });
     it('win over a main window viewing the same session, regardless of registration order', () => {
       const { broker, add } = setup(7);
       const main = add(7);

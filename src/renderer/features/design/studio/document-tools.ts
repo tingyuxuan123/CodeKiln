@@ -1,5 +1,6 @@
 import { parse } from '@babel/parser';
 import type { Viewport } from '../vetta/src/canvas/use-viewport';
+import type { FrameTreeCache } from './frame-tree-cache';
 
 type Frame = { id: string; title: string };
 type Statement = ReturnType<typeof parse>['program']['body'][number];
@@ -18,10 +19,9 @@ export function restoreView(origin: FindOrigin, frames: readonly Frame[]) {
 }
 
 // Only static JSX labels; strings in imports, scripts, style props or event handlers are not content.
-function visitLabels(
-  source: string,
-  onLabel: (name: string, text: string, line: number, column: number) => void
-) {
+export function frameLabels(source: string, frameId: string) {
+  const labels: { name: string; aliases: string[]; text: string; target: string; tag: string }[] =
+    [];
   const file = parse(source, {
     sourceType: 'module',
     plugins: ['jsx', 'typescript'],
@@ -42,6 +42,7 @@ function visitLabels(
       if (tag.type === 'JSXIdentifier' && ['script', 'style', 'meta', 'link'].includes(tag.name))
         continue;
       let name = '';
+      const aliases: string[] = [];
       for (const attr of element.openingElement.attributes) {
         if (
           attr.type !== 'JSXAttribute' ||
@@ -51,7 +52,9 @@ function visitLabels(
           continue;
         const value =
           attr.value?.type === 'JSXExpressionContainer' ? attr.value.expression : attr.value;
-        if (value?.type === 'StringLiteral') name = value.value;
+        if (value?.type !== 'StringLiteral') continue;
+        if (attr.name.name === 'data-layer-name') name = value.value.trim();
+        else if (value.value.trim()) aliases.push(value.value.trim());
       }
       const text = element.children
         .map((child) => {
@@ -64,43 +67,58 @@ function visitLabels(
         .replace(/\s+/g, ' ')
         .trim();
       const start = element.openingElement.loc?.start;
-      if (start && (name || text)) onLabel(name.trim(), text, start.line, start.column);
-      pending.push(element.children);
+      const tagName = tag.type === 'JSXIdentifier' ? tag.name : '';
+      if (start && (name || text || aliases.length))
+        labels.push({
+          name: name || aliases[0] || '',
+          aliases,
+          text,
+          tag: tagName,
+          target: `frames/${frameId}.tsx:${start.line}:${start.column}`,
+        });
+      if (tagName !== 'svg') pending.push(element.children);
     } else if (node.type !== 'JSXAttribute') {
       for (const child of Object.values(node).reverse())
         if (child && typeof child === 'object') pending.push(child);
     }
   }
+  return labels;
+}
+
+export function matchingLabel(needle: string, ...candidates: (string | undefined)[]) {
+  return candidates.find((label) => label?.toLowerCase().includes(needle));
 }
 
 export async function findDesignMatches(
   frames: readonly Frame[],
   read: (id: string) => Promise<string>,
   query: string,
-  signal: AbortSignal
+  signal: AbortSignal,
+  cache?: FrameTreeCache
 ) {
   const needle = query.trim().toLowerCase();
   const matches: DesignMatch[] = [];
   if (!needle) return matches;
-  const include = (value: string) => value.toLowerCase().includes(needle);
   for (const frame of frames) {
     if (signal.aborted) return [];
     const title = frame.title || frame.id;
-    if (include(title) || include(frame.id))
+    if (matchingLabel(needle, title, frame.id))
       matches.push({ frameId: frame.id, title, label: title });
     try {
-      const source = await read(frame.id);
+      const labels = cache
+        ? (await cache.read(frame.id))?.labels
+        : frameLabels(await read(frame.id), frame.id);
       if (signal.aborted) return [];
-      visitLabels(source, (name, text, line, column) => {
-        const label = include(name) ? name : include(text) ? text : null;
+      for (const { name, text, target, aliases } of labels ?? []) {
+        const label = matchingLabel(needle, name, text, ...aliases);
         if (label)
           matches.push({
             frameId: frame.id,
             title,
             label: label.slice(0, 200),
-            source: `frames/${frame.id}.tsx:${line}:${column}`,
+            source: target,
           });
-      });
+      }
     } catch {
       /* A temporarily incomplete frame must not prevent finding the others. */
     }

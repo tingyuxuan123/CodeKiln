@@ -63,6 +63,7 @@ let files: Map<string, string>;
 let directories: string[];
 
 const fs = {
+	reserveDesign: async (path:string)=>!directories.some(dir=>dir.startsWith(`${path}/`)),
 	stat: async (path: string) =>
 		files.has(path) || directories.some((dir) => dir === path || dir.startsWith(`${path}/`)) ? { isDirectory: true } : null,
 	createDirectory: async (path: string) => {

@@ -15,6 +15,9 @@
  * - 无法判定当前轮（没有 user 消息）时 fail-open，不动。
  */
 
+import type { AgentMessage } from '@earendil-works/pi-agent-core';
+import type { InlineExtension } from '@earendil-works/pi-coding-agent';
+
 /** Local vision estimate, not the encoded size of a provider request. */
 export const ESTIMATED_IMAGE_TOKENS = 1500;
 
@@ -145,6 +148,20 @@ export function sanitizeContextMessages(messages: ContextMessage[]): ContextMess
   }
   return out ?? pruned;
 }
+
+export function sanitizeAgentMessages(messages: AgentMessage[]): AgentMessage[] {
+  return sanitizeContextMessages(
+    messages as unknown as ContextMessage[]
+  ) as unknown as AgentMessage[];
+}
+
+export const imageContextExtension: InlineExtension = {
+  name: 'image-context',
+  hidden: true,
+  factory(pi) {
+    pi.on('context', ({ messages }) => ({ messages: sanitizeAgentMessages(messages) }));
+  },
+};
 
 export function pruneHistoricalImages(messages: ContextMessage[]): ContextMessage[] {
   let lastUserIndex = -1;

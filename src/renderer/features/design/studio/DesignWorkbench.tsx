@@ -1,20 +1,28 @@
-import { Columns2, PanelLeft, PanelRight, PanelsTopLeft, Sparkles } from 'lucide-react';
+import { Columns2, PanelRight, PanelsTopLeft, Sparkles } from 'lucide-react';
 import { type ReactNode, useLayoutEffect, useRef, useState } from 'react';
 import { TitleBar } from '@/components/app/TitleBar';
 import { cn } from '@/lib/utils';
 import { Z_INDEX } from '@/lib/z-index';
 import { CanvasMount, useCanvasContribution } from '../mounts/CanvasMount';
 import { canvasRegion, clamp, initialWidths, studioShortcut, togglePanel } from './layout';
-import { SplitHandle, StudioButton, StudioContext } from './StudioShell';
+import {
+  SplitHandle,
+  StudioButton,
+  StudioContext,
+  type StudioSelectionContext,
+} from './StudioShell';
 import { useStudioStrings } from './useStudioStrings';
 
 interface DesignWorkbenchProps {
   cwd: string;
   sessionId: string | null;
   aiOpen: boolean;
+  sending?: boolean;
   onToggleAi(): void;
   aiDrawer: ReactNode;
   projectName?: string;
+  streaming?: boolean;
+  onSelectionChange?(selection: StudioSelectionContext | null): void;
 }
 
 /** Deliberately has no dependency on the sessions store. Lazy chat binding must not
@@ -23,14 +31,18 @@ export function DesignWorkbench({
   cwd,
   sessionId,
   aiOpen,
+  sending,
   onToggleAi,
   aiDrawer,
   projectName,
+  streaming,
+  onSelectionChange,
 }: DesignWorkbenchProps) {
   const { t } = useStudioStrings();
   const tab = useCanvasContribution();
   const root = useRef<HTMLDivElement>(null);
   const [top, setTop] = useState<HTMLDivElement | null>(null);
+  const [trailing, setTrailing] = useState<HTMLDivElement | null>(null);
   const [widths, setWidths] = useState(initialWidths);
   const [floating, setFloating] = useState(false);
   const [size, setSize] = useState(() => ({
@@ -87,9 +99,11 @@ export function DesignWorkbench({
   );
   const canDock = canvasRegion(size.actual, widths, aiOpen, size.window).docked;
   const resize = (key: 'left' | 'right' | 'ai', next: number) => {
-    const [min, max] = key === 'left' ? [180, 420] : key === 'right' ? [260, 360] : [300, 480];
+    const [min, max] = key === 'left' ? [180, 420] : key === 'right' ? [240, 340] : [300, 480];
     setWidths((current) => ({ ...current, [key]: clamp(next, min, max, initialWidths[key]) }));
   };
+  const toggle = (side: 'left' | 'right') =>
+    setWidths((current) => togglePanel(size.actual, current, side));
   return (
     <div
       data-design-studio=""
@@ -111,41 +125,17 @@ export function DesignWorkbench({
       <div className="relative shrink-0" style={{ zIndex: Z_INDEX.DROPDOWN }}>
         <TitleBar
           alignTrafficLights
-          className="border-b border-border bg-background text-xs [&_[data-slot=title-bar-heading]]:overflow-visible [&_button]:[-webkit-app-region:no-drag] [&_select]:[-webkit-app-region:no-drag] [&_[role=menu]]:[-webkit-app-region:no-drag]"
+          className="h-[48px] border-b border-border bg-background text-xs [&_[data-slot=title-bar-heading]]:overflow-visible [&_button]:[-webkit-app-region:no-drag] [&_[role=menu]]:[-webkit-app-region:no-drag]"
           heading={
-            <>
-              <StudioButton
-                title={t('Show frame list')}
-                active={left > 0}
-                onClick={() => setWidths(togglePanel(size.actual, widths, 'left'))}
-              >
-                <PanelLeft size={15} />
-              </StudioButton>
-              {projectName && (
-                <span
-                  title={projectName}
-                  className="hidden min-w-0 max-w-36 truncate px-1 text-muted-foreground xl:block"
-                >
-                  {projectName} /
-                </span>
-              )}
-              <div
-                ref={setTop}
-                data-studio-top=""
-                data-vetta-plugin-root="vetta-ui-design"
-                className="min-w-0 flex-1 pl-1"
-              />
-            </>
+            <div
+              ref={setTop}
+              data-studio-top=""
+              data-vetta-plugin-root="vetta-ui-design"
+              className="min-w-0 flex-1 pl-1"
+            />
           }
           actions={
             <>
-              <StudioButton
-                title={t('Show inspector')}
-                active={right > 0}
-                onClick={() => setWidths(togglePanel(size.actual, widths, 'right'))}
-              >
-                <PanelRight size={15} />
-              </StudioButton>
               {canDock && (
                 <StudioButton
                   title={t(docked ? 'Float design chat' : 'Dock design chat')}
@@ -161,31 +151,65 @@ export function DesignWorkbench({
                 title={`${t('Design chat')} (⌘/Ctrl J)`}
                 onClick={onToggleAi}
                 className={cn(
-                  'inline-flex h-[28px] shrink-0 items-center gap-1 rounded-[6px] px-2 font-medium',
-                  aiOpen ? 'bg-selection text-selection-foreground' : 'hover:bg-accent'
+                  'relative inline-flex h-8 shrink-0 items-center gap-1 rounded-[6px] px-2 font-medium',
+                  aiOpen ? 'bg-selection text-selection-foreground' : 'text-brand hover:bg-accent'
                 )}
               >
                 <Sparkles size={14} />
-                AI
+                <span className="hidden md:inline">AI</span>
+                {streaming && (
+                  <span
+                    role="status"
+                    className="absolute top-0 right-0 size-1.5 rounded-full bg-brand motion-safe:animate-pulse"
+                  />
+                )}
               </button>
+              <div
+                data-vetta-plugin-root="vetta-ui-design"
+                ref={setTrailing}
+                className="flex items-center"
+              />
+              <StudioButton
+                title={t('Show inspector')}
+                active={right > 0}
+                onClick={() => toggle('right')}
+              >
+                <PanelRight size={16} />
+              </StudioButton>
             </>
           }
         />
       </div>
       <div className="relative flex min-h-0 flex-1">
         <div className="relative isolate min-w-0 flex-1 overflow-clip">
-          <StudioContext.Provider value={{ top, left, right, resize, widths }}>
+          <StudioContext.Provider
+            value={{
+              top,
+              trailing,
+              left,
+              right,
+              resize,
+              widths,
+              toggle,
+              projectName,
+              onSelectionChange,
+            }}
+          >
             {tab && (
               <CanvasMount key={cwd} sessionId={sessionId} cwd={cwd} component={tab.component} />
             )}
           </StudioContext.Provider>
         </div>
-        {aiOpen && (
+        {/* Keep the submitting Composer until its receipt consumes or retains that exact draft. */}
+        {(aiOpen || sending) && (
           <aside
-            data-studio-chat={docked ? 'docked' : 'overlay'}
+            data-studio-chat={aiOpen ? (docked ? 'docked' : 'overlay') : undefined}
+            inert={!aiOpen}
+            hidden={!aiOpen}
             aria-label={t('Design chat')}
             className={cn(
-              'flex min-h-0 max-w-full shrink-0 flex-col border-l border-border bg-background',
+              'min-h-0 max-w-full shrink-0 flex-col border-l border-border bg-background',
+              aiOpen ? 'flex' : 'hidden',
               docked
                 ? 'relative'
                 : 'absolute inset-y-0 right-0 shadow-xl motion-safe:animate-in motion-safe:slide-in-from-right-4 motion-safe:duration-200'
