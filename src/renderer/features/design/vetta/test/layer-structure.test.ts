@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { elementRevision } from "@design-engine/src/source-revision";
-import { updateElementRule, type ElementLayer } from "@design-engine/src/element-styles";
+import { elementRules, updateElementRule, type ElementLayer } from "@design-engine/src/element-styles";
 import { blankFrameSource } from "../src/vetd/scaffold";
 import { insertLayer, inspectLayerSource, parseLayers } from "../src/vetd/layer-source";
 import { layerTree } from "../src/vetd/layer-structure";
@@ -126,6 +126,79 @@ const flow = 'export default () => <main className="flex"><section><span>First</
 function measure(source: string, tag: string, column: number): ElementLayer {
 	return { key: `1.${column}:12345678`, name: tag, kind: "group", style: { left: 0, top: 0, width: 120, height: 32 }, tag, source: `frames/home.tsx:1:${column}`, instances: 1, revision: elementRevision(source) };
 }
+
+it("keeps batch fill → remove → stroke directly editable for a named shape and an ellipse", () => {
+	let source = insertLayer(insertLayer(blank, rect)!, { ...rect, kind: "ellipse", left: 130 })!
+		.replace('<div style={{"position"', '<div data-layer-name="导航" style={{"position"');
+	const changes: ElementLayer["style"][] = [{ background: "#2B2233" }, { background: "none" }, { border: "1px solid #abc" }];
+	for (const style of changes) {
+		const ast = tree(source);
+		const items = ["0", "1"].map((path) => {
+			const node = ast.nodes.get(path)!;
+			return { ...measure(source, "div", node.column), key: `1.${Number(path) + 1}:abcd1234`, source: ast.location(node) };
+		});
+		const next = layerTree(source, "home", items)?.patchStyles(items.map(({ key }) => ({ key, style })));
+		expect(next).toBeTruthy();
+		source = next!;
+		expect(source).not.toContain("backgroundImage");
+		expect(elementRules(source)).toEqual([]);
+	}
+	expect(tree(source).nodes.get("0")?.name).toBe("导航");
+	expect(tree(source).nodes.get("1")?.style.borderRadius).toBe("50%");
+	expect(tree(source).groupLayers(["0", "1"])).toBeTruthy();
+});
+
+it("keeps unrelated verified layers editable without moving a saved override or changing its ancestor text", () => {
+	const file = 'export default () => <main><span>A</span><div data-layer-name="导航"/><div/><section><b>B</b></section></main>';
+	const items = ["<span", "<div data", "<div/", "<section"].map((fragment, i) => ({ ...measure(file, fragment.slice(1).split(/[ /]/)[0], file.indexOf(fragment)), key: `1.${i + 1}:abcd1234` }));
+	const source = updateElementRule(file, items[0].key, { opacity: 0.3 })!;
+	const ast = layerTree(source, "home", items);
+	expect(ast?.target("1")?.name).toBe("导航");
+	expect(ast?.target("0")).toBeUndefined();
+	expect(ast?.patchStyles([{ key: items[0].key, style: { opacity: 0.5 } }])).toBeNull();
+	expect(ast?.renameLayer("1", "新导航")).toContain("新导航");
+	const grouped = ast?.groupLayers(["1", "2"]);
+	expect(grouped).toContain("编组");
+	expect(elementRules(grouped!)).toEqual(elementRules(source));
+	expect(ast?.reorderLayers(["1"], "back")).toBeNull();
+	expect(ast?.deleteLayers(["3"])).toBeNull();
+	expect(ast?.deleteLayers(["0"])).toBeNull();
+	expect(layerTree(source + "bad", "home", items)).toBeNull();
+});
+
+it("compares compiled JSX whitespace when preserving an existing override", () => {
+	const file = 'export default () => <main><span>A</span> <div style={{height:20}}/>\n</main>';
+	const items = ["span", "div"].map((tag, i) => ({ ...measure(file, tag, file.indexOf(`<${tag}`)), key: `1.${i+1}:abcd1234` }));
+	const source = updateElementRule(file, items[0].key, { opacity: 0.3 })!;
+	expect(layerTree(source, "home", items)?.deleteLayers(["1"])).toBeNull();
+});
+
+it("maintains paint order after a drawing row with explicit z-index is dragged", () => {
+	const file = 'export default () => <main><div style={{position:"absolute",left:0,top:0,width:20,height:20,zIndex:2}}/><div style={{position:"absolute",left:0,top:0,width:30,height:20,zIndex:1}}/></main>';
+	const result = tree(file).reparentLayer("1", "0", "after")!;
+	const sorted = tree(result).nodes;
+	expect(sorted.get("1")?.style.width).toBe(30);
+	expect(sorted.get("1")?.style.zIndex).toBeGreaterThan(Number(sorted.get("0")?.style.zIndex));
+});
+
+it("addresses a local component by call order while editing children in the definition", () => {
+	const file = 'function Banner(){return <section data-layer-name="特权"><div>标题</div><div>副标题</div></section>} function Bar(){return <header/>} export default () => <main><Bar/><Banner/></main>';
+	const ast = tree(file);
+	expect(ast.nodes.get("1")?.name).toBe("特权");
+	expect(ast.renameLayer("1.0", "名称")).toContain('<div data-layer-name={"名称"}>标题');
+	expect(ast.reorderLayers(["1.1"], "back")?.source).toContain("<div>副标题</div><div>标题</div>");
+	const copy = ast.copyLayers(["1.0"]);
+	expect(copy && ast.pasteLayers("1", copy, { x: 0, y: 0 })?.source).toContain("<div>标题</div></section>");
+	expect(ast.deleteLayers(["1.0"])).toBe(file.replace("<div>标题</div>", ""));
+	expect(ast.reorderLayers(["1"], "back")?.source).toBe(file.replace("<Bar/><Banner/>", "<Banner/><Bar/>"));
+	expect(ast.deleteLayers(["1"])).toBe(file.replace("<Banner/>", ""));
+	const measured = ["<div>标题", "<div>副标题"].map((fragment) => measure(file, "div", file.indexOf(fragment)));
+	const grouped = layerTree(file, "home", measured)?.wrapWithAutoLayout(["1.0", "1.1"]);
+	expect(grouped).toContain("自动布局");
+	expect(grouped).toContain("<Bar/><Banner/>");
+	expect(tree(grouped!).nodes.get("1.0.1")?.tag).toBe("div");
+	expect(tree(file.replace("<Bar/>", "<Banner/>")).nodes.size).toBe(0);
+});
 
 it("inserts text, shapes and icons at the requested frame point inside a measured stroked card", () => {
 	const file = 'export default () => <main><div style={{position:"absolute",left:10,top:20,width:120,height:70,border:"1px solid #eee",borderLeftWidth:3}} /></main>';

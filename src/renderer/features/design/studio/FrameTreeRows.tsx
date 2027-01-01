@@ -1,11 +1,13 @@
 import { useTranslation } from '@vetta-org/plugin-sdk';
 import {
   ChevronRight,
+  Circle,
   Eye,
   EyeOff,
   Group,
   Image,
   LockOpen,
+  Minus,
   Shapes,
   Square,
   Type,
@@ -52,12 +54,21 @@ export function FrameTreeRows({
     );
   const branches = new Set(frame.rows.flatMap((row) => row.parents));
   const rows = filterFrameTree(frame.rows, query, simple, folded);
-  return rows.map(({ name, target, text, tag, depth, hidden, movable, container, parents }) => {
+  return rows.map((row) => {
+    const { name, target, text, tag, depth, hidden, movable, container, parents, drawing } = row;
     const branch = branches.has(target);
     const icon = tag === 'svg';
-    const kind = tag === 'img' ? 'image' : branch ? 'group' : text ? 'text' : 'shape';
-    const Icon = icon ? Shapes : { image: Image, group: Group, text: Type, shape: Square }[kind];
-    const label = name || text || (icon ? t('Icon') : vt(`layer.${kind}`));
+    const kind =
+      tag === 'img' ? 'image' : branch ? 'group' : text ? 'text' : (drawing?.shape ?? 'shape');
+    const Icon = icon
+      ? Shapes
+      : { image: Image, group: Group, text: Type, shape: Square, ellipse: Circle, line: Minus }[
+          kind
+        ];
+    const label =
+      name ||
+      text ||
+      (icon ? t('Icon') : `${vt(`layer.${kind}`)}${drawing ? ` ${drawing.ordinal}` : ''}`);
     const expanded = !folded.has(target);
     const pick = (fit = false, action?: InactiveLayerAction) => {
       pending.current?.abort();

@@ -1,6 +1,8 @@
 import { useTranslation } from "@vetta-org/plugin-sdk";
 import { ChevronRight, Circle, Eye, EyeOff, Group, Image, ListFilter, Lock, LockOpen, Minus, Search, Shapes, Square, Type } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState, type DragEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent } from "react";
+import { drawingName, measuredDrawingRows, shapeType } from "../../../studio/hand-drawn-layers";
+import { useLeftRailStrings } from "../../../studio/left-rail-strings";
 import { useStudioLayerTree } from "../../../studio/StudioLayerTreeProvider";
 import type { OpenLayerMenu } from "./LayerContextMenu";
 import type { EditableLayer } from "../vetd/layer-source";
@@ -36,11 +38,6 @@ interface Props {
 
 const icons = { text: Type, shape: Square, group: Group, image: Image, ellipse: Circle, line: Minus };
 const button = "inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground";
-
-function layerType({ kind, style }: EditableLayer): keyof typeof icons {
-	if (kind !== "shape") return kind;
-	return style.borderRadius === "50%" ? "ellipse" : style.height === 1 || style.width === 1 ? "line" : "shape";
-}
 
 function Rename({ initial, commit }: { initial: string; commit(name?: string): void }) {
 	const { t } = useTranslation();
@@ -83,6 +80,9 @@ export function LayerPath({ layers, tree, index, onPick }: Pick<Props, "layers" 
 export function LayerList({ layers, selectedIndices, locked, structural, onPick, onMenu, renaming, setRenaming, onRename, onReorder, onCommand, tree, artboardRoot, onVisibility, onMove, canMove, canContain, sourceOf, tagOf, sourceVersion }: Props) {
 	const { t } = useTranslation();
 	const studio = useStudioLayerTree();
+	const { t: rail } = useLeftRailStrings();
+	const drawing = useMemo(() => studio && tree && layers.some((layer) => layer.handDrawn)
+		? measuredDrawingRows(layers, tree) : undefined, [!!studio, layers, tree]);
 	const [query, setQuery] = useState("");
 	const [simple, setSimple] = useState(true);
 	const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
@@ -96,13 +96,15 @@ export function LayerList({ layers, selectedIndices, locked, structural, onPick,
 	const simplified = studio?.simple ?? simple;
 	const hiddenRoot = simplified ? artboardRoot : null;
 	const simplify = (i: number) => i === hiddenRoot || (simplified && !needle && !activeIndices.has(i) && tree?.[i].simple && layers[i].style.visibility !== "hidden");
-	const visible = (tree ? layers : [...layers].reverse()).filter(({ index }) => {
+	const visible = (drawing?.ordered ?? (tree ? layers : [...layers].reverse())).filter(({ index }) => {
 		if (index === hiddenRoot) return false;
 		if (!tree || needle) return true;
 		return !simplify(index) && !tree[index].path.some((i) => !simplify(i) && collapsed.has(tree[i].key));
 	}).map((layer) => {
-		const type = layerType(layer);
-		const name = layer.name || layer.text?.trim() || `${t(`layer.${type}`)} ${layer.index + 1}`;
+		const type: keyof typeof icons = layer.kind === "shape" ? shapeType(layer.style) : layer.kind;
+		const name = layer.name || layer.text?.trim() || (studio && tree && layer.handDrawn
+			? drawingName(layer, tree[layer.index].key, tagOf?.(layer.index) ?? layer.tag, t, rail("Icon"))
+			: `${t(`layer.${type}`)} ${layer.index + 1}`);
 		return { layer, type, name };
 	});
 	const matches = new Set<number>();
@@ -125,6 +127,10 @@ export function LayerList({ layers, selectedIndices, locked, structural, onPick,
 		lastCollapse.current = studio?.collapse;
 		setCollapsed(new Set(tree?.filter((node) => node.branch).map((node) => node.key)));
 	}, [studio?.collapse, tree]);
+	// The insertion marker uses screen order; source edits use DOM order. Resolve both
+	// live and restored drops against the destination's sibling set, never the dragged row.
+	const move = (from: number, to: number, where: DropPosition) => onMove?.(from, to,
+		drawing?.reversed.has(to) && where !== "inside" ? (where === "before" ? "after" : "before") : where);
 	// A static row can only request an action. Resolve its source against the current live
 	// selection after restoration. Never toggle or rename by a stale DOM/list index.
 	useEffect(() => {
@@ -143,7 +149,7 @@ export function LayerList({ layers, selectedIndices, locked, structural, onPick,
 			const destination = unique(action.moveTo);
 			if (destination === undefined || destination === selected || locked.has(selected) || locked.has(destination) || needle || (!structural && !canMove?.(selected)) || tree?.[destination]?.path.includes(selected)) return;
 			if (action.where === "inside" && !canContain?.(destination)) return;
-			if (tree || action.where === "inside") onMove?.(selected, destination, action.where);
+			if (tree || action.where === "inside") move(selected, destination, action.where);
 			else {
 				const to = dropTarget(layers.map((item) => item.index), selected, destination, action.where === "before");
 				if (selected !== to) onReorder?.(selected, to);
@@ -222,7 +228,7 @@ export function LayerList({ layers, selectedIndices, locked, structural, onPick,
 						const from = drag.current;
 						endDrag();
 						if (!boundary || from === null) return;
-						if (onMove && (tree || boundary.where === "inside")) { onMove(from, index, boundary.where); return; }
+						if (onMove && (tree || boundary.where === "inside")) { move(from, index, boundary.where); return; }
 						const to = dropTarget(layers.map((item) => item.index), from, index, boundary.where === "before");
 						if (from !== to) onReorder?.(from, to);
 					}}

@@ -1,11 +1,13 @@
 import { useTranslation } from '@vetta-org/plugin-sdk';
 import { Copy, Download } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { copyImageToClipboard } from '@/components/chat/imageClipboard';
+import { addToast } from '@/components/ui/toast';
 import { materialFileName } from '../vetta/src/materials/export-materials';
 import { bytesToBase64, dataUrlToBytes } from '../vetta/src/mockup/binary';
 import { loadImage } from '../vetta/src/mockup/load-image';
 import { buildImagePdf } from '../vetta/src/mockup/pdf';
-import { getPluginCtx, notify } from '../vetta/src/plugin-context';
+import { getPluginCtx } from '../vetta/src/plugin-context';
 import type { DesignSession } from '../vetta/src/vetd/design-session';
 import type { VetdFrameEntry } from '../vetta/src/vetd/manifest-types';
 import { StudioSelect } from './controls';
@@ -66,6 +68,9 @@ export function QuickExportSection({ session, frame, box, capture }: ExportProps
   const format = box && preferred === 'pdf' ? 'png' : preferred;
   const [busy, setBusy] = useState(false);
   const task = useRef<AbortController | null>(null);
+  // Retries replace the last result instead of stacking sticky errors over the copy button.
+  const report = (type: 'success' | 'error', description: string) =>
+    addToast({ id: 'studio-quick-export', title: vt('tab.label'), type, description });
   // biome-ignore lint/correctness/useExhaustiveDependencies: an in-flight image belongs to this exact document, artboard and crop.
   useEffect(
     () => () => task.current?.abort(),
@@ -73,21 +78,31 @@ export function QuickExportSection({ session, frame, box, capture }: ExportProps
   );
   const run = async (copy: boolean) => {
     if (task.current) return;
+    const failed = t('Export failed. Check the selection and try again.');
+    if (!cropRegion(frame, frame, box, ratio)) {
+      report('error', failed);
+      return;
+    }
     const ctrl = new AbortController();
     task.current = ctrl;
     setBusy(true);
-    try {
+    const render = async () => {
       await session.waitForEdits();
-      if (ctrl.signal.aborted) return;
-      if (!cropRegion(frame, frame, box, ratio)) throw new Error('Invalid export bounds');
-      const image = await loadImage(await capture(frame.id, ratio, ctrl.signal));
-      if (ctrl.signal.aborted) return;
+      ctrl.signal.throwIfAborted();
+      const shot = await capture(frame.id, ratio, ctrl.signal);
+      ctrl.signal.throwIfAborted();
+      const image = await loadImage(shot);
+      ctrl.signal.throwIfAborted();
       const url = await renderSelection(image, frame, box, ratio, copy ? 'png' : format);
-      if (ctrl.signal.aborted) return;
+      ctrl.signal.throwIfAborted();
+      return url;
+    };
+    try {
       if (copy) {
-        await getPluginCtx().ui.copyImage(url);
-        notify({ variant: 'success', message: vt('canvas.frame.copyImage.done') });
+        await copyImageToClipboard(render());
+        if (!ctrl.signal.aborted) report('success', vt('canvas.frame.copyImage.done'));
       } else {
+        const url = await render();
         const title = `${frame.title || frame.id}${box ? '-selection' : ''}@${ratio}x`;
         const file = materialFileName(0, { title, id: frame.id }, format).slice(3);
         await getPluginCtx().fs.saveAs(file, url.slice(url.indexOf(',') + 1), 'base64', {
@@ -96,8 +111,11 @@ export function QuickExportSection({ session, frame, box, capture }: ExportProps
         });
       }
     } catch (error) {
-      if (!ctrl.signal.aborted)
-        notify({ message: t('Export failed. Check the selection and try again.'), error });
+      if (!ctrl.signal.aborted) {
+        ctrl.abort();
+        console.warn('[design]', error);
+        report('error', copy ? vt('canvas.frame.copyImage.failed') : failed);
+      }
     } finally {
       task.current = null;
       setBusy(false);

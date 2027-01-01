@@ -300,6 +300,23 @@ function measuredStyle(style: ElementStyle, css: CSSStyleDeclaration, color: (va
 	}
 }
 
+// The surface rotates its own selection outline. Recover the centered border box
+// rather than rotating the browser's already transformed bounding rectangle twice.
+function measureOrientation(node: HTMLElement | SVGSVGElement, css: CSSStyleDeclaration, style: ElementStyle) {
+	const { transform, transformOrigin } = node.style;
+	if (!transform || transform === "none" || !validStyle("transform", transform) || node.style.position !== "absolute" ||
+		node.getAttribute("class") || (transformOrigin && !/^(?:center|50%)(?: (?:center|50%))?$/.test(transformOrigin)) ||
+		[css.rotate, css.scale].some((v) => v && v !== "none")) return;
+	const px = (v: string) => Number.parseFloat(v) || 0;
+	const contentBox = css.boxSizing !== "border-box";
+	const width = round(px(css.width) + (contentBox ? px(css.paddingLeft) + px(css.paddingRight) + px(css.borderLeftWidth) + px(css.borderRightWidth) : 0));
+	const height = round(px(css.height) + (contentBox ? px(css.paddingTop) + px(css.paddingBottom) + px(css.borderTopWidth) + px(css.borderBottomWidth) : 0));
+	if (!validStyle("width", width) || !validStyle("height", height)) return;
+	const left = round(Number(style.left) + (Number(style.width) - width) / 2);
+	const top = round(Number(style.top) + (Number(style.height) - height) / 2);
+	if (validStyle("left", left) && validStyle("top", top)) Object.assign(style, { left, top, width, height, transform });
+}
+
 export function measureElementLayers(): ElementLayer[] {
 	const root = document.getElementById("root");
 	measuredKeys = new WeakMap();
@@ -352,7 +369,8 @@ export function measureElementLayers(): ElementLayer[] {
 		const label = node.getAttribute("aria-label") || node.getAttribute("alt") || node.getAttribute("placeholder");
 		const kind = node instanceof HTMLImageElement || node instanceof SVGSVGElement ? "image" : text !== undefined ? "text" : node.childElementCount ? "group" : "shape";
 		const container = kind === "group" && (node.childElementCount > 1 || node.matches("main,section,article,header,aside,footer,nav,form,ul,ol"));
-		const name = text?.trim() || label || (container ? node.id || node.localName : (node.textContent ?? "").trim().replace(/\s+/g, " "));
+		const named = node.getAttribute("data-layer-name")?.trim();
+		const name = named || text?.trim() || label || (container ? node.id || node.localName : (node.textContent ?? "").trim().replace(/\s+/g, " "));
 		const layer: ElementLayer = { key, kind, name: name.slice(0, 120), style, parentKey: parent.key };
 		const left = Number.parseFloat(computed.borderLeftWidth) || 0, top = Number.parseFloat(computed.borderTopWidth) || 0;
 		if (left || top || node.style.border || node.style.borderWidth) layer.borderInset = { left, top };
@@ -368,12 +386,13 @@ export function measureElementLayers(): ElementLayer[] {
 			const legacy = active?.legacyKeys.get(key);
 			if (legacy) layer.legacyKey = legacy;
 		}
-		if (simpleWrapper(node, computed, text)) layer.simple = true;
+		if (!named && simpleWrapper(node, computed, text)) layer.simple = true;
 		layer.inline = inlineOffset(node, computed);
 		const translate = offset?.translate ?? (computed.translate || "none");
 		if (composeTranslate(translate, 0, 0) !== null) layer.translate = translate;
 		if (validElementTag(node.localName)) layer.tag = node.localName;
 		if (width !== style.width || height !== style.height) layer.clip = { left: round(visible.left), top: round(visible.top), width, height };
+		if (!parent.transformed) measureOrientation(node, computed, style);
 		if (validElementSource(source)) {
 			layer.source = source;
 			layer.instances = counts.get(source);

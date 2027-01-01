@@ -52,7 +52,7 @@ describe("单实例 JSX 定位", () => {
 		frame("{ok && <p>hi</p>}"), frame("<Repeat>{() => <p>hi</p>}</Repeat>"),
 		"export default function Frame() { if (!ready) return null; return <p>hi</p> }",
 		"export default () => { const renderRow = () => <p>hi</p>; return <div>{[1].map(renderRow)}</div> }",
-		"function Row() { return <p>hi</p> } export default () => <Row />",
+		"function Row() { return <p>hi</p> } export default () => <main><Row />{show && <Row />}</main>",
 		"export default function Frame() { const nodes = []; for (const x of xs) nodes.push(<p>hi</p>); return <>{nodes}</> }",
 		frame('<p data-vetd-source="frames/home.tsx:4:0">hi</p>'), frame("<p {...props}>hi</p>"),
 		frame('<p data-vetd-revision="01234567">hi</p>'), frame("<p<string>>hi</p>"),
@@ -62,6 +62,27 @@ describe("单实例 JSX 定位", () => {
 		expect(jsxElementCapabilities(source, "home", item)).toEqual(none);
 		expect(patchJsxElement(source, "home", item, paint)).toBeNull();
 		expect(patchJsxElement(source, "home", item, "delete")).toBeNull();
+	});
+});
+
+describe("同文件局部组件", () => {
+	it.each([
+		'function Hero() { return <section><p>hi</p><span /></section> } export default () => <main><Hero /></main>',
+		'const Hero = () => <section><p>hi</p><span /></section>; export default () => <Hero />',
+		'export default function Frame() { function Hero(){return <section><p>hi</p><span /></section>} return <div><Hero /></div>; }',
+	])("只改一次显式调用的组件定义内的字面量，保留调用和模块边界：%#", (source) => {
+		const item = target(source, "<p>", "hi");
+		expect(jsxElementCapabilities(source, "home", item)).toMatchObject({ direct: true, text: true, delete: true, later: true });
+		expect(patchJsxElement(source, "home", item, { text: "标题" })).toBe(source.replace("hi", '{"标题"}'));
+		expect(patchJsxElement(source, "home", item, "later")).toBe(source.replace("<p>hi</p><span />", "<span /><p>hi</p>"));
+		expect(patchJsxElement(source, "home", { ...item, instances: 2 }, paint)).toBeNull();
+	});
+	it.each([
+		'<Hero/><Hero/>', '{rows.map(() => <Hero/>)}', '{ok && <Hero/>}', '<Card><Hero/></Card>', '<Hero {...props}/>',
+		'<Hero/>{render(Hero)}', '<Hero/><Card badge={<Hero/>}/>', '<Hero/>{() => {const Hero = other; return Hero()}}',
+	])("即使只测到一个实例也不穿透歧义或动态引用：%s", (body) => {
+		const source = `function Hero(){ return <p>hi</p> } export default () => <div>${body}</div>`;
+		expect(patchJsxElement(source, "home", target(source, "<p>", "hi"), paint)).toBeNull();
 	});
 });
 
@@ -153,6 +174,35 @@ describe("只改唯一字面量文案", () => {
 });
 
 describe("样式白名单和原子类", () => {
+	it.each(['backgroundImage:"none"', 'backgroundImage:"none",', 'background:"#aba",backgroundImage:"none",', 'backgroundImage:"none",backgroundColor:"#baa"'])
+	("移除惰性图片长属性的同次编辑仍能正确追加其他字段：%s", (css) => {
+		const file = frame(`<div className="bg-red-500" style={{${css}}}/>`);
+		const next = patchJsxElement(file, "home", target(file, "<div"), { style: { background: "none", opacity: 0.7 } })!;
+		expect(next).toContain('opacity: 0.7');
+		expect(next).toMatch(/background:\s*"none"/);
+		expect(next).not.toMatch(/backgroundImage|bg-red-500/);
+		parse(next, { sourceType: "module", plugins: ["jsx"] });
+	});
+	it.each(['"background":"#2b2233"', 'background: "#2b2233", backgroundImage: "none"',
+		'backgroundColor: "#2b2233", opacity: 1, backgroundImage: "none"', 'backgroundColor: "#2b2233"'])
+	("手绘填充可直接移除并继续加描边，不遗留冲突长属性：%s", (fields) => {
+		const file = frame(`<div data-layer-name="顶部导航背景" style={{ ${fields}, borderRadius: "50%" }} />`);
+		const next = patchJsxElement(file, "home", target(file, "<div"), { style: { background: "none" } });
+		expect(next).toMatch(/"?background"?\s*:\s*"none"/);
+		expect(next).not.toMatch(/backgroundImage|backgroundColor/);
+		const stroked = patchJsxElement(next!, "home", target(next!, "<div"), { style: { border: "1px solid #fff" } });
+		expect(stroked).toContain('data-layer-name="顶部导航背景"');
+		expect(stroked).toContain('border: "1px solid #fff"');
+		if (fields.includes("opacity")) expect(stroked).toContain("opacity: 1");
+	});
+	it("绝对定位手绘图层移动直接改局部坐标，保留 Hug、流式位移与既有百分比", () => {
+		const file = frame('<div style={{ position:"absolute",left:63,top:156,width:"fit-content",height:"auto" }}>hi</div>');
+		const move = { style: { left: -47, top: -24 } };
+		expect(patchJsxElement(file, "home", target(file, "<div"), move)).toBe(file.replace("left:63,top:156", "left:16,top:132"));
+		const centered = file.replace("left:63", 'left:"50%"');
+		expect(patchJsxElement(centered, "home", target(centered, "<div"), move)).toContain('left:"50%"');
+		expect(patchJsxElement(file, "home", target(file, "<div"), { style: { transform: "rotate(45deg) scaleX(-1)" } })).toContain('transform: "rotate(45deg) scaleX(-1)"');
+	});
 	// 自定义 --text-body-14: 14px 是字号，不能因为数字后缀就认成色阶。
 	it.each([
 		["color", "!text-slate-50 text-rose-950/80!", "text-body-14! !text-caption-12 text-hero-100 text-blue-14 bg-sky-500 md:text-red-700!"],

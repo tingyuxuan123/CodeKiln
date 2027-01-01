@@ -1,6 +1,6 @@
 import { parse } from "@babel/parser";
 import { composeTranslate, type ElementLayer, validElementRule, validElementSource, validElementText } from "@design-engine/src/element-styles";
-import { imageBindings, imageSource, literal } from "./layer-mutations";
+import { centeredOrigin, imageBindings, imageSource, literal } from "./layer-mutations";
 import type { LayerPatch, LayerStyle } from "./layer-source";
 import { validStyle } from "./layer-style";
 
@@ -45,12 +45,11 @@ function attrValue(attr?: Attribute) {
 	return attr?.value?.type === "JSXExpressionContainer" ? attr.value.expression : attr?.value;
 }
 
-// 不遍历任意 JS 子树：默认导出函数可以先声明状态、调用 hooks，但只接受无分支的直接返回。
-// 不进入属性、表达式或回调，即使 map 本次只渲染了一条也不能改写模板。
-function frameTree(source: string, file = parse(source, { sourceType: "module", plugins: ["jsx", "typescript"], attachComment: false })): Tree | null {
-	const { program } = file;
-	const fn = program.body.find((s) => s.type === "ExportDefaultDeclaration")?.declaration;
-	if (!fn || (fn.type !== "FunctionDeclaration" && fn.type !== "FunctionExpression" && fn.type !== "ArrowFunctionExpression")) return null;
+type Component = Extract<Statement, { type: "FunctionDeclaration" }> | Extract<Expression, { type: "FunctionExpression" | "ArrowFunctionExpression" }>;
+type Locals = ReadonlyMap<Element, Element>;
+
+// Only unconditional returns, never follow arbitrary JS, attribute values, callbacks or map templates.
+function returned(fn: Component): Tree | null {
 	if (fn.async || fn.generator) return null;
 	let expr = fn.body;
 	if (expr.type === "BlockStatement") {
@@ -63,15 +62,65 @@ function frameTree(source: string, file = parse(source, { sourceType: "module", 
 	return expr.type === "JSXElement" || expr.type === "JSXFragment" ? expr : null;
 }
 
-type Target = { element: Element; attrs: Attributes; parent?: Tree };
+// A source that happens to render once is not necessarily single-use. Require one
+// private binding and one explicit call in the reachable JSX. Counting all identifier
+// tokens also rejects shadowing, aliases, recursion and uses in hidden branches.
+function frameTree(source: string) {
+	const file = parse(source, { sourceType: "module", plugins: ["jsx", "typescript"], attachComment: false, tokens: true });
+	const fn = file.program.body.find((s) => s.type === "ExportDefaultDeclaration")?.declaration;
+	if (!fn || (fn.type !== "FunctionDeclaration" && fn.type !== "FunctionExpression" && fn.type !== "ArrowFunctionExpression")) return null;
+	const root = returned(fn);
+	if (!root) return null;
+	const bindings = new Map<string, Component>();
+	const scope = range(fn);
+	const preludes = [{ start: scope.start, end: root.start! }];
+	for (const stmt of [...file.program.body, ...(fn.body.type === "BlockStatement" ? fn.body.body : [])]) {
+		if (stmt.type === "FunctionDeclaration" && stmt.id) bindings.set(stmt.id.name, stmt);
+		if (stmt.type !== "VariableDeclaration" || stmt.kind !== "const") continue;
+		for (const { id, init } of stmt.declarations) {
+			if (id.type === "Identifier" && (init?.type === "ArrowFunctionExpression" || init?.type === "FunctionExpression")) bindings.set(id.name, init);
+		}
+	}
+	const uses = new Map<string, number>();
+	for (const token of file.tokens ?? []) {
+		if ((token.type.label === "name" || token.type.label === "jsxName") && bindings.has(token.value)) {
+			uses.set(token.value, (uses.get(token.value) ?? 0) + 1);
+		}
+	}
+	const locals = new Map<Element, Element>();
+	function follow(node: Tree) {
+		if (node.type === "JSXElement" && !intrinsic(node)) {
+			const name = tag(node);
+			const binding = bindings.get(name);
+			if (!binding || !/^[A-Z]/.test(name) || binding.params.length || uses.get(name) !== 2 ||
+				!node.openingElement.selfClosing || node.openingElement.attributes.length || node.openingElement.typeParameters) return;
+			if (binding.start! > scope.start && binding.end! < scope.end && (node.start! < scope.start || node.end! > scope.end)) return;
+			const result = returned(binding);
+			if (result?.type !== "JSXElement" || !intrinsic(result)) return;
+			locals.set(node, result);
+			preludes.push({ start: binding.start!, end: result.start! });
+			follow(result);
+			return;
+		}
+		if (node.type === "JSXElement" && !attributes(node)) return;
+		for (const child of node.children) if (child.type === "JSXElement" || child.type === "JSXFragment") follow(child);
+	}
+	if (bindings.size) follow(root);
+	return { file, root, locals, preludes };
+}
+
+type Target = { element: Element; attrs: Attributes; parent?: Tree; call?: Element; locals: Locals };
 
 function locate(source: string, frameId: string, item: ElementLayer): Target | null {
 	if (!validElementSource(item?.source) || item.instances !== 1 || !item.tag) return null;
 	if (typeof frameId !== "string" || !frameId || frameId.startsWith("_")) return null;
 	const file = `frames/${frameId}.tsx:`;
 	if (!item.source.startsWith(file)) return null;
-	function visit(node: Tree, parent?: Tree, componentSlot = false): Target | null {
+	function visit(node: Tree, locals: Locals, parent?: Tree, componentSlot = false): Target | null {
 		if (node.type === "JSXElement") {
+			const definition = locals.get(node);
+			const call = definition ? node : undefined;
+			if (definition) node = definition;
 			const native = intrinsic(node);
 			const { name } = node.openingElement;
 			if (!native && name.type !== "JSXMemberExpression" && !(name.type === "JSXIdentifier" && /^[A-Z]/.test(name.name))) return null;
@@ -81,21 +130,21 @@ function locate(source: string, frameId: string, item: ElementLayer): Target | n
 			const { line, column } = node.openingElement.loc!.start;
 			if (`${file}${line}:${column}` === item.source) {
 				if (!native || tag(node) !== item.tag) return null;
-				return { element: node, attrs, parent: componentSlot ? undefined : parent };
+				return { element: node, attrs, parent: componentSlot ? undefined : parent, call, locals };
 			}
 			// 组件只允许下钻显式 children，不改变传入的数量与顺序。Fragment 不重置这个边界。
 			componentSlot = !native;
 		}
 		for (const child of node.children) {
 			if (child.type !== "JSXElement" && child.type !== "JSXFragment") continue;
-			const found = visit(child, node, componentSlot);
+			const found = visit(child, locals, node, componentSlot);
 			if (found) return found;
 		}
 		return null;
 	}
 	try {
-		const root = frameTree(source);
-		return root && visit(root);
+		const frame = frameTree(source);
+		return frame && visit(frame.root, frame.locals);
 	} catch {
 		return null;
 	}
@@ -171,7 +220,7 @@ function readStyle(attrs: Attributes) {
 	const className = classValue?.type === "StringLiteral" ? classValue : null;
 	if (attrs.has("className") && !className) return null;
 	const style = attrValue(attrs.get("style"));
-	const values = new Map<string, Range & { current: string | number | undefined }>();
+	const values = new Map<string, Range & { property: Range; key: Range; current: string | number | undefined }>();
 	if (!attrs.has("style")) return { className, values, tail: null };
 	if (style?.type !== "ObjectExpression") return null;
 	let tail = style.start! + 1;
@@ -184,7 +233,7 @@ function readStyle(attrs: Attributes) {
 		if (value.type === "StringLiteral" || value.type === "NumericLiteral") current = value.value;
 		else if (value.type === "UnaryExpression" && value.operator === "-" && value.argument.type === "NumericLiteral" &&
 			value.argument.start === value.start! + 1) current = -value.argument.value;
-		values.set(field, { ...range(value), current });
+		values.set(field, { ...range(value), property: range(prop), key: range(key), current });
 		tail = prop.end!;
 	}
 	return { className, values, tail };
@@ -254,22 +303,69 @@ function cleanClasses(value: string, style: LayerStyle) {
 	});
 }
 
+type StyleSource = NonNullable<ReturnType<typeof readStyle>>;
+
+// Only a literal, locally positioned layer can share the free-drawing controls.
+// In particular, never replace a matrix, a displaced transform origin or a class transform.
+function drawn(tagName: string, css: StyleSource) {
+	const value = (field: string) => css.values.get(field)?.current;
+	return /^(div|span|img|svg)$/.test(tagName) && !css.className?.value && value("position") === "absolute" &&
+		["left", "top", "width", "height"].every((key) => validStyle(key, value(key))) &&
+		[...css.values.keys()].every((key) => {
+			if (key === "transform") return validStyle(key, value(key));
+			if (key === "transformOrigin") return centeredOrigin(value(key) ?? "");
+			if (["translate", "scale", "rotate"].includes(key)) return value(key) === "none";
+			return !/^(inset|margin|right|bottom|zoom|transform|(?:webkit|moz|ms|o)transform)/i.test(key);
+		});
+}
+
+export function isDrawnLayer(node: StaticJsxNode) {
+	return drawn(node.tag, node.css);
+}
+
+// Older Studio versions appended backgroundImage:none, sometimes after other
+// fields. Remove just that inert property and its comma; don't eat author comments.
+function removeEmptyImage(source: string, css: StyleSource): Edit | null {
+	const image = css.values.get("backgroundImage");
+	if (image?.current !== "none") return null;
+	const { start, end } = image.property;
+	if (source.slice(start, end).includes("/")) return null;
+	if (end !== css.tail) {
+		const following = /^\s*,/.exec(source.slice(end));
+		if (following) return { start, end: end + following[0].length, value: "" };
+	}
+	const preceding = /,\s*$/.exec(source.slice(0, start));
+	return preceding ? { start: preceding.index, end, value: "" } : null;
+}
+
 function styleEdits(source: string, { element, attrs }: Pick<Target, "element" | "attrs">, item: ElementLayer, style: LayerStyle, framePaint = false): Edit[] | null {
 	const css = readStyle(attrs);
 	if (!css) return null;
 	const { left = 0, top = 0, background, ...fields } = style;
 	const edits: Edit[] = [];
+	if (fields.transform !== undefined && (item.transformedParent || !drawn(tag(element), css))) return null;
 	// CSSOM discards comments. Keep hidden-paint metadata in the instance rule so it
 	// can be recovered after navigation. Frame paints are always read back from source.
 	if (!framePaint && [background, fields.boxShadow].some(css => typeof css === "string" && css.includes("/*vetd-hidden:"))) return null;
 	if (left || top) {
-		if (item.inline || typeof item.translate !== "string") return null;
+		if (item.inline || item.transformedParent || typeof item.translate !== "string") return null;
 		const translate = composeTranslate(item.translate, Number(left), Number(top));
 		if (!translate) return null;
 		const existing = css.values.get("translate");
 		if (existing && (typeof existing.current !== "string" ||
 			composeTranslate(existing.current, 0, 0) !== composeTranslate(item.translate, 0, 0))) return null;
-		fields.translate = translate;
+		// The gesture is a frame-space delta, not a new absolute origin. Keep
+		// containing-block offsets, authored translations and intrinsic sizes intact.
+		const absolute = css.values.get("position")?.current === "absolute" &&
+			![...css.values.keys()].some((key) => /^(inset|right|bottom)/.test(key));
+		if (absolute && ["left", "top"].every((key) => typeof css.values.get(key)?.current === "number")) {
+			for (const [axis, delta] of Object.entries({ left, top })) {
+				if (!delta) continue;
+				const next = Number((Number(css.values.get(axis)!.current) + Number(delta)).toFixed(6));
+				if (!validStyle(axis, next)) return null;
+				fields[axis] = next;
+			}
+		} else fields.translate = translate;
 	}
 	if (framePaint && background !== undefined && !css.values.has("backgroundColor") && !css.values.has("backgroundImage")) {
 		fields.background = background;
@@ -285,12 +381,25 @@ function styleEdits(source: string, { element, attrs }: Pick<Target, "element" |
 		if (source.slice(start, image.end) !== `${prefix}${literal(paint.current!)}, backgroundImage: "none"`) return null;
 		edits.push({ start, end: image.end, value: `background: ${literal(background)}` });
 	} else if (background !== undefined && !validStyle("color", background)) {
-		if (css.values.has("backgroundColor") || css.values.has("backgroundImage")) return null;
-		fields.background = background;
+		const image = css.values.get("backgroundImage"), color = css.values.get("backgroundColor");
+		if (image && (background !== "none" || image.current !== "none")) return null;
+		if (color && (css.values.has("background") || !validStyle("color", color.current))) return null;
+		if (image && !color && !css.values.has("background")) {
+			// Keep the slot (and the original insertion point), even in a one-field object.
+			edits.push({ ...image.key, value: "background" });
+		} else {
+			if (image) {
+				const remove = removeEmptyImage(source, css);
+				if (!remove) return null;
+				edits.push(remove);
+			}
+			if (color) edits.push({ ...color.key, value: "background" });
+			fields[color ? "backgroundColor" : "background"] = background;
+		}
 	} else if (background !== undefined) {
 		if (css.values.has("background")) fields.background = background;
 		if (!css.values.has("background") || css.values.has("backgroundColor")) fields.backgroundColor = background;
-		fields.backgroundImage = "none";
+		if (css.values.has("backgroundImage") || /(?:^|\s)!?bg-\[(?:image:|url\()/.test(css.className?.value ?? "")) fields.backgroundImage = "none";
 	}
 	if (css.className) {
 		const node = css.className;
@@ -324,7 +433,8 @@ function styleEdits(source: string, { element, attrs }: Pick<Target, "element" |
 	return edits;
 }
 
-function isStatic(element: Element, assets?: ReadonlyMap<string, string>): boolean {
+function isStatic(element: Element, locals: Locals, assets?: ReadonlyMap<string, string>): boolean {
+	element = locals.get(element) ?? element;
 	const attrs = attributes(element);
 	if (!attrs || !intrinsic(element)) return false;
 	for (const [name, attr] of attrs) {
@@ -337,31 +447,32 @@ function isStatic(element: Element, assets?: ReadonlyMap<string, string>): boole
 	}
 	return element.children.every((child) => child.type === "JSXText" ||
 		(child.type === "JSXExpressionContainer" && (child.expression.type === "JSXEmptyExpression" || simpleValue(child.expression))) ||
-		(child.type === "JSXElement" && isStatic(child, assets)));
+		(child.type === "JSXElement" && isStatic(child, locals, assets)));
 }
 
 /** Only explicit JSX children. Paths are revision-local, never DOM indexes supplied by a preview. */
 export function staticJsxTree(source: string) {
 	try {
-		const file = parse(source, { sourceType: "module", plugins: ["jsx", "typescript"], attachComment: false, tokens: true });
-		const root = frameTree(source, file);
-		if (root?.type !== "JSXElement") return null;
+		const frame = frameTree(source);
+		if (frame?.root.type !== "JSXElement") return null;
+		const { file, root, locals, preludes } = frame;
 		const assets = imageBindings(file);
 		// Unlike flat frames, a general frame can shadow an import in parameters,
 		// destructuring or local declarations. Only trust unambiguous import bindings.
 		if (assets.size) {
-			const fn = file.program.body.find((stmt) => stmt.type === "ExportDefaultDeclaration")!.declaration;
 			for (const token of file.tokens ?? []) {
-				if (token.start >= root.start!) break;
-				if (token.start >= fn.start! && typeof token.value === "string") assets.delete(token.value);
+				if (assets.has(token.value) && preludes.some(({ start, end }) => token.start >= start && token.start < end)) assets.delete(token.value);
 			}
 		}
 		const nodes = new Map<string, StaticJsxNode>();
 		function visit(element: Element, path: string, parent: string | null, staticParent: boolean) {
+			const definition = locals.get(element);
+			const call = definition ? range(element) : undefined;
+			if (definition) element = definition;
 			const attrs = attributes(element);
 			if (!attrs || !intrinsic(element)) return;
 			const css = readStyle(attrs);
-			const safe = staticParent || isStatic(element, assets);
+			const safe = staticParent || isStatic(element, locals, assets);
 			const children: string[] = [];
 			let plain = true;
 			for (const child of element.children) {
@@ -377,7 +488,7 @@ export function staticJsxTree(source: string) {
 			const { line, column } = element.openingElement.loc!.start;
 			const name = attrValue(attrs.get("data-layer-name"));
 			const image = tag(element) === "img" && imageSource(element) && attrs.get("src")?.value;
-			nodes.set(path, { ...range(element), element, attrs, path, parent, children, plain, tag: tag(element), line, column,
+			nodes.set(path, { ...range(element), element, call, attrs, path, parent, children, plain, tag: tag(element), line, column,
 				image: image ? range(image) : undefined,
 				className: css.className?.value ?? "", style, css, name: name?.type === "StringLiteral" ? name.value : undefined,
 				nameRange: name?.type === "StringLiteral" ? range(attrs.get("data-layer-name")!.value!) : undefined,
@@ -390,6 +501,8 @@ export function staticJsxTree(source: string) {
 
 export type StaticJsxNode = Range & {
 	element: Element; attrs: Attributes;
+	/** Structure edits in the parent act on the JSX call, not the function's return statement. */
+	call?: Range;
 	path: string; parent: string | null; children: string[]; plain: boolean; tag: string; line: number; column: number;
 	className: string; style: LayerStyle; css: NonNullable<ReturnType<typeof readStyle>>; name?: string; nameRange?: Range;
 	tagEnd: number; close: number | null; image?: Range;
@@ -400,16 +513,16 @@ export function staticStyleEdits(source: string, node: StaticJsxNode, item: Elem
 	return validElementRule({ key: item.key, style }) ? styleEdits(source, node, item, style) : null;
 }
 
-function siblings({ element, parent }: Target) {
+function siblings({ element, parent, call, locals }: Target) {
 	if (!parent) return null;
 	const nodes: Element[] = [];
 	for (const child of parent.children) {
 		if (child.type === "JSXText" && !child.value.trim()) continue;
 		if (child.type === "JSXExpressionContainer" && child.expression.type === "JSXEmptyExpression") continue;
-		if (child.type !== "JSXElement" || !isStatic(child)) return null;
+		if (child.type !== "JSXElement" || !isStatic(child, locals)) return null;
 		nodes.push(child);
 	}
-	const index = nodes.indexOf(element);
+	const index = nodes.indexOf(call ?? element);
 	return { earlier: nodes[index - 1], later: nodes[index + 1] };
 }
 
@@ -438,7 +551,7 @@ export function patchJsxElement(source: string, frameId: string, item: ElementLa
 	if (typeof patch === "string") {
 		const group = siblings(target);
 		if (!group) return null;
-		const a = range(target.element);
+		const a = range(target.call ?? target.element);
 		if (patch === "delete") return source.slice(0, a.start) + source.slice(a.end);
 		if (patch !== "earlier" && patch !== "later") return null;
 		const other = group[patch];

@@ -35,7 +35,7 @@ const fields = new Set(["left", "top", "width", "height", "color", "background",
 	"textAlign", "lineHeight", "fontStyle", "textDecoration", "textTransform", "fontFamily", "whiteSpace", "overflowWrap",
 	"display", "flexDirection", "flexWrap", "justifyContent", "alignItems", "alignSelf", "gap", "rowGap", "columnGap", "flexGrow", "flexShrink",
 	"padding", "paddingTop", "paddingRight", "paddingBottom", "paddingLeft", "minWidth", "minHeight", "maxWidth", "maxHeight",
-	"filter", "backdropFilter", "objectFit", "objectPosition", "mixBlendMode", "overflow"]);
+	"filter", "backdropFilter", "objectFit", "objectPosition", "mixBlendMode", "overflow", "transform"]);
 
 function validKey(key: unknown): key is string {
 	return typeof key === "string" && /^[1-9]\d{0,4}(?:\.[1-9]\d{0,4}){0,47}:[a-f0-9]{8}$/.test(key);

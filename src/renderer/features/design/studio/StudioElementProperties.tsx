@@ -10,6 +10,8 @@ import type { LayerAlignment } from '../vetta/src/canvas/layer-align';
 import { NoteComposer } from '../vetta/src/canvas/NoteSurface';
 import type { EditableLayer, LayerPatch } from '../vetta/src/vetd/layer-source';
 import { StudioSection, StudioSegmented } from './controls';
+import { drawingName } from './hand-drawn-layers';
+import { useLeftRailStrings } from './left-rail-strings';
 
 type Props = ComponentProps<typeof ElementProperties> & {
   layers?: readonly EditableLayer[];
@@ -44,6 +46,12 @@ export function StudioElementProperties({
   onReplace,
 }: Props) {
   const { t } = useTranslation();
+  const { t: rail } = useLeftRailStrings();
+  const title =
+    layer.name ||
+    (layer.handDrawn
+      ? layer.text?.trim() || drawingName(layer, item.key, item.tag, t, rail('Icon'))
+      : t(`layer.${layer.kind}`));
   const [asking, setAsking] = useState(false);
   const count = layers?.length ?? 1;
   const shared =
@@ -80,7 +88,7 @@ export function StudioElementProperties({
         <>
           {(reset || (structure && caps?.delete) || shared) && (
             <StudioSection
-              title={<span title={item.source}>{layer.name || t(`layer.${layer.kind}`)}</span>}
+              title={<span title={item.source}>{title}</span>}
               actions={
                 <>
                   {reset && (

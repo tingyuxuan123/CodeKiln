@@ -16,7 +16,7 @@ import { LayerList, LayerPath } from "./LayerList";
 import { ElementProperties, useElementLayers } from "./ElementLayers";
 import { LayerContextMenu, type LayerMenuAnchor, type OpenLayerMenu } from "./LayerContextMenu";
 import { useLayerCommands, type TreeCommand } from "./use-layer-commands";
-import { layerTree, type DropPosition } from "../vetd/layer-structure";
+import { layerSlot, layerTree, type DropPosition } from "../vetd/layer-structure";
 import { elementRevision, verificationHash } from "@design-engine/src/source-revision";
 import { layerTransition } from "../vetd/layer-remap";
 import { LayerTools } from "./LayerTools";
@@ -373,7 +373,7 @@ export function LayerEditor(props: LayerEditorProps) {
 	const treeCommand = (action: TreeCommand) => {
 		const paths = activeIndices.map(pathOf).filter((p): p is string => p !== undefined);
 		if (!ast || paths.length !== activeIndices.length || !paths.length || paths.some((path) => !ast.target(path)) || activeIndices.some((i) => activeLocks.has(i))) return unavailable();
-		const first = paths.slice().sort((a, b) => ast.nodes.get(a)!.start - ast.nodes.get(b)!.start)[0];
+		const first = paths.slice().sort((a, b) => layerSlot(ast.nodes.get(a)!).start - layerSlot(ast.nodes.get(b)!).start)[0];
 		changeTree(action === "group" ? ast.groupLayers(paths) : action === "autoLayout" ? ast.wrapWithAutoLayout(paths)
 			: paths.length === 1 ? ast.ungroupLayer(first) : null, first);
 	};
@@ -407,7 +407,7 @@ export function LayerEditor(props: LayerEditorProps) {
 	const groupable = !!ast && selectionPaths.length > 0 && selectionPaths.every((path, index) =>
 		!!path && !!ast.target(path) && !activeLocks.has(activeIndices[index]) && ast.target(path)?.parent === ast.target(selectionPaths[0]!)?.parent);
 	const canGroup = groupable && activeIndices.length > 1;
-	const canUngroup = !!container?.plain && container.tag === 'div' && !!container.children.length && !!selectedPath;
+	const canUngroup = !!container?.plain && !container.call && container.tag === 'div' && !!container.children.length && !!selectedPath;
 	const canCrop = current?.kind === 'image' && activeIndices.length === 1 && !activeLocks.has(current.index);
 	const reportCapabilities = useEffectEvent(() => studio?.onCapabilities?.({group: canGroup, ungroup: canUngroup, autoLayout: groupable, crop: canCrop, name: current?.name}));
 	useLayoutEffect(() => { reportCapabilities(); }, [canGroup,canUngroup,groupable,canCrop,current?.name]);
@@ -564,6 +564,7 @@ export function LayerEditor(props: LayerEditorProps) {
 		</LayerPaletteProvider>;
 	};
 	const sourceVersion = useMemo(()=>studio && source ? elementRevision(source):undefined,[!!studio,source]);
+	const resizeFlow = !!studio && !elements.waiting && !elements.item?.transformedParent && !elements.item?.clip;
 	const list = <>
 		{!layerCount && (!studio || failed || elements.failed) && <p className="px-3 pb-3 pt-1 leading-relaxed text-muted-foreground">{t(emptyHint)}</p>}
 		{elements.layers.length > 0 && <LayerList layers={elements.layers} selectedIndices={elements.selectedIndices} artboardRoot={studioTree?.rootIndex}
@@ -607,9 +608,9 @@ export function LayerEditor(props: LayerEditorProps) {
 					onDuplicate={studio && ((offset) => commands.execute("duplicate", activeIndices, offset))}
 					tree={elements.tree} studioTree={studioTree} selectedIndices={elements.selectedIndices} pickMany={elements.pickMany} drafts={elements.drafts} previewMany={elements.previewMany}
 					hitStack={elements.hitStack} parentOf={elements.parentOf} commitMany={elements.commitMany}
-					containerRef={containerRef} moveOnly getZoom={() => view.viewportRef.current.zoom} draft={elements.draft}
+					containerRef={containerRef} moveOnly={!resizeFlow || activeIndices.length !== 1 || !elements.selected?.handDrawn} getZoom={() => view.viewportRef.current.zoom} draft={elements.draft}
 					widthMode={elements.item?.widthMode} heightMode={elements.item?.heightMode} refreshInline={refreshInline}
-					resizeFlow={!!studio && !elements.waiting && !elements.item?.transformedParent && !elements.item?.clip}
+					resizeFlow={resizeFlow}
 					actions={elements.actions} pick={elements.pick} onClose={onClose} />,
 				view.worldRef.current,
 			)}

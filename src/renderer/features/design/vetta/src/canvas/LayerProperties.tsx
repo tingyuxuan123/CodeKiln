@@ -90,7 +90,7 @@ function Geometry({ layers, actions, allowCorners, batch, flow, canPosition = tr
 			</>}
 			{dimension("width", "W")}{dimension("height", "H")}
 			{layers.length === 1 && <SizeModes layer={layers[0]} actions={actions} widthMode={flow?.widthMode} heightMode={flow?.heightMode}/>}
-			{!flow && <LayerOrientation layers={layers} actions={actions} batch={batch} />}
+			{(!flow || layers.every((layer) => layer.handDrawn)) && <LayerOrientation layers={layers} actions={actions} batch={batch} />}
 			{!studio && <NumberField name="opacity" value={opacity === null ? null : Number((Number(opacity) * 100).toFixed(2))} unit="%" actions={actions}
 				patch={(percent) => ({ style: { opacity: percent / 100 } })} />}
 			{allowCorners && (studio ? <div className="col-span-2 grid grid-cols-2 gap-1.5 [&>div:first-child]:col-span-2 [&>div:first-child>div]:flex-1"><Corners layers={layers} actions={actions}/></div>:<Corners layers={layers} actions={actions} />)}
@@ -308,7 +308,7 @@ export function LayerProperties({ layer, layers: selection, actions, onAlign, on
 	return (
 		<div key={layers.map((item) => item.index).join(",")} className="flex flex-col gap-4 px-3 pb-3">
 			<LayerAlignmentTools count={layers.length} onAlign={onAlign} />
-			<Geometry layers={layers} actions={actions} allowCorners={canPaint} batch={batch} />
+			<Geometry layers={layers} actions={actions} allowCorners={canPaint} batch={batch} flow={flow} />
 			{layers.length === 1 && kind !== "image" && <AutoLayoutSection layer={layer} actions={actions} />}
 			{kind === "image" && <ImageFields layers={layers} actions={actions} onReplace={onReplace} />}
 			{canEditText && <Typography layers={layers} actions={actions} />}

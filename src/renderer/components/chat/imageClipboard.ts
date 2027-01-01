@@ -13,8 +13,21 @@ async function imageBlob(src: string): Promise<Blob> {
   return response.blob();
 }
 
-/** Chromium 剪贴板仅稳定支持 PNG；非 PNG 用 bitmap 解码，不支持的 SVG 安全失败。 */
-export async function copyImageToClipboard(src: string): Promise<void> {
+async function writePng(png: Blob | Promise<Blob>): Promise<void> {
+  await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]);
+}
+
+/** Chromium 剪贴板仅稳定支持 PNG。延迟截图仅接受 PNG data URL，点击时就请求写入。 */
+export async function copyImageToClipboard(src: string | Promise<string>): Promise<void> {
+  if (typeof src !== 'string') {
+    const png = src.then((url) => {
+      if (!url.startsWith('data:image/png;base64,')) throw new Error('Expected a PNG data URL');
+      return imageBlob(url);
+    });
+    // 浏览器可能在读取 ClipboardItem 前就拒绝权限，仍需接住稍后的截图失败。
+    await Promise.all([png, writePng(png)]);
+    return;
+  }
   const blob = await imageBlob(src);
   let png = blob;
   if (blob.type !== 'image/png') {
@@ -29,5 +42,5 @@ export async function copyImageToClipboard(src: string): Promise<void> {
       bitmap.close();
     }
   }
-  await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]);
+  await writePng(png);
 }

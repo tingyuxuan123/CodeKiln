@@ -138,6 +138,72 @@ function hugItems(file: string): ElementLayer[] {
 	});
 }
 
+it("Studio retains free-draw controls, natural text and local positions after inserting Hug text", async () => {
+	const studio = studioHost();
+	const items = hugItems(hugFrame);
+	items[0].style.background = "rgba(0, 0, 0, 0)";
+	const { world, read, props, render } = await mount(hugFrame, undefined, false, undefined, items, studio);
+	const row = () => studio.left.querySelector<HTMLButtonElement>('[data-layer-row="0"]')!;
+	act(() => row().click());
+	expect(world.querySelectorAll('[data-layer-rotate]')).toHaveLength(4);
+	expect(studio.right.querySelector('[aria-label="layer.rotation"]')).toBeTruthy();
+	expect(studio.right.querySelector('[aria-label="layer.removeFill"]')).toBeNull();
+	await pressButton(studio.right, "flipX");
+	expect(elementRules(read())).toEqual([]);
+	expect(layerTree(read(), "home")?.nodes.get("0")?.style).toMatchObject({ transform: "scaleX(-1)", width: "fit-content", height: "auto" });
+	vi.mocked(props.bridge.readElementLayers).mockResolvedValue(hugItems(read()));
+	await render(1);
+	await studioKey(row(), "ArrowRight");
+	expect(layerTree(read(), "home")?.nodes.get("0")?.style).toMatchObject({ left: 21, top: 30, width: "fit-content", height: "auto" });
+	expect(read()).not.toContain("translate");
+});
+
+it("Studio presents a unique local section as editable and prefers measured semantic names over visible text for shared rows", async () => {
+	const studio = studioHost();
+	const file = 'function Banner(){return <section><div>标题</div><div>说明</div></section>} export default () => <main><Banner/><Shared/></main>';
+	const items: ElementLayer[] = ["标题", "说明", "按钮"].map((text, i) => ({
+		tag: "div", key: `1.${i + 1}:abc12345`, kind: "text", name: i === 2 ? "共享按钮" : text, text, instances: i === 2 ? 2 : 1,
+		source: i === 2 ? "components/Shared.tsx:2:2" : `frames/home.tsx:1:${file.indexOf(`<div>${text}`)}`,
+		revision: elementRevision(file), translate: "none", style: { left: 10, top: i * 30, width: 120, height: 20 },
+	}));
+	const { props, render, read } = await mount(file, undefined, false, undefined, items, studio);
+	props.onEditShared = vi.fn();
+	await render(0);
+	const row = (i: number) => studio.left.querySelector<HTMLButtonElement>(`[data-layer-row="${i}"]`)!;
+	expect(row(2).textContent).toContain("共享按钮");
+	act(() => row(0).click());
+	expect(studio.right.querySelector('[aria-label="layer.editShared"]')).toBeNull();
+	await pressButton(studio.right, "later");
+	expect(read()).toBe(file.replace("<div>标题</div><div>说明</div>", "<div>说明</div><div>标题</div>"));
+});
+
+it("Studio keeps the inspector and batch selection on unrelated rows when a saved override exists", async () => {
+	const studio = studioHost();
+	const file = 'export default () => <main><span>保留</span><div data-layer-name="导航" style={{width:20}}/><div style={{width:30}}/></main>';
+	const rows = (code: string) => ["<span", "<div data", "<div style"].map((token, i): ElementLayer => ({
+		tag: i ? "div" : "span", key: `1.${i + 1}:abc12345`, kind: i ? "shape" : "text", name: i ? "" : "保留", instances: 1,
+		source: `frames/home.tsx:1:${code.indexOf(token)}`, revision: elementRevision(code), translate: "none",
+		style: { left: 10, top: i * 30, width: i === 1 ? 20 : 30, height: 20 },
+	}));
+	const initial = updateElementRule(file, rows(file)[0].key, { opacity: 0.7 })!;
+	const { read, props, render } = await mount(initial, undefined, false, undefined, rows(initial), studio);
+	const row = (i: number) => studio.left.querySelector<HTMLButtonElement>(`[data-layer-row="${i}"]`)!;
+	act(() => row(1).click());
+	expect(row(1).textContent).toContain("导航");
+	expect(studio.right.querySelector('[aria-label="layer.later"]')).toBeTruthy();
+	act(() => { row(2).dispatchEvent(new MouseEvent("click", { bubbles: true, shiftKey: true })); });
+	await enterField(fieldOf(studio.right, "width"), "32");
+	expect(read().match(/width:32/g)).toHaveLength(2);
+	expect(elementRules(read())).toEqual(elementRules(initial));
+	vi.mocked(props.bridge.readElementLayers).mockResolvedValue(rows(read()));
+	await render(1);
+	expect(studio.left.querySelectorAll('[data-layer-row][aria-pressed="true"]')).toHaveLength(2);
+	act(() => row(1).click());
+	await pressButton(studio.right, "later");
+	expect(read().indexOf("<div style")).toBeLessThan(read().indexOf("<div data"));
+	expect(elementRules(read())).toEqual(elementRules(initial));
+});
+
 it("Studio rendered copy and paste selects the clones after HMR, repeats with offsets and supports in-place duplicate", async () => {
 	const studio = studioHost();
 	const { read, saveLayerEdit, render, props, host } = await mount(hugFrame, undefined, false, undefined, hugItems(hugFrame), studio);

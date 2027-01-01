@@ -133,7 +133,9 @@ export function StudioInlineText({ layer, box, transform, flow, widthMode, heigh
 	const { resolved: ink } = useThemeInk(editorStyle.color ?? null);
 	const horizontal = wrapperStyle.paddingLeft + wrapperStyle.paddingRight;
 	const vertical = wrapperStyle.paddingTop + wrapperStyle.paddingBottom;
-	const mode = resolveTextBoxMode(layer.style, widthMode, heightMode, layer.text, flow, measurement.originalWidth);
+	// A measured drawing can expose detail handles without making Hug dimensions authored pixels.
+	const measured = flow || !!layer.handDrawn;
+	const mode = resolveTextBoxMode(layer.style, widthMode, heightMode, layer.text, measured, measurement.originalWidth);
 	const auto = mode === "auto-width";
 	const rect = anchoredTextRect(box, measurement.width + horizontal, measurement.height + vertical, mode, editorStyle.textAlign);
 	// Some imported labels have a line taller than their box (e.g. 39px in 29px).
@@ -152,7 +154,7 @@ export function StudioInlineText({ layer, box, transform, flow, widthMode, heigh
 			if (text === undefined) return;
 			// Clear the temporary paint before the editor installs its committed preview for HMR.
 			actions.preview(null);
-			const patch = textCommitPatch(text, box, measurement.width + horizontal, mode, layer, flow);
+			const patch = textCommitPatch(text, box, measurement.width + horizontal, mode, layer, measured);
 			actions.commit(actions.accepts && !actions.accepts(patch) ? { text } : patch);
 		},
 	}, { onFinish });

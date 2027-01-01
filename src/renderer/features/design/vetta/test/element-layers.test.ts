@@ -66,6 +66,26 @@ it("容器名称不拼接整页与不可见文案，保留无障碍标签及单�
 	expect(layers[2].name).toBe("支付");
 });
 
+it("测量保留语义图层名，不把具名组件折叠，也不让名称覆盖可编辑文案", () => {
+	page('<div data-layer-name="  顶部模块  "><span data-layer-name="标题">开通超级宠物卡</span></div><svg data-layer-name="印章"/><div data-layer-name="' + "猫".repeat(160) + '"></div>');
+	const layers = parseElementLayers(measureElementLayers())!;
+	expect(layers.map(({ name }) => name)).toEqual(["顶部模块", "标题", "印章", "猫".repeat(120)]);
+	expect(layers[0].simple).not.toBe(true);
+	expect(layers[1].text).toBe("开通超级宠物卡");
+});
+
+it("中心旋转仍返回原始实测盒，支持预览翻转且不把矩阵当作可编辑变换", () => {
+	const root = page('<div style="position:absolute;width:50px;height:120px;transform:rotate(90deg)"></div><div style="transform:matrix(1,0,1,1,0,0)"></div>');
+	const layers = parseElementLayers(measureElementLayers())!;
+	expect(layers[0].style).toMatchObject({ transform: "rotate(90deg)", left: 45, top: -15, width: 50, height: 120 });
+	expect(layers[1].style.transform).toBeUndefined();
+	cleanups.push(mountElementStyles("home"));
+	previewElementStyle({ key: layers[0].key, style: { transform: "scaleX(-1)" } });
+	expect(getComputedStyle(root.firstElementChild!).transform).toBe("scaleX(-1)");
+	previewElementStyle(null);
+	expect(getComputedStyle(root.firstElementChild!).transform).toBe("rotate(90deg)");
+});
+
 it("只有无背景、边框和自身文本的单子 div 可精简，文本测量保留排版与盒模型", () => {
 	page(`<div><span style="display:inline;font-family:Arial;line-height:18px;font-style:italic;text-align:center;padding:1px 2px 3px 4px">文本</span></div>
 		<div style="background-color:#fff"><i></i></div><div style="border:1px solid #eee"><i></i></div>

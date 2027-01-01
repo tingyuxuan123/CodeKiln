@@ -28,6 +28,8 @@ export interface EditableLayer {
 	line: number;
 	column?: number;
 	tag?: string;
+	/** Verified absolute layer with editable, centered rotation/flip and measured geometry. */
+	handDrawn?: boolean;
 	kind: "text" | "shape" | "image" | "group";
 	style: LayerStyle;
 	/** 实测的可见范围。编辑几何仍以未裁切的矩形为准。 */

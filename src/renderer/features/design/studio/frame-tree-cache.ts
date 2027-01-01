@@ -1,6 +1,8 @@
 import { elementRevision } from '@design-engine/src/source-revision';
+import { isDrawnLayer } from '../vetta/src/vetd/jsx-element-patch';
 import { layerTree } from '../vetta/src/vetd/layer-structure';
 import { frameLabels, matchingLabel } from './document-tools';
+import { drawingOrder, shapeType } from './hand-drawn-layers';
 
 type Reader = { readFrameSource(id: string): Promise<string> };
 type Label = ReturnType<typeof frameLabels>[number];
@@ -10,6 +12,7 @@ export type FrameTreeRow = Label & {
   hidden: boolean;
   movable?: boolean;
   container?: boolean;
+  drawing?: { ordinal: number; shape: ReturnType<typeof shapeType> };
 };
 export type FrameTree = { rows: FrameTreeRow[]; labels: Label[]; version: string };
 export type FrameTreeCache = { revision: number; read(id: string): Promise<FrameTree | null> };
@@ -58,8 +61,14 @@ function projectFrame(source: string, id: string): FrameTree {
       hidden: node.style.visibility === 'hidden',
       movable: node.parent !== null && tree.nodes.has(node.parent),
       container: node.plain && tree.canInsert(path),
+      drawing: isDrawnLayer(node)
+        ? { ordinal: Number(path.split('.').at(-1)) + 1, shape: shapeType(node.style) }
+        : undefined,
     });
-    if (node.tag !== 'svg') for (const child of node.children) visit(child, [...parents, target]);
+    if (node.tag === 'svg') return;
+    const children = node.children.flatMap((key) => tree.nodes.get(key) ?? []);
+    const { rows: ordered } = drawingOrder(children, isDrawnLayer);
+    for (const child of ordered) visit(child.path, [...parents, target]);
   }
   // The structural editor intentionally omits dynamic parents. Keep any independently safe
   // siblings, plus read-only literal hits for the same search behavior as Cmd+F.

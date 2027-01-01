@@ -5,7 +5,8 @@ import { elementRules, updateElementRule, updateElementRules, validElementRule, 
 import { elementRevision } from "@design-engine/src/source-revision";
 import { notify } from "../plugin-context";
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
-import { jsxElementCapabilities, patchJsxElement } from "../vetd/jsx-element-patch";
+import { isDrawnLayer, jsxElementCapabilities, patchJsxElement } from "../vetd/jsx-element-patch";
+import { validStyle } from "../vetd/layer-style";
 import { layerTree } from "../vetd/layer-structure";
 import type { EditableLayer, IndexedPatch, LayerPatch } from "../vetd/layer-source";
 import type { LayerEditorProps } from "./LayerEditor";
@@ -181,14 +182,28 @@ export function useElementLayers(props: LayerEditorProps, source: string | null,
 			// The list name is abbreviated. Only a complete, plain text label is editable.
 			const text = item.text === undefined ? undefined : edit?.text ?? item.text;
 			const path = ast?.paths?.[index];
-			const name = path === undefined ? undefined : ast?.nodes.get(path)?.name;
-			return { index, line: 0, kind: item.kind, clip: item.clip, text, name: name || text?.trim().slice(0, 120) || item.name || item.tag, style: {
+			const node = path === undefined ? undefined : ast?.target(path);
+			const handDrawn = !!node && isDrawnLayer(node);
+			const label = item.name && item.name !== item.text?.trim().slice(0, 120) ? item.name : undefined;
+			const name = node?.name?.trim() || label || text?.trim().slice(0, 120) || (handDrawn ? undefined : item.tag);
+			const display: EditableLayer["style"] = {
 				...item.style, ...style,
 				width: typeof style?.width === "number" ? style.width : item.style.width,
 				height: typeof style?.height === "number" ? style.height : item.style.height,
 				left: Number(item.style.left) + Number(style?.left ?? 0),
 				top: Number(item.style.top) + Number(style?.top ?? 0),
-			} };
+			};
+			if (handDrawn) {
+				const authored = node.style;
+				if (authored.zIndex !== undefined) display.zIndex = authored.zIndex;
+				if (style?.borderRadius === undefined && authored.borderRadius === "50%") display.borderRadius = "50%";
+				if (style?.background === undefined) {
+					const paint = authored.background ?? authored.backgroundColor;
+					if (validStyle("background", paint)) display.background = paint;
+					else if (paint === undefined && !colorAlpha(String(display.background))) delete display.background;
+				}
+			}
+			return { index, line: 0, kind: item.kind, clip: item.clip, text, name, handDrawn, style: display };
 		});
 	}, [measured, rules, local, overrides, ast]);
 	const indices = useMemo(() => new Map(measured?.map((item, i) => [item.key, i])), [measured]);
@@ -220,13 +235,27 @@ export function useElementLayers(props: LayerEditorProps, source: string | null,
 	const unsupported = (target: ElementLayer) => target.transformedParent || (target.inline === false && !target.translate);
 	const cannotArrange = multiple && selectedIndices.some((i) => unsupported(measured![i]));
 	const base = local?.rule.key === key ? local.before : source;
+	// Old instance rules require the same source-slot checks for inspector arrows,
+	// keyboard Delete and the tree menu. A drawing also uses top-first paint order.
+	const guarded = useMemo(() => {
+		const path = ast?.paths?.[index];
+		if (!ast || !path || multiple || waiting) return;
+		const group = ast.siblings([path]);
+		if (!group) return;
+		const stacked = group.dom.every(isDrawnLayer);
+		if (!rules?.length && !stacked) return;
+		const position = group.visual.indexOf(group.members[0]);
+		const up = position < group.visual.length - 1, down = position > 0;
+		return { path, stacked, earlier: stacked ? up : down, later: stacked ? down : up };
+	}, [ast, index, multiple, waiting, rules]);
 	const caps = useMemo(() => {
 		if (multiple || !base || !item?.revision || !rules || waiting || props.frame.file !== `frames/${id}.tsx`) return;
 		const caps = jsxElementCapabilities(base, id, item);
 		if (!caps.direct) return caps;
 		if (protectsOverride(rules, item, false)) return;
-		return { ...caps, text: caps.text && !protectsOverride(rules, item, true) };
-	}, [id, base, item, rules, multiple, waiting, props.frame.file]);
+		return { ...caps, text: caps.text && !protectsOverride(rules, item, true),
+			...(guarded && { earlier: guarded.earlier, later: guarded.later, delete: true }) };
+	}, [id, base, item, rules, multiple, waiting, props.frame.file, guarded]);
 	function cancel() {
 		if (!hasDraft.current) return;
 		hasDraft.current = false;
@@ -260,6 +289,7 @@ export function useElementLayers(props: LayerEditorProps, source: string | null,
 	// The surface works in frame pixels. A flex/grid item must keep its natural layout slot.
 	function proposed(patch: LayerPatch, target = item): ElementRule | null {
 		if (!target || lockedKeys.has(target.key) || outdated(target) || (patch.text !== undefined && target.text === undefined)) return null;
+		if (patch.style?.transform !== undefined && !layers[indices.get(target.key) ?? -1]?.handDrawn) return null;
 		const previous = local?.rule.key === target.key ? local.rule : overrides.get(target.key);
 		const style = { ...patch.style };
 		// The gesture solver returns the whole box, including the axes a move did not edit.
@@ -372,7 +402,8 @@ export function useElementLayers(props: LayerEditorProps, source: string | null,
 		preview: (patches) => previewMany(patches, true), commit: (patches) => commitMany(patches, undefined, true),
 	} : undefined;
 	function restoreTargets(after: string, paths: readonly string[]) {
-		const tree = layerTree(after, id);
+		// Only read locations here. No element becomes writable until remeasurement.
+		const tree = layerTree(after, id, []);
 		if (!tree || !paths.length) return;
 		const slots = paths.flatMap((path) => {
 			const node = tree.nodes.get(path);
@@ -386,9 +417,12 @@ export function useElementLayers(props: LayerEditorProps, source: string | null,
 		commit({ style: { visibility: visible ? "visible" : "hidden" } }, undefined, measured?.[i]);
 	}
 	function structure(action: Structure) {
-		if (!item || !source || !caps?.[action] || rules?.length || item.revision !== version || lockedKeys.has(item.key)) return;
-		const after = patchJsxElement(source, id, item, action);
-		if (!after) return;
+		if (!item || !source || !caps?.[action] || item.revision !== version || lockedKeys.has(item.key)) return;
+		if (rules?.length && !guarded) return;
+		const after = guarded && ast ? (action === "delete" ? ast.deleteLayers([guarded.path]) :
+			ast.reorderLayers([guarded.path], (action === "earlier") === guarded.stacked ? "raise" : "lower")?.source)
+			: patchJsxElement(source, id, item, action);
+		if (!after) return replace(null);
 		pick(null);
 		setPending(undefined);
 		bridge.previewElementStyle(id, null);
@@ -396,7 +430,7 @@ export function useElementLayers(props: LayerEditorProps, source: string | null,
 	}
 	function handleKey(event: KeyboardEvent) {
 		if (!selected || selectedIndices.some((i) => locked.has(i)) || !(event.target instanceof HTMLElement)) return false;
-		if ((event.key === "Delete" || event.key === "Backspace") && !event.repeat && caps?.delete && !rules?.length) {
+		if ((event.key === "Delete" || event.key === "Backspace") && !event.repeat && caps?.delete && (!rules?.length || guarded)) {
 			structure("delete"); return true;
 		}
 		if (!event.target.closest("[data-layer-row]")) return false;
@@ -434,7 +468,7 @@ export function useElementLayers(props: LayerEditorProps, source: string | null,
 	}
 	return {
 		ast, measured, locked, setLocked, nextTarget, restoreTargets, propertyBatch, cancel,
-		item, caps, waiting, cannotArrange, structure: rules?.length ? undefined : structure, editShared: props.onEditShared && editShared,
+		item, caps, waiting, cannotArrange, structure: rules?.length && !guarded ? undefined : structure, editShared: props.onEditShared && editShared,
 		layers, selected, selectedIndices, selection, pick, pickMany, actions, draft, drafts, parentOf, hitStack, previewMany, commitMany, tree, handleKey, toggleVisibility, reset: saved ? reset : undefined,
 		loading: enabled && measured === undefined, failed: enabled && measured === null,
 	};

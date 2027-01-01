@@ -171,6 +171,44 @@ it('rewrites selected same-line JSX only once, retains class-independent identit
   expect(field('width')?.placeholder).toBe('layer.mixed');
 });
 
+it('keeps selection, names and grouping after the Studio color → remove fill → stroke sequence', async () => {
+  const source = `export default () => <main>
+    <div data-layer-name="顶部导航背景" style={{position:"absolute",left:0,top:0,width:80,height:30,background:"#abc"}}/>
+    <div style={{position:"absolute",left:100,top:5,width:160,height:30,borderRadius:"50%",background:"#123"}}/>
+    <div style={{position:"absolute",left:200,top:10,width:"fit-content",height:"auto"}}>文字</div>
+  </main>`;
+  const drawing = (file: string): ElementLayer[] => {
+    const ast = layerTree(file, 'home')!;
+    return measured(file).map((item, i) => ({
+      ...item, tag: 'div', kind: i === 2 ? 'text' : 'shape', text: i === 2 ? '文字' : undefined,
+      name: i === 2 ? '文字' : '', style: { ...ast.nodes.get(String(i))!.style, width: 80 + 80 * i, height: 30 },
+    }));
+  };
+  const { type, press, right, row, refresh, file, save, field } = await mount(source, drawing(source));
+  type('background', '2B2233');
+  await press('background');
+  const check = async (step: number) => {
+    expect(save).toHaveBeenCalledTimes(step);
+    expect(elementRules(file())).toEqual([]);
+    expect(file()).not.toContain('backgroundImage');
+    await refresh(drawing(file()));
+    expect(row(0).textContent).toBe('顶部导航背景');
+    expect(row(1).textContent).toBe('layer.ellipse 2');
+    expect([0, 1].map(i => row(i).getAttribute('aria-pressed'))).toEqual(['true', 'true']);
+  };
+  await check(1);
+  expect(field('background').value.toLowerCase()).toBe('2b2233');
+  await act(async () => right.querySelector<HTMLButtonElement>('[aria-label="layer.removeFill"]')!.click());
+  await check(2);
+  expect(field('background')).toBeNull();
+  await act(async () => right.querySelector<HTMLButtonElement>('[aria-label="layer.stroke"]')!.click());
+  await check(3);
+  const ast = layerTree(file(), 'home', drawing(file()))!;
+  expect(ast.nodes.get('0')?.style).toMatchObject({ background: 'none', border: '1px solid #000000' });
+  expect(ast.groupLayers(['0', '1'])).toContain('编组');
+  expect(ast.wrapWithAutoLayout(['0', '1'])).toContain('自动布局');
+});
+
 it('uses the same static path for alignment without freezing flow sizes', async () => {
   const { right, file } = await mount(fixed, measured(fixed));
   await act(async () => right.querySelector<HTMLButtonElement>('[aria-label="layer.align.left"]')!.click());
