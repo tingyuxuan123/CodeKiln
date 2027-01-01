@@ -3359,6 +3359,11 @@ export class BrowserHost {
       emulationQueue: Promise.resolve(),
     };
     const contents = view.webContents;
+    // MasterGo 等站点会把 Electron 误判为自家客户端。首航前只清理网页标签的宿主标识，
+    // 保留实际平台和 Chromium 版本，设备预览也从同一份 UA 派生。
+    const userAgent = contents.getUserAgent();
+    const browserUserAgent = userAgent.replace(/\s+(?:CodeKiln|Electron)\/\S+/gi, '');
+    if (browserUserAgent !== userAgent) contents.setUserAgent(browserUserAgent);
     const push = () => {
       if (this.tabs.get(id) === tab) this.emitState(sessionId, id);
     };

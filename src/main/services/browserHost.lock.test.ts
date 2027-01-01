@@ -42,6 +42,7 @@ vi.mock('electron', () => ({
         setWindowOpenHandler() {},
         getURL: () => contents.url,
         getTitle: () => '',
+        getUserAgent: () => 'MockAgent/1.0',
         isLoading: () => false,
         isDestroyed: () => contents.destroyed,
         isDevToolsOpened: () => false,

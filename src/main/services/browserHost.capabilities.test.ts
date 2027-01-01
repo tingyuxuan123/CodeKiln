@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 const mock = vi.hoisted(() => ({
   dir: '',
+  userAgent: 'MockAgent/1.0',
   contents: [] as MockContents[],
   exec: async (_script: string): Promise<unknown> => 'ok',
   commands: [] as { method: string; params: unknown }[],
@@ -13,6 +14,8 @@ const mock = vi.hoisted(() => ({
 class MockContents extends EventEmitter {
   id = mock.contents.length + 1;
   url = '';
+  userAgent = mock.userAgent;
+  firstNavigationUA?: string;
   destroyed = false;
   inputs: unknown[] = [];
   overlays: { world: number; code: string }[] = [];
@@ -37,7 +40,10 @@ class MockContents extends EventEmitter {
     return this.url;
   }
   getUserAgent() {
-    return 'MockAgent/1.0';
+    return this.userAgent;
+  }
+  setUserAgent(value: string) {
+    this.userAgent = value;
   }
   getTitle() {
     return 'Page';
@@ -55,6 +61,7 @@ class MockContents extends EventEmitter {
     return mock.exec(script);
   }
   async loadURL(url: string) {
+    this.firstNavigationUA ??= this.getUserAgent();
     this.url = url;
     this.emit('dom-ready');
     this.emit('did-navigate');
@@ -112,6 +119,7 @@ afterEach(() => {
 });
 beforeEach(() => {
   mock.dir = mkdtempSync(join(tmpdir(), 'browser-capabilities-'));
+  mock.userAgent = 'MockAgent/1.0';
   mock.contents.length = 0;
   mock.commands.length = 0;
   mock.exec = async () => 'ok';
@@ -123,6 +131,31 @@ const open = async () => {
   if (!tabId) throw new Error('No tab');
   return { host, tabId, contents: mock.contents[0] };
 };
+
+// MasterGo 会把带 Electron 的网页当作自己的桌面端，在登录页挂载前解析客户端版本失败。
+it.each([
+  ['codekiln/0.3.67 Chrome/150.0.7871.224 Electron/43.4.1', 'Chrome/150.0.7871.224'],
+  ['CodeKiln/0.4.0-beta.1 Chrome/151.0.0.0 Electron/44.0.0', 'Chrome/151.0.0.0'],
+  ['Chrome/152.1.2.3 Electron/45.0.0', 'Chrome/152.1.2.3'],
+  ['Chrome/153.0.0.0 OtherElectron/2', 'Chrome/153.0.0.0 OtherElectron/2'],
+])('首次导航和设备预览只去掉宿主标识，保留 Chromium 版本：%s', async (original, expected) => {
+  const prefix =
+    'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko)';
+  mock.userAgent = `${prefix} ${original} Safari/537.36`;
+  const desktop = `${prefix} ${expected} Safari/537.36`;
+  const { host, tabId, contents } = await open();
+  try {
+    expect(contents.firstNavigationUA).toBe(desktop);
+    await host.setDevice(tabId, 'conv', { enabled: true, profileId: 'iphone-14-pro' });
+    expect(
+      mock.commands.findLast((c) => c.method === 'Emulation.setUserAgentOverride')?.params
+    ).toMatchObject({ userAgent: `${desktop} Mobile` });
+    await host.setDevice(tabId, 'conv', { enabled: false });
+    expect(contents.getUserAgent()).toBe(desktop);
+  } finally {
+    await host.dispose();
+  }
+});
 
 it('仅可见页在隔离世界跟随真实坐标，截图与接管清除指针，不把输入值送进动效', async () => {
   const { host, tabId, contents } = await open();

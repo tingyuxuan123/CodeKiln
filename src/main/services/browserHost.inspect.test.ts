@@ -38,6 +38,7 @@ vi.mock('electron', () => ({
       executeJavaScript: async () => 'ok',
       getURL: () => mock.url,
       getTitle: () => '',
+      getUserAgent: () => 'MockAgent/1.0',
       isLoading: () => false,
       debugger: {
         isAttached: () => mock.attached,
