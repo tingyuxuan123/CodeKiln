@@ -1,15 +1,24 @@
-import { elementRules, type ElementLayer } from "@design-engine/src/element-styles";
+import { composeTranslate, elementRules, type ElementLayer, type ElementRule } from "@design-engine/src/element-styles";
 import { elementRevision } from "@design-engine/src/source-revision";
-import { staticJsxTree, type StaticJsxNode } from "./jsx-element-patch";
-import { createLayerNode, imageReference, literal, type LayerSpec } from "./layer-mutations";
+import { staticJsxTree, staticStyleEdits, type StaticJsxNode } from "./jsx-element-patch";
+import { createLayerNode, imageReference, imageSource, layerImports, literal, reorderBlock, z, type LayerSpec } from "./layer-mutations";
 import type { LayerStyle } from "./layer-source";
-import { validStyle } from "./layer-style";
+import { parseStroke, validStyle } from "./layer-style";
 
 export type DropPosition = "before" | "inside" | "after";
 type Node = StaticJsxNode;
 type Edit = { start: number; end: number; value: string };
 type Point = { left: number; top: number };
 type Box = Point & { width: number; height: number };
+type Offset = { x: number; y: number };
+export type LayerOrderCommand = "raise" | "lower" | "front" | "back";
+export type TreeEdit = { source: string; paths: string[] };
+export type TreeCopy = {
+	parent: string;
+	count: number;
+	explicitZ: boolean;
+	render(offset: Offset, order: number | undefined, resolve: (asset: string) => string): string | null;
+};
 const container = /^(?:div|main|section|article|aside|nav|header|footer|form|figure|button)$/;
 const pixelTranslate = /^(?:none|(?:-?(?:\d+|\d*\.\d+)px|0)(?:\s+(?:-?(?:\d+|\d*\.\d+)px|0))?)$/;
 const svgAttrs: Record<string, string[]> = {
@@ -42,6 +51,26 @@ function geometry(input: unknown) {
 
 function finite(point: Point) {
 	return Number.isFinite(point.left) && Number.isFinite(point.top) && validStyle("left", point.left) && validStyle("top", point.top);
+}
+
+function pixels(value: string | number) {
+	if (typeof value === "number") return value;
+	return /^-?(?:\d+(?:\.\d+)?|\.\d+)px$/.test(value) ? Number.parseFloat(value) : NaN;
+}
+
+function portableStyle(node: Node) {
+	return Object.entries(node.style).every(([key, value]) => {
+		if (validStyle(key, value)) return true;
+		switch (key) {
+			case "position": return value === "absolute" || value === "relative" || value === "static";
+			case "left": case "top": case "width": case "height": return validStyle(key, pixels(value));
+			case "backgroundColor": return validStyle("color", value);
+			case "backgroundImage": case "maxWidth": return value === "none";
+			case "translate": return typeof value === "string" && composeTranslate(value, 0, 0) !== null;
+			case "zIndex": return Number.isInteger(z(node)) && Math.abs(z(node)) <= 2147483647;
+			default: return false;
+		}
+	});
 }
 
 function free(node: Node) {
@@ -106,27 +135,37 @@ export function layerTree(source: string, frameId: string, measured?: readonly E
 			typeof height !== "number" || !validStyle("width", width) || !validStyle("height", height)) return null;
 		if (item) return { left, top, width, height };
 		const parent = at(node);
-		const origin = parent && parent.parent !== null ? box(parent) : { left: 0, top: 0 };
+		const origin = parent ? childOrigin(parent) : { left: 0, top: 0 };
 		return origin && { left: origin.left + left, top: origin.top + top, width, height };
+	}
+	// getBoundingClientRect includes the border, but CSS insets start at the padding edge.
+	function childOrigin(parent: Node): Point | null {
+		const origin = parent.parent === null && !measured ? { left: 0, top: 0 } : box(parent);
+		if (!origin || parent.style.transform) return null;
+		const inset = verified.get(parent)?.borderInset;
+		if (inset) return { left: origin.left + inset.left, top: origin.top + inset.top };
+		// Unmeasured static frames: only resolve unambiguous literal widths, never guess CSS units.
+		const offset = { left: 0, top: 0 };
+		for (const [field, value] of Object.entries(parent.style)) {
+			if (!/^border(?:Top|Left)?(?:Width)?$/.test(field)) continue;
+			const width = value === "none" || value === 0 ? 0 : field.endsWith("Width")
+				? typeof value === "number" ? value : /^\d+(?:\.\d+)?px$/.test(value) ? Number.parseFloat(value) : undefined
+				: parseStroke(value)?.width;
+			if (width === undefined || width < 0 || !validStyle("left", width)) return null;
+			if (!field.includes("Top")) offset.left = width;
+			if (!field.includes("Left")) offset.top = width;
+		}
+		return { left: origin.left + offset.left, top: origin.top + offset.top };
 	}
 	function local(point: Point, parent: Node) {
 		if (!free(parent)) return point;
-		const origin = parent.parent === null && !measured ? { left: 0, top: 0 } : box(parent);
-		if (!origin || parent.style.transform || parent.style.border || parent.style.borderWidth) return null;
+		const origin = childOrigin(parent);
+		if (!origin) return null;
 		const next = { left: point.left - origin.left, top: point.top - origin.top };
 		return finite(next) ? next : null;
 	}
-	function place(node: Node, point: Point | null) {
-		const translated = node.style.translate !== undefined && node.style.translate !== "none";
-		const foldTranslate = translated && !!measured && typeof node.style.translate === "string" && pixelTranslate.test(node.style.translate.trim());
-		if (node.style.transform || (translated && !foldTranslate) || node.style.inset || node.style.margin || node.style.rotate) return null;
-		if (!point && node.style.position !== "absolute" && !foldTranslate) return body(node);
-		if (point && !finite(point)) return null;
-		const changes: Record<string, string | number> = point
-			? { position: "absolute", left: point.left, top: point.top }
-			: node.style.position === "absolute" ? { position: "static" } : {};
-		if (foldTranslate) changes.translate = "none";
-		const edits: Edit[] = [], extra: string[] = [];
+	function styledBody(node: Node, changes: LayerStyle, edits: Edit[] = []) {
+		const extra: string[] = [];
 		for (const [key, value] of Object.entries(changes)) {
 			const entry = node.css.values.get(key);
 			if (entry) edits.push({ ...entry, value: literal(value) });
@@ -138,6 +177,18 @@ export function layerTree(source: string, frameId: string, measured?: readonly E
 			edits.push({ start, end: start, value });
 		}
 		return rewrite(edits, node.start, node.end);
+	}
+	function place(node: Node, point: Point | null) {
+		const translated = node.style.translate !== undefined && node.style.translate !== "none";
+		const foldTranslate = translated && !!measured && typeof node.style.translate === "string" && pixelTranslate.test(node.style.translate.trim());
+		if (node.style.transform || (translated && !foldTranslate) || node.style.inset || node.style.margin || node.style.rotate) return null;
+		if (!point && node.style.position !== "absolute" && !foldTranslate) return body(node);
+		if (point && !finite(point)) return null;
+		const changes: Record<string, string | number> = point
+			? { position: "absolute", left: point.left, top: point.top }
+			: node.style.position === "absolute" ? { position: "static" } : {};
+		if (foldTranslate) changes.translate = "none";
+		return styledBody(node, changes);
 	}
 	const accepts = (node?: Node) => !!node && node.plain && container.test(node.tag) && !node.style.transform && !node.style.rotate;
 	function append(node: Node, jsx: string, edits: Edit[] = []) {
@@ -259,6 +310,131 @@ export function layerTree(source: string, frameId: string, measured?: readonly E
 			return { start, end, value: "" };
 		}));
 	}
-	return { nodes, paths, location, target, box, insertLayer, insertIcon, replaceImage, groupLayers, ungroupLayer, reparentLayer, renameLayer,
+	function siblings(paths: readonly string[]) {
+		if (!paths.length || new Set(paths).size !== paths.length) return null;
+		const members = paths.map(target).filter((node): node is Node => !!node);
+		if (members.length !== paths.length) return null;
+		const parent = at(members[0]);
+		if (!parent?.plain || members.some((node) => at(node) !== parent)) return null;
+		const dom = parent.children.map((path) => nodes.get(path)).filter((node): node is Node => !!node);
+		if (dom.length !== parent.children.length || dom.some((node) => !Number.isInteger(z(node)) || Math.abs(z(node)) > 2147483647)) return null;
+		return { parent, members, dom, visual: [...dom].sort((a, b) => z(a) - z(b)) };
+	}
+	function reorderLayers(paths: readonly string[], mode: LayerOrderCommand): TreeEdit | null {
+		const group = siblings(paths);
+		if (!group) return null;
+		const { members, dom, visual } = group;
+		const next = reorderBlock(visual, new Set(members), mode);
+		if (!next) return null;
+		if (next.every((node, i) => node === visual[i])) return { source, paths: [...paths] };
+		const normalize = dom.some((node) => node.style.zIndex !== undefined);
+		const edits: Edit[] = [];
+		const slots = new Map<Node, string>();
+		for (const [i, node] of next.entries()) {
+			const value = normalize ? styledBody(node, { zIndex: i }) : body(node);
+			if (!value) return null;
+			edits.push({ start: dom[i].start, end: dom[i].end, value });
+			slots.set(node, dom[i].path);
+		}
+		const after = rewrite(edits);
+		return after ? { source: after, paths: members.map((node) => slots.get(node)!) } : null;
+	}
+	// A session-local snapshot, never JSX from the OS clipboard. Only named, inert
+	// layer content can move between frames; imports are rebound in the destination.
+	function copyLayers(paths: readonly string[]): TreeCopy | null {
+		const group = siblings(paths);
+		if (!group || !accepts(group.parent)) return null;
+		const chosen = new Set(group.members);
+		const copies = group.visual.filter((node) => chosen.has(node));
+		type Asset = { start: number; end: number; asset: string };
+		const refs = new Map<Node, Asset[]>();
+		function portable(node: Node, images: Asset[]): boolean {
+			const svg = node.tag === "svg" || Object.hasOwn(svgAttrs, node.tag);
+			if (!svg && !/^(?:div|span|p|section|article|header|footer|main|aside|nav|figure|h[1-6]|img|br)$/.test(node.tag)) return false;
+			if (!portableStyle(node) || !/^[\w\s:/.-]*$/.test(node.className)) return false;
+			for (const [key, attr] of node.attrs) {
+				if (["style", "className", "data-layer-name", "aria-label", "aria-hidden"].includes(key)) continue;
+				if (node.tag === "img" && (key === "src" || key === "alt")) continue;
+				if (!svg) return false;
+				const value = attr.value?.type === "JSXExpressionContainer" ? attr.value.expression : attr.value;
+				if (value?.type !== "StringLiteral" && value?.type !== "NumericLiteral") return false;
+				if (key === "fill" || key === "stroke") {
+					if (value.value === "currentColor" || value.value === "none" || validStyle("color", value.value)) continue;
+				} else if (["viewBox", "width", "height", "strokeWidth", "strokeLinecap", "strokeLinejoin"].includes(key) || svgAttrs[node.tag]?.includes(key)) continue;
+				return false;
+			}
+			if (node.tag === "img") {
+				const image = imageSource(node.element);
+				const asset = image?.type === "Identifier" && parsed!.assets.get(image.name);
+				if (!image || !asset) return false;
+				images.push({ start: image.start!, end: image.end!, asset });
+			}
+			return node.children.every((path) => {
+				const child = nodes.get(path);
+				return !!child && portable(child, images);
+			});
+		}
+		for (const node of copies) {
+			const images: Asset[] = [];
+			if (!portable(node, images)) return null;
+			refs.set(node, images);
+		}
+		return {
+			parent: group.parent.path, count: copies.length, explicitZ: copies.some((node) => node.style.zIndex !== undefined),
+			render(offset, order, resolve) {
+				let jsx = "";
+				for (const node of copies) {
+					const patch: LayerStyle = {};
+					if (order !== undefined) patch.zIndex = order;
+					// Preserve intrinsic dimensions and authored transforms. Flow children
+					// occupy the next natural slot, not a forced absolute-position box.
+					if (node.style.position === "absolute") {
+						for (const [name, delta] of [["left", offset.x], ["top", offset.y]] as const) {
+							if (!delta) continue;
+							const value = node.style[name], next = pixels(value) + delta;
+							if (!validStyle(name, next)) return null;
+							patch[name] = typeof value === "string" ? `${next}px` : next;
+						}
+					}
+					const value = styledBody(node, patch, refs.get(node)!.map((ref) => ({ ...ref, value: resolve(ref.asset) })));
+					if (!value) return null;
+					jsx += value;
+				}
+				return jsx;
+			},
+		};
+	}
+	function pasteLayers(path: string, copy: TreeCopy, offset: Offset): TreeEdit | null {
+		const parent = nodes.get(path);
+		if (!parent || !accepts(parent) || !finite({ left: offset.x, top: offset.y })) return null;
+		if (measured && !target(path) && !parent.children.some(target)) return null;
+		const children = parent.children.map((key) => nodes.get(key)!);
+		let order: number | undefined;
+		if (copy.explicitZ || children.some((child) => child.style.zIndex !== undefined)) {
+			order = Math.min(2147483647, Math.max(0, ...children.map(z)) + 1);
+			if (!Number.isInteger(order)) return null;
+		}
+		const assets = layerImports({ ...parsed!, assets: new Map() });
+		const jsx = copy.render(offset, order, assets.resolve);
+		if (!jsx) return null;
+		const start = parsed!.file.program.body[0].start!;
+		const after = append(parent, jsx, assets.additions.length ? [{ start, end: start, value: assets.additions.join("") }] : []);
+		const paths = Array.from({ length: copy.count }, (_, i) => `${path ? path + "." : ""}${parent.children.length + i}`);
+		return after ? { source: after, paths } : null;
+	}
+	function patchStyles(changes: readonly ElementRule[]) {
+		const matches = new Map([...verified].map(([node, item]) => [item.key, { node, item }]));
+		const edits: Edit[] = [];
+		for (const { key, style, text } of changes) {
+			const match = matches.get(key);
+			if (!match || text !== undefined) return null;
+			matches.delete(key);
+			const next = staticStyleEdits(source, match.node, match.item, style);
+			if (!next) return null;
+			edits.push(...next);
+		}
+		return rewrite(edits);
+	}
+	return { nodes, paths, location, target, box, patchStyles, copyLayers, pasteLayers, reorderLayers, siblings, insertLayer, insertIcon, replaceImage, groupLayers, ungroupLayer, reparentLayer, renameLayer,
 		canDelete, deleteLayers, canInsert: (path: string) => accepts(target(path)), wrapWithAutoLayout: (paths: readonly string[]) => groupLayers(paths, true) };
 }

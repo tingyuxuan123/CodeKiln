@@ -3,24 +3,38 @@ import { ArrowDown, ArrowUp, RotateCcw, Trash2 } from 'lucide-react';
 import { type ComponentProps, useState } from 'react';
 import type { ElementProperties } from '../vetta/src/canvas/ElementLayers';
 import { LayerAlignmentTools } from '../vetta/src/canvas/LayerAlignmentTools';
-import { ToolButton } from '../vetta/src/canvas/LayerFields';
+import type { LayerBatchActions } from '../vetta/src/canvas/LayerEffects';
+import { type LayerActions, ToolButton } from '../vetta/src/canvas/LayerFields';
 import { LayerProperties } from '../vetta/src/canvas/LayerProperties';
 import type { LayerAlignment } from '../vetta/src/canvas/layer-align';
 import { NoteComposer } from '../vetta/src/canvas/NoteSurface';
-import type { EditableLayer } from '../vetta/src/vetd/layer-source';
+import type { EditableLayer, LayerPatch } from '../vetta/src/vetd/layer-source';
 import { StudioSection, StudioSegmented } from './controls';
 
 type Props = ComponentProps<typeof ElementProperties> & {
   layers?: readonly EditableLayer[];
+  batch?: LayerBatchActions;
   onAlign?(mode: LayerAlignment): void;
 };
 
-/** Rendered multi-selection only has a verified position command, never a shared style target. */
+// Never route multi-selection controls through the primary element's actions.
+function selectionActions(
+  layers: readonly EditableLayer[],
+  batch: LayerBatchActions
+): LayerActions {
+  const patches = (patch: LayerPatch) => layers.map(({ index }) => ({ index, patch }));
+  return {
+    preview: (patch) => batch.preview(patch && patches(patch)),
+    commit: (patch) => batch.commit(patches(patch)),
+  };
+}
+
 export function StudioElementProperties({
   layer,
   layers,
   item,
   actions,
+  batch,
   waiting,
   onAlign,
   reset,
@@ -46,10 +60,22 @@ export function StudioElementProperties({
         <p role="status" className="px-3 py-2 text-muted-foreground">
           {t('layer.waitRefresh')}
         </p>
-      ) : count > 1 ? (
-        <StudioSection title={`${count} · ${t('layer.align.selection')}`}>
-          {!onAlign && <span className="text-muted-foreground">{t('layer.arrangeTransform')}</span>}
-        </StudioSection>
+      ) : layers && count > 1 ? (
+        <>
+          {!onAlign && (
+            <p className="px-3 py-2 text-muted-foreground">{t('layer.arrangeTransform')}</p>
+          )}
+          {batch && (
+            <LayerProperties
+              layer={layer}
+              layers={layers}
+              flow={item}
+              actions={selectionActions(layers, batch)}
+              batch={batch}
+              onAlign={onAlign}
+            />
+          )}
+        </>
       ) : (
         <>
           {(reset || (structure && caps?.delete) || shared) && (

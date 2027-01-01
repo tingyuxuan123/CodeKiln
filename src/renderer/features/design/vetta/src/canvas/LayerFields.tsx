@@ -419,7 +419,7 @@ export function ColorField({ name, value, actions, patch, children, ...paint }: 
 	const { t } = useTranslation();
 	const studio = useIsStudio();
 	if (studio) return <>
-		<StudioColorRow value={value ?? ""} label={t(`layer.${name}`)} allowVariables {...paint}
+		<StudioColorRow value={value} label={t(`layer.${name}`)} allowVariables {...paint}
 			onChange={css => { const next = patch(css); if ((actions.accepts ?? isValidLayerPatch)(next)) actions.commit(next); }}
 			onPreview={css => { const next = css === null ? null : patch(css); actions.preview(next && (actions.accepts ?? isValidLayerPatch)(next) ? next : null); }} />
 		{children && <div className="flex items-center gap-1.5 [&>div]:flex-1">{children}</div>}

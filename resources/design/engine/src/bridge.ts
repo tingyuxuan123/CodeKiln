@@ -14,6 +14,7 @@
  *                    | storage | status-bar-kind | layers-measured | layers-hit | layers-resized
  */
 import { pathOfFrame } from "./routes";
+import { interactionArtboard } from "./interaction-artboard";
 import { createLayerPreview, layerEditorMessage, onLayerRefresh, watchLayerViewport } from "./layer-preview";
 import { hitElementLayers, measureElementLayers, previewElementStyle, setLayerEditActive, suspendLayerEdit } from "./element-layers";
 import { isRoundFrame } from "./round-frame";
@@ -142,7 +143,10 @@ function moveOverlay(overlay: HTMLDivElement, target: Element | null): void {
 	}
 }
 
+const artboard = interactionArtboard();
+
 export function notifyFrameRendered(frameId: string | null, allFrames: string[]): void {
+	artboard.rendered(frameId);
 	post({ type: "rendered", frameId, allFrames });
 }
 
@@ -587,6 +591,9 @@ export function installBridge(host: BridgeHost): void {
 			// 的挖孔藏掉（时间、电量保留）。设计手写的状态栏拆不开，探测到就回报宿主，
 			// 由宿主把外壳自己的灵动岛去掉。
 			case "interaction-config":
+				if (fromEditor(event) && typeof data.frameId === "string" && data.frameId === host.getFrameId()) {
+					artboard.configure(data.frameId, data.artboardHeight);
+				}
 				setTouchMode(data.touch === true);
 				if (data.hideCutout === true) document.documentElement.setAttribute("data-vetd-hide-cutout", "");
 				else document.documentElement.removeAttribute("data-vetd-hide-cutout");

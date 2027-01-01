@@ -6,6 +6,7 @@ import { LayerEditor, type LayerEditorProps } from "../src/canvas/LayerEditor";
 import { StudioLayerTreeProvider } from "../../studio/StudioLayerTreeProvider";
 import { LayerLocks } from "../src/canvas/layer-locks";
 import { parseLayers } from "../src/vetd/layer-source";
+import { layerTree } from "../src/vetd/layer-structure";
 import { elementRules, updateElementRule, type ElementLayer } from "@design-engine/src/element-styles";
 import { elementRevision, verificationHash } from "@design-engine/src/source-revision";
 import { createLayerPreview } from "@design-engine/src/layer-preview";
@@ -123,6 +124,67 @@ it("Studio keeps the active layer surface interactive, consumes local picks once
 
 const studioKey = (el: HTMLElement, key: string, extra: KeyboardEventInit = {}) => act(async () => {
 	el.dispatchEvent(new KeyboardEvent("keydown", { key, ...extra, bubbles: true, cancelable: true }));
+});
+
+const hugFrame = 'export default () => <main style={{position:"relative"}}><div style={{position:"absolute",left:20,top:30,width:"fit-content",height:"auto"}}>Hello</div><div style={{position:"absolute",left:120,top:30,width:80,height:30}}>World</div></main>';
+function hugItems(file: string): ElementLayer[] {
+	const tree = layerTree(file, "home")!;
+	return tree.nodes.get("")!.children.map((path, i) => {
+		const node = tree.nodes.get(path)!;
+		const text = file.slice(node.start, node.end).includes("Hello") ? "Hello" : "World";
+		return { tag: node.tag, instances: 1, key: `1.${i + 1}:abc12345`, kind: "text", name: text, text,
+			source: tree.location(node), revision: elementRevision(file), translate: "none",
+			style: { left: node.style.left, top: node.style.top, width: 80, height: 30 } };
+	});
+}
+
+it("Studio rendered copy and paste selects the clones after HMR, repeats with offsets and supports in-place duplicate", async () => {
+	const studio = studioHost();
+	const { read, saveLayerEdit, render, props, host } = await mount(hugFrame, undefined, false, undefined, hugItems(hugFrame), studio);
+	const row = (i: number) => studio.left.querySelector<HTMLButtonElement>(`[data-layer-row="${i}"]`)!;
+	act(() => row(0).click());
+	act(() => { row(1).dispatchEvent(new MouseEvent("click", { bubbles: true, shiftKey: true })); });
+	await studioKey(host, "c", { metaKey: true });
+	expect(saveLayerEdit).not.toHaveBeenCalled();
+	act(() => { row(0).dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); });
+	for (const name of ["copy", "paste", "duplicate", "raise", "lower", "front", "back"]) {
+		expect(document.querySelector<HTMLButtonElement>(`[data-layer-menu] [aria-label="layer.${name}"]`)?.disabled, name).toBe(false);
+	}
+	await studioKey(document.querySelector("[data-layer-menu]")!, "Escape");
+	for (const [step, key, x] of [[1, "v", 36], [2, "v", 52], [3, "d", 52]] as const) {
+		await studioKey(host, key, { metaKey: true });
+		expect(saveLayerEdit).toHaveBeenCalledTimes(step);
+		expect(layerTree(read(), "home")!.nodes.get(String(step * 2))?.style.left).toBe(x);
+		vi.mocked(props.bridge.readElementLayers).mockResolvedValue(hugItems(read()));
+		await render(step);
+		expect(row(step * 2).getAttribute("aria-pressed")).toBe("true");
+		expect(row(step * 2 + 1).getAttribute("aria-pressed")).toBe("true");
+	}
+});
+
+it.each([["[", 1, false], ["]", 0, false], ["[", 1, true], ["]", 0, true]] as const)("Studio rendered %s from row %i (modifier %s) moves a verified sibling", async (key, i, metaKey) => {
+	const studio = studioHost();
+	const { read, saveLayerEdit } = await mount(hugFrame, undefined, false, undefined, hugItems(hugFrame), studio);
+	const row = studio.left.querySelector<HTMLButtonElement>(`[data-layer-row="${i}"]`)!;
+	act(() => row.click());
+	await studioKey(row, key, { metaKey });
+	expect(saveLayerEdit).toHaveBeenCalledOnce();
+	expect(read().indexOf("World")).toBeLessThan(read().indexOf("Hello"));
+});
+
+it("Studio rendered Alt drag copies at zoom-adjusted offset rather than moving the original", async () => {
+	const studio = { ...studioHost(), snap: false };
+	const { read, world, saveLayerEdit } = await mount(hugFrame, undefined, false, undefined, hugItems(hugFrame), studio);
+	act(() => studio.left.querySelector<HTMLButtonElement>('[data-layer-row="0"]')!.click());
+	const surface = world.querySelector<HTMLElement>("[data-layer-surface]")!;
+	surface.setPointerCapture = vi.fn();
+	for (const [type, clientX] of [["pointerdown", 28], ["pointerup", 48]] as const) await act(async () => {
+		surface.dispatchEvent(new PointerEvent(type, { pointerId: 3, clientX, clientY: 21, bubbles: true, altKey: true }));
+	});
+	expect(saveLayerEdit).toHaveBeenCalledOnce();
+	const ast = layerTree(read(), "home")!;
+	expect(ast.nodes.get("0")?.style).toMatchObject({ left: 20, top: 30 });
+	expect(ast.nodes.get("2")?.style).toMatchObject({ left: 60, top: 30 });
 });
 
 it("Studio hides the measured artboard wrapper and skips it on Escape from a layer row", async () => {

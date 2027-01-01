@@ -354,6 +354,8 @@ export function measureElementLayers(): ElementLayer[] {
 		const container = kind === "group" && (node.childElementCount > 1 || node.matches("main,section,article,header,aside,footer,nav,form,ul,ol"));
 		const name = text?.trim() || label || (container ? node.id || node.localName : (node.textContent ?? "").trim().replace(/\s+/g, " "));
 		const layer: ElementLayer = { key, kind, name: name.slice(0, 120), style, parentKey: parent.key };
+		const left = Number.parseFloat(computed.borderLeftWidth) || 0, top = Number.parseFloat(computed.borderTopWidth) || 0;
+		if (left || top || node.style.border || node.style.borderWidth) layer.borderInset = { left, top };
 		for (const axis of ["width", "height"] as const) {
 			const prefix = axis[0];
 			const mode = node.style[axis] || (node.classList.contains(`${prefix}-full`) ? "100%" : node.classList.contains(`${prefix}-fit`) ? "fit-content" : "");

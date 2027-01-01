@@ -73,6 +73,39 @@ async function pickPhone(name: string): Promise<void> {
 }
 
 describe("InteractionView", () => {
+	it("桌面首屏仍为 900，按当前路由下发清单稿高；检查视口和手选设备不继承稿高", async () => {
+		const home = frame("frame-1", 1440, 900);
+		home.height = 1680; // Inspector 只写清单；TSX 元数据仍是 900。
+		const { session } = fakeSession({ frames: [home, frame("next", 1440, 2000)] });
+		await render(session);
+		const iframe = host.querySelector("iframe")!;
+		expect([iframe.style.width, iframe.style.height]).toEqual(["1440px", "900px"]);
+		const postMessage = vi.fn();
+		Object.defineProperty(iframe, "contentWindow", { value: { postMessage } });
+		const config = () => postMessage.mock.calls.findLast(([data]) => data.type === "interaction-config")?.[0];
+		act(() => { iframe.dispatchEvent(new Event("load")); });
+		expect(config()).toMatchObject({ frameId: "frame-1", artboardHeight: 1680 });
+		act(() => {
+			window.dispatchEvent(new MessageEvent("message", {
+				source: iframe.contentWindow, origin: "http://127.0.0.1:5173",
+				data: { vetd: true, type: "navigated", path: "/next", frameId: "next" },
+			}));
+		});
+		expect(config()).toMatchObject({ frameId: "next", artboardHeight: 2000 });
+		const viewport = (action: string) => {
+			act(() => host.querySelector<HTMLButtonElement>("[aria-label^='responsiveCheck.viewport ']")!.click());
+			act(() => [...host.querySelectorAll("button")].find((el) => el.textContent?.startsWith(action))!.click());
+		};
+		viewport("responsiveCheck.preset.phone");
+		expect(iframe.style.height).toBe("844px");
+		expect(config().artboardHeight).toBeNull();
+		viewport("responsiveCheck.defaultViewport");
+		expect(config().artboardHeight).toBe(2000);
+		await pickPhone('MacBook Pro 14"');
+		expect(config().artboardHeight).toBeNull();
+		expect(host.querySelector("iframe")).toBe(iframe);
+	});
+
 	it("二倍稿切换手机时按屏宽等比适配，高度跟随设备，切回原稿保留页面", async () => {
 		const home = frame("index", 750, 1547);
 		const { session, modes } = fakeSession({ frames: [home], interactionMode: "mobile", statusBar: "none" });

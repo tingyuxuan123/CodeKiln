@@ -5,6 +5,7 @@ import engineIndexHtml from "@design-engine/index.html?raw";
 import enginePackageJson from "@design-engine/package.json?raw";
 import enginePackageLockJson from "@design-engine/package-lock.json?raw";
 import engineBridge from "@design-engine/src/bridge.ts?raw";
+import engineInteractionArtboard from "@design-engine/src/interaction-artboard.ts?raw";
 import engineLayerPreview from "@design-engine/src/layer-preview.ts?raw";
 import engineLayerStyle from "@design-engine/src/layer-style.ts?raw";
 import engineElementLayers from "@design-engine/src/element-layers.ts?raw";
@@ -38,6 +39,7 @@ export const ENGINE_FILES: Record<string, string> = {
 	"src/ios/StatusBar.tsx": engineIosStatusBar,
 	"src/preloadable.tsx": enginePreloadable,
 	"src/bridge.ts": engineBridge,
+	"src/interaction-artboard.ts": engineInteractionArtboard,
 	"src/layer-preview.ts": engineLayerPreview,
 	"src/layer-style.ts": engineLayerStyle,
 	"src/element-layers.ts": engineElementLayers,

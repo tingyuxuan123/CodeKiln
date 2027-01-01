@@ -30,7 +30,7 @@ export interface NavBridge {
 	/** 告诉页面它外层被裁成了多大的圆角。 */
 	setRadius(radius: number): void;
 	/** 告诉页面外壳配置：手机要触摸手势，外壳自带灵动岛 / 刘海所以藏掉设计稿状态栏的挖孔。 */
-	configure(config: { touch: boolean; hideCutout: boolean }): void;
+	configure(config: { touch: boolean; hideCutout: boolean; frameId: string | null; artboardHeight: number | null }): void;
 }
 
 export function useNavBridge(iframeRef: RefObject<HTMLIFrameElement | null>): NavBridge {
@@ -74,8 +74,8 @@ export function useNavBridge(iframeRef: RefObject<HTMLIFrameElement | null>): Na
 	const go = useCallback((delta: number): void => post({ type: "navigate", delta }), [post]);
 	const reload = useCallback((): void => post({ type: "reload" }), [post]);
 
-	const configure = useCallback(
-		(config: { touch: boolean; hideCutout: boolean }): void => post({ type: "interaction-config", ...config }),
+	const configure = useCallback<NavBridge["configure"]>(
+		(config) => post({ type: "interaction-config", ...config }),
 		[post],
 	);
 

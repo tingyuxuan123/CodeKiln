@@ -12,7 +12,7 @@ import type { LayerEditorProps } from "./LayerEditor";
 import { ColorField, type LayerActions, NumberField, ToolButton } from "./LayerFields";
 import { StrokeFields, Typography } from "./LayerProperties";
 import { FillFields, ShadowFields } from "./LayerPaintFields";
-import { ImageFields, LayerEffects } from "./LayerEffects";
+import { ImageFields, LayerEffects, type LayerBatchActions } from "./LayerEffects";
 import { nudgeLayers } from "./layer-commands";
 import { layerVisible } from "./layer-gestures";
 import type { ElementTree } from "./LayerList";
@@ -22,6 +22,7 @@ import { NoteComposer } from "./NoteSurface";
 type Structure = "earlier" | "later" | "delete";
 type Capabilities = ReturnType<typeof jsxElementCapabilities>;
 type DirectEdit = { before: string; after: string; rule: ElementRule };
+type Slot = { source: string; tag: string };
 const pathOf = (key: string) => key.split(":")[0];
 
 // Instance keys include ancestor classes and, for containers such as sections and
@@ -50,7 +51,7 @@ export function useElementLayers(props: LayerEditorProps, source: string | null,
 	const { t } = useTranslation();
 	const [measured, setMeasured] = useState<ElementLayer[] | null>();
 	const [keys, setKeys] = useState<readonly string[]>([]);
-	const nextTarget = useRef<{ revision: string; source: string; tag: string; external?: boolean } | null>(null);
+	const nextTarget = useRef<(Slot & { revision: string; others?: Slot[]; external?: boolean }) | null>(null);
 	const [lockedKeys, setLockedKeys] = useState<ReadonlySet<string>>(() => new Set());
 	const key = keys.at(-1) ?? null;
 	const [draft, setDraft] = useState<LayerPatch | null>(null);
@@ -77,17 +78,17 @@ export function useElementLayers(props: LayerEditorProps, source: string | null,
 		// A resize can still read an old DOM after HMR acknowledged a new selection.
 		// Check every Studio measurement, not only pending writes or the first rebind.
 		if (items && (local || props.studio) && items.some((it) => fromFrame(it) && it.revision && it.revision !== version)) return;
-		const previous = measured?.find((it) => it.key === key);
 		// Computed styles include the live preview. Keep its original field values for
 		// Enter, Escape and relative edits, but let unrelated responsive geometry update.
-		if (items && previous && hasDraft.current && draft?.style) {
-			const fields = Object.keys(draft.style);
+		if (items && measured && hasDraft.current && (draft?.style || drafts)) {
+			const before = new Map(measured.map((it, i) => [it.key, { it, style: drafts?.get(i)?.style ?? (it.key === key ? draft?.style : undefined) }]));
 			items = items.map((it) => {
-				if (it.key !== previous.key || it.revision !== previous.revision) return it;
+				const previous = before.get(it.key);
+				if (!previous?.style || it.revision !== previous.it.revision) return it;
 				const style = { ...it.style };
-				for (const field of fields) {
-					if (previous.style[field] === undefined) delete style[field];
-					else style[field] = previous.style[field];
+				for (const field of Object.keys(previous.style)) {
+					if (previous.it.style[field] === undefined) delete style[field];
+					else style[field] = previous.it.style[field];
 				}
 				return { ...it, style };
 			});
@@ -95,10 +96,19 @@ export function useElementLayers(props: LayerEditorProps, source: string | null,
 		const expected = nextTarget.current;
 		if (expected && expected.revision === version) {
 			if (items?.some((it) => fromFrame(it) && it.revision !== version)) return;
-			const matches = items?.filter((it) => it.source === expected.source && it.instances === 1 && it.revision === version && it.tag === expected.tag && !it.transformedParent);
-			const found = matches?.length === 1 ? matches[0] : undefined;
+			const slots = [expected, ...expected.others ?? []];
+			const bySource = new Map<string, ElementLayer | null>();
+			for (const it of items ?? []) {
+				if (!it.source || it.instances !== 1 || it.revision !== version || it.transformedParent) continue;
+				bySource.set(it.source, bySource.has(it.source) ? null : it);
+			}
+			const matches = slots.flatMap((slot) => {
+				const it = bySource.get(slot.source);
+				return it?.tag === slot.tag ? [it.key] : [];
+			});
+			const found = matches.length === slots.length;
 			if (found || (expected.external && items?.some(fromFrame))) nextTarget.current = null;
-			setKeys(found ? [found.key] : []);
+			setKeys(found ? matches : []);
 		} else {
 			// A second measurement can be batched with a pick, preview restore or Escape.
 			// Reconcile the queued selection, not the keys from the last React commit.
@@ -296,15 +306,17 @@ export function useElementLayers(props: LayerEditorProps, source: string | null,
 	// A distribution can move just one item, even if that item is not the primary
 	// selection. Keep all changes in a single frame-local transaction, never rewrite
 	// a shared JSX template or try to locate a second tag in already modified JSX.
-	function positionChanges(patches: readonly IndexedPatch[]) {
-		if (!multiple || waiting || cannotArrange || !measured || selection.some((layer) => !layerVisible(layer.style))) return null;
+	function batchChanges(patches: readonly IndexedPatch[], properties: boolean) {
+		if (!multiple || waiting || !measured || selection.some((layer) => locked.has(layer.index) || !layerVisible(layer.style))) return null;
+		const moving = !properties || patches.some(({ patch: { style } }) => style?.left !== undefined || style?.top !== undefined);
+		if (moving && cannotArrange) return null;
 		const remaining = new Set(selectedIndices);
 		const changes: ElementRule[] = [], aliases: string[] = [];
 		for (const { index: i, patch } of patches) {
-			if (!remaining.delete(i) || !patch.style) return null;
+			if (!remaining.delete(i) || !patch.style || patch.text !== undefined) return null;
 			const target = measured[i];
-			const style: NonNullable<LayerPatch["style"]> = {};
-			for (const axis of ["left", "top"] as const) {
+			const style: NonNullable<LayerPatch["style"]> = properties ? { ...patch.style } : {};
+			if (!properties) for (const axis of ["left", "top"] as const) {
 				const next = patch.style[axis];
 				if (next !== undefined && Math.abs(Number(next) - Number(layers[i].style[axis])) >= 0.005) style[axis] = next;
 			}
@@ -315,27 +327,30 @@ export function useElementLayers(props: LayerEditorProps, source: string | null,
 			if (previous && previous.key !== rule.key) aliases.push(previous.key);
 			changes.push(rule);
 		}
-		return { changes, aliases };
+		return properties && remaining.size ? null : { changes, aliases, moving };
 	}
-	function previewMany(patches: IndexedPatch[] | null) {
-		const batch = patches && positionChanges(patches);
+	function previewMany(patches: IndexedPatch[] | null, properties = false) {
+		const batch = patches && batchChanges(patches, properties);
 		if (!patches || !batch?.changes.length) return cancel();
 		hasDraft.current = true;
 		setDrafts(new Map(patches.map(({ index, patch }) => [index, patch])));
 		bridge.previewElementStyle(id, batch.changes);
 	}
-	function commitMany(patches: IndexedPatch[], kind?: "nudge") {
+	function commitMany(patches: IndexedPatch[], kind?: "nudge", properties = false) {
 		const nudge = kind ? patches : undefined;
 		if (!multiple) {
 			if (patches.length === 1 && patches[0].index === index) commit(patches[0].patch, nudge);
 			return;
 		}
-		const batch = positionChanges(patches);
-		if (!source || waiting || cannotArrange) return cancel();
+		const batch = batchChanges(patches, properties);
+		if (!source || waiting || !measured || (!properties && cannotArrange)) return cancel();
 		if (!batch) { cancel(); return replace(null); }
 		if (!batch.changes.length) return cancel();
-		const after = updateElementRules(source, batch.changes, batch.aliases);
+		const paths = selectedIndices.flatMap((i) => ast?.paths?.[i] ?? []);
+		const direct = paths.length === selectedIndices.length ? ast?.patchStyles(batch.changes) : null;
+		const after = direct ?? updateElementRules(source, batch.changes, batch.aliases);
 		if (!after || after === source) { cancel(); return replace(after); }
+		if (direct) restoreTargets(after, paths);
 		hasDraft.current = false;
 		setDrafts(undefined);
 		bridge.previewElementStyle(id, batch.changes);
@@ -343,10 +358,27 @@ export function useElementLayers(props: LayerEditorProps, source: string | null,
 		// selection (even a distribution's stationary endpoints), not just changed rows.
 		const verify = async () => {
 			const items = await bridge.readElementLayers(id).catch(() => null);
-			const live = new Set(items?.filter((target) => !outdated(target) && !unsupported(target) && layerVisible(target.style)).map((target) => target.key));
-			return keys.every((k) => live.has(k));
+			const live = new Map(items?.map((target) => [target.key, target]));
+			return selectedIndices.every((i) => {
+				const prior = measured[i], target = live.get(prior.key);
+				return !!target && target.source === prior.source && target.tag === prior.tag && target.instances === prior.instances &&
+					target.revision === prior.revision && !outdated(target) && (!batch.moving || !unsupported(target)) &&
+					(layerVisible(target.style) || batch.changes.some((rule) => rule.key === prior.key && !layerVisible(rule.style)));
+			});
 		};
 		replace(after, nudge, verify);
+	}
+	const propertyBatch: LayerBatchActions | undefined = multiple ? {
+		preview: (patches) => previewMany(patches, true), commit: (patches) => commitMany(patches, undefined, true),
+	} : undefined;
+	function restoreTargets(after: string, paths: readonly string[]) {
+		const tree = layerTree(after, id);
+		if (!tree || !paths.length) return;
+		const slots = paths.flatMap((path) => {
+			const node = tree.nodes.get(path);
+			return node ? [{ source: tree.location(node), tag: node.tag }] : [];
+		});
+		if (slots.length === paths.length) nextTarget.current = { ...slots[0], revision: elementRevision(after), others: slots.slice(1) };
 	}
 	function toggleVisibility(i: number) {
 		const visible = layers[i].style.visibility === "hidden";
@@ -401,7 +433,7 @@ export function useElementLayers(props: LayerEditorProps, source: string | null,
 		notify({ variant: "success", message: t("layer.sharedNoteAdded"), durationMs: 4000 });
 	}
 	return {
-		ast, measured, locked, setLocked, nextTarget, cancel,
+		ast, measured, locked, setLocked, nextTarget, restoreTargets, propertyBatch, cancel,
 		item, caps, waiting, cannotArrange, structure: rules?.length ? undefined : structure, editShared: props.onEditShared && editShared,
 		layers, selected, selectedIndices, selection, pick, pickMany, actions, draft, drafts, parentOf, hitStack, previewMany, commitMany, tree, handleKey, toggleVisibility, reset: saved ? reset : undefined,
 		loading: enabled && measured === undefined, failed: enabled && measured === null,

@@ -147,13 +147,18 @@ export function InteractionView({ port, session, active, trailingSlot, initialCh
 
 	// 页面重载（刷新、整页 HMR）后配置会丢，所以每次导航回报时再发一遍；发送是幂等的。
 	const pathKey = nav?.path;
-	// biome-ignore lint/correctness/useExhaustiveDependencies: pathKey 只是重发的触发器
-	useEffect(() => {
-		configure({ touch, hideCutout });
-		setRadius(radius);
-	}, [configure, setRadius, touch, hideCutout, radius, pathKey]);
-
 	const currentFrameId = nav ? nav.frameId : initialCheck?.frameId ?? homeId;
+	const current = frames.find((frame) => frame.id === currentFrameId);
+	// A desktop viewport is a window onto the page, not the height of a manually resized artboard.
+	const artboardHeight = mode === "desktop" && !choice && !checkedSize && current && current.height > viewport.height
+		? current.height : null;
+	const configurePreview = useCallback(() => {
+		configure({ touch, hideCutout, frameId: currentFrameId, artboardHeight });
+		setRadius(radius);
+	}, [configure, setRadius, touch, hideCutout, radius, currentFrameId, artboardHeight]);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: pathKey 只是重发的触发器
+	useEffect(configurePreview, [configurePreview, pathKey]);
+
 	const path = nav?.path ?? pathRef.current;
 
 	const openExternal = useCallback((): void => {
@@ -177,10 +182,7 @@ export function InteractionView({ port, session, active, trailingSlot, initialCh
 				transform: pageFit ? `scale(${pageFit.scale})` : undefined,
 				transformOrigin: pageFit ? "0 0" : undefined,
 			}}
-			onLoad={() => {
-				configure({ touch, hideCutout });
-				setRadius(radius);
-			}}
+			onLoad={configurePreview}
 		/>
 	);
 

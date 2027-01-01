@@ -32,6 +32,15 @@ function mockPaintStack(stack: () => Element[]) {
 	});
 }
 
+it("实测定位原点使用左、上描边，不把描边当作可写样式或接受坏坐标", () => {
+	page('<div style="border-left:3px solid red;border-top:1px solid blue"></div>');
+	const layers = measureElementLayers();
+	expect(parseElementLayers(layers)?.[0]).toMatchObject({ borderInset: { left: 3, top: 1 }, style: { left: 10, top: 20 } });
+	for (const borderInset of [{ left: -1, top: 0 }, { left: NaN, top: 2 }, { left: 0 }, null]) {
+		expect(parseElementLayers([{ ...layers[0], borderInset }])).toBeNull();
+	}
+});
+
 it("按祖先和视口裁切而不改变真实尺寸，跳过零尺寸中间层，保留可恢复的隐藏行", () => {
 	const root = page(`<section style="overflow:hidden"><div><button>进度</button></div><b>裁出</b></section>
 		<div style="visibility:hidden">隐藏</div><i>超出</i><article>部分</article>`);

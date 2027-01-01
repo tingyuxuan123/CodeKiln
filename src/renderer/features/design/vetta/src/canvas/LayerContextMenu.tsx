@@ -23,6 +23,8 @@ interface Props {
 	selection: readonly EditableLayer[];
 	locked: ReadonlySet<number>;
 	structural: boolean;
+	canCopy: boolean;
+	canReorder: boolean;
 	canPaste: boolean;
 	canPasteStyle: boolean;
 	onTreeCommand?(command: TreeCommand): void;
@@ -35,7 +37,7 @@ interface Props {
 }
 
 /** The menu is in screen space, even when its trigger is in the transformed canvas world. */
-export function LayerContextMenu({ anchor, selection, structural, locked, canPaste, canPasteStyle, onCommand, onClose, onTreeCommand, onAsk, canEditTree, onDelete, quickExport }: Props) {
+export function LayerContextMenu({ anchor, selection, structural, locked, canCopy, canReorder, canPaste, canPasteStyle, onCommand, onClose, onTreeCommand, onAsk, canEditTree, onDelete, quickExport }: Props) {
 	const { t } = useTranslation();
 	const { t: st } = useStudioStrings();
 	const menu = useRef<HTMLDivElement>(null);
@@ -43,8 +45,10 @@ export function LayerContextMenu({ anchor, selection, structural, locked, canPas
 	const hidden = selection.at(-1)?.style.visibility === "hidden";
 	const disabled = (action: Action) => {
 		if (action === "lock") return false;
-		if (action === "paste") return !structural || !canPaste;
+		if (action === "paste") return !canPaste;
 		if (frozen) return true;
+		if (action === "copy" || action === "duplicate") return !canCopy;
+		if (action === "raise" || action === "lower" || action === "front" || action === "back") return !canReorder;
 		if (action === "rename" && canEditTree) return selection.length !== 1;
 		if (action === "delete" && onDelete) return false;
 		if (action === "pasteStyle") return !canPasteStyle;

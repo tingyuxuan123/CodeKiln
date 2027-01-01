@@ -358,19 +358,16 @@ export function LayerEditor(props: LayerEditorProps) {
 	const insertPath = rendered && selectedPath !== undefined && ast?.canInsert(selectedPath) ? selectedPath : "";
 	const canInsert = insertPath !== undefined && !!ast?.canInsert(insertPath);
 	const unavailable = () => notify({ variant: "warning", message: st("Select a unique static container. Repeated instances, dynamic children and instance overrides cannot be restructured.") });
-	const changeTree = (after?: string | null, selectPath?: string) => {
+	const changeTree = (after?: string | null, selectPath?: string | string[]) => {
 		if (!after) { unavailable(); return; }
 		if (after === source) return;
 		const next = inspectLayerSource(after, true);
 		elements.pick(null);
-		if (next.rendered && selectPath !== undefined) {
-			const tree = layerTree(after, id);
-			const node = tree?.nodes.get(selectPath);
-			if (tree && node) elements.nextTarget.current = { revision: elementRevision(after), source: tree.location(node), tag: node.tag };
-		}
+		const paths = Array.isArray(selectPath) ? selectPath : selectPath === undefined ? [] : [selectPath];
+		if (next.rendered) elements.restoreTargets(after, paths);
 		// No DOM slot survives an arbitrary tree edit by index alone. Retain the previous
 		// flat selection for Undo, but never transfer its locks to newly occupied slots.
-		const indices = selectPath && /^\d+$/.test(selectPath) ? [Number(selectPath)] : [];
+		const indices = paths.filter((path) => /^\d+$/.test(path)).map(Number);
 		replace(after, layerTransition(next.layers.map(() => null), layers.length, selectedIndices, indices));
 	};
 	const treeCommand = (action: TreeCommand) => {
@@ -392,8 +389,9 @@ export function LayerEditor(props: LayerEditorProps) {
 		? () => changeTree(ast.deleteLayers(deletePaths)) : undefined;
 	const commands = useLayerCommands({ props, source, layers: activeLayers, ordered: rendered ? elements.layers : ordered, structural, selectedIndices: activeIndices,
 		locked: activeLocks, setLocked: rendered ? elements.setLocked : setLocked, clearDraft: rendered ? elements.cancel : clearDraft, replace,
-		commitMany: rendered ? (patches, kind) => elements.commitMany([...patches], kind) : commitMany,
+		commitMany: rendered ? (patches, kind) => elements.commitMany([...patches], kind, !kind && !!studio) : commitMany,
 		studioActions: studio ? {
+			tree: ast, pathOf, apply: (edit) => changeTree(edit?.source, edit?.paths),
 			insert: rendered && canInsert ? (spec) => changeTree(ast?.insertLayer(insertPath!, spec), appendPath) : undefined,
 			replaceImage: imagePath === undefined ? undefined : (asset) => changeTree(ast?.replaceImage(imagePath, asset), imagePath),
 			command: treeCommand,
@@ -535,7 +533,8 @@ export function LayerEditor(props: LayerEditorProps) {
 			if (activeIndices.some((i) => activeLocks.has(i))) return <p className="p-3 text-muted-foreground">{t("layer.locked")}</p>;
 			if (!elements.selected || !elements.item) return <p className="p-3 leading-relaxed text-muted-foreground">{t("layer.pickElement")}</p>;
 			if (studio) return <LayerPaletteProvider layers={elements.layers}>
-				<StudioElementProperties key={replayVersion} layer={elements.selected} layers={activeSelection} onAlign={arrangeDisabled ? undefined : align}
+				<StudioElementProperties key={`${replayVersion}:${activeIndices.map((i) => elements.tree[i].key).join(",")}`} layer={elements.selected}
+					layers={activeSelection} batch={elements.propertyBatch} onAlign={arrangeDisabled ? undefined : align}
 					actions={elements.actions} reset={elements.reset} item={elements.item} caps={elements.caps} waiting={elements.waiting}
 					structure={elements.structure} editShared={elements.editShared}
 					onReplace={props.importImage && imagePath !== undefined ? (file) => commands.loadImage(file, elements.selected!.index) : undefined}/>
@@ -585,6 +584,7 @@ export function LayerEditor(props: LayerEditorProps) {
 	return (
 		<>
 			{menu && menu.layers === activeLayers && menu.indices.join() === activeIndices.join() && <LayerContextMenu anchor={menu} structural={structural} locked={activeLocks}
+				canCopy={commands.canCopy} canReorder={commands.canReorder}
 				selection={activeSelection} canPaste={commands.canPaste} canPasteStyle={commands.canPasteStyle} onClose={closeMenu}
 				quickExport={activeIndices.length===1 ? studio?.quickExport : null}
 				onTreeCommand={studio && treeCommand} onAsk={studio?.onAsk} canEditTree={!!ast && activeIndices.every((i) => !!pathOf(i))}
@@ -604,6 +604,7 @@ export function LayerEditor(props: LayerEditorProps) {
 				<LayerSurface studio={studio} textDraft={textDraft} onCommitTextDraft={commitTextDraft} onCancelTextDraft={cancelTextDraft}
 					consumedPick={consumedPick} frame={frame} layers={elements.layers} panActive={panActive} locked={activeLocks} selected={elements.selected}
 					onMenu={studio && openMenu} tool={studio && commands.tool} onDraw={studio && commands.draw}
+					onDuplicate={studio && ((offset) => commands.execute("duplicate", activeIndices, offset))}
 					tree={elements.tree} studioTree={studioTree} selectedIndices={elements.selectedIndices} pickMany={elements.pickMany} drafts={elements.drafts} previewMany={elements.previewMany}
 					hitStack={elements.hitStack} parentOf={elements.parentOf} commitMany={elements.commitMany}
 					containerRef={containerRef} moveOnly getZoom={() => view.viewportRef.current.zoom} draft={elements.draft}

@@ -254,7 +254,7 @@ function cleanClasses(value: string, style: LayerStyle) {
 	});
 }
 
-function styleEdits(source: string, { element, attrs }: Target, item: ElementLayer, style: LayerStyle, framePaint = false): Edit[] | null {
+function styleEdits(source: string, { element, attrs }: Pick<Target, "element" | "attrs">, item: ElementLayer, style: LayerStyle, framePaint = false): Edit[] | null {
 	const css = readStyle(attrs);
 	if (!css) return null;
 	const { left = 0, top = 0, background, ...fields } = style;
@@ -347,6 +347,15 @@ export function staticJsxTree(source: string) {
 		const root = frameTree(source, file);
 		if (root?.type !== "JSXElement") return null;
 		const assets = imageBindings(file);
+		// Unlike flat frames, a general frame can shadow an import in parameters,
+		// destructuring or local declarations. Only trust unambiguous import bindings.
+		if (assets.size) {
+			const fn = file.program.body.find((stmt) => stmt.type === "ExportDefaultDeclaration")!.declaration;
+			for (const token of file.tokens ?? []) {
+				if (token.start >= root.start!) break;
+				if (token.start >= fn.start! && typeof token.value === "string") assets.delete(token.value);
+			}
+		}
 		const nodes = new Map<string, StaticJsxNode>();
 		function visit(element: Element, path: string, parent: string | null, staticParent: boolean) {
 			const attrs = attributes(element);
@@ -368,7 +377,7 @@ export function staticJsxTree(source: string) {
 			const { line, column } = element.openingElement.loc!.start;
 			const name = attrValue(attrs.get("data-layer-name"));
 			const image = tag(element) === "img" && imageSource(element) && attrs.get("src")?.value;
-			nodes.set(path, { ...range(element), path, parent, children, plain, tag: tag(element), line, column,
+			nodes.set(path, { ...range(element), element, attrs, path, parent, children, plain, tag: tag(element), line, column,
 				image: image ? range(image) : undefined,
 				className: css.className?.value ?? "", style, css, name: name?.type === "StringLiteral" ? name.value : undefined,
 				nameRange: name?.type === "StringLiteral" ? range(attrs.get("data-layer-name")!.value!) : undefined,
@@ -380,10 +389,16 @@ export function staticJsxTree(source: string) {
 }
 
 export type StaticJsxNode = Range & {
+	element: Element; attrs: Attributes;
 	path: string; parent: string | null; children: string[]; plain: boolean; tag: string; line: number; column: number;
 	className: string; style: LayerStyle; css: NonNullable<ReturnType<typeof readStyle>>; name?: string; nameRange?: Range;
 	tagEnd: number; close: number | null; image?: Range;
 };
+
+/** Collect against the same parsed source; an earlier edit may shift later JSX columns. */
+export function staticStyleEdits(source: string, node: StaticJsxNode, item: ElementLayer, style: LayerStyle) {
+	return validElementRule({ key: item.key, style }) ? styleEdits(source, node, item, style) : null;
+}
 
 function siblings({ element, parent }: Target) {
 	if (!parent) return null;

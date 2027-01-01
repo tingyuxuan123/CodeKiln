@@ -10,6 +10,81 @@ const blank = blankFrameSource('空白 "A"', 600, 400, "bg-surface");
 const free = () => insertLayer(insertLayer(blank, rect)!, { ...rect, left: 130, top: 14 })!;
 const tree = (file: string) => layerTree(file, "home")!;
 
+it("copies sibling groups and hug text in paint order, without flattening children or forcing a size", () => {
+	const group = tree(free()).groupLayers(["0", "1"])!;
+	const withIcon = tree(group).insertIcon("0", [["path", { d: "M2 2L3 4" }]], 40, 30)!;
+	const file = tree(withIcon).insertLayer("", { ...rect, kind: "text", textSizing: "hug", text: "字号" })!;
+	const ast = tree(file);
+	const copied = ast.copyLayers(["1", "0"])!;
+	const result = ast.pasteLayers("", copied, { x: 16, y: -3 })!;
+	expect(result.paths).toEqual(["2", "3"]);
+	const next = tree(result.source);
+	expect(next.nodes.get("2")?.style).toMatchObject({ left: 41, top: 7 });
+	expect(next.nodes.get("2.2")?.style).toEqual(ast.nodes.get("0.2")?.style);
+	expect(next.nodes.get("3")?.style).toMatchObject({ left: 41, top: 7, width: "fit-content", height: "auto" });
+	expect(next.nodes.get("0")?.style).toEqual(ast.nodes.get("0")?.style);
+	expect(ast.copyLayers(["0", "0.0"])).toBeNull();
+	expect(ast.copyLayers(["0", "0"])).toBeNull();
+	expect(ast.pasteLayers("", copied, { x: Infinity, y: 0 })).toBeNull();
+});
+
+it("pastes only local asset bindings, not unsafe attributes, handlers or repeated source slots", () => {
+	const asset = 'assets/slice-one.png';
+	const from = tree(blank).insertLayer("", { ...rect, kind: "image", asset })!;
+	const dest = tree(blank).insertLayer("", { ...rect, kind: "image", asset: 'assets/slice-two.png' })!;
+	const copied = tree(from).copyLayers(["0"])!;
+	const pasted = tree(dest).pasteLayers("", copied, { x: 0, y: 0 })!;
+	expect(pasted.source).toContain('import image1 from "../assets/slice-one.png"');
+	expect(pasted.source).toContain('src={image1}');
+	for (const attr of ['id="unique"', 'onClick="unsafe"', 'ref="instance"', 'key="fixed"']) {
+		expect(tree(free().replace('<div style=', `<div ${attr} style=`)).copyLayers(["0"])).toBeNull();
+	}
+	const file = 'export default () => <main><p>A</p></main>';
+	const item = measure(file, 'p', file.indexOf('<p>'));
+	expect(layerTree(file, 'home', [{ ...item, instances: 2 }])!.copyLayers(['0'])).toBeNull();
+});
+
+it("does not transport resource URLs in nested style, SVG paint or class tokens", () => {
+	for (const child of ['<div style={{backgroundImage:"url(https://example.org/a)"}} />',
+		'<svg fill="url(https://example.org/a)"><path d="M0 0L4 4" /></svg>',
+		'<span className="bg-[url(https://example.org/a)]" />']) {
+		const file = `export default () => <main><section>${child}</section></main>`;
+		expect(tree(file).copyLayers(["0"])).toBeNull();
+	}
+});
+
+it("never mistakes a shadowed local image for its namesake import", () => {
+	for (const fn of ['function Card(){ const photo = "./other"; return <main><img src={photo}/></main> }',
+		'({photo}) => <main><img src={photo}/></main>']) {
+		const file = `import photo from "../assets/slice-one.png"; export default ${fn}`;
+		expect(tree(file).copyLayers(["0"])).toBeNull();
+	}
+});
+
+it("offsets finite literal px positions and preserves Studio-generated paints and translations", () => {
+	const file = 'export default () => <main><div style={{position:"absolute",left:"20px",top:"-2.5px",width:"30px",height:"40px",translate:"3px -5px",backgroundColor:"#123456",backgroundImage:"none"}} /></main>';
+	const ast = tree(file);
+	const next = ast.pasteLayers("", ast.copyLayers(["0"])!, { x: 4, y: 8 })!;
+	expect(tree(next.source).nodes.get("1")?.style).toMatchObject({ left: "24px", top: "5.5px", translate: "3px -5px", backgroundImage: "none" });
+	expect(tree(file.replace('"20px"','"2e666px"')).copyLayers(["0"])).toBeNull();
+});
+
+it("orders selected sibling blocks by paint slot and restores their paths without swapping parent contexts", () => {
+	const file = 'export default () => <main><section><p>A</p><p>B</p><p>C</p><p>D</p></section><aside /></main>';
+	const ast = tree(file);
+	for (const [mode, letters, paths] of [["raise", "ADBC", ["0.2", "0.3"]], ["front", "ADBC", ["0.2", "0.3"]],
+		["lower", "BCAD", ["0.0", "0.1"]], ["back", "BCAD", ["0.0", "0.1"]]] as const) {
+		const result = ast.reorderLayers(["0.1", "0.2"], mode)!;
+		expect([...result.source.matchAll(/<p>(.)<\/p>/g)].map((m) => m[1]).join("")).toBe(letters);
+		expect(result.paths).toEqual(paths);
+	}
+	expect(ast.reorderLayers(["0.0", "1"], "back")).toBeNull();
+	const z = tree('export default () => <main><div style={{zIndex:5}}>A</div><div style={{zIndex:1}}>B</div></main>');
+	const moved = z.reorderLayers(["0"], "back")!;
+	expect(tree(moved.source).nodes.get("0")?.style.zIndex).toBe(0);
+	expect(tree(moved.source).nodes.get("1")?.style.zIndex).toBe(1);
+});
+
 it("blank frames are drawable and retain the theme class", () => {
 	expect(inspectLayerSource(blank).structural).toBe(true);
 	expect(blank).toContain("bg-surface");
@@ -51,6 +126,26 @@ const flow = 'export default () => <main className="flex"><section><span>First</
 function measure(source: string, tag: string, column: number): ElementLayer {
 	return { key: `1.${column}:12345678`, name: tag, kind: "group", style: { left: 0, top: 0, width: 120, height: 32 }, tag, source: `frames/home.tsx:1:${column}`, instances: 1, revision: elementRevision(source) };
 }
+
+it("inserts text, shapes and icons at the requested frame point inside a measured stroked card", () => {
+	const file = 'export default () => <main><div style={{position:"absolute",left:10,top:20,width:120,height:70,border:"1px solid #eee",borderLeftWidth:3}} /></main>';
+	const item = { ...measure(file, "div", file.indexOf("<div")), style: { left: 10, top: 20, width: 120, height: 70 }, borderInset: { left: 3, top: 1 } };
+	const ast = layerTree(file, "home", [item])!;
+	const point = { left: 40, top: 38 };
+	for (const next of [ast.insertLayer("0", { ...rect, ...point, kind: "text", text: "搜索", textSizing: "hug" }),
+		ast.insertLayer("0", { ...rect, ...point, kind: "ellipse" }), ast.insertIcon("0", [["path", { d: "M0 0L5 5" }]], 40, 38)]) {
+		expect(next).not.toBeNull();
+		expect(tree(next!).nodes.get("0.0")?.style).toMatchObject({ left: 27, top: 17 });
+	}
+});
+
+it("accounts for literal nested borders without measurements and refuses unknown offsets", () => {
+	const file = 'export default () => <main style={{position:"relative",border:"1px solid #eee"}}><div style={{position:"absolute",left:10,top:20,width:120,height:70,borderWidth:2}} /></main>';
+	const next = tree(file).insertLayer("0", { ...rect, left: 30, top: 40 });
+	expect(next).not.toBeNull();
+	expect(tree(next!).nodes.get("0.0")?.style).toMatchObject({ left: 17, top: 17 });
+	expect(tree(file.replace('borderWidth:2', 'borderWidth:"var(--stroke)"')).insertLayer("0", rect)).toBeNull();
+});
 
 it("inserts a safe static child into a unique self-closing flow target, including imported bitmaps", () => {
 	const item = measure(flow, "section", flow.lastIndexOf("<section"));

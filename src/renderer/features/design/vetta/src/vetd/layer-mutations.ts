@@ -35,7 +35,7 @@ export function literal(value: string | number): string {
 		.replaceAll("\u2029", "\\u2029");
 }
 
-function z(layer: EditableLayer): number {
+export function z(layer: Pick<EditableLayer, "style">): number {
 	const value = layer.style.zIndex;
 	if (value === undefined || value === "auto") return 0;
 	if (typeof value === "string" && !/^[+-]?\d+$/.test(value.trim())) return NaN;
@@ -190,7 +190,14 @@ export function reorderSelection(frame: Structure, indices: readonly number[], m
 	const chosen = new Set(targets.map((node) => node.layer));
 	const dom = frame.layers.map((node) => node.layer);
 	const visual = layerOrder(dom);
-	let next: EditableLayer[];
+	const next = reorderBlock(visual, chosen, mode);
+	if (!next) return null;
+	const source = next.every((layer, i) => layer === visual[i]) ? frame.source : writeOrder(frame, next);
+	return { source, order: (source === frame.source ? dom : next).map((layer) => layer.index) };
+}
+
+export function reorderBlock<T>(visual: readonly T[], chosen: ReadonlySet<T>, mode: string) {
+	let next: T[];
 	if (mode === "front" || mode === "back") {
 		const moving = visual.filter((layer) => chosen.has(layer));
 		const rest = visual.filter((layer) => !chosen.has(layer));
@@ -205,8 +212,7 @@ export function reorderSelection(frame: Structure, indices: readonly number[], m
 		}
 	} else return null;
 
-	const source = next.every((layer, i) => layer === visual[i]) ? frame.source : writeOrder(frame, next);
-	return { source, order: (source === frame.source ? dom : next).map((layer) => layer.index) };
+	return next;
 }
 
 function writeOrder(frame: Structure, order: readonly EditableLayer[]): string {
@@ -228,7 +234,7 @@ function topZ(frame: Structure, copies: Node[] = []): number | undefined {
 	return Math.min(MAX_Z, frame.layers.reduce((top, node) => Math.max(top, z(node.layer)), 0) + 1);
 }
 
-function imports(frame: Pick<Structure, "assets" | "file" | "eol">) {
+export function layerImports(frame: Pick<Structure, "assets" | "file" | "eol">) {
 	const existing = new Map([...frame.assets].map(([name, path]) => [path, name]));
 	const additions: string[] = [];
 	let used: Set<string> | undefined;
@@ -256,7 +262,7 @@ function importEdits(frame: Structure, additions: string[]): Edit[] {
 export function imageReference(file: LayerFrame["file"], eol: string, asset: string) {
 	if (typeof asset !== "string" || !ASSET.test(asset)) return null;
 	// A general JSX frame can shadow existing imports. Use a provably unused binding.
-	const paths = imports({ file, eol, assets: new Map() });
+	const paths = layerImports({ file, eol, assets: new Map() });
 	return { name: paths.resolve(asset), additions: paths.additions };
 }
 
@@ -264,7 +270,7 @@ export function replaceImage(frame: Structure, index: number, asset: string, edi
 	if (typeof asset !== "string" || !ASSET.test(asset) || frame.refs[index]?.length !== 1) return null;
 	const ref = frame.refs[index][0];
 	if (asset !== ref.asset) {
-		const paths = imports(frame);
+		const paths = layerImports(frame);
 		edits.push({ ...ref, value: paths.resolve(asset) });
 		edits.push(...importEdits(frame, paths.additions));
 	}
@@ -312,7 +318,7 @@ export function createLayerNode(frame: Pick<Structure, "assets" | "file" | "eol"
 	if (textSizing !== undefined && (kind !== "text" || (textSizing !== "hug" && textSizing !== "wrap"))) return null;
 	const style: LayerStyle = absolute ? { position: "absolute", left, top, width, height } : { width, height };
 	if (order !== undefined) style.zIndex = order;
-	const paths = imports(frame);
+	const paths = layerImports(frame);
 	let jsx: string;
 	switch (kind) {
 		case "image": {
@@ -388,7 +394,7 @@ export function cloneSelection(
 	const copies = selected(from, indices);
 	if (!copies) return null;
 	const order = topZ(frame, copies);
-	const paths = imports(frame);
+	const paths = layerImports(frame);
 	const nodes: string[] = [];
 	for (const layer of layerOrder(copies.map((node) => node.layer))) {
 		const node = from.layers[layer.index];

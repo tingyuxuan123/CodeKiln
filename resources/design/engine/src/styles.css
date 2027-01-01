@@ -5,9 +5,12 @@
 @import "@design/theme.css";
 
 html,
-body,
-#root {
+body {
 	height: 100%;
+}
+
+#root {
+	height: var(--vetd-artboard-height, 100%);
 }
 
 body {

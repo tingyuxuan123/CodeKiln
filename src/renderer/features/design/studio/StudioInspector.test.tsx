@@ -191,22 +191,32 @@ it('uses authored height mode to distinguish wrapped and fixed text after DOM me
   );
 });
 
-it('multi-instance measurement exposes only verified placement commands, never shared style edits', async () => {
+it('multi-instance selection keeps alignment and edits styles only through the batch channel', async () => {
   const commit = vi.fn(),
     align = vi.fn();
+  const batch = { preview: vi.fn(), commit: vi.fn() };
   const host = await mount(
     <StudioElementProperties
       layer={layer}
       layers={[layer, { ...layer, index: 1 }]}
+      batch={batch}
       onAlign={align}
       item={{ kind: 'text', key: '1:12345678', name: 'row', style: layer.style, instances: 2 }}
       waiting={false}
       actions={{ commit, preview: vi.fn() }}
     />
   );
-  expect(host.querySelector('input,textarea,[data-studio-color]')).toBeNull();
+  noNative(host);
+  expect(host.querySelector('textarea')).toBeNull();
+  expect(host.querySelectorAll('[data-studio-alignment] button')).toHaveLength(8);
+  expect(host.querySelector('input[aria-label="layer.width"]')).toBeTruthy();
   await click(host.querySelector('[aria-label="layer.align.left"]'));
   expect(align).toHaveBeenCalledExactlyOnceWith('left');
+  await click(host.querySelector('[aria-label="layer.italic"]'));
+  expect(batch.commit).toHaveBeenCalledExactlyOnceWith([
+    { index: 0, patch: { style: { fontStyle: 'italic' } } },
+    { index: 1, patch: { style: { fontStyle: 'italic' } } },
+  ]);
   expect(commit).not.toHaveBeenCalled();
 });
 

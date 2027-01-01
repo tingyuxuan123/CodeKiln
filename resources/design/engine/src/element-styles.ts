@@ -22,6 +22,8 @@ export type ElementLayer = ElementRule & {
 	inline?: boolean;
 	/** A frame-pixel delta would not be a one-to-one translation in this containing block. */
 	transformedParent?: boolean;
+	/** Border-box to padding-box offset for absolutely positioned children, not editable CSS. */
+	borderInset?: { left: number; top: number };
 	/** Visible frame-local box, including any active offset. Omitted when the whole box is visible. */
 	clip?: { left: number; top: number; width: number; height: number };
 };
@@ -165,6 +167,12 @@ export function parseElementLayers(value: unknown): ElementLayer[] | null {
 			if (!layer.placeholder || (tag !== "input" && tag !== "textarea") || !validKey(item.legacyKey) ||
 				item.legacyKey === key || item.legacyKey.split(":")[0] !== key.split(":")[0]) return null;
 			layer.legacyKey = item.legacyKey;
+		}
+		if (item.borderInset !== undefined) {
+			const inset = item.borderInset;
+			if (!record(inset) || Object.keys(inset).length !== 2 || typeof inset.left !== "number" || typeof inset.top !== "number" ||
+				inset.left < 0 || inset.top < 0 || !validStyle("left", inset.left) || !validStyle("top", inset.top)) return null;
+			layer.borderInset = { left: inset.left, top: inset.top };
 		}
 		if (clip !== undefined) {
 			if (!validClip(clip)) return null;

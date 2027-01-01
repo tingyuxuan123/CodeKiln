@@ -13,7 +13,7 @@ import { studioAction, studioPill } from './StudioSection';
 
 export interface StudioColorRowProps {
   label: string;
-  value: string;
+  value: string | null;
   onChange(value: string): void;
   onPreview?(value: string | null): void;
   allowVariables?: boolean;
@@ -45,14 +45,14 @@ export function StudioColorRow({
   const { t } = useStudioStrings();
   const { t: vt } = useTranslation();
   const { colors } = useThemeTokens();
-  const ref = themeReference(value);
+  const ref = themeReference(value ?? '');
   const resolved = ref
     ? (colors.find((item) => item.name === ref.name)?.value ?? ref.fallback)
     : value;
   const { rgb, alpha, replace } = layerColor(resolved ?? null);
   const [draft, setDraft] = useState<string | null>(null);
   const pending = useRef(false);
-  const display = rgb?.slice(1).toUpperCase() ?? value;
+  const display = rgb?.slice(1).toUpperCase() ?? value ?? '';
   const parse = (raw: string) => {
     const trim = raw.trim();
     const css = /^(?:[\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})$/i.test(trim) ? `#${trim}` : trim;
@@ -85,7 +85,7 @@ export function StudioColorRow({
         <LayerColorSwatch
           label={label}
           value={value}
-          displayed={draft === null ? value : (parse(draft) ?? value)}
+          displayed={draft === null ? (value ?? '') : (parse(draft) ?? value ?? '')}
           studio
           allowVariables={allowVariables}
           paintMode={paintMode}
@@ -99,7 +99,7 @@ export function StudioColorRow({
         {ref ? (
           <span
             className="flex h-5 min-w-0 flex-1 items-center rounded bg-selection pl-1 text-selection-foreground"
-            title={value}
+            title={value ?? undefined}
           >
             <span className="min-w-0 flex-1 truncate text-[11px]">{ref.name.slice(8)}</span>
             <button
@@ -119,7 +119,7 @@ export function StudioColorRow({
             aria-label={label}
             aria-invalid={draft !== null && !parse(draft)}
             value={draft ?? display}
-            placeholder="—"
+            placeholder={value === null ? vt('layer.mixed') : '—'}
             className="h-full min-w-0 flex-1 select-text bg-transparent outline-none aria-invalid:text-destructive"
             onChange={(e) => {
               pending.current = true;

@@ -3,17 +3,21 @@ import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "re
 import { notify } from "../plugin-context";
 import { deleteLayers, duplicateLayers, insertLayer, pasteLayers, reorderLayer, reorderLayers, replaceLayerImage, type EditableLayer, type IndexedPatch, type LayerSpec, type LayerStyle } from "../vetd/layer-source";
 import { layerTransition, type LayerTransition } from "../vetd/layer-remap";
+import type { layerTree, TreeCopy, TreeEdit } from "../vetd/layer-structure";
 import type { LayerEditorProps } from "./LayerEditor";
 import { commandForKey, nudgeLayers, reorderIndices, styleForPaste, type DrawTool, type LayerCommand, type LayerDockTool, type LayerTool, type LayerZoom } from "./layer-commands";
 import { layerVisible, type LayerBox } from "./layer-gestures";
 
 // No raw JSX on the system clipboard, and no asset references across documents.
-const clipboard = new WeakMap<LayerEditorProps["session"], { source: string; indices: readonly number[] }>();
+const clipboard = new WeakMap<LayerEditorProps["session"], { flat?: { source: string; indices: readonly number[] }; tree?: TreeCopy }>();
 const styles = new WeakMap<LayerEditorProps["session"], LayerStyle>();
 
 export type TreeCommand = "group" | "ungroup" | "autoLayout";
 interface Commands {
 	studioActions?: {
+		tree: ReturnType<typeof layerTree>;
+		pathOf(i: number): string | undefined;
+		apply(edit: TreeEdit | null): void;
 		insert?(spec: LayerSpec): void;
 		replaceImage?(asset: string): void;
 		command(action: TreeCommand): void;
@@ -39,6 +43,16 @@ export function useLayerCommands({ props, source, layers, ordered, structural, s
 	const { t } = useTranslation();
 	const { frame, session, view: { containerRef }, panActive, handActive, onHandChange, importImage } = props;
 	const [tool, setTool] = useState<LayerTool>("select");
+	const ast = studioActions?.tree;
+	const pathsOf = (indices: readonly number[]) => indices.map((i) => studioActions?.pathOf(i) ?? "");
+	const selectedPaths = pathsOf(selectedIndices);
+	const group = !structural && ast?.siblings(selectedPaths);
+	const pasteParent = selectedPaths.length && selectedPaths[0] ? ast?.target(selectedPaths[0])?.parent : "";
+	const canPasteTree = !!ast && pasteParent != null && (!selectedPaths.length || (selectedPaths.every((path) => path && ast.target(path)?.parent === pasteParent) && !selectedIndices.some((i) => locked.has(i))));
+	const canPaste = () => {
+		const data = clipboard.get(session);
+		return !!((data?.flat && structural) || (data?.tree && canPasteTree));
+	};
 	const drawable = structural || !!studioActions?.insert;
 	const image = useRef<string | null>(null);
 	// Frame-local; replacing the clipboard or departing from the last pasted source resets it.
@@ -66,11 +80,16 @@ export function useLayerCommands({ props, source, layers, ordered, structural, s
 		const index = indices.at(-1);
 		if (command === "paste") {
 			const data = clipboard.get(session);
-			if (data && structural) {
-				const distance = (lastPaste.current?.after === source ? lastPaste.current.distance : 0) + 16;
-				const next = pasteLayers(source, data.source, data.indices, { x: distance, y: distance });
+			if (!data || !canPaste()) return;
+			const distance = (lastPaste.current?.after === source ? lastPaste.current.distance : 0) + 16;
+			if (data.flat && structural) {
+				const next = pasteLayers(source, data.flat.source, data.flat.indices, { x: distance, y: distance });
 				if (next) lastPaste.current = { after: next, distance };
-				append(next, data.indices.length);
+				append(next, data.flat.indices.length);
+			} else if (data.tree && ast && pasteParent != null) {
+				const next = ast.pasteLayers(pasteParent, data.tree, { x: distance, y: distance });
+				if (next) lastPaste.current = { after: next.source, distance };
+				studioActions?.apply(next);
 			}
 			return;
 		}
@@ -104,12 +123,23 @@ export function useLayerCommands({ props, source, layers, ordered, structural, s
 			commitMany(indices.map((index) => ({ index, patch: { style: { visibility } } })));
 			return;
 		}
-		if (!structural) return;
+		if (command === "copy") {
+			const tree = ast?.copyLayers(pathsOf(indices)) ?? undefined;
+			if (structural || tree) clipboard.set(session, { flat: structural ? { source, indices } : undefined, tree });
+			else { clipboard.delete(session); studioActions?.apply(null); }
+			lastPaste.current = null;
+			return;
+		}
+		if (!structural) {
+			if (!studioActions || command === "delete") return;
+			const paths = pathsOf(indices);
+			if (command === "duplicate") {
+				const copy = ast?.copyLayers(paths);
+				studioActions.apply(ast && copy ? ast.pasteLayers(copy.parent, copy, offset ?? { x: 0, y: 0 }) : null);
+			} else studioActions.apply(ast?.reorderLayers(paths, command) ?? null);
+			return;
+		}
 		switch (command) {
-			case "copy":
-				clipboard.set(session, { source, indices });
-				lastPaste.current = null;
-				break;
 			case "duplicate": append(duplicateLayers(source, indices, offset ?? { x: 0, y: 0 }), indices.length); break;
 			case "delete": changeOrder(deleteLayers(source, indices), layers.map((item) => item.index).filter((i) => !indices.includes(i)), []); break;
 			default: {
@@ -150,7 +180,7 @@ export function useLayerCommands({ props, source, layers, ordered, structural, s
 			if (!mod && !event.altKey && !event.shiftKey && ['r','o','l','t','i','v','h'].includes(key)) return;
 			// Frame actions, zoom and search remain owned by DesignCanvas.
 			if (mod && ["0", "1", "2", "+", "=", "-"].includes(key)) return;
-			if (!selectedIndices.length && (mod || key === "delete" || key === "backspace")) return;
+			if (!selectedIndices.length && (mod || key === "delete" || key === "backspace") && !(mod && key === "v" && !event.altKey && canPaste())) return;
 		}
 		if (!handActive && !event.defaultPrevented && !event.isComposing && !event.ctrlKey && !event.metaKey && !event.altKey && onElementKey?.(event)) {
 			event.preventDefault(); event.stopPropagation(); return;
@@ -223,5 +253,6 @@ export function useLayerCommands({ props, source, layers, ordered, structural, s
 		choose("select");
 		if (next && kind === "text") return layers.length;
 	};
-	return { tool, drawable, choose, draw, loadImage, execute, reorder, canPaste: clipboard.has(session), canPasteStyle: styles.has(session) };
+	return { tool, drawable, choose, draw, loadImage, execute, reorder, canPaste: canPaste(), canPasteStyle: styles.has(session),
+		canReorder: structural || !!group, canCopy: structural || (!!group && !!ast?.copyLayers(selectedPaths)) };
 }

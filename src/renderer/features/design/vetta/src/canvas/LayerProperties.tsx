@@ -59,7 +59,7 @@ function Corners({ layers, actions }: SelectionProps) {
 	);
 }
 
-function Geometry({ layers, actions, allowCorners, batch, flow }: SelectionProps & { allowCorners: boolean; batch?: LayerBatchActions; flow?:ElementLayer }) {
+function Geometry({ layers, actions, allowCorners, batch, flow, canPosition = true }: SelectionProps & { allowCorners: boolean; batch?: LayerBatchActions; flow?:ElementLayer; canPosition?: boolean }) {
 	const { t } = useTranslation();
 	const studio=useIsStudio();
 	const size = { width: sharedStyle(layers, "width"), height: sharedStyle(layers, "height") };
@@ -84,8 +84,10 @@ function Geometry({ layers, actions, allowCorners, batch, flow }: SelectionProps
 					</ToolButton>
 				</span>
 			</h4>
-			<NumberField name="left" short="X" value={sharedStyle(layers, "left")} actions={actions} patch={(left) => ({ style: { left } })} />
-			<NumberField name="top" short="Y" value={sharedStyle(layers, "top")} actions={actions} patch={(top) => ({ style: { top } })} />
+			{canPosition && <>
+				<NumberField name="left" short="X" value={sharedStyle(layers, "left")} actions={actions} patch={(left) => ({ style: { left } })} />
+				<NumberField name="top" short="Y" value={sharedStyle(layers, "top")} actions={actions} patch={(top) => ({ style: { top } })} />
+			</>}
 			{dimension("width", "W")}{dimension("height", "H")}
 			{layers.length === 1 && <SizeModes layer={layers[0]} actions={actions} widthMode={flow?.widthMode} heightMode={flow?.heightMode}/>}
 			{!flow && <LayerOrientation layers={layers} actions={actions} batch={batch} />}
@@ -114,6 +116,7 @@ export function Typography({ layers, actions, flow, heightMode }: SelectionProps
 	const studio=useIsStudio();
 	const tr=useControlStrings();
 	const linePx = common(layers, lineHeightPx);
+	const editable = !flow || (layers.length === 1 && layers[0].text !== undefined);
 	const textCase = sharedStyle(layers, "textTransform", "none");
 	const pressed = (key: string, value: string, fallback = ""): boolean | "mixed" =>
 		common(layers, ({ style }) => (style[key] ?? fallback) === value) ?? "mixed";
@@ -121,7 +124,7 @@ export function Typography({ layers, actions, flow, heightMode }: SelectionProps
 	return (
 		<section className="flex flex-col gap-2">
 			<h4 className="font-medium">{t("layer.text")}</h4>
-			{!studio&&(!flow || layers[0].text !== undefined) && <LayerText value={common(layers, ({ text }) => text ?? "")} actions={actions} />}
+			{!studio && editable && <LayerText value={common(layers, ({ text }) => text ?? "")} actions={actions} />}
 			<FontPicker value={sharedStyle(layers, "fontFamily")} actions={actions} />
 			<div className="grid grid-cols-2 gap-2">
 				<NumberField name="fontSize" value={sharedStyle(layers, "fontSize")} actions={actions} patch={(fontSize) => ({ style: { fontSize } })} />
@@ -152,7 +155,7 @@ export function Typography({ layers, actions, flow, heightMode }: SelectionProps
 				{["none", "uppercase", "lowercase", "capitalize"].map((mode) => <option key={mode} value={mode}>{t(`layer.case.${mode}`)}</option>)}
 			</select>}
 			<ColorField name="color" value={common(layers, ({ style }) => String(style.color ?? ""))} actions={actions} patch={(color) => ({ style: { color } })} />
-			{studio&&(!flow||layers[0].text!==undefined)&&<LayerText value={common(layers,({text})=>text??"")} actions={actions}/>}
+			{studio && editable && <LayerText value={common(layers,({text})=>text??"")} actions={actions}/>}
 		</section>
 	);
 }
@@ -235,14 +238,16 @@ function SelectionFill({ layers, actions }: SelectionProps) {
 	const studio=useIsStudio();
 	const css = common(layers, ({ style }) => String(style.background ?? "none"));
 	if (css !== null) return <FillFields css={css} actions={actions} />;
+	const solid = layers.every(({ style }) => style.background == null || style.background === "none" || validStyle("color", style.background));
 	if (studio) {
 		const first=layers.find(({style})=>style.background!=="none"&&validStyle("background",style.background))?.style.background;
 		return <><h4 className="flex items-center justify-between font-medium">{t("layer.fill")}
 			<button type="button" data-replace-fills="" aria-label={t("layer.addFill")} className={studioAction} onClick={()=>actions.commit({style:{background:first??"#cccccc"}})}><Plus size={15}/></button>
-		</h4><p className="text-[11px] text-muted-foreground">{tr("Different fills. Use + to replace all.")}</p></>;
+		</h4>{solid ? <ColorField name="background" value={null} actions={actions} patch={(background) => ({ style: { background } })} />
+			: <p className="text-[11px] text-muted-foreground">{tr("Different fills. Use + to replace all.")}</p>}</>;
 	}
 	// Rebuilding a stack from any one layer would silently replace the other layers' stops.
-	if (!layers.every(({ style }) => style.background == null || style.background === "none" || validStyle("color", style.background))) {
+	if (!solid) {
 		return <MixedPaint name="fill" layers={layers} actions={actions} />;
 	}
 	return (
@@ -282,18 +287,19 @@ export function LayerProperties({ layer, layers: selection, actions, onAlign, on
 	const shadow = common(layers, ({ style }) => String(style.boxShadow ?? "none"));
 	const kind = common(layers, (item) => item.kind);
 	if (studio) {
+		const flowBatch = !!flow && layers.length > 1;
 		const paint=canPaint||!!flow;
 		const textual=canEditText||!!flow&&kind==="text";
 		const sameStroke=stroke&&["borderTop","borderBottom","borderLeft","borderRight"].every(key=>sharedStyle(layers,key,"none")!==null);
 		return <>
 			{!flow&&<LayerAlignmentTools studio count={layers.length} onAlign={onAlign}/>}
-			<StudioSection><Geometry layers={layers} actions={actions} allowCorners={paint} batch={batch} flow={flow}/></StudioSection>
+			<StudioSection><Geometry layers={layers} actions={actions} allowCorners={paint} batch={batch} flow={flow} canPosition={!flowBatch || !!onAlign}/></StudioSection>
 			{layers.length===1&&kind!=="image"&&<StudioSection><AutoLayoutSection layer={layer} actions={actions} flow={!!flow}/></StudioSection>}
 			<StudioAppearance layers={layers} actions={actions} canPaint={paint}/>
 			{textual&&<StudioSection><Typography layers={layers} actions={actions} flow={!!flow} heightMode={flow?.heightMode}/></StudioSection>}
-			{flow?.tag==="svg"&&<StudioSection title={t("layer.color")}><ColorField name="color" value={String(layer.style.color??"")} actions={actions} patch={color=>({style:{color}})}/></StudioSection>}
-			{(canFill||!!flow)&&<StudioSection><SelectionFill layers={layers} actions={actions}/></StudioSection>}
-			{(flow?flow.tag==="img":kind==="image")&&<StudioSection><ImageFields layers={layers} actions={actions} onReplace={onReplace}/></StudioSection>}
+			{!flowBatch&&flow?.tag==="svg"&&<StudioSection title={t("layer.color")}><ColorField name="color" value={String(layer.style.color??"")} actions={actions} patch={color=>({style:{color}})}/></StudioSection>}
+			{(canFill || (flow && (!flowBatch || layers.every(({kind}) => kind !== "image")))) && <StudioSection><SelectionFill layers={layers} actions={actions}/></StudioSection>}
+			{!flowBatch&&(flow?flow.tag==="img":kind==="image")&&<StudioSection><ImageFields layers={layers} actions={actions} onReplace={onReplace}/></StudioSection>}
 			{paint&&<StudioSection>{sameStroke?<StrokeFields layer={layer} actions={actions}/>:<MixedPaint name="stroke" layers={layers} actions={actions} batch={batch}/>}</StudioSection>}
 			{paint&&<StudioSection>{shadow===null?<MixedPaint name="shadow" layers={layers} actions={actions} batch={batch}/>:<ShadowFields css={shadow} actions={actions}/>}</StudioSection>}
 			{paint&&<StudioSection><LayerEffects layers={layers} actions={actions}/></StudioSection>}
